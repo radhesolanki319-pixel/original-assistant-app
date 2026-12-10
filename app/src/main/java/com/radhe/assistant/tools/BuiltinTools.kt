@@ -1,13 +1,20 @@
 package com.radhe.assistant.tools
 
 import android.content.Context
+import com.radhe.assistant.memory.MemoryFiles
+import com.radhe.assistant.memory.SessionStore
+import com.radhe.assistant.memory.SkillStore
 
 /**
  * App ke apne auzaar — Phase 2 ki pehli fauj.
  * Registry pehle message par banti hai (agent lazy hai),
  * app khulte hi kuch nahi banta.
  */
-class BuiltinToolRegistry(context: Context) : ToolRegistry {
+class BuiltinToolRegistry(
+    context: Context,
+    private val sessions: SessionStore? = null,
+    private val memory: MemoryFiles? = null
+) : ToolRegistry {
 
     private val appContext = context.applicationContext
 
@@ -25,7 +32,21 @@ class BuiltinToolRegistry(context: Context) : ToolRegistry {
             OpenUrlTool(appContext),
             OpenAppTool(appContext),
             ClipboardTool(appContext)
+        ) + memoryTools()
+    }
+
+    /** Phase 3: yaad + skills. Sessions/memory na mile toh khaali. */
+    private fun memoryTools(): List<Tool> {
+        val mem = memory ?: MemoryFiles(appContext)
+        val skills = SkillStore(appContext)
+        skills.seedInBackground()
+        val list = mutableListOf<Tool>(
+            MemorySaveTool(mem),
+            SkillListTool(skills),
+            SkillReadTool(skills)
         )
+        sessions?.let { list.add(MemorySearchTool(it, mem)) }
+        return list
     }
 
     override fun all(): List<Tool> = try {

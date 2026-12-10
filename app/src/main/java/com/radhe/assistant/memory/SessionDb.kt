@@ -42,6 +42,13 @@ interface SessionDao {
     @Query("UPDATE sessions SET updatedAt = :now WHERE id = :sessionId")
     suspend fun touchSession(sessionId: Long, now: Long)
 
+    /** Naam sirf tab jab khaali ho — pehla message hi pehchan hai. */
+    @Query(
+        "UPDATE sessions SET title = :title WHERE id = :sessionId " +
+            "AND title = ''"
+    )
+    suspend fun setTitleIfEmpty(sessionId: Long, title: String)
+
     @Insert
     suspend fun insertMessage(message: MessageEntity): Long
 

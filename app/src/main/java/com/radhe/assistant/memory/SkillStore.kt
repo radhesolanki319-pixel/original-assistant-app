@@ -1,0 +1,141 @@
+package com.radhe.assistant.memory
+
+import android.content.Context
+import java.io.File
+
+/**
+ * Skills — kaam karne ke likhe hue tareeke, app ke apne folder
+ * me (skills/<naam>/SKILL.md). Agent suchi dekhkar zaroori
+ * skill padhta hai, phir usi tareeke se kaam karta hai.
+ *
+ * Seeding background thread me hoti hai, startup par kabhi
+ * nahi (hazaaron files wala purana sabak). User ki badli hui
+ * skill kabhi upar se nahi likhi jati — marker file ek baar
+ * seed hone ki nishani hai.
+ */
+class SkillStore(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    private val dir: File by lazy {
+        File(appContext.filesDir, "skills").apply {
+            try {
+                if (!exists()) mkdirs()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    @Volatile
+    private var seedingStarted = false
+
+    /** Pehli baar background me buniyadi skills rakho. */
+    fun seedInBackground() {
+        if (seedingStarted) return
+        seedingStarted = true
+        try {
+            Thread {
+                try {
+                    seedOnce()
+                } catch (ignored: Throwable) {
+                }
+            }.apply {
+                isDaemon = true
+                name = "skill-seed"
+                start()
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun seedOnce() {
+        val marker = File(dir, ".seeded-v1")
+        if (marker.exists()) return
+        for ((name, body) in BUILTIN_SKILLS) {
+            val folder = File(dir, name)
+            val file = File(folder, "SKILL.md")
+            if (!file.exists()) {
+                folder.mkdirs()
+                file.writeText(body, Charsets.UTF_8)
+            }
+        }
+        marker.writeText("v1", Charsets.UTF_8)
+    }
+
+    /** Skill naam + pehli varnan line ki suchi. */
+    fun list(): List<Pair<String, String>> {
+        seedInBackground()
+        return try {
+            (dir.listFiles() ?: emptyArray())
+                .filter { it.isDirectory }
+                .sortedBy { it.name }
+                .mapNotNull { folder ->
+                    val file = File(folder, "SKILL.md")
+                    if (!file.exists()) return@mapNotNull null
+                    val first = try {
+                        file.readLines(Charsets.UTF_8)
+                            .firstOrNull { it.isNotBlank() }
+                            ?.trim()?.trimStart('#')?.trim() ?: ""
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                    folder.name to first.take(160)
+                }
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+    }
+
+    /** Ek skill ka poora tareeka, seema ke andar. Na mile toh null. */
+    fun read(name: String): String? {
+        val clean = name.trim().lowercase()
+        if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) return null
+        return try {
+            val file = File(File(dir, clean), "SKILL.md")
+            if (!file.exists()) {
+                null
+            } else {
+                file.readText(Charsets.UTF_8).take(MAX_SKILL_CHARS)
+            }
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+
+    companion object {
+        private const val MAX_SKILL_CHARS = 12_000
+
+        /** Apni original buniyadi skills — chhoti, saaf, kaam ki. */
+        private val BUILTIN_SKILLS: Map<String, String> = mapOf(
+            "saaf-jawab" to """
+                # Saaf jawab — seedhi baat, bina ghumaye
+                1. Pehle asal jawab, phir zaroori wajah. Ulta nahi.
+                2. User ki bhasha me jawab do (Hinglish/Hindi/English).
+                3. Kathin shabd kam; chhote vakya.
+                4. Na pata ho toh saaf bolo; andaza sach bana kar mat do.
+                5. Code/terminal ki bhasha chat me nahi, jab tak manga na ho.
+            """.trimIndent(),
+            "web-khoj" to """
+                # Web khoj — taaza jaankari imaandari se
+                1. Taaza baat (daam, khabar, samay) par web_search chalao.
+                2. Ek natije par bharosa kam ho toh web_fetch se page padho.
+                3. Jo mila wahi bolo; na mile toh saaf bolo ki nahi mila.
+                4. Purani jaankari ko taaza bana kar mat do.
+            """.trimIndent(),
+            "file-kaam" to """
+                # File kaam — workspace ke andar surakshit
+                1. Pehle list_files se dekho kya hai, phir padho/likho.
+                2. Likhne/mitane se pehle anumati lagegi — user mana kare
+                   toh zabardasti nahi, saaf bata do.
+                3. Badi file tukdo me padho; poora bojh context me mat lo.
+            """.trimIndent(),
+            "yaad" to """
+                # Yaad — pakki baatein sambhal kar
+                1. User ki pakki pasand/faisla mile toh memory_save karo
+                   (kind=user user ke baare me, kind=memory kaam ki baat).
+                2. Purani baat ka sawal aaye toh pehle memory_search karo.
+                3. Asthaayi baat (aaj ka mood, ek baar ka kaam) yaad me nahi.
+            """.trimIndent()
+        )
+    }
+}

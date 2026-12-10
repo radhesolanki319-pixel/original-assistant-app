@@ -5,6 +5,7 @@ import com.radhe.assistant.agent.AgentEngine
 import com.radhe.assistant.agent.AssistantAgent
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.providers.OwnerSeed
 import com.radhe.assistant.tools.BuiltinToolRegistry
@@ -22,9 +23,15 @@ class AssistantApp : Application() {
 
     val sessions: SessionStore by lazy { SessionStore(this) }
 
+    val memory: MemoryFiles by lazy { MemoryFiles(this) }
+
     /** Agent ka darwaza — pehli baar chhune par banta hai. */
     val agent: AgentEngine by lazy {
-        AssistantAgent(settings, sessions, tools = BuiltinToolRegistry(this))
+        AssistantAgent(
+            settings, sessions,
+            tools = BuiltinToolRegistry(this, sessions, memory),
+            memory = memory
+        )
     }
 
     override fun onCreate() {

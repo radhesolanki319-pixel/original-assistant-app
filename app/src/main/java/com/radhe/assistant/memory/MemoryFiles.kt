@@ -1,0 +1,120 @@
+package com.radhe.assistant.memory
+
+import android.content.Context
+import java.io.File
+
+/**
+ * Lambe samay ki yaad — do saadi files app ke apne folder me:
+ * MEMORY.md (kaam ki baatein, faisle) aur USER.md (user ke baare
+ * me pakki baatein). Har turn par inka chhota hissa system prompt
+ * me jata hai, taaki purani baat yaad karke jawab mile.
+ *
+ * Pakke niyam: padhna/likhna jaal me — file fail ho toh turn
+ * chalega, jawab aayega. Prompt me seema lagi hai (context na
+ * bhare). Ek hi baat do baar nahi likhi jati.
+ */
+class MemoryFiles(context: Context) {
+
+    private val dir: File by lazy {
+        File(context.applicationContext.filesDir, "memory").apply {
+            try {
+                if (!exists()) mkdirs()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    private fun fileFor(kind: String): File =
+        File(dir, if (kind == KIND_USER) "USER.md" else "MEMORY.md")
+
+    /** Ek file ka text, seema ke andar (aakhri hissa zyada taaza). */
+    fun read(kind: String, maxChars: Int = MAX_PROMPT_CHARS): String = try {
+        val file = fileFor(kind)
+        if (!file.exists()) {
+            ""
+        } else {
+            val text = file.readText(Charsets.UTF_8).trim()
+            if (text.length <= maxChars) text else text.takeLast(maxChars)
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+
+    /**
+     * Ek pakki baat yaad me jodo. Wahi baat pehle se ho toh
+     * dobara nahi. File bahut badi ho jaye toh purana hissa
+     * kata jata hai (taaza baatein bachi rehti hain).
+     * Natija: imaandar ek-line khabar.
+     */
+    fun appendNote(kind: String, note: String): String {
+        val clean = note.trim().replace(Regex("\\s+"), " ")
+        if (clean.isBlank()) return "Khaali baat yaad me nahi rakhi gayi."
+        if (clean.length > MAX_NOTE_CHARS) {
+            return "Baat bahut lambi hai (${clean.length} akshar); " +
+                "chhoti karke phir rakho."
+        }
+        return try {
+            val file = fileFor(kind)
+            val existing = if (file.exists()) {
+                file.readText(Charsets.UTF_8)
+            } else {
+                ""
+            }
+            if (existing.lineSequence().any { it.trim() == "- $clean" }) {
+                return "Yeh baat pehle se yaad me hai."
+            }
+            var updated = existing.trimEnd() +
+                (if (existing.isBlank()) "" else "\n") + "- $clean\n"
+            if (updated.length > MAX_FILE_CHARS) {
+                updated = updated.takeLast(MAX_FILE_CHARS)
+                    .substringAfter("\n", updated.takeLast(MAX_FILE_CHARS))
+            }
+            file.writeText(updated, Charsets.UTF_8)
+            "Yaad me rakh liya."
+        } catch (error: Throwable) {
+            "Yaad me nahi rakh paya: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    /** Dono files me shabdon ki khoj — milti lines wapas. */
+    fun search(term: String, limit: Int = 10): List<String> {
+        val needle = term.trim().lowercase()
+        if (needle.isEmpty()) return emptyList()
+        val hits = mutableListOf<String>()
+        for (kind in listOf(KIND_MEMORY, KIND_USER)) {
+            try {
+                val file = fileFor(kind)
+                if (!file.exists()) continue
+                file.readLines(Charsets.UTF_8).forEach { line ->
+                    if (hits.size < limit &&
+                        line.lowercase().contains(needle)
+                    ) {
+                        hits.add(line.trim().take(300))
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+        return hits
+    }
+
+    /** System prompt ke liye yaad ka hissa; khaali ho toh khaali. */
+    fun promptBlock(): String {
+        val memory = read(KIND_MEMORY)
+        val user = read(KIND_USER)
+        if (memory.isBlank() && user.isBlank()) return ""
+        val block = StringBuilder()
+        block.append("\n\nTumhari lambe samay ki yaad (pakki baatein):")
+        if (user.isNotBlank()) block.append("\nUser ke baare me:\n").append(user)
+        if (memory.isNotBlank()) block.append("\nKaam ki baatein:\n").append(memory)
+        return block.toString()
+    }
+
+    companion object {
+        const val KIND_MEMORY = "memory"
+        const val KIND_USER = "user"
+        private const val MAX_PROMPT_CHARS = 4_000
+        private const val MAX_NOTE_CHARS = 500
+        private const val MAX_FILE_CHARS = 64_000
+    }
+}

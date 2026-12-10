@@ -1,6 +1,8 @@
 package com.radhe.assistant.agent
 
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.memory.ContextCompressor
+import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.providers.ChatMessage
 import com.radhe.assistant.providers.OpenAiClient
@@ -31,7 +33,8 @@ class AssistantAgent(
     private val settings: SettingsStore,
     private val sessions: SessionStore,
     private val client: OpenAiClient = OpenAiClient(),
-    private val tools: ToolRegistry = EmptyToolRegistry()
+    private val tools: ToolRegistry = EmptyToolRegistry(),
+    private val memory: MemoryFiles? = null
 ) : AgentEngine {
 
     @Volatile
@@ -76,14 +79,27 @@ class AssistantAgent(
 
         val sessionId = sessions.currentSessionId()
         val history = sessions.recentMessages(sessionId, HISTORY_LIMIT)
+        sessions.ensureTitle(sessionId, userText)
         sessions.saveMessage(sessionId, ROLE_USER, userText)
 
         val messages = mutableListOf<ChatMessage>()
-        messages.add(ChatMessage(role = "system", content = SYSTEM_PROMPT))
-        for (row in history) {
-            if (row.role == ROLE_USER || row.role == ROLE_ASSISTANT) {
-                messages.add(ChatMessage(role = row.role, content = row.content))
-            }
+        val memoryBlock = try {
+            memory?.promptBlock() ?: ""
+        } catch (ignored: Throwable) {
+            ""
+        }
+        messages.add(
+            ChatMessage(role = "system", content = SYSTEM_PROMPT + memoryBlock)
+        )
+        // Lambi baatcheet: Tier 1 compression — purana saar ban
+        // jata hai, taaza turns poore rehte hain.
+        val turns = ContextCompressor.fit(
+            history
+                .filter { it.role == ROLE_USER || it.role == ROLE_ASSISTANT }
+                .map { ContextCompressor.Turn(it.role, it.content) }
+        )
+        for (turn in turns) {
+            messages.add(ChatMessage(role = turn.role, content = turn.content))
         }
         messages.add(ChatMessage(role = ROLE_USER, content = userText))
 
@@ -197,6 +213,9 @@ class AssistantAgent(
         "open_url" -> "Link khol raha hu…"
         "open_app" -> "App khol raha hu…"
         "clipboard" -> "Clipboard ka kaam kar raha hu…"
+        "memory_save" -> "Yaad me rakh raha hu…"
+        "memory_search" -> "Purani baat khoj raha hu…"
+        "skill_list", "skill_read" -> "Kaam ka tareeka dekh raha hu…"
         else -> "Kaam kar raha hu…"
     }
 
@@ -227,6 +246,9 @@ class AssistantAgent(
                 "samay ya tareekh par andaza kabhi mat lagao — auzaar se " +
                 "jaancho. Auzaar ka kachcha natija chat me mat chipkao; " +
                 "use samajhkar saaf jawab do. Anumati na mile toh zabardasti " +
-                "mat karo, saaf bata do ki kaam nahi hua."
+                "mat karo, saaf bata do ki kaam nahi hua. Pakki baat mile " +
+                "toh memory_save se yaad rakho; purani baat puche toh " +
+                "memory_search chalao. Naya tarah ka kaam ho toh " +
+                "skill_list dekhkar sahi skill padho."
     }
 }

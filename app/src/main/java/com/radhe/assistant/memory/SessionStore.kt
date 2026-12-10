@@ -22,6 +22,18 @@ class SessionStore(context: Context) {
         dao.latestSession()?.id ?: dao.insertSession(SessionEntity())
     }
 
+    /**
+     * Session ka naam pehle user message se banao (agar khaali ho).
+     * Aage Jobs/history screen me yahi naam dikhega.
+     */
+    suspend fun ensureTitle(sessionId: Long?, firstUserText: String) {
+        if (sessionId == null) return
+        val title = firstUserText.replace(Regex("\\s+"), " ")
+            .trim().take(60)
+        if (title.isBlank()) return
+        quietly { dao.setTitleIfEmpty(sessionId, title) }
+    }
+
     /** Message yaad me rakho. Galti chup-chaap niglo. */
     suspend fun saveMessage(sessionId: Long?, role: String, content: String) {
         if (sessionId == null || content.isBlank()) return

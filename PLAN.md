@@ -194,3 +194,34 @@ jawab ki parakh, aur app ka naam. Phase 2 APK bane toh wohi
 purane ke upar install hoga (pakki chaabi, versionCode 2).
 Phone par tool saboot (file banao / web dekho) abhi pending —
 woh mile bina Phase 2 "pura" nahi kaha jayega.
+
+## 9. Phase 3 me kya bana hai (2026-12-10 raat, 23:03 run)
+
+- **Lambe samay ki yaad** (`memory/MemoryFiles.kt`): MEMORY.md +
+  USER.md app ke apne folder me; har turn par seema-band (4k+4k)
+  hissa system prompt me; ek baat do baar nahi; file 64k par purana
+  kata. `memory_save` tool se agent pakki baat rakhta hai.
+- **Purani baat khoj** (`memory_search` tool): session DB khoj
+  (FTS5 ho toh usse, warna LIKE — pehle se tha) + yaad files,
+  dono ka natija ek saath.
+- **Compression Tier 1** (`memory/ContextCompressor.kt`): kul
+  48k akshar se zyada ho toh purane turns ka saar system note
+  banta hai, taaza 16 poore; akela lamba turn 8k par kata.
+  Bina model call, kabhi fail nahi. Tier 2 (model saar) baad me.
+- **Session naam**: pehle user message se apne aap (60 akshar),
+  sirf khaali ho tabhi — aage history/Jobs screen ke liye.
+- **Skills** (`memory/SkillStore.kt` + `skill_list`/`skill_read`):
+  skills/<naam>/SKILL.md, 4 apni original buniyadi skills
+  (saaf-jawab, web-khoj, file-kaam, yaad) background thread me
+  seed — startup par kabhi nahi, user ki badli skill kabhi
+  upar se nahi likhi jati (marker file).
+- versionCode 3 / 0.3.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 24 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 134 classes. Compressor ka alag test pass (40 turns →
+saar + 16 taaza). CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, aur ab yaad: "mera naam yaad rakho" → app band karke
+phir puchna). Phone saboot mile bina Phase 3 "pura" nahi.
