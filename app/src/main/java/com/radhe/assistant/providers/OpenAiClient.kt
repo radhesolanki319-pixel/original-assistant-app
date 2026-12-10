@@ -70,7 +70,7 @@ class ModelCallException(message: String) : Exception(message)
  *   natija hai; chup-chaap dobara bhejkar text dohra nahi karte.
  * - Cancellation par network call bhi band hoti hai.
  */
-class OpenAiClient {
+class OpenAiClient : ModelClient {
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -86,12 +86,12 @@ class OpenAiClient {
      * Ek chat turn stream karo. Har text tukda onDelta se milega.
      * Galti par ModelCallException — bulane wala Throwable jaal rakhe.
      */
-    suspend fun streamChat(
+    override suspend fun streamChat(
         baseUrl: String,
         apiKey: String,
         model: String,
         messages: List<ChatMessage>,
-        tools: List<ToolSpec> = emptyList(),
+        tools: List<ToolSpec>,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         val url = baseUrl.trim().trimEnd('/') + "/chat/completions"

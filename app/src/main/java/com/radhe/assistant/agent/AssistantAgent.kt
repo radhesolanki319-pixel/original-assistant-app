@@ -4,8 +4,14 @@ import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.memory.ContextCompressor
 import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
+import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
+import com.radhe.assistant.providers.ChatResult
+import com.radhe.assistant.providers.GeminiClient
+import com.radhe.assistant.providers.ModelCallException
+import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
+import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.EmptyToolRegistry
@@ -34,13 +40,23 @@ import kotlinx.coroutines.sync.withLock
 class AssistantAgent(
     private val settings: SettingsStore,
     private val sessions: SessionStore,
-    private val client: OpenAiClient = OpenAiClient(),
     private val tools: ToolRegistry = EmptyToolRegistry(),
     private val memory: MemoryFiles? = null
 ) : AgentEngine {
 
     @Volatile
     private var currentJob: Job? = null
+
+    // Har prakar ka client lazy — jo lagega wahi banega.
+    private val openAiClient: ModelClient by lazy { OpenAiClient() }
+    private val anthropicClient: ModelClient by lazy { AnthropicClient() }
+    private val geminiClient: ModelClient by lazy { GeminiClient() }
+
+    private fun clientFor(kind: ProviderKind): ModelClient = when (kind) {
+        ProviderKind.OPENAI_COMPAT -> openAiClient
+        ProviderKind.ANTHROPIC -> anthropicClient
+        ProviderKind.GEMINI -> geminiClient
+    }
 
     /** Ek samay par ek hi turn — chat, cron aur gateway takrayein nahi. */
     private val turnMutex = Mutex()
@@ -116,17 +132,12 @@ class AssistantAgent(
         var round = 0
         while (true) {
             round++
-            val result = client.streamChat(
-                baseUrl = baseUrl,
-                apiKey = apiKey,
-                model = model,
-                messages = messages,
-                tools = toolSpecs,
-                onDelta = { piece ->
-                    fullText.append(piece)
-                    onDelta(piece)
-                }
-            )
+            val result = streamWithBackupKey(
+                baseUrl, apiKey, model, messages, toolSpecs, onStatus
+            ) { piece ->
+                fullText.append(piece)
+                onDelta(piece)
+            }
 
             if (result.toolCalls.isEmpty() || round >= MAX_TOOL_ROUNDS) {
                 val answer = fullText.toString().trim()
@@ -158,6 +169,55 @@ class AssistantAgent(
                         toolCallId = toolCall.id
                     )
                 )
+            }
+        }
+    }
+
+    /**
+     * Ek model round. Asal key 401/403/429 par atke, jawab ka
+     * ek akshar bhi na aaya ho aur backup key rakhi ho toh ek
+     * baar backup se koshish — text dohra kabhi nahi hoga,
+     * kyunki doosri koshish sirf khaali haal me hoti hai.
+     */
+    private suspend fun streamWithBackupKey(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        toolSpecs: List<ToolSpec>,
+        onStatus: (String) -> Unit,
+        onDelta: (String) -> Unit
+    ): ChatResult {
+        val client = clientFor(settings.providerKind())
+        var streamedAny = false
+        try {
+            return client.streamChat(baseUrl, apiKey, model, messages, toolSpecs) { piece ->
+                streamedAny = true
+                onDelta(piece)
+            }
+        } catch (error: ModelCallException) {
+            val backupKey = try {
+                settings.backupApiKey
+            } catch (ignored: Throwable) {
+                ""
+            }
+            val keyProblem = listOf("HTTP 401", "HTTP 403", "HTTP 429")
+                .any { it in (error.message ?: "") }
+            if (streamedAny || !keyProblem || backupKey.isBlank() ||
+                backupKey == apiKey
+            ) {
+                throw error
+            }
+            onStatus("Asal key atki, backup key se koshish kar raha hu…")
+            try {
+                return client.streamChat(
+                    baseUrl, backupKey, model, messages, toolSpecs, onDelta
+                )
+            } finally {
+                try {
+                    onStatus("")
+                } catch (ignored: Throwable) {
+                }
             }
         }
     }

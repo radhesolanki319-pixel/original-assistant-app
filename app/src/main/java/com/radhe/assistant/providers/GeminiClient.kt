@@ -1,0 +1,321 @@
+package com.radhe.assistant.providers
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/**
+ * Google Gemini native client — streamGenerateContent (SSE).
+ *
+ * OpenAI se farak: role user/model, system alag instruction me,
+ * tool maang `functionCall` part me, tool natija `functionResponse`
+ * part me (naam lazmi). Key `x-goog-api-key` header me —
+ * URL me kabhi nahi (Google ka purana ?key= tareeka mana hai).
+ * Kata stream = jo text aaya wohi natija.
+ */
+class GeminiClient : ModelClient {
+
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(300, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun streamChat(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>,
+        onDelta: (String) -> Unit
+    ): ChatResult = withContext(Dispatchers.IO) {
+        val base = baseUrl.trim().trimEnd('/')
+        val cleanModel = model.trim().removePrefix("models/")
+        val url = "$base/models/$cleanModel:streamGenerateContent?alt=sse"
+        val body = buildRequestBody(messages, tools)
+        val request = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = http.newCall(request)
+        try {
+            call.execute().use { response ->
+                val responseBody = response.body
+                    ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
+                if (!response.isSuccessful) {
+                    val preview = try {
+                        responseBody.string().take(500)
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                    throw ModelCallException(
+                        "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
+                    )
+                }
+                readStream(responseBody, onDelta)
+            }
+        } catch (error: CancellationException) {
+            call.cancel()
+            throw error
+        } catch (error: ModelCallException) {
+            throw error
+        } catch (error: IOException) {
+            throw ModelCallException("Network galti: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun readStream(
+        body: okhttp3.ResponseBody,
+        onDelta: (String) -> Unit
+    ): ChatResult {
+        val text = StringBuilder()
+        val toolCalls = mutableListOf<ToolCall>()
+        var finishReason: String? = null
+        var sawAnyData = false
+
+        val source = body.source()
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val line = try {
+                source.readUtf8Line()
+            } catch (error: IOException) {
+                if (text.isNotEmpty() || toolCalls.isNotEmpty()) break
+                throw ModelCallException(
+                    "Stream beech me kat gaya: ${error.message ?: "network"}"
+                )
+            } ?: break
+
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("data:")) continue
+            val data = trimmed.removePrefix("data:").trim()
+            if (data.isEmpty() || data == "[DONE]") continue
+            sawAnyData = true
+
+            val root = try {
+                json.parseToJsonElement(data).jsonObject
+            } catch (ignored: Throwable) {
+                continue
+            }
+
+            root["error"]?.let { errorElement ->
+                val message = (errorElement as? JsonObject)
+                    ?.get("message")?.jsonPrimitive?.contentOrNull
+                    ?: errorElement.toString().take(300)
+                if (text.isEmpty() && toolCalls.isEmpty()) {
+                    throw ModelCallException("Server galti: $message")
+                }
+            }
+
+            val candidate = (root["candidates"] as? JsonArray)
+                ?.firstOrNull() as? JsonObject ?: continue
+            candidate["finishReason"]?.jsonPrimitive?.contentOrNull?.let {
+                finishReason = it
+            }
+            val parts = ((candidate["content"] as? JsonObject)
+                ?.get("parts") as? JsonArray) ?: continue
+            for (element in parts) {
+                val part = element as? JsonObject ?: continue
+                // Soch wala hissa chat me nahi dikhana.
+                if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) continue
+                part["text"]?.jsonPrimitive?.contentOrNull?.let { piece ->
+                    if (piece.isNotEmpty()) {
+                        text.append(piece)
+                        onDelta(piece)
+                    }
+                }
+                (part["functionCall"] as? JsonObject)?.let { callObject ->
+                    val name = callObject["name"]?.jsonPrimitive?.contentOrNull
+                    if (!name.isNullOrBlank()) {
+                        val args = callObject["args"]?.toString() ?: "{}"
+                        toolCalls.add(
+                            ToolCall(
+                                id = "gemini_${toolCalls.size}_$name",
+                                name = name,
+                                argumentsJson = args
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
+            throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
+        }
+
+        return ChatResult(text.toString(), toolCalls, finishReason)
+    }
+
+    private fun buildRequestBody(
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>
+    ): String {
+        val systemText = messages
+            .filter { it.role == "system" }
+            .joinToString("\n\n") { it.content }
+        // Tool natije ke liye naam chahiye — pichli maangon se naksha.
+        val toolNamesById = mutableMapOf<String, String>()
+        for (message in messages) {
+            for (toolCall in message.toolCalls) {
+                toolNamesById[toolCall.id] = toolCall.name
+            }
+        }
+        val root = buildJsonObject {
+            if (systemText.isNotBlank()) {
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") {
+                        addJsonObject { put("text", systemText) }
+                    }
+                }
+            }
+            putJsonArray("contents") {
+                for (message in messages) {
+                    when (message.role) {
+                        "system" -> Unit
+                        "tool" -> addJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                addJsonObject {
+                                    putJsonObject("functionResponse") {
+                                        put(
+                                            "name",
+                                            toolNamesById[message.toolCallId] ?: "tool"
+                                        )
+                                        putJsonObject("response") {
+                                            put("result", message.content)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "assistant" -> addJsonObject {
+                            put("role", "model")
+                            putJsonArray("parts") {
+                                if (message.content.isNotEmpty()) {
+                                    addJsonObject { put("text", message.content) }
+                                }
+                                for (toolCall in message.toolCalls) {
+                                    addJsonObject {
+                                        putJsonObject("functionCall") {
+                                            put("name", toolCall.name)
+                                            put(
+                                                "args",
+                                                try {
+                                                    json.parseToJsonElement(toolCall.argumentsJson)
+                                                } catch (ignored: Throwable) {
+                                                    buildJsonObject { }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                if (message.content.isEmpty() && message.toolCalls.isEmpty()) {
+                                    addJsonObject { put("text", "…") }
+                                }
+                            }
+                        }
+                        else -> addJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                addJsonObject { put("text", message.content) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (tools.isNotEmpty()) {
+                putJsonArray("tools") {
+                    addJsonObject {
+                        putJsonArray("functionDeclarations") {
+                            for (tool in tools) {
+                                addJsonObject {
+                                    put("name", tool.name)
+                                    put("description", tool.description)
+                                    put(
+                                        "parameters",
+                                        sanitizeSchema(
+                                            try {
+                                                json.parseToJsonElement(tool.parametersJson)
+                                            } catch (ignored: Throwable) {
+                                                buildJsonObject { put("type", "object") }
+                                            }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return root.toString()
+    }
+
+    /**
+     * Gemini ka schema hissa chhota hai — additionalProperties aur
+     * $schema jaise ajnabi field poori maang gira dete hain.
+     */
+    private fun sanitizeSchema(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> buildJsonObject {
+            for ((key, value) in element) {
+                if (key == "additionalProperties" || key == "\$schema" ||
+                    key == "default" || key == "examples"
+                ) {
+                    continue
+                }
+                put(key, sanitizeSchema(value))
+            }
+        }
+        is JsonArray -> buildJsonArray {
+            for (item in element) add(sanitizeSchema(item))
+        }
+        else -> element
+    }
+
+    private fun extractErrorMessage(raw: String): String {
+        if (raw.isBlank()) return "koi wajah nahi mili"
+        return try {
+            val root = json.parseToJsonElement(raw).jsonObject
+            (root["error"] as? JsonObject)?.get("message")
+                ?.jsonPrimitive?.contentOrNull ?: raw.take(300)
+        } catch (ignored: Throwable) {
+            raw.take(300)
+        }
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}

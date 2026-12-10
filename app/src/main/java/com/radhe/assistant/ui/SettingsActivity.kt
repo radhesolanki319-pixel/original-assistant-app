@@ -12,6 +12,8 @@ import android.widget.TextView
 import android.widget.Toast
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.ProviderProfiles
 
 /**
  * Settings — provider URL, model, key. Sirf user bharega.
@@ -85,6 +87,61 @@ class SettingsActivity : Activity() {
         val keyField = field("Apni key yaha dalo", settings.apiKey, secret = true)
         column.addView(keyField)
 
+        column.addView(label("Backup API Key (asal key atke toh)"))
+        val backupKeyField = field(
+            "Backup key (khaali = koi backup nahi)",
+            settings.backupApiKey,
+            secret = true
+        )
+        column.addView(backupKeyField)
+
+        // Provider prakar: Auto (URL se pehchan) ya haath se chuna.
+        // Dabane par badlega; save par hi pakka hoga.
+        var chosenKindId = settings.providerKindId
+        fun kindLabel(): String {
+            val kind = ProviderKind.fromId(chosenKindId)
+            return if (kind == null) {
+                "Provider prakar: Auto (${settings.providerKind().label})"
+            } else {
+                "Provider prakar: ${kind.label}"
+            }
+        }
+        val kindButton = Button(this).apply {
+            text = kindLabel()
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                val order = listOf("", "openai", "anthropic", "gemini")
+                val next = (order.indexOf(chosenKindId) + 1) % order.size
+                chosenKindId = order[next]
+                text = kindLabel()
+            }
+        }
+        column.addView(label("Provider prakar (tap karke badlo)"))
+        column.addView(kindButton)
+
+        // Taiyaar profile: tap karte hi URL/model/prakar bhar jayenge,
+        // key tumhari waisi ki waisi — save tumhare haath me hai.
+        var profileIndex = -1
+        val profileButton = Button(this).apply {
+            text = "Taiyaar profile chuno (tap)"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                profileIndex = (profileIndex + 1) % ProviderProfiles.all.size
+                val profile = ProviderProfiles.all[profileIndex]
+                urlField.setText(profile.baseUrl)
+                modelField.setText(profile.exampleModel)
+                chosenKindId = profile.kind.id
+                kindButton.text = kindLabel()
+                text = "Profile: ${profile.name} (tap = agla)"
+            }
+        }
+        column.addView(label("Taiyaar provider profile"))
+        column.addView(profileButton)
+
         val note = TextView(this).apply {
             text = "Khaali chhodoge toh purani value waisi ki waisi rahegi."
             textSize = 13f
@@ -102,6 +159,8 @@ class SettingsActivity : Activity() {
                     settings.providerUrl = urlField.text?.toString().orEmpty()
                     settings.model = modelField.text?.toString().orEmpty()
                     settings.apiKey = keyField.text?.toString().orEmpty()
+                    settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
+                    settings.providerKindId = chosenKindId
                     Toast.makeText(
                         this@SettingsActivity, "Save ho gaya", Toast.LENGTH_SHORT
                     ).show()

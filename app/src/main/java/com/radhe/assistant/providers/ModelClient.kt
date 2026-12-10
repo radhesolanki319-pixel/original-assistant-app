@@ -1,0 +1,79 @@
+package com.radhe.assistant.providers
+
+/**
+ * Har model company ka ek hi darwaza — agent ko farak nahi padta
+ * peeche OpenAI-compatible hai, Anthropic hai ya Gemini.
+ * Sab lazy bante hain; startup par kuch nahi khada hota.
+ */
+interface ModelClient {
+    suspend fun streamChat(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec> = emptyList(),
+        onDelta: (String) -> Unit
+    ): ChatResult
+}
+
+/** Provider ka prakar — taar (wire) ka andaaz tay karta hai. */
+enum class ProviderKind(val id: String, val label: String) {
+    OPENAI_COMPAT("openai", "OpenAI-compatible"),
+    ANTHROPIC("anthropic", "Anthropic (Claude)"),
+    GEMINI("gemini", "Google Gemini");
+
+    companion object {
+        fun fromId(id: String): ProviderKind? =
+            entries.firstOrNull { it.id == id.trim().lowercase() }
+
+        /**
+         * URL se prakar pehchano — sirf tab jab user ne khud
+         * prakar na chuna ho. Stored chunav hamesha jeetega.
+         */
+        fun detect(baseUrl: String): ProviderKind {
+            val url = baseUrl.lowercase()
+            return when {
+                "anthropic.com" in url -> ANTHROPIC
+                "generativelanguage.googleapis.com" in url -> GEMINI
+                else -> OPENAI_COMPAT
+            }
+        }
+    }
+}
+
+/** Taiyaar provider profile — Settings me ek tap me bharne ke liye. */
+data class ProviderProfile(
+    val name: String,
+    val kind: ProviderKind,
+    val baseUrl: String,
+    val exampleModel: String
+)
+
+object ProviderProfiles {
+    val all: List<ProviderProfile> = listOf(
+        ProviderProfile(
+            "FreeLLMAPI (apna)", ProviderKind.OPENAI_COMPAT,
+            "https://freellmapi-backup.onrender.com/v1", "claude-sonnet-5.5"
+        ),
+        ProviderProfile(
+            "OpenRouter", ProviderKind.OPENAI_COMPAT,
+            "https://openrouter.ai/api/v1", "openrouter/auto"
+        ),
+        ProviderProfile(
+            "OpenAI", ProviderKind.OPENAI_COMPAT,
+            "https://api.openai.com/v1", "gpt-4o-mini"
+        ),
+        ProviderProfile(
+            "Anthropic", ProviderKind.ANTHROPIC,
+            "https://api.anthropic.com/v1", "claude-sonnet-4-5"
+        ),
+        ProviderProfile(
+            "Google Gemini", ProviderKind.GEMINI,
+            "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash"
+        ),
+        ProviderProfile(
+            "Groq", ProviderKind.OPENAI_COMPAT,
+            "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"
+        )
+    )
+}

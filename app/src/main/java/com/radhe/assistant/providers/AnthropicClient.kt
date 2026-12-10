@@ -1,0 +1,300 @@
+package com.radhe.assistant.providers
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/**
+ * Anthropic (Claude) native client — Messages API, SSE streaming.
+ *
+ * OpenAI se farak: system alag field me, key `x-api-key` header me,
+ * tool maang `tool_use` block me, tool natija user ke
+ * `tool_result` block me wapas jata hai.
+ * Key URL me kabhi nahi. Kata stream = jo text aaya wohi natija.
+ */
+class AnthropicClient : ModelClient {
+
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(300, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun streamChat(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>,
+        onDelta: (String) -> Unit
+    ): ChatResult = withContext(Dispatchers.IO) {
+        val base = baseUrl.trim().trimEnd('/')
+        val url = if (base.endsWith("/messages")) base else "$base/messages"
+        val body = buildRequestBody(model, messages, tools)
+        val request = Request.Builder()
+            .url(url)
+            .header("x-api-key", apiKey)
+            .header("anthropic-version", "2023-06-01")
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = http.newCall(request)
+        try {
+            call.execute().use { response ->
+                val responseBody = response.body
+                    ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
+                if (!response.isSuccessful) {
+                    val preview = try {
+                        responseBody.string().take(500)
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                    throw ModelCallException(
+                        "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
+                    )
+                }
+                readStream(responseBody, onDelta)
+            }
+        } catch (error: CancellationException) {
+            call.cancel()
+            throw error
+        } catch (error: ModelCallException) {
+            throw error
+        } catch (error: IOException) {
+            throw ModelCallException("Network galti: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun readStream(
+        body: okhttp3.ResponseBody,
+        onDelta: (String) -> Unit
+    ): ChatResult {
+        val text = StringBuilder()
+        val toolBlocks = linkedMapOf<Int, ToolBlockBuilder>()
+        var finishReason: String? = null
+        var sawAnyData = false
+
+        val source = body.source()
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val line = try {
+                source.readUtf8Line()
+            } catch (error: IOException) {
+                if (text.isNotEmpty() || toolBlocks.isNotEmpty()) break
+                throw ModelCallException(
+                    "Stream beech me kat gaya: ${error.message ?: "network"}"
+                )
+            } ?: break
+
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("data:")) continue
+            val data = trimmed.removePrefix("data:").trim()
+            if (data.isEmpty()) continue
+            sawAnyData = true
+
+            val root = try {
+                json.parseToJsonElement(data).jsonObject
+            } catch (ignored: Throwable) {
+                continue
+            }
+
+            when (root["type"]?.jsonPrimitive?.contentOrNull) {
+                "content_block_start" -> {
+                    val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
+                    val block = root["content_block"] as? JsonObject
+                    if (block?.get("type")?.jsonPrimitive?.contentOrNull == "tool_use") {
+                        val builder = toolBlocks.getOrPut(index) { ToolBlockBuilder() }
+                        builder.id = block["id"]?.jsonPrimitive?.contentOrNull ?: ""
+                        builder.name = block["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                    }
+                }
+                "content_block_delta" -> {
+                    val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
+                    val delta = root["delta"] as? JsonObject ?: continue
+                    when (delta["type"]?.jsonPrimitive?.contentOrNull) {
+                        "text_delta" -> {
+                            val piece = delta["text"]?.jsonPrimitive?.contentOrNull
+                            if (!piece.isNullOrEmpty()) {
+                                text.append(piece)
+                                onDelta(piece)
+                            }
+                        }
+                        "input_json_delta" -> {
+                            val piece = delta["partial_json"]?.jsonPrimitive?.contentOrNull
+                            if (!piece.isNullOrEmpty()) {
+                                toolBlocks.getOrPut(index) { ToolBlockBuilder() }
+                                    .arguments.append(piece)
+                            }
+                        }
+                    }
+                }
+                "message_delta" -> {
+                    val delta = root["delta"] as? JsonObject
+                    delta?.get("stop_reason")?.jsonPrimitive?.contentOrNull?.let {
+                        finishReason = it
+                    }
+                }
+                "error" -> {
+                    val message = (root["error"] as? JsonObject)
+                        ?.get("message")?.jsonPrimitive?.contentOrNull
+                        ?: "anjaan galti"
+                    if (text.isEmpty() && toolBlocks.isEmpty()) {
+                        throw ModelCallException("Server galti: $message")
+                    }
+                }
+            }
+        }
+
+        if (!sawAnyData && text.isEmpty() && toolBlocks.isEmpty()) {
+            throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
+        }
+
+        return ChatResult(
+            text = text.toString(),
+            toolCalls = toolBlocks.values.mapIndexed { index, builder ->
+                ToolCall(
+                    id = builder.id.ifBlank { "toolu_$index" },
+                    name = builder.name,
+                    argumentsJson = builder.arguments.toString().ifBlank { "{}" }
+                )
+            }.filter { it.name.isNotBlank() },
+            finishReason = finishReason
+        )
+    }
+
+    private fun buildRequestBody(
+        model: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>
+    ): String {
+        val systemText = messages
+            .filter { it.role == "system" }
+            .joinToString("\n\n") { it.content }
+        val root = buildJsonObject {
+            put("model", model)
+            put("max_tokens", MAX_TOKENS)
+            put("stream", true)
+            if (systemText.isNotBlank()) put("system", systemText)
+            putJsonArray("messages") {
+                for (message in messages) {
+                    when (message.role) {
+                        "system" -> Unit
+                        "tool" -> addJsonObject {
+                            put("role", "user")
+                            putJsonArray("content") {
+                                addJsonObject {
+                                    put("type", "tool_result")
+                                    put("tool_use_id", message.toolCallId ?: "")
+                                    put("content", message.content)
+                                }
+                            }
+                        }
+                        "assistant" -> addJsonObject {
+                            put("role", "assistant")
+                            putJsonArray("content") {
+                                if (message.content.isNotEmpty()) {
+                                    addJsonObject {
+                                        put("type", "text")
+                                        put("text", message.content)
+                                    }
+                                }
+                                for (toolCall in message.toolCalls) {
+                                    addJsonObject {
+                                        put("type", "tool_use")
+                                        put("id", toolCall.id)
+                                        put("name", toolCall.name)
+                                        put(
+                                            "input",
+                                            try {
+                                                json.parseToJsonElement(toolCall.argumentsJson)
+                                            } catch (ignored: Throwable) {
+                                                buildJsonObject { }
+                                            }
+                                        )
+                                    }
+                                }
+                                if (message.content.isEmpty() && message.toolCalls.isEmpty()) {
+                                    addJsonObject {
+                                        put("type", "text")
+                                        put("text", "…")
+                                    }
+                                }
+                            }
+                        }
+                        else -> addJsonObject {
+                            put("role", "user")
+                            put("content", message.content)
+                        }
+                    }
+                }
+            }
+            if (tools.isNotEmpty()) {
+                putJsonArray("tools") {
+                    for (tool in tools) {
+                        addJsonObject {
+                            put("name", tool.name)
+                            put("description", tool.description)
+                            put(
+                                "input_schema",
+                                try {
+                                    json.parseToJsonElement(tool.parametersJson)
+                                } catch (ignored: Throwable) {
+                                    buildJsonObject { put("type", "object") }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return root.toString()
+    }
+
+    private fun extractErrorMessage(raw: String): String {
+        if (raw.isBlank()) return "koi wajah nahi mili"
+        return try {
+            val root = json.parseToJsonElement(raw).jsonObject
+            (root["error"] as? JsonObject)?.get("message")
+                ?.jsonPrimitive?.contentOrNull ?: raw.take(300)
+        } catch (ignored: Throwable) {
+            raw.take(300)
+        }
+    }
+
+    private class ToolBlockBuilder {
+        var id: String = ""
+        var name: String = ""
+        val arguments = StringBuilder()
+    }
+
+    companion object {
+        private const val MAX_TOKENS = 8192
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}

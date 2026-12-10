@@ -1,6 +1,7 @@
 package com.radhe.assistant.core
 
 import android.content.Context
+import com.radhe.assistant.providers.ProviderKind
 
 /**
  * User ki settings — provider, model, key.
@@ -60,6 +61,34 @@ class SettingsStore(context: Context) {
         return fresh
     }
 
+    /**
+     * Provider prakar — khaali matlab Auto (URL se pehchan).
+     * Sirf user ke chunne par badlega; stored chunav kabhi
+     * apne aap reset nahi hoga.
+     */
+    var providerKindId: String
+        get() = prefs.getString(KEY_PROVIDER_KIND, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_PROVIDER_KIND, value.trim()).apply()
+        }
+
+    /** Asal prakar: user chunav jeetega, warna URL se pehchan. */
+    fun providerKind(): ProviderKind =
+        ProviderKind.fromId(providerKindId) ?: ProviderKind.detect(providerUrl)
+
+    /**
+     * Backup key (credential pool): asal key 401/403/429 par
+     * atke aur jawab shuru na hua ho toh ek baar is se koshish.
+     * Tijori me hi rehti hai, khaali save purani nahi mitata.
+     */
+    var backupApiKey: String
+        get() = vault.get(KeyVault.SLOT_BACKUP)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_BACKUP)
+            }
+        }
+
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =
         providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
@@ -92,5 +121,6 @@ class SettingsStore(context: Context) {
         private const val KEY_MODEL = "model"
         private const val KEY_API_KEY_PLAIN_OLD = "api_key"
         private const val KEY_GATEWAY_TOKEN = "gateway_token"
+        private const val KEY_PROVIDER_KIND = "provider_kind"
     }
 }

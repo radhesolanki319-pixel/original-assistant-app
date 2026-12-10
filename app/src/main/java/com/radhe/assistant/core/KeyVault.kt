@@ -28,15 +28,15 @@ class KeyVault(context: Context) {
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     /** Key rakho (encrypt karke). Khaali value purani key nahi mitati. */
-    fun put(secret: String) {
+    fun put(secret: String, slot: String = SLOT_MAIN) {
         if (secret.isBlank()) return
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey())
             val encrypted = cipher.doFinal(secret.trim().toByteArray(Charsets.UTF_8))
             prefs.edit()
-                .putString(KEY_CIPHER_TEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                .putString(KEY_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .putString(cipherKey(slot), Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                .putString(ivKey(slot), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
                 .apply()
         } catch (ignored: Throwable) {
             // Tijori band na ho toh bhi app chalti rahegi; key save
@@ -45,10 +45,10 @@ class KeyVault(context: Context) {
     }
 
     /** Key padho (decrypt karke). Na mile ya galti ho toh khaali. */
-    fun get(): String {
+    fun get(slot: String = SLOT_MAIN): String {
         return try {
-            val cipherText = prefs.getString(KEY_CIPHER_TEXT, null) ?: return ""
-            val iv = prefs.getString(KEY_IV, null) ?: return ""
+            val cipherText = prefs.getString(cipherKey(slot), null) ?: return ""
+            val iv = prefs.getString(ivKey(slot), null) ?: return ""
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
                 Cipher.DECRYPT_MODE,
@@ -62,8 +62,15 @@ class KeyVault(context: Context) {
         }
     }
 
-    fun hasSecret(): Boolean =
-        !prefs.getString(KEY_CIPHER_TEXT, null).isNullOrEmpty()
+    fun hasSecret(slot: String = SLOT_MAIN): Boolean =
+        !prefs.getString(cipherKey(slot), null).isNullOrEmpty()
+
+    // Main slot purani keys par hi hai — purani key kabhi nahi khoyegi.
+    private fun cipherKey(slot: String): String =
+        if (slot == SLOT_MAIN) KEY_CIPHER_TEXT else "api_key_cipher_$slot"
+
+    private fun ivKey(slot: String): String =
+        if (slot == SLOT_MAIN) KEY_IV else "api_key_iv_$slot"
 
     private fun secretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -86,6 +93,8 @@ class KeyVault(context: Context) {
     }
 
     companion object {
+        const val SLOT_MAIN = "main"
+        const val SLOT_BACKUP = "backup"
         private const val PREFS_NAME = "assistant_vault"
         private const val KEY_CIPHER_TEXT = "api_key_cipher"
         private const val KEY_IV = "api_key_iv"

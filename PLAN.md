@@ -260,3 +260,39 @@ exit 0, 156 classes. CI APK push ke baad.
 tool, yaad, aur ab: "2 minute baad yaad dilao..." wala cron +
 JOBS screen). Phone saboot mile bina Phase 4 "pura" nahi.
 Agla: Phase 5 (providers pure) ya pehle phone saboot par fix.
+
+## 11. Phase 5 me kya bana hai (2026-12-11 raat, 00:03 run)
+
+- **Ek darwaza** (`providers/ModelClient.kt`): har company ka
+  client ek hi interface ke peeche; agent ko farak nahi padta.
+  `ProviderKind` — OpenAI-compatible / Anthropic / Gemini.
+  User ka chuna prakar hamesha jeetega; na chuna ho toh URL se
+  pehchan (anthropic.com, generativelanguage.googleapis.com).
+  Stored chunav kabhi apne aap reset nahi hota.
+- **Anthropic native** (`providers/AnthropicClient.kt`): Messages
+  API SSE streaming, system alag, key `x-api-key` header me,
+  tool_use/tool_result block, input_json tukde jodna.
+- **Gemini native** (`providers/GeminiClient.kt`):
+  streamGenerateContent SSE, systemInstruction, functionCall/
+  functionResponse, key `x-goog-api-key` header me (URL me
+  kabhi nahi), schema se ajnabi field (additionalProperties
+  aadi) saaf, soch (thought) hissa chat me nahi.
+- **Taiyaar profile** (Settings): FreeLLMAPI, OpenRouter, OpenAI,
+  Anthropic, Gemini, Groq — ek tap me URL/model/prakar bhar
+  jata hai, key user ki waisi ki waisi, save user ke haath me.
+- **Backup key pool**: Settings me backup key (Keystore tijori
+  ka alag slot; asal key purani jagah par hi). Asal key
+  401/403/429 par atke aur jawab ka ek akshar bhi na aaya ho
+  toh ek baar backup se koshish — text dohra kabhi nahi.
+- Sab client lazy; versionCode 5 / 0.5.0.
+
+**Jaanch:** saari 31 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 215 classes. Provider pehchan test pass. Saaf key
+grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron — aur ab Settings se Anthropic/Gemini profile
+badal kar chat). Phone saboot mile bina Phase 5 "pura" nahi.
+Agla: Phase 5 ke bache hisse (auxiliary model, MoA) ya
+Phase 6 (Telegram darwaza) — phone saboot par fix pehle.
