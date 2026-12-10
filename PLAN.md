@@ -557,3 +557,41 @@ accessibility computer_use, WhatsApp darwaza (public webhook
 chahiye — phone par seedha mumkin nahi), ACP bridge — sab
 phone saboot ya user permission par atke; phone saboot par
 fix pehle.
+
+## 20. Screen control (computer_use) + ACP bridge (2026-12-11 raat, 04:33 run)
+
+- **Screen control seva** (`accessibility/ScreenControlService.kt`):
+  user khud phone ki Accessibility settings se chalu karega
+  (Settings me button wahi le jata hai) — app khud chalu nahi
+  kar sakti. Koi recording/history nahi; sirf tool bulane par,
+  anumati ke baad, usi pal ki screen. Password text kabhi
+  nahi padha jata, password dabbe me type hamesha mana.
+- **5 screen tools** (`tools/ScreenTools.kt`): `screen_read`
+  (text + click/type/scroll nishan + bindu), `screen_tap`
+  (text ya x/y), `screen_type` (chune dabbe me, append vikalp),
+  `screen_scroll`, `screen_global` (back/home/recents/
+  notifications). **Sab par anumati lazmi** — peeche
+  (cron/Telegram/ACP) handler na hone se apne aap mana.
+  Subagent ke liye bhi band. Seva band ho toh chalu karne ka
+  tareeka jawab me.
+- **ACP bridge** (`gateway/AcpBridge.kt`): gateway par
+  POST /acp, JSON-RPC 2.0, wahi token, sirf 127.0.0.1.
+  initialize / session/new / session/prompt / session/cancel /
+  ping. HTTP par beech ke session/update nahi ja sakte, isliye
+  jawab result me poora (stopReason + content) — imaandar seema.
+- Jobs/Engine jaanch me ACP + screen control haal ki linein.
+  versionCode 14 / 0.14.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 48 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 396 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram, browser, BOARD/MCP, awaaz/skin,
+goal/delegate/plan, yaad/learning/MoA, Discord/Slack/plugin —
+aur ab Settings se screen control chalu karke "screen padho /
+falana button dabao" wala kaam). Phone saboot mile bina yeh
+hissa "pura" nahi. Bache hisse: wake word (mic permission +
+asal test lagega), WhatsApp darwaza (public webhook chahiye —
+phone par seedha mumkin nahi). Phone saboot par fix pehle.

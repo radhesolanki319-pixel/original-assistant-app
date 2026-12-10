@@ -90,7 +90,12 @@ class BuiltinToolRegistry(
             LearningDeleteTool(appContext),
             PluginListTool(appContext),
             PluginInstallTool(appContext),
-            PluginRemoveTool(appContext)
+            PluginRemoveTool(appContext),
+            ScreenReadTool(),
+            ScreenTapTool(),
+            ScreenTypeTool(),
+            ScreenScrollTool(),
+            ScreenGlobalTool()
         ) + memoryTools() + agentTools()
     }
 

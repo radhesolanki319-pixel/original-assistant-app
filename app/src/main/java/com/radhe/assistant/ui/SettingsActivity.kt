@@ -1,6 +1,8 @@
 package com.radhe.assistant.ui
 
 import android.app.Activity
+import android.content.Intent
+import android.provider.Settings
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
@@ -11,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ProviderProfiles
@@ -346,6 +349,41 @@ class SettingsActivity : Activity() {
 
         column.addView(label("Skin (sab dark, tap = agla)"))
         column.addView(skinButton)
+
+        // Screen control (computer_use): chalu sirf user karega,
+        // phone ki Accessibility settings se. Button wahi le jata hai.
+        val screenButton = Button(this).apply {
+            text = if (ScreenControlService.isRunning) {
+                "Screen control: CHALU hai"
+            } else {
+                "Screen control chalu karo (Accessibility)"
+            }
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    )
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "Suchi me Assistant chuno aur chalu karo",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (ignored: Throwable) {
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "Accessibility settings nahi khuli",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+        column.addView(
+            label("Screen control (anumati ke bina kabhi nahi chalega)")
+        )
+        column.addView(screenButton)
 
         val note = TextView(this).apply {
             text = "Khaali chhodoge toh purani value waisi ki waisi rahegi."

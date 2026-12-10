@@ -612,6 +612,11 @@ class AssistantAgent(
         "plugin_list" -> "Plugins dekh raha hu…"
         "plugin_install" -> "Plugin jod raha hu…"
         "plugin_remove" -> "Plugin hata raha hu…"
+        "screen_read" -> "Phone ki screen dekh raha hu…"
+        "screen_tap" -> "Screen par tap kar raha hu…"
+        "screen_type" -> "Screen par likh raha hu…"
+        "screen_scroll" -> "Screen ghuma raha hu…"
+        "screen_global" -> "Phone ka button daba raha hu…"
         else -> "Kaam kar raha hu…"
     }
 
@@ -669,6 +674,9 @@ class AssistantAgent(
                 "Pakki seekh mile toh learning_add karo; kisi vishay " +
                 "par purani seekh learning_search se dekho. Mushkil " +
                 "ya bade faisle par ask_models se kai modelon ki rai " +
-                "le sakte ho — roz ke sawaal par nahi."
+                "le sakte ho — roz ke sawaal par nahi. Phone ki " +
+                "screen par kaam bole toh pehle screen_read, phir " +
+                "screen_tap/screen_type/screen_scroll; password " +
+                "kabhi mat mango aur password dabbe me type mat karo."
     }
 }

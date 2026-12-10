@@ -117,6 +117,8 @@ object GatewayServer {
                     respond(client, 200, "{\"status\":\"ok\",\"port\":$PORT}")
                 method == "POST" && path == "/v1/chat/completions" ->
                     chat(context, client, authorization, body)
+                method == "POST" && path == "/acp" ->
+                    acp(context, client, authorization, body)
                 else ->
                     respond(client, 404, errorJson("Darwaza nahi mila: $method $path"))
             }
@@ -193,6 +195,22 @@ object GatewayServer {
                 )
             )
         respond(client, 200, payload.toString())
+    }
+
+    /** ACP bridge (JSON-RPC) — token wahi jo chat darwaze ka hai. */
+    private fun acp(
+        context: Context,
+        client: Socket,
+        authorization: String,
+        body: String
+    ) {
+        val expected = "Bearer " + AssistantApp.from(context)
+            .settings.gatewayToken()
+        if (authorization != expected) {
+            respond(client, 401, errorJson("Token galat ya gayab hai."))
+            return
+        }
+        respond(client, 200, AcpBridge.handle(context, body))
     }
 
     private fun errorJson(message: String): String =
