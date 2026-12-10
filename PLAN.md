@@ -512,3 +512,48 @@ sawaal par ask_models). Phone saboot mile bina yeh hissa
 computer_use, Discord/Slack/WhatsApp darwaze, plugins/ACP —
 sab phone saboot ya user permission par atke; phone saboot
 par fix pehle.
+
+## 19. Discord/Slack darwaze + plugins (2026-12-11 raat, 04:03 run)
+
+- **Discord darwaza** (`gateway/ChatGateways.kt`): REST polling
+  (6s), chuna hua ek channel. Token Keystore tijori ke alag
+  slot me, channel id Settings me. Pairing Telegram wala hi:
+  "/pair CODE" bhejne wala malik, baaki sab chup-chaap ignore.
+  Pehli baar purane message par jawab nahi (sirf nishan).
+  Rate limit (429) par Discord ke kahe samay tak rukna.
+  Lambe jawab 1900-akshar tukdo me. Note: Developer Portal me
+  Message Content Intent chalu karna hoga, warna text khaali.
+- **Slack darwaza** (wahi file): conversations.history polling,
+  bot token header me, auth.test se apni pehchan (apne/system
+  message chhode jate hain), pairing + malik-only wahi niyam,
+  jawab chat.postMessage se 3500-akshar tukdo me. Bot ko
+  channel me bulana + channels:history/chat:write lagega.
+- **Plugins** (`plugins/Plugins.kt`): plugin = plugin.json
+  ghoshna (koi code nahi chalta) — naam, varnan, seema-band
+  prompt hidayat, tools (https URL par args JSON POST).
+  Tools `plugin__<naam>__<tool>` bankar milte hain, har call
+  par anumati lazmi (peeche apne aap mana). `plugin_list` /
+  `plugin_install` (https se laakar pehle jaanch, atomic
+  likhai) / `plugin_remove`. Seema 10 plugin × 10 tools;
+  toota plugin chup-chaap chhoda jata hai. Subagent ke liye
+  install/remove band.
+- Jobs/Engine jaanch me Telegram+Discord+Slack haal ki linein
+  (Telegram wali pehle chhuti thi, ab teeno). Service teeno
+  darwaze peeche thread me uthata hai; startup halka, agent
+  lazy. versionCode 13 / 0.13.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 45 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 378 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram, browser, BOARD/MCP, awaaz/skin,
+goal/delegate/plan, yaad/learning/MoA — aur ab Discord/Slack
+bot bana kar token+channel Settings me dalna + "/pair CODE",
+aur koi plugin jodkar uska tool chalana). Phone saboot mile
+bina yeh hissa "pura" nahi. Bache hisse: wake word,
+accessibility computer_use, WhatsApp darwaza (public webhook
+chahiye — phone par seedha mumkin nahi), ACP bridge — sab
+phone saboot ya user permission par atke; phone saboot par
+fix pehle.

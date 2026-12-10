@@ -200,6 +200,100 @@ class SettingsActivity : Activity() {
             column.addView(unpairButton)
         }
 
+        // Discord darwaza: Developer Portal se bot token +
+        // channel id. Message Content Intent chalu karna hoga.
+        column.addView(label("Discord bot token"))
+        val discordField = field(
+            "Bot token (khaali = Discord band)",
+            settings.discordBotToken, secret = true
+        )
+        column.addView(discordField)
+        column.addView(label("Discord channel id"))
+        val discordChannelField = field(
+            "Channel id (khaali = band)",
+            settings.discordChannelId, secret = false
+        )
+        column.addView(discordChannelField)
+        val discordPairNote = TextView(this).apply {
+            text = if (settings.discordOwnerId.isNotBlank()) {
+                "Discord: malik juda hai."
+            } else {
+                "Pairing: us channel me bhejo  /pair ${settings.discordPairCode()}"
+            }
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 16, 0, 8)
+        }
+        column.addView(discordPairNote)
+        if (settings.discordOwnerId.isNotBlank()) {
+            val discordUnpair = Button(this).apply {
+                text = "DISCORD PAIRING TODO"
+                setTextColor(Theme.textPrimary)
+                background = Theme.rounded(Theme.surface, 20f)
+                setPadding(32, 24, 32, 24)
+                setOnClickListener {
+                    try {
+                        settings.resetDiscordPairing()
+                        discordPairNote.text = "Pairing: us channel me " +
+                            "bhejo  /pair ${settings.discordPairCode()}"
+                        Toast.makeText(
+                            this@SettingsActivity, "Pairing tut gayi",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            column.addView(discordUnpair)
+        }
+
+        // Slack darwaza: bot token (xoxb-...) + channel id.
+        // Bot ko channel me bulana hoga.
+        column.addView(label("Slack bot token"))
+        val slackField = field(
+            "Bot token (khaali = Slack band)",
+            settings.slackBotToken, secret = true
+        )
+        column.addView(slackField)
+        column.addView(label("Slack channel id"))
+        val slackChannelField = field(
+            "Channel id (khaali = band)",
+            settings.slackChannelId, secret = false
+        )
+        column.addView(slackChannelField)
+        val slackPairNote = TextView(this).apply {
+            text = if (settings.slackOwnerId.isNotBlank()) {
+                "Slack: malik juda hai."
+            } else {
+                "Pairing: us channel me bhejo  /pair ${settings.slackPairCode()}"
+            }
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 16, 0, 8)
+        }
+        column.addView(slackPairNote)
+        if (settings.slackOwnerId.isNotBlank()) {
+            val slackUnpair = Button(this).apply {
+                text = "SLACK PAIRING TODO"
+                setTextColor(Theme.textPrimary)
+                background = Theme.rounded(Theme.surface, 20f)
+                setPadding(32, 24, 32, 24)
+                setOnClickListener {
+                    try {
+                        settings.resetSlackPairing()
+                        slackPairNote.text = "Pairing: us channel me " +
+                            "bhejo  /pair ${settings.slackPairCode()}"
+                        Toast.makeText(
+                            this@SettingsActivity, "Pairing tut gayi",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            column.addView(slackUnpair)
+        }
+
         // Awaaz + skin (Phase 9): tap karke badlo, save par pakka.
         var voiceOn = settings.voiceReply
         val voiceButton = Button(this).apply {
@@ -276,6 +370,14 @@ class SettingsActivity : Activity() {
                     settings.providerKindId = chosenKindId
                     settings.telegramBotToken =
                         telegramField.text?.toString().orEmpty()
+                    settings.discordBotToken =
+                        discordField.text?.toString().orEmpty()
+                    settings.discordChannelId =
+                        discordChannelField.text?.toString().orEmpty()
+                    settings.slackBotToken =
+                        slackField.text?.toString().orEmpty()
+                    settings.slackChannelId =
+                        slackChannelField.text?.toString().orEmpty()
                     settings.voiceReply = voiceOn
                     settings.backgroundReview = reviewOn
                     settings.skinId = Theme.skins[skinIndex].id

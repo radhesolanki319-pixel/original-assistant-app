@@ -13,6 +13,8 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.gateway.DiscordGateway
+import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
 import com.radhe.assistant.tools.formatTime
 
@@ -126,6 +128,9 @@ class JobsActivity : Activity() {
             text = "Engine jaanch\n" +
                 "Gateway server: $haal — http://127.0.0.1:${GatewayServer.PORT}\n" +
                 "Token: $token\n" +
+                TelegramGateway.statusLine(this@JobsActivity) + "\n" +
+                DiscordGateway.statusLine(this@JobsActivity) + "\n" +
+                SlackGateway.statusLine(this@JobsActivity) + "\n" +
                 "Model: ${app.settings.model.ifBlank { "(set nahi)" }}"
             textSize = 13f
             setTextColor(Theme.textMuted)

@@ -131,6 +131,107 @@ class SettingsStore(context: Context) {
         rotateTelegramPairCode()
     }
 
+    // ---- Discord darwaza (Phase 6 bacha hissa) ----
+    // Token tijori me; channel id saadi setting hai (khaali save
+    // se band ho sakta hai, aux model ki tarah). Malik pairing
+    // code se banta hai, Telegram wala hi niyam.
+
+    var discordBotToken: String
+        get() = vault.get(KeyVault.SLOT_DISCORD)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_DISCORD)
+            }
+        }
+
+    var discordChannelId: String
+        get() = prefs.getString(KEY_DISCORD_CHANNEL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_DISCORD_CHANNEL, value.trim()).apply()
+        }
+
+    /** Malik ka Discord user id; khaali = pairing baki. */
+    var discordOwnerId: String
+        get() = prefs.getString(KEY_DISCORD_OWNER, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_DISCORD_OWNER, value.trim()).apply()
+        }
+
+    /** Aakhri padha message id — dohra jawab na jaye. */
+    var discordLastMessageId: String
+        get() = prefs.getString(KEY_DISCORD_LAST, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_DISCORD_LAST, value.trim()).apply()
+        }
+
+    @Synchronized
+    fun discordPairCode(): String {
+        val existing = prefs.getString(KEY_DISCORD_PAIR, "") ?: ""
+        if (existing.isNotBlank()) return existing
+        return rotateDiscordPairCode()
+    }
+
+    @Synchronized
+    fun rotateDiscordPairCode(): String {
+        val fresh = (100000..999999).random().toString()
+        prefs.edit().putString(KEY_DISCORD_PAIR, fresh).apply()
+        return fresh
+    }
+
+    fun resetDiscordPairing() {
+        discordOwnerId = ""
+        rotateDiscordPairCode()
+    }
+
+    // ---- Slack darwaza (Phase 6 bacha hissa) ----
+
+    var slackBotToken: String
+        get() = vault.get(KeyVault.SLOT_SLACK)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_SLACK)
+            }
+        }
+
+    var slackChannelId: String
+        get() = prefs.getString(KEY_SLACK_CHANNEL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_SLACK_CHANNEL, value.trim()).apply()
+        }
+
+    /** Malik ka Slack user id; khaali = pairing baki. */
+    var slackOwnerId: String
+        get() = prefs.getString(KEY_SLACK_OWNER, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_SLACK_OWNER, value.trim()).apply()
+        }
+
+    /** Aakhri padhe message ka ts — dohra jawab na jaye. */
+    var slackLastTs: String
+        get() = prefs.getString(KEY_SLACK_LAST, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_SLACK_LAST, value.trim()).apply()
+        }
+
+    @Synchronized
+    fun slackPairCode(): String {
+        val existing = prefs.getString(KEY_SLACK_PAIR, "") ?: ""
+        if (existing.isNotBlank()) return existing
+        return rotateSlackPairCode()
+    }
+
+    @Synchronized
+    fun rotateSlackPairCode(): String {
+        val fresh = (100000..999999).random().toString()
+        prefs.edit().putString(KEY_SLACK_PAIR, fresh).apply()
+        return fresh
+    }
+
+    fun resetSlackPairing() {
+        slackOwnerId = ""
+        rotateSlackPairCode()
+    }
+
     /**
      * Chhota (auxiliary) model — saar aur session-naam jaise
      * peeche ke kaam ke liye, usi provider/key par. Khaali ho
@@ -237,5 +338,13 @@ class SettingsStore(context: Context) {
         private const val KEY_SKIN = "skin_id"
         private const val KEY_BACKGROUND_REVIEW = "background_review"
         private const val KEY_MOA_MODELS = "moa_models"
+        private const val KEY_DISCORD_CHANNEL = "discord_channel_id"
+        private const val KEY_DISCORD_OWNER = "discord_owner_id"
+        private const val KEY_DISCORD_LAST = "discord_last_message_id"
+        private const val KEY_DISCORD_PAIR = "discord_pair_code"
+        private const val KEY_SLACK_CHANNEL = "slack_channel_id"
+        private const val KEY_SLACK_OWNER = "slack_owner_id"
+        private const val KEY_SLACK_LAST = "slack_last_ts"
+        private const val KEY_SLACK_PAIR = "slack_pair_code"
     }
 }

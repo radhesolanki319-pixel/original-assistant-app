@@ -26,6 +26,10 @@ import com.radhe.assistant.memory.LearningDeleteTool
 import com.radhe.assistant.memory.LearningListTool
 import com.radhe.assistant.memory.LearningSearchTool
 import com.radhe.assistant.mcp.mcpRemoteTools
+import com.radhe.assistant.plugins.PluginInstallTool
+import com.radhe.assistant.plugins.PluginListTool
+import com.radhe.assistant.plugins.PluginRemoveTool
+import com.radhe.assistant.plugins.pluginTools
 
 /**
  * App ke apne auzaar — Phase 2 ki pehli fauj.
@@ -83,7 +87,10 @@ class BuiltinToolRegistry(
             LearningAddTool(appContext),
             LearningSearchTool(appContext),
             LearningListTool(appContext),
-            LearningDeleteTool(appContext)
+            LearningDeleteTool(appContext),
+            PluginListTool(appContext),
+            PluginInstallTool(appContext),
+            PluginRemoveTool(appContext)
         ) + memoryTools() + agentTools()
     }
 
@@ -120,7 +127,7 @@ class BuiltinToolRegistry(
     // naya server judte hi agle message se uske tools milte hain,
     // bina app band kiye. Network yaha kabhi nahi lagta.
     override fun all(): List<Tool> = try {
-        tools + mcpRemoteTools(appContext)
+        tools + mcpRemoteTools(appContext) + pluginTools(appContext)
     } catch (ignored: Throwable) {
         emptyList()
     }

@@ -38,6 +38,9 @@ class AssistantApp : Application() {
             },
             learningSink = { topic, lesson ->
                 com.radhe.assistant.memory.LearningStore.add(this, topic, lesson)
+            },
+            pluginsBlock = {
+                com.radhe.assistant.plugins.PluginStore.promptBlock(this)
             }
         )
     }

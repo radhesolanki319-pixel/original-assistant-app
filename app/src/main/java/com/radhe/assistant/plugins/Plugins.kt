@@ -1,0 +1,333 @@
+package com.radhe.assistant.plugins
+
+import android.content.Context
+import com.radhe.assistant.tools.Tool
+import com.radhe.assistant.tools.ToolArgs
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Plugins (Phase 8 ka bacha hissa) — bahari kaam jodne ka
+ * saada, surakshit tareeka.
+ *
+ * Plugin = filesDir/plugins/<naam>/plugin.json:
+ * {
+ *   "name": "mausam",
+ *   "description": "Mausam batane wala plugin",
+ *   "prompt": "Mausam puche toh mausam plugin use karo.",
+ *   "tools": [{
+ *     "name": "aaj_ka",
+ *     "description": "Aaj ka mausam",
+ *     "url": "https://example.com/mausam",
+ *     "parameters": {"type":"object","properties":{...}}
+ *   }]
+ * }
+ *
+ * Suraksha niyam:
+ * - Plugin koi code nahi chalata — sirf ghoshna hai. Tool
+ *   chalne par args JSON POST se usi URL par jata hai.
+ * - Sirf https (ya phone ke andar ka 127.0.0.1) URL chalega.
+ * - Har plugin tool par user ki anumati lazmi — peeche
+ *   (cron/Telegram/Discord/Slack) handler na hone se apne
+ *   aap mana. Bina dekhe bahari call kabhi nahi.
+ * - Seema: 10 plugin, plugin par 10 tools, prompt hissa
+ *   seema-band. Toota plugin chup-chaap chhod diya jata hai,
+ *   app kabhi nahi girti. Startup par kuch nahi padha jata —
+ *   suchi pehle message par banti hai.
+ */
+
+data class PluginToolSpec(
+    val plugin: String,
+    val tool: String,
+    val description: String,
+    val url: String,
+    val parametersJson: String
+)
+
+data class PluginSpec(
+    val name: String,
+    val description: String,
+    val prompt: String,
+    val tools: List<PluginToolSpec>
+)
+
+object PluginStore {
+
+    private const val MAX_PLUGINS = 10
+    private const val MAX_TOOLS_PER_PLUGIN = 10
+    private const val MAX_PROMPT_CHARS = 500
+    private const val MAX_TOTAL_PROMPT_CHARS = 2_000
+
+    fun dir(context: Context): File =
+        File(context.applicationContext.filesDir, "plugins")
+
+    /** Saare sahi plugin — toote wale chhod diye jate hain. */
+    fun list(context: Context): List<PluginSpec> = try {
+        val root = dir(context)
+        val folders = root.listFiles { file -> file.isDirectory }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        folders.take(MAX_PLUGINS).mapNotNull { folder ->
+            try {
+                parse(File(folder, "plugin.json").readText())
+            } catch (ignored: Throwable) {
+                null
+            }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    /** Ek plugin.json ka text jaancho; galat ho toh null. */
+    fun parse(raw: String): PluginSpec? {
+        if (raw.length > 64_000) return null
+        val json = try {
+            JSONObject(raw)
+        } catch (ignored: Throwable) {
+            return null
+        }
+        val name = cleanName(json.optString("name", ""))
+        if (name.isBlank()) return null
+        val toolsJson = json.optJSONArray("tools") ?: JSONArray()
+        val tools = mutableListOf<PluginToolSpec>()
+        for (i in 0 until minOf(toolsJson.length(), MAX_TOOLS_PER_PLUGIN)) {
+            val item = toolsJson.optJSONObject(i) ?: continue
+            val toolName = cleanName(item.optString("name", ""))
+            val url = item.optString("url", "").trim()
+            if (toolName.isBlank() || !urlAllowed(url)) continue
+            val params = item.optJSONObject("parameters")?.toString()
+                ?: "{\"type\":\"object\",\"properties\":{}}"
+            tools.add(
+                PluginToolSpec(
+                    plugin = name,
+                    tool = toolName,
+                    description = item.optString("description", "")
+                        .take(500)
+                        .ifBlank { "$name plugin ka $toolName kaam" },
+                    url = url,
+                    parametersJson = params
+                )
+            )
+        }
+        if (tools.isEmpty() && json.optString("prompt", "").isBlank()) {
+            return null
+        }
+        return PluginSpec(
+            name = name,
+            description = json.optString("description", "").take(500),
+            prompt = json.optString("prompt", "").take(MAX_PROMPT_CHARS),
+            tools = tools
+        )
+    }
+
+    /** Naam sirf chhote akshar/ank/underscore — tool naam surakshit. */
+    fun cleanName(raw: String): String =
+        raw.trim().lowercase()
+            .replace(Regex("[^a-z0-9_]"), "_")
+            .trim('_')
+            .take(32)
+
+    fun urlAllowed(url: String): Boolean =
+        url.startsWith("https://") ||
+            url.startsWith("http://127.0.0.1") ||
+            url.startsWith("http://localhost")
+
+    /** Plugin ke prompt hisse — seema-band, system prompt ke liye. */
+    fun promptBlock(context: Context): String = try {
+        val parts = list(context)
+            .map { it.prompt.trim() }
+            .filter { it.isNotBlank() }
+        if (parts.isEmpty()) {
+            ""
+        } else {
+            "\n\nPlugins ki hidayat:\n" +
+                parts.joinToString("\n").take(MAX_TOTAL_PROMPT_CHARS)
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+}
+
+/** Plugin ke tools agent ke auzaar bankar — har call par anumati. */
+fun pluginTools(context: Context): List<Tool> = try {
+    PluginStore.list(context).flatMap { plugin ->
+        plugin.tools.map { spec -> PluginRemoteTool(spec) }
+    }
+} catch (ignored: Throwable) {
+    emptyList()
+}
+
+class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
+    override val name: String = "plugin__${spec.plugin}__${spec.tool}"
+    override val description: String =
+        "[Plugin ${spec.plugin}] ${spec.description}"
+    override val parametersJson: String = spec.parametersJson
+    override val needsApproval: Boolean = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Plugin '${spec.plugin}' ka '${spec.tool}' chalau? " +
+            "(${spec.url})"
+
+    override suspend fun run(argsJson: String): String {
+        if (!PluginStore.urlAllowed(spec.url)) {
+            return "Plugin ka pata surakshit nahi hai, nahi chalaya."
+        }
+        return try {
+            val http = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+            val body = JSONObject()
+                .put("plugin", spec.plugin)
+                .put("tool", spec.tool)
+                .put(
+                    "args",
+                    try {
+                        JSONObject(argsJson.ifBlank { "{}" })
+                    } catch (ignored: Throwable) {
+                        JSONObject()
+                    }
+                )
+            val request = Request.Builder()
+                .url(spec.url)
+                .post(body.toString().toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    "Plugin ne mana kiya (HTTP ${response.code})."
+                } else {
+                    raw.take(8_000).ifBlank { "(plugin ka khaali jawab)" }
+                }
+            }
+        } catch (error: Throwable) {
+            "Plugin nahi chala: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    private companion object {
+        val JSON_MEDIA = "application/json".toMediaType()
+    }
+}
+
+class PluginListTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "plugin_list"
+    override val description =
+        "Jude hue plugins ki suchi dekho. Plugin ek plugin.json " +
+            "ghoshna hai (koi code nahi chalta); uske tools " +
+            "plugin__<naam>__<tool> bankar milte hain aur har " +
+            "call par user ki anumati lagti hai."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{}}"
+
+    override suspend fun run(argsJson: String): String {
+        val plugins = PluginStore.list(appContext)
+        if (plugins.isEmpty()) {
+            return "Abhi koi plugin nahi juda hai. plugin_install " +
+                "se kisi https plugin.json ka pata dekar jod " +
+                "sakte ho (user ki anumati lagegi)."
+        }
+        return plugins.joinToString("\n") { plugin ->
+            "- ${plugin.name}: ${plugin.description} " +
+                "(tools: ${plugin.tools.joinToString { it.tool }})"
+        }
+    }
+}
+
+class PluginInstallTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "plugin_install"
+    override val description =
+        "Https pate se plugin.json laakar plugin jodo. Pehle " +
+            "ghoshna jaanchi jati hai — toota ya asurakshit " +
+            "plugin nahi judta. User ki anumati lazmi hai."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{\"url\":" +
+            "{\"type\":\"string\",\"description\":" +
+            "\"plugin.json ka https pata\"}},\"required\":[\"url\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Plugin jodu? (${ToolArgs.string(ToolArgs.parse(argsJson), "url")})"
+
+    override suspend fun run(argsJson: String): String {
+        val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
+        if (!PluginStore.urlAllowed(url)) {
+            return "Sirf https pata chalega."
+        }
+        val raw = try {
+            val http = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+            val request = Request.Builder().url(url).get().build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return "Plugin nahi mila (HTTP ${response.code})."
+                }
+                response.body?.string().orEmpty()
+            }
+        } catch (error: Throwable) {
+            return "Plugin laane me galti: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+        val spec = PluginStore.parse(raw)
+            ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
+        return try {
+            val folder = File(PluginStore.dir(appContext), spec.name)
+            folder.mkdirs()
+            // Atomic likhai: pehle asthayi file, phir naam badlo.
+            val temp = File(folder, "plugin.json.tmp")
+            temp.writeText(raw)
+            val target = File(folder, "plugin.json")
+            if (!temp.renameTo(target)) {
+                target.writeText(raw)
+                temp.delete()
+            }
+            "Plugin '${spec.name}' jud gaya " +
+                "(${spec.tools.size} tools). Agle message se " +
+                "uske tools uplabdh honge."
+        } catch (error: Throwable) {
+            "Plugin rakhne me galti: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+}
+
+class PluginRemoveTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "plugin_remove"
+    override val description = "Juda hua plugin hatao."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{\"name\":" +
+            "{\"type\":\"string\",\"description\":\"Plugin ka naam\"}}," +
+            "\"required\":[\"name\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Plugin '${ToolArgs.string(ToolArgs.parse(argsJson), "name")}' hata du?"
+
+    override suspend fun run(argsJson: String): String {
+        val name = PluginStore.cleanName(ToolArgs.string(ToolArgs.parse(argsJson), "name"))
+        if (name.isBlank()) return "Plugin ka naam batao."
+        return try {
+            val folder = File(PluginStore.dir(appContext), name)
+            if (!folder.exists()) {
+                "Is naam ka plugin nahi hai."
+            } else {
+                folder.deleteRecursively()
+                "Plugin '$name' hat gaya."
+            }
+        } catch (error: Throwable) {
+            "Plugin hatane me galti: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+}

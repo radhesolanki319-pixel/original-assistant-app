@@ -13,6 +13,8 @@ import android.app.PendingIntent
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.gateway.DiscordGateway
+import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
 import com.radhe.assistant.ui.ChatActivity
 
@@ -52,6 +54,14 @@ class AssistantService : Service() {
             }
             try {
                 TelegramGateway.start(this)
+            } catch (ignored: Throwable) {
+            }
+            try {
+                DiscordGateway.start(this)
+            } catch (ignored: Throwable) {
+            }
+            try {
+                SlackGateway.start(this)
             } catch (ignored: Throwable) {
             }
             try {

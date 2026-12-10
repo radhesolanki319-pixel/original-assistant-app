@@ -49,7 +49,8 @@ class AssistantAgent(
     private val memory: MemoryFiles? = null,
     private val goalsBlock: () -> String = { "" },
     private val learningsBlock: () -> String = { "" },
-    private val learningSink: (String, String) -> Unit = { _, _ -> }
+    private val learningSink: (String, String) -> Unit = { _, _ -> },
+    private val pluginsBlock: () -> String = { "" }
 ) : AgentEngine {
 
     @Volatile
@@ -141,10 +142,15 @@ class AssistantAgent(
         } catch (ignored: Throwable) {
             ""
         }
+        val plugins = try {
+            pluginsBlock()
+        } catch (ignored: Throwable) {
+            ""
+        }
         messages.add(
             ChatMessage(
                 role = "system",
-                content = SYSTEM_PROMPT + memoryBlock + goals + learnings
+                content = SYSTEM_PROMPT + memoryBlock + goals + learnings + plugins
             )
         )
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
@@ -603,6 +609,9 @@ class AssistantAgent(
         "learning_add" -> "Seekh rakh raha hu…"
         "learning_search", "learning_list" -> "Purani seekh dekh raha hu…"
         "learning_delete" -> "Seekh hata raha hu…"
+        "plugin_list" -> "Plugins dekh raha hu…"
+        "plugin_install" -> "Plugin jod raha hu…"
+        "plugin_remove" -> "Plugin hata raha hu…"
         else -> "Kaam kar raha hu…"
     }
 
