@@ -16,6 +16,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.voice.VoiceEngine
+import com.radhe.assistant.voice.WakeWordEngine
 import android.speech.RecognizerIntent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -69,6 +70,40 @@ class ChatActivity : Activity() {
             AssistantService.start(this)
         } catch (error: Throwable) {
             CrashRecorder.record(this, "AssistantService.start", error)
+        }
+        handleWakeIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        try {
+            setIntent(intent)
+            if (intent != null) handleWakeIntent(intent)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Wake word se khule toh: saath suna kaam seedha bhejo,
+     * warna mic kholo taaki user bol sake. Ek baar hi chale —
+     * extra saaf kar dete hain, ghumne par dohra nahi hoga.
+     */
+    private fun handleWakeIntent(intent: Intent?) {
+        try {
+            if (intent == null) return
+            val command = intent.getStringExtra(EXTRA_WAKE_COMMAND)
+            val listen = intent.getBooleanExtra(EXTRA_WAKE_LISTEN, false)
+            if (command == null && !listen) return
+            intent.removeExtra(EXTRA_WAKE_COMMAND)
+            intent.removeExtra(EXTRA_WAKE_LISTEN)
+            if (!command.isNullOrBlank()) {
+                input.setText(command)
+                sendCurrentMessage()
+            } else if (listen) {
+                // "Haan, bolo" ki awaaz khatm hone ka chhota viram.
+                input.postDelayed({ startListening() }, 900L)
+            }
+        } catch (ignored: Throwable) {
         }
     }
 
@@ -298,6 +333,7 @@ class ChatActivity : Activity() {
     /** Mic: phone ki apni sunne wali screen; suna hua seedha bhejo. */
     private fun startListening() {
         try {
+            WakeWordEngine.pauseFor(30_000L)
             VoiceEngine.stop()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -422,5 +458,7 @@ class ChatActivity : Activity() {
 
     companion object {
         private const val REQUEST_SPEECH = 77
+        const val EXTRA_WAKE_COMMAND = "wake_command"
+        const val EXTRA_WAKE_LISTEN = "wake_listen"
     }
 }

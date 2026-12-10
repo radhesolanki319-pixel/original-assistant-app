@@ -17,6 +17,7 @@ import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ProviderProfiles
+import com.radhe.assistant.voice.WakeWordEngine
 
 /**
  * Settings — provider URL, model, key. Sirf user bharega.
@@ -297,6 +298,44 @@ class SettingsActivity : Activity() {
             column.addView(slackUnpair)
         }
 
+        // WhatsApp darwaza: Cloud API token + phone number id +
+        // malik ka number. Webhook ke liye HTTPS tunnel lagega jo
+        // 127.0.0.1:8643/whatsapp/webhook par bheje — Meta seedha
+        // phone tak nahi aata.
+        column.addView(label("WhatsApp token (Cloud API)"))
+        val whatsappField = field(
+            "Token (khaali = WhatsApp band)",
+            settings.whatsappToken, secret = true
+        )
+        column.addView(whatsappField)
+        column.addView(label("WhatsApp phone number id"))
+        val whatsappPhoneIdField = field(
+            "Phone number id (Meta dashboard se)",
+            settings.whatsappPhoneNumberId, secret = false
+        )
+        column.addView(whatsappPhoneIdField)
+        column.addView(label("WhatsApp malik ka number (desh code ke saath)"))
+        val whatsappOwnerField = field(
+            "Jaise 91XXXXXXXXXX (khaali = sab ignore)",
+            settings.whatsappOwnerNumber, secret = false
+        )
+        column.addView(whatsappOwnerField)
+        column.addView(label("WhatsApp app secret (signature jaanch ke liye)"))
+        val whatsappSecretField = field(
+            "App secret (khaali = signature jaanch band)",
+            settings.whatsappAppSecret, secret = true
+        )
+        column.addView(whatsappSecretField)
+        val whatsappNote = TextView(this).apply {
+            text = "Webhook verify token (Meta dashboard me dalna): " +
+                settings.whatsappVerifyToken() +
+                "\nPata: tunnel se /whatsapp/webhook par bhejo."
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 16, 0, 8)
+        }
+        column.addView(whatsappNote)
+
         // Awaaz + skin (Phase 9): tap karke badlo, save par pakka.
         var voiceOn = settings.voiceReply
         val voiceButton = Button(this).apply {
@@ -311,6 +350,41 @@ class SettingsActivity : Activity() {
         }
         column.addView(label("Awaaz (mic chat screen par BOLO button hai)"))
         column.addView(voiceButton)
+
+        // Wake word: default band. Chalu karne par mic anumati
+        // mangi jayegi. Battery lagegi — saaf likha hai.
+        var wakeOn = settings.wakeWordEnabled
+        val wakeButton = Button(this).apply {
+            text = if (wakeOn) "Wake word: CHALU" else "Wake word: BAND"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                wakeOn = !wakeOn
+                text = if (wakeOn) "Wake word: CHALU" else "Wake word: BAND"
+                if (wakeOn && !WakeWordEngine.hasMicPermission(
+                        this@SettingsActivity
+                    )
+                ) {
+                    try {
+                        requestPermissions(
+                            arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                            88
+                        )
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+        }
+        column.addView(
+            label("Wake word — naam bolo, app jagegi (battery lagegi)")
+        )
+        column.addView(wakeButton)
+        val wakePhraseField = field(
+            "Jagane wala shabd (khaali = hey assistant)",
+            settings.wakePhrase, secret = false
+        )
+        column.addView(wakePhraseField)
 
         var skinIndex = Theme.skins.indexOfFirst { it.id == settings.skinId }
             .takeIf { it >= 0 } ?: 0
@@ -416,10 +490,22 @@ class SettingsActivity : Activity() {
                         slackField.text?.toString().orEmpty()
                     settings.slackChannelId =
                         slackChannelField.text?.toString().orEmpty()
+                    settings.whatsappToken =
+                        whatsappField.text?.toString().orEmpty()
+                    settings.whatsappPhoneNumberId =
+                        whatsappPhoneIdField.text?.toString().orEmpty()
+                    settings.whatsappOwnerNumber =
+                        whatsappOwnerField.text?.toString().orEmpty()
+                    settings.whatsappAppSecret =
+                        whatsappSecretField.text?.toString().orEmpty()
+                    settings.wakeWordEnabled = wakeOn
+                    settings.wakePhrase =
+                        wakePhraseField.text?.toString().orEmpty()
                     settings.voiceReply = voiceOn
                     settings.backgroundReview = reviewOn
                     settings.skinId = Theme.skins[skinIndex].id
                     Theme.apply(settings.skinId)
+                    WakeWordEngine.refresh(this@SettingsActivity)
                     Toast.makeText(
                         this@SettingsActivity, "Save ho gaya", Toast.LENGTH_SHORT
                     ).show()

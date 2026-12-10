@@ -16,6 +16,8 @@ import com.radhe.assistant.gateway.GatewayServer
 import com.radhe.assistant.gateway.DiscordGateway
 import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
+import com.radhe.assistant.gateway.WhatsAppGateway
+import com.radhe.assistant.voice.WakeWordEngine
 import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.tools.formatTime
 
@@ -132,6 +134,8 @@ class JobsActivity : Activity() {
                 TelegramGateway.statusLine(this@JobsActivity) + "\n" +
                 DiscordGateway.statusLine(this@JobsActivity) + "\n" +
                 SlackGateway.statusLine(this@JobsActivity) + "\n" +
+                WhatsAppGateway.statusLine(this@JobsActivity) + "\n" +
+                WakeWordEngine.statusLine(this@JobsActivity) + "\n" +
                 "ACP darwaza: POST /acp (wahi token)\n" +
                 "Screen control: " +
                 (if (ScreenControlService.isRunning) "CHALU" else "band") +

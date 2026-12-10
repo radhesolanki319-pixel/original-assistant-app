@@ -595,3 +595,49 @@ falana button dabao" wala kaam). Phone saboot mile bina yeh
 hissa "pura" nahi. Bache hisse: wake word (mic permission +
 asal test lagega), WhatsApp darwaza (public webhook chahiye —
 phone par seedha mumkin nahi). Phone saboot par fix pehle.
+
+## 21. Wake word + WhatsApp darwaza (2026-12-11 raat, 05:03 run)
+
+- **Wake word** (`voice/WakeWordEngine.kt`): default BAND,
+  Settings se chalu + mic anumati (RECORD_AUDIO) lazmi.
+  Phone ki SpeechRecognizer baar-baar sunti hai (koi recording
+  nahi rakhi jati); galti par backoff — restart toofan nahi.
+  Shabd Settings me badal sakte ho (khaali = "hey assistant";
+  Devanagari roop bhi pehchana jata hai). Jagte hi chat khulti
+  hai — saath suna kaam seedha message, warna "Haan, bolo" +
+  mic. Apni awaaz/chat mic khud ko dobara nahi jagati (viram).
+  Service me microphone type sirf chalu+anumati par (Android 14
+  crash jaal); roka jaye toh saadi service. Battery lagegi —
+  Settings me saaf likha hai.
+- **WhatsApp darwaza** (`gateway/WhatsAppGateway.kt`): Cloud API
+  webhook gateway par — GET verify (hub.challenge, verify token
+  Settings me dikhta hai), POST par app secret ho toh
+  X-Hub-Signature-256 jaanch lazmi, sirf malik ka number
+  (Settings), message id se dohra rok, Meta ko turant 200,
+  jawab Graph API se 4000-akshar tukdo me, token header me.
+  **Imaandar seema:** Meta seedha phone tak nahi aata — beech
+  me HTTPS tunnel/relay lagega jo 127.0.0.1:8643/whatsapp/
+  webhook par bheje; tunnel user ki pasand se.
+- Gateway ab kachche byte padhta hai — Hindi (UTF-8) body
+  Content-Length se atakti thi, woh jaal bhi theek.
+- Jobs/Engine jaanch me WhatsApp + wake word haal ki linein.
+  versionCode 15 / 0.15.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 50 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 406 classes, sirf purani onBackPressed warning.
+Wake milan (Angrezi + Devanagari + apna shabd) aur WhatsApp
+signature ke alag test pass. Saaf key grep: 0 hits.
+Antigravity (agy) se dusri rai li gayi — wahi jaal (mic
+anumati, FGS type, restart toofan, signature, malik-only)
+code me pehle se sambhale gaye. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram, browser, BOARD/MCP, awaaz/skin,
+goal/delegate/plan, yaad/learning/MoA, Discord/Slack/plugin,
+screen control — aur ab Settings se wake word chalu karke
+"hey assistant" bolna; WhatsApp ke liye Meta app + tunnel).
+Phone saboot mile bina yeh hissa "pura" nahi. Bache hisse
+ab sirf phone saboot / user setup par atke hain — koi bada
+phase bacha nahi; agla kaam phone saboot par fix, phir
+205 ginati ki antim jaanch.

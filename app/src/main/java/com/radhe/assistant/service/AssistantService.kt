@@ -17,6 +17,8 @@ import com.radhe.assistant.gateway.DiscordGateway
 import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
 import com.radhe.assistant.ui.ChatActivity
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.voice.WakeWordEngine
 
 /**
  * Peeche zinda rehne wali service.
@@ -34,11 +36,28 @@ class AssistantService : Service() {
             createChannel()
             val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                )
+                var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                try {
+                    val settings = AssistantApp.from(this).settings
+                    if (settings.wakeWordEnabled &&
+                        WakeWordEngine.hasMicPermission(this) &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ) {
+                        type = type or
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    }
+                } catch (ignored: Throwable) {
+                }
+                try {
+                    startForeground(NOTIFICATION_ID, notification, type)
+                } catch (ignored: Throwable) {
+                    // Mic type roka jaye toh saadi service hi sahi —
+                    // app kabhi is wajah se band nahi hogi.
+                    startForeground(
+                        NOTIFICATION_ID, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    )
+                }
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -66,6 +85,12 @@ class AssistantService : Service() {
             }
             try {
                 CronScheduler.scheduleAll(this)
+            } catch (ignored: Throwable) {
+            }
+            try {
+                // Wake word default band hai; chalu+anumati ho
+                // tabhi sunna shuru hoga (main thread par).
+                WakeWordEngine.refresh(this)
             } catch (ignored: Throwable) {
             }
         }.apply { isDaemon = true; start() }

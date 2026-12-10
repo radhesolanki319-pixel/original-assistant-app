@@ -8,8 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -27,6 +26,8 @@ import java.nio.charset.StandardCharsets
  * - GET  /health              -> {"status":"ok"} (token bina, sirf zinda jaanch)
  * - POST /v1/chat/completions -> OpenAI jaisa aakar, aakhri user
  *   message agent ko jata hai, jawab wapas. Streaming abhi nahi.
+ * - GET/POST /whatsapp/webhook -> WhatsApp Cloud webhook
+ *   (verify token + signature + malik number; tunnel lagega).
  *
  * Koi bhaari library nahi — ServerSocket seedha. Har connection
  * apne thread par, Throwable jaal me; server gire toh app nahi
@@ -78,39 +79,47 @@ object GatewayServer {
     private fun handle(context: Context, client: Socket) {
         try {
             client.soTimeout = 30_000
-            val reader = BufferedReader(
-                InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8)
-            )
-            val requestLine = reader.readLine() ?: return
+            // Kachche byte padho: Content-Length byte me hota hai,
+            // Hindi (UTF-8) body akshar gin kar padhne se atakti thi.
+            val input = BufferedInputStream(client.getInputStream())
+            val requestLine = readLineBytes(input) ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
             val method = parts[0]
             val path = parts[1].substringBefore("?")
+            val query = parts[1].substringAfter("?", "")
 
             var contentLength = 0
             var authorization = ""
+            var signature = ""
             while (true) {
-                val line = reader.readLine() ?: break
+                val line = readLineBytes(input) ?: break
                 if (line.isEmpty()) break
                 val lower = line.lowercase()
-                if (lower.startsWith("content-length:")) {
-                    contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
-                } else if (lower.startsWith("authorization:")) {
-                    authorization = line.substringAfter(":").trim()
+                when {
+                    lower.startsWith("content-length:") ->
+                        contentLength =
+                            line.substringAfter(":").trim().toIntOrNull() ?: 0
+                    lower.startsWith("authorization:") ->
+                        authorization = line.substringAfter(":").trim()
+                    lower.startsWith("x-hub-signature-256:") ->
+                        signature = line.substringAfter(":").trim()
                 }
             }
-            val body = if (contentLength > 0) {
-                val buffer = CharArray(contentLength.coerceAtMost(MAX_BODY_CHARS))
+            val bodyBytes = if (contentLength > 0) {
+                val wanted = contentLength.coerceAtMost(MAX_BODY_CHARS)
+                val buffer = ByteArray(wanted)
                 var read = 0
-                while (read < buffer.size) {
-                    val n = reader.read(buffer, read, buffer.size - read)
+                while (read < wanted) {
+                    val n = input.read(buffer, read, wanted - read)
                     if (n < 0) break
                     read += n
                 }
-                String(buffer, 0, read)
+                buffer.copyOf(read)
             } else {
-                ""
+                ByteArray(0)
             }
+            val body = String(bodyBytes, StandardCharsets.UTF_8)
 
             when {
                 method == "GET" && path == "/health" ->
@@ -119,6 +128,24 @@ object GatewayServer {
                     chat(context, client, authorization, body)
                 method == "POST" && path == "/acp" ->
                     acp(context, client, authorization, body)
+                method == "GET" && path == "/whatsapp/webhook" -> {
+                    val challenge =
+                        WhatsAppGateway.verifyChallenge(context, query)
+                    if (challenge == null) {
+                        respond(client, 403, errorJson("Verify token galat hai."))
+                    } else {
+                        respond(client, 200, challenge)
+                    }
+                }
+                method == "POST" && path == "/whatsapp/webhook" -> {
+                    val accepted =
+                        WhatsAppGateway.onWebhook(context, body, signature)
+                    if (accepted) {
+                        respond(client, 200, "{\"status\":\"ok\"}")
+                    } else {
+                        respond(client, 403, errorJson("Signature galat hai."))
+                    }
+                }
                 else ->
                     respond(client, 404, errorJson("Darwaza nahi mila: $method $path"))
             }
@@ -130,6 +157,20 @@ object GatewayServer {
             } catch (ignored: Throwable) {
             }
         }
+    }
+
+    /** Ek line kachche byte se (CRLF tak), seema ke saath. */
+    private fun readLineBytes(input: BufferedInputStream): String? {
+        val bytes = java.io.ByteArrayOutputStream()
+        while (bytes.size() < MAX_LINE_BYTES) {
+            val b = input.read()
+            if (b < 0) {
+                return if (bytes.size() == 0) null else bytes.toString("UTF-8")
+            }
+            if (b == '\n'.code) break
+            if (b != '\r'.code) bytes.write(b)
+        }
+        return bytes.toString("UTF-8")
     }
 
     private fun chat(
@@ -234,5 +275,6 @@ object GatewayServer {
     }
 
     private const val MAX_BODY_CHARS = 200_000
+    private const val MAX_LINE_BYTES = 8192
     private const val TURN_TIMEOUT_MS = 10 * 60_000L
 }

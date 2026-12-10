@@ -292,6 +292,75 @@ class SettingsStore(context: Context) {
             .take(4)
     }
 
+    // ---- Wake word (Phase 9 bacha hissa) ----
+    // Default BAND. Chalu sirf user karega, mic anumati ke saath.
+    // Stored chunav kabhi reset nahi hota.
+
+    var wakeWordEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WAKE_ENABLED, false)
+        set(value) { prefs.edit().putBoolean(KEY_WAKE_ENABLED, value).apply() }
+
+    /** Jagane wala shabd; khaali ho toh asal "hey assistant". */
+    var wakePhrase: String
+        get() = prefs.getString(KEY_WAKE_PHRASE, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_WAKE_PHRASE, value.trim()).apply() }
+
+    fun wakePhraseOrDefault(): String =
+        wakePhrase.ifBlank { "hey assistant" }
+
+    // ---- WhatsApp darwaza (Phase 6 bacha hissa) ----
+    // Cloud API webhook localhost gateway par aata hai; Meta seedha
+    // phone tak nahi pahunch sakta — beech me HTTPS tunnel/relay
+    // lagega jo 127.0.0.1:8643/whatsapp/webhook par bheje.
+    // Token + app secret tijori me; khaali save purana nahi mitata.
+
+    var whatsappToken: String
+        get() = vault.get(KeyVault.SLOT_WHATSAPP)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_WHATSAPP)
+            }
+        }
+
+    /** App secret — ho toh webhook signature jaanch lazmi hoti hai. */
+    var whatsappAppSecret: String
+        get() = vault.get(KeyVault.SLOT_WHATSAPP_SECRET)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_WHATSAPP_SECRET)
+            }
+        }
+
+    var whatsappPhoneNumberId: String
+        get() = prefs.getString(KEY_WHATSAPP_PHONE_ID, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_WHATSAPP_PHONE_ID, value.trim()).apply()
+        }
+
+    /** Malik ka number (sirf ank, desh code ke saath); khaali = sab ignore. */
+    var whatsappOwnerNumber: String
+        get() = prefs.getString(KEY_WHATSAPP_OWNER, "") ?: ""
+        set(value) {
+            prefs.edit().putString(
+                KEY_WHATSAPP_OWNER, value.filter { it.isDigit() }
+            ).apply()
+        }
+
+    /** Aakhri padha message id — Meta dohra bheje toh dohra jawab na jaye. */
+    var whatsappLastMessageId: String
+        get() = prefs.getString(KEY_WHATSAPP_LAST, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_WHATSAPP_LAST, value.trim()).apply() }
+
+    /** Webhook verify token — pehli baar banta hai, Meta dashboard me dalna hai. */
+    @Synchronized
+    fun whatsappVerifyToken(): String {
+        val existing = prefs.getString(KEY_WHATSAPP_VERIFY, "") ?: ""
+        if (existing.isNotBlank()) return existing
+        val fresh = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_WHATSAPP_VERIFY, fresh).apply()
+        return fresh
+    }
+
     /** Skin ka naam (Phase 9); khaali = asal dark. */
     var skinId: String
         get() = prefs.getString(KEY_SKIN, "") ?: ""
@@ -346,5 +415,11 @@ class SettingsStore(context: Context) {
         private const val KEY_SLACK_OWNER = "slack_owner_id"
         private const val KEY_SLACK_LAST = "slack_last_ts"
         private const val KEY_SLACK_PAIR = "slack_pair_code"
+        private const val KEY_WAKE_ENABLED = "wake_word_enabled"
+        private const val KEY_WAKE_PHRASE = "wake_phrase"
+        private const val KEY_WHATSAPP_PHONE_ID = "whatsapp_phone_number_id"
+        private const val KEY_WHATSAPP_OWNER = "whatsapp_owner_number"
+        private const val KEY_WHATSAPP_LAST = "whatsapp_last_message_id"
+        private const val KEY_WHATSAPP_VERIFY = "whatsapp_verify_token"
     }
 }
