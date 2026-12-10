@@ -5,6 +5,7 @@ import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.providers.ChatMessage
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ToolSpec
+import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.EmptyToolRegistry
 import com.radhe.assistant.tools.ToolRegistry
 import kotlinx.coroutines.CancellationException
@@ -12,13 +13,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 
 /**
- * Agent dimag ka jad — Phase 1.
+ * Agent dimag ka jad — Phase 1 chat, Phase 2 tools.
  *
  * Kaam: pehchan (system prompt) + purani baatcheet + naya message
  * model ko bhejo, jawab stream karke chat tak pahunchao, tool
  * maang aaye toh registry se chalakar natija wapas bhejo.
- * Phase 1 me registry khaali hai; tool maang par imaandar jawab
- * jata hai ki tool abhi uplabdh nahi — jhootha natija kabhi nahi.
+ * Khatarnak tool se pehle user ki anumati (ApprovalGate);
+ * mana ho toh model ko imaandar wajah jati hai, kaam nahi hota.
+ * Tool chalte samay onStatus se chat ko saaf ek-line khabar.
  *
  * Pakke niyam:
  * - Database fail ho toh bhi turn chalega aur jawab aayega.
@@ -42,10 +44,14 @@ class AssistantAgent(
         }
     }
 
-    override suspend fun reply(userText: String, onDelta: (String) -> Unit): String {
+    override suspend fun reply(
+        userText: String,
+        onStatus: (String) -> Unit,
+        onDelta: (String) -> Unit
+    ): String {
         currentJob = currentCoroutineContext()[Job]
         try {
-            return runTurn(userText, onDelta)
+            return runTurn(userText, onDelta, onStatus)
         } finally {
             if (currentJob === currentCoroutineContext()[Job]) {
                 currentJob = null
@@ -53,7 +59,11 @@ class AssistantAgent(
         }
     }
 
-    private suspend fun runTurn(userText: String, onDelta: (String) -> Unit): String {
+    private suspend fun runTurn(
+        userText: String,
+        onDelta: (String) -> Unit,
+        onStatus: (String) -> Unit
+    ): String {
         val baseUrl = settings.providerUrl
         val model = settings.model
         val apiKey = settings.apiKey
@@ -119,7 +129,7 @@ class AssistantAgent(
                 )
             )
             for (toolCall in result.toolCalls) {
-                val toolResult = runToolQuietly(toolCall.name, toolCall.argumentsJson)
+                val toolResult = runToolQuietly(toolCall.name, toolCall.argumentsJson, onStatus)
                 messages.add(
                     ChatMessage(
                         role = "tool",
@@ -132,19 +142,62 @@ class AssistantAgent(
     }
 
     /** Tool chalao jaal ke saath — galti imaandar text banegi. */
-    private suspend fun runToolQuietly(name: String, argsJson: String): String {
+    private suspend fun runToolQuietly(
+        name: String,
+        argsJson: String,
+        onStatus: (String) -> Unit
+    ): String {
         val tool = try {
             tools.find(name)
         } catch (ignored: Throwable) {
             null
         } ?: return "Tool '$name' abhi uplabdh nahi hai."
-        return try {
-            tool.run(argsJson)
+        try {
+            if (tool.needsApproval) {
+                val summary = try {
+                    tool.approvalSummary(argsJson)
+                } catch (ignored: Throwable) {
+                    name
+                }
+                onStatus("Anumati ka intezaar hai…")
+                val allowed = ApprovalGate.request("Anumati chahiye", summary)
+                if (!allowed) {
+                    return "User ne anumati nahi di, isliye yeh kaam nahi hua: $summary"
+                }
+            }
+            onStatus(statusLine(name))
+            val result = tool.run(argsJson)
+            return if (result.length > MAX_TOOL_RESULT_CHARS) {
+                result.take(MAX_TOOL_RESULT_CHARS) +
+                    "\n... [natija lamba tha, kata gaya]"
+            } else {
+                result
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            "Tool '$name' fail hua: ${error.message ?: error.javaClass.simpleName}"
+            return "Tool '$name' fail hua: ${error.message ?: error.javaClass.simpleName}"
+        } finally {
+            try {
+                onStatus("")
+            } catch (ignored: Throwable) {
+            }
         }
+    }
+
+    /** Chat me dikhne wali saaf sthiti — code/terminal bhasha nahi. */
+    private fun statusLine(toolName: String): String = when (toolName) {
+        "list_files" -> "Files dekh raha hu…"
+        "read_file" -> "File padh raha hu…"
+        "write_file" -> "File likh raha hu…"
+        "delete_file" -> "File mita raha hu…"
+        "web_search" -> "Internet par khoj raha hu…"
+        "web_fetch" -> "Page padh raha hu…"
+        "device_info" -> "Phone ki jaankari le raha hu…"
+        "open_url" -> "Link khol raha hu…"
+        "open_app" -> "App khol raha hu…"
+        "clipboard" -> "Clipboard ka kaam kar raha hu…"
+        else -> "Kaam kar raha hu…"
     }
 
     companion object {
@@ -152,6 +205,7 @@ class AssistantAgent(
         private const val ROLE_ASSISTANT = "assistant"
         private const val HISTORY_LIMIT = 40
         private const val MAX_TOOL_ROUNDS = 8
+        private const val MAX_TOOL_RESULT_CHARS = 12_000
 
         /**
          * Apni original pehchan. Naam abhi placeholder hai —
@@ -165,6 +219,14 @@ class AssistantAgent(
                 "Bina matlab ki lambi baat aur nakli vinamrata mat karo. " +
                 "Jo sach hai wahi bolo — na pata ho toh saaf bolo ki nahi " +
                 "pata. Chat me sirf saaf text rakho; code ya terminal ki " +
-                "bhasha chat me mat ghusao jab tak user khud na mange."
+                "bhasha chat me mat ghusao jab tak user khud na mange. " +
+                "Tumhare paas asal auzaar hain: workspace files padhna/" +
+                "likhna, internet khoj aur page padhna, phone ki jaankari, " +
+                "app/link kholna, clipboard. Kaam in se ho sakta ho toh " +
+                "khud karke do, sirf tareeka mat batao. Taaza jaankari, " +
+                "samay ya tareekh par andaza kabhi mat lagao — auzaar se " +
+                "jaancho. Auzaar ka kachcha natija chat me mat chipkao; " +
+                "use samajhkar saaf jawab do. Anumati na mile toh zabardasti " +
+                "mat karo, saaf bata do ki kaam nahi hua."
     }
 }

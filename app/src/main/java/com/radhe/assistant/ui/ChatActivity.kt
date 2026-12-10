@@ -1,6 +1,7 @@
 package com.radhe.assistant.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
@@ -13,7 +14,9 @@ import android.widget.TextView
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
+import com.radhe.assistant.tools.ApprovalGate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +40,11 @@ class ChatActivity : Activity() {
     private lateinit var messagesBox: LinearLayout
     private lateinit var scroller: ScrollView
     private lateinit var input: EditText
+    private var statusView: TextView? = null
+
+    /** Anumati dabba — agent ke khatarnak tool se pehle user ki haan/na. */
+    private val approvalHandler: suspend (String, String) -> Boolean =
+        { title, detail -> askApproval(title, detail) }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
@@ -48,6 +56,7 @@ class ChatActivity : Activity() {
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ChatActivity.onCreate", error)
         }
+        ApprovalGate.handler = approvalHandler
         showLastCrashIfAny()
         loadHistory()
         try {
@@ -58,6 +67,9 @@ class ChatActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (ApprovalGate.handler === approvalHandler) {
+            ApprovalGate.handler = null
+        }
         try {
             AssistantApp.from(this).agent.cancelCurrent()
         } catch (ignored: Throwable) {
@@ -112,6 +124,15 @@ class ChatActivity : Activity() {
         }
         scroller.addView(messagesBox)
         root.addView(scroller)
+
+        statusView = TextView(this).apply {
+            text = ""
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(40, 4, 40, 0)
+            visibility = android.view.View.GONE
+        }
+        root.addView(statusView)
 
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -196,7 +217,12 @@ class ChatActivity : Activity() {
         turnJob = scope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    app.agent.reply(text) { piece ->
+                    app.agent.reply(
+                        text,
+                        onStatus = { status ->
+                            runOnUiThread { paintStatus(status) }
+                        }
+                    ) { piece ->
                         synchronized(streamed) { streamed.append(piece) }
                         val now = System.currentTimeMillis()
                         if (now - lastPaintAt >= 80) {
@@ -206,19 +232,62 @@ class ChatActivity : Activity() {
                         }
                     }
                 }
+                paintStatus("")
                 paintBubble(replyBubble, reply)
             } catch (error: CancellationException) {
+                paintStatus("")
                 val partial = synchronized(streamed) { streamed.toString() }
                 paintBubble(
                     replyBubble,
                     if (partial.isBlank()) "(roka gaya)" else partial + "\n(roka gaya)"
                 )
             } catch (error: Throwable) {
+                paintStatus("")
                 CrashRecorder.record(this@ChatActivity, "sendCurrentMessage", error)
                 paintBubble(replyBubble, errorText(error))
             }
         }
     }
+
+
+    private fun paintStatus(status: String) {
+        try {
+            val view = statusView ?: return
+            view.text = status
+            view.visibility =
+                if (status.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Anumati dabba dikhao aur user ke jawab ka intezaar karo.
+     * Turn ruke (naya message) toh dabba band, jawab na.
+     * Dabba band karna bhi na hi hai — chuppi haan kabhi nahi.
+     */
+    private suspend fun askApproval(title: String, detail: String): Boolean =
+        withContext(Dispatchers.Main) {
+            val answer = CompletableDeferred<Boolean>()
+            val dialog = AlertDialog.Builder(
+                this@ChatActivity,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle(title)
+                .setMessage(detail)
+                .setPositiveButton("HAAN, KARO") { _, _ -> answer.complete(true) }
+                .setNegativeButton("NAHI") { _, _ -> answer.complete(false) }
+                .setOnCancelListener { answer.complete(false) }
+                .create()
+            try {
+                dialog.show()
+                answer.await()
+            } finally {
+                try {
+                    if (dialog.isShowing) dialog.dismiss()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
 
     private fun errorText(error: Throwable): String = buildString {
         append("Jawab nahi aaya — galti: ")

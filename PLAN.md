@@ -164,3 +164,33 @@ repo + CI lagega — Room ka generated code KSP se CI par banega).
 Phone par asal jawab abhi sabit nahi — woh saboot APK ke baad
 hi milega. Seed model server par chalega ya nahi, yeh bhi phone
 test hi batayega. Uljhi key asal suraksha nahi hai.
+
+## 8. Phase 2 me kya bana hai (2026-12-10 raat)
+
+- **Approval gate** (`tools/Tool.kt`): khatarnak tool se pehle chat
+  par anumati dabba (HAAN, KARO / NAHI). Dabba band karna = na.
+  Chat screen na ho toh jawab na — bina dekhe khatarnak kaam nahi.
+- **File tools** (`tools/FileTools.kt`): list/read/write/delete,
+  sab app ke workspace folder ke andar band (`../` bahar mana),
+  likhna/mitana anumati se, padhne ki seema 40k akshar.
+- **Web tools** (`tools/WebTools.kt`): web_search (DuckDuckGo HTML,
+  koi key nahi, fail ho toh imaandar wajah), web_fetch (script/style
+  hata kar saaf text, 20k seema, sirf http/https).
+- **Android tools** (`tools/AndroidTools.kt`): device_info (model,
+  Android, battery, asal samay), open_url, open_app (naam se),
+  clipboard (padhna bhi anumati se — password ho sakta hai).
+- **Agent loop**: tool chalte samay chat ke neeche saaf sthiti line
+  ("Internet par khoj raha hu…"), tool natija 12k par kata,
+  system prompt me auzaar niyam (andaza nahi, kachcha natija chat
+  me nahi, anumati na mile toh zabardasti nahi).
+- Manifest me launcher-apps `<queries>` (open_app ke liye).
+
+**Jaanch:** saari 20 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar) se compile — exit 0, zero error,
+112 classes. CI APK build push ke baad.
+
+**WAITING_USER:** Phase 1 APK (22:24 IST bheja) par phone chat
+jawab ki parakh, aur app ka naam. Phase 2 APK bane toh wohi
+purane ke upar install hoga (pakki chaabi, versionCode 2).
+Phone par tool saboot (file banao / web dekho) abhi pending —
+woh mile bina Phase 2 "pura" nahi kaha jayega.

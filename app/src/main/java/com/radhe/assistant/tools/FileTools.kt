@@ -1,0 +1,200 @@
+package com.radhe.assistant.tools
+
+import android.content.Context
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * File auzaar — app ke apne workspace folder ke andar hi.
+ *
+ * Suraksha niyam: har raasta (path) workspace ke andar band hai.
+ * "../" jaisa raasta bahar nikalne ki koshish kare toh mana.
+ * Padhna/suchi bina anumati; likhna/mitana anumati ke saath.
+ * Badi file poori nahi uthayi jati — seema lagi hai taaki
+ * model ka context aur phone ki memory dono bachein.
+ */
+class Workspace(private val context: Context) {
+
+    val root: File by lazy {
+        File(context.filesDir, "workspace").apply {
+            try {
+                if (!exists()) mkdirs()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** Raasta workspace ke andar band karke do; bahar jaye toh null. */
+    fun resolve(path: String): File? {
+        val clean = path.trim().trimStart('/')
+        if (clean.isEmpty()) return root
+        return try {
+            val base = root.canonicalFile
+            val target = File(base, clean).canonicalFile
+            if (target.path == base.path ||
+                target.path.startsWith(base.path + File.separator)
+            ) {
+                target
+            } else {
+                null
+            }
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+
+    fun relative(file: File): String = try {
+        file.canonicalFile.relativeTo(root.canonicalFile).path
+            .ifEmpty { "." }
+    } catch (ignored: Throwable) {
+        file.name
+    }
+}
+
+private const val MAX_READ_CHARS = 40_000
+private const val MAX_LIST_ENTRIES = 200
+
+class ListFilesTool(private val workspace: Workspace) : Tool {
+    override val name = "list_files"
+    override val description =
+        "Workspace folder ki files aur folders ki suchi dekho. " +
+            "path khaali chhodo toh sabse upar wala folder dikhega."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"," +
+            "\"description\":\"Workspace ke andar ka folder raasta, jaise notes\"}}}"
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        val dir = workspace.resolve(path)
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
+        if (!dir.exists()) return@withContext "Folder nahi mila: ${path.ifBlank { "." }}"
+        if (!dir.isDirectory) return@withContext "Yeh folder nahi, file hai: $path"
+        val entries = try {
+            dir.listFiles()?.sortedWith(
+                compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }
+            ) ?: emptyList()
+        } catch (error: Throwable) {
+            return@withContext "Suchi nahi mili: ${error.message}"
+        }
+        if (entries.isEmpty()) return@withContext "Folder khaali hai: ${path.ifBlank { "." }}"
+        buildString {
+            append("Folder: ").append(path.ifBlank { "." }).append('\n')
+            for (entry in entries.take(MAX_LIST_ENTRIES)) {
+                if (entry.isDirectory) {
+                    append("[folder] ").append(entry.name).append("/\n")
+                } else {
+                    append(entry.name).append(" (").append(entry.length()).append(" bytes)\n")
+                }
+            }
+            if (entries.size > MAX_LIST_ENTRIES) {
+                append("... aur ").append(entries.size - MAX_LIST_ENTRIES).append(" cheezein\n")
+            }
+        }.trimEnd()
+    }
+}
+
+class ReadFileTool(private val workspace: Workspace) : Tool {
+    override val name = "read_file"
+    override val description =
+        "Workspace ki ek text file padho. path workspace ke andar ka raasta hai."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"," +
+            "\"description\":\"File ka raasta, jaise notes/aaj.txt\"}}," +
+            "\"required\":[\"path\"]}"
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        if (path.isBlank()) return@withContext "path khaali hai — kaunsi file padhu?"
+        val file = workspace.resolve(path)
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
+        if (!file.exists()) return@withContext "File nahi mili: $path"
+        if (file.isDirectory) return@withContext "Yeh folder hai, file nahi: $path"
+        try {
+            val text = file.readText(Charsets.UTF_8)
+            if (text.length > MAX_READ_CHARS) {
+                text.take(MAX_READ_CHARS) +
+                    "\n... [file lambi hai, pehle $MAX_READ_CHARS akshar dikhaye]"
+            } else {
+                text.ifEmpty { "[file khaali hai]" }
+            }
+        } catch (error: Throwable) {
+            "File nahi padh paya: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+}
+
+class WriteFileTool(private val workspace: Workspace) : Tool {
+    override val name = "write_file"
+    override val description =
+        "Workspace me text file banao ya uspar likho. Folder na ho toh ban jayega. " +
+            "append sach ho toh purane ke neeche jud jayega, warna purana mit jayega."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"path\":{\"type\":\"string\",\"description\":\"File ka raasta\"}," +
+            "\"content\":{\"type\":\"string\",\"description\":\"Likhne wala text\"}," +
+            "\"append\":{\"type\":\"boolean\",\"description\":\"Neeche jodna hai kya\"}}," +
+            "\"required\":[\"path\",\"content\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val path = ToolArgs.string(args, "path")
+        val append = ToolArgs.bool(args, "append")
+        return if (append) {
+            "File ke neeche jodna hai: $path"
+        } else {
+            "File likhna hai (purani ho toh mit jayegi): $path"
+        }
+    }
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val args = ToolArgs.parse(argsJson)
+        val path = ToolArgs.string(args, "path")
+        val content = ToolArgs.string(args, "content")
+        val append = ToolArgs.bool(args, "append")
+        if (path.isBlank()) return@withContext "path khaali hai — file kahan likhu?"
+        val file = workspace.resolve(path)
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
+        if (file.isDirectory) return@withContext "Yeh folder hai, ispar nahi likh sakta: $path"
+        try {
+            file.parentFile?.mkdirs()
+            if (append && file.exists()) {
+                file.appendText(content, Charsets.UTF_8)
+            } else {
+                file.writeText(content, Charsets.UTF_8)
+            }
+            "File likh di: ${workspace.relative(file)} (${file.length()} bytes)"
+        } catch (error: Throwable) {
+            "File nahi likh paya: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+}
+
+class DeleteFileTool(private val workspace: Workspace) : Tool {
+    override val name = "delete_file"
+    override val description =
+        "Workspace ki ek file mitao. Folder mitana mana hai — sirf file."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"," +
+            "\"description\":\"Mitane wali file ka raasta\"}},\"required\":[\"path\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "File mitana hai (wapas nahi aayegi): " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "path")
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        if (path.isBlank()) return@withContext "path khaali hai — kaunsi file mitau?"
+        val file = workspace.resolve(path)
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
+        if (!file.exists()) return@withContext "File hai hi nahi: $path"
+        if (file.isDirectory) return@withContext "Folder mitana mana hai: $path"
+        try {
+            if (file.delete()) "File mita di: $path" else "File nahi miti: $path"
+        } catch (error: Throwable) {
+            "File nahi mita paya: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+}

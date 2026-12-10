@@ -15,7 +15,11 @@ interface AgentEngine {
      * sakta hai — bulane wala Throwable jaal me rakhega aur wajah
      * bulbule me dikhayega.
      */
-    suspend fun reply(userText: String, onDelta: (String) -> Unit): String
+    suspend fun reply(
+        userText: String,
+        onStatus: (String) -> Unit = {},
+        onDelta: (String) -> Unit
+    ): String
 
     /** Chal raha turn roko (naya message aane par). */
     fun cancelCurrent()

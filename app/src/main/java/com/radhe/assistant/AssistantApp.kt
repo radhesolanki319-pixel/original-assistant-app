@@ -7,6 +7,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.providers.OwnerSeed
+import com.radhe.assistant.tools.BuiltinToolRegistry
 
 /**
  * App ki neev. onCreate halka hai: crash recorder + fresh install
@@ -22,7 +23,9 @@ class AssistantApp : Application() {
     val sessions: SessionStore by lazy { SessionStore(this) }
 
     /** Agent ka darwaza — pehli baar chhune par banta hai. */
-    val agent: AgentEngine by lazy { AssistantAgent(settings, sessions) }
+    val agent: AgentEngine by lazy {
+        AssistantAgent(settings, sessions, tools = BuiltinToolRegistry(this))
+    }
 
     override fun onCreate() {
         super.onCreate()
