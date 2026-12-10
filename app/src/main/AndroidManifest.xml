@@ -41,6 +41,10 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.KanbanActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.JobsActivity"
             android:exported="false" />
 

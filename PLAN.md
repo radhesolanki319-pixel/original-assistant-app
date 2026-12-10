@@ -382,3 +382,35 @@ kholo aur padho" jaisa kaam). Phone saboot mile bina Phase 7
 "pura" nahi. Agla: Phase 7 bache hisse (accessibility
 computer_use — user permission lagegi) ya Phase 8
 (plugins/MCP) — phone saboot par fix pehle.
+
+## 15. Phase 8 me kya bana hai (2026-12-11 raat, 02:03 run) — MCP + Kanban
+
+- **MCP client** (`mcp/Mcp.kt`): bahari MCP server (Streamable
+  HTTP, JSON-RPC) jodo — initialize + tools/list + tools/call,
+  JSON aur SSE dono jawab, session id sambhala jata hai.
+  `mcp_add` anumati se (pehle jaanch, phir rakho — toota server
+  suchi me nahi ghusta), token Keystore tijori ke alag slot me.
+- **Bahari tools apne auzaar**: server ke tools
+  `mcp__server__tool` naam se agent ko milte hain (cache file
+  se, startup par network kabhi nahi; naya server agle message
+  se uplabdh). Har bahari call par anumati lazmi — peeche
+  (cron/Telegram) handler na hone se apne aap mana.
+  `mcp_list` / `mcp_remove` (token saaf) / `mcp_refresh`.
+  Seema: 8 server, server par 40 tools.
+- **Kanban board** (`kanban/Kanban.kt` + `ui/KanbanActivity.kt`):
+  teen khane (Karna hai → Chal raha hai → Ho gaya), file store
+  atomic. Tools: `kanban_add/list/move/delete` (delete anumati
+  se). Chat me BOARD button; card tap = agla khana, neeche se
+  naya card. Dark.
+- versionCode 9 / 0.9.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 37 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 289 classes, sirf purani onBackPressed warning.
+CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram, browser — aur ab BOARD card +
+koi MCP server jodkar uska tool chalana). Phone saboot mile
+bina Phase 8 "pura" nahi. Agla: Phase 8 bache hisse
+(plugins/ACP) ya Phase 9 awaaz — phone saboot par fix pehle.

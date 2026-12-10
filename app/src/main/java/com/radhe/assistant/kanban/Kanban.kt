@@ -1,0 +1,247 @@
+package com.radhe.assistant.kanban
+
+import android.content.Context
+import com.radhe.assistant.tools.Tool
+import com.radhe.assistant.tools.ToolArgs
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.io.File
+
+/**
+ * Kanban board — Phase 8. Kaam ke card teen khano me:
+ * todo (karna hai) → doing (chal raha hai) → done (ho gaya).
+ * File store, atomic likhai. Chat se bhi chalta hai (tools)
+ * aur BOARD screen se bhi — card tap karne par aage badhta hai.
+ */
+
+data class KanbanCard(
+    val id: Long,
+    val title: String,
+    val note: String,
+    val column: String,
+    val createdAt: Long
+)
+
+object KanbanStore {
+
+    val COLUMNS = listOf("todo", "doing", "done")
+
+    fun columnLabel(column: String): String = when (column) {
+        "doing" -> "Chal raha hai"
+        "done" -> "Ho gaya"
+        else -> "Karna hai"
+    }
+
+    fun normalizeColumn(raw: String): String = when (raw.trim().lowercase()) {
+        "doing", "chal", "progress", "in_progress" -> "doing"
+        "done", "ho gaya", "complete", "completed" -> "done"
+        else -> "todo"
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun file(context: Context): File =
+        File(context.filesDir, "kanban.json")
+
+    @Synchronized
+    fun load(context: Context): List<KanbanCard> = try {
+        val f = file(context)
+        if (!f.exists()) {
+            emptyList()
+        } else {
+            json.parseToJsonElement(f.readText()).jsonArray.mapNotNull { el ->
+                val obj = el.jsonObject
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: ""
+                if (title.isBlank()) {
+                    null
+                } else {
+                    KanbanCard(
+                        id = obj["id"]?.jsonPrimitive?.contentOrNull
+                            ?.toLongOrNull() ?: 0L,
+                        title = title,
+                        note = obj["note"]?.jsonPrimitive?.contentOrNull ?: "",
+                        column = normalizeColumn(
+                            obj["column"]?.jsonPrimitive?.contentOrNull ?: "todo"
+                        ),
+                        createdAt = obj["createdAt"]?.jsonPrimitive
+                            ?.contentOrNull?.toLongOrNull() ?: 0L
+                    )
+                }
+            }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    @Synchronized
+    private fun save(context: Context, cards: List<KanbanCard>) {
+        try {
+            val arr = buildJsonArray {
+                for (c in cards.take(MAX_CARDS)) {
+                    add(buildJsonObject {
+                        put("id", c.id)
+                        put("title", c.title.take(200))
+                        put("note", c.note.take(1000))
+                        put("column", c.column)
+                        put("createdAt", c.createdAt)
+                    })
+                }
+            }
+            val f = file(context)
+            val tmp = File(f.parentFile, "kanban.json.tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(f)) {
+                f.writeText(arr.toString())
+                tmp.delete()
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    @Synchronized
+    fun add(
+        context: Context,
+        title: String,
+        note: String,
+        column: String
+    ): KanbanCard {
+        val cards = load(context)
+        val card = KanbanCard(
+            id = (cards.maxOfOrNull { it.id } ?: 0L) + 1L,
+            title = title.trim().take(200),
+            note = note.trim().take(1000),
+            column = normalizeColumn(column),
+            createdAt = System.currentTimeMillis()
+        )
+        save(context, cards + card)
+        return card
+    }
+
+    /** Card dusre khane me. Mila toh card, warna null. */
+    @Synchronized
+    fun move(context: Context, id: Long, column: String): KanbanCard? {
+        val cards = load(context)
+        val target = cards.firstOrNull { it.id == id } ?: return null
+        val moved = target.copy(column = normalizeColumn(column))
+        save(context, cards.map { if (it.id == id) moved else it })
+        return moved
+    }
+
+    @Synchronized
+    fun delete(context: Context, id: Long): Boolean {
+        val cards = load(context)
+        if (cards.none { it.id == id }) return false
+        save(context, cards.filter { it.id != id })
+        return true
+    }
+
+    private const val MAX_CARDS = 500
+}
+
+class KanbanAddTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "kanban_add"
+    override val description =
+        "Board par naya kaam card lagao. column: todo, doing ya done " +
+            "(na do toh todo)."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"title\":{\"type\":\"string\"}," +
+            "\"note\":{\"type\":\"string\"}," +
+            "\"column\":{\"type\":\"string\"}}," +
+            "\"required\":[\"title\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val title = ToolArgs.string(args, "title").trim()
+        if (title.isBlank()) return "Card ka title khaali hai."
+        val card = KanbanStore.add(
+            appContext, title,
+            ToolArgs.string(args, "note"),
+            ToolArgs.string(args, "column")
+        )
+        return "Card lag gaya (id ${card.id}): '${card.title}' — " +
+            KanbanStore.columnLabel(card.column) + "."
+    }
+}
+
+class KanbanListTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "kanban_list"
+    override val description = "Board ke saare card khane ke hisaab se dekho."
+    override val parametersJson = "{\"type\":\"object\",\"properties\":{}}"
+
+    override suspend fun run(argsJson: String): String {
+        val cards = KanbanStore.load(appContext)
+        if (cards.isEmpty()) return "Board khaali hai — koi card nahi."
+        return KanbanStore.COLUMNS.joinToString("\n") { column ->
+            val inColumn = cards.filter { it.column == column }
+            KanbanStore.columnLabel(column) + " (${inColumn.size}):" +
+                if (inColumn.isEmpty()) {
+                    " —"
+                } else {
+                    inColumn.joinToString("") { c ->
+                        "\n  [${c.id}] ${c.title}" +
+                            if (c.note.isBlank()) "" else " — ${c.note.take(120)}"
+                    }
+                }
+        }
+    }
+}
+
+class KanbanMoveTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "kanban_move"
+    override val description =
+        "Card dusre khane me bhejo (todo/doing/done)."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"id\":{\"type\":\"integer\"}," +
+            "\"column\":{\"type\":\"string\"}}," +
+            "\"required\":[\"id\",\"column\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val id = ToolArgs.long(args, "id", 0L)
+        val moved = KanbanStore.move(
+            appContext, id, ToolArgs.string(args, "column")
+        ) ?: return "Id $id wala card nahi mila."
+        return "'${moved.title}' ab " +
+            KanbanStore.columnLabel(moved.column) + " me hai."
+    }
+}
+
+class KanbanDeleteTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "kanban_delete"
+    override val description = "Board se card hatao."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String {
+        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", 0L)
+        val card = KanbanStore.load(appContext).firstOrNull { it.id == id }
+        return if (card == null) {
+            "Card id $id hata du?"
+        } else {
+            "Card '${card.title}' board se hata du?"
+        }
+    }
+
+    override suspend fun run(argsJson: String): String {
+        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", 0L)
+        return if (KanbanStore.delete(appContext, id)) {
+            "Card id $id hat gaya."
+        } else {
+            "Id $id wala card nahi mila."
+        }
+    }
+}

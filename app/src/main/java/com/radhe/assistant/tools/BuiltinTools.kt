@@ -4,6 +4,15 @@ import android.content.Context
 import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.memory.SkillStore
+import com.radhe.assistant.kanban.KanbanAddTool
+import com.radhe.assistant.kanban.KanbanDeleteTool
+import com.radhe.assistant.kanban.KanbanListTool
+import com.radhe.assistant.kanban.KanbanMoveTool
+import com.radhe.assistant.mcp.McpAddTool
+import com.radhe.assistant.mcp.McpListTool
+import com.radhe.assistant.mcp.McpRefreshTool
+import com.radhe.assistant.mcp.McpRemoveTool
+import com.radhe.assistant.mcp.mcpRemoteTools
 
 /**
  * App ke apne auzaar — Phase 2 ki pehli fauj.
@@ -41,7 +50,15 @@ class BuiltinToolRegistry(
             BrowserTypeTool(),
             BrowserScrollTool(),
             BrowserBackTool(),
-            BrowserCloseTool(appContext)
+            BrowserCloseTool(appContext),
+            KanbanAddTool(appContext),
+            KanbanListTool(appContext),
+            KanbanMoveTool(appContext),
+            KanbanDeleteTool(appContext),
+            McpAddTool(appContext),
+            McpListTool(appContext),
+            McpRemoveTool(appContext),
+            McpRefreshTool(appContext)
         ) + memoryTools()
     }
 
@@ -59,14 +76,17 @@ class BuiltinToolRegistry(
         return list
     }
 
+    // Phase 8: MCP bahari tools cache file se har baar taaza —
+    // naya server judte hi agle message se uske tools milte hain,
+    // bina app band kiye. Network yaha kabhi nahi lagta.
     override fun all(): List<Tool> = try {
-        tools
+        tools + mcpRemoteTools(appContext)
     } catch (ignored: Throwable) {
         emptyList()
     }
 
     override fun find(name: String): Tool? = try {
-        tools.firstOrNull { it.name == name }
+        all().firstOrNull { it.name == name }
     } catch (ignored: Throwable) {
         null
     }

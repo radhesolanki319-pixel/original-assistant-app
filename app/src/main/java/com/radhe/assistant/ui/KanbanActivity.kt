@@ -1,0 +1,159 @@
+package com.radhe.assistant.ui
+
+import android.app.Activity
+import android.os.Bundle
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.kanban.KanbanStore
+
+/**
+ * Board screen — Phase 8 Kanban. Teen khane ek ke neeche ek
+ * (phone par saaf padhta hai): Karna hai → Chal raha hai →
+ * Ho gaya. Card tap karne par agle khane me jata hai; ho gaya
+ * wala tap karne par wapas "Karna hai" me. Neeche naya card.
+ * Dark, saaf; har path Throwable jaal me.
+ */
+class KanbanActivity : Activity() {
+
+    private lateinit var listBox: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            buildUi()
+            refresh()
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "KanbanActivity.onCreate", error)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        try {
+            if (::listBox.isInitialized) refresh()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.background)
+            setPadding(32, 24, 32, 24)
+        }
+        root.addView(TextView(this).apply {
+            text = "Kaam board"
+            textSize = 20f
+            setTextColor(Theme.textPrimary)
+        })
+        root.addView(TextView(this).apply {
+            text = "Card tap karo — agle khane me jayega."
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 4, 0, 8)
+        })
+
+        val scroller = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 8, 0, 16)
+        }
+        scroller.addView(listBox)
+        root.addView(scroller)
+
+        val titleInput = EditText(this).apply {
+            hint = "Naya kaam"
+            setTextColor(Theme.textPrimary)
+            setHintTextColor(Theme.textMuted)
+            background = Theme.rounded(Theme.surface, 24f)
+            setPadding(28, 20, 28, 20)
+        }
+        root.addView(titleInput)
+        root.addView(Button(this).apply {
+            text = "CARD LAGAO"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.accent, 28f)
+            setOnClickListener {
+                try {
+                    val title = titleInput.text.toString().trim()
+                    if (title.isNotBlank()) {
+                        KanbanStore.add(this@KanbanActivity, title, "", "todo")
+                        titleInput.setText("")
+                        refresh()
+                    }
+                } catch (error: Throwable) {
+                    CrashRecorder.record(this@KanbanActivity, "kanban add", error)
+                }
+            }
+        })
+        setContentView(root)
+    }
+
+    private fun refresh() {
+        listBox.removeAllViews()
+        val cards = KanbanStore.load(this)
+        if (cards.isEmpty()) {
+            listBox.addView(TextView(this).apply {
+                text = "Board khaali hai. Neeche se card lagao, ya " +
+                    "chat me bolo: \"board par ... lagao\"."
+                textSize = 14f
+                setTextColor(Theme.textMuted)
+            })
+            return
+        }
+        for (column in KanbanStore.COLUMNS) {
+            val inColumn = cards.filter { it.column == column }
+            listBox.addView(TextView(this).apply {
+                text = KanbanStore.columnLabel(column) + " (${inColumn.size})"
+                textSize = 16f
+                setTextColor(Theme.textPrimary)
+                setPadding(0, 20, 0, 8)
+            })
+            if (inColumn.isEmpty()) {
+                listBox.addView(TextView(this).apply {
+                    text = "—"
+                    textSize = 14f
+                    setTextColor(Theme.textMuted)
+                })
+            }
+            for (card in inColumn) {
+                listBox.addView(TextView(this).apply {
+                    text = card.title +
+                        if (card.note.isBlank()) "" else "\n" + card.note
+                    textSize = 15f
+                    setTextColor(Theme.textPrimary)
+                    background = Theme.rounded(Theme.surface, 24f)
+                    setPadding(28, 20, 28, 20)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = 12 }
+                    setOnClickListener {
+                        try {
+                            val next = when (card.column) {
+                                "todo" -> "doing"
+                                "doing" -> "done"
+                                else -> "todo"
+                            }
+                            KanbanStore.move(this@KanbanActivity, card.id, next)
+                            refresh()
+                        } catch (error: Throwable) {
+                            CrashRecorder.record(
+                                this@KanbanActivity, "kanban move", error
+                            )
+                        }
+                    }
+                })
+            }
+        }
+    }
+}

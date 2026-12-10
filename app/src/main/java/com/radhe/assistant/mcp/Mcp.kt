@@ -1,0 +1,508 @@
+package com.radhe.assistant.mcp
+
+import android.content.Context
+import com.radhe.assistant.core.KeyVault
+import com.radhe.assistant.tools.Tool
+import com.radhe.assistant.tools.ToolArgs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * MCP client — Phase 8. Bahari MCP server (Streamable HTTP) jodo,
+ * uske tools agent ke apne auzaar ban jate hain (mcp__server__tool).
+ *
+ * Suraksha niyam:
+ * - Server sirf user ki anumati se judta hai (mcp_add approval).
+ * - Har bahari tool call par bhi anumati — bahari server par
+ *   bina dekhe kuch nahi chalega. Peeche (cron/Telegram) anumati
+ *   handler nahi hota, toh wahan MCP tool apne aap mana.
+ * - Token Keystore tijori me (alag slot), file me saaf kabhi nahi.
+ * - Sirf http/https pate. Tool suchi cache file me rehti hai taaki
+ *   startup par network na lage — agent lazy, server bhi lazy.
+ */
+
+data class McpToolSpec(
+    val originalName: String,
+    val description: String,
+    val schemaJson: String
+)
+
+data class McpServer(
+    val name: String,
+    val url: String,
+    val tools: List<McpToolSpec>
+)
+
+object McpStore {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun sanitize(raw: String): String =
+        raw.lowercase().replace(Regex("[^a-z0-9_]+"), "_")
+            .trim('_').take(24)
+
+    private fun file(context: Context): File {
+        val dir = File(context.filesDir, "mcp")
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, "servers.json")
+    }
+
+    @Synchronized
+    fun load(context: Context): List<McpServer> = try {
+        val f = file(context)
+        if (!f.exists()) {
+            emptyList()
+        } else {
+            json.parseToJsonElement(f.readText()).jsonArray.mapNotNull { el ->
+                val obj = el.jsonObject
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: ""
+                if (name.isBlank() || url.isBlank()) {
+                    null
+                } else {
+                    val tools = (obj["tools"] as? JsonArray)?.mapNotNull { t ->
+                        val to = t.jsonObject
+                        val tn = to["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                        if (tn.isBlank()) null else McpToolSpec(
+                            originalName = tn,
+                            description = to["description"]
+                                ?.jsonPrimitive?.contentOrNull ?: "",
+                            schemaJson = to["schema"]?.toString()
+                                ?: "{\"type\":\"object\",\"properties\":{}}"
+                        )
+                    } ?: emptyList()
+                    McpServer(name, url, tools)
+                }
+            }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    @Synchronized
+    fun save(context: Context, servers: List<McpServer>) {
+        try {
+            val arr = buildJsonArray {
+                for (s in servers.take(MAX_SERVERS)) {
+                    add(buildJsonObject {
+                        put("name", s.name)
+                        put("url", s.url)
+                        put("tools", buildJsonArray {
+                            for (t in s.tools.take(MAX_TOOLS)) {
+                                add(buildJsonObject {
+                                    put("name", t.originalName)
+                                    put("description", t.description.take(500))
+                                    put("schema", try {
+                                        json.parseToJsonElement(t.schemaJson)
+                                    } catch (ignored: Throwable) {
+                                        buildJsonObject {
+                                            put("type", "object")
+                                            put("properties", buildJsonObject {})
+                                        }
+                                    })
+                                })
+                            }
+                        })
+                    })
+                }
+            }
+            val f = file(context)
+            val tmp = File(f.parentFile, "servers.json.tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(f)) {
+                f.writeText(arr.toString())
+                tmp.delete()
+            }
+        } catch (ignored: Throwable) {
+            // Cache na likhe toh server agle baar phir jud sakta hai.
+        }
+    }
+
+    fun tokenSlot(serverName: String): String = "mcp_$serverName"
+
+    const val MAX_SERVERS = 8
+    const val MAX_TOOLS = 40
+}
+
+/** Ek MCP server se JSON-RPC baat — initialize, tools/list, tools/call. */
+class McpClient(
+    private val url: String,
+    private val token: String
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val ids = AtomicInteger(0)
+
+    @Volatile
+    private var sessionId: String? = null
+
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /** Server ke tools ki suchi. Galti par imaandar wajah wala exception. */
+    fun discoverTools(): List<McpToolSpec> {
+        initialize()
+        val result = rpc("tools/list", buildJsonObject {})
+        val tools = (result["tools"] as? JsonArray) ?: JsonArray(emptyList())
+        return tools.mapNotNull { el ->
+            val obj = el.jsonObject
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
+            if (name.isBlank()) null else McpToolSpec(
+                originalName = name,
+                description = obj["description"]?.jsonPrimitive
+                    ?.contentOrNull ?: "",
+                schemaJson = obj["inputSchema"]?.toString()
+                    ?: "{\"type\":\"object\",\"properties\":{}}"
+            )
+        }.take(McpStore.MAX_TOOLS)
+    }
+
+    /** Ek tool chalao; natija saaf text. */
+    fun callTool(toolName: String, argsJson: String): String {
+        initialize()
+        val args = try {
+            json.parseToJsonElement(argsJson.ifBlank { "{}" }).jsonObject
+        } catch (ignored: Throwable) {
+            JsonObject(emptyMap())
+        }
+        val result = rpc("tools/call", buildJsonObject {
+            put("name", toolName)
+            put("arguments", args)
+        })
+        val isError = result["isError"]?.jsonPrimitive
+            ?.contentOrNull?.toBooleanStrictOrNull() ?: false
+        val parts = mutableListOf<String>()
+        (result["content"] as? JsonArray)?.forEach { el ->
+            val obj = el.jsonObject
+            val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: ""
+            when (type) {
+                "text" -> obj["text"]?.jsonPrimitive?.contentOrNull
+                    ?.let { parts.add(it) }
+                else -> if (type.isNotBlank()) {
+                    parts.add("[$type hissa aaya, text nahi]")
+                }
+            }
+        }
+        if (parts.isEmpty()) {
+            result["structuredContent"]?.let { parts.add(it.toString()) }
+        }
+        val text = parts.joinToString("\n").trim()
+            .ifBlank { "Server ne khaali natija diya." }
+        return if (isError) "MCP tool ne galti batayi: $text" else text
+    }
+
+    private fun initialize() {
+        rpc("initialize", buildJsonObject {
+            put("protocolVersion", PROTOCOL_VERSION)
+            put("capabilities", buildJsonObject {})
+            put("clientInfo", buildJsonObject {
+                put("name", "radhe-assistant")
+                put("version", "0.9.0")
+            })
+        })
+        // Notification — jawab ki umeed nahi; fail ho toh bhi aage badho.
+        try {
+            post(buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("method", "notifications/initialized")
+            }.toString())
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun rpc(method: String, params: JsonObject): JsonObject {
+        val id = ids.incrementAndGet()
+        val body = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            put("method", method)
+            put("params", params)
+        }.toString()
+        val responseText = post(body)
+        val message = extractMessage(responseText, id)
+            ?: throw IllegalStateException(
+                "MCP server ka jawab samajh nahi aaya ($method)."
+            )
+        message["error"]?.let { err ->
+            val msg = (err as? JsonObject)?.get("message")
+                ?.jsonPrimitive?.contentOrNull ?: err.toString()
+            throw IllegalStateException("MCP server galti: ${msg.take(300)}")
+        }
+        return (message["result"] as? JsonObject) ?: JsonObject(emptyMap())
+    }
+
+    /** JSON ya SSE (data: line) — dono aakar chalte hain. */
+    private fun extractMessage(text: String, id: Int): JsonObject? {
+        val trimmed = text.trim()
+        if (trimmed.startsWith("{")) {
+            return try {
+                json.parseToJsonElement(trimmed).jsonObject
+            } catch (ignored: Throwable) {
+                null
+            }
+        }
+        var fallback: JsonObject? = null
+        for (line in text.lineSequence()) {
+            val data = line.trim().removePrefix("data:").trim()
+            if (!data.startsWith("{")) continue
+            val obj = try {
+                json.parseToJsonElement(data).jsonObject
+            } catch (ignored: Throwable) {
+                null
+            } ?: continue
+            val msgId = obj["id"]?.jsonPrimitive?.contentOrNull
+            if (msgId == id.toString()) return obj
+            if (obj.containsKey("result") || obj.containsKey("error")) {
+                fallback = obj
+            }
+        }
+        return fallback
+    }
+
+    private fun post(body: String): String {
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", PROTOCOL_VERSION)
+            .post(body.toRequestBody(JSON_MEDIA))
+        if (token.isNotBlank()) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        sessionId?.let { builder.header("Mcp-Session-Id", it) }
+        http.newCall(builder.build()).execute().use { response ->
+            response.header("Mcp-Session-Id")?.let { sessionId = it }
+            val text = response.body?.string() ?: ""
+            if (!response.isSuccessful && text.isBlank()) {
+                throw IllegalStateException(
+                    "MCP server ne HTTP ${response.code} diya."
+                )
+            }
+            return text
+        }
+    }
+
+    companion object {
+        private const val PROTOCOL_VERSION = "2025-03-26"
+        private val JSON_MEDIA = "application/json".toMediaType()
+    }
+}
+
+/** Bahari MCP tool — agent ke liye apna auzaar, anumati lazmi. */
+class McpRemoteTool(
+    context: Context,
+    private val server: McpServer,
+    private val spec: McpToolSpec
+) : Tool {
+    private val appContext = context.applicationContext
+
+    override val name: String =
+        "mcp__${server.name}__${McpStore.sanitize(spec.originalName)}"
+
+    override val description: String =
+        "[MCP ${server.name}] " + spec.description.take(500)
+            .ifBlank { spec.originalName }
+
+    override val parametersJson: String = spec.schemaJson
+
+    override val needsApproval: Boolean = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Bahari server '${server.name}' ka tool " +
+            "'${spec.originalName}' chalau? " +
+            argsJson.take(160)
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            try {
+                val token = try {
+                    KeyVault(appContext).get(McpStore.tokenSlot(server.name))
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                McpClient(server.url, token)
+                    .callTool(spec.originalName, argsJson)
+            } catch (error: Throwable) {
+                "MCP tool '${spec.originalName}' fail hua: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+}
+
+class McpAddTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "mcp_add"
+    override val description =
+        "Bahari MCP server jodo (Streamable HTTP pata). Uske tools " +
+            "agle message se agent ke auzaar ban jayenge. Token ho " +
+            "toh token me do — tijori me rahega."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"name\":{\"type\":\"string\"}," +
+            "\"url\":{\"type\":\"string\"}," +
+            "\"token\":{\"type\":\"string\"}}," +
+            "\"required\":[\"name\",\"url\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        return "MCP server '${ToolArgs.string(args, "name")}' " +
+            "(${ToolArgs.string(args, "url")}) jodu? Uske tools " +
+            "agent chala sakega (har call par anumati lagegi)."
+    }
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val args = ToolArgs.parse(argsJson)
+            val serverName = McpStore.sanitize(ToolArgs.string(args, "name"))
+            val url = ToolArgs.string(args, "url").trim()
+            val token = ToolArgs.string(args, "token").trim()
+            when {
+                serverName.isBlank() -> "Server ka naam khaali hai."
+                !url.startsWith("https://") && !url.startsWith("http://") ->
+                    "Pata http/https se shuru hona chahiye."
+                else -> try {
+                    val existing = McpStore.load(appContext)
+                    if (existing.none { it.name == serverName } &&
+                        existing.size >= McpStore.MAX_SERVERS
+                    ) {
+                        "Zyada se zyada ${McpStore.MAX_SERVERS} MCP server " +
+                            "jud sakte hain. Pehle ek hatao."
+                    } else {
+                        // Pehle jaancho, phir rakho — toota server
+                        // suchi me nahi ghusega.
+                        val tools = McpClient(url, token).discoverTools()
+                        if (token.isNotBlank()) {
+                            KeyVault(appContext)
+                                .put(token, McpStore.tokenSlot(serverName))
+                        }
+                        val updated = existing.filter { it.name != serverName } +
+                            McpServer(serverName, url, tools)
+                        McpStore.save(appContext, updated)
+                        "MCP server '$serverName' jud gaya — " +
+                            "${tools.size} tools mile: " +
+                            tools.joinToString(", ") { it.originalName }
+                                .take(400) +
+                            ". Agle message se yeh auzaar uplabdh honge."
+                    }
+                } catch (error: Throwable) {
+                    "MCP server nahi juda: " +
+                        (error.message ?: error.javaClass.simpleName)
+                }
+            }
+        }
+}
+
+class McpListTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "mcp_list"
+    override val description = "Jude hue MCP server aur unke tools dekho."
+    override val parametersJson = "{\"type\":\"object\",\"properties\":{}}"
+
+    override suspend fun run(argsJson: String): String {
+        val servers = McpStore.load(appContext)
+        if (servers.isEmpty()) return "Koi MCP server nahi juda hai."
+        return servers.joinToString("\n") { s ->
+            "${s.name} (${s.url}) — ${s.tools.size} tools: " +
+                s.tools.joinToString(", ") { it.originalName }.take(300)
+        }
+    }
+}
+
+class McpRemoveTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "mcp_remove"
+    override val description = "Juda hua MCP server hatao (token bhi saaf)."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "MCP server '${ToolArgs.string(ToolArgs.parse(argsJson), "name")}' " +
+            "hata du?"
+
+    override suspend fun run(argsJson: String): String {
+        val serverName = McpStore.sanitize(
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        )
+        val existing = McpStore.load(appContext)
+        if (existing.none { it.name == serverName }) {
+            return "'$serverName' naam ka MCP server nahi hai."
+        }
+        McpStore.save(appContext, existing.filter { it.name != serverName })
+        try {
+            KeyVault(appContext).put("", McpStore.tokenSlot(serverName))
+        } catch (ignored: Throwable) {
+        }
+        return "MCP server '$serverName' hat gaya."
+    }
+}
+
+class McpRefreshTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "mcp_refresh"
+    override val description =
+        "Ek jude MCP server ke tools ki taaza suchi lao."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}"
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val serverName = McpStore.sanitize(
+                ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            )
+            val existing = McpStore.load(appContext)
+            val server = existing.firstOrNull { it.name == serverName }
+                ?: return@withContext "'$serverName' naam ka MCP server nahi hai."
+            try {
+                val token = try {
+                    KeyVault(appContext).get(McpStore.tokenSlot(serverName))
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                val tools = McpClient(server.url, token).discoverTools()
+                McpStore.save(
+                    appContext,
+                    existing.map {
+                        if (it.name == serverName) it.copy(tools = tools) else it
+                    }
+                )
+                "'$serverName' ke ${tools.size} tools taaza ho gaye: " +
+                    tools.joinToString(", ") { it.originalName }.take(400)
+            } catch (error: Throwable) {
+                "Taaza suchi nahi aayi (purani suchi waisi hi hai): " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+}
+
+/** Cache se bane bahari tools — network bilkul nahi, sirf file. */
+fun mcpRemoteTools(context: Context): List<Tool> = try {
+    McpStore.load(context).flatMap { server ->
+        server.tools.map { spec -> McpRemoteTool(context, server, spec) }
+    }
+} catch (ignored: Throwable) {
+    emptyList()
+}

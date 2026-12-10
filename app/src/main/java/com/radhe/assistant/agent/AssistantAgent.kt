@@ -424,7 +424,10 @@ class AssistantAgent(
     }
 
     /** Chat me dikhne wali saaf sthiti — code/terminal bhasha nahi. */
-    private fun statusLine(toolName: String): String = when (toolName) {
+    private fun statusLine(toolName: String): String =
+        if (toolName.startsWith("mcp__")) {
+            "Bahari server ka kaam chala raha hu…"
+        } else when (toolName) {
         "list_files" -> "Files dekh raha hu…"
         "read_file" -> "File padh raha hu…"
         "write_file" -> "File likh raha hu…"
@@ -448,6 +451,14 @@ class AssistantAgent(
         "browser_scroll" -> "Page ghuma raha hu…"
         "browser_back" -> "Pichle page par ja raha hu…"
         "browser_close" -> "Browser band kar raha hu…"
+        "kanban_add" -> "Board par card laga raha hu…"
+        "kanban_list" -> "Board dekh raha hu…"
+        "kanban_move" -> "Card dusre khane me bhej raha hu…"
+        "kanban_delete" -> "Card hata raha hu…"
+        "mcp_add" -> "Bahari server jod raha hu…"
+        "mcp_list" -> "Jude server dekh raha hu…"
+        "mcp_remove" -> "Server hata raha hu…"
+        "mcp_refresh" -> "Server ke tools taaza kar raha hu…"
         else -> "Kaam kar raha hu…"
     }
 
@@ -489,6 +500,9 @@ class AssistantAgent(
                 "memory_search chalao. Naya tarah ka kaam ho toh " +
                 "skill_list dekhkar sahi skill padho. Samay wala kaam " +
                 "bole toh cron_create se lagao (delay minute me, " +
-                "dohrana ho toh interval; roz wala interval 1440)."
+                "dohrana ho toh interval; roz wala interval 1440). " +
+                "Kaam ki suchi/board bole toh kanban tools chalao. " +
+                "Bahari MCP server judna ho toh mcp_add; jude server " +
+                "ke tools mcp__ se shuru hote hain."
     }
 }

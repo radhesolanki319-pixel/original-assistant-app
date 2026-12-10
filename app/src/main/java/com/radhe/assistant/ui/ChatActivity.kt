@@ -121,7 +121,20 @@ class ChatActivity : Activity() {
                 }
             }
         }
+        val boardButton = Button(this).apply {
+            text = "BOARD"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            setOnClickListener {
+                try {
+                    startActivity(Intent(this@ChatActivity, KanbanActivity::class.java))
+                } catch (error: Throwable) {
+                    addBubble("Board nahi khula: ${error.message}", fromUser = false)
+                }
+            }
+        }
         topBar.addView(title)
+        topBar.addView(boardButton)
         topBar.addView(jobsButton)
         topBar.addView(settingsButton)
         root.addView(topBar)
