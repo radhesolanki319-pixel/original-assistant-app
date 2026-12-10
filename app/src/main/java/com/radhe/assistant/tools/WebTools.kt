@@ -11,9 +11,11 @@ import okhttp3.Request
 /**
  * Web auzaar — khoj aur page padhna.
  *
- * Koi API key nahi chahiye: khoj DuckDuckGo ke saade HTML
- * page se hoti hai. Woh band/block ho toh imaandar wajah
- * milegi, nakli natija kabhi nahi. Page padhne me sirf
+ * Koi API key nahi chahiye: khoj pehle DuckDuckGo ke saade
+ * HTML page se, woh captcha/block de toh Bing se (2026-12-10
+ * jaanch: DuckDuckGo kuch IP par anomaly captcha deta hai,
+ * Bing usi samay saaf natije de raha tha). Dono fail hon toh
+ * imaandar wajah milegi, nakli natija kabhi nahi. Page padhne me sirf
  * http/https, seema-baddh aakar, script/style hata kar
  * saaf text model ko jata hai.
  */
@@ -55,11 +57,21 @@ class WebTools {
             if (query.isBlank()) return@withContext "query khaali hai — kya khoju?"
             try {
                 val encoded = URLEncoder.encode(query, "UTF-8")
-                val (code, html) = get("https://html.duckduckgo.com/html/?q=$encoded")
-                if (code !in 200..299) {
-                    return@withContext "Khoj fail hui (HTTP $code). Thodi der baad phir koshish karo."
+                var results = try {
+                    val (code, html) = get("https://html.duckduckgo.com/html/?q=$encoded")
+                    if (code in 200..299) parseSearchResults(html) else emptyList()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                    emptyList()
                 }
-                val results = parseSearchResults(html)
+                if (results.isEmpty()) {
+                    val (code, html) = get("https://www.bing.com/search?q=$encoded")
+                    if (code !in 200..299) {
+                        return@withContext "Khoj fail hui (HTTP $code). Thodi der baad phir koshish karo."
+                    }
+                    results = parseBingResults(html)
+                }
                 if (results.isEmpty()) {
                     "Khoj par kuch nahi mila: $query"
                 } else {
@@ -131,12 +143,38 @@ class WebTools {
         )
         val snippets = snippetPattern.findAll(html)
             .map { cleanInline(it.groupValues[1]) }.toList()
-        for ((index, match) in linkPattern.findAll(html).withIndex()) {
+        for (match in linkPattern.findAll(html)) {
             val rawUrl = decodeEntities(match.groupValues[1])
             val url = unwrapDuckUrl(rawUrl)
             val title = cleanInline(match.groupValues[2])
             if (title.isBlank() || url.isBlank()) continue
             results.add(SearchResult(title, url, snippets.getOrElse(index) { "" }))
+        }
+        return results
+    }
+
+
+    /** Bing natije: <a href><h2>title</h2></a> + b_lineclamp snippet. */
+    private fun parseBingResults(html: String): List<SearchResult> {
+        val linkPattern = Regex(
+            "<a[^>]*href=\"(https?://[^\"]+)\"[^>]*>\\s*<h2[^>]*>(.*?)</h2>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val snippetPattern = Regex(
+            "class=\"b_lineclamp\\d\"[^>]*>(.*?)</p>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val snippets = snippetPattern.findAll(html)
+            .map { cleanInline(it.groupValues[1]) }.toList()
+        val results = mutableListOf<SearchResult>()
+        for (match in linkPattern.findAll(html)) {
+            val title = cleanInline(match.groupValues[2])
+            val url = decodeEntities(match.groupValues[1])
+            if (title.isBlank() || url.contains("bing.com")) continue
+            results.add(
+                SearchResult(title, url, snippets.getOrElse(results.size) { "" })
+            )
+            if (results.size >= MAX_RESULTS) break
         }
         return results
     }
