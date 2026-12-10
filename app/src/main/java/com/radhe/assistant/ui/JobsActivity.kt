@@ -13,6 +13,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.gateway.TelegramGateway
 import com.radhe.assistant.tools.formatTime
 
 /**

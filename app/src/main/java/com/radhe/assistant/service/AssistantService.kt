@@ -13,6 +13,7 @@ import android.app.PendingIntent
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.gateway.TelegramGateway
 import com.radhe.assistant.ui.ChatActivity
 
 /**
@@ -47,6 +48,10 @@ class AssistantService : Service() {
         Thread {
             try {
                 GatewayServer.start(this)
+            } catch (ignored: Throwable) {
+            }
+            try {
+                TelegramGateway.start(this)
             } catch (ignored: Throwable) {
             }
             try {

@@ -296,3 +296,29 @@ tool, yaad, cron — aur ab Settings se Anthropic/Gemini profile
 badal kar chat). Phone saboot mile bina Phase 5 "pura" nahi.
 Agla: Phase 5 ke bache hisse (auxiliary model, MoA) ya
 Phase 6 (Telegram darwaza) — phone saboot par fix pehle.
+
+## 12. Phase 6 me kya bana hai (2026-12-11 raat, 00:33 run)
+
+- **Telegram darwaza** (`gateway/TelegramGateway.kt`): long polling
+  (getUpdates, 25s), koi server/webhook nahi. Service uthne par
+  peeche thread me chalu; token na ho toh chup intezaar, CPU khaali.
+- **Pairing + authorizer**: Settings me bot token (BotFather se,
+  Keystore tijori ka alag slot) + 6-ank pairing code. Bot ko
+  "/pair CODE" bhejne wala chat malik banta hai, code turant
+  badal jata hai. Malik ke alawa har chat chup-chaap ignore —
+  ajnabi ko jawab hi nahi. Settings se pairing tod sakte ho.
+- **Jawab**: typing action, agent turn 10 minute seema, lambe
+  jawab 4000-akshar tukdo me. Khatarnak tool peeche anumati
+  handler na hone se apne aap mana. Offset stored — dohra jawab
+  nahi. Galti par backoff (2s→60s), thread app kabhi nahi girayega.
+- Jobs/Engine jaanch me Telegram haal ki line. versionCode 6 / 0.6.0.
+
+**Jaanch:** saari 32 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 219 classes. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron) + Telegram: BotFather se bot bana kar token
+Settings me dalna aur "/pair CODE" bhejna. Phone saboot mile
+bina Phase 6 "pura" nahi. Agla: WhatsApp/Discord/Slack darwaze
+ya Phase 5 bache hisse (auxiliary/MoA) — phone saboot par fix pehle.

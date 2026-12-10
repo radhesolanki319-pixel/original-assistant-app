@@ -142,6 +142,50 @@ class SettingsActivity : Activity() {
         column.addView(label("Taiyaar provider profile"))
         column.addView(profileButton)
 
+
+        // Telegram darwaza (Phase 6): BotFather se bot banao, token
+        // yaha dalo, phir bot ko "/pair CODE" bhejo — wahi chat malik.
+        column.addView(label("Telegram bot token (BotFather se)"))
+        val telegramField = field(
+            "Bot token (khaali = Telegram band)",
+            settings.telegramBotToken, secret = true
+        )
+        column.addView(telegramField)
+
+        val pairNote = TextView(this).apply {
+            text = if (settings.telegramAllowedChatId != 0L) {
+                "Telegram: malik juda hai."
+            } else {
+                "Pairing: bot ko bhejo  /pair ${settings.telegramPairCode()}"
+            }
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 16, 0, 8)
+        }
+        column.addView(pairNote)
+
+        if (settings.telegramAllowedChatId != 0L) {
+            val unpairButton = Button(this).apply {
+                text = "TELEGRAM PAIRING TODO"
+                setTextColor(Theme.textPrimary)
+                background = Theme.rounded(Theme.surface, 20f)
+                setPadding(32, 24, 32, 24)
+                setOnClickListener {
+                    try {
+                        settings.resetTelegramPairing()
+                        pairNote.text =
+                            "Pairing: bot ko bhejo  /pair ${settings.telegramPairCode()}"
+                        Toast.makeText(
+                            this@SettingsActivity, "Pairing tut gayi",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            column.addView(unpairButton)
+        }
+
         val note = TextView(this).apply {
             text = "Khaali chhodoge toh purani value waisi ki waisi rahegi."
             textSize = 13f
@@ -161,6 +205,8 @@ class SettingsActivity : Activity() {
                     settings.apiKey = keyField.text?.toString().orEmpty()
                     settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
                     settings.providerKindId = chosenKindId
+                    settings.telegramBotToken =
+                        telegramField.text?.toString().orEmpty()
                     Toast.makeText(
                         this@SettingsActivity, "Save ho gaya", Toast.LENGTH_SHORT
                     ).show()

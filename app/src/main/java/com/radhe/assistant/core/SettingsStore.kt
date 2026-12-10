@@ -89,6 +89,48 @@ class SettingsStore(context: Context) {
             }
         }
 
+
+    /** Telegram bot token — tijori me, khaali save purana nahi mitata. */
+    var telegramBotToken: String
+        get() = vault.get(KeyVault.SLOT_TELEGRAM)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_TELEGRAM)
+            }
+        }
+
+    /** Malik ka Telegram chat id; 0 = pairing abhi baki. */
+    var telegramAllowedChatId: Long
+        get() = prefs.getLong(KEY_TELEGRAM_CHAT, 0L)
+        set(value) { prefs.edit().putLong(KEY_TELEGRAM_CHAT, value).apply() }
+
+    /** Agla update kahan se padhna hai (dohra jawab na jaye). */
+    var telegramOffset: Long
+        get() = prefs.getLong(KEY_TELEGRAM_OFFSET, 0L)
+        set(value) { prefs.edit().putLong(KEY_TELEGRAM_OFFSET, value).apply() }
+
+    /** Pairing code — pehli baar banta hai, Settings me dikhta hai. */
+    @Synchronized
+    fun telegramPairCode(): String {
+        val existing = prefs.getString(KEY_TELEGRAM_PAIR, "") ?: ""
+        if (existing.isNotBlank()) return existing
+        return rotateTelegramPairCode()
+    }
+
+    /** Naya pairing code (pairing ke baad purana bekaar). */
+    @Synchronized
+    fun rotateTelegramPairCode(): String {
+        val fresh = (100000..999999).random().toString()
+        prefs.edit().putString(KEY_TELEGRAM_PAIR, fresh).apply()
+        return fresh
+    }
+
+    /** Pairing todo — malik hatao, naya code banao. */
+    fun resetTelegramPairing() {
+        telegramAllowedChatId = 0L
+        rotateTelegramPairCode()
+    }
+
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =
         providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
@@ -122,5 +164,8 @@ class SettingsStore(context: Context) {
         private const val KEY_API_KEY_PLAIN_OLD = "api_key"
         private const val KEY_GATEWAY_TOKEN = "gateway_token"
         private const val KEY_PROVIDER_KIND = "provider_kind"
+        private const val KEY_TELEGRAM_CHAT = "telegram_chat_id"
+        private const val KEY_TELEGRAM_OFFSET = "telegram_offset"
+        private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
     }
 }
