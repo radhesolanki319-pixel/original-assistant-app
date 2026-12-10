@@ -143,7 +143,7 @@ class WebTools {
         )
         val snippets = snippetPattern.findAll(html)
             .map { cleanInline(it.groupValues[1]) }.toList()
-        for (match in linkPattern.findAll(html)) {
+        for ((index, match) in linkPattern.findAll(html).withIndex()) {
             val rawUrl = decodeEntities(match.groupValues[1])
             val url = unwrapDuckUrl(rawUrl)
             val title = cleanInline(match.groupValues[2])
