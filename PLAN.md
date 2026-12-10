@@ -1,0 +1,166 @@
+# PLAN — Apni Original Android AI Agent Assistant App
+
+*User ki soch (2026-12-10): "khud ki puri original SDK native android
+app — android ai agent assistant jis me apna khud ka ai agent assistant
+ho. Isme pura Hermes agent hoga ya Hermes agent jaisa jo possible ho."*
+
+Yeh teesra, bilkul alag track hai:
+- Hermes native rebuild (own-app-lab/project-repo) se alag
+- Embedded-Linux environment app (agent-env-app) se alag
+- Yeh app original hai: apna package, apni banawat, apna naam
+  (naam user tay karega; abhi placeholder "Assistant",
+  package `com.radhe.assistant`)
+
+Taakat ka nishana: pura Hermes — 205 hisso wali parity list
+(own-app-lab/PARITY_LIST.md) is app ka capability naksha hai.
+
+---
+
+## 1. Banawat (layers)
+
+```
+ui/         Chat screen, Settings, (aage) Jobs, Engine jaanch
+            Dark mode default, saaf bulbule, code/terminal chat me kabhi nahi
+agent/      Agent dimag: conversation loop, retry, compression,
+            system prompt, interrupt, subagent, goals
+tools/      Auzaar: file, web, browser, Android (camera, sms, apps...),
+            approval gate, toolsets
+providers/  Model companies: OpenAI-compatible pehle, phir native
+            (Anthropic, Gemini, Bedrock, Vertex, Codex), profiles, key store
+memory/     Yaad: session DB (Room), MEMORY/USER files, FTS khoj, skills
+gateway/    API server (port par), messaging darwaze (Telegram aadi)
+service/    Foreground service — app peeche bhi zinda, heartbeat
+core/       Crash recorder, settings store, suraksha jaal
+cron/       Samay wale kaam (WorkManager + exact alarm)
+```
+
+Har parat sirf neeche wali parat ko jaanti hai. UI agent ko seedha
+nahi chhuti — ek patle darwaze (AgentEngine) se baat hoti hai.
+
+## 2. Pehle din se pakke niyam (Hermes crash se seekha)
+
+1. **Startup halka:** app khulte hi sirf chat screen + service.
+   Agent, tools, clients — sab `by lazy`, pehle message par bante hain.
+   (Hermes app isi bojh se giri thi — 101 tools khulte hi khade ho rahe the.)
+2. **Koi galti app nahi girayegi:** har thread, har coroutine, har
+   send path `catch (Throwable)` — galti chat me bulbule me dikhegi.
+   Sirf `Exception` pakadna kaafi nahi; `Error` bhi aata hai.
+3. **Crash recorder:** header + wajah ki chain + frames, pehle header
+   likha jata hai. Agli baar khulte hi wajah chat me dikhti hai,
+   phir record saaf ho jata hai (purani report baar-baar nahi).
+4. **Pakki chaabi pehle din se:** fixed debug keystore project me hai —
+   naya APK purane ke upar bina hataye install hoga, data bachega.
+5. **Room niyam:** entity badle toh version badhega + migration ya
+   destructive fallback — kabhi chup-chaap nahi.
+6. **Provider azadi:** stored provider/model/key kabhi reset/override
+   nahi; chunav hamesha user ka. *(Badlav 2026-12-10, user ke pakke
+   order par: fresh install par FreeLLMAPI URL + model + key seed
+   hote hain taaki pehla chat bina setup chale — key XOR-uljhi hui,
+   saaf text me kabhi nahi. Ek bhi cheez stored ho toh seed bilkul
+   nahi lagta; Settings me badla gaya kabhi reset nahi hota.)*
+7. **Chat saaf:** chat me sirf saaf text — code, terminal, file-naam
+   kabhi nahi. Woh sab alag screen par.
+
+## 3. 205 hisse — phase me baant
+
+Parity list ke 16 section, ginati ke saath, phase me is prakar:
+
+| Phase | Kya banega | Parity hisse | Phone par saboot |
+|---|---|---|---|
+| 0 | Skeleton: chat chehra, settings, crash jaal, lazy agent stub, pakki chaabi | — (neev) | App khule, khuli rahe, message par imaandar jawab-bulbula |
+| 1 | Asal chat: OpenAI-compatible client (SSE streaming), provider profiles ki neev, key Keystore me, session DB (Room v1), agent loop ka jad (context → model → jawab) | §1 ka jad, §2 ka jad, §5 ka jad, §4 persona/config | User ki key se asal model jawab chat me |
+| 2 | Tools ki pehli fauj: file, web khoj/fetch, Android tools, approval gate, tool round loop, interrupt | §6 ka bada hissa | "File banao / web par dekho" jaise kaam chat se ho jayein |
+| 3 | Yaad: MEMORY/USER, FTS khoj, compression (Tier 1+2), session title, skills padhna + seeding (background me, surakshit) | §3 (11), §7 (12), §1 compression | Purani baat yaad karke jawab; lambi chat na atke |
+| 4 | Cron + Jobs screen, foreground service pura, gateway API server (health + chat completions) | §10 (8), §8 ka jad | Samay par kaam chale; Engine jaanch me server zinda |
+| 5 | Providers pure: native clients (Anthropic/Gemini/Bedrock/Vertex/Codex — sab lazy), credential pool, auxiliary models, MoA | §5 pure (9), §1 gehri suvidhayein | Alag-alag provider badal-badal kar chat chale |
+| 6 | Messaging darwaze: Telegram pehle, phir WhatsApp Cloud, Discord, Slack, baaki adapters; pairing + authorizer | §9 (8) | Telegram se message, app se jawab |
+| 7 | Browser tools (18), computer_use (accessibility), android_display, pm | §6 ke bache hisse | Browser khulkar kaam kare |
+| 8 | Plugins sansar, MCP client/server/catalog, ACP bridge, Kanban | §12 (13), §13 (3), §14 (1) | MCP server jud jaye; Kanban board chale |
+| 9 | Awaaz: TTS, STT, wake word, voice mode; skins/themes; setup/tour; dev/eval; machine pehchan | §11 (12), §15 (6), §16 (2) | Awaaz se baat ho |
+| 10 | Bache hue gehri hisse: subagent, goals, background review, learning graph, plan mode — §1 ke pure 29 | §1 pure, §2 pure (13) | 205/205 ginati, har hisse ka phone saboot |
+
+Ginati ka niyam wahi: done + building + difficult = 205, har flip
+sirf green CI + phone saboot ke baad.
+
+## 4. Kya seekha hua lagega, kya taaza likhenge
+
+**Seekha hua (gyaan, code nahi):**
+- Crash ke 6 sabak (upar wale niyam) — pehle din se lage hain
+- Parity list = capability naksha; har hisse ka Android roop mumkin hai,
+  yeh Hermes rebuild me sabit ho chuka hai
+- Provider vyavhaar: kaunsi company ka wire kaisa hai, kahan jaal hain
+  (key URL me kabhi nahi, streaming retry par text dohra jata hai, aadi)
+- Skills library ka aakar aur seeding ka surakshit tareeka (background,
+  kabhi startup par nahi)
+
+**Taaza likhenge (original):**
+- Saara code is app ke apne andaaz me, apni parat-bandhi ke saath
+- Chat chehra, settings, naam, pehchan — sab apna
+- Agent loop saaf-suthra, chhota jad pehle, gehri suvidhayein baad me
+  (Hermes rebuild me sab ek saath ghusa tha — wahi bojh crash bana)
+
+## 5. Khatre (imaandari se)
+
+1. **Aakar:** 205 hisse bahut bade hain. Phase-bandhi isiliye hai —
+   har phase phone par sabit, phir agla. Ek saath sab ghusana hi
+   pichli crash ki jad tha.
+2. **OriginOS battery kill:** lambe agent turn beech me mar sakte hain.
+   Foreground service + session resume ilaaj hai; bharosa device
+   test se hi hoga.
+3. **Static-init jaal:** kisi class ka companion/static hissa Android
+   par gir sakta hai (Codex client wala sabak). Isiliye sab bhaari
+   cheezein lazy + Throwable jaal har jagah.
+4. **Skills seeding:** hazaaron files — background me, tukdo me,
+   kabhi startup par nahi; warna wahi purani kahani.
+5. **Naam/package:** package abhi `com.radhe.assistant` hai. Pehli
+   asal release se pehle user naam pakka kare — baad me badalna
+   matlab nayi app (data nahi bachega).
+
+## 6. Phase 0 me kya bana hai
+
+- Gradle project (settings, root + app build, wrapper properties;
+  wrapper jar CI/gradle se aayega — sandbox me local Gradle band hai)
+- Pakki debug chaabi (`app/assistant-debug.keystore`) wired
+- Dark chat screen (programmatic views, koi bhaari dependency nahi),
+  Settings screen (provider URL / model / key — khaali save purani
+  value nahi mitata), crash bulbula + record saaf
+- Crash recorder (header + cause chain + frames)
+- Agent stub lazy darwaze ke peeche — pehla message use banata hai;
+  abhi imaandar stub jawab; asal agent Phase 1 me
+- Foreground service ghoshit, static notification, Throwable jaal
+- Kotlin compile jaanch standalone kotlinc se (android.jar ke saath)
+
+## 7. Phase 1 me kya bana hai (2026-12-10)
+
+- **Model client** (`providers/OpenAiClient.kt`): OpenAI-compatible
+  chat, SSE streaming, tool-call tukde jodna, key sirf header me,
+  lamba read timeout (server jagane ke liye), kata stream imaandar
+  natija deta hai (dohra text kabhi nahi).
+- **Key tijori** (`core/KeyVault.kt`): Android Keystore AES-GCM.
+  Phase 0 ki saaf-text key apne aap tijori me chali jati hai.
+- **Owner seed** (`providers/OwnerSeed.kt`): fresh install par hi
+  FreeLLMAPI URL + `claude-sonnet-5.5` + uljhi hui key. Stored
+  choice ko kabhi haath nahi lagta.
+- **Session DB** (`memory/SessionDb.kt`, Room v1): sessions +
+  messages. FTS5 pehle din se OPTIONAL — runtime probe, na mile
+  toh LIKE khoj (user ke phone me fts5 hai hi nahi, sabit).
+  `memory/SessionStore.kt` har DB kaam jaal me rakhta hai:
+  database fail ho toh bhi jawab aayega.
+- **Agent loop jad** (`agent/AssistantAgent.kt`): original pehchan
+  (naam placeholder), purani baatcheet (aakhri 40), streaming
+  jawab, tool round plumbing (registry abhi khaali — Phase 2 me
+  tools; tool maang par imaandar "uplabdh nahi"), naya message
+  purana turn rokta hai.
+- **Chat screen**: jawab stream hota hai (bulbula badhta hai),
+  purani baatcheet khulte hi dikhti hai, galti bulbule me wajah
+  ke saath, app kabhi band nahi hoti.
+
+**Jaanch:** saari 15 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, wiring-compile classpath) se compile —
+exit 0, zero error, 69 classes. Saaf key ka grep: 0 hits.
+
+**Imaandar seemayein:** APK abhi nahi bana (local Gradle band;
+repo + CI lagega — Room ka generated code KSP se CI par banega).
+Phone par asal jawab abhi sabit nahi — woh saboot APK ke baad
+hi milega. Seed model server par chalega ya nahi, yeh bhi phone
+test hi batayega. Uljhi key asal suraksha nahi hai.

@@ -1,0 +1,269 @@
+package com.radhe.assistant.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.service.AssistantService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Chat screen — app ka chehra. Saaf bulbule, saada Message dabba.
+ * Code/terminal yaha kabhi nahi aayega.
+ *
+ * Sabak: send path Throwable jaal me hai. Agent bante ya chalte
+ * samay koi bhi galti (Error samet) aaye toh wajah bulbule me
+ * dikhegi, app band nahi hogi. Jawab stream hota hai — tukde
+ * aate hi bulbula badhta hai. Naya message purane turn ko rok
+ * deta hai.
+ */
+class ChatActivity : Activity() {
+
+    private lateinit var messagesBox: LinearLayout
+    private lateinit var scroller: ScrollView
+    private lateinit var input: EditText
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var turnJob: Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            buildUi()
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "ChatActivity.onCreate", error)
+        }
+        showLastCrashIfAny()
+        loadHistory()
+        try {
+            AssistantService.start(this)
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "AssistantService.start", error)
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            AssistantApp.from(this).agent.cancelCurrent()
+        } catch (ignored: Throwable) {
+        }
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.background)
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(32, 24, 32, 24)
+        }
+        val title = TextView(this).apply {
+            text = "Assistant"
+            textSize = 20f
+            setTextColor(Theme.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        val settingsButton = Button(this).apply {
+            text = "SETTINGS"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            setOnClickListener {
+                try {
+                    startActivity(Intent(this@ChatActivity, SettingsActivity::class.java))
+                } catch (error: Throwable) {
+                    addBubble("Settings nahi khuli: ${error.message}", fromUser = false)
+                }
+            }
+        }
+        topBar.addView(title)
+        topBar.addView(settingsButton)
+        root.addView(topBar)
+
+        scroller = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        messagesBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 16, 24, 16)
+        }
+        scroller.addView(messagesBox)
+        root.addView(scroller)
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(24, 16, 24, 24)
+        }
+        input = EditText(this).apply {
+            hint = "Message"
+            setHintTextColor(Theme.textMuted)
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 28f)
+            setPadding(36, 28, 36, 28)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        val sendButton = Button(this).apply {
+            text = "BHEJO"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.accent, 28f)
+            setOnClickListener { sendCurrentMessage() }
+        }
+        inputRow.addView(input)
+        inputRow.addView(sendButton)
+        root.addView(inputRow)
+
+        setContentView(root)
+    }
+
+    private fun showLastCrashIfAny() {
+        try {
+            val report = CrashRecorder.readAndClear(this) ?: return
+            addBubble(
+                "Pichli baar app band ho gayi thi. Wajah yeh likhi mili " +
+                    "(iska screenshot bhej dena):\n\n" + report.take(2000),
+                fromUser = false
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Purani baatcheet dikhao — peeche se, jaal ke saath. */
+    private fun loadHistory() {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                val rows = withContext(Dispatchers.IO) {
+                    val sessionId = app.sessions.currentSessionId()
+                    app.sessions.recentMessages(sessionId, 50)
+                }
+                for (row in rows) {
+                    if (row.role == "user" || row.role == "assistant") {
+                        addBubble(row.content, fromUser = row.role == "user")
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+                // Itihaas na mile toh khaali chat se shuru karo.
+            }
+        }
+    }
+
+    private fun sendCurrentMessage() {
+        val text = input.text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        input.setText("")
+        addBubble(text, fromUser = true)
+
+        val app = AssistantApp.from(this)
+        // Naya message purane turn ko rok deta hai.
+        try {
+            app.agent.cancelCurrent()
+        } catch (ignored: Throwable) {
+        }
+        turnJob?.cancel()
+
+        val replyBubble = addBubble("…", fromUser = false)
+        val streamed = StringBuilder()
+        var lastPaintAt = 0L
+
+        turnJob = scope.launch {
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    app.agent.reply(text) { piece ->
+                        synchronized(streamed) { streamed.append(piece) }
+                        val now = System.currentTimeMillis()
+                        if (now - lastPaintAt >= 80) {
+                            lastPaintAt = now
+                            val snapshot = synchronized(streamed) { streamed.toString() }
+                            runOnUiThread { paintBubble(replyBubble, snapshot) }
+                        }
+                    }
+                }
+                paintBubble(replyBubble, reply)
+            } catch (error: CancellationException) {
+                val partial = synchronized(streamed) { streamed.toString() }
+                paintBubble(
+                    replyBubble,
+                    if (partial.isBlank()) "(roka gaya)" else partial + "\n(roka gaya)"
+                )
+            } catch (error: Throwable) {
+                CrashRecorder.record(this@ChatActivity, "sendCurrentMessage", error)
+                paintBubble(replyBubble, errorText(error))
+            }
+        }
+    }
+
+    private fun errorText(error: Throwable): String = buildString {
+        append("Jawab nahi aaya — galti: ")
+        append(error.javaClass.simpleName)
+        append(": ").append(error.message ?: "")
+        error.cause?.let { cause ->
+            append("\nCaused by: ")
+            append(cause.javaClass.simpleName)
+            append(": ").append(cause.message ?: "")
+        }
+    }
+
+    private fun paintBubble(bubble: TextView?, text: String) {
+        try {
+            bubble?.text = text
+            scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun addBubble(text: String, fromUser: Boolean): TextView? {
+        return try {
+            val bubble = TextView(this).apply {
+                this.text = text
+                textSize = 16f
+                setTextColor(Theme.textPrimary)
+                background = Theme.bubble(
+                    if (fromUser) Theme.userBubble else Theme.agentBubble
+                )
+                setPadding(36, 24, 36, 24)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = if (fromUser) Gravity.END else Gravity.START
+                    topMargin = 10
+                    bottomMargin = 10
+                    if (fromUser) marginStart = 120 else marginEnd = 120
+                }
+            }
+            messagesBox.addView(bubble)
+            scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
+            bubble
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+}

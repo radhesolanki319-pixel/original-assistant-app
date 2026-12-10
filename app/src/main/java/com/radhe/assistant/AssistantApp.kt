@@ -1,0 +1,41 @@
+package com.radhe.assistant
+
+import android.app.Application
+import com.radhe.assistant.agent.AgentEngine
+import com.radhe.assistant.agent.AssistantAgent
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.memory.SessionStore
+import com.radhe.assistant.providers.OwnerSeed
+
+/**
+ * App ki neev. onCreate halka hai: crash recorder + fresh install
+ * par owner seed (sirf prefs aur ek Keystore encrypt). Agent,
+ * database, model client — sab lazy, pehle message par bante hain.
+ * App khulte hi kuch bhaari nahi banta, warna wahi purana
+ * startup crash.
+ */
+class AssistantApp : Application() {
+
+    val settings: SettingsStore by lazy { SettingsStore(this) }
+
+    val sessions: SessionStore by lazy { SessionStore(this) }
+
+    /** Agent ka darwaza — pehli baar chhune par banta hai. */
+    val agent: AgentEngine by lazy { AssistantAgent(settings, sessions) }
+
+    override fun onCreate() {
+        super.onCreate()
+        CrashRecorder.install(this)
+        try {
+            OwnerSeed.seedIfFresh(settings)
+        } catch (ignored: Throwable) {
+            // Seed atke toh bhi app chalegi.
+        }
+    }
+
+    companion object {
+        fun from(context: android.content.Context): AssistantApp =
+            context.applicationContext as AssistantApp
+    }
+}

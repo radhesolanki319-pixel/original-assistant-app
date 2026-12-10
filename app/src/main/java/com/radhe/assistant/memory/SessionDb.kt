@@ -1,0 +1,146 @@
+package com.radhe.assistant.memory
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/** Ek baatcheet (session). */
+@Entity(tableName = "sessions")
+data class SessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/** Ek message — user ya assistant ka. */
+@Entity(tableName = "messages")
+data class MessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: Long,
+    val role: String,
+    val content: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface SessionDao {
+
+    @Insert
+    suspend fun insertSession(session: SessionEntity): Long
+
+    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun latestSession(): SessionEntity?
+
+    @Query("UPDATE sessions SET updatedAt = :now WHERE id = :sessionId")
+    suspend fun touchSession(sessionId: Long, now: Long)
+
+    @Insert
+    suspend fun insertMessage(message: MessageEntity): Long
+
+    @Query(
+        "SELECT * FROM messages WHERE sessionId = :sessionId " +
+            "ORDER BY id DESC LIMIT :limit"
+    )
+    suspend fun recentMessages(sessionId: Long, limit: Int): List<MessageEntity>
+
+    @Query(
+        "SELECT * FROM messages WHERE content LIKE '%' || :term || '%' ESCAPE '\\' " +
+            "ORDER BY id DESC LIMIT :limit"
+    )
+    suspend fun searchLike(term: String, limit: Int): List<MessageEntity>
+}
+
+/**
+ * Session database — Room, version 1.
+ *
+ * FTS5 khoj OPTIONAL hai pehle din se: user ke phone ke SQLite me
+ * fts5 module hai hi nahi (sabit ho chuka hai). Isiliye FTS table
+ * aur triggers try/catch ke peeche bante hain; na bane toh
+ * ftsAvailable jhooth ho jata hai aur khoj LIKE se hoti hai.
+ * Database ki koi galti kabhi turn nahi rokegi — SessionStore
+ * har kaam jaal me rakhta hai.
+ *
+ * Room niyam: entity badle toh version badhega. Abhi destructive
+ * fallback hai taaki purani aadhi bani DB app ko na roke.
+ */
+@Database(
+    entities = [SessionEntity::class, MessageEntity::class],
+    version = 1,
+    exportSchema = false
+)
+abstract class SessionDb : RoomDatabase() {
+
+    abstract fun sessionDao(): SessionDao
+
+    companion object {
+
+        /** null = abhi anjaan, true = FTS5 hai, false = LIKE khoj. */
+        @Volatile
+        var ftsAvailable: Boolean? = null
+            private set
+
+        fun create(context: Context): SessionDb {
+            return Room.databaseBuilder(
+                context.applicationContext,
+                SessionDb::class.java,
+                "assistant_sessions.db"
+            )
+                .fallbackToDestructiveMigration()
+                .addCallback(object : Callback() {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        installFts(db)
+                    }
+
+                    override fun onOpen(db: SupportSQLiteDatabase) {
+                        if (ftsAvailable == null) installFts(db)
+                    }
+                })
+                .build()
+        }
+
+        /**
+         * FTS5 table + triggers lagao, jaal ke saath. Module na ho
+         * toh chup-chaap LIKE raaste par aa jao — app chalti rahegi.
+         */
+        private fun installFts(db: SupportSQLiteDatabase) {
+            try {
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts " +
+                        "USING fts5(content, content='messages', content_rowid='id')"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS messages_fts_insert " +
+                        "AFTER INSERT ON messages BEGIN " +
+                        "INSERT INTO messages_fts(rowid, content) " +
+                        "VALUES (new.id, new.content); END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS messages_fts_delete " +
+                        "AFTER DELETE ON messages BEGIN " +
+                        "INSERT INTO messages_fts(messages_fts, rowid, content) " +
+                        "VALUES ('delete', old.id, old.content); END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS messages_fts_update " +
+                        "AFTER UPDATE ON messages BEGIN " +
+                        "INSERT INTO messages_fts(messages_fts, rowid, content) " +
+                        "VALUES ('delete', old.id, old.content); " +
+                        "INSERT INTO messages_fts(rowid, content) " +
+                        "VALUES (new.id, new.content); END"
+                )
+                ftsAvailable = true
+            } catch (ignored: Throwable) {
+                // Is phone ke SQLite me fts5 nahi hai — LIKE khoj chalegi.
+                ftsAvailable = false
+            }
+        }
+    }
+}

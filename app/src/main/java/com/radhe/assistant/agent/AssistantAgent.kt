@@ -1,0 +1,170 @@
+package com.radhe.assistant.agent
+
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.memory.SessionStore
+import com.radhe.assistant.providers.ChatMessage
+import com.radhe.assistant.providers.OpenAiClient
+import com.radhe.assistant.providers.ToolSpec
+import com.radhe.assistant.tools.EmptyToolRegistry
+import com.radhe.assistant.tools.ToolRegistry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+
+/**
+ * Agent dimag ka jad — Phase 1.
+ *
+ * Kaam: pehchan (system prompt) + purani baatcheet + naya message
+ * model ko bhejo, jawab stream karke chat tak pahunchao, tool
+ * maang aaye toh registry se chalakar natija wapas bhejo.
+ * Phase 1 me registry khaali hai; tool maang par imaandar jawab
+ * jata hai ki tool abhi uplabdh nahi — jhootha natija kabhi nahi.
+ *
+ * Pakke niyam:
+ * - Database fail ho toh bhi turn chalega aur jawab aayega.
+ * - Settings adhuri hon toh saaf batao, model call mat karo.
+ * - Naya message purane turn ko rok deta hai (cancelCurrent).
+ */
+class AssistantAgent(
+    private val settings: SettingsStore,
+    private val sessions: SessionStore,
+    private val client: OpenAiClient = OpenAiClient(),
+    private val tools: ToolRegistry = EmptyToolRegistry()
+) : AgentEngine {
+
+    @Volatile
+    private var currentJob: Job? = null
+
+    override fun cancelCurrent() {
+        try {
+            currentJob?.cancel()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    override suspend fun reply(userText: String, onDelta: (String) -> Unit): String {
+        currentJob = currentCoroutineContext()[Job]
+        try {
+            return runTurn(userText, onDelta)
+        } finally {
+            if (currentJob === currentCoroutineContext()[Job]) {
+                currentJob = null
+            }
+        }
+    }
+
+    private suspend fun runTurn(userText: String, onDelta: (String) -> Unit): String {
+        val baseUrl = settings.providerUrl
+        val model = settings.model
+        val apiKey = settings.apiKey
+        if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
+            val hint = "Abhi main taiyaar nahi hu. Settings me apna provider, " +
+                "model aur key daal do — phir asal jawab dunga."
+            onDelta(hint)
+            return hint
+        }
+
+        val sessionId = sessions.currentSessionId()
+        val history = sessions.recentMessages(sessionId, HISTORY_LIMIT)
+        sessions.saveMessage(sessionId, ROLE_USER, userText)
+
+        val messages = mutableListOf<ChatMessage>()
+        messages.add(ChatMessage(role = "system", content = SYSTEM_PROMPT))
+        for (row in history) {
+            if (row.role == ROLE_USER || row.role == ROLE_ASSISTANT) {
+                messages.add(ChatMessage(role = row.role, content = row.content))
+            }
+        }
+        messages.add(ChatMessage(role = ROLE_USER, content = userText))
+
+        val toolSpecs = tools.all().map { tool ->
+            ToolSpec(tool.name, tool.description, tool.parametersJson)
+        }
+
+        val fullText = StringBuilder()
+        var round = 0
+        while (true) {
+            round++
+            val result = client.streamChat(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                model = model,
+                messages = messages,
+                tools = toolSpecs,
+                onDelta = { piece ->
+                    fullText.append(piece)
+                    onDelta(piece)
+                }
+            )
+
+            if (result.toolCalls.isEmpty() || round >= MAX_TOOL_ROUNDS) {
+                val answer = fullText.toString().trim()
+                val finalText = if (answer.isEmpty()) {
+                    "Model ne khaali jawab diya. Ek baar phir koshish karo, " +
+                        "ya Settings me model jaancho."
+                } else {
+                    answer
+                }
+                sessions.saveMessage(sessionId, ROLE_ASSISTANT, finalText)
+                return finalText
+            }
+
+            // Tool round: model ki maang aur har tool ka natija
+            // baatcheet me jodkar agla round chalao.
+            messages.add(
+                ChatMessage(
+                    role = ROLE_ASSISTANT,
+                    content = result.text,
+                    toolCalls = result.toolCalls
+                )
+            )
+            for (toolCall in result.toolCalls) {
+                val toolResult = runToolQuietly(toolCall.name, toolCall.argumentsJson)
+                messages.add(
+                    ChatMessage(
+                        role = "tool",
+                        content = toolResult,
+                        toolCallId = toolCall.id
+                    )
+                )
+            }
+        }
+    }
+
+    /** Tool chalao jaal ke saath — galti imaandar text banegi. */
+    private suspend fun runToolQuietly(name: String, argsJson: String): String {
+        val tool = try {
+            tools.find(name)
+        } catch (ignored: Throwable) {
+            null
+        } ?: return "Tool '$name' abhi uplabdh nahi hai."
+        return try {
+            tool.run(argsJson)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            "Tool '$name' fail hua: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    companion object {
+        private const val ROLE_USER = "user"
+        private const val ROLE_ASSISTANT = "assistant"
+        private const val HISTORY_LIMIT = 40
+        private const val MAX_TOOL_ROUNDS = 8
+
+        /**
+         * Apni original pehchan. Naam abhi placeholder hai —
+         * user naam tay karega, tab yahi badlega.
+         */
+        private const val SYSTEM_PROMPT =
+            "Tum user ke apne personal AI assistant ho — ek agent jo sirf " +
+                "jawab nahi deta, kaam karke deta hai. Seedhi, saaf baat " +
+                "karo. User Hinglish me bole toh Hinglish me jawab do; " +
+                "Hindi me bole toh Hindi me; English me bole toh English me. " +
+                "Bina matlab ki lambi baat aur nakli vinamrata mat karo. " +
+                "Jo sach hai wahi bolo — na pata ho toh saaf bolo ki nahi " +
+                "pata. Chat me sirf saaf text rakho; code ya terminal ki " +
+                "bhasha chat me mat ghusao jab tak user khud na mange."
+    }
+}
