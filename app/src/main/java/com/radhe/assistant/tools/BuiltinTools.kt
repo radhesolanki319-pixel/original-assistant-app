@@ -34,7 +34,14 @@ class BuiltinToolRegistry(
             ClipboardTool(appContext),
             CronCreateTool(appContext),
             CronListTool(appContext),
-            CronDeleteTool(appContext)
+            CronDeleteTool(appContext),
+            BrowserOpenTool(appContext),
+            BrowserReadTool(),
+            BrowserClickTool(),
+            BrowserTypeTool(),
+            BrowserScrollTool(),
+            BrowserBackTool(),
+            BrowserCloseTool(appContext)
         ) + memoryTools()
     }
 

@@ -441,6 +441,13 @@ class AssistantAgent(
         "cron_create" -> "Samay wala kaam laga raha hu…"
         "cron_list" -> "Samay wale kaam dekh raha hu…"
         "cron_delete" -> "Samay wala kaam hata raha hu…"
+        "browser_open" -> "Browser me page khol raha hu…"
+        "browser_read" -> "Browser page padh raha hu…"
+        "browser_click" -> "Browser me click kar raha hu…"
+        "browser_type" -> "Browser form bhar raha hu…"
+        "browser_scroll" -> "Page ghuma raha hu…"
+        "browser_back" -> "Pichle page par ja raha hu…"
+        "browser_close" -> "Browser band kar raha hu…"
         else -> "Kaam kar raha hu…"
     }
 

@@ -352,3 +352,33 @@ tool, yaad, cron, Telegram — aur ab lambi chat me saar +
 session naam). Phone saboot mile bina yeh hissa "pura" nahi.
 Agla: Phase 6 bache darwaze (Discord/Slack — websocket) ya
 Phase 7 browser tools — phone saboot par fix pehle.
+
+## 14. Phase 7 me kya bana hai (2026-12-11 raat, 01:33 run) — browser tools
+
+- **App ke andar browser** (`ui/BrowserActivity.kt`): dikhai dene
+  wali dark screen, upar pata + PEECHE/BAND button. Chhupa
+  browser nahi — user dekhe agent kahan gaya, kabhi bhi band
+  kar sakta hai. File/content access band; tel:/whatsapp: jaise
+  pate sirf user ke tap par bahar khulte hain, apne aap nahi.
+- **7 browser tools** (`tools/BrowserTools.kt`): `browser_open`
+  (sirf http/https, load ka intezaar 30s), `browser_read`
+  (saaf text 9k + click-layak link/button ki ginti suchi),
+  `browser_click` (anumati se, text se link/button),
+  `browser_type` (anumati se form bharna; **password dabba
+  hamesha mana**; submit par form/Enter), `browser_scroll`,
+  `browser_back`, `browser_close`. Screen band/peeche se
+  kholna Android roke toh imaandar wajah, app kabhi nahi girti.
+- Chat me saaf sthiti line har browser tool ke liye.
+- versionCode 8 / 0.8.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 34 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+258 classes, sirf onBackPressed deprecation warning. CI APK
+push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram — aur ab: "browser me example.com
+kholo aur padho" jaisa kaam). Phone saboot mile bina Phase 7
+"pura" nahi. Agla: Phase 7 bache hisse (accessibility
+computer_use — user permission lagegi) ya Phase 8
+(plugins/MCP) — phone saboot par fix pehle.
