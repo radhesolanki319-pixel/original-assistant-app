@@ -35,6 +35,10 @@
             android:name=".ui.SettingsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".ui.JobsActivity"
+            android:exported="false" />
+
         <service
             android:name=".service.AssistantService"
             android:exported="false"

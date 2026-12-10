@@ -1,0 +1,245 @@
+package com.radhe.assistant.ui
+
+import android.app.Activity
+import android.os.Bundle
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.cron.CronScheduler
+import com.radhe.assistant.cron.CronStore
+import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.tools.formatTime
+
+/**
+ * Jobs screen — samay wale kaam aur Engine jaanch (Phase 4).
+ * Dark, saaf. Kaam yaha se bhi lag sakta hai, chat se bhi
+ * (cron_create tool). Neeche gateway server ki haal-chaal.
+ */
+class JobsActivity : Activity() {
+
+    private lateinit var listBox: LinearLayout
+    private lateinit var statusView: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            buildUi()
+            refresh()
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "JobsActivity.onCreate", error)
+        }
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.background)
+            setPadding(32, 24, 32, 24)
+        }
+        root.addView(TextView(this).apply {
+            text = "Samay wale kaam"
+            textSize = 20f
+            setTextColor(Theme.textPrimary)
+        })
+
+        val scroller = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 16, 0, 16)
+        }
+        scroller.addView(listBox)
+        root.addView(scroller)
+
+        val titleInput = input("Kaam ka naam")
+        val promptInput = input("Kya karna hai (prompt)")
+        val delayInput = input("Kitne minute baad (jaise 60)")
+        val intervalInput = input("Dohrana: har kitne minute (0 = ek baar)")
+        root.addView(titleInput)
+        root.addView(promptInput)
+        root.addView(delayInput)
+        root.addView(intervalInput)
+
+        statusView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 8, 0, 8)
+        }
+        root.addView(statusView)
+
+        root.addView(Button(this).apply {
+            text = "KAAM LAGAO"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.accent, 28f)
+            setOnClickListener {
+                try {
+                    val prompt = promptInput.text.toString().trim()
+                    val delay = delayInput.text.toString().trim().toLongOrNull()
+                    if (prompt.isBlank() || delay == null || delay < 1L) {
+                        statusView.text = "Prompt aur minute (1 ya zyada) dono chahiye."
+                        return@setOnClickListener
+                    }
+                    val interval = intervalInput.text.toString().trim()
+                        .toLongOrNull() ?: 0L
+                    val job = CronScheduler.create(
+                        this@JobsActivity,
+                        title = titleInput.text.toString().trim(),
+                        prompt = prompt,
+                        delayMinutes = delay,
+                        intervalMinutes = interval
+                    )
+                    statusView.text = "Lag gaya: '${job.title}' — " +
+                        formatTime(job.nextRunAt)
+                    titleInput.setText("")
+                    promptInput.setText("")
+                    delayInput.setText("")
+                    intervalInput.setText("")
+                    refresh()
+                } catch (error: Throwable) {
+                    statusView.text = "Kaam nahi laga: ${error.message}"
+                }
+            }
+        })
+
+        root.addView(engineBox())
+        setContentView(root)
+    }
+
+    private fun engineBox(): TextView {
+        val app = AssistantApp.from(this)
+        val token = try {
+            app.settings.gatewayToken()
+        } catch (ignored: Throwable) {
+            "(token nahi bana)"
+        }
+        val haal = if (GatewayServer.running) "chal raha hai" else "band hai"
+        return TextView(this).apply {
+            text = "Engine jaanch\n" +
+                "Gateway server: $haal — http://127.0.0.1:${GatewayServer.PORT}\n" +
+                "Token: $token\n" +
+                "Model: ${app.settings.model.ifBlank { "(set nahi)" }}"
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 20, 0, 0)
+        }
+    }
+
+    private fun input(hintText: String): EditText = EditText(this).apply {
+        hint = hintText
+        setHintTextColor(Theme.textMuted)
+        setTextColor(Theme.textPrimary)
+        background = Theme.rounded(Theme.surface, 20f)
+        setPadding(28, 20, 28, 20)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = 10 }
+    }
+
+    private fun refresh() {
+        try {
+            listBox.removeAllViews()
+            val jobs = CronStore(this).all()
+            if (jobs.isEmpty()) {
+                listBox.addView(TextView(this).apply {
+                    text = "Abhi koi samay wala kaam nahi hai. " +
+                        "Chat me bolo: \"kal subah 8 baje mausam batao\" " +
+                        "ya neeche se lagao."
+                    setTextColor(Theme.textMuted)
+                    textSize = 15f
+                })
+                return
+            }
+            for (job in jobs) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = Theme.rounded(Theme.surface, 20f)
+                    setPadding(28, 20, 28, 20)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = 14 }
+                }
+                val dohrana = if (job.intervalMinutes > 0L) {
+                    "har ${job.intervalMinutes} minute"
+                } else {
+                    "ek baar"
+                }
+                val haal = if (job.enabled) {
+                    "Agla: ${formatTime(job.nextRunAt)} ($dohrana)"
+                } else {
+                    "Pura/band ($dohrana)"
+                }
+                card.addView(TextView(this).apply {
+                    text = job.title
+                    textSize = 16f
+                    setTextColor(Theme.textPrimary)
+                })
+                card.addView(TextView(this).apply {
+                    text = haal + if (job.lastResult.isNotBlank()) {
+                        "\nAakhri natija: ${job.lastResult.take(200)}"
+                    } else {
+                        ""
+                    }
+                    textSize = 13f
+                    setTextColor(Theme.textMuted)
+                })
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                row.addView(Button(this).apply {
+                    text = if (job.enabled) "BAND KARO" else "CHALU KARO"
+                    setTextColor(Theme.textPrimary)
+                    background = Theme.rounded(Theme.agentBubble, 20f)
+                    setOnClickListener {
+                        try {
+                            val updated = job.copy(
+                                enabled = !job.enabled,
+                                nextRunAt = if (!job.enabled &&
+                                    job.nextRunAt < System.currentTimeMillis()
+                                ) {
+                                    System.currentTimeMillis() + 60_000L
+                                } else {
+                                    job.nextRunAt
+                                }
+                            )
+                            CronStore(this@JobsActivity).save(updated)
+                            if (updated.enabled) {
+                                CronScheduler.schedule(this@JobsActivity, updated)
+                            } else {
+                                CronScheduler.cancel(this@JobsActivity, job.id)
+                            }
+                            refresh()
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                })
+                row.addView(Button(this).apply {
+                    text = "HATAO"
+                    setTextColor(Theme.textPrimary)
+                    background = Theme.rounded(Theme.agentBubble, 20f)
+                    setOnClickListener {
+                        try {
+                            CronStore(this@JobsActivity).delete(job.id)
+                            CronScheduler.cancel(this@JobsActivity, job.id)
+                            refresh()
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                })
+                card.addView(row)
+                listBox.addView(card)
+            }
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "JobsActivity.refresh", error)
+        }
+    }
+}

@@ -109,7 +109,20 @@ class ChatActivity : Activity() {
                 }
             }
         }
+        val jobsButton = Button(this).apply {
+            text = "JOBS"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            setOnClickListener {
+                try {
+                    startActivity(Intent(this@ChatActivity, JobsActivity::class.java))
+                } catch (error: Throwable) {
+                    addBubble("Jobs nahi khula: ${'$'}{error.message}", fromUser = false)
+                }
+            }
+        }
         topBar.addView(title)
+        topBar.addView(jobsButton)
         topBar.addView(settingsButton)
         root.addView(topBar)
 

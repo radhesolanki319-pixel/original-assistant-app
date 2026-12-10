@@ -13,6 +13,8 @@ import com.radhe.assistant.tools.ToolRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Agent dimag ka jad — Phase 1 chat, Phase 2 tools.
@@ -40,6 +42,9 @@ class AssistantAgent(
     @Volatile
     private var currentJob: Job? = null
 
+    /** Ek samay par ek hi turn — chat, cron aur gateway takrayein nahi. */
+    private val turnMutex = Mutex()
+
     override fun cancelCurrent() {
         try {
             currentJob?.cancel()
@@ -54,7 +59,7 @@ class AssistantAgent(
     ): String {
         currentJob = currentCoroutineContext()[Job]
         try {
-            return runTurn(userText, onDelta, onStatus)
+            return turnMutex.withLock { runTurn(userText, onDelta, onStatus) }
         } finally {
             if (currentJob === currentCoroutineContext()[Job]) {
                 currentJob = null
@@ -216,6 +221,9 @@ class AssistantAgent(
         "memory_save" -> "Yaad me rakh raha hu…"
         "memory_search" -> "Purani baat khoj raha hu…"
         "skill_list", "skill_read" -> "Kaam ka tareeka dekh raha hu…"
+        "cron_create" -> "Samay wala kaam laga raha hu…"
+        "cron_list" -> "Samay wale kaam dekh raha hu…"
+        "cron_delete" -> "Samay wala kaam hata raha hu…"
         else -> "Kaam kar raha hu…"
     }
 
@@ -249,6 +257,8 @@ class AssistantAgent(
                 "mat karo, saaf bata do ki kaam nahi hua. Pakki baat mile " +
                 "toh memory_save se yaad rakho; purani baat puche toh " +
                 "memory_search chalao. Naya tarah ka kaam ho toh " +
-                "skill_list dekhkar sahi skill padho."
+                "skill_list dekhkar sahi skill padho. Samay wala kaam " +
+                "bole toh cron_create se lagao (delay minute me, " +
+                "dohrana ho toh interval; roz wala interval 1440)."
     }
 }

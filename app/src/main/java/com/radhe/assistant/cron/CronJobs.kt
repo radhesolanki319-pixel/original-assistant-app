@@ -1,0 +1,312 @@
+package com.radhe.assistant.cron
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.ui.ChatActivity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * Samay wale kaam (cron) — Phase 4.
+ *
+ * Job = ek prompt jo samay par agent ko chalana hai. Ek baar wala
+ * (interval 0) ya dohrane wala (kam se kam 15 minute — Android ki
+ * seema). Chalana WorkManager ke zimme: app band ho, phone restart
+ * ho, kaam phir bhi samay par uthega (battery ke hisaab se thoda
+ * idhar-udhar ho sakta hai — imaandar seema).
+ *
+ * Suraksha: peeche chalte samay ApprovalGate ka handler nahi hota,
+ * isliye khatarnak tool (file likhna/mitana, app kholna) apne aap
+ * mana ho jayega. Bina user ke dekhe khatarnak kaam kabhi nahi.
+ * Natija notification me aur chat history me dono milega.
+ */
+data class CronJob(
+    val id: String,
+    val title: String,
+    val prompt: String,
+    val intervalMinutes: Long,
+    val nextRunAt: Long,
+    val lastRunAt: Long = 0L,
+    val lastResult: String = "",
+    val enabled: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/** Jobs ki file — app ke apne folder me, har kaam jaal me. */
+class CronStore(context: Context) {
+
+    private val file: File = File(
+        File(context.applicationContext.filesDir, "cron").apply { mkdirs() },
+        "jobs.json"
+    )
+
+    @Synchronized
+    fun all(): List<CronJob> = try {
+        if (!file.exists()) {
+            emptyList()
+        } else {
+            val array = JSONArray(file.readText())
+            (0 until array.length()).mapNotNull { i ->
+                try {
+                    val o = array.getJSONObject(i)
+                    CronJob(
+                        id = o.getString("id"),
+                        title = o.optString("title"),
+                        prompt = o.optString("prompt"),
+                        intervalMinutes = o.optLong("intervalMinutes"),
+                        nextRunAt = o.optLong("nextRunAt"),
+                        lastRunAt = o.optLong("lastRunAt"),
+                        lastResult = o.optString("lastResult"),
+                        enabled = o.optBoolean("enabled", true),
+                        createdAt = o.optLong("createdAt")
+                    )
+                } catch (ignored: Throwable) {
+                    null
+                }
+            }.sortedBy { it.nextRunAt }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    @Synchronized
+    fun save(job: CronJob) {
+        val jobs = all().filter { it.id != job.id } + job
+        writeAll(jobs)
+    }
+
+    @Synchronized
+    fun delete(id: String): Boolean {
+        val jobs = all()
+        val kept = jobs.filter { it.id != id }
+        if (kept.size == jobs.size) return false
+        writeAll(kept)
+        return true
+    }
+
+    fun find(id: String): CronJob? = all().firstOrNull { it.id == id }
+
+    private fun writeAll(jobs: List<CronJob>) {
+        try {
+            val array = JSONArray()
+            for (job in jobs) {
+                array.put(
+                    JSONObject()
+                        .put("id", job.id)
+                        .put("title", job.title)
+                        .put("prompt", job.prompt)
+                        .put("intervalMinutes", job.intervalMinutes)
+                        .put("nextRunAt", job.nextRunAt)
+                        .put("lastRunAt", job.lastRunAt)
+                        .put("lastResult", job.lastResult.take(2000))
+                        .put("enabled", job.enabled)
+                        .put("createdAt", job.createdAt)
+                )
+            }
+            val tmp = File(file.parentFile, "jobs.json.tmp")
+            tmp.writeText(array.toString())
+            if (!tmp.renameTo(file)) {
+                file.writeText(array.toString())
+                tmp.delete()
+            }
+        } catch (ignored: Throwable) {
+            // File na likhe toh bhi app chalegi; job agli baar nahi milega.
+        }
+    }
+}
+
+/** WorkManager par job lagana / hatana. */
+object CronScheduler {
+
+    fun create(
+        context: Context,
+        title: String,
+        prompt: String,
+        delayMinutes: Long,
+        intervalMinutes: Long
+    ): CronJob {
+        val safeDelay = delayMinutes.coerceAtLeast(1L)
+        val safeInterval = when {
+            intervalMinutes <= 0L -> 0L
+            intervalMinutes < MIN_INTERVAL_MINUTES -> MIN_INTERVAL_MINUTES
+            else -> intervalMinutes
+        }
+        val job = CronJob(
+            id = UUID.randomUUID().toString().take(8),
+            title = title.ifBlank { prompt.take(40) },
+            prompt = prompt,
+            intervalMinutes = safeInterval,
+            nextRunAt = System.currentTimeMillis() + safeDelay * 60_000L
+        )
+        CronStore(context).save(job)
+        schedule(context, job)
+        return job
+    }
+
+    fun schedule(context: Context, job: CronJob) {
+        try {
+            if (!job.enabled) return
+            val delayMs = (job.nextRunAt - System.currentTimeMillis())
+                .coerceAtLeast(1_000L)
+            val request = OneTimeWorkRequestBuilder<CronWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setInputData(
+                    Data.Builder().putString(CronWorker.KEY_JOB_ID, job.id).build()
+                )
+                .addTag(TAG)
+                .build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork(workName(job.id), ExistingWorkPolicy.REPLACE, request)
+        } catch (ignored: Throwable) {
+            // WorkManager na uthe toh job file me hai; agli baar
+            // scheduleAll use phir laga dega.
+        }
+    }
+
+    fun cancel(context: Context, id: String) {
+        try {
+            WorkManager.getInstance(context.applicationContext)
+                .cancelUniqueWork(workName(id))
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** App/service uthne par saare chalu job phir se lagao. */
+    fun scheduleAll(context: Context) {
+        try {
+            val now = System.currentTimeMillis()
+            for (job in CronStore(context).all()) {
+                if (!job.enabled) continue
+                // Samay nikal gaya ho (phone band tha) toh jald chalao,
+                // par ek saath bheed na lage isliye thoda saans.
+                val effective = if (job.nextRunAt < now) {
+                    job.copy(nextRunAt = now + 30_000L)
+                } else {
+                    job
+                }
+                schedule(context, effective)
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun workName(id: String) = "cron-$id"
+
+    private const val TAG = "assistant-cron"
+    const val MIN_INTERVAL_MINUTES = 15L
+}
+
+/** Samay aane par agent turn chalane wala worker. */
+class CronWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val jobId = inputData.getString(KEY_JOB_ID) ?: return Result.success()
+        val store = CronStore(applicationContext)
+        val job = store.find(jobId) ?: return Result.success()
+        if (!job.enabled) return Result.success()
+
+        var resultText: String
+        try {
+            val app = AssistantApp.from(applicationContext)
+            val answer = withTimeoutOrNull(TURN_TIMEOUT_MS) {
+                app.agent.reply(
+                    "[Samay wala kaam: ${job.title}] ${job.prompt}\n" +
+                        "(Yeh kaam peeche chal raha hai; anumati wala " +
+                        "khatarnak tool nahi chalega. Natija saaf, " +
+                        "chhota rakho.)"
+                ) { }
+            }
+            resultText = answer ?: "Kaam samay par pura nahi hua (10 minute seema)."
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            CrashRecorder.record(applicationContext, "CronWorker", error)
+            resultText = "Kaam fail hua: ${error.message ?: error.javaClass.simpleName}"
+        }
+
+        val now = System.currentTimeMillis()
+        val updated = if (job.intervalMinutes > 0L) {
+            job.copy(
+                lastRunAt = now,
+                lastResult = resultText,
+                nextRunAt = now + job.intervalMinutes * 60_000L
+            )
+        } else {
+            job.copy(lastRunAt = now, lastResult = resultText, enabled = false)
+        }
+        try {
+            store.save(updated)
+            if (updated.enabled) CronScheduler.schedule(applicationContext, updated)
+        } catch (ignored: Throwable) {
+        }
+        notifyResult(job.title, resultText)
+        return Result.success()
+    }
+
+    private fun notifyResult(title: String, text: String) {
+        try {
+            val manager = applicationContext
+                .getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID, "Samay wale kaam",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            }
+            val tap = PendingIntent.getActivity(
+                applicationContext, title.hashCode(),
+                Intent(applicationContext, ChatActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(applicationContext, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(applicationContext)
+            }
+            manager.notify(
+                title.hashCode(),
+                builder
+                    .setContentTitle(title)
+                    .setContentText(text.take(120))
+                    .setStyle(Notification.BigTextStyle().bigText(text.take(1000)))
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentIntent(tap)
+                    .setAutoCancel(true)
+                    .build()
+            )
+        } catch (ignored: Throwable) {
+            // Notification na jaye toh natija chat history me hai hi.
+        }
+    }
+
+    companion object {
+        const val KEY_JOB_ID = "job_id"
+        private const val CHANNEL_ID = "assistant_cron"
+        private const val TURN_TIMEOUT_MS = 10 * 60_000L
+    }
+}

@@ -31,7 +31,10 @@ class BuiltinToolRegistry(
             DeviceInfoTool(appContext),
             OpenUrlTool(appContext),
             OpenAppTool(appContext),
-            ClipboardTool(appContext)
+            ClipboardTool(appContext),
+            CronCreateTool(appContext),
+            CronListTool(appContext),
+            CronDeleteTool(appContext)
         ) + memoryTools()
     }
 

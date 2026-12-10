@@ -225,3 +225,38 @@ saar + 16 taaza). CI APK push ke baad.
 **WAITING_USER:** app ka naam; phone par parakh (chat jawab,
 tool, aur ab yaad: "mera naam yaad rakho" → app band karke
 phir puchna). Phone saboot mile bina Phase 3 "pura" nahi.
+
+## 10. Phase 4 me kya bana hai (2026-12-10 raat, 23:33 run)
+
+- **Cron jobs** (`cron/CronJobs.kt`): job = prompt jo samay par
+  agent chalaye. Ek baar ya dohrane wala (kam se kam 15 minute,
+  Android seema; roz wala interval 1440). File store (jobs.json,
+  atomic likhai), WorkManager par unique work — app band/phone
+  restart par bhi samay par uthega (battery se thoda idhar-udhar
+  mumkin). Peeche anumati handler nahi hota, isliye khatarnak
+  tool apne aap mana — bina dekhe khatarnak kaam kabhi nahi.
+  Natija notification + chat history dono me. Turn 10 minute seema.
+- **Cron tools** (`tools/CronTools.kt`): `cron_create` /
+  `cron_delete` anumati se, `cron_list` bina. Agent ek samay par
+  ek hi turn chalata hai (Mutex) — chat/cron/gateway takrate nahi.
+- **Jobs screen** (`ui/JobsActivity.kt`, chat me JOBS button):
+  suchi, band/chalu, hatao, haath se naya kaam, neeche Engine
+  jaanch (gateway haal + token + model). Dark.
+- **Gateway server** (`gateway/GatewayServer.kt`): port 8643,
+  sirf 127.0.0.1, bina bhaari library (ServerSocket). GET /health
+  khula (sirf zinda jaanch), POST /v1/chat/completions par token
+  lazmi (pehli baar banta hai, Jobs me dikhta hai) — dusri apps
+  bina ijazat agent nahi chala sakti. Streaming abhi nahi.
+- **Service pura**: notification tap par chat khulta hai; service
+  uthne par peeche thread me gateway chalu + cron phir-lagana.
+  Startup ab bhi halka, agent lazy.
+- versionCode 4 / 0.4.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 28 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 156 classes. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, aur ab: "2 minute baad yaad dilao..." wala cron +
+JOBS screen). Phone saboot mile bina Phase 4 "pura" nahi.
+Agla: Phase 5 (providers pure) ya pehle phone saboot par fix.

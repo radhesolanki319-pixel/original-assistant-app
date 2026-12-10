@@ -24,6 +24,16 @@ object ToolArgs {
             ""
         }
 
+    fun long(args: JsonObject, key: String, default: Long = 0L): Long =
+        try {
+            args[key]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                ?: args[key]?.jsonPrimitive?.contentOrNull
+                    ?.toDoubleOrNull()?.toLong()
+                ?: default
+        } catch (ignored: Throwable) {
+            default
+        }
+
     fun bool(args: JsonObject, key: String, default: Boolean = false): Boolean =
         try {
             args[key]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: default

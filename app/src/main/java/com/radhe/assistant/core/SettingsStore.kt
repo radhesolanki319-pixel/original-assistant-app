@@ -46,6 +46,20 @@ class SettingsStore(context: Context) {
             }
         }
 
+    /**
+     * Gateway server ka token — pehli baar banta hai, phir wahi
+     * rehta hai (Jobs screen me dikhta hai). Sirf phone ke andar
+     * (127.0.0.1) kaam aata hai.
+     */
+    @Synchronized
+    fun gatewayToken(): String {
+        val existing = prefs.getString(KEY_GATEWAY_TOKEN, "") ?: ""
+        if (existing.isNotBlank()) return existing
+        val fresh = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_GATEWAY_TOKEN, fresh).apply()
+        return fresh
+    }
+
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =
         providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
@@ -77,5 +91,6 @@ class SettingsStore(context: Context) {
         private const val KEY_PROVIDER_URL = "provider_url"
         private const val KEY_MODEL = "model"
         private const val KEY_API_KEY_PLAIN_OLD = "api_key"
+        private const val KEY_GATEWAY_TOKEN = "gateway_token"
     }
 }

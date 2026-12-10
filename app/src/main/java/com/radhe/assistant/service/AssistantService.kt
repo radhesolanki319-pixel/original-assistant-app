@@ -9,7 +9,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.app.PendingIntent
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.cron.CronScheduler
+import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.ui.ChatActivity
 
 /**
  * Peeche zinda rehne wali service.
@@ -38,6 +42,18 @@ class AssistantService : Service() {
         } catch (error: Throwable) {
             CrashRecorder.record(this, "AssistantService.onCreate", error)
         }
+        // Phase 4: gateway server + cron phir-lagana peeche ke
+        // thread par — startup halka rehta hai, agent ab bhi lazy.
+        Thread {
+            try {
+                GatewayServer.start(this)
+            } catch (ignored: Throwable) {
+            }
+            try {
+                CronScheduler.scheduleAll(this)
+            } catch (ignored: Throwable) {
+            }
+        }.apply { isDaemon = true; start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -63,9 +79,16 @@ class AssistantService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val tap = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, ChatActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return builder
             .setContentTitle("Assistant")
             .setContentText("Assistant zinda hai")
+            .setContentIntent(tap)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)
             .build()
