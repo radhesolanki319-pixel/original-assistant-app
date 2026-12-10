@@ -83,6 +83,13 @@ class SettingsActivity : Activity() {
         val modelField = field("Model ka naam", settings.model, secret = false)
         column.addView(modelField)
 
+        column.addView(label("Chhota model (saar/naam ke liye, khaali = asal model)"))
+        val auxModelField = field(
+            "Chhote model ka naam (khaali chhod sakte ho)",
+            settings.auxModel, secret = false
+        )
+        column.addView(auxModelField)
+
         column.addView(label("API Key"))
         val keyField = field("Apni key yaha dalo", settings.apiKey, secret = true)
         column.addView(keyField)
@@ -202,6 +209,7 @@ class SettingsActivity : Activity() {
                 try {
                     settings.providerUrl = urlField.text?.toString().orEmpty()
                     settings.model = modelField.text?.toString().orEmpty()
+                    settings.auxModel = auxModelField.text?.toString().orEmpty()
                     settings.apiKey = keyField.text?.toString().orEmpty()
                     settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
                     settings.providerKindId = chosenKindId

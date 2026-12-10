@@ -131,6 +131,22 @@ class SettingsStore(context: Context) {
         rotateTelegramPairCode()
     }
 
+    /**
+     * Chhota (auxiliary) model — saar aur session-naam jaise
+     * peeche ke kaam ke liye, usi provider/key par. Khaali ho
+     * toh asal model hi woh kaam karega. Yeh ek hi setting hai
+     * jise khaali save karke band kiya ja sakta hai (asal
+     * provider/model/key par khaali save kabhi asar nahi karta).
+     */
+    var auxModel: String
+        get() = prefs.getString(KEY_AUX_MODEL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_AUX_MODEL, value.trim()).apply()
+        }
+
+    /** Peeche ke kaam ka model: chhota chuna ho toh woh, warna asal. */
+    fun auxModelOrMain(): String = auxModel.ifBlank { model }
+
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =
         providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
@@ -161,6 +177,7 @@ class SettingsStore(context: Context) {
         private const val PREFS_NAME = "assistant_settings"
         private const val KEY_PROVIDER_URL = "provider_url"
         private const val KEY_MODEL = "model"
+        private const val KEY_AUX_MODEL = "aux_model"
         private const val KEY_API_KEY_PLAIN_OLD = "api_key"
         private const val KEY_GATEWAY_TOKEN = "gateway_token"
         private const val KEY_PROVIDER_KIND = "provider_kind"

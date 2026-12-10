@@ -49,6 +49,13 @@ interface SessionDao {
     )
     suspend fun setTitleIfEmpty(sessionId: Long, title: String)
 
+    /** Naam tabhi badlo jab abhi wahi purana (auto) naam ho. */
+    @Query(
+        "UPDATE sessions SET title = :title WHERE id = :sessionId " +
+            "AND title = :expected"
+    )
+    suspend fun setTitleIfCurrent(sessionId: Long, expected: String, title: String)
+
     @Insert
     suspend fun insertMessage(message: MessageEntity): Long
 

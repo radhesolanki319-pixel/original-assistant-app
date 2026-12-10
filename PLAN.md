@@ -322,3 +322,33 @@ tool, yaad, cron) + Telegram: BotFather se bot bana kar token
 Settings me dalna aur "/pair CODE" bhejna. Phone saboot mile
 bina Phase 6 "pura" nahi. Agla: WhatsApp/Discord/Slack darwaze
 ya Phase 5 bache hisse (auxiliary/MoA) — phone saboot par fix pehle.
+
+## 13. Phase 5 bache hisse: auxiliary model + Tier 2 saar (2026-12-11 raat, 01:03 run)
+
+- **Chhota (auxiliary) model** (Settings): usi provider/key par
+  peeche ke kaam ke liye alag model chun sakte ho; khaali ho toh
+  asal model hi woh kaam karega. Yeh ek hi setting hai jise
+  khaali save karke band kiya ja sakta hai — asal provider/
+  model/key par khaali save kabhi asar nahi karta.
+- **Compression Tier 2**: baatcheet 48k akshar se lambi ho toh
+  purane turns ka asal saar chhote model se banta hai (30s seema,
+  input 24k kata). Fail/timeout par Tier 1 saar — jawab kabhi
+  nahi rukta. Saar cache me rehta hai; purane turns 8 se zyada
+  badhein tabhi naya saar, beech ke Tier 1 lineon me judte hain
+  (har turn par model kharcha nahi).
+- **Session naam**: pehle jawab ke baad peeche (turn roke bina)
+  chhota model 6-shabd naam banata hai; naam sirf tab badalta hai
+  jab abhi auto-naam hi ho — rakha hua naam kabhi nahi mitta.
+- versionCode 7 / 0.7.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 32 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 229 classes. Compressor test pass (chhoti baat poori,
+40 turns → 24 purane + 16 taaza, akela lamba turn kata).
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram — aur ab lambi chat me saar +
+session naam). Phone saboot mile bina yeh hissa "pura" nahi.
+Agla: Phase 6 bache darwaze (Discord/Slack — websocket) ya
+Phase 7 browser tools — phone saboot par fix pehle.

@@ -17,7 +17,12 @@ import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.EmptyToolRegistry
 import com.radhe.assistant.tools.ToolRegistry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,6 +65,20 @@ class AssistantAgent(
 
     /** Ek samay par ek hi turn — chat, cron aur gateway takrayein nahi. */
     private val turnMutex = Mutex()
+
+    /** Peeche ke chhote kaam (session naam) — turn ko kabhi nahi rokte. */
+    private val backgroundScope by lazy {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
+
+    /**
+     * Tier 2 saar ka cache: har turn par model se saar dobara
+     * nahi banwayenge. Purane turns 8 se zyada badhein tabhi
+     * naya saar; beech ke turns Tier 1 lineon me jud jate hain.
+     */
+    @Volatile private var cachedSummary: String = ""
+    @Volatile private var cachedSummarySession: Long? = null
+    @Volatile private var cachedSummaryOlderCount: Int = 0
 
     override fun cancelCurrent() {
         try {
@@ -112,13 +131,9 @@ class AssistantAgent(
         messages.add(
             ChatMessage(role = "system", content = SYSTEM_PROMPT + memoryBlock)
         )
-        // Lambi baatcheet: Tier 1 compression — purana saar ban
-        // jata hai, taaza turns poore rehte hain.
-        val turns = ContextCompressor.fit(
-            history
-                .filter { it.role == ROLE_USER || it.role == ROLE_ASSISTANT }
-                .map { ContextCompressor.Turn(it.role, it.content) }
-        )
+        // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
+        // fail ho toh Tier 1. Taaza turns poore rehte hain.
+        val turns = fitHistory(sessionId, history, baseUrl, apiKey, onStatus)
         for (turn in turns) {
             messages.add(ChatMessage(role = turn.role, content = turn.content))
         }
@@ -148,6 +163,11 @@ class AssistantAgent(
                     answer
                 }
                 sessions.saveMessage(sessionId, ROLE_ASSISTANT, finalText)
+                if (history.isEmpty()) {
+                    nameSessionInBackground(
+                        sessionId, userText, finalText, baseUrl, apiKey
+                    )
+                }
                 return finalText
             }
 
@@ -170,6 +190,143 @@ class AssistantAgent(
                     )
                 )
             }
+        }
+    }
+
+    /**
+     * History ko context me fit karo. Seema ke andar ho toh
+     * poori; lambi ho toh purano ka saar (Tier 2 model saar,
+     * cache ke saath; na bane toh Tier 1) + taaza turns poore.
+     * Saar ki koshish kabhi jawab nahi rokegi — samay seema
+     * ke baad Tier 1 lag jata hai.
+     */
+    private suspend fun fitHistory(
+        sessionId: Long?,
+        history: List<com.radhe.assistant.memory.MessageEntity>,
+        baseUrl: String,
+        apiKey: String,
+        onStatus: (String) -> Unit
+    ): List<ContextCompressor.Turn> {
+        val all = history
+            .filter { it.role == ROLE_USER || it.role == ROLE_ASSISTANT }
+            .map { ContextCompressor.Turn(it.role, it.content) }
+        val parts = ContextCompressor.split(all)
+            ?: return ContextCompressor.fit(all)
+        val older = parts.older
+
+        val cacheUsable = cachedSummary.isNotBlank() &&
+            cachedSummarySession == sessionId &&
+            older.size >= cachedSummaryOlderCount &&
+            older.size - cachedSummaryOlderCount < SUMMARY_REFRESH_GROWTH
+        if (cacheUsable) {
+            val gap = older.drop(cachedSummaryOlderCount)
+            val summary = if (gap.isEmpty()) {
+                cachedSummary
+            } else {
+                cachedSummary + "\n" + ContextCompressor.tier1Summary(gap)
+            }
+            return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
+        }
+
+        onStatus("Purani baat ka saar bana raha hu…")
+        val modelSummary = try {
+            auxCall(
+                baseUrl, apiKey,
+                "Neeche purani baatcheet hai. Uska saaf saar banao " +
+                    "(adhiktam 250 shabd): kaunsi baatein, faisle, naam, " +
+                    "kaam aur adhure kaam yaad rakhne layak hain. Sirf " +
+                    "saar likho, koi bhoomika nahi.\n\n" +
+                    older.joinToString("\n") { turn ->
+                        val who = if (turn.role == ROLE_USER) "User" else "Assistant"
+                        "$who: " + turn.content.take(SUMMARY_INPUT_TURN_CHARS)
+                    }.take(SUMMARY_INPUT_CHARS),
+                SUMMARY_TIMEOUT_MS
+            )
+        } finally {
+            try {
+                onStatus("")
+            } catch (ignored: Throwable) {
+            }
+        }
+        if (modelSummary.isNullOrBlank()) {
+            return listOf(
+                ContextCompressor.Turn(
+                    "system", ContextCompressor.tier1Summary(older)
+                )
+            ) + parts.recent
+        }
+        val summary = "Purani baatcheet ka saar (poori baat yaad-db me " +
+            "hai, zaroorat pade toh memory_search se khojo):\n" +
+            modelSummary.trim().take(MAX_MODEL_SUMMARY_CHARS)
+        cachedSummary = summary
+        cachedSummarySession = sessionId
+        cachedSummaryOlderCount = older.size
+        return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
+    }
+
+    /**
+     * Pehle jawab ke baad peeche session ka chhota naam banao.
+     * Turn khatm ho chuka hota hai; fail ho toh auto-naam
+     * (pehle message wala) waisa hi rehta hai.
+     */
+    private fun nameSessionInBackground(
+        sessionId: Long?,
+        userText: String,
+        answerText: String,
+        baseUrl: String,
+        apiKey: String
+    ) {
+        if (sessionId == null) return
+        try {
+            backgroundScope.launch {
+                try {
+                    val title = auxCall(
+                        baseUrl, apiKey,
+                        "Is baatcheet ka chhota naam banao — adhiktam 6 " +
+                            "shabd, usi bhasha me jis me user bola. Sirf " +
+                            "naam likho, koi nishan ya bhoomika nahi.\n\n" +
+                            "User: " + userText.take(500) +
+                            "\nAssistant: " + answerText.take(500),
+                        TITLE_TIMEOUT_MS
+                    )
+                    if (!title.isNullOrBlank()) {
+                        sessions.renameFromAuto(sessionId, userText, title)
+                    }
+                } catch (ignored: Throwable) {
+                    // Naam na bane toh auto-naam hi sahi hai.
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Chhote (auxiliary) model ki ek saada call — koi tool nahi,
+     * samay seema ke saath. Khaali chhota model ho toh asal
+     * model hi kaam karega. Fail/timeout par null; asal turn
+     * ki cancellation aage jati hai.
+     */
+    private suspend fun auxCall(
+        baseUrl: String,
+        apiKey: String,
+        prompt: String,
+        timeoutMs: Long
+    ): String? {
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                val client = clientFor(settings.providerKind())
+                val text = StringBuilder()
+                client.streamChat(
+                    baseUrl, apiKey, settings.auxModelOrMain(),
+                    listOf(ChatMessage(role = ROLE_USER, content = prompt)),
+                    emptyList()
+                ) { piece -> text.append(piece) }
+                text.toString().trim().ifBlank { null }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            null
         }
     }
 
@@ -293,6 +450,12 @@ class AssistantAgent(
         private const val HISTORY_LIMIT = 40
         private const val MAX_TOOL_ROUNDS = 8
         private const val MAX_TOOL_RESULT_CHARS = 12_000
+        private const val SUMMARY_TIMEOUT_MS = 30_000L
+        private const val TITLE_TIMEOUT_MS = 30_000L
+        private const val SUMMARY_REFRESH_GROWTH = 8
+        private const val SUMMARY_INPUT_CHARS = 24_000
+        private const val SUMMARY_INPUT_TURN_CHARS = 600
+        private const val MAX_MODEL_SUMMARY_CHARS = 4_000
 
         /**
          * Apni original pehchan. Naam abhi placeholder hai —

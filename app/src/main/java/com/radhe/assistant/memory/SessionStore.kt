@@ -28,10 +28,28 @@ class SessionStore(context: Context) {
      */
     suspend fun ensureTitle(sessionId: Long?, firstUserText: String) {
         if (sessionId == null) return
-        val title = firstUserText.replace(Regex("\\s+"), " ")
-            .trim().take(60)
+        val title = autoTitle(firstUserText)
         if (title.isBlank()) return
         quietly { dao.setTitleIfEmpty(sessionId, title) }
+    }
+
+    /**
+     * Chhote model ka banaya naam lagao — sirf tab jab naam abhi
+     * wahi auto-naam ho jo pehle message se bana tha. User ka
+     * rakha naam kabhi upar se nahi likha jayega.
+     */
+    suspend fun renameFromAuto(sessionId: Long?, firstUserText: String, newTitle: String) {
+        if (sessionId == null) return
+        val clean = newTitle.replace(Regex("\\s+"), " ").trim()
+            .trim('"', '\'', '.', ':', '-').take(60)
+        if (clean.isBlank()) return
+        quietly { dao.setTitleIfCurrent(sessionId, autoTitle(firstUserText), clean) }
+    }
+
+    companion object {
+        /** Pehle message se banna wala auto-naam (ek hi jagah). */
+        fun autoTitle(firstUserText: String): String =
+            firstUserText.replace(Regex("\\s+"), " ").trim().take(60)
     }
 
     /** Message yaad me rakho. Galti chup-chaap niglo. */
