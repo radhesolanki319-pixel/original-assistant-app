@@ -1,0 +1,324 @@
+package com.radhe.assistant.memory
+
+import android.content.Context
+import com.radhe.assistant.tools.Tool
+import com.radhe.assistant.tools.ToolArgs
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.io.File
+
+/**
+ * Learning graph — Phase 10 ka bacha hissa.
+ *
+ * Har seekh ek node hai: vishay (topic) + seekh (lesson) +
+ * jude vishay (related, graph ke kinare). Seekh do jagah se
+ * aati hai: agent khud learning_add se, aur peeche chalne
+ * wala background review baatcheet se pakki seekh nikal kar.
+ * Taaza/zyada kaam aayi seekhein har turn system prompt me
+ * seema-band jati hain; purani seekh learning_search se milti
+ * hai. File store, atomic likhai, har raasta Throwable jaal
+ * me — graph fail ho toh bhi jawab aayega.
+ */
+
+data class Learning(
+    val id: Long,
+    val topic: String,
+    val lesson: String,
+    val related: List<String>,
+    val hits: Int,
+    val createdAt: Long
+)
+
+object LearningStore {
+
+    private const val MAX_LEARNINGS = 200
+    private const val MAX_TOPIC_CHARS = 80
+    private const val MAX_LESSON_CHARS = 400
+    private const val MAX_RELATED = 6
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun file(context: Context): File =
+        File(context.filesDir, "learnings.json")
+
+    @Synchronized
+    fun load(context: Context): List<Learning> = try {
+        val f = file(context)
+        if (!f.exists()) {
+            emptyList()
+        } else {
+            json.parseToJsonElement(f.readText()).jsonArray.mapNotNull { el ->
+                val obj = el.jsonObject
+                val topic = obj["topic"]?.jsonPrimitive?.contentOrNull ?: ""
+                val lesson = obj["lesson"]?.jsonPrimitive?.contentOrNull ?: ""
+                if (topic.isBlank() || lesson.isBlank()) {
+                    null
+                } else {
+                    Learning(
+                        id = obj["id"]?.jsonPrimitive?.contentOrNull
+                            ?.toLongOrNull() ?: 0L,
+                        topic = topic,
+                        lesson = lesson,
+                        related = try {
+                            obj["related"]?.jsonArray?.mapNotNull {
+                                it.jsonPrimitive.contentOrNull
+                            } ?: emptyList()
+                        } catch (ignored: Throwable) {
+                            emptyList()
+                        },
+                        hits = obj["hits"]?.jsonPrimitive?.contentOrNull
+                            ?.toIntOrNull() ?: 0,
+                        createdAt = obj["createdAt"]?.jsonPrimitive
+                            ?.contentOrNull?.toLongOrNull() ?: 0L
+                    )
+                }
+            }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    @Synchronized
+    private fun save(context: Context, items: List<Learning>): Boolean = try {
+        val arr = buildJsonArray {
+            for (item in items.takeLast(MAX_LEARNINGS)) {
+                add(buildJsonObject {
+                    put("id", item.id)
+                    put("topic", item.topic)
+                    put("lesson", item.lesson)
+                    put("related", buildJsonArray {
+                        item.related.take(MAX_RELATED).forEach {
+                            add(JsonPrimitive(it))
+                        }
+                    })
+                    put("hits", item.hits)
+                    put("createdAt", item.createdAt)
+                })
+            }
+        }
+        val target = file(context)
+        val tmp = File(context.filesDir, "learnings.json.tmp")
+        tmp.writeText(arr.toString())
+        if (!tmp.renameTo(target)) {
+            target.writeText(arr.toString())
+            tmp.delete()
+        }
+        true
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    /**
+     * Seekh jodo. Wahi vishay+seekh pehle se ho toh dohra node
+     * nahi banta — jude vishay mil jate hain aur hits badhta
+     * hai. Seema par sabse purani seekh girti hai.
+     */
+    @Synchronized
+    fun add(
+        context: Context,
+        topic: String,
+        lesson: String,
+        related: List<String> = emptyList()
+    ): Learning? {
+        val cleanTopic = topic.trim().replace(Regex("\\s+"), " ")
+            .take(MAX_TOPIC_CHARS)
+        val cleanLesson = lesson.trim().replace(Regex("\\s+"), " ")
+            .take(MAX_LESSON_CHARS)
+        if (cleanTopic.isBlank() || cleanLesson.isBlank()) return null
+        val cleanRelated = related.map { it.trim().take(MAX_TOPIC_CHARS) }
+            .filter { it.isNotBlank() && !it.equals(cleanTopic, true) }
+            .distinctBy { it.lowercase() }
+            .take(MAX_RELATED)
+        val items = load(context).toMutableList()
+        val existingIndex = items.indexOfFirst {
+            it.topic.equals(cleanTopic, true) &&
+                it.lesson.equals(cleanLesson, true)
+        }
+        val result: Learning
+        if (existingIndex >= 0) {
+            val old = items[existingIndex]
+            result = old.copy(
+                related = (old.related + cleanRelated)
+                    .distinctBy { it.lowercase() }.take(MAX_RELATED),
+                hits = old.hits + 1
+            )
+            items[existingIndex] = result
+        } else {
+            result = Learning(
+                id = System.currentTimeMillis(),
+                topic = cleanTopic,
+                lesson = cleanLesson,
+                related = cleanRelated,
+                hits = 0,
+                createdAt = System.currentTimeMillis()
+            )
+            items.add(result)
+        }
+        return if (save(context, items)) result else null
+    }
+
+    /**
+     * Shabdon ke mel se khoj — vishay ka mel sabse bhaari,
+     * phir seekh, phir jude vishay. Mili seekhon ke hits
+     * badhte hain taaki kaam ki seekh upar aati rahe.
+     */
+    @Synchronized
+    fun search(context: Context, query: String, limit: Int = 8): List<Learning> {
+        val words = query.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 3 }
+            .distinct()
+        if (words.isEmpty()) return emptyList()
+        val items = load(context)
+        val scored = items.map { item ->
+            var score = 0
+            for (word in words) {
+                if (word in item.topic.lowercase()) score += 3
+                if (word in item.lesson.lowercase()) score += 2
+                if (item.related.any { word in it.lowercase() }) score += 1
+            }
+            item to score
+        }.filter { it.second > 0 }
+            .sortedWith(
+                compareByDescending<Pair<Learning, Int>> { it.second }
+                    .thenByDescending { it.first.hits }
+            )
+            .take(limit)
+        if (scored.isNotEmpty()) {
+            val hitIds = scored.map { it.first.id }.toSet()
+            save(context, items.map { item ->
+                if (item.id in hitIds) item.copy(hits = item.hits + 1) else item
+            })
+        }
+        return scored.map { it.first }
+    }
+
+    @Synchronized
+    fun delete(context: Context, query: String): Learning? {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return null
+        val items = load(context)
+        val target = items.firstOrNull { it.topic.lowercase() == q }
+            ?: items.firstOrNull { q in it.topic.lowercase() }
+            ?: items.firstOrNull { q in it.lesson.lowercase() }
+            ?: return null
+        return if (save(context, items.filter { it.id != target.id })) {
+            target
+        } else {
+            null
+        }
+    }
+
+    /**
+     * System prompt ke liye seema-band hissa: zyada kaam aayi
+     * aur taaza seekhein pehle. Koi seekh na ho toh khaali.
+     */
+    fun promptBlock(context: Context): String = try {
+        val items = load(context)
+        if (items.isEmpty()) {
+            ""
+        } else {
+            val top = items.sortedWith(
+                compareByDescending<Learning> { it.hits }
+                    .thenByDescending { it.createdAt }
+            ).take(8)
+            val lines = top.joinToString("\n") { item ->
+                "- [" + item.topic + "] " + item.lesson +
+                    (if (item.related.isEmpty()) "" else
+                        " (juda: " + item.related.joinToString(", ") + ")")
+            }
+            "\n\nPehle se seekhi baatein (kaam aaye toh in par chalo; " +
+                "nayi pakki seekh mile toh learning_add karo; zyada " +
+                "khoj learning_search se):\n" + lines.take(1_800)
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+}
+
+private fun describe(item: Learning): String =
+    "[" + item.topic + "] " + item.lesson +
+        (if (item.related.isEmpty()) "" else
+            " (juda: " + item.related.joinToString(", ") + ")")
+
+class LearningAddTool(private val context: Context) : Tool {
+    override val name = "learning_add"
+    override val description =
+        "Ek pakki seekh learning graph me rakho — koi tareeka jo kaam " +
+            "aaya, galti jo dobara nahi karni, user ki pasand ka sabak. " +
+            "Roz ki baat nahi, sirf aage kaam aane wali seekh."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"topic\":{\"type\":\"string\",\"description\":\"Vishay ka chhota naam\"}," +
+            "\"lesson\":{\"type\":\"string\",\"description\":\"Seekh ek-do line me\"}," +
+            "\"related\":{\"type\":\"string\",\"description\":\"Jude vishay, comma se alag (optional)\"}" +
+            "},\"required\":[\"topic\",\"lesson\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val item = LearningStore.add(
+            context,
+            ToolArgs.string(args, "topic"),
+            ToolArgs.string(args, "lesson"),
+            ToolArgs.string(args, "related").split(",")
+        ) ?: return "Seekh nahi rakhi gayi — vishay/seekh khaali tha ya likhai fail hui."
+        return "Seekh rakhi gayi: " + describe(item)
+    }
+}
+
+class LearningSearchTool(private val context: Context) : Tool {
+    override val name = "learning_search"
+    override val description =
+        "Purani seekhon me khojo — kisi vishay par pehle kya seekha tha."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"query\":{\"type\":\"string\",\"description\":\"Khoj ke shabd\"}" +
+            "},\"required\":[\"query\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
+        val hits = LearningStore.search(context, query)
+        if (hits.isEmpty()) return "Is vishay par koi purani seekh nahi mili."
+        return hits.joinToString("\n") { describe(it) }
+    }
+}
+
+class LearningListTool(private val context: Context) : Tool {
+    override val name = "learning_list"
+    override val description = "Saari rakhi seekhein dekho (taaza pehle)."
+
+    override suspend fun run(argsJson: String): String {
+        val items = LearningStore.load(context)
+        if (items.isEmpty()) return "Abhi koi seekh rakhi nahi hai."
+        return items.sortedByDescending { it.createdAt }
+            .take(30).joinToString("\n") { describe(it) }
+    }
+}
+
+class LearningDeleteTool(private val context: Context) : Tool {
+    override val name = "learning_delete"
+    override val description = "Ek seekh hamesha ke liye hatao."
+    override val needsApproval = true
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"query\":{\"type\":\"string\",\"description\":\"Vishay ya seekh ka hissa\"}" +
+            "},\"required\":[\"query\"]}"
+
+    override fun approvalSummary(argsJson: String): String =
+        "Seekh hatani hai: " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "query").ifBlank { "?" }
+
+    override suspend fun run(argsJson: String): String {
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
+        val item = LearningStore.delete(context, query)
+            ?: return "Woh seekh nahi mili — pehle learning_list se jaancho."
+        return "Seekh hatayi gayi: " + describe(item)
+    }
+}

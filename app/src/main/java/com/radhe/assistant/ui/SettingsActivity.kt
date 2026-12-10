@@ -90,6 +90,13 @@ class SettingsActivity : Activity() {
         )
         column.addView(auxModelField)
 
+        column.addView(label("Kai model (MoA) — comma se alag, khaali = asal+chhota"))
+        val moaField = field(
+            "model1, model2 (khaali chhod sakte ho)",
+            settings.moaModels, secret = false
+        )
+        column.addView(moaField)
+
         column.addView(label("API Key"))
         val keyField = field("Apni key yaha dalo", settings.apiKey, secret = true)
         column.addView(keyField)
@@ -220,6 +227,29 @@ class SettingsActivity : Activity() {
                 text = "Skin: ${Theme.skins[skinIndex].label}"
             }
         }
+        // Background review: jawab ke baad peeche pakki baat yaad me.
+        var reviewOn = settings.backgroundReview
+        val reviewButton = Button(this).apply {
+            text = if (reviewOn) {
+                "Peeche se yaad seekhna: CHALU"
+            } else {
+                "Peeche se yaad seekhna: BAND"
+            }
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                reviewOn = !reviewOn
+                text = if (reviewOn) {
+                    "Peeche se yaad seekhna: CHALU"
+                } else {
+                    "Peeche se yaad seekhna: BAND"
+                }
+            }
+        }
+        column.addView(label("Background review (pakki baat apne aap yaad me)"))
+        column.addView(reviewButton)
+
         column.addView(label("Skin (sab dark, tap = agla)"))
         column.addView(skinButton)
 
@@ -240,12 +270,14 @@ class SettingsActivity : Activity() {
                     settings.providerUrl = urlField.text?.toString().orEmpty()
                     settings.model = modelField.text?.toString().orEmpty()
                     settings.auxModel = auxModelField.text?.toString().orEmpty()
+                    settings.moaModels = moaField.text?.toString().orEmpty()
                     settings.apiKey = keyField.text?.toString().orEmpty()
                     settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
                     settings.providerKindId = chosenKindId
                     settings.telegramBotToken =
                         telegramField.text?.toString().orEmpty()
                     settings.voiceReply = voiceOn
+                    settings.backgroundReview = reviewOn
                     settings.skinId = Theme.skins[skinIndex].id
                     Theme.apply(settings.skinId)
                     Toast.makeText(

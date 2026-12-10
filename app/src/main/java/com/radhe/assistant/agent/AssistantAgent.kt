@@ -47,7 +47,9 @@ class AssistantAgent(
     private val sessions: SessionStore,
     private val tools: ToolRegistry = EmptyToolRegistry(),
     private val memory: MemoryFiles? = null,
-    private val goalsBlock: () -> String = { "" }
+    private val goalsBlock: () -> String = { "" },
+    private val learningsBlock: () -> String = { "" },
+    private val learningSink: (String, String) -> Unit = { _, _ -> }
 ) : AgentEngine {
 
     @Volatile
@@ -134,10 +136,15 @@ class AssistantAgent(
         } catch (ignored: Throwable) {
             ""
         }
+        val learnings = try {
+            learningsBlock()
+        } catch (ignored: Throwable) {
+            ""
+        }
         messages.add(
             ChatMessage(
                 role = "system",
-                content = SYSTEM_PROMPT + memoryBlock + goals
+                content = SYSTEM_PROMPT + memoryBlock + goals + learnings
             )
         )
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
@@ -177,6 +184,7 @@ class AssistantAgent(
                         sessionId, userText, finalText, baseUrl, apiKey
                     )
                 }
+                reviewInBackground(userText, finalText, baseUrl, apiKey)
                 return finalText
             }
 
@@ -307,6 +315,120 @@ class AssistantAgent(
             }
         } catch (ignored: Throwable) {
         }
+    }
+
+    /** Ek samay par ek hi background review — bheed nahi. */
+    private val reviewRunning =
+        java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Background review: jawab ja chuka hota hai, turn khatm.
+     * Peeche chhota model is baatcheet se sirf pakki, aage kaam
+     * aane wali baat nikalta hai — user ke baare me (USER),
+     * kaam ki baat (MEMORY), ya seekh (LESSON vishay :: seekh).
+     * Rahasya kabhi nahi: key/password/OTP/paisa wali baat
+     * prompt me bhi mana hai aur likhne se pehle jaanch bhi
+     * hai. Chhoti salaam-dua par review nahi chalta (kharcha
+     * bache). Settings se band ho sakta hai. Fail ho toh chup —
+     * jawab par kabhi asar nahi.
+     */
+    private fun reviewInBackground(
+        userText: String,
+        answerText: String,
+        baseUrl: String,
+        apiKey: String
+    ) {
+        try {
+            if (!settings.backgroundReview) return
+            if (userText.trim().length < REVIEW_MIN_USER_CHARS) return
+            if (!reviewRunning.compareAndSet(false, true)) return
+            backgroundScope.launch {
+                try {
+                    val extracted = auxCall(
+                        baseUrl, apiKey,
+                        "Neeche ek baatcheet hai. Us me se sirf woh " +
+                            "pakki baatein nikalo jo aage ke kaam me " +
+                            "yaad rakhne layak hain: user ki pasand/" +
+                            "pehchan/faisla, kaam ki pakki baat, ya " +
+                            "koi seekh. Roz ki baat, salaam, andaza " +
+                            "aur ek-baar ki baat bilkul nahi. Rahasya " +
+                            "kabhi nahi: password, key, OTP, card, " +
+                            "paisa, pata — aisi baat aaye toh use " +
+                            "chhod do. Adhiktam 3 line, har line is " +
+                            "roop me:\n" +
+                            "USER: <user ke baare me pakki baat>\n" +
+                            "MEMORY: <kaam ki pakki baat>\n" +
+                            "LESSON <vishay> :: <seekh>\n" +
+                            "Kuch pakka na ho toh sirf NONE likho.\n\n" +
+                            "User: " + userText.take(REVIEW_INPUT_CHARS) +
+                            "\nAssistant: " + answerText.take(REVIEW_INPUT_CHARS),
+                        REVIEW_TIMEOUT_MS
+                    )
+                    if (!extracted.isNullOrBlank()) {
+                        applyReview(extracted)
+                    }
+                } catch (ignored: Throwable) {
+                    // Review fail ho toh chup — jawab ja chuka hai.
+                } finally {
+                    reviewRunning.set(false)
+                }
+            }
+        } catch (ignored: Throwable) {
+            reviewRunning.set(false)
+        }
+    }
+
+    /** Review ki linein yaad/seekh me rakho — jaanch ke saath. */
+    private fun applyReview(extracted: String) {
+        var applied = 0
+        for (rawLine in extracted.lineSequence()) {
+            if (applied >= REVIEW_MAX_ITEMS) break
+            val line = rawLine.trim().removePrefix("-").trim()
+            if (line.isBlank() || line.equals("NONE", true)) continue
+            if (looksSecret(line)) continue
+            try {
+                when {
+                    line.startsWith("USER:", true) -> {
+                        val note = line.substring(5).trim()
+                        if (note.length in 8..REVIEW_MAX_NOTE_CHARS) {
+                            memory?.appendNote(MemoryFiles.KIND_USER, note)
+                            applied++
+                        }
+                    }
+                    line.startsWith("MEMORY:", true) -> {
+                        val note = line.substring(7).trim()
+                        if (note.length in 8..REVIEW_MAX_NOTE_CHARS) {
+                            memory?.appendNote(MemoryFiles.KIND_MEMORY, note)
+                            applied++
+                        }
+                    }
+                    line.startsWith("LESSON ", true) -> {
+                        val rest = line.substring(7)
+                        val topic = rest.substringBefore("::").trim()
+                        val lesson = rest.substringAfter("::", "").trim()
+                        if (topic.isNotBlank() &&
+                            lesson.length in 8..REVIEW_MAX_NOTE_CHARS
+                        ) {
+                            learningSink(topic, lesson)
+                            applied++
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** Rahasya jaisi line yaad me kabhi nahi jayegi. */
+    private fun looksSecret(line: String): Boolean {
+        val lower = line.lowercase()
+        val banned = listOf(
+            "password", "api key", "api_key", "otp", "secret",
+            "token", "card number", "cvv", "pin code", "पासवर्ड"
+        )
+        if (banned.any { it in lower }) return true
+        // Lambi ank-shrankhala (card/phone/OTP jaisi) bhi nahi.
+        return Regex("\\d[\\d\\s-]{7,}\\d").containsMatchIn(line)
     }
 
     /**
@@ -477,6 +599,10 @@ class AssistantAgent(
         "goal_delete" -> "Goal hata raha hu…"
         "delegate_task" -> "Bada kaam chhote agent ko diya hai, woh laga hai…"
         "make_plan" -> "Yojana bana raha hu…"
+        "ask_models" -> "Kai modelon ki rai le raha hu…"
+        "learning_add" -> "Seekh rakh raha hu…"
+        "learning_search", "learning_list" -> "Purani seekh dekh raha hu…"
+        "learning_delete" -> "Seekh hata raha hu…"
         else -> "Kaam kar raha hu…"
     }
 
@@ -492,6 +618,11 @@ class AssistantAgent(
         private const val SUMMARY_INPUT_CHARS = 24_000
         private const val SUMMARY_INPUT_TURN_CHARS = 600
         private const val MAX_MODEL_SUMMARY_CHARS = 4_000
+        private const val REVIEW_MIN_USER_CHARS = 25
+        private const val REVIEW_TIMEOUT_MS = 30_000L
+        private const val REVIEW_INPUT_CHARS = 2_000
+        private const val REVIEW_MAX_ITEMS = 3
+        private const val REVIEW_MAX_NOTE_CHARS = 300
 
         /**
          * Apni original pehchan. Naam abhi placeholder hai —
@@ -525,6 +656,10 @@ class AssistantAgent(
                 "lakshya bole toh goal_add; pragati par goal_progress. " +
                 "Bada kaam ho toh pehle make_plan se yojana dikhao, " +
                 "haan mile tab shuru karo. Alag-thalag bada hissa " +
-                "(lambi khoj, kai page) delegate_task ko de sakte ho."
+                "(lambi khoj, kai page) delegate_task ko de sakte ho. " +
+                "Pakki seekh mile toh learning_add karo; kisi vishay " +
+                "par purani seekh learning_search se dekho. Mushkil " +
+                "ya bade faisle par ask_models se kai modelon ki rai " +
+                "le sakte ho — roz ke sawaal par nahi."
     }
 }

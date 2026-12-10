@@ -38,7 +38,8 @@ private val SUBAGENT_BANNED = setOf(
     "delegate_task", "make_plan",
     "cron_create", "cron_delete",
     "mcp_add", "mcp_remove",
-    "goal_delete", "speak", "stop_speaking"
+    "goal_delete", "speak", "stop_speaking", "ask_models",
+    "learning_delete"
 )
 
 private fun clientFor(settings: SettingsStore): ModelClient =

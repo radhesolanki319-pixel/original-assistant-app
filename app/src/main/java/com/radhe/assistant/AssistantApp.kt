@@ -32,7 +32,13 @@ class AssistantApp : Application() {
             settings, sessions,
             tools = BuiltinToolRegistry(this, sessions, memory, settings),
             memory = memory,
-            goalsBlock = { com.radhe.assistant.goals.GoalStore.promptBlock(this) }
+            goalsBlock = { com.radhe.assistant.goals.GoalStore.promptBlock(this) },
+            learningsBlock = {
+                com.radhe.assistant.memory.LearningStore.promptBlock(this)
+            },
+            learningSink = { topic, lesson ->
+                com.radhe.assistant.memory.LearningStore.add(this, topic, lesson)
+            }
         )
     }
 

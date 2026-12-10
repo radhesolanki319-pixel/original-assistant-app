@@ -12,6 +12,7 @@ import com.radhe.assistant.mcp.McpAddTool
 import com.radhe.assistant.mcp.McpListTool
 import com.radhe.assistant.mcp.McpRefreshTool
 import com.radhe.assistant.mcp.McpRemoveTool
+import com.radhe.assistant.agent.AskModelsTool
 import com.radhe.assistant.agent.DelegateTaskTool
 import com.radhe.assistant.agent.MakePlanTool
 import com.radhe.assistant.core.SettingsStore
@@ -20,6 +21,10 @@ import com.radhe.assistant.goals.GoalCompleteTool
 import com.radhe.assistant.goals.GoalDeleteTool
 import com.radhe.assistant.goals.GoalListTool
 import com.radhe.assistant.goals.GoalProgressTool
+import com.radhe.assistant.memory.LearningAddTool
+import com.radhe.assistant.memory.LearningDeleteTool
+import com.radhe.assistant.memory.LearningListTool
+import com.radhe.assistant.memory.LearningSearchTool
 import com.radhe.assistant.mcp.mcpRemoteTools
 
 /**
@@ -74,7 +79,11 @@ class BuiltinToolRegistry(
             GoalListTool(appContext),
             GoalProgressTool(appContext),
             GoalCompleteTool(appContext),
-            GoalDeleteTool(appContext)
+            GoalDeleteTool(appContext),
+            LearningAddTool(appContext),
+            LearningSearchTool(appContext),
+            LearningListTool(appContext),
+            LearningDeleteTool(appContext)
         ) + memoryTools() + agentTools()
     }
 
@@ -88,7 +97,8 @@ class BuiltinToolRegistry(
         val store = settings ?: return emptyList()
         return listOf(
             DelegateTaskTool(store) { all() },
-            MakePlanTool(appContext, store)
+            MakePlanTool(appContext, store),
+            AskModelsTool(store)
         )
     }
 

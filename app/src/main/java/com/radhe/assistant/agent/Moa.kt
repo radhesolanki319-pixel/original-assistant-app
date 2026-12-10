@@ -1,0 +1,164 @@
+package com.radhe.assistant.agent
+
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.providers.AnthropicClient
+import com.radhe.assistant.providers.ChatMessage
+import com.radhe.assistant.providers.GeminiClient
+import com.radhe.assistant.providers.ModelClient
+import com.radhe.assistant.providers.OpenAiClient
+import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.tools.Tool
+import com.radhe.assistant.tools.ToolArgs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * MoA (Mixture of Agents) — Phase 5 ka bacha hissa.
+ *
+ * Mushkil sawaal ek hi model se nahi: Settings me diye gaye
+ * kai modelon (usi provider/key par) se ek saath, alag-alag
+ * jawab lo, phir asal model un sab ko tolkar ek antim jawab
+ * banaye — jahan model alag rai dein, woh saaf dikhe.
+ * Koi model fail ho toh baaki se kaam chalta hai; antim
+ * jod fail ho toh kachche jawab imaandari se laut-te hain.
+ * Roz ke sawaal ke liye nahi — kharcha aur samay dono lagte
+ * hain, isliye description me pakka niyam hai.
+ */
+
+private fun moaClientFor(settings: SettingsStore): ModelClient =
+    when (settings.providerKind()) {
+        ProviderKind.OPENAI_COMPAT -> OpenAiClient()
+        ProviderKind.ANTHROPIC -> AnthropicClient()
+        ProviderKind.GEMINI -> GeminiClient()
+    }
+
+class AskModelsTool(private val settings: SettingsStore) : Tool {
+
+    override val name = "ask_models"
+    override val description =
+        "Mushkil ya bade faisle wala sawaal kai modelon se ek saath " +
+            "puchkar tola hua antim jawab lo (MoA). Sirf tab jab ek " +
+            "model ki rai kaafi na ho — roz ke sawaal khud jawab do, " +
+            "isme samay aur kharcha dono zyada lagte hain."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"question\":{\"type\":\"string\",\"description\":\"Pura sawaal, saari zaroori baat ke saath\"}" +
+            "},\"required\":[\"question\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val question = ToolArgs.string(ToolArgs.parse(argsJson), "question").trim()
+        if (question.isBlank()) return "Sawaal khaali tha — modelon se nahi pucha gaya."
+        if (!settings.isConfigured()) {
+            return "Provider taiyaar nahi hai — modelon se nahi pucha ja sakta."
+        }
+        val models = settings.moaModelList()
+        if (models.size < 2) {
+            return "Kai modelon ki rai ke liye kam se kam 2 model chahiye. " +
+                "Settings me 'Kai model (MoA)' me comma se alag model naam " +
+                "dalo (usi provider ke), ya chhota model alag rakho."
+        }
+        val answers = try {
+            collectAnswers(models, question)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            return "Modelon se puchna fail hua: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+        val good = answers.filter { it.second.isNotBlank() }
+        if (good.isEmpty()) {
+            return "Kisi model ka jawab nahi aaya. Model naam Settings me jaancho."
+        }
+        if (good.size == 1) {
+            return "Sirf ek model (${good[0].first}) ka jawab aaya:\n" +
+                good[0].second.take(MAX_ANSWER_CHARS)
+        }
+        val joined = good.joinToString("\n\n") { (model, text) ->
+            "--- Model: $model ---\n" + text.take(MAX_ANSWER_CHARS)
+        }
+        val synthesis = synthesize(question, joined)
+        return if (synthesis.isNullOrBlank()) {
+            "Modelon ke jawab (antim jod nahi ban paya, kachche jawab " +
+                "hi de raha hu):\n\n" + joined.take(MAX_JOINED_CHARS)
+        } else {
+            synthesis.take(MAX_ANSWER_CHARS)
+        }
+    }
+
+    /** Har model se ek saath jawab; ek fail ho toh baaki bachein. */
+    private suspend fun collectAnswers(
+        models: List<String>,
+        question: String
+    ): List<Pair<String, String>> = coroutineScope {
+        val client = moaClientFor(settings)
+        models.map { model ->
+            async {
+                val text = try {
+                    withTimeoutOrNull(MODEL_TIMEOUT_MS) {
+                        val builder = StringBuilder()
+                        client.streamChat(
+                            settings.providerUrl, settings.apiKey, model,
+                            listOf(
+                                ChatMessage(
+                                    role = "system",
+                                    content = "Tum ek bade sawaal par apni " +
+                                        "alag rai de rahe ho. Seedha, saaf " +
+                                        "jawab do; jahan pakka na ho wahan " +
+                                        "saaf bolo. Sawaal ki bhasha me jawab do."
+                                ),
+                                ChatMessage(role = "user", content = question)
+                            ),
+                            emptyList()
+                        ) { piece -> builder.append(piece) }
+                        builder.toString().trim()
+                    } ?: ""
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                model to text
+            }
+        }.map { it.await() }
+    }
+
+    /** Asal model sab rai tolkar ek antim jawab banaye. */
+    private suspend fun synthesize(question: String, joined: String): String? =
+        try {
+            withTimeoutOrNull(SYNTH_TIMEOUT_MS) {
+                val builder = StringBuilder()
+                moaClientFor(settings).streamChat(
+                    settings.providerUrl, settings.apiKey, settings.model,
+                    listOf(
+                        ChatMessage(
+                            role = "user",
+                            content = "Neeche ek sawaal par kai modelon ke " +
+                                "alag-alag jawab hain. Unhe tolkar ek antim, " +
+                                "saaf jawab banao: jahan sab ek rai hon woh " +
+                                "pakki baat rakho; jahan rai alag ho wahan " +
+                                "saaf batao ki alag rai hai aur kyun. Kisi " +
+                                "model ka naam lene ki zaroorat nahi. Sawaal " +
+                                "ki bhasha me jawab do.\n\nSawaal: " +
+                                question.take(2_000) + "\n\nJawab:\n" +
+                                joined.take(MAX_JOINED_CHARS)
+                        )
+                    ),
+                    emptyList()
+                ) { piece -> builder.append(piece) }
+                builder.toString().trim().ifBlank { null }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            null
+        }
+
+    private companion object {
+        const val MODEL_TIMEOUT_MS = 90_000L
+        const val SYNTH_TIMEOUT_MS = 90_000L
+        const val MAX_ANSWER_CHARS = 6_000
+        const val MAX_JOINED_CHARS = 16_000
+    }
+}

@@ -475,3 +475,40 @@ Phone saboot mile bina Phase 10 "pura" nahi. Bache hisse:
 wake word, accessibility computer_use, Discord/Slack darwaze,
 plugins/ACP, background review/learning graph — sab phone
 saboot ya user permission par atke; phone saboot par fix pehle.
+
+## 18. Phase 10 bache hisse + MoA (2026-12-11 raat, 03:33 run)
+
+- **Background review**: har asal jawab ke baad peeche (turn
+  roke bina, ek samay par ek hi) chhota model baatcheet se
+  sirf pakki baat nikalta hai — USER/MEMORY yaad me, seekh
+  learning graph me; adhiktam 3, chhoti salaam-dua par nahi
+  chalta. Rahasya (password/key/OTP/card/lambi ank-shrankhala)
+  prompt me bhi mana, likhne se pehle jaanch bhi. Settings me
+  toggle, default chalu, stored chunav kabhi reset nahi.
+- **Learning graph** (`memory/LearningGraph.kt`): node =
+  vishay + seekh + jude vishay; file store atomic, seema 200,
+  dohra node nahi (hits badhta hai). Tools:
+  `learning_add/search/list`, `learning_delete` anumati se.
+  Zyada kaam aayi/taaza 8 seekhein seema-band prompt me.
+- **MoA** (`agent/Moa.kt`, `ask_models`): mushkil sawaal
+  Settings ke kai modelon (comma suchi, adhiktam 4; khaali ho
+  toh asal+chhota) se ek saath, phir asal model tolkar antim
+  jawab — alag rai saaf dikhti hai. Ek model fail ho toh
+  baaki; jod fail ho toh kachche jawab imaandari se. Subagent
+  ke liye band (kharcha/gehraai).
+- versionCode 12 / 0.12.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 43 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 356 classes, sirf purani onBackPressed warning.
+CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram, browser, BOARD/MCP, awaaz/skin,
+goal/delegate/plan — aur ab: kuch baat karke app band karke
+phir puchna ki yaad raha ya nahi, learning_list, mushkil
+sawaal par ask_models). Phone saboot mile bina yeh hissa
+"pura" nahi. Bache hisse: wake word, accessibility
+computer_use, Discord/Slack/WhatsApp darwaze, plugins/ACP —
+sab phone saboot ya user permission par atke; phone saboot
+par fix pehle.

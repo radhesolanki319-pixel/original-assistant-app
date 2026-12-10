@@ -152,6 +152,45 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_VOICE_REPLY, false)
         set(value) { prefs.edit().putBoolean(KEY_VOICE_REPLY, value).apply() }
 
+    /**
+     * Background review: har jawab ke baad peeche chhota model
+     * pakki baat/seekh nikal kar yaad me rakhe. Default chalu;
+     * band karna user ke haath me, stored chunav kabhi reset
+     * nahi hota. Rahasya (key/password/OTP) kabhi nahi rakha
+     * jata — niyam agent me pakka hai.
+     */
+    var backgroundReview: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_REVIEW, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BACKGROUND_REVIEW, value).apply()
+        }
+
+    /**
+     * MoA model suchi — comma se alag model naam, usi
+     * provider/key par. Khaali ho toh asal + chhota model
+     * hi jodi bante hain. Aux ki tarah khaali save se band
+     * ho sakti hai; asal provider/model/key par asar nahi.
+     */
+    var moaModels: String
+        get() = prefs.getString(KEY_MOA_MODELS, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_MOA_MODELS, value.trim()).apply()
+        }
+
+    /** MoA ke liye model suchi: di gayi, warna asal+chhota. */
+    fun moaModelList(): List<String> {
+        val listed = moaModels.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(4)
+        if (listed.size >= 2) return listed
+        return listOf(model, auxModel)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(4)
+    }
+
     /** Skin ka naam (Phase 9); khaali = asal dark. */
     var skinId: String
         get() = prefs.getString(KEY_SKIN, "") ?: ""
@@ -196,5 +235,7 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
         private const val KEY_VOICE_REPLY = "voice_reply"
         private const val KEY_SKIN = "skin_id"
+        private const val KEY_BACKGROUND_REVIEW = "background_review"
+        private const val KEY_MOA_MODELS = "moa_models"
     }
 }
