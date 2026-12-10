@@ -193,6 +193,36 @@ class SettingsActivity : Activity() {
             column.addView(unpairButton)
         }
 
+        // Awaaz + skin (Phase 9): tap karke badlo, save par pakka.
+        var voiceOn = settings.voiceReply
+        val voiceButton = Button(this).apply {
+            text = if (voiceOn) "Jawab awaaz me: CHALU" else "Jawab awaaz me: BAND"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                voiceOn = !voiceOn
+                text = if (voiceOn) "Jawab awaaz me: CHALU" else "Jawab awaaz me: BAND"
+            }
+        }
+        column.addView(label("Awaaz (mic chat screen par BOLO button hai)"))
+        column.addView(voiceButton)
+
+        var skinIndex = Theme.skins.indexOfFirst { it.id == settings.skinId }
+            .takeIf { it >= 0 } ?: 0
+        val skinButton = Button(this).apply {
+            text = "Skin: ${Theme.skins[skinIndex].label}"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                skinIndex = (skinIndex + 1) % Theme.skins.size
+                text = "Skin: ${Theme.skins[skinIndex].label}"
+            }
+        }
+        column.addView(label("Skin (sab dark, tap = agla)"))
+        column.addView(skinButton)
+
         val note = TextView(this).apply {
             text = "Khaali chhodoge toh purani value waisi ki waisi rahegi."
             textSize = 13f
@@ -215,6 +245,9 @@ class SettingsActivity : Activity() {
                     settings.providerKindId = chosenKindId
                     settings.telegramBotToken =
                         telegramField.text?.toString().orEmpty()
+                    settings.voiceReply = voiceOn
+                    settings.skinId = Theme.skins[skinIndex].id
+                    Theme.apply(settings.skinId)
                     Toast.makeText(
                         this@SettingsActivity, "Save ho gaya", Toast.LENGTH_SHORT
                     ).show()

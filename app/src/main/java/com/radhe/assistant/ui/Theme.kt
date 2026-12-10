@@ -3,16 +3,60 @@ package com.radhe.assistant.ui
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 
-/** Dark mode pehle din se — kaala peeche, user bulbula neela,
- *  jawab bulbula gehra grey. */
+/**
+ * Dark mode pehle din se — kaala peeche, user bulbula neela,
+ * jawab bulbula gehra grey. Phase 9: skins — sab dark hi hain,
+ * sirf rang badalta hai. Default hamesha asal dark ("dark").
+ */
 object Theme {
-    val background: Int = Color.BLACK
-    val surface: Int = Color.parseColor("#1C1C1E")
-    val userBubble: Int = Color.parseColor("#1E88E5")
-    val agentBubble: Int = Color.parseColor("#2C2C2E")
-    val textPrimary: Int = Color.WHITE
-    val textMuted: Int = Color.parseColor("#9E9E9E")
-    val accent: Int = Color.parseColor("#1E88E5")
+    var background: Int = Color.BLACK
+        private set
+    var surface: Int = Color.parseColor("#1C1C1E")
+        private set
+    var userBubble: Int = Color.parseColor("#1E88E5")
+        private set
+    var agentBubble: Int = Color.parseColor("#2C2C2E")
+        private set
+    var textPrimary: Int = Color.WHITE
+        private set
+    var textMuted: Int = Color.parseColor("#9E9E9E")
+        private set
+    var accent: Int = Color.parseColor("#1E88E5")
+        private set
+
+    data class Skin(val id: String, val label: String)
+
+    val skins = listOf(
+        Skin("dark", "Dark (asal)"),
+        Skin("neela", "Gehra Neela"),
+        Skin("hara", "Gehra Hara"),
+        Skin("gulabi", "Gehra Gulabi"),
+        Skin("sunahra", "Gehra Sunahra")
+    )
+
+    /** Skin lagao — ajnabi naam par asal dark, kabhi crash nahi. */
+    fun apply(skinId: String) {
+        try {
+            when (skinId) {
+                "neela" -> set("#050A18", "#101A30", "#1565C0", "#1A2745", "#42A5F5")
+                "hara" -> set("#04120B", "#0E2417", "#2E7D32", "#17301F", "#66BB6A")
+                "gulabi" -> set("#16060F", "#2A1020", "#AD1457", "#38182B", "#F06292")
+                "sunahra" -> set("#140E02", "#2A2008", "#B8860B", "#382D10", "#FFCA28")
+                else -> set("#000000", "#1C1C1E", "#1E88E5", "#2C2C2E", "#1E88E5")
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun set(bg: String, surf: String, user: String, agent: String, acc: String) {
+        background = Color.parseColor(bg)
+        surface = Color.parseColor(surf)
+        userBubble = Color.parseColor(user)
+        agentBubble = Color.parseColor(agent)
+        accent = Color.parseColor(acc)
+        textPrimary = Color.WHITE
+        textMuted = Color.parseColor("#9E9E9E")
+    }
 
     fun bubble(color: Int): GradientDrawable =
         GradientDrawable().apply {

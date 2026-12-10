@@ -9,6 +9,7 @@ import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.providers.OwnerSeed
 import com.radhe.assistant.tools.BuiltinToolRegistry
+import com.radhe.assistant.ui.Theme
 
 /**
  * App ki neev. onCreate halka hai: crash recorder + fresh install
@@ -37,6 +38,10 @@ class AssistantApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashRecorder.install(this)
+        try {
+            Theme.apply(settings.skinId)
+        } catch (ignored: Throwable) {
+        }
         try {
             OwnerSeed.seedIfFresh(settings)
         } catch (ignored: Throwable) {

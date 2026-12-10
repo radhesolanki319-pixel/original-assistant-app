@@ -15,6 +15,8 @@ import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.tools.ApprovalGate
+import com.radhe.assistant.voice.VoiceEngine
+import android.speech.RecognizerIntent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +53,10 @@ class ChatActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            Theme.apply(AssistantApp.from(this).settings.skinId)
+        } catch (ignored: Throwable) {
+        }
         try {
             buildUi()
         } catch (error: Throwable) {
@@ -175,6 +181,12 @@ class ChatActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
         }
+        val micButton = Button(this).apply {
+            text = "BOLO"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 28f)
+            setOnClickListener { startListening() }
+        }
         val sendButton = Button(this).apply {
             text = "BHEJO"
             setTextColor(Theme.textPrimary)
@@ -182,6 +194,7 @@ class ChatActivity : Activity() {
             setOnClickListener { sendCurrentMessage() }
         }
         inputRow.addView(input)
+        inputRow.addView(micButton)
         inputRow.addView(sendButton)
         root.addView(inputRow)
 
@@ -260,6 +273,12 @@ class ChatActivity : Activity() {
                 }
                 paintStatus("")
                 paintBubble(replyBubble, reply)
+                try {
+                    if (app.settings.voiceReply) {
+                        VoiceEngine.speak(this@ChatActivity, reply)
+                    }
+                } catch (ignored: Throwable) {
+                }
             } catch (error: CancellationException) {
                 paintStatus("")
                 val partial = synchronized(streamed) { streamed.toString() }
@@ -275,6 +294,45 @@ class ChatActivity : Activity() {
         }
     }
 
+
+    /** Mic: phone ki apni sunne wali screen; suna hua seedha bhejo. */
+    private fun startListening() {
+        try {
+            VoiceEngine.stop()
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo, sun raha hu…")
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_SPEECH)
+        } catch (error: Throwable) {
+            addBubble(
+                "Mic nahi khula — phone me awaaz pehchan (Google app) " +
+                    "chahiye. Wajah: ${error.message}",
+                fromUser = false
+            )
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        try {
+            if (requestCode != REQUEST_SPEECH || resultCode != RESULT_OK) return
+            val heard = data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (heard.isNotEmpty()) {
+                input.setText(heard)
+                sendCurrentMessage()
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
 
     private fun paintStatus(status: String) {
         try {
@@ -360,5 +418,9 @@ class ChatActivity : Activity() {
         } catch (ignored: Throwable) {
             null
         }
+    }
+
+    companion object {
+        private const val REQUEST_SPEECH = 77
     }
 }

@@ -414,3 +414,34 @@ tool, yaad, cron, Telegram, browser — aur ab BOARD card +
 koi MCP server jodkar uska tool chalana). Phone saboot mile
 bina Phase 8 "pura" nahi. Agla: Phase 8 bache hisse
 (plugins/ACP) ya Phase 9 awaaz — phone saboot par fix pehle.
+
+## 16. Phase 9 me kya bana hai (2026-12-11 raat, 02:33 run) — awaaz + skins
+
+- **Awaaz engine** (`voice/VoiceEngine.kt`): phone ki apni
+  TextToSpeech, lazy (startup par kabhi nahi), Hindi pehle warna
+  phone ki bhasha. Bolne se pehle text saaf (code/link/markdown
+  awaaz me nahi), lambe jawab tukdo me, har raasta Throwable jaal.
+- **Mic (BOLO button, chat screen)**: phone ki sunne wali screen
+  (hi-IN), suna hua seedha message ban kar bhejta hai. Mic na
+  khule toh wajah bulbule me, app kabhi nahi girti.
+- **Jawab awaaz me** (Settings toggle, default BAND): chalu ho
+  toh har jawab bol kar bhi sunata hai.
+- **Awaaz tools**: `speak` (sirf user ke kehne par bolna —
+  description me pakka niyam) + `stop_speaking`.
+- **Skins**: 5 dark skins (Dark asal default, Gehra Neela/Hara/
+  Gulabi/Sunahra) — Settings se tap karke chunav, stored chunav
+  kabhi reset nahi, ajnabi naam par asal dark.
+- Manifest me speech/TTS sevaon ki `<queries>`.
+  versionCode 10 / 0.10.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 39 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+294 classes, sirf purani onBackPressed warning. CI APK push
+ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram, browser, BOARD/MCP — aur ab BOLO
+mic + Settings se awaaz chalu karke jawab sunna + skin badalna).
+Phone saboot mile bina Phase 9 "pura" nahi. Agla: Phase 9 bache
+(wake word — phone permission/asal test lagega) ya Phase 10
+(subagent/goals/plan mode) — phone saboot par fix pehle.

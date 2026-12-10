@@ -58,7 +58,9 @@ class BuiltinToolRegistry(
             McpAddTool(appContext),
             McpListTool(appContext),
             McpRemoveTool(appContext),
-            McpRefreshTool(appContext)
+            McpRefreshTool(appContext),
+            SpeakTool(appContext),
+            StopSpeakingTool()
         ) + memoryTools()
     }
 

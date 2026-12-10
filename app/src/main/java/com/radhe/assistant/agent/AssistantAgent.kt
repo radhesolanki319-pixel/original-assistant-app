@@ -459,6 +459,8 @@ class AssistantAgent(
         "mcp_list" -> "Jude server dekh raha hu…"
         "mcp_remove" -> "Server hata raha hu…"
         "mcp_refresh" -> "Server ke tools taaza kar raha hu…"
+        "speak" -> "Bol raha hu…"
+        "stop_speaking" -> "Awaaz band kar raha hu…"
         else -> "Kaam kar raha hu…"
     }
 

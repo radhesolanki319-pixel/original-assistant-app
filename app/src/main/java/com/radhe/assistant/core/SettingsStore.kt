@@ -147,6 +147,16 @@ class SettingsStore(context: Context) {
     /** Peeche ke kaam ka model: chhota chuna ho toh woh, warna asal. */
     fun auxModelOrMain(): String = auxModel.ifBlank { model }
 
+    /** Jawab awaaz me bhi sunao (Phase 9). Default band. */
+    var voiceReply: Boolean
+        get() = prefs.getBoolean(KEY_VOICE_REPLY, false)
+        set(value) { prefs.edit().putBoolean(KEY_VOICE_REPLY, value).apply() }
+
+    /** Skin ka naam (Phase 9); khaali = asal dark. */
+    var skinId: String
+        get() = prefs.getString(KEY_SKIN, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_SKIN, value.trim()).apply() }
+
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =
         providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
@@ -184,5 +194,7 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEGRAM_CHAT = "telegram_chat_id"
         private const val KEY_TELEGRAM_OFFSET = "telegram_offset"
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
+        private const val KEY_VOICE_REPLY = "voice_reply"
+        private const val KEY_SKIN = "skin_id"
     }
 }
