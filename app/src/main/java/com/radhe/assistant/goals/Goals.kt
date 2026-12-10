@@ -1,0 +1,298 @@
+package com.radhe.assistant.goals
+
+import android.content.Context
+import com.radhe.assistant.tools.Tool
+import com.radhe.assistant.tools.ToolArgs
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.io.File
+
+/**
+ * Goals — Phase 10. User ke lambe samay ke lakshya (goal) jo
+ * baatcheet se aage jeete hain: naam, haal (active/done), aur
+ * pragati ki chhoti tippaniyan. Chalu goals har turn system
+ * prompt me jate hain taaki agent unhe bhoole nahi. File store,
+ * atomic likhai, har raasta Throwable jaal me — goals fail ho
+ * toh bhi jawab aayega.
+ */
+
+data class Goal(
+    val id: Long,
+    val title: String,
+    val detail: String,
+    val done: Boolean,
+    val notes: List<String>,
+    val createdAt: Long
+)
+
+object GoalStore {
+
+    private const val MAX_GOALS = 30
+    private const val MAX_NOTES = 20
+    private const val MAX_NOTE_CHARS = 300
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun file(context: Context): File =
+        File(context.filesDir, "goals.json")
+
+    @Synchronized
+    fun load(context: Context): List<Goal> = try {
+        val f = file(context)
+        if (!f.exists()) {
+            emptyList()
+        } else {
+            json.parseToJsonElement(f.readText()).jsonArray.mapNotNull { el ->
+                val obj = el.jsonObject
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: ""
+                if (title.isBlank()) {
+                    null
+                } else {
+                    Goal(
+                        id = obj["id"]?.jsonPrimitive?.contentOrNull
+                            ?.toLongOrNull() ?: 0L,
+                        title = title,
+                        detail = obj["detail"]?.jsonPrimitive
+                            ?.contentOrNull ?: "",
+                        done = obj["done"]?.jsonPrimitive?.contentOrNull
+                            ?.toBooleanStrictOrNull() ?: false,
+                        notes = try {
+                            obj["notes"]?.jsonArray?.mapNotNull {
+                                it.jsonPrimitive.contentOrNull
+                            } ?: emptyList()
+                        } catch (ignored: Throwable) {
+                            emptyList()
+                        },
+                        createdAt = obj["createdAt"]?.jsonPrimitive
+                            ?.contentOrNull?.toLongOrNull() ?: 0L
+                    )
+                }
+            }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    @Synchronized
+    private fun save(context: Context, goals: List<Goal>): Boolean = try {
+        val arr = buildJsonArray {
+            for (goal in goals.take(MAX_GOALS)) {
+                add(buildJsonObject {
+                    put("id", goal.id)
+                    put("title", goal.title)
+                    put("detail", goal.detail)
+                    put("done", goal.done)
+                    put("notes", buildJsonArray {
+                        goal.notes.takeLast(MAX_NOTES).forEach { add(
+                            kotlinx.serialization.json.JsonPrimitive(it)
+                        ) }
+                    })
+                    put("createdAt", goal.createdAt)
+                })
+            }
+        }
+        val target = file(context)
+        val tmp = File(context.filesDir, "goals.json.tmp")
+        tmp.writeText(arr.toString())
+        if (!tmp.renameTo(target)) {
+            target.writeText(arr.toString())
+            tmp.delete()
+        }
+        true
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    @Synchronized
+    fun add(context: Context, title: String, detail: String): Goal? {
+        val cleanTitle = title.trim().take(200)
+        if (cleanTitle.isBlank()) return null
+        val goals = load(context).toMutableList()
+        if (goals.any { !it.done && it.title.equals(cleanTitle, true) }) {
+            return goals.first { !it.done && it.title.equals(cleanTitle, true) }
+        }
+        val goal = Goal(
+            id = System.currentTimeMillis(),
+            title = cleanTitle,
+            detail = detail.trim().take(1000),
+            done = false,
+            notes = emptyList(),
+            createdAt = System.currentTimeMillis()
+        )
+        goals.add(goal)
+        return if (save(context, goals)) goal else null
+    }
+
+    /** Naam ke hisse se goal dhoondo (chalu pehle). */
+    fun find(context: Context, query: String): Goal? {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return null
+        val goals = load(context)
+        return goals.firstOrNull { !it.done && it.title.lowercase() == q }
+            ?: goals.firstOrNull { !it.done && q in it.title.lowercase() }
+            ?: goals.firstOrNull { q in it.title.lowercase() }
+    }
+
+    @Synchronized
+    fun addNote(context: Context, query: String, note: String): Goal? {
+        val clean = note.trim().take(MAX_NOTE_CHARS)
+        if (clean.isBlank()) return null
+        val target = find(context, query) ?: return null
+        val goals = load(context).map { goal ->
+            if (goal.id == target.id) {
+                goal.copy(notes = (goal.notes + clean).takeLast(MAX_NOTES))
+            } else {
+                goal
+            }
+        }
+        return if (save(context, goals)) {
+            goals.first { it.id == target.id }
+        } else {
+            null
+        }
+    }
+
+    @Synchronized
+    fun complete(context: Context, query: String): Goal? {
+        val target = find(context, query) ?: return null
+        val goals = load(context).map { goal ->
+            if (goal.id == target.id) goal.copy(done = true) else goal
+        }
+        return if (save(context, goals)) {
+            goals.first { it.id == target.id }
+        } else {
+            null
+        }
+    }
+
+    @Synchronized
+    fun delete(context: Context, query: String): Goal? {
+        val target = find(context, query) ?: return null
+        val goals = load(context).filter { it.id != target.id }
+        return if (save(context, goals)) target else null
+    }
+
+    /**
+     * System prompt ke liye chalu goals ka seema-band hissa.
+     * Koi goal na ho toh khaali — prompt phoolta nahi.
+     */
+    fun promptBlock(context: Context): String = try {
+        val active = load(context).filter { !it.done }
+        if (active.isEmpty()) {
+            ""
+        } else {
+            val lines = active.take(10).joinToString("\n") { goal ->
+                val last = goal.notes.lastOrNull()
+                "- " + goal.title +
+                    (if (goal.detail.isBlank()) "" else " — " + goal.detail.take(200)) +
+                    (if (last == null) "" else " (aakhri pragati: $last)")
+            }
+            "\n\nUser ke chalu goals (inhe yaad rakho, kaam inki taraf " +
+                "badhe toh goal_progress se pragati likho, pura ho toh " +
+                "goal_complete karo):\n" + lines.take(2500)
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+}
+
+private fun describe(goal: Goal): String =
+    (if (goal.done) "[Ho gaya] " else "[Chalu] ") + goal.title +
+        (if (goal.detail.isBlank()) "" else " — " + goal.detail) +
+        (if (goal.notes.isEmpty()) "" else
+            "\n  Pragati: " + goal.notes.takeLast(5).joinToString(" | "))
+
+class GoalAddTool(private val context: Context) : Tool {
+    override val name = "goal_add"
+    override val description =
+        "User ka lambe samay ka lakshya (goal) rakho. Sirf tab jab user " +
+            "koi bada/lamba lakshya bole; roz ke chhote kaam kanban par jate hain."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"title\":{\"type\":\"string\",\"description\":\"Goal ka chhota naam\"}," +
+            "\"detail\":{\"type\":\"string\",\"description\":\"Thoda vivaran (optional)\"}" +
+            "},\"required\":[\"title\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val goal = GoalStore.add(
+            context, ToolArgs.string(args, "title"),
+            ToolArgs.string(args, "detail")
+        ) ?: return "Goal nahi rakha gaya — naam khaali tha ya likhai fail hui."
+        return "Goal rakha gaya: " + describe(goal)
+    }
+}
+
+class GoalListTool(private val context: Context) : Tool {
+    override val name = "goal_list"
+    override val description = "User ke saare goals aur unki pragati dekho."
+
+    override suspend fun run(argsJson: String): String {
+        val goals = GoalStore.load(context)
+        if (goals.isEmpty()) return "Abhi koi goal rakha nahi hai."
+        return goals.joinToString("\n") { describe(it) }
+    }
+}
+
+class GoalProgressTool(private val context: Context) : Tool {
+    override val name = "goal_progress"
+    override val description =
+        "Kisi goal par pragati ki chhoti tippani likho (kya hua, agla kadam)."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"goal\":{\"type\":\"string\",\"description\":\"Goal ke naam ka hissa\"}," +
+            "\"note\":{\"type\":\"string\",\"description\":\"Pragati ki baat\"}" +
+            "},\"required\":[\"goal\",\"note\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val goal = GoalStore.addNote(
+            context, ToolArgs.string(args, "goal"),
+            ToolArgs.string(args, "note")
+        ) ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
+        return "Pragati likhi gayi: " + describe(goal)
+    }
+}
+
+class GoalCompleteTool(private val context: Context) : Tool {
+    override val name = "goal_complete"
+    override val description = "Goal pura ho gaya — use ho gaya mark karo."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"goal\":{\"type\":\"string\",\"description\":\"Goal ke naam ka hissa\"}" +
+            "},\"required\":[\"goal\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val goal = GoalStore.complete(context, ToolArgs.string(args, "goal"))
+            ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
+        return "Badhaai, goal pura: " + describe(goal)
+    }
+}
+
+class GoalDeleteTool(private val context: Context) : Tool {
+    override val name = "goal_delete"
+    override val description = "Goal hamesha ke liye hatao."
+    override val needsApproval = true
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"goal\":{\"type\":\"string\",\"description\":\"Goal ke naam ka hissa\"}" +
+            "},\"required\":[\"goal\"]}"
+
+    override fun approvalSummary(argsJson: String): String =
+        "Goal hatana hai: " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "goal").ifBlank { "?" }
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val goal = GoalStore.delete(context, ToolArgs.string(args, "goal"))
+            ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
+        return "Goal hataya gaya: " + goal.title
+    }
+}

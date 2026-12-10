@@ -12,6 +12,14 @@ import com.radhe.assistant.mcp.McpAddTool
 import com.radhe.assistant.mcp.McpListTool
 import com.radhe.assistant.mcp.McpRefreshTool
 import com.radhe.assistant.mcp.McpRemoveTool
+import com.radhe.assistant.agent.DelegateTaskTool
+import com.radhe.assistant.agent.MakePlanTool
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.goals.GoalAddTool
+import com.radhe.assistant.goals.GoalCompleteTool
+import com.radhe.assistant.goals.GoalDeleteTool
+import com.radhe.assistant.goals.GoalListTool
+import com.radhe.assistant.goals.GoalProgressTool
 import com.radhe.assistant.mcp.mcpRemoteTools
 
 /**
@@ -22,7 +30,8 @@ import com.radhe.assistant.mcp.mcpRemoteTools
 class BuiltinToolRegistry(
     context: Context,
     private val sessions: SessionStore? = null,
-    private val memory: MemoryFiles? = null
+    private val memory: MemoryFiles? = null,
+    private val settings: SettingsStore? = null
 ) : ToolRegistry {
 
     private val appContext = context.applicationContext
@@ -60,8 +69,27 @@ class BuiltinToolRegistry(
             McpRemoveTool(appContext),
             McpRefreshTool(appContext),
             SpeakTool(appContext),
-            StopSpeakingTool()
-        ) + memoryTools()
+            StopSpeakingTool(),
+            GoalAddTool(appContext),
+            GoalListTool(appContext),
+            GoalProgressTool(appContext),
+            GoalCompleteTool(appContext),
+            GoalDeleteTool(appContext)
+        ) + memoryTools() + agentTools()
+    }
+
+    /**
+     * Phase 10: subagent + plan. Settings mile tabhi — bina
+     * provider ke yeh auzaar model ko dikhte hi nahi.
+     * Subagent ko auzaar isi registry se milte hain (band
+     * suchi Subagent.kt me hai).
+     */
+    private fun agentTools(): List<Tool> {
+        val store = settings ?: return emptyList()
+        return listOf(
+            DelegateTaskTool(store) { all() },
+            MakePlanTool(appContext, store)
+        )
     }
 
     /** Phase 3: yaad + skills. Sessions/memory na mile toh khaali. */

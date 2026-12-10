@@ -445,3 +445,33 @@ mic + Settings se awaaz chalu karke jawab sunna + skin badalna).
 Phone saboot mile bina Phase 9 "pura" nahi. Agla: Phase 9 bache
 (wake word — phone permission/asal test lagega) ya Phase 10
 (subagent/goals/plan mode) — phone saboot par fix pehle.
+
+## 17. Phase 10 me kya bana hai (2026-12-11 raat, 03:03 run) — goals, subagent, plan
+
+- **Goals** (`goals/Goals.kt`): lambe samay ke lakshya file store
+  me (goals.json, atomic, seema 30 goal / 20 tippani). Tools:
+  `goal_add/list/progress/complete`, `goal_delete` anumati se.
+  Chalu goals har turn system prompt me (seema-band) — agent
+  lakshya bhoolta nahi, pragati khud likhta hai.
+- **Subagent** (`agent/Subagent.kt`, `delegate_task`): bada
+  alag-thalag kaam apni saaf baatcheet me, adhiktam 6 tool round,
+  5 minute seema, gehraai 1 (khud ko dobara nahi bulata).
+  Band auzaar: delegate/plan, cron banana/mitana, MCP jodna/
+  hatana, goal mitana, bolna. Khatarnak par anumati wahi gate.
+- **Plan mode** (`make_plan`): bade kaam se pehle kadam-dar-kadam
+  yojana (chhota model, 60s seema) workspace/plans me rakhi jati
+  hai; system prompt ka niyam — yojana dikhao, haan mile tab
+  shuru karo. Yojana banana koi badlav nahi karta.
+- versionCode 11 / 0.11.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 41 Kotlin files standalone kotlinc (JDK 21,
+android-34 jar, asal dependency jars) se compile — exit 0,
+sirf purani onBackPressed warning. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh (chat jawab,
+tool, yaad, cron, Telegram, browser, BOARD/MCP, awaaz/skin —
+aur ab: goal banana + pragati, bada kaam delegate, make_plan).
+Phone saboot mile bina Phase 10 "pura" nahi. Bache hisse:
+wake word, accessibility computer_use, Discord/Slack darwaze,
+plugins/ACP, background review/learning graph — sab phone
+saboot ya user permission par atke; phone saboot par fix pehle.

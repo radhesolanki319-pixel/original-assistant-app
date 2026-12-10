@@ -30,8 +30,9 @@ class AssistantApp : Application() {
     val agent: AgentEngine by lazy {
         AssistantAgent(
             settings, sessions,
-            tools = BuiltinToolRegistry(this, sessions, memory),
-            memory = memory
+            tools = BuiltinToolRegistry(this, sessions, memory, settings),
+            memory = memory,
+            goalsBlock = { com.radhe.assistant.goals.GoalStore.promptBlock(this) }
         )
     }
 

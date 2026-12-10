@@ -1,0 +1,266 @@
+package com.radhe.assistant.agent
+
+import android.content.Context
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.providers.AnthropicClient
+import com.radhe.assistant.providers.ChatMessage
+import com.radhe.assistant.providers.GeminiClient
+import com.radhe.assistant.providers.ModelClient
+import com.radhe.assistant.providers.OpenAiClient
+import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.ToolSpec
+import com.radhe.assistant.tools.ApprovalGate
+import com.radhe.assistant.tools.Tool
+import com.radhe.assistant.tools.ToolArgs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Phase 10 — subagent aur plan mode.
+ *
+ * delegate_task: bada kaam ek alag chhote agent ko do. Uski apni
+ * saaf baatcheet hoti hai (asal chat ka bojh nahi), auzaar wahi
+ * milte hain par kuch band hain: khud ko dobara bulana (gehraai
+ * 1 hi), cron lagana, server jodna/hatana, goal mitana, bolna.
+ * Khatarnak auzaar par anumati wahi ApprovalGate se — peeche
+ * handler na ho toh mana, jaise asal agent me.
+ *
+ * make_plan: bade kaam se pehle kadam-dar-kadam yojana banao aur
+ * workspace/plans me rakho, taaki user dekhkar haan bole phir
+ * kaam shuru ho. Yojana banana koi badlav nahi karta.
+ */
+
+private val subagentDepth = AtomicInteger(0)
+
+private val SUBAGENT_BANNED = setOf(
+    "delegate_task", "make_plan",
+    "cron_create", "cron_delete",
+    "mcp_add", "mcp_remove",
+    "goal_delete", "speak", "stop_speaking"
+)
+
+private fun clientFor(settings: SettingsStore): ModelClient =
+    when (settings.providerKind()) {
+        ProviderKind.OPENAI_COMPAT -> OpenAiClient()
+        ProviderKind.ANTHROPIC -> AnthropicClient()
+        ProviderKind.GEMINI -> GeminiClient()
+    }
+
+class DelegateTaskTool(
+    private val settings: SettingsStore,
+    private val toolsProvider: () -> List<Tool>
+) : Tool {
+
+    override val name = "delegate_task"
+    override val description =
+        "Ek bada, alag-thalag kaam chhote agent (subagent) ko do — jaise " +
+            "lambi khoj, kai page padhna, fileon ka saar. Woh apni alag " +
+            "baatcheet me kaam karke sirf natija lautayega. Chhote kaam " +
+            "khud karo; yeh sirf bade kaam ke liye hai."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"task\":{\"type\":\"string\",\"description\":\"Subagent ko pura kaam saaf shabdon me\"}," +
+            "\"context\":{\"type\":\"string\",\"description\":\"Zaroori peeche ki baat (optional)\"}" +
+            "},\"required\":[\"task\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val task = ToolArgs.string(args, "task").trim()
+        if (task.isBlank()) return "Kaam khaali tha — subagent nahi chala."
+        if (!settings.isConfigured()) {
+            return "Provider taiyaar nahi hai — subagent nahi chal sakta."
+        }
+        if (!subagentDepth.compareAndSet(0, 1)) {
+            return "Ek subagent pehle se chal raha hai; doosra ek saath nahi chalega."
+        }
+        try {
+            val result = withTimeoutOrNull(TIMEOUT_MS) { runSubagent(task, args) }
+            return result
+                ?: "Subagent samay seema (5 minute) me pura nahi hua. " +
+                    "Kaam chhota karke phir do, ya khud karo."
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            return "Subagent fail hua: " +
+                (error.message ?: error.javaClass.simpleName)
+        } finally {
+            subagentDepth.set(0)
+        }
+    }
+
+    private suspend fun runSubagent(
+        task: String,
+        args: kotlinx.serialization.json.JsonObject
+    ): String {
+        val context = ToolArgs.string(args, "context").trim()
+        val tools = try {
+            toolsProvider().filter { it.name !in SUBAGENT_BANNED }
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        val toolSpecs = tools.map { ToolSpec(it.name, it.description, it.parametersJson) }
+        val messages = mutableListOf(
+            ChatMessage(
+                role = "system",
+                content = "Tum ek subagent ho. Tumhe ek hi kaam diya gaya " +
+                    "hai; use pura karke sirf saaf natija do. Andaza mat " +
+                    "lagao — auzaar se jaancho. Anumati na mile toh woh " +
+                    "hissa chhodkar saaf bata do. Aakhir me natija " +
+                    "sankshep me, bina kachche auzaar-output ke."
+            ),
+            ChatMessage(
+                role = "user",
+                content = task +
+                    (if (context.isBlank()) "" else "\n\nPeeche ki baat:\n$context")
+            )
+        )
+        val client = clientFor(settings)
+        var round = 0
+        while (true) {
+            round++
+            val text = StringBuilder()
+            val result = client.streamChat(
+                settings.providerUrl, settings.apiKey, settings.model,
+                messages, toolSpecs
+            ) { piece -> text.append(piece) }
+            if (result.toolCalls.isEmpty() || round >= MAX_ROUNDS) {
+                val answer = text.toString().trim().ifBlank { result.text.trim() }
+                return if (answer.isBlank()) {
+                    "Subagent ne khaali natija diya."
+                } else {
+                    "Subagent ka natija:\n" + answer.take(MAX_RESULT_CHARS)
+                }
+            }
+            messages.add(
+                ChatMessage(
+                    role = "assistant",
+                    content = result.text,
+                    toolCalls = result.toolCalls
+                )
+            )
+            for (call in result.toolCalls) {
+                messages.add(
+                    ChatMessage(
+                        role = "tool",
+                        content = runTool(tools, call.name, call.argumentsJson),
+                        toolCallId = call.id
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun runTool(
+        tools: List<Tool>,
+        name: String,
+        argsJson: String
+    ): String {
+        val tool = tools.firstOrNull { it.name == name }
+            ?: return "Tool '$name' subagent ke liye uplabdh nahi hai."
+        return try {
+            if (tool.needsApproval) {
+                val summary = try {
+                    tool.approvalSummary(argsJson)
+                } catch (ignored: Throwable) {
+                    name
+                }
+                if (!ApprovalGate.request("Anumati chahiye (subagent)", summary)) {
+                    return "User ne anumati nahi di: $summary"
+                }
+            }
+            tool.run(argsJson).take(MAX_TOOL_RESULT_CHARS)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            "Tool '$name' fail hua: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 5 * 60_000L
+        const val MAX_ROUNDS = 6
+        const val MAX_RESULT_CHARS = 8_000
+        const val MAX_TOOL_RESULT_CHARS = 8_000
+    }
+}
+
+class MakePlanTool(
+    private val context: Context,
+    private val settings: SettingsStore
+) : Tool {
+
+    override val name = "make_plan"
+    override val description =
+        "Bade kaam se pehle kadam-dar-kadam yojana banao aur rakho. " +
+            "Yojana user ko dikhao; uski haan ke baad hi kaam shuru karo. " +
+            "Yojana banana khud koi badlav nahi karta."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"goal\":{\"type\":\"string\",\"description\":\"Kya karna hai, saaf shabdon me\"}" +
+            "},\"required\":[\"goal\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val goal = ToolArgs.string(ToolArgs.parse(argsJson), "goal").trim()
+        if (goal.isBlank()) return "Yojana kis kaam ki hai, woh khaali tha."
+        if (!settings.isConfigured()) {
+            return "Provider taiyaar nahi hai — yojana nahi ban sakti."
+        }
+        val plan = try {
+            withTimeoutOrNull(TIMEOUT_MS) {
+                val text = StringBuilder()
+                clientFor(settings).streamChat(
+                    settings.providerUrl, settings.apiKey,
+                    settings.auxModelOrMain(),
+                    listOf(
+                        ChatMessage(
+                            role = "user",
+                            content = "Is kaam ki kadam-dar-kadam yojana " +
+                                "banao (adhiktam 10 kadam). Har kadam ek " +
+                                "line: kya hoga, kaunsa auzaar lagega " +
+                                "(file/web/browser/cron/kanban), aur " +
+                                "kahan user ki anumati lagegi. Aakhir me " +
+                                "ek line me khatra/seema. Usi bhasha me " +
+                                "likho jis me kaam likha hai.\n\nKaam: $goal"
+                        )
+                    ),
+                    emptyList()
+                ) { piece -> text.append(piece) }
+                text.toString().trim()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (plan.isNullOrBlank()) {
+            return "Yojana nahi bani (model jawab nahi aaya). " +
+                "Seedha kaam shuru karne se pehle user se puch lo."
+        }
+        val saved = savePlan(goal, plan)
+        return "Yojana taiyaar hai" +
+            (if (saved == null) "" else " (rakhi gayi: $saved)") +
+            ". User ko dikhao, haan mile tabhi aage badho:\n\n" +
+            plan.take(MAX_PLAN_CHARS)
+    }
+
+    private fun savePlan(goal: String, plan: String): String? = try {
+        val dir = File(context.filesDir, "workspace/plans")
+        dir.mkdirs()
+        val stamp = java.text.SimpleDateFormat(
+            "yyyyMMdd-HHmmss", java.util.Locale.US
+        ).format(java.util.Date())
+        val file = File(dir, "plan-$stamp.md")
+        file.writeText("# Yojana\n\nKaam: $goal\n\n$plan\n")
+        "plans/" + file.name
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 60_000L
+        const val MAX_PLAN_CHARS = 6_000
+    }
+}

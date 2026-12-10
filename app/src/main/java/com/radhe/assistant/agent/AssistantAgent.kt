@@ -46,7 +46,8 @@ class AssistantAgent(
     private val settings: SettingsStore,
     private val sessions: SessionStore,
     private val tools: ToolRegistry = EmptyToolRegistry(),
-    private val memory: MemoryFiles? = null
+    private val memory: MemoryFiles? = null,
+    private val goalsBlock: () -> String = { "" }
 ) : AgentEngine {
 
     @Volatile
@@ -128,8 +129,16 @@ class AssistantAgent(
         } catch (ignored: Throwable) {
             ""
         }
+        val goals = try {
+            goalsBlock()
+        } catch (ignored: Throwable) {
+            ""
+        }
         messages.add(
-            ChatMessage(role = "system", content = SYSTEM_PROMPT + memoryBlock)
+            ChatMessage(
+                role = "system",
+                content = SYSTEM_PROMPT + memoryBlock + goals
+            )
         )
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
         // fail ho toh Tier 1. Taaza turns poore rehte hain.
@@ -461,6 +470,13 @@ class AssistantAgent(
         "mcp_refresh" -> "Server ke tools taaza kar raha hu…"
         "speak" -> "Bol raha hu…"
         "stop_speaking" -> "Awaaz band kar raha hu…"
+        "goal_add" -> "Goal rakh raha hu…"
+        "goal_list" -> "Goals dekh raha hu…"
+        "goal_progress" -> "Goal ki pragati likh raha hu…"
+        "goal_complete" -> "Goal pura mark kar raha hu…"
+        "goal_delete" -> "Goal hata raha hu…"
+        "delegate_task" -> "Bada kaam chhote agent ko diya hai, woh laga hai…"
+        "make_plan" -> "Yojana bana raha hu…"
         else -> "Kaam kar raha hu…"
     }
 
@@ -505,6 +521,10 @@ class AssistantAgent(
                 "dohrana ho toh interval; roz wala interval 1440). " +
                 "Kaam ki suchi/board bole toh kanban tools chalao. " +
                 "Bahari MCP server judna ho toh mcp_add; jude server " +
-                "ke tools mcp__ se shuru hote hain."
+                "ke tools mcp__ se shuru hote hain. Lambe samay ka " +
+                "lakshya bole toh goal_add; pragati par goal_progress. " +
+                "Bada kaam ho toh pehle make_plan se yojana dikhao, " +
+                "haan mile tab shuru karo. Alag-thalag bada hissa " +
+                "(lambi khoj, kai page) delegate_task ko de sakte ho."
     }
 }
