@@ -67,7 +67,14 @@ class JennaWidget : AppWidgetProvider() {
         val intent = Intent(context, ChatActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (extra != null) putExtra(extra, true)
+            if (extra != null) {
+                putExtra(extra, true)
+                // Widget PendingIntent process marne ke baad bhi
+                // reh sakta hai; ACTION_VIEW user ke apne tap ki
+                // pehchan hai (shortcut jaisa), token saath me.
+                action = Intent.ACTION_VIEW
+                ChatActivity.markInternal(this)
+            }
         }
         return PendingIntent.getActivity(
             context,

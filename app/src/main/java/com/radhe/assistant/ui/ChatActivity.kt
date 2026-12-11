@@ -536,15 +536,23 @@ class ChatActivity : Activity() {
             if (command == null && !listen &&
                 prefill.isNullOrBlank()
             ) return
+            val trusted = isInternal(intent)
             intent.removeExtra(EXTRA_WAKE_COMMAND)
             intent.removeExtra(EXTRA_WAKE_LISTEN)
             intent.removeExtra(EXTRA_PREFILL)
+            intent.removeExtra(EXTRA_INTERNAL_TOKEN)
             if (!prefill.isNullOrBlank() && command.isNullOrBlank()) {
                 appendToInput(prefill)
                 input.requestFocus()
                 return
             }
-            if (!command.isNullOrBlank()) {
+            if (!command.isNullOrBlank() && !trusted) {
+                // Bahar ki app ka bheja command apne aap nahi
+                // jayega — draft me rakho, bhejna user ke haath me.
+                appendToInput(command.take(8000))
+                input.requestFocus()
+                paintStatus("Message is ready — tap send.")
+            } else if (!command.isNullOrBlank()) {
                 // Aadha likha draft wake command se na mite:
                 // command bhej kar draft dabbe me wapas rakho.
                 val savedDraft = input.text?.toString().orEmpty()
@@ -557,8 +565,17 @@ class ChatActivity : Activity() {
                     input.setSelection(input.text.length)
                 }
             } else if (listen) {
-                // "Haan, bolo" ki awaaz khatm hone ka chhota viram.
-                input.postDelayed({ startListening() }, 900L)
+                // Mic sirf apne raaste se khulega. Launcher
+                // shortcut (ACTION_VIEW, user ka apna tap) bhi
+                // chalega — mic screen dikhai deti hai, chhupa
+                // recording kabhi nahi. Bahar ki app ka seedha
+                // extra mic nahi kholega.
+                if (trusted || intent.action == Intent.ACTION_VIEW) {
+                    // "Haan, bolo" ki awaaz ka chhota viram.
+                    input.postDelayed({ startListening() }, 900L)
+                } else {
+                    paintStatus("Tap the mic to talk.")
+                }
             }
         } catch (ignored: Throwable) {
         }
@@ -2467,5 +2484,30 @@ class ChatActivity : Activity() {
         const val EXTRA_PREFILL = "prefill"
         const val EXTRA_NEW_CHAT = "new_chat"
         const val EXTRA_OLD_CHATS = "old_chats"
+        const val EXTRA_INTERNAL_TOKEN = "internal_token"
+
+        /**
+         * ChatActivity bahar ke liye khuli hai (launcher + Share),
+         * isliye wake_command jaisa extra koi bhi app bhej sakti
+         * hai. Apne andar ke raaste (wake word, widget, Home)
+         * yeh har-process ka rahasya token lagate hain — bina
+         * iske command apne aap kabhi nahi bhejti, sirf draft
+         * me rehti hai (bhejna user ke haath me).
+         */
+        private val internalToken: String by lazy {
+            java.util.UUID.randomUUID().toString()
+        }
+
+        fun markInternal(intent: Intent): Intent =
+            intent.putExtra(EXTRA_INTERNAL_TOKEN, internalToken)
+
+        fun isInternal(intent: Intent): Boolean {
+            val given = intent.getStringExtra(EXTRA_INTERNAL_TOKEN)
+                ?: return false
+            return java.security.MessageDigest.isEqual(
+                given.toByteArray(Charsets.UTF_8),
+                internalToken.toByteArray(Charsets.UTF_8)
+            )
+        }
     }
 }

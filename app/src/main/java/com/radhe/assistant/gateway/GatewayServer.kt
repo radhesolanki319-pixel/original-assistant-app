@@ -59,7 +59,20 @@ object GatewayServer {
                     } catch (ignored: Throwable) {
                         break
                     }
-                    Thread { handle(appContext, client) }.apply {
+                    // Ek saath seema-band connection — koi local
+                    // app hazaaron thread khade karke server (ya
+                    // phone) nahi phasa sakti.
+                    if (!connectionSlots.tryAcquire()) {
+                        try { client.close() } catch (ignored: Throwable) {}
+                        continue
+                    }
+                    Thread {
+                        try {
+                            handle(appContext, client)
+                        } finally {
+                            connectionSlots.release()
+                        }
+                    }.apply {
                         isDaemon = true
                         start()
                     }
@@ -92,9 +105,14 @@ object GatewayServer {
             var contentLength = 0
             var authorization = ""
             var signature = ""
+            var headerLines = 0
             while (true) {
                 val line = readLineBytes(input) ?: break
                 if (line.isEmpty()) break
+                // Header ginati seema-band: bina seema ke dheere-
+                // dheere header bhejna thread ko hamesha phasa
+                // sakta tha.
+                if (++headerLines > MAX_HEADER_LINES) return
                 val lower = line.lowercase()
                 when {
                     lower.startsWith("content-length:") ->
@@ -182,8 +200,7 @@ object GatewayServer {
         body: String
     ) {
         val app = AssistantApp.from(context)
-        val expected = "Bearer " + app.settings.gatewayToken()
-        if (authorization != expected) {
+        if (!tokenMatches(authorization, app.settings.gatewayToken())) {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
         }
@@ -332,9 +349,11 @@ object GatewayServer {
         authorization: String,
         body: String
     ) {
-        val expected = "Bearer " + AssistantApp.from(context)
-            .settings.gatewayToken()
-        if (authorization != expected) {
+        if (!tokenMatches(
+                authorization,
+                AssistantApp.from(context).settings.gatewayToken()
+            )
+        ) {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
         }
@@ -348,9 +367,11 @@ object GatewayServer {
         authorization: String,
         body: String
     ) {
-        val expected = "Bearer " + AssistantApp.from(context)
-            .settings.gatewayToken()
-        if (authorization != expected) {
+        if (!tokenMatches(
+                authorization,
+                AssistantApp.from(context).settings.gatewayToken()
+            )
+        ) {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
         }
@@ -380,7 +401,21 @@ object GatewayServer {
         }
     }
 
+    /** Token tulna samay se rahasya na khule (constant-time). */
+    private fun tokenMatches(authorization: String, token: String): Boolean {
+        if (token.isEmpty()) return false
+        return java.security.MessageDigest.isEqual(
+            authorization.toByteArray(StandardCharsets.UTF_8),
+            ("Bearer " + token).toByteArray(StandardCharsets.UTF_8)
+        )
+    }
+
     private const val MAX_BODY_CHARS = 200_000
     private const val MAX_LINE_BYTES = 8192
+    private const val MAX_HEADER_LINES = 64
+    private const val MAX_CONNECTIONS = 16
+
+    private val connectionSlots =
+        java.util.concurrent.Semaphore(MAX_CONNECTIONS)
     private const val TURN_TIMEOUT_MS = 10 * 60_000L
 }

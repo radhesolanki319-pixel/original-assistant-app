@@ -1814,3 +1814,38 @@ CI APK push ke baad.
 mile uska install, design ChatGPT jaisa laga ya nahi,
 ek-chat theek hai ya nahi, pehla asal jawab. Naya APK
 alag se nahi bheja (raat ka samay + ek-baar-me-sab niyam).
+
+## 57. Bahar ki app Jenna ko nahi chala sakti (v58, 2026-12-11 23:03 run)
+
+Phone parakh pending hai, naya feature nahi — suraksha audit
+ke asal jaal band kiye:
+
+- **Wake command jaal band**: ChatActivity bahar ke liye khuli
+  hai (launcher + Share), isliye koi bhi dusri app
+  `wake_command` extra bhej kar Jenna se apne aap message
+  bhejwa sakti thi (anumati wale tool phir bhi gate par
+  rukte, par turn aur bina-anumati tool chal jate). Ab apne
+  andar ke raaste (wake word, widget, Home) har-process ka
+  rahasya token lagate hain; bina token command sirf draft
+  me rehti hai — bhejna user ke haath me. Mic bhi sirf apne
+  raaste ya launcher shortcut (user ka apna tap, mic screen
+  dikhai deti hai) se khulta hai; bahar ka seedha extra mic
+  nahi kholega.
+- **Gateway phansana band**: header ginati seema-band (64) —
+  dheere-dheere header bhejna thread ko hamesha phasa sakta
+  tha; ek saath connection bhi seema-band (16), usse zyada
+  turant band. Token tulna ab constant-time (samay se
+  rahasya nahi khulta), teeno darwazo par (chat/ACP/MCP).
+- v57 APK CI green (build-61) se utaarkar apk/Jenna-v57.apk
+  rakha. versionCode 58 / 0.58.0 — purane ke upar install
+  hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc 1.9.20
+(JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar, .compile-jars)
+compile — exit 0, 676 classes, sirf purani warnings.
+Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v55/v56/v57/v58 me jo
+taaza mile uska install, design ChatGPT jaisa laga ya nahi,
+ek-chat theek hai ya nahi, pehla asal jawab. Naya APK alag
+se nahi bheja (raat ka samay + ek-baar-me-sab niyam).
