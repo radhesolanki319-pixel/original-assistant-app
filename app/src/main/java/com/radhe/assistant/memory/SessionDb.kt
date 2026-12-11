@@ -77,6 +77,17 @@ interface SessionDao {
     )
     suspend fun recentMessages(sessionId: Long, limit: Int): List<MessageEntity>
 
+    /** Dikh rahe sabse purane message se pehle wale — upar scroll par. */
+    @Query(
+        "SELECT * FROM messages WHERE sessionId = :sessionId " +
+            "AND id < :beforeId ORDER BY id DESC LIMIT :limit"
+    )
+    suspend fun messagesBefore(
+        sessionId: Long,
+        beforeId: Long,
+        limit: Int
+    ): List<MessageEntity>
+
     @Query(
         "SELECT * FROM messages WHERE content LIKE '%' || :term || '%' ESCAPE '\\' " +
             "ORDER BY id DESC LIMIT :limit"

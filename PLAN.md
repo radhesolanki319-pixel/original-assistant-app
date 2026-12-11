@@ -1470,3 +1470,27 @@ warning. CI APK push ke baad.
 black, bulbula menu, galti par Try again, upar padhte samay
 streaming screen na kheenche. Naya APK alag se nahi bheja
 (ek-baar-me-sab niyam) — phone parakh ke jawab ke saath.
+
+## 47. Purane message + din-pill (v48, 2026-12-11 18:03 run)
+
+- **Load older messages**: lambi baatcheet me sirf taaza 50
+  dikhte the, usse purane dekhne ka koi raasta nahi tha. Ab
+  upar "Load older messages" button purane 50 aur laata hai
+  (DAO `messagesBefore`), screen wahi jagah rehti hai —
+  neeche nahi kudti. Purane khatam hon toh button gayab.
+- **Din-pill asal**: pehle hamesha "Today" pill upar chipki
+  rehti thi, chahe baatcheet kal ki ho. Ab har din ke pehle
+  message ke upar sahi pill — Today / Yesterday / taareekh.
+  Purana hissa judne par ek hi din ki dohari pill nahi banti.
+- versionCode 48 / 0.48.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc 1.9.20
+(JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar, .compile-jars)
+compile — exit 0, 640 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v48 install (v46/v47 bhi
+abhi bheje nahi gaye, ek-baar-me-sab niyam; user Instagram
+mamle me vyast tha), chat full black, lambi chat me upar
+"Load older messages", din-pill sahi dikhe. Naya APK alag
+se nahi bheja — phone parakh ke jawab ke saath ek saath.

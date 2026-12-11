@@ -139,6 +139,19 @@ class SessionStore(context: Context) {
         return rows.reversed()
     }
 
+    /** [beforeId] se purane message, purane-se-naye kram me. */
+    suspend fun olderMessages(
+        sessionId: Long?,
+        beforeId: Long,
+        limit: Int
+    ): List<MessageEntity> {
+        if (sessionId == null) return emptyList()
+        val rows = quietly {
+            dao.messagesBefore(sessionId, beforeId, limit)
+        } ?: return emptyList()
+        return rows.reversed()
+    }
+
     /**
      * Saare message me khoj. FTS5 ho toh usse, na ho toh LIKE se —
      * dono ka natija ek jaisa aakar rakhta hai.

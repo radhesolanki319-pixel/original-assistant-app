@@ -84,6 +84,17 @@ class ChatActivity : Activity() {
     @Volatile
     private var historyGeneration = 0
 
+    /** Screen par dikh raha sabse purana message — usse pehle
+     *  wale "Load older messages" se aate hain. */
+    private var oldestShownId: Long? = null
+    private var loadOlderButton: Button? = null
+    private var loadingOlder = false
+
+    /** Sabse upar wali din-pill — purana hissa judne par dohari
+     *  pill (ek hi din ki do) rokne ke liye. */
+    private var firstPillView: android.view.View? = null
+    private var firstPillLabel: String? = null
+
     /**
      * dp naap ko asal pixel me badlo. Pehle saare naap kacche
      * pixel the — bade phone par sab chipka-chhota lagta tha
@@ -527,11 +538,28 @@ class ChatActivity : Activity() {
                 // Beech me naya message/chat ho gaya toh yeh
                 // purani paint chhod do — kram nahi bigdega.
                 if (generation != historyGeneration) return@launch
+                // Shuru wali "Today" pill hatao — asal din-pill
+                // har din ke pehle message ke upar lagegi.
+                firstPillView?.let { messagesBox.removeView(it) }
+                firstPillView = null
+                firstPillLabel = null
+                oldestShownId = rows.firstOrNull()?.id
+                var lastDay: String? = null
                 for (row in rows) {
                     if (row.role == "user" || row.role == "assistant") {
+                        val day = dayLabel(row.createdAt)
+                        if (day != lastDay) {
+                            val pill = addDatePill(day)
+                            if (firstPillView == null) {
+                                firstPillView = pill
+                                firstPillLabel = day
+                            }
+                            lastDay = day
+                        }
                         addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true)
                     }
                 }
+                if (rows.size >= 50) showLoadOlderButton()
             } catch (error: CancellationException) {
                 throw error
             } catch (ignored: Throwable) {
@@ -549,6 +577,7 @@ class ChatActivity : Activity() {
                 turnJob?.cancel()
                 withContext(Dispatchers.IO) { app.sessions.newSession() }
                 messagesBox.removeAllViews()
+                resetHistoryPaging()
                 addTodayPill()
                 paintStatus("")
                 addBubble("New chat started. What can I do for you?", fromUser = false)
@@ -712,6 +741,7 @@ class ChatActivity : Activity() {
                     return@launch
                 }
                 messagesBox.removeAllViews()
+                resetHistoryPaging()
                 addTodayPill()
                 paintStatus("")
                 loadHistory()
@@ -749,6 +779,7 @@ class ChatActivity : Activity() {
                             }
                             if (done && wasActive) {
                                 messagesBox.removeAllViews()
+                                resetHistoryPaging()
                                 addTodayPill()
                                 paintStatus("")
                                 loadHistory()
@@ -1489,14 +1520,82 @@ class ChatActivity : Activity() {
      * patti jaisa lagta tha. Ab baatcheet ke saath ghumti hai.
      */
     private fun addTodayPill() {
+        val pill = addDatePill("Today")
+        firstPillView = pill
+        firstPillLabel = "Today"
+    }
+
+    /** Din-pill (Today / Yesterday / taareekh) — [insertAt] ho
+     *  toh wahi jagah, warna sabse neeche. */
+    private fun addDatePill(
+        label: String,
+        insertAt: Int = -1
+    ): android.view.View? = try {
+        val pill = TextView(this).apply {
+            text = label
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Theme.textMuted)
+            background = Theme.rounded(Theme.surface, dpF(20f))
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(4)
+                bottomMargin = dp(10)
+            }
+        }
+        if (insertAt >= 0) messagesBox.addView(pill, insertAt)
+        else messagesBox.addView(pill)
+        pill
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /** Message ke din ka naam — aaj/kal shabd me, baaki taareekh. */
+    private fun dayLabel(atMillis: Long): String = try {
+        val cal = java.util.Calendar.getInstance()
+        val today = cal.get(java.util.Calendar.DAY_OF_YEAR) to
+            cal.get(java.util.Calendar.YEAR)
+        cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        val yesterday = cal.get(java.util.Calendar.DAY_OF_YEAR) to
+            cal.get(java.util.Calendar.YEAR)
+        cal.timeInMillis = atMillis
+        val day = cal.get(java.util.Calendar.DAY_OF_YEAR) to
+            cal.get(java.util.Calendar.YEAR)
+        when (day) {
+            today -> "Today"
+            yesterday -> "Yesterday"
+            else -> java.text.SimpleDateFormat(
+                "d MMM yyyy", java.util.Locale.US
+            ).format(java.util.Date(atMillis))
+        }
+    } catch (ignored: Throwable) {
+        "Today"
+    }
+
+    private fun resetHistoryPaging() {
+        oldestShownId = null
+        loadOlderButton = null
+        loadingOlder = false
+        firstPillView = null
+        firstPillLabel = null
+    }
+
+    /** Lambi baatcheet me sirf taaza 50 dikhte hain — upar yeh
+     *  button purane 50 aur laata hai, jagah wahi rehti hai. */
+    private fun showLoadOlderButton() {
         try {
-            messagesBox.addView(TextView(this).apply {
-                text = "Today"
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setTextColor(Theme.textMuted)
+            if (loadOlderButton != null) return
+            val button = Button(this).apply {
+                text = "Load older messages"
+                isAllCaps = false
+                textSize = 14f
+                setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, dpF(20f))
-                setPadding(dp(14), dp(5), dp(14), dp(5))
+                setPadding(dp(18), dp(8), dp(18), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1505,8 +1604,91 @@ class ChatActivity : Activity() {
                     topMargin = dp(4)
                     bottomMargin = dp(10)
                 }
-            })
+                setOnClickListener { loadOlderMessages() }
+            }
+            loadOlderButton = button
+            messagesBox.addView(button, 0)
         } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun loadOlderMessages() {
+        val beforeId = oldestShownId ?: return
+        if (loadingOlder) return
+        loadingOlder = true
+        val generation = historyGeneration
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                val rows = withContext(Dispatchers.IO) {
+                    val sessionId = app.sessions.currentSessionId()
+                    app.sessions.olderMessages(sessionId, beforeId, 50)
+                }
+                if (generation != historyGeneration) return@launch
+                if (rows.isEmpty()) {
+                    loadOlderButton?.let { messagesBox.removeView(it) }
+                    loadOlderButton = null
+                    return@launch
+                }
+                oldestShownId = rows.first().id
+                // Jagah yaad rakho — purane judne par screen
+                // wahi message dikhati rahe, neeche na kude.
+                val oldScrollY = scroller.scrollY
+                val oldHeight = messagesBox.height
+                var insertAt = 1 // button ke theek neeche
+                var lastDay: String? = null
+                var chunkFirstPill: android.view.View? = null
+                var chunkFirstLabel: String? = null
+                for (row in rows) {
+                    if (row.role != "user" && row.role != "assistant") {
+                        continue
+                    }
+                    val day = dayLabel(row.createdAt)
+                    if (day != lastDay) {
+                        val pill = addDatePill(day, insertAt++)
+                        if (chunkFirstPill == null) {
+                            chunkFirstPill = pill
+                            chunkFirstLabel = day
+                        }
+                        lastDay = day
+                    }
+                    addBubble(
+                        row.content,
+                        fromUser = row.role == "user",
+                        atMillis = row.createdAt,
+                        forceScroll = false,
+                        insertAt = insertAt++
+                    )
+                }
+                // Judne wale hisse ka aakhri din wahi ho jo neeche
+                // wali pehli pill ka hai toh dohari pill hatao.
+                if (lastDay != null && lastDay == firstPillLabel) {
+                    firstPillView?.let { messagesBox.removeView(it) }
+                }
+                if (chunkFirstPill != null) {
+                    firstPillView = chunkFirstPill
+                    firstPillLabel = chunkFirstLabel
+                }
+                if (rows.size < 50) {
+                    loadOlderButton?.let { messagesBox.removeView(it) }
+                    loadOlderButton = null
+                }
+                messagesBox.post {
+                    try {
+                        val delta = messagesBox.height - oldHeight
+                        if (delta > 0) {
+                            scroller.scrollTo(0, oldScrollY + delta)
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+                // Purane na aayein toh chat waisi ki waisi.
+            } finally {
+                loadingOlder = false
+            }
         }
     }
 
@@ -1644,7 +1826,8 @@ class ChatActivity : Activity() {
         text: String,
         fromUser: Boolean,
         atMillis: Long = System.currentTimeMillis(),
-        forceScroll: Boolean = fromUser
+        forceScroll: Boolean = fromUser,
+        insertAt: Int = -1
     ): TextView? {
         return try {
             val bubble = TextView(this).apply {
@@ -1721,8 +1904,13 @@ class ChatActivity : Activity() {
                 })
             }
             row.addView(column)
-            messagesBox.addView(row)
-            scrollDown(force = forceScroll)
+            if (insertAt >= 0) {
+                // Purane message upar judte hain — screen nahi hilti.
+                messagesBox.addView(row, insertAt)
+            } else {
+                messagesBox.addView(row)
+                scrollDown(force = forceScroll)
+            }
             bubble
         } catch (ignored: Throwable) {
             null
