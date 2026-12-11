@@ -18,11 +18,71 @@ class SessionStore(context: Context) {
 
     private val db: SessionDb by lazy { SessionDb.create(context) }
     private val dao: SessionDao get() = db.sessionDao()
+    private val prefs = context.applicationContext
+        .getSharedPreferences("assistant_sessions", Context.MODE_PRIVATE)
 
-    /** Aakhri session, na ho toh naya. Galti par null. */
+    /**
+     * Chalu session: user ne jo chuna wahi; woh mit gaya ho ya
+     * kabhi chuna hi na ho toh aakhri session, na ho toh naya.
+     * Galti par null — jawab phir bhi aayega.
+     */
     suspend fun currentSessionId(): Long? = quietly {
-        dao.latestSession()?.id ?: dao.insertSession(SessionEntity())
+        val chosen = prefs.getLong(KEY_ACTIVE_SESSION, 0L)
+        val existing = if (chosen > 0L) dao.sessionById(chosen) else null
+        existing?.id ?: dao.latestSession()?.id
+            ?: dao.insertSession(SessionEntity())
     }
+
+    /** Chalu session ki pehchan (bina database chhuye). */
+    fun activeSessionId(): Long = try {
+        prefs.getLong(KEY_ACTIVE_SESSION, 0L)
+    } catch (ignored: Throwable) {
+        0L
+    }
+
+    /**
+     * Nayi baatcheet shuru karo aur use chalu banao. Chalu
+     * session bilkul khaali ho toh wahi phir se use hota hai —
+     * khaali session ka dher nahi lagta.
+     */
+    suspend fun newSession(): Long? = quietly {
+        val current = currentSessionId()
+        val reusable = current != null &&
+            dao.messageCount(current) == 0 &&
+            dao.sessionById(current)?.title.isNullOrBlank()
+        val id = if (reusable) current!! else dao.insertSession(SessionEntity())
+        prefs.edit().putLong(KEY_ACTIVE_SESSION, id).apply()
+        id
+    }
+
+    /** Purani baatcheetein, taaza pehle (seema ke andar). */
+    suspend fun listSessions(limit: Int = 50): List<SessionEntity> =
+        quietly { dao.allSessions(limit) } ?: emptyList()
+
+    /** Is baatcheet ko chalu banao. Na mile toh jhooth. */
+    suspend fun switchTo(sessionId: Long): Boolean =
+        quietly {
+            if (dao.sessionById(sessionId) == null) {
+                false
+            } else {
+                prefs.edit().putLong(KEY_ACTIVE_SESSION, sessionId).apply()
+                true
+            }
+        } ?: false
+
+    /**
+     * Baatcheet aur uske message mitao. Chalu wali miti toh
+     * chunav saaf — agli baar aakhri bachi hui khulegi.
+     */
+    suspend fun deleteSession(sessionId: Long): Boolean =
+        quietly {
+            dao.deleteMessages(sessionId)
+            dao.deleteSession(sessionId)
+            if (prefs.getLong(KEY_ACTIVE_SESSION, 0L) == sessionId) {
+                prefs.edit().remove(KEY_ACTIVE_SESSION).apply()
+            }
+            true
+        } ?: false
 
     /**
      * Session ka naam pehle user message se banao (agar khaali ho).
@@ -49,6 +109,7 @@ class SessionStore(context: Context) {
     }
 
     companion object {
+        private const val KEY_ACTIVE_SESSION = "active_session_id"
         private const val EXPORT_FORMAT = "original-assistant-chat-v1"
         private const val MAX_EXPORT_SESSIONS = 100
         private const val MAX_EXPORT_MESSAGES_PER_SESSION = 2_000

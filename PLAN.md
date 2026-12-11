@@ -719,3 +719,31 @@ bada kadam hai (v18 APK install, pehla chat jawab, phir
 tool/yaad/cron/awaaz ek-ek karke, persona hidayat badal kar
 andaaz jaanchna). Phone saboot par fix pehle; naya bada
 phase koi baaki nahi.
+
+## 25. Nayi/purani chat + retry + prompt caching (2026-12-11 subah, 07:03 run)
+
+- **NAYI CHAT / PURANI BAATCHEET** (chat screen): ab ek hi
+  baatcheet me phanse nahi rehna padta. Nayi chat naya session
+  banati hai (khaali chalu session phir se use — dher nahi);
+  purani suchi se koi bhi baatcheet kholo (chalu par ● nishan),
+  ya MITANA HAI roop se pakki haan ke baad mitao. Chuna session
+  yaad rehta hai (prefs); woh mit jaye toh aakhri bachi khulti
+  hai. Badlav par chalta turn rukta hai.
+- **Model retry**: server bheed (429 — backup key ho toh woh
+  pehle), server galti (5xx) ya network atke aur ek akshar bhi
+  na aaya ho toh 2 baar aur koshish (2s/5s ruk kar, sthiti
+  line ke saath). Text aa chuka ho toh dobara kabhi nahi —
+  dohra jawab nahi. 401/403 par retry nahi, backup key ka kaam.
+- **Anthropic prompt caching**: system hissa + tool suchi par
+  `cache_control: ephemeral` — agle rounds saste/tez.
+- versionCode 19 / 0.19.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 51 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 444 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh — ab yahi sabse
+bada kadam hai (v19 APK install, pehla chat jawab, phir
+NAYI/PURANI chat, tool/yaad/cron/awaaz ek-ek karke). Phone
+saboot par fix pehle; naya bada phase koi baaki nahi.

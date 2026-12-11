@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -498,9 +499,18 @@ class AssistantAgent(
         onDelta: (String) -> Unit
     ): ChatResult {
         val client = clientFor(settings.providerKind())
+        val hasBackup = try {
+            settings.backupApiKey.isNotBlank() &&
+                settings.backupApiKey != apiKey
+        } catch (ignored: Throwable) {
+            false
+        }
         var streamedAny = false
         try {
-            return client.streamChat(baseUrl, apiKey, model, messages, toolSpecs) { piece ->
+            return streamWithRetry(
+                client, baseUrl, apiKey, model, messages, toolSpecs,
+                onStatus, retryRateLimit = !hasBackup
+            ) { piece ->
                 streamedAny = true
                 onDelta(piece)
             }
@@ -519,14 +529,58 @@ class AssistantAgent(
             }
             onStatus("Asal key atki, backup key se koshish kar raha hu…")
             try {
-                return client.streamChat(
-                    baseUrl, backupKey, model, messages, toolSpecs, onDelta
+                return streamWithRetry(
+                    client, baseUrl, backupKey, model, messages, toolSpecs,
+                    onStatus, onDelta = onDelta
                 )
             } finally {
                 try {
                     onStatus("")
                 } catch (ignored: Throwable) {
                 }
+            }
+        }
+    }
+
+    /**
+     * Ek model call, samajhdar dobara-koshish ke saath: server
+     * bheed (429), server galti (5xx) ya network atke aur jawab
+     * ka ek akshar bhi na aaya ho toh 2 baar aur koshish
+     * (2s, phir 5s ruk kar). Text aa chuka ho toh dobara kabhi
+     * nahi — dohra jawab nahi banta. Key ki galti (401/403)
+     * par yaha koshish nahi hoti; woh backup key ka kaam hai.
+     * Rukna cancel ho sakta hai (naya message).
+     */
+    private suspend fun streamWithRetry(
+        client: ModelClient,
+        baseUrl: String,
+        key: String,
+        model: String,
+        messages: List<ChatMessage>,
+        toolSpecs: List<ToolSpec>,
+        onStatus: (String) -> Unit,
+        retryRateLimit: Boolean = true,
+        onDelta: (String) -> Unit
+    ): ChatResult {
+        var attempt = 0
+        while (true) {
+            attempt++
+            var streamedAny = false
+            try {
+                return client.streamChat(baseUrl, key, model, messages, toolSpecs) { piece ->
+                    streamedAny = true
+                    onDelta(piece)
+                }
+            } catch (error: ModelCallException) {
+                val message = error.message ?: ""
+                val retryable = !streamedAny && attempt <= 2 &&
+                    ("Network galti" in message ||
+                        (retryRateLimit && "HTTP 429" in message) ||
+                        listOf("HTTP 500", "HTTP 502",
+                            "HTTP 503", "HTTP 504").any { it in message })
+                if (!retryable) throw error
+                onStatus("Server atka hai, thodi der me phir koshish karta hu…")
+                delay(if (attempt == 1) 2_000L else 5_000L)
             }
         }
     }

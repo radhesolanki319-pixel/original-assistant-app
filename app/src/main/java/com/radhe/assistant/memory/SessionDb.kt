@@ -39,6 +39,18 @@ interface SessionDao {
     @Query("SELECT * FROM sessions ORDER BY updatedAt DESC LIMIT 1")
     suspend fun latestSession(): SessionEntity?
 
+    @Query("SELECT * FROM sessions WHERE id = :sessionId")
+    suspend fun sessionById(sessionId: Long): SessionEntity?
+
+    @Query("SELECT COUNT(*) FROM messages WHERE sessionId = :sessionId")
+    suspend fun messageCount(sessionId: Long): Int
+
+    @Query("DELETE FROM messages WHERE sessionId = :sessionId")
+    suspend fun deleteMessages(sessionId: Long)
+
+    @Query("DELETE FROM sessions WHERE id = :sessionId")
+    suspend fun deleteSession(sessionId: Long)
+
     @Query("UPDATE sessions SET updatedAt = :now WHERE id = :sessionId")
     suspend fun touchSession(sessionId: Long, now: Long)
 

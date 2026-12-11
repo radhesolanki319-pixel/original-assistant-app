@@ -180,6 +180,32 @@ class ChatActivity : Activity() {
         topBar.addView(settingsButton)
         root.addView(topBar)
 
+        val sessionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(32, 0, 32, 12)
+        }
+        val newChatButton = Button(this).apply {
+            text = "NAYI CHAT"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setOnClickListener { startNewChat() }
+        }
+        val oldChatsButton = Button(this).apply {
+            text = "PURANI BAATCHEET"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setOnClickListener { showOldChats(deleteMode = false) }
+        }
+        sessionRow.addView(newChatButton)
+        sessionRow.addView(oldChatsButton)
+        root.addView(sessionRow)
+
         scroller = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -267,6 +293,164 @@ class ChatActivity : Activity() {
             } catch (ignored: Throwable) {
                 // Itihaas na mile toh khaali chat se shuru karo.
             }
+        }
+    }
+
+    /** Nayi baatcheet: chalta turn roko, screen saaf, naya session. */
+    private fun startNewChat() {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                try {
+                    app.agent.cancelCurrent()
+                } catch (ignored: Throwable) {
+                }
+                turnJob?.cancel()
+                withContext(Dispatchers.IO) { app.sessions.newSession() }
+                messagesBox.removeAllViews()
+                paintStatus("")
+                addBubble("Nayi baatcheet shuru. Bolo, kya kaam hai?", fromUser = false)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                addBubble("Nayi chat nahi bani: ${error.message}", fromUser = false)
+            }
+        }
+    }
+
+    /**
+     * Purani baatcheeton ki suchi. Tap = woh baatcheet kholo.
+     * Neeche wale button se mitane wala roop khulta hai; mitana
+     * hamesha pakki haan ke baad hi hota hai.
+     */
+    private fun showOldChats(deleteMode: Boolean) {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                val sessions = withContext(Dispatchers.IO) {
+                    app.sessions.listSessions(50)
+                }
+                if (sessions.isEmpty()) {
+                    addBubble("Abhi koi purani baatcheet nahi hai.", fromUser = false)
+                    return@launch
+                }
+                val activeId = app.sessions.activeSessionId()
+                val labels = sessions.map { session ->
+                    val name = session.title.ifBlank { "(bina naam ki baatcheet)" }
+                    val mark = if (session.id == activeId) "  ● chalu" else ""
+                    name + mark
+                }.toTypedArray()
+                val builder = AlertDialog.Builder(
+                    this@ChatActivity,
+                    android.R.style.Theme_Material_Dialog_Alert
+                )
+                    .setTitle(
+                        if (deleteMode) "Kaunsi baatcheet mitau?"
+                        else "Purani baatcheet"
+                    )
+                    .setItems(labels) { _, which ->
+                        val chosen = sessions[which]
+                        if (deleteMode) {
+                            confirmDeleteChat(chosen.id, chosen.title)
+                        } else {
+                            openChat(chosen.id)
+                        }
+                    }
+                    .setNegativeButton("BAND KARO", null)
+                if (!deleteMode) {
+                    builder.setNeutralButton("MITANA HAI") { _, _ ->
+                        showOldChats(deleteMode = true)
+                    }
+                }
+                builder.show()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                addBubble("Purani baatcheet nahi khuli: ${error.message}", fromUser = false)
+            }
+        }
+    }
+
+    /** Chuni baatcheet chalu karo aur uske message dikhao. */
+    private fun openChat(sessionId: Long) {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                try {
+                    app.agent.cancelCurrent()
+                } catch (ignored: Throwable) {
+                }
+                turnJob?.cancel()
+                val opened = withContext(Dispatchers.IO) {
+                    app.sessions.switchTo(sessionId)
+                }
+                if (!opened) {
+                    addBubble("Woh baatcheet nahi mili.", fromUser = false)
+                    return@launch
+                }
+                messagesBox.removeAllViews()
+                paintStatus("")
+                loadHistory()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                addBubble("Baatcheet nahi khuli: ${error.message}", fromUser = false)
+            }
+        }
+    }
+
+    /** Mitane se pehle pakki haan; chalu wali miti toh screen nayi. */
+    private fun confirmDeleteChat(sessionId: Long, title: String) {
+        try {
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle("Baatcheet mitau?")
+                .setMessage(
+                    "\"${title.ifBlank { "Bina naam ki baatcheet" }}\" " +
+                        "aur uske saare message hamesha ke liye mit " +
+                        "jayenge. Wapas nahi aayenge."
+                )
+                .setPositiveButton("HAAN, MITAO") { _, _ ->
+                    scope.launch {
+                        try {
+                            val app = AssistantApp.from(this@ChatActivity)
+                            val wasActive =
+                                app.sessions.activeSessionId() == sessionId
+                            if (wasActive) {
+                                try {
+                                    app.agent.cancelCurrent()
+                                } catch (ignored: Throwable) {
+                                }
+                                turnJob?.cancel()
+                            }
+                            val done = withContext(Dispatchers.IO) {
+                                app.sessions.deleteSession(sessionId)
+                            }
+                            if (done && wasActive) {
+                                messagesBox.removeAllViews()
+                                paintStatus("")
+                                loadHistory()
+                            }
+                            addBubble(
+                                if (done) "Baatcheet mita di."
+                                else "Baatcheet nahi miti.",
+                                fromUser = false
+                            )
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Throwable) {
+                            addBubble(
+                                "Baatcheet nahi miti: ${error.message}",
+                                fromUser = false
+                            )
+                        }
+                    }
+                }
+                .setNegativeButton("NAHI", null)
+                .show()
+        } catch (ignored: Throwable) {
         }
     }
 

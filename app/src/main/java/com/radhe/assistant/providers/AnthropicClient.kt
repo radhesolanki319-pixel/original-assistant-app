@@ -200,7 +200,20 @@ class AnthropicClient : ModelClient {
             put("model", model)
             put("max_tokens", MAX_TOKENS)
             put("stream", true)
-            if (systemText.isNotBlank()) put("system", systemText)
+            if (systemText.isNotBlank()) {
+                // Prompt caching: system hissa har round waisa hi
+                // jata hai, isliye use cache me rakho — agle rounds
+                // saste aur tez padte hain.
+                putJsonArray("system") {
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", systemText)
+                        putJsonObject("cache_control") {
+                            put("type", "ephemeral")
+                        }
+                    }
+                }
+            }
             putJsonArray("messages") {
                 for (message in messages) {
                     when (message.role) {
@@ -256,7 +269,7 @@ class AnthropicClient : ModelClient {
             }
             if (tools.isNotEmpty()) {
                 putJsonArray("tools") {
-                    for (tool in tools) {
+                    for ((index, tool) in tools.withIndex()) {
                         addJsonObject {
                             put("name", tool.name)
                             put("description", tool.description)
@@ -268,6 +281,13 @@ class AnthropicClient : ModelClient {
                                     buildJsonObject { put("type", "object") }
                                 }
                             )
+                            // Aakhri tool par cache nishan: poori
+                            // tool suchi cache ho jati hai.
+                            if (index == tools.lastIndex) {
+                                putJsonObject("cache_control") {
+                                    put("type", "ephemeral")
+                                }
+                            }
                         }
                     }
                 }
