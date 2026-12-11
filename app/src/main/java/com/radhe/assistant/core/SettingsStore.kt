@@ -361,6 +361,22 @@ class SettingsStore(context: Context) {
         return fresh
     }
 
+    /**
+     * Persona hidayat — user apne shabdon me bataye assistant
+     * kaisa bole/kaise jawab de. Har turn system prompt me
+     * seema-band (2000 akshar) judti hai. Aux model ki tarah
+     * khaali save se band ho sakti hai; asal provider/model/key
+     * par kabhi asar nahi. Suraksha niyam (anumati gate, saaf
+     * chat) isse kabhi nahi badalte — woh prompt me pakke hain.
+     */
+    var personaInstruction: String
+        get() = prefs.getString(KEY_PERSONA, "") ?: ""
+        set(value) {
+            prefs.edit().putString(
+                KEY_PERSONA, value.trim().take(2000)
+            ).apply()
+        }
+
     /** Skin ka naam (Phase 9); khaali = asal dark. */
     var skinId: String
         get() = prefs.getString(KEY_SKIN, "") ?: ""
@@ -405,6 +421,7 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
         private const val KEY_VOICE_REPLY = "voice_reply"
         private const val KEY_SKIN = "skin_id"
+        private const val KEY_PERSONA = "persona_instruction"
         private const val KEY_BACKGROUND_REVIEW = "background_review"
         private const val KEY_MOA_MODELS = "moa_models"
         private const val KEY_DISCORD_CHANNEL = "discord_channel_id"

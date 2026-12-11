@@ -692,3 +692,30 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 bada kadam hai (v17 APK install, pehla chat jawab, phir
 tool/yaad/cron/awaaz ek-ek karke). Phone saboot par fix pehle;
 naya bada phase koi baaki nahi.
+
+## 24. Gateway streaming + persona hidayat (2026-12-11 subah, 06:33 run)
+
+- **Gateway SSE streaming**: POST /v1/chat/completions par
+  `"stream": true` ho toh jawab OpenAI aakar ke tukdo me aata
+  hai (role chunk → content tukde → finish "stop" →
+  `data: [DONE]`). Galti/timeout par error event + stream band;
+  client beech me kat jaye toh likhai chup-chaap rukti hai,
+  app nahi girti. Token jaanch wahi pakki.
+- **Persona hidayat** (Settings): user apne shabdon me bataye
+  assistant kaisa bole — har turn system prompt me seema-band
+  (2000 akshar) judti hai. Khaali save se band ho sakti hai
+  (aux model ki tarah); asal provider/model/key par kabhi
+  asar nahi. Suraksha/anumati niyam persona se kabhi nahi
+  badalte — prompt me saaf likha hai.
+- versionCode 18 / 0.18.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 51 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 423 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh — ab yahi sabse
+bada kadam hai (v18 APK install, pehla chat jawab, phir
+tool/yaad/cron/awaaz ek-ek karke, persona hidayat badal kar
+andaaz jaanchna). Phone saboot par fix pehle; naya bada
+phase koi baaki nahi.

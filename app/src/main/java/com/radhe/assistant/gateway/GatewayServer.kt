@@ -25,7 +25,7 @@ import java.nio.charset.StandardCharsets
  * Darwaze:
  * - GET  /health              -> {"status":"ok"} (token bina, sirf zinda jaanch)
  * - POST /v1/chat/completions -> OpenAI jaisa aakar, aakhri user
- *   message agent ko jata hai, jawab wapas. Streaming abhi nahi.
+ *   message agent ko jata hai, jawab wapas. \"stream\": true par SSE tukde.
  * - GET/POST /whatsapp/webhook -> WhatsApp Cloud webhook
  *   (verify token + signature + malik number; tunnel lagega).
  *
@@ -185,6 +185,11 @@ object GatewayServer {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
         }
+        val stream = try {
+            JSONObject(body).optBoolean("stream", false)
+        } catch (ignored: Throwable) {
+            false
+        }
         val userText = try {
             val messages = JSONObject(body).optJSONArray("messages") ?: JSONArray()
             var last = ""
@@ -200,6 +205,10 @@ object GatewayServer {
         }
         if (userText.isBlank()) {
             respond(client, 400, errorJson("User message khaali hai."))
+            return
+        }
+        if (stream) {
+            chatStreaming(context, client, userText)
             return
         }
         val answer = try {
@@ -236,6 +245,82 @@ object GatewayServer {
                 )
             )
         respond(client, 200, payload.toString())
+    }
+
+    /**
+     * SSE streaming jawab (OpenAI aakar): "stream": true par
+     * jawab tukdo me aata hai — data: {...delta...} phir
+     * finish chunk, phir data: [DONE]. Client beech me kat
+     * jaye toh likhai chup-chaap ruk jati hai, app nahi girti.
+     * Galti/timeout par error event jaakar stream band hota hai.
+     */
+    private fun chatStreaming(context: Context, client: Socket, userText: String) {
+        val app = AssistantApp.from(context)
+        val out = try {
+            client.getOutputStream()
+        } catch (ignored: Throwable) {
+            return
+        }
+        val lock = Any()
+        var broken = false
+        fun send(payload: String) {
+            synchronized(lock) {
+                if (broken) return
+                try {
+                    out.write(payload.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                } catch (ignored: Throwable) {
+                    broken = true
+                }
+            }
+        }
+        fun chunk(delta: JSONObject, finish: String?): String {
+            val choice = JSONObject()
+                .put("index", 0)
+                .put("delta", delta)
+            if (finish != null) choice.put("finish_reason", finish)
+            else choice.put("finish_reason", JSONObject.NULL)
+            val payload = JSONObject()
+                .put("id", "chatcmpl-local")
+                .put("object", "chat.completion.chunk")
+                .put("created", System.currentTimeMillis() / 1000)
+                .put("model", app.settings.model)
+                .put("choices", JSONArray().put(choice))
+            return "data: $payload\n\n"
+        }
+        send(
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Connection: close\r\n\r\n"
+        )
+        send(chunk(JSONObject().put("role", "assistant"), null))
+        val answer = try {
+            runBlocking {
+                withTimeoutOrNull(TURN_TIMEOUT_MS) {
+                    app.agent.reply(userText, onStatus = {}) { piece ->
+                        if (piece.isNotEmpty()) {
+                            send(
+                                chunk(
+                                    JSONObject().put("content", piece), null
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        } catch (error: CancellationException) {
+            null
+        } catch (error: Throwable) {
+            CrashRecorder.record(context, "GatewayServer.chatStreaming", error)
+            null
+        }
+        if (answer == null) {
+            send("data: " + errorJson("Jawab samay par nahi aaya.") + "\n\n")
+        } else {
+            send(chunk(JSONObject(), "stop"))
+        }
+        send("data: [DONE]\n\n")
     }
 
     /** ACP bridge (JSON-RPC) — token wahi jo chat darwaze ka hai. */

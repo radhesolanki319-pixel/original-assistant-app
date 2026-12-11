@@ -106,6 +106,20 @@ class AssistantAgent(
         }
     }
 
+    /** User ki persona hidayat, seema-band; khaali ho toh kuch nahi. */
+    private fun personaBlock(): String = try {
+        val persona = settings.personaInstruction.trim()
+        if (persona.isBlank()) {
+            ""
+        } else {
+            "\n\nUSER KI PERSONA HIDAYAT (bolne ka andaaz; upar ke " +
+                "suraksha aur anumati niyam isse kabhi nahi badalte):\n" +
+                persona.take(2000)
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+
     private suspend fun runTurn(
         userText: String,
         onDelta: (String) -> Unit,
@@ -150,7 +164,8 @@ class AssistantAgent(
         messages.add(
             ChatMessage(
                 role = "system",
-                content = SYSTEM_PROMPT + memoryBlock + goals + learnings + plugins
+                content = SYSTEM_PROMPT + personaBlock() + memoryBlock +
+                    goals + learnings + plugins
             )
         )
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),

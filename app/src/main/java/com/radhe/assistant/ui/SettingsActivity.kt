@@ -101,6 +101,18 @@ class SettingsActivity : Activity() {
         )
         column.addView(moaField)
 
+        column.addView(
+            label("Persona hidayat (assistant kaisa bole, khaali = asal andaaz)")
+        )
+        val personaField = field(
+            "Jaise: seedhi aasan Hinglish me chhota jawab do",
+            settings.personaInstruction, secret = false
+        ).apply {
+            minLines = 3
+            gravity = android.view.Gravity.TOP
+        }
+        column.addView(personaField)
+
         column.addView(label("API Key"))
         val keyField = field("Apni key yaha dalo", settings.apiKey, secret = true)
         column.addView(keyField)
@@ -477,6 +489,8 @@ class SettingsActivity : Activity() {
                     settings.model = modelField.text?.toString().orEmpty()
                     settings.auxModel = auxModelField.text?.toString().orEmpty()
                     settings.moaModels = moaField.text?.toString().orEmpty()
+                    settings.personaInstruction =
+                        personaField.text?.toString().orEmpty()
                     settings.apiKey = keyField.text?.toString().orEmpty()
                     settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
                     settings.providerKindId = chosenKindId

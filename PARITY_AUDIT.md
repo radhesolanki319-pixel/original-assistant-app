@@ -12,11 +12,11 @@ green. Phone par chalna sabit hona baaki hai.*
 | 1 | Agent Loop (29) | **Bada hissa bana**: loop, streaming, interrupt, compression Tier 1+2, auxiliary model, background review, learning graph, subagent, MoA, goals, plan mode. **Nahi/aadha**: prompt caching, native/micro compaction, Codex Responses/app-server, Bedrock/Vertex wire, fast mode, bareek retry/guardrail jaal | `agent/AssistantAgent.kt`, `Subagent.kt`, `Moa.kt`, `goals/Goals.kt` |
 | 2 | Session aur State (13) | **Bana**: Room session DB, history, auto-naam, khoj (FTS5 optional + LIKE), export/import (anumati-gate, naye session). **Aadha**: bareek state jaal nahi | `memory/SessionDb.kt`, `SessionStore.kt` |
 | 3 | Memory (11) | **Bana**: MEMORY/USER files, memory_save/search, learning graph. **Aadha**: bahari memory provider plugins nahi | `memory/MemoryFiles.kt`, `LearningGraph.kt` |
-| 4 | Persona aur Config (7) | **Jad bana**: apni pehchan prompt me, Settings. **Aadha**: persona file badalna UI se nahi | `core/SettingsStore.kt` |
+| 4 | Persona aur Config (7) | **Jad bana**: apni pehchan prompt me, Settings. **Bana**: persona hidayat Settings se badal sakte ho (seema-band, suraksha niyam pakke) | `core/SettingsStore.kt` |
 | 5 | Providers (9) | **Bada hissa bana**: OpenAI-compatible, Anthropic native, Gemini native, taiyaar profile, backup key pool, auxiliary/MoA model. **Nahi**: Bedrock/Vertex/Codex native wire, credential pool ki bareeki | `providers/` (5 files) |
 | 6 | Tools (57) | **Apni fauj bani** (~47 tool): file, web, Android, browser (7), screen control (5), cron, memory, skills, kanban, goals, MCP/plugin tools. **Nahi**: Hermes ke saare 57 samooh — khaaskar terminal/code chalana (jaan-bujh kar nahi: is app me Linux mahaul nahi hai), image/video banana | `tools/` (11 files) |
 | 7 | Skills (12) | **Bana**: SKILL.md padhna, 4 buniyadi seed, background seeding, skill_save/delete (anumati-gate). **Aadha**: badi library import nahi | `memory/SkillStore.kt` |
-| 8 | Gateway/API (14) | **Jad bana**: 127.0.0.1:8643, /health, token-wala chat completions, ACP /acp. **Aadha**: streaming gateway par nahi, routing bareeki nahi | `gateway/GatewayServer.kt`, `AcpBridge.kt` |
+| 8 | Gateway/API (14) | **Jad bana**: 127.0.0.1:8643, /health, token-wala chat completions, ACP /acp. **Bana**: SSE streaming (`stream:true`); routing bareeki nahi | `gateway/GatewayServer.kt`, `AcpBridge.kt` |
 | 9 | Messaging (8) | **4 darwaze bane**: Telegram, Discord, Slack, WhatsApp (webhook; tunnel lagega). **Nahi**: baaki adapters | `gateway/TelegramGateway.kt`, `ChatGateways.kt`, `WhatsAppGateway.kt` |
 | 10 | Cron (8) | **Bana**: ek-baar/dohrane wala, WorkManager, Jobs screen, notification+history natija | `cron/CronJobs.kt`, `ui/JobsActivity.kt` |
 | 11 | UI aur Awaaz (12) | **Bana**: dark chat, 5 skins, TTS, mic, wake word, BOARD, browser screen. **Nahi**: CLI/TUI/web dashboard (phone app me matlab nahi) | `ui/`, `voice/` |
@@ -35,6 +35,6 @@ green. Phone par chalna sabit hona baaki hai.*
   tha — upar ki table hi imaandar tasveer hai.
 - Sabse badi kami jo jaan-bujh kar hai: terminal/code chalana (woh
   environment-app track ka kaam hai, is app ka nahi).
-- **Agla asal kadam code nahi, phone saboot hai:** taaza APK (v17) install,
+- **Agla asal kadam code nahi, phone saboot hai:** taaza APK (v18) install,
   pehla chat jawab, phir ek-ek karke tool/yaad/cron/awaaz ki parakh.
   Jo phone par girega, wahi pehle theek hoga.
