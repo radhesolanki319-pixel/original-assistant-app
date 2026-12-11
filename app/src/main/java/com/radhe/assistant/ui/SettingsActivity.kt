@@ -377,6 +377,13 @@ class SettingsActivity : Activity() {
         )
         column.addView(transcriptionModelField)
 
+        column.addView(label("Video model (empty = no videos)"))
+        val videoModelField = field(
+            "Video wale model ka naam (khaali chhod sakte ho)",
+            settings.videoModel, secret = false
+        )
+        column.addView(videoModelField)
+
         column.addView(label("Multiple models (MoA) — comma separated"))
         val moaField = field(
             "model1, model2 (khaali chhod sakte ho)",
@@ -827,6 +834,8 @@ class SettingsActivity : Activity() {
                         imageModelField.text?.toString().orEmpty()
                     settings.transcriptionModel =
                         transcriptionModelField.text?.toString().orEmpty()
+                    settings.videoModel =
+                        videoModelField.text?.toString().orEmpty()
                     settings.personaInstruction =
                         personaField.text?.toString().orEmpty()
                     settings.apiKey = keyField.text?.toString().orEmpty()

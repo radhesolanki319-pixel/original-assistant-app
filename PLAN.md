@@ -1333,3 +1333,34 @@ me backup keys + transcription model bharna, "terminal me
 background me ping chalao" bolkar process_output dekhna.
 Naya APK alag se nahi bheja gaya (ek-baar-me-sab niyam).
 Phone saboot par fix pehle.
+
+## 43. Video banana + tool_search (v42, 2026-12-11 16:03 run)
+
+- **video_generate** (Hermes video ka phone roop):
+  OpenAI-compatible Videos API — POST /videos, haal poll
+  (10s, adhiktam 5 minute), taiyaar hone par /content se mp4
+  workspace/videos me (100 MB seema, ftyp pehchan, .part se
+  atomic). Anumati lazmi (model+seconds dabbe me), banane ki
+  koshish ek hi baar retry kabhi nahi, key sirf header me.
+  Model Settings ke naye "Video model" se (khaali = imaandar
+  wajah, khaali save se band). Samay par taiyaar na ho toh id
+  bata kar rukta hai — jhootha "ban gaya" nahi. Turn ruke toh
+  poll bhi rukta hai.
+- **play_video + VideoActivity**: dark screen, MediaController,
+  sirf workspace/videos ke andar, screen band = video band.
+  Photos power switch dono par; subagent/MCP ke liye band.
+- **tool_search**: auzaar 80 ke paar — model kaam ke shabd de,
+  milte-julte tool naam+varnan milte hain (band power ke tool
+  yaha bhi nahi dikhte). Sirf padhna, anumati nahi.
+- versionCode 42 / 0.42.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 72 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, sirf purani onBackPressed warning. Manifest XML
+well-formed. Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab/chehra/awaaz, aur ab Settings
+me video model bhar kar "video banao" + play_video, aur
+tool_search wala kaam. Naya APK alag se nahi bheja gaya
+(ek-baar-me-sab niyam). Phone saboot par fix pehle.

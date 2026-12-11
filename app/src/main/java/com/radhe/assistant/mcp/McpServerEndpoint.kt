@@ -36,7 +36,8 @@ object McpServerEndpoint {
         "set_alarm", "set_timer", "calendar_event", "share_text",
         "dial_number", "sms_compose", "image_generate", "show_image",
         "backup_create", "backup_restore", "ask_user", "terminal_run",
-    "process_list", "process_output", "process_kill", "transcribe_file"
+    "process_list", "process_output", "process_kill", "transcribe_file",
+        "video_generate", "play_video"
     )
 
     private fun exposed(context: Context): List<Tool> = try {

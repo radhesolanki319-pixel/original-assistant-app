@@ -1,0 +1,347 @@
+package com.radhe.assistant.tools
+
+import android.content.Context
+import android.content.Intent
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.ui.VideoActivity
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+/**
+ * Video banana — OpenAI-compatible Videos API (Sora jaisa roop):
+ * POST {base}/videos -> id, phir GET {base}/videos/{id} se haal,
+ * taiyaar hone par GET {base}/videos/{id}/content se mp4.
+ *
+ * Pakke niyam (tasveer wale hi):
+ * - Anumati lazmi (kharcha); dabbe me model + seconds.
+ * - Banane ki koshish ek hi baar, retry kabhi nahi — dohra
+ *   kharcha nahi. Haal puchhna (poll) alag baat hai.
+ * - Key sirf header me, aur sirf provider ke apne pate par.
+ * - Model Settings ke "Video model" se; khaali ho toh imaandar
+ *   wajah — chat model se video ka andaza nahi.
+ * - 5 minute me taiyaar na ho toh id bata kar ruk jate hain;
+ *   server par kaam chal raha ho sakta hai, jhootha "ban gaya"
+ *   kabhi nahi. Turn ruke toh poll bhi rukta hai.
+ */
+class VideoGenerateTool(
+    private val context: Context,
+    private val settings: SettingsStore
+) : Tool {
+    override val name = "video_generate"
+    override val description =
+        "Prompt se chhota video banao aur workspace/videos me " +
+            "rakho, phir play_video se dikhao. User video banane " +
+            "ko kahe tabhi use karo; samay lag sakta hai."
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"prompt":{"type":"string","description":"Video kaisa ho"},""" +
+            """"seconds":{"type":"integer","description":"4, 8 ya 12"},""" +
+            """"size":{"type":"string","enum":["720x1280","1280x720"]},""" +
+            """"model":{"type":"string","description":"Empty = Settings video model"}},""" +
+            """"required":["prompt"]}"""
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val model = ToolArgs.string(args, "model").trim()
+            .ifBlank { settings.videoModel.trim() }
+            .ifBlank { "(model set nahi)" }
+        val seconds = secondsOf(args)
+        return "Video banana hai (model: $model, $seconds second) — " +
+            "kharcha lag sakta hai: " +
+            ToolArgs.string(args, "prompt").take(100)
+    }
+
+    private fun secondsOf(
+        args: kotlinx.serialization.json.JsonObject
+    ): Int = ToolArgs.long(args, "seconds").toInt()
+        .takeIf { it in setOf(4, 8, 12) } ?: 4
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val args = ToolArgs.parse(argsJson)
+            val prompt = ToolArgs.string(args, "prompt").trim()
+            if (prompt.isEmpty()) return@withContext "prompt khaali hai."
+            val base = settings.providerUrl.trim().trimEnd('/')
+            if (base.isBlank()) {
+                return@withContext "Provider URL set nahi hai — Settings dekho."
+            }
+            if (settings.providerKind() != ProviderKind.OPENAI_COMPAT) {
+                return@withContext "Video sirf OpenAI-compatible " +
+                    "provider par banta hai."
+            }
+            val model = ToolArgs.string(args, "model").trim()
+                .ifBlank { settings.videoModel.trim() }
+            if (model.isBlank()) {
+                return@withContext "Video wala model set nahi hai. " +
+                    "Settings me 'Video model' bharo, ya model ka " +
+                    "naam saath batao."
+            }
+            val size = ToolArgs.string(args, "size").trim()
+                .takeIf { it in SIZES } ?: "720x1280"
+            try {
+                val body = JSONObject()
+                    .put("model", model)
+                    .put("prompt", prompt.take(MAX_PROMPT_CHARS))
+                    .put("seconds", secondsOf(args).toString())
+                    .put("size", size)
+                    .toString()
+                    .toRequestBody("application/json".toMediaType())
+                val created = call(base, "/videos", body)
+                    ?: return@withContext lastError
+                val id = created.optString("id").trim()
+                if (id.isEmpty()) {
+                    return@withContext "Server ne video id nahi di: " +
+                        created.toString().take(300)
+                }
+                var status = created.optString("status").trim()
+                    .lowercase(Locale.US)
+                var waitedMs = 0L
+                while (status != "completed" && status != "failed") {
+                    if (waitedMs >= MAX_WAIT_MS) {
+                        return@withContext "Video abhi taiyaar nahi " +
+                            "(id: $id, haal: ${status.ifBlank { "?" }}). " +
+                            "Server par ban raha ho sakta hai; thodi " +
+                            "der baad phir puchho."
+                    }
+                    delay(POLL_MS)
+                    waitedMs += POLL_MS
+                    currentCoroutineContext().ensureActive()
+                    val polled = call(base, "/videos/$id", null)
+                        ?: return@withContext "Video ka haal nahi mila " +
+                            "(id: $id): $lastError"
+                    status = polled.optString("status").trim()
+                        .lowercase(Locale.US)
+                    if (status == "failed") {
+                        val why = polled.optJSONObject("error")
+                            ?.optString("message").orEmpty()
+                        return@withContext "Video nahi bana (id: $id)" +
+                            if (why.isNotBlank()) ": ${why.take(300)}" else "."
+                    }
+                }
+                if (status == "failed") {
+                    val why = created.optJSONObject("error")
+                        ?.optString("message").orEmpty()
+                    return@withContext "Video nahi bana (id: $id)" +
+                        if (why.isNotBlank()) ": ${why.take(300)}" else "."
+                }
+                val file = download(base, id)
+                    ?: return@withContext "Video taiyaar tha par " +
+                        "la nahi payi (id: $id): $lastError"
+                "Video ban gaya: videos/${file.name} " +
+                    "(${file.length() / 1024} KB). play_video se dikha do."
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                "Video nahi bana: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+
+    @Volatile
+    private var lastError: String = "Server se jawab nahi aaya."
+
+    /** Provider ke apne pate par call; key sirf header me. */
+    private fun call(base: String, path: String, body: okhttp3.RequestBody?): JSONObject? {
+        val builder = Request.Builder().url(base + path)
+        if (body != null) builder.post(body) else builder.get()
+        val key = settings.apiKey.trim()
+        if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
+        return try {
+            http.newCall(builder.build()).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    lastError = "Server ne ${response.code} diya: " +
+                        text.take(300)
+                    null
+                } else {
+                    JSONObject(text)
+                }
+            }
+        } catch (error: Throwable) {
+            lastError = error.message ?: error.javaClass.simpleName
+            null
+        }
+    }
+
+    /** Taiyaar video stream karke file me; seema-band, mp4 pehchan. */
+    private fun download(base: String, id: String): File? {
+        val builder = Request.Builder().url("$base/videos/$id/content").get()
+        val key = settings.apiKey.trim()
+        if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
+        val dir = File(context.filesDir, "workspace/videos").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val file = File(dir, "vid-$stamp.mp4")
+        val part = File(dir, "vid-$stamp.part")
+        return try {
+            http.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    lastError = "Server ne ${response.code} diya."
+                    return null
+                }
+                val stream = response.body?.byteStream() ?: return null
+                var total = 0L
+                val head = ByteArray(12)
+                var headRead = 0
+                part.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        if (headRead < head.size) {
+                            val take = minOf(head.size - headRead, read)
+                            System.arraycopy(buffer, 0, head, headRead, take)
+                            headRead += take
+                        }
+                        total += read
+                        if (total > MAX_VIDEO_BYTES) {
+                            lastError = "Video hadd se bada aaya, nahi rakha."
+                            part.delete()
+                            return null
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+                val isMp4 = headRead >= 8 &&
+                    String(head, 4, 4, Charsets.US_ASCII) == "ftyp"
+                if (!isMp4 || total == 0L) {
+                    lastError = "Jo aaya woh mp4 video nahi lagta, nahi rakha."
+                    part.delete()
+                    return null
+                }
+                if (!part.renameTo(file)) {
+                    part.copyTo(file, overwrite = true)
+                    part.delete()
+                }
+                file
+            }
+        } catch (error: Throwable) {
+            lastError = error.message ?: error.javaClass.simpleName
+            try { part.delete() } catch (ignored: Throwable) { }
+            null
+        }
+    }
+
+    companion object {
+        private val SIZES = setOf("720x1280", "1280x720")
+        private const val MAX_PROMPT_CHARS = 4_000
+        private const val MAX_VIDEO_BYTES = 100L * 1024 * 1024
+        private const val POLL_MS = 10_000L
+        private const val MAX_WAIT_MS = 5 * 60_000L
+
+        private val http: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(180, TimeUnit.SECONDS)
+                .build()
+        }
+    }
+}
+
+/** Bana video phone par chalao — sirf workspace/videos ke andar. */
+class PlayVideoTool(private val context: Context) : Tool {
+    override val name = "play_video"
+    override val description =
+        "Workspace/videos ka video screen par chalao. " +
+            "name sirf file ka naam, jaise vid-20261211-160000.mp4"
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"name":{"type":"string"}},"required":["name"]}"""
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Video chalana hai: " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.Main) {
+            val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+                .trim().substringAfterLast('/').substringAfterLast('\\')
+            if (raw.isEmpty()) return@withContext "name khaali hai."
+            val dir = File(context.filesDir, "workspace/videos")
+            val file = try {
+                File(dir, raw).canonicalFile
+            } catch (ignored: Throwable) {
+                return@withContext "Video nahi mila: $raw"
+            }
+            if (!file.path.startsWith(dir.canonicalFile.path + File.separator) ||
+                !file.isFile
+            ) {
+                return@withContext "Video nahi mila: $raw"
+            }
+            try {
+                val intent = Intent(context, VideoActivity::class.java)
+                    .putExtra(VideoActivity.EXTRA_FILE_NAME, file.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                "Video chala diya: ${file.name}"
+            } catch (error: Throwable) {
+                "Video nahi khula: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+}
+
+/**
+ * tool_search — auzaar bahut ho gaye hain; model ko yaad na aaye
+ * kaunsa auzaar kis kaam ka hai toh yaha khoj le. Sirf padhna
+ * hai, anumati nahi. Suchi wahi jo agent ko asal me milti hai
+ * (band power ke tools yaha bhi nahi dikhte).
+ */
+class ToolSearchTool(
+    private val toolsProvider: () -> List<Tool>
+) : Tool {
+    override val name = "tool_search"
+    override val description =
+        "Apne auzaaron me khojo — kaam batao, milte-julte tool " +
+            "ke naam aur varnan milenge. Kaunsa tool use karna " +
+            "hai, pakka na ho tab pehle yeh chalao."
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"query":{"type":"string","description":"Kaam ke shabd, jaise alarm ya file"}},""" +
+            """"required":["query"]}"""
+
+    override suspend fun run(argsJson: String): String {
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
+            .trim().lowercase(Locale.US)
+        if (query.isEmpty()) return "query khaali hai."
+        val words = query.split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 }
+        val tools = try {
+            toolsProvider()
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        val scored = tools.map { tool ->
+            val hay = (tool.name + " " + tool.description)
+                .lowercase(Locale.US)
+            val score = words.count { it in hay } +
+                if (query in hay) 2 else 0
+            tool to score
+        }.filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .take(12)
+        if (scored.isEmpty()) {
+            return "Is kaam ka koi auzaar nahi mila. Kul " +
+                "${tools.size} auzaar hain; dusre shabd se khojo."
+        }
+        return scored.joinToString("\n") { (tool, _) ->
+            "- ${tool.name}: ${tool.description.take(140)}"
+        }
+    }
+}

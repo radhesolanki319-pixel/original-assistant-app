@@ -332,6 +332,18 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, value.trim()).apply()
         }
 
+    /**
+     * Video wala model — usi provider/key par video_generate
+     * ke liye. Khaali ho toh video nahi banta (chat model se
+     * andaza nahi). Aux ki tarah khaali save se band ho sakta
+     * hai; asal provider/model/key par asar nahi.
+     */
+    var videoModel: String
+        get() = prefs.getString(KEY_VIDEO_MODEL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_VIDEO_MODEL, value.trim()).apply()
+        }
+
     /** MoA ke liye model suchi: di gayi, warna asal+chhota. */
     fun moaModelList(): List<String> {
         val listed = moaModels.split(",")
@@ -543,6 +555,7 @@ class SettingsStore(context: Context) {
         private const val KEY_MOA_MODELS = "moa_models"
         private const val KEY_IMAGE_MODEL = "image_model"
         private const val KEY_TRANSCRIPTION_MODEL = "transcription_model"
+        private const val KEY_VIDEO_MODEL = "video_model"
         private const val KEY_DISCORD_CHANNEL = "discord_channel_id"
         private const val KEY_DISCORD_OWNER = "discord_owner_id"
         private const val KEY_DISCORD_LAST = "discord_last_message_id"

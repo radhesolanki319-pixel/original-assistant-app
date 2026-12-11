@@ -116,6 +116,11 @@
             android:name=".ui.ImageActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".ui.VideoActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <!-- Screen control: user khud Accessibility settings se chalu karega -->
         <service
             android:name=".accessibility.ScreenControlService"

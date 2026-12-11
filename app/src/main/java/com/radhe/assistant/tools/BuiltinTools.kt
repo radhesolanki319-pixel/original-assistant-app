@@ -110,6 +110,8 @@ class BuiltinToolRegistry(
             DialNumberTool(appContext),
             SmsComposeTool(appContext),
             ShowImageTool(appContext),
+            PlayVideoTool(appContext),
+            ToolSearchTool { all() },
             BackupCreateTool(appContext),
             BackupListTool(appContext),
             BackupRestoreTool(appContext),
@@ -144,6 +146,7 @@ class BuiltinToolRegistry(
             ListModelsTool(store),
             ImageGenerateTool(appContext, store),
             TranscribeFileTool(appContext, store),
+            VideoGenerateTool(appContext, store),
             DelegateTaskTool(store) { all() },
             MakePlanTool(appContext, store),
             AskModelsTool(store)
@@ -193,7 +196,8 @@ class BuiltinToolRegistry(
         toolName.startsWith("memory_") ||
             toolName.startsWith("learning_") -> "memory"
         toolName.startsWith("cron_") -> "cron"
-        toolName == "show_image" || toolName == "image_generate" -> "photo"
+        toolName == "show_image" || toolName == "image_generate" ||
+            toolName == "video_generate" || toolName == "play_video" -> "photo"
         toolName == "speak" || toolName == "stop_speaking" ||
             toolName == "transcribe_file" -> "voice"
         toolName.startsWith("skill_") -> "skills"
