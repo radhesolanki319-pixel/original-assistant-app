@@ -280,17 +280,53 @@ class SettingsActivity : Activity() {
         }
 
         column.addView(groupTitle("Preferences"))
-        column.addView(label("Provider URL"))
+
+        // Saaf Settings (user order 2026-12-11): upar sirf kaam ki
+        // cheezein. Baaki sab band "Advanced" hisse ke peeche —
+        // tap karne par hi khulta hai. Save dono ka hota hai,
+        // purani save setting kabhi nahi mit ti.
+        val mainBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val advancedBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
+        column.addView(mainBox)
+        val advancedButton = Button(this).apply {
+            text = "Advanced  ›"
+            isAllCaps = false
+            textSize = 17f
+            setTextColor(Theme.textPrimary)
+            background = Theme.card(32f)
+            setPadding(36, 32, 36, 32)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 36 }
+            setOnClickListener {
+                val show = advancedBox.visibility != android.view.View.VISIBLE
+                advancedBox.visibility = if (show) {
+                    android.view.View.VISIBLE
+                } else {
+                    android.view.View.GONE
+                }
+                text = if (show) "Advanced  ⌄" else "Advanced  ›"
+            }
+        }
+        column.addView(advancedButton)
+        column.addView(advancedBox)
+        mainBox.addView(label("Provider URL"))
         val urlField = field(
             "https://freellmapi-backup.onrender.com/v1",
             settings.providerUrl,
             secret = false
         )
-        column.addView(urlField)
+        mainBox.addView(urlField)
 
-        column.addView(label("Model"))
-        val modelField = field("Model ka naam", settings.model, secret = false)
-        column.addView(modelField)
+        mainBox.addView(label("Model"))
+        val modelField = field("Model name", settings.model, secret = false)
+        mainBox.addView(modelField)
 
         // Server ke model laao: chuna model asal me hai ya nahi,
         // yahi se pakka hota hai. Tap = agla model field me.
@@ -313,32 +349,32 @@ class SettingsActivity : Activity() {
                     modelField.setText(fetchedModels[fetchedIndex])
                     modelsNote.text = "Model ${fetchedIndex + 1}/" +
                         "${fetchedModels.size}: ${fetchedModels[fetchedIndex]}" +
-                        " (tap = agla, SAVE dabana mat bhoolna)"
+                        " (tap = next, remember to SAVE)"
                     return@setOnClickListener
                 }
-                modelsNote.text = "Model suchi aa rahi hai… (URL/key badla ho toh pehle SAVE) " +
-                    "(server jag raha ho toh ek minute lag sakta hai)"
+                modelsNote.text = "Loading models… (SAVE first if you changed URL/key; " +
+                    "the server may take a minute to wake)"
                 Thread {
                     val outcome = try {
                         val list = kotlinx.coroutines.runBlocking {
                             ModelCatalog.fetch(settings)
                         }
                         if (list.isEmpty()) {
-                            "Server ne koi model nahi bataya."
+                            "The server listed no models."
                         } else {
                             fetchedModels = list
                             val chosen = settings.model.trim()
-                            "Server par ${list.size} model hain. " +
+                            "${list.size} models on the server. " +
                                 if (chosen in list) {
-                                    "Chuna model '$chosen' suchi me hai. "
+                                    "Chosen model '$chosen' is in the list. "
                                 } else {
-                                    "Chuna model '$chosen' suchi me " +
-                                        "NAHI hai. "
+                                    "Chosen model '$chosen' is NOT " +
+                                        "in the list. "
                                 } +
-                                "Button phir dabao = ek-ek karke chuno."
+                                "Tap again to pick one by one."
                         }
                     } catch (error: Throwable) {
-                        "Model suchi nahi aayi: ${error.message}"
+                        "Could not load models: ${error.message}"
                     }
                     runOnUiThread {
                         try {
@@ -349,71 +385,71 @@ class SettingsActivity : Activity() {
                 }.apply { isDaemon = true; start() }
             }
         }
-        column.addView(modelsButton)
-        column.addView(modelsNote)
+        mainBox.addView(modelsButton)
+        mainBox.addView(modelsNote)
 
-        column.addView(label("Small model (for summaries, empty = main model)"))
+        advancedBox.addView(label("Small model (for summaries, empty = main model)"))
         val auxModelField = field(
-            "Chhote model ka naam (khaali chhod sakte ho)",
+            "Small model name (can stay empty)",
             settings.auxModel, secret = false
         )
-        column.addView(auxModelField)
+        advancedBox.addView(auxModelField)
 
-        column.addView(
+        advancedBox.addView(
             label("Image model (empty = no images)")
         )
         val imageModelField = field(
-            "Tasveer wale model ka naam (khaali chhod sakte ho)",
+            "Image model name (can stay empty)",
             settings.imageModel, secret = false
         )
-        column.addView(imageModelField)
+        advancedBox.addView(imageModelField)
 
-        column.addView(
+        advancedBox.addView(
             label("Voice transcription model (empty = off)")
         )
         val transcriptionModelField = field(
-            "Awaaz likhne wale model ka naam (khaali chhod sakte ho)",
+            "Transcription model name (can stay empty)",
             settings.transcriptionModel, secret = false
         )
-        column.addView(transcriptionModelField)
+        advancedBox.addView(transcriptionModelField)
 
-        column.addView(label("Video model (empty = no videos)"))
+        advancedBox.addView(label("Video model (empty = no videos)"))
         val videoModelField = field(
-            "Video wale model ka naam (khaali chhod sakte ho)",
+            "Video model name (can stay empty)",
             settings.videoModel, secret = false
         )
-        column.addView(videoModelField)
+        advancedBox.addView(videoModelField)
 
-        column.addView(label("Multiple models (MoA) — comma separated"))
+        advancedBox.addView(label("Multiple models (MoA) — comma separated"))
         val moaField = field(
-            "model1, model2 (khaali chhod sakte ho)",
+            "model1, model2 (can stay empty)",
             settings.moaModels, secret = false
         )
-        column.addView(moaField)
+        advancedBox.addView(moaField)
 
-        column.addView(
+        advancedBox.addView(
             label("Persona instruction (empty = default style)")
         )
         val personaField = field(
-            "Jaise: seedhi aasan Hinglish me chhota jawab do",
+            "Example: reply short and simple",
             settings.personaInstruction, secret = false
         ).apply {
             minLines = 3
             gravity = android.view.Gravity.TOP
         }
-        column.addView(personaField)
+        advancedBox.addView(personaField)
 
-        column.addView(label("API Key"))
-        val keyField = field("Apni key yaha dalo", settings.apiKey, secret = true)
-        column.addView(keyField)
+        mainBox.addView(label("API Key"))
+        val keyField = field("Paste your key here", settings.apiKey, secret = true)
+        mainBox.addView(keyField)
 
-        column.addView(label("Backup API Keys (comma separated, tried one by one)"))
+        advancedBox.addView(label("Backup API Keys (comma separated, tried one by one)"))
         val backupKeyField = field(
-            "Backup key (khaali = koi backup nahi)",
+            "Backup keys (empty = none)",
             settings.backupApiKey,
             secret = true
         )
-        column.addView(backupKeyField)
+        advancedBox.addView(backupKeyField)
 
         // Provider prakar: Auto (URL se pehchan) ya haath se chuna.
         // Dabane par badlega; save par hi pakka hoga.
@@ -421,9 +457,9 @@ class SettingsActivity : Activity() {
         fun kindLabel(): String {
             val kind = ProviderKind.fromId(chosenKindId)
             return if (kind == null) {
-                "Provider prakar: Auto (${settings.providerKind().label})"
+                "Provider type: Auto (${settings.providerKind().label})"
             } else {
-                "Provider prakar: ${kind.label}"
+                "Provider type: ${kind.label}"
             }
         }
         val kindButton = Button(this).apply {
@@ -438,8 +474,8 @@ class SettingsActivity : Activity() {
                 text = kindLabel()
             }
         }
-        column.addView(label("Provider type (tap to change)"))
-        column.addView(kindButton)
+        advancedBox.addView(label("Provider type (tap to change)"))
+        advancedBox.addView(kindButton)
 
         // Taiyaar profile: tap karte hi URL/model/prakar bhar jayenge,
         // key tumhari waisi ki waisi — save tumhare haath me hai.
@@ -456,33 +492,33 @@ class SettingsActivity : Activity() {
                 modelField.setText(profile.exampleModel)
                 chosenKindId = profile.kind.id
                 kindButton.text = kindLabel()
-                text = "Profile: ${profile.name} (tap = agla)"
+                text = "Profile: ${profile.name} (tap = next)"
             }
         }
-        column.addView(label("Ready provider profiles"))
-        column.addView(profileButton)
+        advancedBox.addView(label("Ready provider profiles"))
+        advancedBox.addView(profileButton)
 
 
         // Telegram darwaza (Phase 6): BotFather se bot banao, token
         // yaha dalo, phir bot ko "/pair CODE" bhejo — wahi chat malik.
-        column.addView(label("Telegram bot token (from BotFather)"))
+        advancedBox.addView(label("Telegram bot token (from BotFather)"))
         val telegramField = field(
-            "Bot token (khaali = Telegram band)",
+            "Bot token (empty = Telegram off)",
             settings.telegramBotToken, secret = true
         )
-        column.addView(telegramField)
+        advancedBox.addView(telegramField)
 
         val pairNote = TextView(this).apply {
             text = if (settings.telegramAllowedChatId != 0L) {
-                "Telegram: malik juda hai."
+                "Telegram: owner connected."
             } else {
-                "Pairing: bot ko bhejo  /pair ${settings.telegramPairCode()}"
+                "Pairing: send the bot  /pair ${settings.telegramPairCode()}"
             }
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 16, 0, 8)
         }
-        column.addView(pairNote)
+        advancedBox.addView(pairNote)
 
         if (settings.telegramAllowedChatId != 0L) {
             val unpairButton = Button(this).apply {
@@ -494,43 +530,43 @@ class SettingsActivity : Activity() {
                     try {
                         settings.resetTelegramPairing()
                         pairNote.text =
-                            "Pairing: bot ko bhejo  /pair ${settings.telegramPairCode()}"
+                            "Pairing: send the bot  /pair ${settings.telegramPairCode()}"
                         Toast.makeText(
-                            this@SettingsActivity, "Pairing tut gayi",
+                            this@SettingsActivity, "Pairing removed",
                             Toast.LENGTH_SHORT
                         ).show()
                     } catch (ignored: Throwable) {
                     }
                 }
             }
-            column.addView(unpairButton)
+            advancedBox.addView(unpairButton)
         }
 
         // Discord darwaza: Developer Portal se bot token +
         // channel id. Message Content Intent chalu karna hoga.
-        column.addView(label("Discord bot token"))
+        advancedBox.addView(label("Discord bot token"))
         val discordField = field(
-            "Bot token (khaali = Discord band)",
+            "Bot token (empty = Discord off)",
             settings.discordBotToken, secret = true
         )
-        column.addView(discordField)
-        column.addView(label("Discord channel id"))
+        advancedBox.addView(discordField)
+        advancedBox.addView(label("Discord channel id"))
         val discordChannelField = field(
-            "Channel id (khaali = band)",
+            "Channel id (empty = off)",
             settings.discordChannelId, secret = false
         )
-        column.addView(discordChannelField)
+        advancedBox.addView(discordChannelField)
         val discordPairNote = TextView(this).apply {
             text = if (settings.discordOwnerId.isNotBlank()) {
-                "Discord: malik juda hai."
+                "Discord: owner connected."
             } else {
-                "Pairing: us channel me bhejo  /pair ${settings.discordPairCode()}"
+                "Pairing: send in that channel  /pair ${settings.discordPairCode()}"
             }
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 16, 0, 8)
         }
-        column.addView(discordPairNote)
+        advancedBox.addView(discordPairNote)
         if (settings.discordOwnerId.isNotBlank()) {
             val discordUnpair = Button(this).apply {
                 text = "END DISCORD PAIRING"
@@ -540,44 +576,44 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     try {
                         settings.resetDiscordPairing()
-                        discordPairNote.text = "Pairing: us channel me " +
-                            "bhejo  /pair ${settings.discordPairCode()}"
+                        discordPairNote.text = "Pairing: send in that channel " +
+                            "/pair ${settings.discordPairCode()}"
                         Toast.makeText(
-                            this@SettingsActivity, "Pairing tut gayi",
+                            this@SettingsActivity, "Pairing removed",
                             Toast.LENGTH_SHORT
                         ).show()
                     } catch (ignored: Throwable) {
                     }
                 }
             }
-            column.addView(discordUnpair)
+            advancedBox.addView(discordUnpair)
         }
 
         // Slack darwaza: bot token (xoxb-...) + channel id.
         // Bot ko channel me bulana hoga.
-        column.addView(label("Slack bot token"))
+        advancedBox.addView(label("Slack bot token"))
         val slackField = field(
-            "Bot token (khaali = Slack band)",
+            "Bot token (empty = Slack off)",
             settings.slackBotToken, secret = true
         )
-        column.addView(slackField)
-        column.addView(label("Slack channel id"))
+        advancedBox.addView(slackField)
+        advancedBox.addView(label("Slack channel id"))
         val slackChannelField = field(
-            "Channel id (khaali = band)",
+            "Channel id (empty = off)",
             settings.slackChannelId, secret = false
         )
-        column.addView(slackChannelField)
+        advancedBox.addView(slackChannelField)
         val slackPairNote = TextView(this).apply {
             text = if (settings.slackOwnerId.isNotBlank()) {
-                "Slack: malik juda hai."
+                "Slack: owner connected."
             } else {
-                "Pairing: us channel me bhejo  /pair ${settings.slackPairCode()}"
+                "Pairing: send in that channel  /pair ${settings.slackPairCode()}"
             }
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 16, 0, 8)
         }
-        column.addView(slackPairNote)
+        advancedBox.addView(slackPairNote)
         if (settings.slackOwnerId.isNotBlank()) {
             val slackUnpair = Button(this).apply {
                 text = "END SLACK PAIRING"
@@ -587,56 +623,56 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     try {
                         settings.resetSlackPairing()
-                        slackPairNote.text = "Pairing: us channel me " +
-                            "bhejo  /pair ${settings.slackPairCode()}"
+                        slackPairNote.text = "Pairing: send in that channel " +
+                            "/pair ${settings.slackPairCode()}"
                         Toast.makeText(
-                            this@SettingsActivity, "Pairing tut gayi",
+                            this@SettingsActivity, "Pairing removed",
                             Toast.LENGTH_SHORT
                         ).show()
                     } catch (ignored: Throwable) {
                     }
                 }
             }
-            column.addView(slackUnpair)
+            advancedBox.addView(slackUnpair)
         }
 
         // WhatsApp darwaza: Cloud API token + phone number id +
         // malik ka number. Webhook ke liye HTTPS tunnel lagega jo
         // 127.0.0.1:8643/whatsapp/webhook par bheje — Meta seedha
         // phone tak nahi aata.
-        column.addView(label("WhatsApp token (Cloud API)"))
+        advancedBox.addView(label("WhatsApp token (Cloud API)"))
         val whatsappField = field(
-            "Token (khaali = WhatsApp band)",
+            "Token (empty = WhatsApp off)",
             settings.whatsappToken, secret = true
         )
-        column.addView(whatsappField)
-        column.addView(label("WhatsApp phone number id"))
+        advancedBox.addView(whatsappField)
+        advancedBox.addView(label("WhatsApp phone number id"))
         val whatsappPhoneIdField = field(
-            "Phone number id (Meta dashboard se)",
+            "Phone number id (from Meta dashboard)",
             settings.whatsappPhoneNumberId, secret = false
         )
-        column.addView(whatsappPhoneIdField)
-        column.addView(label("WhatsApp malik ka number (desh code ke saath)"))
+        advancedBox.addView(whatsappPhoneIdField)
+        advancedBox.addView(label("WhatsApp owner number (with country code)"))
         val whatsappOwnerField = field(
-            "Jaise 91XXXXXXXXXX (khaali = sab ignore)",
+            "Example 91XXXXXXXXXX (empty = ignore all)",
             settings.whatsappOwnerNumber, secret = false
         )
-        column.addView(whatsappOwnerField)
-        column.addView(label("WhatsApp app secret (signature jaanch ke liye)"))
+        advancedBox.addView(whatsappOwnerField)
+        advancedBox.addView(label("WhatsApp app secret (for signature check)"))
         val whatsappSecretField = field(
-            "App secret (khaali = signature jaanch band)",
+            "App secret (empty = signature check off)",
             settings.whatsappAppSecret, secret = true
         )
-        column.addView(whatsappSecretField)
+        advancedBox.addView(whatsappSecretField)
         val whatsappNote = TextView(this).apply {
-            text = "Webhook verify token (Meta dashboard me dalna): " +
+            text = "Webhook verify token (put in Meta dashboard): " +
                 settings.whatsappVerifyToken() +
-                "\nPata: tunnel se /whatsapp/webhook par bhejo."
+                "\nAddress: send via tunnel to /whatsapp/webhook."
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 16, 0, 8)
         }
-        column.addView(whatsappNote)
+        advancedBox.addView(whatsappNote)
 
         // Awaaz + skin (Phase 9): tap karke badlo, save par pakka.
         var voiceOn = settings.voiceReply
@@ -650,8 +686,8 @@ class SettingsActivity : Activity() {
                 text = if (voiceOn) "Voice replies: ON" else "Voice replies: OFF"
             }
         }
-        column.addView(label("Voice (mic button is on the chat screen)"))
-        column.addView(voiceButton)
+        mainBox.addView(label("Voice (mic button is on the chat screen)"))
+        mainBox.addView(voiceButton)
 
         // Wake word: default band. Chalu karne par mic anumati
         // mangi jayegi. Battery lagegi — saaf likha hai.
@@ -678,15 +714,15 @@ class SettingsActivity : Activity() {
                 }
             }
         }
-        column.addView(
+        advancedBox.addView(
             label("Wake word — say the name to wake (uses battery)")
         )
-        column.addView(wakeButton)
+        advancedBox.addView(wakeButton)
         val wakePhraseField = field(
-            "Jagane wala shabd (khaali = hey jenna)",
+            "Wake phrase (empty = hey jenna)",
             settings.wakePhrase, secret = false
         )
-        column.addView(wakePhraseField)
+        advancedBox.addView(wakePhraseField)
 
         var skinIndex = Theme.skins.indexOfFirst { it.id == settings.skinId }
             .takeIf { it >= 0 } ?: 0
@@ -720,8 +756,8 @@ class SettingsActivity : Activity() {
                 }
             }
         }
-        column.addView(label("Background review (auto-save key facts to memory)"))
-        column.addView(reviewButton)
+        advancedBox.addView(label("Background review (auto-save key facts to memory)"))
+        advancedBox.addView(reviewButton)
 
         // Permission mode: har baar poochho (default) ya is
         // session me ek tool ke liye ek baar. Peeche bina
@@ -742,11 +778,11 @@ class SettingsActivity : Activity() {
                 text = approvalLabel()
             }
         }
-        column.addView(label("Permissions for risky actions"))
-        column.addView(approvalButton)
+        mainBox.addView(label("Permissions for risky actions"))
+        mainBox.addView(approvalButton)
 
-        column.addView(label("Skin (all dark, tap = next)"))
-        column.addView(skinButton)
+        advancedBox.addView(label("Skin (all dark, tap = next)"))
+        advancedBox.addView(skinButton)
 
         // Screen control (computer_use): chalu sirf user karega,
         // phone ki Accessibility settings se. Button wahi le jata hai.
@@ -766,51 +802,51 @@ class SettingsActivity : Activity() {
                     )
                     Toast.makeText(
                         this@SettingsActivity,
-                        "Suchi me Jenna chuno aur chalu karo",
+                        "Pick Jenna in the list and turn it on",
                         Toast.LENGTH_LONG
                     ).show()
                 } catch (ignored: Throwable) {
                     Toast.makeText(
                         this@SettingsActivity,
-                        "Accessibility settings nahi khuli",
+                        "Could not open Accessibility settings",
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }
         }
-        column.addView(
+        advancedBox.addView(
             label("Screen control (never runs without permission)")
         )
-        column.addView(screenButton)
+        advancedBox.addView(screenButton)
 
         // Jenna bridge (jenna-bridge mailbox) + cloud worker.
         // Token/secret tijori me; khaali save purana nahi mitata.
-        column.addView(
+        advancedBox.addView(
             label("Jenna bridge — task mailbox")
         )
         val bridgeRepoField = field(
-            "Bridge repo (khaali = radhesolanki319-pixel/jenna-bridge)",
+            "Bridge repo (empty = radhesolanki319-pixel/jenna-bridge)",
             settings.bridgeRepo, secret = false
         )
-        column.addView(bridgeRepoField)
+        advancedBox.addView(bridgeRepoField)
         val bridgeTokenField = field(
             "Bridge token (fine-grained PAT, Contents RW)",
             settings.bridgeToken, secret = true
         )
-        column.addView(bridgeTokenField)
+        advancedBox.addView(bridgeTokenField)
         val bridgeSecretField = field(
-            "Bridge secret (HMAC dastakhat ke liye)",
+            "Bridge secret (for HMAC signature)",
             settings.bridgeSecret, secret = true
         )
-        column.addView(bridgeSecretField)
-        column.addView(
+        advancedBox.addView(bridgeSecretField)
+        advancedBox.addView(
             label("Jenna cloud worker — heavy tasks on cloud")
         )
         val cloudUrlField = field(
-            "Cloud worker ka pata (https://... khaali = band)",
+            "Cloud worker address (https://... empty = off)",
             settings.cloudWorkerUrl, secret = false
         )
-        column.addView(cloudUrlField)
+        advancedBox.addView(cloudUrlField)
 
         val note = TextView(this).apply {
             text = "Leave a field empty to keep its old value."
