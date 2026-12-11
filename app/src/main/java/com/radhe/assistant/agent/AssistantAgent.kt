@@ -131,7 +131,7 @@ class AssistantAgent(
         val apiKey = settings.apiKey
         if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
             val hint = "Abhi main taiyaar nahi hu. Settings me apna provider, " +
-                "model aur key daal do — phir asal jawab dunga."
+                "model aur key daal do — phir asal jawab dungi."
             onDelta(hint)
             return hint
         }
@@ -165,7 +165,9 @@ class AssistantAgent(
         messages.add(
             ChatMessage(
                 role = "system",
-                content = SYSTEM_PROMPT + personaBlock() + memoryBlock +
+                content = JennaPersona.SYSTEM_PROMPT +
+                    JennaPersona.moodBlock(settings.jennaMood) +
+                    personaBlock() + memoryBlock +
                     goals + learnings + plugins
             )
         )
@@ -182,18 +184,63 @@ class AssistantAgent(
         }
 
         val fullText = StringBuilder()
+        // Mood tag jawab ke shuru me aata hai aur user ko kabhi
+        // nahi dikhta — pehle tukde rok kar tag kaat-te hain,
+        // mood Settings me bacha rehta hai (Rin wala tareeka).
+        var moodPending = StringBuilder()
+        var moodResolved = false
+        fun emitClean(piece: String) {
+            if (piece.isEmpty()) return
+            fullText.append(piece)
+            onDelta(piece)
+        }
+        fun onPiece(piece: String) {
+            if (moodResolved) {
+                emitClean(piece)
+                return
+            }
+            moodPending.append(piece)
+            val buffered = moodPending.toString()
+            val trimmed = buffered.trimStart()
+            val couldBeTag = trimmed.startsWith("[") &&
+                !trimmed.contains("]") && trimmed.length < 24
+            if (couldBeTag) return
+            moodResolved = true
+            moodPending = StringBuilder()
+            val mood = JennaPersona.extractMood(buffered)
+            if (mood != null) {
+                try {
+                    settings.jennaMood = mood
+                } catch (ignored: Throwable) {
+                }
+            }
+            emitClean(JennaPersona.stripMoodTag(buffered))
+        }
         var round = 0
         while (true) {
             round++
             val result = streamWithBackupKey(
                 baseUrl, apiKey, model, messages, toolSpecs, onStatus
-            ) { piece ->
-                fullText.append(piece)
-                onDelta(piece)
+            ) { piece -> onPiece(piece) }
+            if (!moodResolved) {
+                // Chhota jawab tag ke bina hi khatm ho gaya.
+                moodResolved = true
+                val buffered = moodPending.toString()
+                moodPending = StringBuilder()
+                val mood = JennaPersona.extractMood(buffered)
+                if (mood != null) {
+                    try {
+                        settings.jennaMood = mood
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                emitClean(JennaPersona.stripMoodTag(buffered))
             }
 
             if (result.toolCalls.isEmpty() || round >= MAX_TOOL_ROUNDS) {
-                val answer = fullText.toString().trim()
+                val answer = JennaPersona.stripMoodTag(
+                    fullText.toString()
+                ).trim()
                 val finalText = if (answer.isEmpty()) {
                     "Model ne khaali jawab diya. Ek baar phir koshish karo, " +
                         "ya Settings me model jaancho."
@@ -267,7 +314,7 @@ class AssistantAgent(
             return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
         }
 
-        onStatus("Purani baat ka saar bana raha hu…")
+        onStatus("Purani baat ka saar bana rahi hu…")
         val modelSummary = try {
             auxCall(
                 baseUrl, apiKey,
@@ -527,7 +574,7 @@ class AssistantAgent(
             ) {
                 throw error
             }
-            onStatus("Asal key atki, backup key se koshish kar raha hu…")
+            onStatus("Asal key atki, backup key se koshish kar rahi hu…")
             try {
                 return streamWithRetry(
                     client, baseUrl, backupKey, model, messages, toolSpecs,
@@ -632,78 +679,78 @@ class AssistantAgent(
     /** Chat me dikhne wali saaf sthiti — code/terminal bhasha nahi. */
     private fun statusLine(toolName: String): String =
         if (toolName.startsWith("mcp__")) {
-            "Bahari server ka kaam chala raha hu…"
+            "Bahari server ka kaam chala rahi hu…"
         } else when (toolName) {
-        "list_files" -> "Files dekh raha hu…"
-        "read_file" -> "File padh raha hu…"
-        "write_file" -> "File likh raha hu…"
-        "delete_file" -> "File mita raha hu…"
-        "web_search" -> "Internet par khoj raha hu…"
-        "web_fetch" -> "Page padh raha hu…"
-        "device_info" -> "Phone ki jaankari le raha hu…"
-        "open_url" -> "Link khol raha hu…"
-        "open_app" -> "App khol raha hu…"
-        "clipboard" -> "Clipboard ka kaam kar raha hu…"
-        "memory_save" -> "Yaad me rakh raha hu…"
-        "memory_search" -> "Purani baat khoj raha hu…"
-        "skill_list", "skill_read" -> "Kaam ka tareeka dekh raha hu…"
-        "skill_save" -> "Kaam ka tareeka rakh raha hu…"
-        "skill_delete" -> "Kaam ka tareeka hata raha hu…"
-        "session_export" -> "Baatcheet ki copy bana raha hu…"
-        "session_import" -> "Purani baatcheet la raha hu…"
-        "cron_create" -> "Samay wala kaam laga raha hu…"
-        "cron_list" -> "Samay wale kaam dekh raha hu…"
-        "cron_delete" -> "Samay wala kaam hata raha hu…"
-        "browser_open" -> "Browser me page khol raha hu…"
-        "browser_read" -> "Browser page padh raha hu…"
-        "browser_click" -> "Browser me click kar raha hu…"
-        "browser_type" -> "Browser form bhar raha hu…"
-        "browser_scroll" -> "Page ghuma raha hu…"
-        "browser_back" -> "Pichle page par ja raha hu…"
-        "browser_close" -> "Browser band kar raha hu…"
-        "kanban_add" -> "Board par card laga raha hu…"
-        "kanban_list" -> "Board dekh raha hu…"
-        "kanban_move" -> "Card dusre khane me bhej raha hu…"
-        "kanban_delete" -> "Card hata raha hu…"
-        "mcp_add" -> "Bahari server jod raha hu…"
-        "mcp_list" -> "Jude server dekh raha hu…"
-        "mcp_remove" -> "Server hata raha hu…"
-        "mcp_refresh" -> "Server ke tools taaza kar raha hu…"
-        "speak" -> "Bol raha hu…"
-        "stop_speaking" -> "Awaaz band kar raha hu…"
-        "goal_add" -> "Goal rakh raha hu…"
-        "goal_list" -> "Goals dekh raha hu…"
-        "goal_progress" -> "Goal ki pragati likh raha hu…"
-        "goal_complete" -> "Goal pura mark kar raha hu…"
-        "goal_delete" -> "Goal hata raha hu…"
+        "list_files" -> "Files dekh rahi hu…"
+        "read_file" -> "File padh rahi hu…"
+        "write_file" -> "File likh rahi hu…"
+        "delete_file" -> "File mita rahi hu…"
+        "web_search" -> "Internet par khoj rahi hu…"
+        "web_fetch" -> "Page padh rahi hu…"
+        "device_info" -> "Phone ki jaankari le rahi hu…"
+        "open_url" -> "Link khol rahi hu…"
+        "open_app" -> "App khol rahi hu…"
+        "clipboard" -> "Clipboard ka kaam kar rahi hu…"
+        "memory_save" -> "Yaad me rakh rahi hu…"
+        "memory_search" -> "Purani baat khoj rahi hu…"
+        "skill_list", "skill_read" -> "Kaam ka tareeka dekh rahi hu…"
+        "skill_save" -> "Kaam ka tareeka rakh rahi hu…"
+        "skill_delete" -> "Kaam ka tareeka hata rahi hu…"
+        "session_export" -> "Baatcheet ki copy bana rahi hu…"
+        "session_import" -> "Purani baatcheet la rahi hu…"
+        "cron_create" -> "Samay wala kaam laga rahi hu…"
+        "cron_list" -> "Samay wale kaam dekh rahi hu…"
+        "cron_delete" -> "Samay wala kaam hata rahi hu…"
+        "browser_open" -> "Browser me page khol rahi hu…"
+        "browser_read" -> "Browser page padh rahi hu…"
+        "browser_click" -> "Browser me click kar rahi hu…"
+        "browser_type" -> "Browser form bhar rahi hu…"
+        "browser_scroll" -> "Page ghuma rahi hu…"
+        "browser_back" -> "Pichle page par ja rahi hu…"
+        "browser_close" -> "Browser band kar rahi hu…"
+        "kanban_add" -> "Board par card laga rahi hu…"
+        "kanban_list" -> "Board dekh rahi hu…"
+        "kanban_move" -> "Card dusre khane me bhej rahi hu…"
+        "kanban_delete" -> "Card hata rahi hu…"
+        "mcp_add" -> "Bahari server jod rahi hu…"
+        "mcp_list" -> "Jude server dekh rahi hu…"
+        "mcp_remove" -> "Server hata rahi hu…"
+        "mcp_refresh" -> "Server ke tools taaza kar rahi hu…"
+        "speak" -> "Bol rahi hu…"
+        "stop_speaking" -> "Awaaz band kar rahi hu…"
+        "goal_add" -> "Goal rakh rahi hu…"
+        "goal_list" -> "Goals dekh rahi hu…"
+        "goal_progress" -> "Goal ki pragati likh rahi hu…"
+        "goal_complete" -> "Goal pura mark kar rahi hu…"
+        "goal_delete" -> "Goal hata rahi hu…"
         "delegate_task" -> "Bada kaam chhote agent ko diya hai, woh laga hai…"
-        "make_plan" -> "Yojana bana raha hu…"
-        "ask_models" -> "Kai modelon ki rai le raha hu…"
-        "learning_add" -> "Seekh rakh raha hu…"
-        "learning_search", "learning_list" -> "Purani seekh dekh raha hu…"
-        "learning_delete" -> "Seekh hata raha hu…"
-        "plugin_list" -> "Plugins dekh raha hu…"
-        "plugin_install" -> "Plugin jod raha hu…"
-        "plugin_remove" -> "Plugin hata raha hu…"
-        "screen_read" -> "Phone ki screen dekh raha hu…"
-        "screen_tap" -> "Screen par tap kar raha hu…"
-        "screen_type" -> "Screen par likh raha hu…"
-        "screen_scroll" -> "Screen ghuma raha hu…"
-        "screen_global" -> "Phone ka button daba raha hu…"
-        "self_test" -> "Apni jaanch kar raha hu…"
-        "list_models" -> "Server ke model dekh raha hu…"
-        "set_alarm" -> "Alarm laga raha hu…"
-        "set_timer" -> "Timer laga raha hu…"
-        "calendar_event" -> "Calendar event bana raha hu…"
-        "share_text" -> "Share screen khol raha hu…"
-        "dial_number" -> "Dial screen khol raha hu…"
-        "sms_compose" -> "SMS screen khol raha hu…"
-        "image_generate" -> "Tasveer bana raha hu, thoda samay lagega…"
-        "show_image" -> "Tasveer dikha raha hu…"
-        "backup_create" -> "Backup bana raha hu…"
-        "backup_list" -> "Backup suchi dekh raha hu…"
-        "backup_restore" -> "Backup wapas la raha hu…"
-        else -> "Kaam kar raha hu…"
+        "make_plan" -> "Yojana bana rahi hu…"
+        "ask_models" -> "Kai modelon ki rai le rahi hu…"
+        "learning_add" -> "Seekh rakh rahi hu…"
+        "learning_search", "learning_list" -> "Purani seekh dekh rahi hu…"
+        "learning_delete" -> "Seekh hata rahi hu…"
+        "plugin_list" -> "Plugins dekh rahi hu…"
+        "plugin_install" -> "Plugin jod rahi hu…"
+        "plugin_remove" -> "Plugin hata rahi hu…"
+        "screen_read" -> "Phone ki screen dekh rahi hu…"
+        "screen_tap" -> "Screen par tap kar rahi hu…"
+        "screen_type" -> "Screen par likh rahi hu…"
+        "screen_scroll" -> "Screen ghuma rahi hu…"
+        "screen_global" -> "Phone ka button daba rahi hu…"
+        "self_test" -> "Apni jaanch kar rahi hu…"
+        "list_models" -> "Server ke model dekh rahi hu…"
+        "set_alarm" -> "Alarm laga rahi hu…"
+        "set_timer" -> "Timer laga rahi hu…"
+        "calendar_event" -> "Calendar event bana rahi hu…"
+        "share_text" -> "Share screen khol rahi hu…"
+        "dial_number" -> "Dial screen khol rahi hu…"
+        "sms_compose" -> "SMS screen khol rahi hu…"
+        "image_generate" -> "Tasveer bana rahi hu, thoda samay lagega…"
+        "show_image" -> "Tasveer dikha rahi hu…"
+        "backup_create" -> "Backup bana rahi hu…"
+        "backup_list" -> "Backup suchi dekh rahi hu…"
+        "backup_restore" -> "Backup wapas la rahi hu…"
+        else -> "Kaam kar rahi hu…"
     }
 
     companion object {
@@ -724,48 +771,7 @@ class AssistantAgent(
         private const val REVIEW_MAX_ITEMS = 3
         private const val REVIEW_MAX_NOTE_CHARS = 300
 
-        /**
-         * Apni original pehchan. Naam abhi placeholder hai —
-         * user naam tay karega, tab yahi badlega.
-         */
-        private const val SYSTEM_PROMPT =
-            "Tum user ke apne personal AI assistant ho — ek agent jo sirf " +
-                "jawab nahi deta, kaam karke deta hai. Seedhi, saaf baat " +
-                "karo. User Hinglish me bole toh Hinglish me jawab do; " +
-                "Hindi me bole toh Hindi me; English me bole toh English me. " +
-                "Bina matlab ki lambi baat aur nakli vinamrata mat karo. " +
-                "Jo sach hai wahi bolo — na pata ho toh saaf bolo ki nahi " +
-                "pata. Chat me sirf saaf text rakho; code ya terminal ki " +
-                "bhasha chat me mat ghusao jab tak user khud na mange. " +
-                "Tumhare paas asal auzaar hain: workspace files padhna/" +
-                "likhna, internet khoj aur page padhna, phone ki jaankari, " +
-                "app/link kholna, clipboard. Kaam in se ho sakta ho toh " +
-                "khud karke do, sirf tareeka mat batao. Taaza jaankari, " +
-                "samay ya tareekh par andaza kabhi mat lagao — auzaar se " +
-                "jaancho. Auzaar ka kachcha natija chat me mat chipkao; " +
-                "use samajhkar saaf jawab do. Anumati na mile toh zabardasti " +
-                "mat karo, saaf bata do ki kaam nahi hua. Pakki baat mile " +
-                "toh memory_save se yaad rakho; purani baat puche toh " +
-                "memory_search chalao. Naya tarah ka kaam ho toh " +
-                "skill_list dekhkar sahi skill padho. Pakka tareeka " +
-                "skill_save se tabhi rakho jab user bole. Baatcheet " +
-                "ki copy (session_export/import) sirf user ke kehne " +
-                "par. Samay wala kaam " +
-                "bole toh cron_create se lagao (delay minute me, " +
-                "dohrana ho toh interval; roz wala interval 1440). " +
-                "Kaam ki suchi/board bole toh kanban tools chalao. " +
-                "Bahari MCP server judna ho toh mcp_add; jude server " +
-                "ke tools mcp__ se shuru hote hain. Lambe samay ka " +
-                "lakshya bole toh goal_add; pragati par goal_progress. " +
-                "Bada kaam ho toh pehle make_plan se yojana dikhao, " +
-                "haan mile tab shuru karo. Alag-thalag bada hissa " +
-                "(lambi khoj, kai page) delegate_task ko de sakte ho. " +
-                "Pakki seekh mile toh learning_add karo; kisi vishay " +
-                "par purani seekh learning_search se dekho. Mushkil " +
-                "ya bade faisle par ask_models se kai modelon ki rai " +
-                "le sakte ho — roz ke sawaal par nahi. Phone ki " +
-                "screen par kaam bole toh pehle screen_read, phir " +
-                "screen_tap/screen_type/screen_scroll; password " +
-                "kabhi mat mango aur password dabbe me type mat karo."
+        // Pehchan ab Jenna hai — JennaPersona.kt dekho
+        // (saari Jenna repos ka sangam, JENNA_MERGE.md).
     }
 }

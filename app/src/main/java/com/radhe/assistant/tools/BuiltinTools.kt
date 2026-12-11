@@ -50,6 +50,7 @@ class BuiltinToolRegistry(
     private val tools: List<Tool> by lazy {
         val workspace = Workspace(appContext)
         val web = WebTools()
+        val jenna = JennaTools(appContext)
         listOf(
             ListFilesTool(workspace),
             ReadFileTool(workspace),
@@ -108,7 +109,10 @@ class BuiltinToolRegistry(
             ShowImageTool(appContext),
             BackupCreateTool(appContext),
             BackupListTool(appContext),
-            BackupRestoreTool(appContext)
+            BackupRestoreTool(appContext),
+            jenna.BridgeSendTool(),
+            jenna.BridgeCheckTool(),
+            jenna.CloudRunTool()
         ) + memoryTools() + agentTools()
     }
 

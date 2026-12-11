@@ -31,11 +31,11 @@ object VoiceEngine {
             val engine = tts
             if (engine != null && ready.get()) {
                 enqueue(engine, text)
-                "Bol raha hu."
+                "Bol rahi hu."
             } else {
                 pending = text
                 startEngine(context.applicationContext)
-                "Awaaz taiyaar ho rahi hai, ek pal me bolunga."
+                "Awaaz taiyaar ho rahi hai, ek pal me bolungi."
             }
         } catch (ignored: Throwable) {
             "Awaaz nahi chali — phone ki TTS setting jaancho."
@@ -76,7 +76,12 @@ object VoiceEngine {
         }
     }
 
-    /** Hindi pehle, na mile toh phone ki apni bhasha. */
+    /**
+     * Jenna ki awaaz — garam, dostana ladki wali awaaz
+     * (Jenna.anti ki hi-IN-SwaraNeural wali pasand; phone par
+     * usi rang ki Hindi female voice khojte hain). Hindi pehle,
+     * na mile toh phone ki apni bhasha.
+     */
     private fun pickLanguage() {
         val engine = tts ?: return
         try {
@@ -87,7 +92,32 @@ object VoiceEngine {
             ) {
                 engine.language = Locale.getDefault()
             }
-            engine.setSpeechRate(1.0f)
+            pickJennaVoice(engine)
+            engine.setSpeechRate(0.98f)
+            engine.setPitch(1.05f)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Hindi female voice mile toh wahi Jenna ki awaaz hai. */
+    private fun pickJennaVoice(engine: TextToSpeech) {
+        try {
+            val voices = engine.voices ?: return
+            val hindiVoices = voices.filter {
+                it.locale?.language == "hi"
+            }
+            val female = hindiVoices.firstOrNull { voice ->
+                val name = voice.name.lowercase()
+                "female" in name || "swara" in name ||
+                    "neerja" in name || "-f-" in name ||
+                    name.endsWith("-f") || "aria" in name
+            } ?: hindiVoices.firstOrNull {
+                val name = it.name.lowercase()
+                "male" !in name && "-m-" !in name
+            }
+            if (female != null) {
+                engine.voice = female
+            }
         } catch (ignored: Throwable) {
         }
     }
@@ -118,6 +148,8 @@ object VoiceEngine {
     /** Chat ke nishan awaaz me nahi: code block, link, markdown saaf. */
     fun cleanForSpeech(raw: String): String {
         var text = raw
+        // Mood tag awaaz me kabhi nahi padha jayega.
+        text = text.replace(Regex("""^\s*\[mood:\s*[a-zA-Z]+\s*\]\s*"""), " ")
         text = text.replace(Regex("```[\\s\\S]*?```"), " ")
         text = text.replace(Regex("`[^`]*`"), " ")
         text = text.replace(Regex("https?://\\S+"), " ")

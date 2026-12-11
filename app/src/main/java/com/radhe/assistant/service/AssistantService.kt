@@ -105,7 +105,7 @@ class AssistantService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Assistant",
+                "Jenna",
                 NotificationManager.IMPORTANCE_LOW
             )
             manager?.createNotificationChannel(channel)
@@ -126,8 +126,8 @@ class AssistantService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return builder
-            .setContentTitle("Assistant")
-            .setContentText("Assistant zinda hai")
+            .setContentTitle("Jenna")
+            .setContentText("Jenna yahi hai")
             .setContentIntent(tap)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)

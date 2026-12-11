@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -130,8 +131,33 @@ class ChatActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(32, 24, 32, 24)
         }
+        // Jenna ka chehra — user ki asal reference photo se.
+        val avatar = ImageView(this).apply {
+            try {
+                setImageResource(
+                    resources.getIdentifier(
+                        "jenna_face", "drawable", packageName
+                    )
+                )
+            } catch (ignored: Throwable) {
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(96, 96).apply {
+                marginEnd = 24
+            }
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(
+                    view: android.view.View,
+                    outline: android.graphics.Outline
+                ) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+            clipToOutline = true
+            contentDescription = "Jenna"
+        }
         val title = TextView(this).apply {
-            text = "Assistant"
+            text = "Jenna"
             textSize = 20f
             setTextColor(Theme.textPrimary)
             layoutParams = LinearLayout.LayoutParams(
@@ -174,6 +200,7 @@ class ChatActivity : Activity() {
                 }
             }
         }
+        topBar.addView(avatar)
         topBar.addView(title)
         topBar.addView(boardButton)
         topBar.addView(jobsButton)
@@ -525,7 +552,7 @@ class ChatActivity : Activity() {
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo, sun raha hu…")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo, sun rahi hu…")
             }
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_SPEECH)

@@ -249,7 +249,7 @@ object WakeWordEngine {
         val phrase = try {
             AssistantApp.from(context).settings.wakePhraseOrDefault()
         } catch (ignored: Throwable) {
-            "hey assistant"
+            "hey jenna"
         }
         return matchWakePhrase(phrase, heardRaw)
     }
@@ -272,8 +272,15 @@ object WakeWordEngine {
 
     private fun variantsFor(phrase: String): List<String> {
         val base = mutableListOf(phrase)
-        if (phrase == "hey assistant" || phrase == "assistant") {
+        if (phrase == "hey jenna" || phrase == "jenna") {
             // hi-IN pehchan aksar Devanagari ya alag roop deti hai.
+            base += listOf(
+                "hey jenna", "hello jenna", "ok jenna", "hi jenna",
+                "हे जेना", "हेलो जेना", "जेना", "जैना", "हे जैना"
+            )
+        }
+        if (phrase == "hey assistant" || phrase == "assistant") {
+            // Purana stored shabd bhi chalta rahe.
             base += listOf(
                 "hey assistant", "hello assistant", "ok assistant",
                 "हे असिस्टेंट", "हेलो असिस्टेंट", "असिस्टेंट"

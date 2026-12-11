@@ -312,13 +312,13 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_WAKE_ENABLED, false)
         set(value) { prefs.edit().putBoolean(KEY_WAKE_ENABLED, value).apply() }
 
-    /** Jagane wala shabd; khaali ho toh asal "hey assistant". */
+    /** Jagane wala shabd; khaali ho toh asal "hey jenna". */
     var wakePhrase: String
         get() = prefs.getString(KEY_WAKE_PHRASE, "") ?: ""
         set(value) { prefs.edit().putString(KEY_WAKE_PHRASE, value.trim()).apply() }
 
     fun wakePhraseOrDefault(): String =
-        wakePhrase.ifBlank { "hey assistant" }
+        wakePhrase.ifBlank { "hey jenna" }
 
     // ---- WhatsApp darwaza (Phase 6 bacha hissa) ----
     // Cloud API webhook localhost gateway par aata hai; Meta seedha
@@ -389,6 +389,56 @@ class SettingsStore(context: Context) {
             ).apply()
         }
 
+    // ---- Jenna (saari Jenna repos ka sangam) ----
+    // Mood baatcheet ke rang se badalta hai aur yahi bacha
+    // rehta hai; bridge mailbox (jenna-bridge repo) aur cloud
+    // worker ke pate Settings se aate hain. Token/secret
+    // tijori me; khaali save purana kabhi nahi mitata.
+
+    /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
+    var jennaMood: String
+        get() = prefs.getString(KEY_JENNA_MOOD, "normal") ?: "normal"
+        set(value) {
+            prefs.edit().putString(KEY_JENNA_MOOD, value.trim()).apply()
+        }
+
+    /** Bridge mailbox repo (owner/repo); khaali = asal jenna-bridge. */
+    var bridgeRepo: String
+        get() = prefs.getString(KEY_BRIDGE_REPO, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_BRIDGE_REPO, value.trim()).apply()
+        }
+
+    fun bridgeRepoOrDefault(): String =
+        bridgeRepo.ifBlank { "radhesolanki319-pixel/jenna-bridge" }
+
+    /** Bridge repo ka fine-grained PAT (Contents RW), tijori me. */
+    var bridgeToken: String
+        get() = vault.get(KeyVault.SLOT_BRIDGE_TOKEN)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_BRIDGE_TOKEN)
+            }
+        }
+
+    /** Bridge HMAC secret — command par dastakhat ke liye, tijori me. */
+    var bridgeSecret: String
+        get() = vault.get(KeyVault.SLOT_BRIDGE_SECRET)
+        set(value) {
+            if (value.isNotBlank()) {
+                vault.put(value.trim(), KeyVault.SLOT_BRIDGE_SECRET)
+            }
+        }
+
+    /** Jenna cloud worker ka pata (HF Space/Render URL); khaali = band. */
+    var cloudWorkerUrl: String
+        get() = prefs.getString(KEY_CLOUD_WORKER_URL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(
+                KEY_CLOUD_WORKER_URL, value.trim().trimEnd('/')
+            ).apply()
+        }
+
     /** Skin ka naam (Phase 9); khaali = asal dark. */
     var skinId: String
         get() = prefs.getString(KEY_SKIN, "") ?: ""
@@ -451,5 +501,8 @@ class SettingsStore(context: Context) {
         private const val KEY_WHATSAPP_OWNER = "whatsapp_owner_number"
         private const val KEY_WHATSAPP_LAST = "whatsapp_last_message_id"
         private const val KEY_WHATSAPP_VERIFY = "whatsapp_verify_token"
+        private const val KEY_JENNA_MOOD = "jenna_mood"
+        private const val KEY_BRIDGE_REPO = "bridge_repo"
+        private const val KEY_CLOUD_WORKER_URL = "cloud_worker_url"
     }
 }

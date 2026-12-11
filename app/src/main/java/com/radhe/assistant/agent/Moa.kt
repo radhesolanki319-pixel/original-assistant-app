@@ -81,7 +81,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         val synthesis = synthesize(question, joined)
         return if (synthesis.isNullOrBlank()) {
             "Modelon ke jawab (antim jod nahi ban paya, kachche jawab " +
-                "hi de raha hu):\n\n" + joined.take(MAX_JOINED_CHARS)
+                "hi de rahi hu):\n\n" + joined.take(MAX_JOINED_CHARS)
         } else {
             synthesis.take(MAX_ANSWER_CHARS)
         }

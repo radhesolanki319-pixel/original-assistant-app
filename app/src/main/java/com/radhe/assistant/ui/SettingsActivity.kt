@@ -172,7 +172,7 @@ class SettingsActivity : Activity() {
         column.addView(moaField)
 
         column.addView(
-            label("Persona hidayat (assistant kaisa bole, khaali = asal andaaz)")
+            label("Persona hidayat (Jenna kaisi bole, khaali = asal andaaz)")
         )
         val personaField = field(
             "Jaise: seedhi aasan Hinglish me chhota jawab do",
@@ -463,7 +463,7 @@ class SettingsActivity : Activity() {
         )
         column.addView(wakeButton)
         val wakePhraseField = field(
-            "Jagane wala shabd (khaali = hey assistant)",
+            "Jagane wala shabd (khaali = hey jenna)",
             settings.wakePhrase, secret = false
         )
         column.addView(wakePhraseField)
@@ -524,7 +524,7 @@ class SettingsActivity : Activity() {
                     )
                     Toast.makeText(
                         this@SettingsActivity,
-                        "Suchi me Assistant chuno aur chalu karo",
+                        "Suchi me Jenna chuno aur chalu karo",
                         Toast.LENGTH_LONG
                     ).show()
                 } catch (ignored: Throwable) {
@@ -540,6 +540,35 @@ class SettingsActivity : Activity() {
             label("Screen control (anumati ke bina kabhi nahi chalega)")
         )
         column.addView(screenButton)
+
+        // Jenna bridge (jenna-bridge mailbox) + cloud worker.
+        // Token/secret tijori me; khaali save purana nahi mitata.
+        column.addView(
+            label("Jenna bridge — Muse ko kaam bhejne ka dibba")
+        )
+        val bridgeRepoField = field(
+            "Bridge repo (khaali = radhesolanki319-pixel/jenna-bridge)",
+            settings.bridgeRepo, secret = false
+        )
+        column.addView(bridgeRepoField)
+        val bridgeTokenField = field(
+            "Bridge token (fine-grained PAT, Contents RW)",
+            settings.bridgeToken, secret = true
+        )
+        column.addView(bridgeTokenField)
+        val bridgeSecretField = field(
+            "Bridge secret (HMAC dastakhat ke liye)",
+            settings.bridgeSecret, secret = true
+        )
+        column.addView(bridgeSecretField)
+        column.addView(
+            label("Jenna cloud worker — bhaari kaam cloud par")
+        )
+        val cloudUrlField = field(
+            "Cloud worker ka pata (https://... khaali = band)",
+            settings.cloudWorkerUrl, secret = false
+        )
+        column.addView(cloudUrlField)
 
         val note = TextView(this).apply {
             text = "Khaali chhodoge toh purani value waisi ki waisi rahegi."
@@ -584,6 +613,14 @@ class SettingsActivity : Activity() {
                         whatsappOwnerField.text?.toString().orEmpty()
                     settings.whatsappAppSecret =
                         whatsappSecretField.text?.toString().orEmpty()
+                    settings.bridgeRepo =
+                        bridgeRepoField.text?.toString().orEmpty()
+                    settings.bridgeToken =
+                        bridgeTokenField.text?.toString().orEmpty()
+                    settings.bridgeSecret =
+                        bridgeSecretField.text?.toString().orEmpty()
+                    settings.cloudWorkerUrl =
+                        cloudUrlField.text?.toString().orEmpty()
                     settings.wakeWordEnabled = wakeOn
                     settings.wakePhrase =
                         wakePhraseField.text?.toString().orEmpty()

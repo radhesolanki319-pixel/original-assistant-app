@@ -190,7 +190,7 @@ object DiscordGateway {
         if (authorId != owner) return // ajnabi: chup
         if (text == "/start" || text == "/help") {
             send(http, token, channel,
-                "Main tumhara assistant hu. Seedha likho, main jawab dunga.")
+                "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
             return
         }
         send(http, token, channel, agentAnswer(context, "Discord", text))
@@ -390,7 +390,7 @@ object SlackGateway {
         if (userId != owner) return // ajnabi: chup
         if (text == "/start" || text == "/help") {
             send(http, token, channel,
-                "Main tumhara assistant hu. Seedha likho, main jawab dunga.")
+                "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
             return
         }
         send(http, token, channel, agentAnswer(context, "Slack", text))

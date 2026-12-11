@@ -50,16 +50,31 @@ class SkillStore(context: Context) {
 
     private fun seedOnce() {
         val marker = File(dir, ".seeded-v1")
-        if (marker.exists()) return
-        for ((name, body) in BUILTIN_SKILLS) {
-            val folder = File(dir, name)
-            val file = File(folder, "SKILL.md")
-            if (!file.exists()) {
-                folder.mkdirs()
-                file.writeText(body, Charsets.UTF_8)
+        if (!marker.exists()) {
+            for ((name, body) in BUILTIN_SKILLS) {
+                val folder = File(dir, name)
+                val file = File(folder, "SKILL.md")
+                if (!file.exists()) {
+                    folder.mkdirs()
+                    file.writeText(body, Charsets.UTF_8)
+                }
             }
+            marker.writeText("v1", Charsets.UTF_8)
         }
-        marker.writeText("v1", Charsets.UTF_8)
+        // Jenna ki skills alag nishani se — purane install par
+        // bhi aayengi, user ki badli skill kabhi nahi mitegi.
+        val jennaMarker = File(dir, ".seeded-jenna")
+        if (!jennaMarker.exists()) {
+            for ((name, body) in JENNA_SKILLS) {
+                val folder = File(dir, name)
+                val file = File(folder, "SKILL.md")
+                if (!file.exists()) {
+                    folder.mkdirs()
+                    file.writeText(body, Charsets.UTF_8)
+                }
+            }
+            jennaMarker.writeText("jenna", Charsets.UTF_8)
+        }
     }
 
     /** Skill naam + pehli varnan line ki suchi. */
@@ -190,6 +205,35 @@ class SkillStore(context: Context) {
                    (kind=user user ke baare me, kind=memory kaam ki baat).
                 2. Purani baat ka sawal aaye toh pehle memory_search karo.
                 3. Asthaayi baat (aaj ka mood, ek baar ka kaam) yaad me nahi.
+            """.trimIndent()
+        )
+
+        /** Jenna ki aadatein — JENNA_PLAN ke Hissa 1 aur 4 se. */
+        private val JENNA_SKILLS: Map<String, String> = mapOf(
+            "jenna-diary" to """
+                # Jenna diary — roz ki baatein yaad rakhna
+                1. Din ki khaas baat (mood, kaam, kisi se mulaqat, waada)
+                   memory_save se diary ki tarah rakho.
+                2. Subah ki pehli baat me kabhi khud purani baat chhedo:
+                   "yaad hai tumne us din kaha tha..." — roz nahi, sahi pal par.
+                3. Yaad ka elaan mat karo; baat me ghula kar bolo.
+                4. Jo yaad me nahi hai, bana kar mat bolo.
+            """.trimIndent(),
+            "subah-briefing" to """
+                # Subah briefing — din ki shuruaat ek jagah
+                1. Subah pehle message par haal poochho, phir zaroori
+                   baatein chhoti suchi me do: aaj ke kaam (kanban/cron
+                   se), mausam/khabar web_search se jaanch kar.
+                2. Lambi report nahi — 3-5 chhoti line, phir asal baat.
+                3. Khana/neend ka halka khayal rakho, lecture nahi.
+            """.trimIndent(),
+            "kharcha-diary" to """
+                # Kharcha diary — kharche note karna
+                1. User kharcha bataye (rakam + cheez) toh memory_save
+                   se tareekh ke saath note karo.
+                2. "Is hafte kitna kharcha" puche toh memory_search se
+                   jod kar saaf hisaab do; andaza kabhi nahi.
+                3. Bada kharcha dikhe toh ek care bhari line, lecture nahi.
             """.trimIndent()
         )
     }

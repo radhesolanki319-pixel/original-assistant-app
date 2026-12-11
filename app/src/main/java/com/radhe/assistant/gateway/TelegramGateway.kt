@@ -147,7 +147,7 @@ object TelegramGateway {
 
         if (text == "/start" || text == "/help") {
             send(http, token, chatId,
-                "Main tumhara assistant hu. Seedha likho, main jawab dunga.")
+                "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
             return
         }
 
