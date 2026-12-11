@@ -1494,3 +1494,30 @@ abhi bheje nahi gaye, ek-baar-me-sab niyam; user Instagram
 mamle me vyast tha), chat full black, lambi chat me upar
 "Load older messages", din-pill sahi dikhe. Naya APK alag
 se nahi bheja — phone parakh ke jawab ke saath ek saath.
+
+## 48. Ek message mitana + chat naam + taareekh (v49, 2026-12-11 18:33 run)
+
+- **Delete message**: purane (yaad wale) bulbule ko der tak
+  dabane par menu me "Delete message" — pakki haan ke baad
+  message chat aur DB dono se mitta hai (FTS trigger khoj se
+  bhi hata deta hai). Taaza bheje bulbule par yeh nahi aata
+  (uski DB pehchan screen ke paas nahi hoti).
+- **Rename this chat**: teen-bindu menu se chalu baatcheet ka
+  naam badlo — purana naam bhara milta hai, khaali naam save
+  nahi hota, 60 akshar seema. User ka rakha naam auto-naam
+  wale jaal se kabhi nahi mitta.
+- **Purani chat taareekh**: Old chats suchi me har naam ke
+  neeche Today/Yesterday/taareekh — konsi baatcheet kab ki
+  hai, saaf dikhta hai.
+- versionCode 49 / 0.49.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 651 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v49 install (v46-v48 bhi
+abhi bheje nahi gaye, ek-baar-me-sab niyam), chat full
+black, bulbula der tak daba kar Delete, menu se Rename,
+Old chats me taareekh. Naya APK alag se nahi bheja —
+phone parakh ke jawab ke saath ek saath.

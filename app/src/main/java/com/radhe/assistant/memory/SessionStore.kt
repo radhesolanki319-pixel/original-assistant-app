@@ -121,6 +121,24 @@ class SessionStore(context: Context) {
             firstUserText.replace(Regex("\\s+"), " ").trim().take(60)
     }
 
+    /** Ek message mitao. Ho gaya toh sach. */
+    suspend fun deleteMessage(messageId: Long): Boolean =
+        quietly { dao.deleteMessage(messageId); true } ?: false
+
+    /** Chalu baatcheet ka naam user ke shabdon me rakho. */
+    suspend fun renameCurrentSession(title: String): Boolean {
+        val clean = title.replace(Regex("\\s+"), " ").trim().take(60)
+        if (clean.isBlank()) return false
+        val id = currentSessionId() ?: return false
+        return quietly { dao.renameSession(id, clean); true } ?: false
+    }
+
+    /** Chalu baatcheet (naam ke saath), na mile toh null. */
+    suspend fun currentSession(): SessionEntity? = quietly {
+        val id = currentSessionId() ?: return@quietly null
+        dao.sessionById(id)
+    }
+
     /** Message yaad me rakho. Galti chup-chaap niglo. */
     suspend fun saveMessage(sessionId: Long?, role: String, content: String) {
         if (sessionId == null || content.isBlank()) return

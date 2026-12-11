@@ -556,7 +556,7 @@ class ChatActivity : Activity() {
                             }
                             lastDay = day
                         }
-                        addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true)
+                        addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true, messageId = row.id)
                     }
                 }
                 if (rows.size >= 50) showLoadOlderButton()
@@ -609,7 +609,7 @@ class ChatActivity : Activity() {
                 val labels = sessions.map { session ->
                     val name = session.title.ifBlank { "(untitled chat)" }
                     val mark = if (session.id == activeId) "  ● current" else ""
-                    name + mark
+                    name + mark + "\n" + dayLabel(session.updatedAt)
                 }.toTypedArray()
                 val builder = AlertDialog.Builder(
                     this@ChatActivity,
@@ -1449,6 +1449,56 @@ class ChatActivity : Activity() {
             contentDescription = "Jenna"
         }
 
+    /** Chalu baatcheet ka naam badlo — purana naam bhara milega. */
+    private fun askRenameChat() {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                val current = withContext(Dispatchers.IO) {
+                    app.sessions.currentSession()
+                }
+                val field = EditText(this@ChatActivity).apply {
+                    hint = "Chat name"
+                    setText(current?.title.orEmpty())
+                    setSelection(text?.length ?: 0)
+                    setTextColor(Theme.textPrimary)
+                    setHintTextColor(Theme.textMuted)
+                }
+                AlertDialog.Builder(
+                    this@ChatActivity,
+                    android.R.style.Theme_Material_Dialog_Alert
+                )
+                    .setTitle("Rename this chat")
+                    .setView(field)
+                    .setPositiveButton("Save") { _, _ ->
+                        val name = field.text?.toString().orEmpty()
+                        scope.launch {
+                            try {
+                                val ok = withContext(Dispatchers.IO) {
+                                    app.sessions.renameCurrentSession(name)
+                                }
+                                paintStatus(
+                                    if (ok) "Chat name saved."
+                                    else "Name khaali hai, kuch likho."
+                                )
+                                statusView?.postDelayed(
+                                    { paintStatus("") }, 2000L
+                                )
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
     /** Teen-bindu menu — saare asal kaam, dikhawa nahi. */
     private fun showChatMenu() {
         try {
@@ -1460,7 +1510,7 @@ class ChatActivity : Activity() {
                 .setItems(
                     arrayOf(
                         "⚡ Powers", "⚙ Settings",
-                        "New chat", "Old chats"
+                        "New chat", "Old chats", "Rename this chat"
                     )
                 ) { _, which ->
                     try {
@@ -1472,7 +1522,8 @@ class ChatActivity : Activity() {
                                 Intent(this, SettingsActivity::class.java)
                             )
                             2 -> startNewChat()
-                            else -> showOldChats(deleteMode = false)
+                            3 -> showOldChats(deleteMode = false)
+                            else -> askRenameChat()
                         }
                     } catch (error: Throwable) {
                         addBubble(
@@ -1657,7 +1708,8 @@ class ChatActivity : Activity() {
                         fromUser = row.role == "user",
                         atMillis = row.createdAt,
                         forceScroll = false,
-                        insertAt = insertAt++
+                        insertAt = insertAt++,
+                        messageId = row.id
                     )
                 }
                 // Judne wale hisse ka aakhri din wahi ho jo neeche
@@ -1746,15 +1798,26 @@ class ChatActivity : Activity() {
         }
     }
 
-    /** Bulbula der tak dabao: Copy / Share / Speak / Send again. */
-    private fun showBubbleMenu(text: String, fromUser: Boolean) {
+    /** Bulbula der tak dabao: Copy / Share / Speak / Send again
+     *  / Delete (sirf yaad me rakhe message par). */
+    private fun showBubbleMenu(
+        text: String,
+        fromUser: Boolean,
+        bubble: TextView? = null,
+        messageId: Long? = null
+    ) {
         try {
             val plain = text.startsWith("[Tasveer]") ||
                 text.startsWith("[File:")
-            val items = if (fromUser) {
+            val base = if (fromUser) {
                 arrayOf("Copy", "Share", "Edit and send again")
             } else {
                 arrayOf("Copy", "Share", "Speak")
+            }
+            val items = if (messageId != null) {
+                base + "Delete message"
+            } else {
+                base
             }
             AlertDialog.Builder(
                 this,
@@ -1784,6 +1847,7 @@ class ChatActivity : Activity() {
                                     Intent.createChooser(share, "Share")
                                 )
                             }
+                            3 -> confirmDeleteMessage(bubble, messageId)
                             else -> if (fromUser) {
                                 // Tasveer/file wala sawaal dobara
                                 // attach ke bina seedha nahi jayega —
@@ -1813,6 +1877,47 @@ class ChatActivity : Activity() {
         }
     }
 
+    /** Ek message mitana — pakki haan ke baad, yaad se bhi. */
+    private fun confirmDeleteMessage(bubble: TextView?, messageId: Long?) {
+        if (messageId == null) return
+        try {
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle("Delete this message?")
+                .setMessage("Yeh message chat aur yaad dono se mit jayega.")
+                .setPositiveButton("Delete") { _, _ ->
+                    scope.launch {
+                        try {
+                            val app = AssistantApp.from(this@ChatActivity)
+                            val ok = withContext(Dispatchers.IO) {
+                                app.sessions.deleteMessage(messageId)
+                            }
+                            if (ok) {
+                                // bulbula -> column -> row hatao
+                                val row = bubble?.parent?.parent
+                                    as? android.view.View
+                                if (row != null) {
+                                    messagesBox.removeView(row)
+                                }
+                                paintStatus("Message deleted.")
+                                statusView?.postDelayed(
+                                    { paintStatus("") }, 1500L
+                                )
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun paintBubble(bubble: TextView?, text: String) {
         try {
             // Mood tag kabhi dikhega nahi — streaming/history dono par jaal.
@@ -1827,7 +1932,8 @@ class ChatActivity : Activity() {
         fromUser: Boolean,
         atMillis: Long = System.currentTimeMillis(),
         forceScroll: Boolean = fromUser,
-        insertAt: Int = -1
+        insertAt: Int = -1,
+        messageId: Long? = null
     ): TextView? {
         return try {
             val bubble = TextView(this).apply {
@@ -1839,7 +1945,9 @@ class ChatActivity : Activity() {
                 setOnLongClickListener { view ->
                     showBubbleMenu(
                         (view as TextView).text?.toString().orEmpty(),
-                        fromUser
+                        fromUser,
+                        bubble = view,
+                        messageId = messageId
                     )
                     true
                 }

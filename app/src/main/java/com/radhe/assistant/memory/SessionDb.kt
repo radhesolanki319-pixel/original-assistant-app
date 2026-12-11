@@ -51,6 +51,14 @@ interface SessionDao {
     @Query("DELETE FROM sessions WHERE id = :sessionId")
     suspend fun deleteSession(sessionId: Long)
 
+    /** Ek message mitao (FTS trigger khoj se bhi hata deta hai). */
+    @Query("DELETE FROM messages WHERE id = :messageId")
+    suspend fun deleteMessage(messageId: Long)
+
+    /** User ka rakha naam — auto-naam wale jaal se alag, seedha. */
+    @Query("UPDATE sessions SET title = :title WHERE id = :sessionId")
+    suspend fun renameSession(sessionId: Long, title: String)
+
     @Query("UPDATE sessions SET updatedAt = :now WHERE id = :sessionId")
     suspend fun touchSession(sessionId: Long, now: Long)
 
