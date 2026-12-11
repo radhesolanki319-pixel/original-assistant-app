@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -105,6 +106,14 @@ class OpenAiClient : ModelClient {
             .build()
 
         val call = http.newCall(request)
+        // Rukna asal me network bhi band kare: blocking read
+        // sirf coroutine cancel se nahi rukta, warna naya
+        // message purane atke turn ke peeche phas jata hai
+        // aur timeout (aux saar) bhi kaam nahi karta.
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) try { call.cancel() } catch (ignored: Throwable) {}
+            }
         try {
             call.execute().use { response ->
                 val responseBody = response.body
@@ -127,7 +136,12 @@ class OpenAiClient : ModelClient {
         } catch (error: ModelCallException) {
             throw error
         } catch (error: IOException) {
+            // Cancel par call band hoti hai aur IOException aata
+            // hai — woh network galti nahi, rukna hai.
+            currentCoroutineContext().ensureActive()
             throw ModelCallException("Network galti: ${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
@@ -139,6 +153,9 @@ class OpenAiClient : ModelClient {
         val toolCalls = linkedMapOf<Int, ToolCallBuilder>()
         var finishReason: String? = null
         var sawAnyData = false
+        // Kuch server stream maangne par bhi saada JSON bhej
+        // dete hain — woh linein yaha jama hoti hain.
+        val plainJson = StringBuilder()
 
         val source = body.source()
         while (true) {
@@ -146,6 +163,7 @@ class OpenAiClient : ModelClient {
             val line = try {
                 source.readUtf8Line()
             } catch (error: IOException) {
+                currentCoroutineContext().ensureActive()
                 // Beech me kata stream: jo text aa chuka hai wohi natija.
                 if (text.isNotEmpty() || toolCalls.isNotEmpty()) break
                 throw ModelCallException(
@@ -154,7 +172,12 @@ class OpenAiClient : ModelClient {
             } ?: break
 
             val trimmed = line.trim()
-            if (!trimmed.startsWith("data:")) continue
+            if (!trimmed.startsWith("data:")) {
+                if (trimmed.startsWith("{") || plainJson.isNotEmpty()) {
+                    plainJson.append(line).append('\n')
+                }
+                continue
+            }
             val data = trimmed.removePrefix("data:").trim()
             if (data.isEmpty()) continue
             if (data == "[DONE]") break
@@ -183,7 +206,7 @@ class OpenAiClient : ModelClient {
             }
             val delta = choice["delta"] as? JsonObject ?: continue
 
-            delta["content"]?.jsonPrimitive?.contentOrNull?.let { piece ->
+            contentText(delta["content"])?.let { piece ->
                 if (piece.isNotEmpty()) {
                     text.append(piece)
                     onDelta(piece)
@@ -205,6 +228,47 @@ class OpenAiClient : ModelClient {
             }
         }
 
+        if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty() &&
+            plainJson.isNotBlank()
+        ) {
+            // Saada (bina-stream) JSON jawab: choices[0].message.
+            val root = try {
+                json.parseToJsonElement(plainJson.toString()).jsonObject
+            } catch (ignored: Throwable) {
+                null
+            }
+            val choice = (root?.get("choices") as? JsonArray)
+                ?.firstOrNull() as? JsonObject
+            val message = choice?.get("message") as? JsonObject
+            finishReason = choice?.get("finish_reason")
+                ?.jsonPrimitive?.contentOrNull
+            contentText(message?.get("content"))?.let { piece ->
+                if (piece.isNotEmpty()) {
+                    text.append(piece)
+                    onDelta(piece)
+                }
+            }
+            (message?.get("tool_calls") as? JsonArray)?.forEachIndexed { index, element ->
+                val callObject = element as? JsonObject ?: return@forEachIndexed
+                val function = callObject["function"] as? JsonObject
+                val builder = toolCalls.getOrPut(index) { ToolCallBuilder() }
+                builder.id = callObject["id"]?.jsonPrimitive?.contentOrNull ?: ""
+                builder.name.append(
+                    function?.get("name")?.jsonPrimitive?.contentOrNull ?: ""
+                )
+                builder.arguments.append(
+                    function?.get("arguments")?.jsonPrimitive?.contentOrNull ?: ""
+                )
+            }
+            if (text.isEmpty() && toolCalls.isEmpty()) {
+                val serverError = (root?.get("error") as? JsonObject)
+                    ?.get("message")?.jsonPrimitive?.contentOrNull
+                if (!serverError.isNullOrBlank()) {
+                    throw ModelCallException("Server galti: $serverError")
+                }
+            }
+        }
+
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }
@@ -220,6 +284,19 @@ class OpenAiClient : ModelClient {
             }.filter { it.name.isNotBlank() },
             finishReason = finishReason
         )
+    }
+
+    /** Content saada text bhi ho sakta hai, tukdo ki suchi bhi. */
+    private fun contentText(
+        element: kotlinx.serialization.json.JsonElement?
+    ): String? = when (element) {
+        is JsonPrimitive -> element.contentOrNull
+        is JsonArray -> element.mapNotNull { part ->
+            val obj = part as? JsonObject ?: return@mapNotNull null
+            obj["text"]?.jsonPrimitive?.contentOrNull
+                ?: obj["content"]?.jsonPrimitive?.contentOrNull
+        }.joinToString("").ifEmpty { null }
+        else -> null
     }
 
     private fun buildRequestBody(

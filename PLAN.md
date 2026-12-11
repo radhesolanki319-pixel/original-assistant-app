@@ -887,3 +887,31 @@ mile uska install, Jenna ka pehla jawab, chehra/awaaz, mood
 badalna. Naya APK alag se nahi bheja gaya (ek baar me sab
 wala niyam) — phone parakh ke jawab ke saath ek saath jayega,
 ya user maange toh turant. Phone saboot par fix pehle.
+
+## 30. Rukna asal me rukna + saada JSON jawab (2026-12-11 subah, 09:33 run)
+
+- **Network cancel jaal (teeno provider client)**: naya message
+  purane turn ko cancel karta tha, par blocking network read
+  asal me band nahi hota tha — atka jawab (server jag raha ho)
+  dusre message ko bhi peeche phasa sakta tha, aur chhote
+  model ka 30s timeout (saar/naam/review) bhi asal me kaam
+  nahi karta tha. Ab cancel par OkHttp call bhi band hoti hai;
+  cancel se aayi IOException network galti nahi banti, aur
+  aadha jawab "pura" bankar save nahi hota.
+- **Saada JSON jawab (OpenAI-compatible)**: kuch server stream
+  maangne par bhi bina-stream JSON bhej dete hain — ab woh bhi
+  padha jata hai (choices[0].message, tool_calls samet), aur
+  content tukdo ki suchi me aaye toh woh bhi jud jata hai.
+  Pehle aise jawab par "koi jawab nahi aaya" aata.
+- versionCode 25 / 0.25.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 60 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 520 classes, sirf purani onBackPressed
+warning. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v22/v23/v24/v25 me se jo
+taaza mile uska install, Jenna ka pehla jawab, chehra/awaaz,
+mood badalna. Naya APK alag se nahi bheja gaya (ek baar me
+sab wala niyam) — phone parakh ke jawab ke saath ek saath
+jayega, ya user maange toh turant. Phone saboot par fix pehle.

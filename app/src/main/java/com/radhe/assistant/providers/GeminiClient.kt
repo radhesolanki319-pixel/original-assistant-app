@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -70,6 +71,14 @@ class GeminiClient : ModelClient {
             .build()
 
         val call = http.newCall(request)
+        // Rukna asal me network bhi band kare: blocking read
+        // sirf coroutine cancel se nahi rukta, warna naya
+        // message purane atke turn ke peeche phas jata hai
+        // aur timeout (aux saar) bhi kaam nahi karta.
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) try { call.cancel() } catch (ignored: Throwable) {}
+            }
         try {
             call.execute().use { response ->
                 val responseBody = response.body
@@ -92,7 +101,12 @@ class GeminiClient : ModelClient {
         } catch (error: ModelCallException) {
             throw error
         } catch (error: IOException) {
+            // Cancel par call band hoti hai aur IOException aata
+            // hai — woh network galti nahi, rukna hai.
+            currentCoroutineContext().ensureActive()
             throw ModelCallException("Network galti: ${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
@@ -111,6 +125,7 @@ class GeminiClient : ModelClient {
             val line = try {
                 source.readUtf8Line()
             } catch (error: IOException) {
+                currentCoroutineContext().ensureActive()
                 if (text.isNotEmpty() || toolCalls.isNotEmpty()) break
                 throw ModelCallException(
                     "Stream beech me kat gaya: ${error.message ?: "network"}"
