@@ -96,7 +96,7 @@ class JobsActivity : Activity() {
 
         root.addView(Button(this).apply {
             text = "KAAM LAGAO"
-            setTextColor(Theme.textPrimary)
+            setTextColor(Theme.onAccent)
             background = Theme.rounded(Theme.accent, 28f)
             setOnClickListener {
                 try {

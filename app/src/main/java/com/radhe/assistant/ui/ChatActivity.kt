@@ -81,6 +81,17 @@ class ChatActivity : Activity() {
     @Volatile
     private var historyGeneration = 0
 
+    /**
+     * dp naap ko asal pixel me badlo. Pehle saare naap kacche
+     * pixel the — bade phone par sab chipka-chhota lagta tha
+     * (user screenshot 2026-12-11: "bohot gandi dikh rahi hai").
+     */
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun dpF(value: Float): Float =
+        value * resources.displayMetrics.density
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -283,12 +294,13 @@ class ChatActivity : Activity() {
             setBackgroundColor(Theme.background)
         }
 
-        // Design (2026-12-11): ‹ gol avatar, Jenna + Online,
-        // dahine Powers/Settings gol button.
+        // Design (user photo 2026-12-11, full dark black):
+        // gol avatar, Jenna + green Online, dahine call wala
+        // nishaan (awaaz se baat) aur teen-bindu menu.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 20, 24, 20)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         fun roundButton(
             glyph: String,
@@ -296,12 +308,12 @@ class ChatActivity : Activity() {
             action: () -> Unit
         ) = Button(this).apply {
             text = glyph
-            textSize = 18f
+            textSize = 19f
             contentDescription = desc
             setTextColor(Theme.textPrimary)
-            background = Theme.circle(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(104, 104).apply {
-                marginStart = 14
+            background = null
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(2)
             }
             setOnClickListener {
                 try {
@@ -311,33 +323,9 @@ class ChatActivity : Activity() {
                 }
             }
         }
-        val backButton = roundButton("‹", "Home") { finish() }
-        backButton.layoutParams = LinearLayout.LayoutParams(104, 104)
-        // Jenna ka chehra — user ki asal reference photo se.
-        val avatar = ImageView(this).apply {
-            try {
-                setImageResource(
-                    resources.getIdentifier(
-                        "jenna_face", "drawable", packageName
-                    )
-                )
-            } catch (ignored: Throwable) {
-            }
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            layoutParams = LinearLayout.LayoutParams(112, 112).apply {
-                marginStart = 20
-                marginEnd = 24
-            }
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(
-                    view: android.view.View,
-                    outline: android.graphics.Outline
-                ) {
-                    outline.setOval(0, 0, view.width, view.height)
-                }
-            }
-            clipToOutline = true
-            contentDescription = "Jenna"
+        // Jenna ka chehra — hamari anime wali photo hi.
+        val avatar = jennaAvatar(46).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(12)
         }
         val titleBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -347,59 +335,63 @@ class ChatActivity : Activity() {
         }
         titleBox.addView(TextView(this).apply {
             text = "Jenna"
-            textSize = 21f
+            textSize = 19f
             setTextColor(Theme.textPrimary)
         })
         titleBox.addView(TextView(this).apply {
-            text = "● Online"
+            // Hara bindu asal hara, "Online" halka — saaf header.
+            val online = android.text.SpannableString("● Online")
+            online.setSpan(
+                android.text.style.ForegroundColorSpan(
+                    android.graphics.Color.parseColor("#3DDC84")
+                ),
+                0, 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            text = online
             textSize = 13f
             setTextColor(Theme.textMuted)
         })
-        topBar.addView(backButton)
         topBar.addView(avatar)
         topBar.addView(titleBox)
-        topBar.addView(roundButton("⚡", "Powers") {
-            startActivity(Intent(this, PowersActivity::class.java))
+        // Call wala nishaan: awaaz se baat shuru (mic khulta hai,
+        // suna hua seedha Jenna ko jata hai).
+        topBar.addView(roundButton("📞", "Voice call") {
+            startListening()
         })
-        topBar.addView(roundButton("⚙", "Settings") {
-            startActivity(Intent(this, SettingsActivity::class.java))
+        topBar.addView(roundButton("⋮", "Menu") {
+            showChatMenu()
         })
         root.addView(topBar)
+        // Header ke neeche halki si lakeer — screen saaf bante.
+        root.addView(android.view.View(this).apply {
+            setBackgroundColor(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            )
+        })
 
         scroller = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
+            // Ghumne wali patti bulbule ke upar neeli lakeer
+            // jaisi lagti thi — band rakho.
+            isVerticalScrollBarEnabled = false
         }
         messagesBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 16, 24, 16)
+            setPadding(dp(16), dp(12), dp(16), dp(16))
         }
         scroller.addView(messagesBox)
-        // Stitch design: beech me "Today" pill.
-        root.addView(TextView(this).apply {
-            text = "Today"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Theme.textMuted)
-            background = Theme.rounded(Theme.surface, 40f)
-            setPadding(36, 12, 36, 12)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = 8
-                bottomMargin = 8
-            }
-        })
+        addTodayPill()
         root.addView(scroller)
 
         statusView = TextView(this).apply {
             text = ""
             textSize = 13f
             setTextColor(Theme.textMuted)
-            setPadding(40, 4, 40, 0)
+            setPadding(dp(20), dp(2), dp(20), 0)
             visibility = android.view.View.GONE
         }
         root.addView(statusView)
@@ -407,17 +399,18 @@ class ChatActivity : Activity() {
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 16, 24, 24)
+            setPadding(dp(12), dp(8), dp(12), dp(12))
         }
         input = EditText(this).apply {
-            hint = "Message Jenna…"
+            hint = "Type a message..."
+            textSize = 16f
             // Lamba message likhne par dabba badhe, phir ghume.
             isSingleLine = false
             maxLines = 4
             setHintTextColor(Theme.textMuted)
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 56f)
-            setPadding(40, 28, 40, 28)
+            background = Theme.rounded(Theme.surface, dpF(28f))
+            setPadding(dp(18), dp(13), dp(18), dp(13))
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
@@ -455,37 +448,35 @@ class ChatActivity : Activity() {
                 }
             }
         })
+        // Design photo jaisa: emoji | dabba | pin | send.
+        val emojiButton = Button(this).apply {
+            text = "😊"
+            textSize = 20f
+            contentDescription = "Emoji"
+            background = null
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            setOnClickListener { showEmojiPicker() }
+        }
         val photoBtn = Button(this).apply {
-            text = "🖼"
-            textSize = 18f
+            text = "📎"
+            textSize = 19f
             contentDescription = "Attach photo or file"
-            setTextColor(Theme.textPrimary)
-            background = Theme.circle(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(112, 112).apply {
-                marginEnd = 16
+            background = null
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(2)
             }
             setOnClickListener { pickAttachment() }
         }
         photoButton = photoBtn
-        val micButton = Button(this).apply {
-            text = "🎙"
-            textSize = 18f
-            contentDescription = "Voice input"
-            setTextColor(Theme.textPrimary)
-            background = Theme.circle(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(112, 112).apply {
-                marginStart = 16
-            }
-            setOnClickListener { startListening() }
-        }
         val sendBtn = Button(this).apply {
             text = "➤"
             textSize = 20f
             contentDescription = "Send"
-            setTextColor(Theme.textPrimary)
+            // Safed gol send, kala nishaan — full black andaaz.
+            setTextColor(Theme.onAccent)
             background = Theme.circle(Theme.sendBlue)
-            layoutParams = LinearLayout.LayoutParams(120, 120).apply {
-                marginStart = 16
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                marginStart = dp(8)
             }
             setOnClickListener {
                 // Jawab chal raha ho toh yahi button ROKO hai.
@@ -498,9 +489,9 @@ class ChatActivity : Activity() {
             }
         }
         sendButton = sendBtn
-        inputRow.addView(photoBtn)
+        inputRow.addView(emojiButton)
         inputRow.addView(input)
-        inputRow.addView(micButton)
+        inputRow.addView(photoBtn)
         inputRow.addView(sendBtn)
         root.addView(inputRow)
         root.addView(NavBar.bar(this, "chat"))
@@ -535,7 +526,7 @@ class ChatActivity : Activity() {
                 if (generation != historyGeneration) return@launch
                 for (row in rows) {
                     if (row.role == "user" || row.role == "assistant") {
-                        addBubble(row.content, fromUser = row.role == "user")
+                        addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt)
                     }
                 }
             } catch (error: CancellationException) {
@@ -555,6 +546,7 @@ class ChatActivity : Activity() {
                 turnJob?.cancel()
                 withContext(Dispatchers.IO) { app.sessions.newSession() }
                 messagesBox.removeAllViews()
+                addTodayPill()
                 paintStatus("")
                 addBubble("New chat started. What can I do for you?", fromUser = false)
             } catch (error: CancellationException) {
@@ -717,6 +709,7 @@ class ChatActivity : Activity() {
                     return@launch
                 }
                 messagesBox.removeAllViews()
+                addTodayPill()
                 paintStatus("")
                 loadHistory()
             } catch (error: CancellationException) {
@@ -753,6 +746,7 @@ class ChatActivity : Activity() {
                             }
                             if (done && wasActive) {
                                 messagesBox.removeAllViews()
+                                addTodayPill()
                                 paintStatus("")
                                 loadHistory()
                             }
@@ -793,7 +787,7 @@ class ChatActivity : Activity() {
         pendingImageBase64 = null
         pendingFileName = null
         pendingFileText = null
-        photoButton?.text = "🖼"
+        photoButton?.text = "📎"
         val marks = buildString {
             if (image != null) append("[Tasveer] ")
             if (fileText != null) {
@@ -879,7 +873,7 @@ class ChatActivity : Activity() {
                 pendingImageBase64 = null
                 pendingFileName = null
                 pendingFileText = null
-                photoButton?.text = "🖼"
+                photoButton?.text = "📎"
                 paintStatus("Attachment removed.")
                 return
             }
@@ -911,7 +905,7 @@ class ChatActivity : Activity() {
             if (pendingImageBase64 != null) {
                 // Dobara dabao = tasveer hata do.
                 pendingImageBase64 = null
-                photoButton?.text = "🖼"
+                photoButton?.text = "📎"
                 paintStatus("Photo removed.")
                 return
             }
@@ -1271,15 +1265,15 @@ class ChatActivity : Activity() {
         try {
             val card = LinearLayout(this@ChatActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                background = Theme.card(36f)
-                setPadding(40, 36, 40, 36)
+                background = Theme.card(dpF(18f))
+                setPadding(dp(18), dp(16), dp(18), dp(16))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = 12
-                    bottomMargin = 12
-                    marginEnd = 60
+                    topMargin = dp(6)
+                    bottomMargin = dp(6)
+                    marginEnd = dp(32)
                 }
             }
             card.addView(TextView(this@ChatActivity).apply {
@@ -1295,7 +1289,7 @@ class ChatActivity : Activity() {
                 }
                 textSize = 13f
                 setTextColor(Theme.textMuted)
-                setPadding(0, 8, 0, 16)
+                setPadding(0, dp(4), 0, dp(8))
             })
             val picked = BooleanArray(options.size)
             var pickedOne = -1
@@ -1305,13 +1299,13 @@ class ChatActivity : Activity() {
                 textSize = 17f
                 isEnabled = false
                 alpha = 0.5f
-                setTextColor(Theme.textPrimary)
-                background = Theme.rounded(Theme.accent, 28f)
-                setPadding(36, 30, 36, 30)
+                setTextColor(Theme.onAccent)
+                background = Theme.rounded(Theme.accent, dpF(16f))
+                setPadding(dp(16), dp(13), dp(16), dp(13))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = 24 }
+                ).apply { topMargin = dp(12) }
             }
             fun refreshSubmit() {
                 val ready = if (multiSelect) {
@@ -1325,10 +1319,11 @@ class ChatActivity : Activity() {
             if (multiSelect) {
                 options.forEachIndexed { index, option ->
                     card.addView(CheckBox(this@ChatActivity).apply {
+                        Theme.tintCompound(this)
                         text = option
                         textSize = 17f
                         setTextColor(Theme.textPrimary)
-                        setPadding(8, 18, 8, 18)
+                        setPadding(dp(4), dp(9), dp(4), dp(9))
                         setOnCheckedChangeListener { _, checked ->
                             picked[index] = checked
                             refreshSubmit()
@@ -1341,10 +1336,11 @@ class ChatActivity : Activity() {
                 }
                 options.forEachIndexed { index, option ->
                     group.addView(RadioButton(this@ChatActivity).apply {
+                        Theme.tintCompound(this)
                         text = option
                         textSize = 17f
                         setTextColor(Theme.textPrimary)
-                        setPadding(8, 18, 8, 18)
+                        setPadding(dp(4), dp(9), dp(4), dp(9))
                         id = index + 1
                     })
                 }
@@ -1392,6 +1388,123 @@ class ChatActivity : Activity() {
         answer.await()
     }
 
+    /** Jenna ki gol anime photo — header aur bulbule ke saath. */
+    private fun jennaAvatar(sizeDp: Int): ImageView =
+        ImageView(this).apply {
+            try {
+                setImageResource(
+                    resources.getIdentifier(
+                        "jenna_face", "drawable", packageName
+                    )
+                )
+            } catch (ignored: Throwable) {
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(
+                    view: android.view.View,
+                    outline: android.graphics.Outline
+                ) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+            clipToOutline = true
+            contentDescription = "Jenna"
+        }
+
+    /** Teen-bindu menu — saare asal kaam, dikhawa nahi. */
+    private fun showChatMenu() {
+        try {
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle("Jenna")
+                .setItems(
+                    arrayOf(
+                        "⚡ Powers", "⚙ Settings",
+                        "New chat", "Old chats"
+                    )
+                ) { _, which ->
+                    try {
+                        when (which) {
+                            0 -> startActivity(
+                                Intent(this, PowersActivity::class.java)
+                            )
+                            1 -> startActivity(
+                                Intent(this, SettingsActivity::class.java)
+                            )
+                            2 -> startNewChat()
+                            else -> showOldChats(deleteMode = false)
+                        }
+                    } catch (error: Throwable) {
+                        addBubble(
+                            "Could not open: ${error.message}",
+                            fromUser = false
+                        )
+                    }
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Emoji button: chuna emoji Message dabbe me jud jata hai. */
+    private fun showEmojiPicker() {
+        try {
+            val emojis = arrayOf(
+                "😊", "😄", "😂", "🥰", "😍", "😘", "😉", "😎",
+                "🤔", "😅", "🙏", "👍", "❤️", "🔥", "🎉", "😴",
+                "😢", "😡", "🤗", "👏", "💯", "✨", "🌙", "☕"
+            )
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle("Emoji")
+                .setItems(emojis) { _, which ->
+                    try {
+                        val at = input.selectionStart
+                            .coerceIn(0, input.text?.length ?: 0)
+                        input.text?.insert(at, emojis[which])
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * "Today" pill chat ke andar sabse upar — pehle yeh screen
+     * par chipki rehti thi aur uske neeche kata bulbula neeli
+     * patti jaisa lagta tha. Ab baatcheet ke saath ghumti hai.
+     */
+    private fun addTodayPill() {
+        try {
+            messagesBox.addView(TextView(this).apply {
+                text = "Today"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(Theme.textMuted)
+                background = Theme.rounded(Theme.surface, dpF(20f))
+                setPadding(dp(14), dp(5), dp(14), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(4)
+                    bottomMargin = dp(10)
+                }
+            })
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun paintBubble(bubble: TextView?, text: String) {
         try {
             // Mood tag kabhi dikhega nahi — streaming/history dono par jaal.
@@ -1401,7 +1514,11 @@ class ChatActivity : Activity() {
         }
     }
 
-    private fun addBubble(text: String, fromUser: Boolean): TextView? {
+    private fun addBubble(
+        text: String,
+        fromUser: Boolean,
+        atMillis: Long = System.currentTimeMillis()
+    ): TextView? {
         return try {
             val bubble = TextView(this).apply {
                 this.text = if (fromUser) text
@@ -1426,21 +1543,67 @@ class ChatActivity : Activity() {
                     true
                 }
                 setTextColor(Theme.textPrimary)
+                // Line ke beech saans — text chipka na lage.
+                setLineSpacing(dpF(3f), 1.15f)
                 background = Theme.bubble(
-                    if (fromUser) Theme.userBubble else Theme.agentBubble
+                    if (fromUser) Theme.userBubble else Theme.agentBubble,
+                    radiusPx = dpF(22f),
+                    fromUser = fromUser
                 )
-                setPadding(36, 24, 36, 24)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            // Design photo jaisa: Jenna ke bulbule ke saath
+            // chhota gol avatar, neeche halka samay; user ke
+            // bulbule ke neeche samay + tick.
+            val timeText = java.text.SimpleDateFormat(
+                "h:mm a", java.util.Locale.US
+            ).format(java.util.Date(atMillis))
+            val column = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (fromUser) Gravity.END else Gravity.START
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            column.addView(bubble)
+            column.addView(TextView(this).apply {
+                this.text = if (fromUser) "$timeText  ✓✓" else timeText
+                textSize = 11f
+                setTextColor(Theme.textMuted)
+                setPadding(dp(6), dp(3), dp(6), 0)
+            })
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = if (fromUser) {
+                    Gravity.END or Gravity.BOTTOM
+                } else {
+                    Gravity.START or Gravity.BOTTOM
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    gravity = if (fromUser) Gravity.END else Gravity.START
-                    topMargin = 10
-                    bottomMargin = 10
-                    if (fromUser) marginStart = 120 else marginEnd = 120
+                    topMargin = dp(5)
+                    bottomMargin = dp(5)
+                    // Dusri taraf khaali jagah — bulbula poori
+                    // chaudai ka dabba na bane.
+                    if (fromUser) marginStart = dp(56)
+                    else marginEnd = dp(40)
                 }
             }
-            messagesBox.addView(bubble)
+            if (!fromUser) {
+                row.addView(jennaAvatar(32).apply {
+                    (layoutParams as LinearLayout.LayoutParams)
+                        .marginEnd = dp(8)
+                })
+            }
+            row.addView(column)
+            messagesBox.addView(row)
             scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
             bubble
         } catch (ignored: Throwable) {

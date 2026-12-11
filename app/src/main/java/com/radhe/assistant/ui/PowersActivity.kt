@@ -44,21 +44,21 @@ class PowersActivity : Activity() {
     )
 
     private val powers = listOf(
-        Power("file", "📄", "#2563EB", "Files",
+        Power("file", "📄", "#262626", "Files",
             "Create, read, edit and search files"),
-        Power("web", "🌐", "#6D28D9", "Web search",
+        Power("web", "🌐", "#262626", "Web search",
             "Search the web and read pages"),
-        Power("memory", "🧠", "#0F766E", "Memory",
+        Power("memory", "🧠", "#262626", "Memory",
             "Remember notes and conversations"),
-        Power("cron", "🕐", "#EA580C", "Scheduled tasks (cron)",
+        Power("cron", "🕐", "#262626", "Scheduled tasks (cron)",
             "Tasks and reminders on time (off = no new ones)"),
-        Power("photo", "🖼", "#C026D3", "Photos",
+        Power("photo", "🖼", "#262626", "Photos",
             "View photos and create images"),
-        Power("voice", "🎙", "#16A34A", "Voice",
+        Power("voice", "🎙", "#262626", "Voice",
             "Speak replies out loud"),
-        Power("terminal", ">_", "#1E3A8A", "Terminal",
+        Power("terminal", ">_", "#262626", "Terminal",
             "Run phone shell commands (you approve each one)"),
-        Power("skills", "⭐", "#CA8A04", "Skills",
+        Power("skills", "⭐", "#262626", "Skills",
             "Create and run skills")
     )
 
@@ -156,6 +156,7 @@ class PowersActivity : Activity() {
             card.addView(texts)
 
             val toggle = Switch(this).apply {
+                Theme.tintSwitch(this)
                 isChecked = power.available &&
                     settings.isPowerEnabled(power.id)
                 isEnabled = power.available

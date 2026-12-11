@@ -55,7 +55,7 @@ class ImageActivity : Activity() {
         root.addView(image)
         val close = Button(this).apply {
             text = "BAND KARO"
-            setTextColor(Theme.textPrimary)
+            setTextColor(Theme.onAccent)
             background = Theme.rounded(Theme.accent, 24f)
             setOnClickListener { finish() }
         }

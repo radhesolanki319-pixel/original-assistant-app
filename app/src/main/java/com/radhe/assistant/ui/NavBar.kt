@@ -9,18 +9,21 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Neeche wali patti — Stitch design (2026-12-11) jaisi:
- * Home / Chat / Powers / Settings har screen par, jo screen
- * khuli hai woh neeli. Tap asal me usi screen par le jata hai.
+ * Neeche wali patti — Home / Chat / Powers / Settings har
+ * screen par, jo screen khuli hai woh safed, baaki grey
+ * (full dark black andaaz, user order 2026-12-11). Tap asal
+ * me usi screen par le jata hai.
  */
 object NavBar {
 
     fun bar(activity: Activity, current: String): LinearLayout {
+        val density = activity.resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density + 0.5f).toInt()
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Theme.surface)
-            setPadding(16, 14, 16, 20)
+            setPadding(dp(8), dp(8), dp(8), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT

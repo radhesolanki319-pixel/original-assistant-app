@@ -233,13 +233,14 @@ class HomeActivity : Activity() {
         fun bigButton(
             label: String,
             color: Int,
+            textColor: Int = Color.WHITE,
             action: () -> Unit
         ) = Button(this).apply {
             text = label
             textSize = 19f
             isAllCaps = false
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(textColor)
             background = Theme.rounded(color, 40f)
             setPadding(32, 40, 32, 40)
             setOnClickListener {
@@ -249,7 +250,7 @@ class HomeActivity : Activity() {
                 }
             }
         }
-        column.addView(bigButton("Chat", Theme.sendBlue) { openChat() }
+        column.addView(bigButton("Chat", Theme.sendBlue, Theme.onAccent) { openChat() }
             .apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,

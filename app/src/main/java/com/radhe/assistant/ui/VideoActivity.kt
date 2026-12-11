@@ -60,7 +60,7 @@ class VideoActivity : Activity() {
         root.addView(video)
         val close = Button(this).apply {
             text = "Close"
-            setTextColor(Theme.textPrimary)
+            setTextColor(Theme.onAccent)
             background = Theme.rounded(Theme.accent, 24f)
             setOnClickListener { finish() }
         }

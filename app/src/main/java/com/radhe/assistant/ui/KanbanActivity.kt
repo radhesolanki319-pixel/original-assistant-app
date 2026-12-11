@@ -89,7 +89,7 @@ class KanbanActivity : Activity() {
         root.addView(titleInput)
         root.addView(Button(this).apply {
             text = "CARD LAGAO"
-            setTextColor(Theme.textPrimary)
+            setTextColor(Theme.onAccent)
             background = Theme.rounded(Theme.accent, 28f)
             setOnClickListener {
                 try {

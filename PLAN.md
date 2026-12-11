@@ -1402,3 +1402,45 @@ install, Jenna ka pehla jawab/chehra/awaaz, aur ab
 koi https file download — teeno par anumati dabba.
 Naya APK alag se nahi bheja gaya (ek-baar-me-sab niyam).
 Phone saboot par fix pehle.
+
+## 45. Chat screen full dark black (v46, 2026-12-11 17:01 user screenshot)
+
+User: "ab is screen ko thik karna hai, bohot gandi dikh rahi
+hai" + apni design photo (saathi-chat andaaz) + rang pakka:
+"gulabi nahi mujhe full dark black chahiye."
+
+- **Full dark black puri app**: peeche #000000, surface/card
+  #161616, user bulbula gehra grey #333333, jawab bulbula
+  #1E1E1E, accent sirf safed, safed dabbe par kala text
+  (Theme.onAccent — Submit/SAVE/Chat/send sab). Neela kahin
+  nahi (grep pakka). Powers icon grey, switch/radio/checkbox
+  safed-grey tint. NavBar khuli screen safed. Purani skins
+  Advanced me waisi hi, stored choice reset nahi; default
+  "dark" = Full Black.
+- **Chat design photo jaisa**: upar gol anime avatar + Jenna
+  + green Online, dayein call nishaan (mic khulta hai, suna
+  hua seedha bheja jata hai) aur teen-bindu menu (Powers/
+  Settings/New chat/Old chats — sab asal). Jenna ke bulbule
+  ke saath chhota gol avatar, neeche halka samay (history me
+  asal createdAt); user bulbula dayein, samay + tick.
+  Neeche emoji button (asal picker, dabbe me judta hai),
+  gol "Type a message..." dabba, attach pin, safed gol send.
+- **Naap theek**: chat ke saare naap dp me (pehle kacche
+  pixel the, isliye chipka lagta tha) — bulbula padding
+  16/12dp, gol kinari 22dp poochh wale kone ke saath, line
+  spacing, bulbulo ke beech 10dp, kinaron se 16dp. "Today"
+  pill chat ke andar ghumti hai (chipki patti + kata bulbula
+  neeli lakeer jaisa lagta tha), scrollbar band.
+- **Persona pakki**: jawab 1-3 chhote vaakya; apni grammar/
+  bhasha/niyam ka bayan chat me kabhi nahi (screenshot me
+  Jenna ne apna lamba bayan diya tha).
+- versionCode 46 / 0.46.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc
+(JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar, .compile-jars)
+compile — exit 0, 636 classes, sirf purani onBackPressed
+warning. Neela hex grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v46 install karke chat
+screen full black + avatar/samay/call/menu/emoji/pin sab
+asal dikhai; Jenna ka jawab chhota aaye, bayan na aaye.

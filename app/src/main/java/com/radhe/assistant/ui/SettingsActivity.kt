@@ -858,7 +858,7 @@ class SettingsActivity : Activity() {
 
         val saveButton = Button(this).apply {
             text = "SAVE"
-            setTextColor(Theme.textPrimary)
+            setTextColor(Theme.onAccent)
             background = Theme.rounded(Theme.accent, 24f)
             setOnClickListener {
                 try {
