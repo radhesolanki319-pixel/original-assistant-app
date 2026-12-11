@@ -1499,6 +1499,152 @@ class ChatActivity : Activity() {
         }
     }
 
+    /**
+     * Chalu baatcheet saada text me Share karo — sirf aakhri
+     * 200 message, kul 60k akshar seema. Key/setting kabhi nahi
+     * jati; bhejna kahan hai, woh user chooser me tay karta hai.
+     */
+    private fun shareCurrentChat() {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                val info = withContext(Dispatchers.IO) {
+                    app.sessions.currentChatInfo()
+                }
+                val messages = withContext(Dispatchers.IO) {
+                    app.sessions.recentMessages(info?.first?.id, 200)
+                }
+                if (messages.isEmpty()) {
+                    addBubble(
+                        "This chat is empty — nothing to share yet.",
+                        fromUser = false
+                    )
+                    return@launch
+                }
+                val title = info?.first?.title?.ifBlank { null }
+                    ?: "Chat with Jenna"
+                val body = StringBuilder()
+                body.append(title).append("\n\n")
+                if ((info?.second ?: 0) > messages.size) {
+                    body.append("(last ").append(messages.size)
+                        .append(" messages)\n\n")
+                }
+                for (message in messages) {
+                    val who = if (message.role == "user") "You" else "Jenna"
+                    body.append(who).append(": ")
+                        .append(message.content.trim()).append("\n\n")
+                }
+                var text = body.toString().trim()
+                if (text.length > 60_000) {
+                    text = "…\n\n" + text.takeLast(59_990)
+                }
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                startActivity(Intent.createChooser(send, "Share this chat"))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                addBubble(
+                    "Chat could not be shared: ${error.message}",
+                    fromUser = false
+                )
+            }
+        }
+    }
+
+    /** Chalu baatcheet ki jaankari — naam, ginati, kab shuru hui. */
+    private fun showChatInfo() {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                val info = withContext(Dispatchers.IO) {
+                    app.sessions.currentChatInfo()
+                }
+                if (info == null) {
+                    addBubble("Chat info is not available.", fromUser = false)
+                    return@launch
+                }
+                val (session, count) = info
+                val name = session.title.ifBlank { "(untitled chat)" }
+                AlertDialog.Builder(
+                    this@ChatActivity,
+                    android.R.style.Theme_Material_Dialog_Alert
+                )
+                    .setTitle("Chat info")
+                    .setMessage(
+                        "Name: $name\n" +
+                            "Messages: $count\n" +
+                            "Started: ${dayLabel(session.createdAt)}\n" +
+                            "Last message: ${dayLabel(session.updatedAt)}"
+                    )
+                    .setPositiveButton("Close", null)
+                    .show()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Chalu baatcheet ke message mitao (naam bana rahega).
+     * Pakki haan ke baad hi; chalta turn pehle rukta hai taaki
+     * aadha jawab mitne ke baad phir na jud jaye.
+     */
+    private fun confirmClearChat() {
+        try {
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle("Clear this chat?")
+                .setMessage(
+                    "All messages in this chat will be deleted " +
+                        "forever. The chat name will stay."
+                )
+                .setPositiveButton("Clear") { _, _ ->
+                    historyGeneration++
+                    scope.launch {
+                        try {
+                            val app = AssistantApp.from(this@ChatActivity)
+                            turnJob?.cancel()
+                            val done = withContext(Dispatchers.IO) {
+                                app.sessions.clearCurrentChat()
+                            }
+                            if (done) {
+                                messagesBox.removeAllViews()
+                                resetHistoryPaging()
+                                addTodayPill()
+                                paintStatus("")
+                                addBubble(
+                                    "Chat cleared. What can I do for you?",
+                                    fromUser = false
+                                )
+                            } else {
+                                addBubble(
+                                    "Chat could not be cleared.",
+                                    fromUser = false
+                                )
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Throwable) {
+                            addBubble(
+                                "Chat could not be cleared: ${error.message}",
+                                fromUser = false
+                            )
+                        }
+                    }
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     /** Teen-bindu menu — saare asal kaam, dikhawa nahi. */
     private fun showChatMenu() {
         try {
@@ -1510,7 +1656,8 @@ class ChatActivity : Activity() {
                 .setItems(
                     arrayOf(
                         "⚡ Powers", "⚙ Settings",
-                        "New chat", "Old chats", "Rename this chat"
+                        "New chat", "Old chats", "Rename this chat",
+                        "Share this chat", "Chat info", "Clear this chat"
                     )
                 ) { _, which ->
                     try {
@@ -1523,7 +1670,10 @@ class ChatActivity : Activity() {
                             )
                             2 -> startNewChat()
                             3 -> showOldChats(deleteMode = false)
-                            else -> askRenameChat()
+                            4 -> askRenameChat()
+                            5 -> shareCurrentChat()
+                            6 -> showChatInfo()
+                            else -> confirmClearChat()
                         }
                     } catch (error: Throwable) {
                         addBubble(

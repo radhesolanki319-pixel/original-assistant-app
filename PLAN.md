@@ -1521,3 +1521,29 @@ abhi bheje nahi gaye, ek-baar-me-sab niyam), chat full
 black, bulbula der tak daba kar Delete, menu se Rename,
 Old chats me taareekh. Naya APK alag se nahi bheja —
 phone parakh ke jawab ke saath ek saath.
+
+## 49. Share / Chat info / Clear chat (v50, 2026-12-11 19:03 run)
+
+- **Share this chat** (teen-bindu menu): chalu baatcheet saada
+  text me share — sirf aakhri 200 message, kul 60k akshar
+  seema, zyada hon toh "(last 200 messages)" saaf likha.
+  Key/setting kabhi nahi jati; kahan bhejna hai user
+  chooser me tay karta hai.
+- **Chat info** (menu): naam, kul message ginati, kab shuru
+  hui, aakhri message kab — sab asal DB se.
+- **Clear this chat** (menu): pakki haan ke baad chalu
+  baatcheet ke saare message mit-te hain, naam bana rehta
+  hai. Chalta turn pehle rukta hai taaki aadha jawab mitne
+  ke baad phir na jud jaye. DB schema bilkul nahi badla —
+  purana data surakshit.
+- versionCode 50 / 0.50.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, sirf purani onBackPressed warning. Saaf key grep: 0.
+CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v50 install (v46-v49 bhi
+abhi bheje nahi gaye, ek-baar-me-sab niyam), chat full
+black, menu se Share/Chat info/Clear. Naya APK alag se
+nahi bheja — phone parakh ke jawab ke saath ek saath.

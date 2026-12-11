@@ -139,6 +139,25 @@ class SessionStore(context: Context) {
         dao.sessionById(id)
     }
 
+    /** Chalu baatcheet + uske kul message ki ginati (Chat info). */
+    suspend fun currentChatInfo(): Pair<SessionEntity, Int>? = quietly {
+        val id = currentSessionId() ?: return@quietly null
+        val session = dao.sessionById(id) ?: return@quietly null
+        session to dao.messageCount(id)
+    }
+
+    /**
+     * Chalu baatcheet ke saare message mitao, baatcheet aur uska
+     * naam bana rahe. Chalta turn rokna screen ka kaam hai —
+     * yaha sirf database saaf hota hai.
+     */
+    suspend fun clearCurrentChat(): Boolean = quietly {
+        val id = currentSessionId() ?: return@quietly false
+        dao.deleteMessages(id)
+        dao.touchSession(id, System.currentTimeMillis())
+        true
+    } ?: false
+
     /** Message yaad me rakho. Galti chup-chaap niglo. */
     suspend fun saveMessage(sessionId: Long?, role: String, content: String) {
         if (sessionId == null || content.isBlank()) return
