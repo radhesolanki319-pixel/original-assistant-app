@@ -150,6 +150,20 @@ class HomeActivity : Activity() {
         })
         column.addView(topBar)
 
+        // Stitch design: Online pill (green dot ke saath).
+        column.addView(TextView(this).apply {
+            text = "●  Online"
+            textSize = 13f
+            setTextColor(Color.parseColor("#4ADE80"))
+            gravity = Gravity.CENTER
+            background = Theme.rounded(Theme.surface, 40f)
+            setPadding(36, 14, 36, 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 36 }
+        })
+
         column.addView(TextView(this).apply {
             text = greeting()
             textSize = 22f
@@ -168,7 +182,7 @@ class HomeActivity : Activity() {
         // Badi gol photo baingani kinari ke saath — asal chehra.
         val ring = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            background = Theme.circle(Theme.violet)
+            background = Theme.rounded(Theme.accent, 64f)
             setPadding(10, 10, 10, 10)
             layoutParams = LinearLayout.LayoutParams(560, 560)
         }
@@ -191,7 +205,7 @@ class HomeActivity : Activity() {
                     view: android.view.View,
                     outline: android.graphics.Outline
                 ) {
-                    outline.setOval(0, 0, view.width, view.height)
+                    outline.setRoundRect(0, 0, view.width, view.height, 56f)
                 }
             }
             clipToOutline = true
@@ -216,18 +230,18 @@ class HomeActivity : Activity() {
             setPadding(0, 0, 0, 48)
         })
 
-        fun bigButton(label: String, action: () -> Unit) = Button(this).apply {
+        fun bigButton(
+            label: String,
+            color: Int,
+            action: () -> Unit
+        ) = Button(this).apply {
             text = label
             textSize = 19f
             isAllCaps = false
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = Theme.rounded(Color.parseColor("#23234A"), 40f)
-            setPadding(48, 36, 48, 36)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 28 }
+            background = Theme.rounded(color, 40f)
+            setPadding(32, 40, 32, 40)
             setOnClickListener {
                 try {
                     action()
@@ -235,16 +249,53 @@ class HomeActivity : Activity() {
                 }
             }
         }
-        column.addView(bigButton("💬   Chat") { openChat() })
-        column.addView(bigButton("🎙   Talk by voice") { openChat(listen = true) })
-        column.addView(bigButton("🧰   Give a task") {
-            openChat(prefill = "Jenna, I have a task: ")
-        })
+        column.addView(bigButton("Chat", Theme.sendBlue) { openChat() }
+            .apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 24 }
+            })
+        val sideRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        sideRow.addView(
+            bigButton("Talk by voice", Theme.surface) {
+                openChat(listen = true)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { marginEnd = 12 }
+            }
+        )
+        sideRow.addView(
+            bigButton("Give a task", Theme.surface) {
+                openChat(prefill = "Jenna, I have a task: ")
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { marginStart = 12 }
+            }
+        )
+        column.addView(sideRow)
 
         val scroller = ScrollView(this).apply {
             setBackgroundColor(Theme.background)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
             addView(column)
         }
-        setContentView(scroller)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.background)
+            addView(scroller)
+            addView(NavBar.bar(this@HomeActivity, "home"))
+        }
+        setContentView(root)
     }
 }

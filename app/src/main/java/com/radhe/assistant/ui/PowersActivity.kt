@@ -108,7 +108,7 @@ class PowersActivity : Activity() {
         column.addView(header)
 
         column.addView(TextView(this).apply {
-            text = "8 powers • tap a switch to turn on/off\n" +
+            text = "Turn capabilities on or off for Jenna.\n" +
                 "Tools of a power that is off are not given to Jenna."
             textSize = 14f
             setTextColor(Theme.textMuted)
@@ -192,8 +192,17 @@ class PowersActivity : Activity() {
 
         val scroller = ScrollView(this).apply {
             setBackgroundColor(Theme.background)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
             addView(column)
         }
-        setContentView(scroller)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.background)
+            addView(scroller)
+            addView(NavBar.bar(this@PowersActivity, "powers"))
+        }
+        setContentView(root)
     }
 }

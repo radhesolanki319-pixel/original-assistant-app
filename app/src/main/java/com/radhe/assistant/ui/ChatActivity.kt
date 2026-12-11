@@ -282,7 +282,7 @@ class ChatActivity : Activity() {
             setTextColor(Theme.textPrimary)
         })
         titleBox.addView(TextView(this).apply {
-            text = "Online • here"
+            text = "● Online"
             textSize = 13f
             setTextColor(Theme.textMuted)
         })
@@ -307,6 +307,23 @@ class ChatActivity : Activity() {
             setPadding(24, 16, 24, 16)
         }
         scroller.addView(messagesBox)
+        // Stitch design: beech me "Today" pill.
+        root.addView(TextView(this).apply {
+            text = "Today"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Theme.textMuted)
+            background = Theme.rounded(Theme.surface, 40f)
+            setPadding(36, 12, 36, 12)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = 8
+                bottomMargin = 8
+            }
+        })
         root.addView(scroller)
 
         statusView = TextView(this).apply {
@@ -324,7 +341,7 @@ class ChatActivity : Activity() {
             setPadding(24, 16, 24, 24)
         }
         input = EditText(this).apply {
-            hint = "Message"
+            hint = "Message Jenna…"
             // Lamba message likhne par dabba badhe, phir ghume.
             isSingleLine = false
             maxLines = 4
@@ -417,6 +434,7 @@ class ChatActivity : Activity() {
         inputRow.addView(micButton)
         inputRow.addView(sendBtn)
         root.addView(inputRow)
+        root.addView(NavBar.bar(this, "chat"))
 
         setContentView(root)
     }

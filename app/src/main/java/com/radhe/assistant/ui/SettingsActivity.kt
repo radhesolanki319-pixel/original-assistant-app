@@ -134,6 +134,15 @@ class SettingsActivity : Activity() {
             setPadding(0, 20, 0, 8)
         })
 
+
+        // Stitch design: group wale naam (Companion / Preferences).
+        fun groupTitle(text: String): TextView = TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            setTextColor(Theme.accent)
+            setPadding(8, 40, 8, 4)
+        }
+
         // Upar wala saar card: asal halat, tap = Powers screen
         // (Anumati/Yaad/Backup ki halat yahi se saaf dikhti hai).
         val summary = LinearLayout(this).apply {
@@ -173,6 +182,11 @@ class SettingsActivity : Activity() {
                 textSize = 14f
                 setTextColor(Theme.textMuted)
             })
+            row.addView(TextView(this).apply {
+                text = "  ›"
+                textSize = 20f
+                setTextColor(Theme.textMuted)
+            })
             summary.addView(row)
         }
         summaryRow("☁", "Provider", settings.providerKind().label)
@@ -199,6 +213,7 @@ class SettingsActivity : Activity() {
             }
         )
         summaryRow("🌙", "Dark mode", "always on")
+        column.addView(groupTitle("Companion"))
         column.addView(summary)
 
         val powersButton = Button(this).apply {
@@ -264,6 +279,7 @@ class SettingsActivity : Activity() {
             startActivity(Intent(this, JobsActivity::class.java))
         }
 
+        column.addView(groupTitle("Preferences"))
         column.addView(label("Provider URL"))
         val urlField = field(
             "https://freellmapi-backup.onrender.com/v1",
@@ -818,14 +834,14 @@ class SettingsActivity : Activity() {
                     Theme.apply(settings.skinId)
                     WakeWordEngine.refresh(this@SettingsActivity)
                     Toast.makeText(
-                        this@SettingsActivity, "Save ho gaya", Toast.LENGTH_SHORT
+                        this@SettingsActivity, "Saved", Toast.LENGTH_SHORT
                     ).show()
                     finish()
                 } catch (error: Throwable) {
                     CrashRecorder.record(this@SettingsActivity, "Settings.save", error)
                     Toast.makeText(
                         this@SettingsActivity,
-                        "Save nahi hua: ${error.message}",
+                        "Could not save: ${error.message}",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -835,8 +851,17 @@ class SettingsActivity : Activity() {
 
         val scroller = ScrollView(this).apply {
             setBackgroundColor(Theme.background)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
             addView(column)
         }
-        setContentView(scroller)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.background)
+            addView(scroller)
+            addView(NavBar.bar(this@SettingsActivity, "settings"))
+        }
+        setContentView(root)
     }
 }

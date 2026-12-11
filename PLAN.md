@@ -1202,3 +1202,12 @@ CI APK push ke baad.
 install, Jenna ka pehla jawab, chehra/awaaz, aur ab koi
 do-raasta wala kaam dekar sawaal-dabba + "usage batao" par
 hisaab. Phone saboot par fix pehle; naya bada phase baaki nahi.
+
+## 38. Stitch design (v37, 2026-12-11)
+- User order: puri Jenna app Google Stitch design ("Jenna Anime AI Chat") jaisi.
+- Rang: dark charcoal-navy (#11131B/#191B23), electric cobalt neela (#2563EB) default skin.
+- Bottom patti Home/Chat/Powers/Settings har screen par (NavBar.kt), khuli screen neeli.
+- Home: Online pill, badi gol-kinari anime photo, chauda neela Chat button, Talk by voice + Give a task side-by-side.
+- Chat: green Online, Today pill, "Message Jenna…" dabba; single saaf chat waisi hi.
+- Powers: "Turn capabilities on or off for Jenna", switch asal, Terminal Coming soon.
+- Settings: Companion/Preferences group naam, summary par › teer; saari settings asal.

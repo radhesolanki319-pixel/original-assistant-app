@@ -9,19 +9,19 @@ import android.graphics.drawable.GradientDrawable
  * sirf rang badalta hai. Default hamesha asal dark ("dark").
  */
 object Theme {
-    var background: Int = Color.BLACK
+    var background: Int = Color.parseColor("#11131B")
         private set
-    var surface: Int = Color.parseColor("#1C1C1E")
+    var surface: Int = Color.parseColor("#191B23")
         private set
-    var userBubble: Int = Color.parseColor("#1E88E5")
+    var userBubble: Int = Color.parseColor("#2563EB")
         private set
-    var agentBubble: Int = Color.parseColor("#2C2C2E")
+    var agentBubble: Int = Color.parseColor("#23252F")
         private set
     var textPrimary: Int = Color.WHITE
         private set
-    var textMuted: Int = Color.parseColor("#9E9E9E")
+    var textMuted: Int = Color.parseColor("#A8ABB8")
         private set
-    var accent: Int = Color.parseColor("#1E88E5")
+    var accent: Int = Color.parseColor("#2563EB")
         private set
 
     data class Skin(val id: String, val label: String)
@@ -42,7 +42,7 @@ object Theme {
                 "hara" -> set("#04120B", "#0E2417", "#2E7D32", "#17301F", "#66BB6A")
                 "gulabi" -> set("#16060F", "#2A1020", "#AD1457", "#38182B", "#F06292")
                 "sunahra" -> set("#140E02", "#2A2008", "#B8860B", "#382D10", "#FFCA28")
-                else -> set("#000000", "#1C1C1E", "#1E88E5", "#2C2C2E", "#1E88E5")
+                else -> set("#11131B", "#191B23", "#2563EB", "#23252F", "#2563EB")
             }
         } catch (ignored: Throwable) {
         }
@@ -55,7 +55,7 @@ object Theme {
         agentBubble = Color.parseColor(agent)
         accent = Color.parseColor(acc)
         textPrimary = Color.WHITE
-        textMuted = Color.parseColor("#9E9E9E")
+        textMuted = Color.parseColor("#A8ABB8")
     }
 
     fun bubble(color: Int): GradientDrawable =
@@ -66,8 +66,8 @@ object Theme {
         }
 
     /** Design (2026-12-11): gehra baingani rang, card, gol button. */
-    val violet: Int = Color.parseColor("#7C6CF0")
-    val card: Int = Color.parseColor("#17171F")
+    val violet: Int = Color.parseColor("#B4C5FF")
+    val card: Int = Color.parseColor("#191B23")
     val sendBlue: Int = Color.parseColor("#2563EB")
 
     fun card(radius: Float = 36f): GradientDrawable =
@@ -75,7 +75,7 @@ object Theme {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
             setColor(card)
-            setStroke(2, Color.parseColor("#2A2A35"))
+            setStroke(2, Color.parseColor("#2E3039"))
         }
 
     fun circle(color: Int): GradientDrawable =
