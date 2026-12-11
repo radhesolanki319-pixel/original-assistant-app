@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.agent.JennaPersona
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.voice.VoiceEngine
@@ -48,7 +49,6 @@ class ChatActivity : Activity() {
     private var statusView: TextView? = null
     private var sendButton: Button? = null
     private var photoButton: Button? = null
-    private var fileButton: Button? = null
 
     /** Bhejne ke liye taiyaar tasveer (chhoti JPEG, base64). */
     @Volatile
@@ -154,7 +154,21 @@ class ChatActivity : Activity() {
             val command = intent.getStringExtra(EXTRA_WAKE_COMMAND)
             val listen = intent.getBooleanExtra(EXTRA_WAKE_LISTEN, false)
             val prefill = intent.getStringExtra(EXTRA_PREFILL)
-            if (command == null && !listen && prefill.isNullOrBlank()) return
+            val newChat = intent.getBooleanExtra(EXTRA_NEW_CHAT, false)
+            val oldChats = intent.getBooleanExtra(EXTRA_OLD_CHATS, false)
+            if (command == null && !listen && prefill.isNullOrBlank() &&
+                !newChat && !oldChats
+            ) return
+            intent.removeExtra(EXTRA_NEW_CHAT)
+            intent.removeExtra(EXTRA_OLD_CHATS)
+            if (newChat) {
+                startNewChat()
+                return
+            }
+            if (oldChats) {
+                showOldChats(deleteMode = false)
+                return
+            }
             intent.removeExtra(EXTRA_WAKE_COMMAND)
             intent.removeExtra(EXTRA_WAKE_LISTEN)
             intent.removeExtra(EXTRA_PREFILL)
@@ -224,7 +238,7 @@ class ChatActivity : Activity() {
                 try {
                     action()
                 } catch (error: Throwable) {
-                    addBubble("$desc nahi khula: ${error.message}", fromUser = false)
+                    addBubble("$desc could not open: ${error.message}", fromUser = false)
                 }
             }
         }
@@ -282,79 +296,6 @@ class ChatActivity : Activity() {
             startActivity(Intent(this, SettingsActivity::class.java))
         })
         root.addView(topBar)
-
-        val sessionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(32, 0, 32, 12)
-        }
-        val newChatButton = Button(this).apply {
-            text = "NEW CHAT"
-            setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-            )
-            setOnClickListener { startNewChat() }
-        }
-        val oldChatsButton = Button(this).apply {
-            text = "OLD CHATS"
-            setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-            )
-            setOnClickListener { showOldChats(deleteMode = false) }
-        }
-        val attachFileButton = Button(this).apply {
-            text = "FILE"
-            setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f
-            )
-            setOnClickListener { pickFile() }
-        }
-        fileButton = attachFileButton
-        val boardButton = Button(this).apply {
-            text = "BOARD"
-            setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f
-            )
-            setOnClickListener {
-                try {
-                    startActivity(
-                        Intent(this@ChatActivity, KanbanActivity::class.java)
-                    )
-                } catch (error: Throwable) {
-                    addBubble("Board nahi khula: ${error.message}", fromUser = false)
-                }
-            }
-        }
-        val jobsButton = Button(this).apply {
-            text = "JOBS"
-            setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f
-            )
-            setOnClickListener {
-                try {
-                    startActivity(
-                        Intent(this@ChatActivity, JobsActivity::class.java)
-                    )
-                } catch (error: Throwable) {
-                    addBubble("Jobs nahi khula: ${error.message}", fromUser = false)
-                }
-            }
-        }
-        sessionRow.addView(newChatButton)
-        sessionRow.addView(oldChatsButton)
-        sessionRow.addView(boardButton)
-        sessionRow.addView(jobsButton)
-        sessionRow.addView(attachFileButton)
-        root.addView(sessionRow)
 
         scroller = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -431,13 +372,13 @@ class ChatActivity : Activity() {
         val photoBtn = Button(this).apply {
             text = "🖼"
             textSize = 18f
-            contentDescription = "Send a photo"
+            contentDescription = "Attach photo or file"
             setTextColor(Theme.textPrimary)
             background = Theme.circle(Theme.surface)
             layoutParams = LinearLayout.LayoutParams(112, 112).apply {
                 marginEnd = 16
             }
-            setOnClickListener { pickPhoto() }
+            setOnClickListener { pickAttachment() }
         }
         photoButton = photoBtn
         val micButton = Button(this).apply {
@@ -528,11 +469,11 @@ class ChatActivity : Activity() {
                 withContext(Dispatchers.IO) { app.sessions.newSession() }
                 messagesBox.removeAllViews()
                 paintStatus("")
-                addBubble("Nayi baatcheet shuru. Bolo, kya kaam hai?", fromUser = false)
+                addBubble("New chat started. What can I do for you?", fromUser = false)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                addBubble("Nayi chat nahi bani: ${error.message}", fromUser = false)
+                addBubble("New chat could not start: ${error.message}", fromUser = false)
             }
         }
     }
@@ -550,13 +491,13 @@ class ChatActivity : Activity() {
                     app.sessions.listSessions(50)
                 }
                 if (sessions.isEmpty()) {
-                    addBubble("Abhi koi purani baatcheet nahi hai.", fromUser = false)
+                    addBubble("No old chats yet.", fromUser = false)
                     return@launch
                 }
                 val activeId = app.sessions.activeSessionId()
                 val labels = sessions.map { session ->
-                    val name = session.title.ifBlank { "(bina naam ki baatcheet)" }
-                    val mark = if (session.id == activeId) "  ● chalu" else ""
+                    val name = session.title.ifBlank { "(untitled chat)" }
+                    val mark = if (session.id == activeId) "  ● current" else ""
                     name + mark
                 }.toTypedArray()
                 val builder = AlertDialog.Builder(
@@ -564,8 +505,8 @@ class ChatActivity : Activity() {
                     android.R.style.Theme_Material_Dialog_Alert
                 )
                     .setTitle(
-                        if (deleteMode) "Kaunsi baatcheet mitau?"
-                        else "Purani baatcheet"
+                        if (deleteMode) "Delete which chat?"
+                        else "Old chats"
                     )
                     .setItems(labels) { _, which ->
                         val chosen = sessions[which]
@@ -575,12 +516,12 @@ class ChatActivity : Activity() {
                             openChat(chosen.id)
                         }
                     }
-                    .setNegativeButton("BAND KARO", null)
+                    .setNegativeButton("Close", null)
                 if (!deleteMode) {
-                    builder.setNeutralButton("MITANA HAI") { _, _ ->
+                    builder.setNeutralButton("Delete") { _, _ ->
                         showOldChats(deleteMode = true)
                     }
-                    builder.setPositiveButton("KHOJO") { _, _ ->
+                    builder.setPositiveButton("Search") { _, _ ->
                         askSearchChats()
                     }
                 }
@@ -588,7 +529,7 @@ class ChatActivity : Activity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                addBubble("Purani baatcheet nahi khuli: ${error.message}", fromUser = false)
+                addBubble("Old chats could not open: ${error.message}", fromUser = false)
             }
         }
     }
@@ -597,7 +538,7 @@ class ChatActivity : Activity() {
     private fun askSearchChats() {
         try {
             val field = EditText(this).apply {
-                hint = "Kya dhoondna hai?"
+                hint = "Search chats"
                 setTextColor(Theme.textPrimary)
                 setHintTextColor(Theme.textMuted)
             }
@@ -605,13 +546,13 @@ class ChatActivity : Activity() {
                 this,
                 android.R.style.Theme_Material_Dialog_Alert
             )
-                .setTitle("Baatcheet me khojo")
+                .setTitle("Search chats")
                 .setView(field)
-                .setPositiveButton("KHOJO") { _, _ ->
+                .setPositiveButton("Search") { _, _ ->
                     val query = field.text?.toString()?.trim().orEmpty()
                     if (query.isNotEmpty()) searchChats(query)
                 }
-                .setNegativeButton("BAND KARO", null)
+                .setNegativeButton("Close", null)
                 .show()
         } catch (ignored: Throwable) {
         }
@@ -645,13 +586,13 @@ class ChatActivity : Activity() {
                         val snippet = hit.content
                             .replace(Regex("\\s+"), " ").take(70)
                         found[hit.sessionId] =
-                            (title ?: "(bina naam ki baatcheet)") +
+                            (title ?: "(untitled chat)") +
                             "\n…$snippet…"
                     }
                 }
                 if (found.isEmpty()) {
                     addBubble(
-                        "\"$query\" kisi baatcheet me nahi mila.",
+                        "No chat found for \"$query\".",
                         fromUser = false
                     )
                     return@launch
@@ -662,14 +603,14 @@ class ChatActivity : Activity() {
                     this@ChatActivity,
                     android.R.style.Theme_Material_Dialog_Alert
                 )
-                    .setTitle("\"$query\" — ${ids.size} baatcheet mili")
+                    .setTitle("\"$query\" — ${ids.size} chats found")
                     .setItems(labels) { _, which -> openChat(ids[which]) }
-                    .setNegativeButton("BAND KARO", null)
+                    .setNegativeButton("Close", null)
                     .show()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                addBubble("Khoj nahi hui: ${error.message}", fromUser = false)
+                addBubble("Search failed: ${error.message}", fromUser = false)
             }
         }
     }
@@ -685,7 +626,7 @@ class ChatActivity : Activity() {
                     app.sessions.switchTo(sessionId)
                 }
                 if (!opened) {
-                    addBubble("Woh baatcheet nahi mili.", fromUser = false)
+                    addBubble("That chat was not found.", fromUser = false)
                     return@launch
                 }
                 messagesBox.removeAllViews()
@@ -694,7 +635,7 @@ class ChatActivity : Activity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                addBubble("Baatcheet nahi khuli: ${error.message}", fromUser = false)
+                addBubble("Chat could not open: ${error.message}", fromUser = false)
             }
         }
     }
@@ -706,13 +647,12 @@ class ChatActivity : Activity() {
                 this,
                 android.R.style.Theme_Material_Dialog_Alert
             )
-                .setTitle("Baatcheet mitau?")
+                .setTitle("Delete this chat?")
                 .setMessage(
-                    "\"${title.ifBlank { "Bina naam ki baatcheet" }}\" " +
-                        "aur uske saare message hamesha ke liye mit " +
-                        "jayenge. Wapas nahi aayenge."
+                    "\"${title.ifBlank { "Untitled chat" }}\" and all its " +
+                        "messages will be deleted forever."
                 )
-                .setPositiveButton("HAAN, MITAO") { _, _ ->
+                .setPositiveButton("Delete") { _, _ ->
                     scope.launch {
                         try {
                             val app = AssistantApp.from(this@ChatActivity)
@@ -730,21 +670,21 @@ class ChatActivity : Activity() {
                                 loadHistory()
                             }
                             addBubble(
-                                if (done) "Baatcheet mita di."
-                                else "Baatcheet nahi miti.",
+                                if (done) "Chat deleted."
+                                else "Chat could not be deleted.",
                                 fromUser = false
                             )
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Throwable) {
                             addBubble(
-                                "Baatcheet nahi miti: ${error.message}",
+                                "Chat could not be deleted: ${error.message}",
                                 fromUser = false
                             )
                         }
                     }
                 }
-                .setNegativeButton("NAHI", null)
+                .setNegativeButton("Cancel", null)
                 .show()
         } catch (ignored: Throwable) {
         }
@@ -767,7 +707,6 @@ class ChatActivity : Activity() {
         pendingFileName = null
         pendingFileText = null
         photoButton?.text = "🖼"
-        fileButton?.text = "FILE"
         val marks = buildString {
             if (image != null) append("[Tasveer] ")
             if (fileText != null) {
@@ -785,7 +724,7 @@ class ChatActivity : Activity() {
         val replyBubble = addBubble("…", fromUser = false)
         // Cold-start par server jagte ek minute lag sakta hai —
         // pehle se batao, warna user dobara bhej kar turn rok deta hai.
-        paintStatus("Soch rahi hu… server jag raha ho toh ek minute lag sakta hai")
+        paintStatus("Thinking… the server may take a minute to wake up")
         val streamed = StringBuilder()
         var firstPieceSeen = false
         var lastPaintAt = 0L
@@ -846,6 +785,31 @@ class ChatActivity : Activity() {
     }
 
     /** Tasveer chuno — phone ki apni gallery screen se. */
+    /** Attach button: photo ya text file — chat screen par sirf ek gol button. */
+    private fun pickAttachment() {
+        try {
+            if (pendingImageBase64 != null || pendingFileText != null) {
+                pendingImageBase64 = null
+                pendingFileName = null
+                pendingFileText = null
+                photoButton?.text = "🖼"
+                paintStatus("Attachment removed.")
+                return
+            }
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle("Attach")
+                .setItems(arrayOf("Photo", "Text file")) { _, which ->
+                    if (which == 0) pickPhoto() else pickFile()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun pickPhoto() {
         try {
             // Powers screen me Photo band hai toh yaha bhi band.
@@ -861,7 +825,7 @@ class ChatActivity : Activity() {
                 // Dobara dabao = tasveer hata do.
                 pendingImageBase64 = null
                 photoButton?.text = "🖼"
-                paintStatus("Tasveer hata di.")
+                paintStatus("Photo removed.")
                 return
             }
             val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -872,7 +836,7 @@ class ChatActivity : Activity() {
             startActivityForResult(intent, REQUEST_PHOTO)
         } catch (error: Throwable) {
             addBubble(
-                "Tasveer wali screen nahi khuli: ${error.message}",
+                "Photo picker could not open: ${error.message}",
                 fromUser = false
             )
         }
@@ -885,7 +849,7 @@ class ChatActivity : Activity() {
      * Ghumav (EXIF) bhi seedha karo. Har raasta Throwable jaal me.
      */
     private fun preparePhoto(uri: android.net.Uri) {
-        paintStatus("Tasveer taiyaar kar rahi hu…")
+        paintStatus("Preparing photo…")
         scope.launch {
             try {
                 val encoded = withContext(Dispatchers.IO) {
@@ -894,16 +858,14 @@ class ChatActivity : Activity() {
                 if (encoded == null) {
                     paintStatus("")
                     addBubble(
-                        "Yeh tasveer padh nahi payi — dusri tasveer " +
-                            "chun kar dekho.",
+                        "Could not read that photo — try another one.",
                         fromUser = false
                     )
                 } else {
                     pendingImageBase64 = encoded
                     photoButton?.text = "✓"
                     paintStatus(
-                        "Tasveer lag gayi — ab sawaal likh kar BHEJO " +
-                            "dabao (sirf BHEJO bhi chalega)."
+                        "Photo attached — write your question and tap send."
                     )
                 }
             } catch (error: CancellationException) {
@@ -911,7 +873,7 @@ class ChatActivity : Activity() {
             } catch (error: Throwable) {
                 paintStatus("")
                 addBubble(
-                    "Tasveer taiyaar nahi hui: ${error.message}",
+                    "Photo could not be prepared: ${error.message}",
                     fromUser = false
                 )
             }
@@ -1023,8 +985,7 @@ class ChatActivity : Activity() {
                 // Dobara dabao = file hata do.
                 pendingFileName = null
                 pendingFileText = null
-                fileButton?.text = "FILE"
-                paintStatus("File hata di.")
+                        paintStatus("File removed.")
                 return
             }
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -1035,7 +996,7 @@ class ChatActivity : Activity() {
             startActivityForResult(intent, REQUEST_FILE)
         } catch (error: Throwable) {
             addBubble(
-                "File wali screen nahi khuli: ${error.message}",
+                "File picker could not open: ${error.message}",
                 fromUser = false
             )
         }
@@ -1049,7 +1010,7 @@ class ChatActivity : Activity() {
      * jata hai, chup-chaap nahi.
      */
     private fun prepareFile(uri: android.net.Uri) {
-        paintStatus("File padh rahi hu…")
+        paintStatus("Reading file…")
         scope.launch {
             try {
                 val prepared = withContext(Dispatchers.IO) {
@@ -1058,21 +1019,19 @@ class ChatActivity : Activity() {
                 paintStatus("")
                 if (prepared == null) {
                     addBubble(
-                        "Yeh file text wali nahi lagti — PDF ya " +
-                            "photo ka text main yaha se nahi nikal " +
-                            "sakti. Photo/screenshot ke liye TASVEER " +
-                            "button hai; text file (txt, md, json, " +
-                            "csv, log, code) chun kar dekho.",
+                        "That file does not look like text — I cannot read " +
+                            "PDF or photo text from here. Use the attach " +
+                            "button for a photo, or pick a text file " +
+                            "(txt, md, json, csv, log, code).",
                         fromUser = false
                     )
                 } else {
                     pendingFileName = prepared.first
                     pendingFileText = prepared.second
-                    fileButton?.text = "FILE ✓"
+                    photoButton?.text = "✓"
                     paintStatus(
-                        "File lag gayi (${prepared.first}) — ab " +
-                            "sawaal likh kar BHEJO dabao (sirf BHEJO " +
-                            "bhi chalega)."
+                        "File attached (${prepared.first}) — write your " +
+                            "question and tap send."
                     )
                 }
             } catch (error: CancellationException) {
@@ -1080,7 +1039,7 @@ class ChatActivity : Activity() {
             } catch (error: Throwable) {
                 paintStatus("")
                 addBubble(
-                    "File nahi padhi gayi: ${error.message}",
+                    "File could not be read: ${error.message}",
                     fromUser = false
                 )
             }
@@ -1147,14 +1106,14 @@ class ChatActivity : Activity() {
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo, sun rahi hu…")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now…")
             }
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_SPEECH)
         } catch (error: Throwable) {
             addBubble(
-                "Mic nahi khula — phone me awaaz pehchan (Google app) " +
-                    "chahiye. Wajah: ${error.message}",
+                "Mic could not open — speech recognition (Google app) " +
+                    "is needed. Reason: ${error.message}",
                 fromUser = false
             )
         }
@@ -1199,7 +1158,7 @@ class ChatActivity : Activity() {
     }
 
     private fun errorText(error: Throwable): String = buildString {
-        append("Jawab nahi aaya — galti: ")
+        append("No reply — error: ")
         append(error.javaClass.simpleName)
         append(": ").append(error.message ?: "")
         error.cause?.let { cause ->
@@ -1211,7 +1170,8 @@ class ChatActivity : Activity() {
 
     private fun paintBubble(bubble: TextView?, text: String) {
         try {
-            bubble?.text = text
+            // Mood tag kabhi dikhega nahi — streaming/history dono par jaal.
+            bubble?.text = JennaPersona.stripAllMoodTags(text)
             scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
         } catch (ignored: Throwable) {
         }
@@ -1220,7 +1180,8 @@ class ChatActivity : Activity() {
     private fun addBubble(text: String, fromUser: Boolean): TextView? {
         return try {
             val bubble = TextView(this).apply {
-                this.text = text
+                this.text = if (fromUser) text
+                else JennaPersona.stripAllMoodTags(text)
                 textSize = 16f
                 // Der tak dabao toh bulbula copy — galti ki
                 // wajah ya jawab aage bhejne ke kaam aayega.
@@ -1234,7 +1195,7 @@ class ChatActivity : Activity() {
                                 "Jenna", (view as TextView).text
                             )
                         )
-                        paintStatus("Copy ho gaya.")
+                        paintStatus("Copied.")
                         view.postDelayed({ paintStatus("") }, 1500L)
                     } catch (ignored: Throwable) {
                     }
@@ -1272,5 +1233,7 @@ class ChatActivity : Activity() {
         const val EXTRA_WAKE_COMMAND = "wake_command"
         const val EXTRA_WAKE_LISTEN = "wake_listen"
         const val EXTRA_PREFILL = "prefill"
+        const val EXTRA_NEW_CHAT = "new_chat"
+        const val EXTRA_OLD_CHATS = "old_chats"
     }
 }

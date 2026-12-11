@@ -223,6 +223,47 @@ class SettingsActivity : Activity() {
         }
         column.addView(powersButton)
 
+        // Chat screen saaf hai (single chat) — Board/Jobs/Chats yaha milte hain.
+        fun navButton(label: String, action: () -> Unit) {
+            val button = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 17f
+                setTextColor(Theme.textPrimary)
+                background = Theme.card(32f)
+                setPadding(36, 32, 36, 32)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = 16 }
+                setOnClickListener {
+                    try {
+                        action()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            column.addView(button)
+        }
+        navButton("New chat") {
+            startActivity(
+                Intent(this, ChatActivity::class.java)
+                    .putExtra(ChatActivity.EXTRA_NEW_CHAT, true)
+            )
+        }
+        navButton("Old chats") {
+            startActivity(
+                Intent(this, ChatActivity::class.java)
+                    .putExtra(ChatActivity.EXTRA_OLD_CHATS, true)
+            )
+        }
+        navButton("Board") {
+            startActivity(Intent(this, KanbanActivity::class.java))
+        }
+        navButton("Jobs") {
+            startActivity(Intent(this, JobsActivity::class.java))
+        }
+
         column.addView(label("Provider URL"))
         val urlField = field(
             "https://freellmapi-backup.onrender.com/v1",

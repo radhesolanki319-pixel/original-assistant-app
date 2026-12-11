@@ -21,7 +21,7 @@ object JennaPersona {
     /** Mood tag ke pakke naam (Rin se). */
     val MOODS = listOf("khush", "gussa", "sharma", "udaas", "pyaar", "normal")
 
-    private val MOOD_TAG = Regex("""^\s*\[mood:\s*([a-zA-Z]+)\s*\]\s*""")
+    private val MOOD_TAG = Regex("""^\s*\[mood:\s*([a-zA-Z]+)\s*\]\s*""", RegexOption.IGNORE_CASE)
 
     /** Jawab ke shuru ka mood tag nikalo; na mile toh null. */
     fun extractMood(text: String): String? {
@@ -35,7 +35,7 @@ object JennaPersona {
         text.replaceFirst(MOOD_TAG, "")
 
     private val MOOD_TAG_ANYWHERE =
-        Regex("""\[mood:\s*[a-zA-Z]+\s*\]\s*""")
+        Regex("""\[mood:\s*[a-zA-Z]+\s*\]\s*""", RegexOption.IGNORE_CASE)
 
     /**
      * Beech me ghusa mood tag bhi hatao (tool round ke baad model
