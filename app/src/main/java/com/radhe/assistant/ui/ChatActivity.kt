@@ -71,6 +71,9 @@ class ChatActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
 
+    /** Aakhri bheja sawaal — jawab fail ho toh ek-tap dobara. */
+    private var lastSentText: String? = null
+
     /**
      * History paint ki peedhi: naya message / nayi chat / purani
      * chat khulne par badh jati hai. Peeche se aayi purani
@@ -526,7 +529,7 @@ class ChatActivity : Activity() {
                 if (generation != historyGeneration) return@launch
                 for (row in rows) {
                     if (row.role == "user" || row.role == "assistant") {
-                        addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt)
+                        addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true)
                     }
                 }
             } catch (error: CancellationException) {
@@ -795,6 +798,7 @@ class ChatActivity : Activity() {
             }
         }
         addBubble(marks + text, fromUser = true)
+        lastSentText = text
 
         val app = AssistantApp.from(this)
         // Naya message chat ke purane turn ko rok deta hai.
@@ -855,6 +859,7 @@ class ChatActivity : Activity() {
                 paintStatus("")
                 CrashRecorder.record(this@ChatActivity, "sendCurrentMessage", error)
                 paintBubble(replyBubble, errorText(error))
+                addRetryButton()
             } finally {
                 // Sirf apna turn button wapas kare — naya turn
                 // chal raha ho toh uska ROKO na mite.
@@ -1505,11 +1510,132 @@ class ChatActivity : Activity() {
         }
     }
 
+    /** User neeche ke paas hai kya — upar purana padh raha ho toh
+     *  streaming jawab screen ko neeche kheench kar tang na kare. */
+    private fun nearBottom(): Boolean = try {
+        val child = scroller.getChildAt(0)
+        child == null || scroller.scrollY + scroller.height >=
+            child.height - dp(320)
+    } catch (ignored: Throwable) {
+        true
+    }
+
+    private fun scrollDown(force: Boolean) {
+        try {
+            if (force || nearBottom()) {
+                scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Jawab fail ho toh sawaal ke neeche ek-tap "Try again". */
+    private fun addRetryButton() {
+        try {
+            val question = lastSentText ?: return
+            val button = Button(this).apply {
+                text = "↻  Try again"
+                isAllCaps = false
+                textSize = 15f
+                setTextColor(Theme.textPrimary)
+                background = Theme.rounded(Theme.surface, dpF(20f))
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = Gravity.START
+                    marginStart = dp(40)
+                    topMargin = dp(2)
+                    bottomMargin = dp(8)
+                }
+                setOnClickListener {
+                    try {
+                        messagesBox.removeView(this)
+                        input.setText(question)
+                        sendCurrentMessage()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            messagesBox.addView(button)
+            scrollDown(force = false)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Bulbula der tak dabao: Copy / Share / Speak / Send again. */
+    private fun showBubbleMenu(text: String, fromUser: Boolean) {
+        try {
+            val plain = text.startsWith("[Tasveer]") ||
+                text.startsWith("[File:")
+            val items = if (fromUser) {
+                arrayOf("Copy", "Share", "Edit and send again")
+            } else {
+                arrayOf("Copy", "Share", "Speak")
+            }
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setItems(items) { _, which ->
+                    try {
+                        when (which) {
+                            0 -> {
+                                val clipboard = getSystemService(
+                                    android.content.ClipboardManager::class.java
+                                )
+                                clipboard?.setPrimaryClip(
+                                    android.content.ClipData
+                                        .newPlainText("Jenna", text)
+                                )
+                                paintStatus("Copied.")
+                                statusView?.postDelayed(
+                                    { paintStatus("") }, 1500L
+                                )
+                            }
+                            1 -> {
+                                val share = Intent(Intent.ACTION_SEND)
+                                    .setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TEXT, text)
+                                startActivity(
+                                    Intent.createChooser(share, "Share")
+                                )
+                            }
+                            else -> if (fromUser) {
+                                // Tasveer/file wala sawaal dobara
+                                // attach ke bina seedha nahi jayega —
+                                // dabbe me bhar do, user tay kare.
+                                input.setText(
+                                    if (plain) "" else text
+                                )
+                                input.setSelection(
+                                    input.text?.length ?: 0
+                                )
+                                if (plain) {
+                                    paintStatus(
+                                        "Attach the photo/file again, " +
+                                            "then write your question."
+                                    )
+                                }
+                            } else {
+                                VoiceEngine.speak(this, text)
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun paintBubble(bubble: TextView?, text: String) {
         try {
             // Mood tag kabhi dikhega nahi — streaming/history dono par jaal.
             bubble?.text = JennaPersona.cleanForChat(text)
-            scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
+            scrollDown(force = false)
         } catch (ignored: Throwable) {
         }
     }
@@ -1517,29 +1643,21 @@ class ChatActivity : Activity() {
     private fun addBubble(
         text: String,
         fromUser: Boolean,
-        atMillis: Long = System.currentTimeMillis()
+        atMillis: Long = System.currentTimeMillis(),
+        forceScroll: Boolean = fromUser
     ): TextView? {
         return try {
             val bubble = TextView(this).apply {
                 this.text = if (fromUser) text
                 else JennaPersona.cleanForChat(text)
                 textSize = 16f
-                // Der tak dabao toh bulbula copy — galti ki
-                // wajah ya jawab aage bhejne ke kaam aayega.
+                // Der tak dabao toh menu: Copy/Share/Speak,
+                // apne sawaal par Edit and send again.
                 setOnLongClickListener { view ->
-                    try {
-                        val clipboard = getSystemService(
-                            android.content.ClipboardManager::class.java
-                        )
-                        clipboard?.setPrimaryClip(
-                            android.content.ClipData.newPlainText(
-                                "Jenna", (view as TextView).text
-                            )
-                        )
-                        paintStatus("Copied.")
-                        view.postDelayed({ paintStatus("") }, 1500L)
-                    } catch (ignored: Throwable) {
-                    }
+                    showBubbleMenu(
+                        (view as TextView).text?.toString().orEmpty(),
+                        fromUser
+                    )
                     true
                 }
                 setTextColor(Theme.textPrimary)
@@ -1604,7 +1722,7 @@ class ChatActivity : Activity() {
             }
             row.addView(column)
             messagesBox.addView(row)
-            scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
+            scrollDown(force = forceScroll)
             bubble
         } catch (ignored: Throwable) {
             null

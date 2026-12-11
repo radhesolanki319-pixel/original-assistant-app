@@ -1444,3 +1444,29 @@ warning. Neela hex grep: 0. CI APK push ke baad.
 **WAITING_USER:** phone parakh — v46 install karke chat
 screen full black + avatar/samay/call/menu/emoji/pin sab
 asal dikhai; Jenna ka jawab chhota aaye, bayan na aaye.
+
+## 46. Bulbula menu + Try again + scroll samajh (v47, 2026-12-11 17:33 run)
+
+- **Bulbula der tak dabao = menu**: Copy / Share, Jenna ke
+  jawab par Speak (awaaz me suno), apne sawaal par
+  "Edit and send again" (dabbe me bhar jata hai; tasveer/file
+  wale sawaal par attach dobara karne ki saaf khabar).
+  Pehle der tak dabane se sirf copy hota tha.
+- **Try again button**: jawab fail ho (server/network) toh
+  galti wale bulbule ke neeche "↻ Try again" — ek tap me wahi
+  sawaal dobara jata hai, dobara likhna nahi padta.
+- **Scroll samajh**: streaming jawab aate samay user upar
+  purani baat padh raha ho toh screen neeche nahi kheenchti;
+  neeche ke paas ho tabhi saath-saath ghumti hai. Apna bheja
+  message aur history khulna hamesha neeche le jata hai.
+- versionCode 47 / 0.47.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc
+(JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar, .compile-jars)
+compile — exit 0, 636 classes, sirf purani onBackPressed
+warning. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v47 install, chat full
+black, bulbula menu, galti par Try again, upar padhte samay
+streaming screen na kheenche. Naya APK alag se nahi bheja
+(ek-baar-me-sab niyam) — phone parakh ke jawab ke saath.
