@@ -1,0 +1,175 @@
+package com.radhe.assistant.mcp
+
+import android.content.Context
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.tools.ApprovalGate
+import com.radhe.assistant.tools.Tool
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * MCP server darwaza — dusri apps (ya computer ke tools, tunnel
+ * se) is app ke auzaar MCP tareeke se chala sakti hain.
+ * Gateway par POST /mcp, JSON-RPC 2.0, wahi token, sirf
+ * 127.0.0.1 (GatewayServer bandhta hai).
+ *
+ * Suraksha:
+ * - Khatarnak tool par wahi anumati gate: chat screen khuli ho
+ *   toh dabba, warna seedha mana — bina dekhe khatarnak kaam
+ *   bahar se kabhi nahi.
+ * - Model-kharcha wale tool (delegate/plan/ask_models), server/
+ *   plugin jodna-hatana, bolna, aur bahari mcp__/plugin__ tool
+ *   yaha nahi diye jate (ghumav/kharcha rokne ke liye).
+ * - Natija seema-band; galti isError ke saath, app kabhi nahi girti.
+ */
+object McpServerEndpoint {
+
+    private val hidden = setOf(
+        "delegate_task", "make_plan", "ask_models",
+        "mcp_add", "mcp_remove", "mcp_refresh",
+        "plugin_install", "plugin_remove",
+        "speak", "stop_speaking", "self_test"
+    )
+
+    private fun exposed(context: Context): List<Tool> = try {
+        AssistantApp.from(context).tools.all().filter { tool ->
+            tool.name !in hidden &&
+                !tool.name.startsWith("mcp__") &&
+                !tool.name.startsWith("plugin__")
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    /** JSON-RPC jawab text; notification par khaali text. */
+    fun handle(context: Context, body: String): String {
+        val request = try {
+            JSONObject(body)
+        } catch (ignored: Throwable) {
+            return error(null, -32700, "JSON samajh nahi aaya.")
+        }
+        val id = if (request.has("id")) request.opt("id") else null
+        val method = request.optString("method")
+        if (id == null) return "" // notification — jawab nahi
+        return try {
+            when (method) {
+                "initialize" -> result(
+                    id, JSONObject()
+                        .put("protocolVersion", "2025-03-26")
+                        .put(
+                            "capabilities", JSONObject().put(
+                                "tools", JSONObject()
+                                    .put("listChanged", false)
+                            )
+                        )
+                        .put(
+                            "serverInfo", JSONObject()
+                                .put("name", "original-assistant")
+                                .put("version", "0.20.0")
+                        )
+                )
+                "ping" -> result(id, JSONObject())
+                "tools/list" -> result(id, toolsList(context))
+                "tools/call" -> result(
+                    id, toolsCall(context, request.optJSONObject("params"))
+                )
+                else -> error(id, -32601, "Tareeka nahi mila: $method")
+            }
+        } catch (error: Throwable) {
+            CrashRecorder.record(context, "McpServerEndpoint.handle", error)
+            error(id, -32603, "Andar galti: ${error.message}")
+        }
+    }
+
+    private fun toolsList(context: Context): JSONObject {
+        val tools = JSONArray()
+        for (tool in exposed(context)) {
+            val schema = try {
+                JSONObject(tool.parametersJson)
+            } catch (ignored: Throwable) {
+                JSONObject()
+                    .put("type", "object")
+                    .put("properties", JSONObject())
+            }
+            tools.put(
+                JSONObject()
+                    .put("name", tool.name)
+                    .put("description", tool.description)
+                    .put("inputSchema", schema)
+            )
+        }
+        return JSONObject().put("tools", tools)
+    }
+
+    private fun toolsCall(context: Context, params: JSONObject?): JSONObject {
+        val name = params?.optString("name").orEmpty()
+        val tool = exposed(context).firstOrNull { it.name == name }
+            ?: return callResult("Tool nahi mila: $name", isError = true)
+        val argsJson =
+            (params?.optJSONObject("arguments") ?: JSONObject()).toString()
+        val text = try {
+            runBlocking {
+                withTimeoutOrNull(CALL_TIMEOUT_MS) {
+                    if (tool.needsApproval) {
+                        val summary = try {
+                            tool.approvalSummary(argsJson)
+                        } catch (ignored: Throwable) {
+                            name
+                        }
+                        val allowed = ApprovalGate.request(
+                            "Bahar se anumati chahiye", summary
+                        )
+                        if (!allowed) {
+                            return@withTimeoutOrNull "User ne anumati " +
+                                "nahi di, kaam nahi hua: $summary"
+                        }
+                    }
+                    tool.run(argsJson)
+                }
+            }
+        } catch (error: CancellationException) {
+            null
+        } catch (error: Throwable) {
+            "Tool fail hua: ${error.message ?: error.javaClass.simpleName}"
+        }
+        return if (text == null) {
+            callResult("Tool samay par pura nahi hua.", isError = true)
+        } else {
+            callResult(text.take(MAX_RESULT_CHARS), isError = false)
+        }
+    }
+
+    private fun callResult(text: String, isError: Boolean): JSONObject =
+        JSONObject()
+            .put(
+                "content", JSONArray().put(
+                    JSONObject().put("type", "text").put("text", text)
+                )
+            )
+            .put("isError", isError)
+
+    private fun result(id: Any, payload: JSONObject): String =
+        JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", id)
+            .put("result", payload)
+            .toString()
+
+    private fun error(id: Any?, code: Int, message: String): String =
+        JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", id ?: JSONObject.NULL)
+            .put(
+                "error", JSONObject()
+                    .put("code", code)
+                    .put("message", message)
+            )
+            .toString()
+
+    private const val CALL_TIMEOUT_MS = 2 * 60_000L
+    private const val MAX_RESULT_CHARS = 12_000
+}

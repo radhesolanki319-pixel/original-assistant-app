@@ -1,0 +1,118 @@
+package com.radhe.assistant.providers
+
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.tools.Tool
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Provider ke modelon ki suchi — GET {base}/models.
+ * Phone par parakh ke liye kaam ki: chuna model server par
+ * asal me hai ya nahi, yahi se pata chalta hai. Key sirf
+ * header me jati hai, jawab me kabhi nahi aati.
+ * Anthropic/Gemini native par yeh darwaza alag hai, isliye
+ * waha imaandar wajah milti hai, andaza nahi.
+ */
+object ModelCatalog {
+
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /** Model naam suchi; galti par wajah wala exception. */
+    suspend fun fetch(settings: SettingsStore): List<String> =
+        withContext(Dispatchers.IO) {
+            val base = settings.providerUrl.trim().trimEnd('/')
+            require(base.isNotBlank()) { "Provider URL set nahi hai." }
+            require(settings.providerKind() == ProviderKind.OPENAI_COMPAT) {
+                "Model suchi sirf OpenAI-compatible provider par milti hai."
+            }
+            val builder = Request.Builder().url("$base/models").get()
+            val key = settings.apiKey.trim()
+            if (key.isNotEmpty()) {
+                builder.header("Authorization", "Bearer $key")
+            }
+            http.newCall(builder.build()).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Server ne ${response.code} diya: " +
+                            text.take(200)
+                    )
+                }
+                parse(text)
+            }
+        }
+
+    /** OpenAI aakar: {"data":[{"id":...}]} — alag jaanch ke liye. */
+    fun parse(text: String): List<String> {
+        val data = JSONObject(text).optJSONArray("data")
+            ?: return emptyList()
+        val names = mutableListOf<String>()
+        for (i in 0 until data.length()) {
+            val id = data.optJSONObject(i)?.optString("id")?.trim()
+            if (!id.isNullOrEmpty() && id !in names) names.add(id)
+            if (names.size >= MAX_MODELS) break
+        }
+        return names.sorted()
+    }
+
+    private const val MAX_MODELS = 500
+}
+
+/** Agent tool: server par kaun se model hain, chuna hai ya nahi. */
+class ListModelsTool(private val settings: SettingsStore) : Tool {
+    override val name = "list_models"
+    override val description =
+        "Provider server par uplabdh modelon ki suchi lao aur batao " +
+            "chuna hua model usme hai ya nahi. User model badalne ya " +
+            "model na chalne ki baat kare tab use karo."
+    override val parametersJson =
+        """{"type":"object","properties":{"filter":{"type":"string",""" +
+            """"description":"Sirf is shabd wale model dikhao (khaali = sab)"}}}"""
+
+    override suspend fun run(argsJson: String): String {
+        val filter = try {
+            JSONObject(argsJson).optString("filter").trim().lowercase()
+        } catch (ignored: Throwable) {
+            ""
+        }
+        val models = try {
+            ModelCatalog.fetch(settings)
+        } catch (error: Throwable) {
+            return "Model suchi nahi aayi: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+        if (models.isEmpty()) return "Server ne koi model nahi bataya."
+        val chosen = settings.model.trim()
+        val head = "Server par ${models.size} model hain. " +
+            if (chosen.isBlank()) {
+                "Abhi koi model chuna nahi hai."
+            } else if (chosen in models) {
+                "Chuna model '$chosen' suchi me hai."
+            } else {
+                "Chuna model '$chosen' suchi me NAHI hai — " +
+                    "yahi jawab na aane ki wajah ho sakti hai."
+            }
+        val shown = models
+            .filter { filter.isEmpty() || filter in it.lowercase() }
+            .take(MAX_SHOWN)
+        return head + "\n" + shown.joinToString("\n") +
+            if (shown.size < models.size) {
+                "\n... (aur ${models.size - shown.size}; filter lagao)"
+            } else {
+                ""
+            }
+    }
+
+    private companion object {
+        const val MAX_SHOWN = 60
+    }
+}

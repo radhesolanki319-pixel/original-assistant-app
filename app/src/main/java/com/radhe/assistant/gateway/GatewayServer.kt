@@ -128,6 +128,8 @@ object GatewayServer {
                     chat(context, client, authorization, body)
                 method == "POST" && path == "/acp" ->
                     acp(context, client, authorization, body)
+                method == "POST" && path == "/mcp" ->
+                    mcp(context, client, authorization, body)
                 method == "GET" && path == "/whatsapp/webhook" -> {
                     val challenge =
                         WhatsAppGateway.verifyChallenge(context, query)
@@ -337,6 +339,25 @@ object GatewayServer {
             return
         }
         respond(client, 200, AcpBridge.handle(context, body))
+    }
+
+    /** MCP server darwaza (JSON-RPC) — token wahi jo chat ka hai. */
+    private fun mcp(
+        context: Context,
+        client: Socket,
+        authorization: String,
+        body: String
+    ) {
+        val expected = "Bearer " + AssistantApp.from(context)
+            .settings.gatewayToken()
+        if (authorization != expected) {
+            respond(client, 401, errorJson("Token galat ya gayab hai."))
+            return
+        }
+        val reply = com.radhe.assistant.mcp.McpServerEndpoint
+            .handle(context, body)
+        // Notification par khaali jawab (202 jaisa vyavhaar).
+        respond(client, if (reply.isEmpty()) 202 else 200, reply)
     }
 
     private fun errorJson(message: String): String =

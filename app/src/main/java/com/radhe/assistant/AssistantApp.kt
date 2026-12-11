@@ -26,11 +26,16 @@ class AssistantApp : Application() {
 
     val memory: MemoryFiles by lazy { MemoryFiles(this) }
 
+    /** Auzaar suchi — lazy, agent aur MCP server dono yahi use karte hain. */
+    val tools: BuiltinToolRegistry by lazy {
+        BuiltinToolRegistry(this, sessions, memory, settings)
+    }
+
     /** Agent ka darwaza — pehli baar chhune par banta hai. */
     val agent: AgentEngine by lazy {
         AssistantAgent(
             settings, sessions,
-            tools = BuiltinToolRegistry(this, sessions, memory, settings),
+            tools = tools,
             memory = memory,
             goalsBlock = { com.radhe.assistant.goals.GoalStore.promptBlock(this) },
             learningsBlock = {

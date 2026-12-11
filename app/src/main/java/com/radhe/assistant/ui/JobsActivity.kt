@@ -116,6 +116,37 @@ class JobsActivity : Activity() {
         })
 
         root.addView(engineBox())
+
+        val jaanchView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Theme.textPrimary)
+            setPadding(0, 12, 0, 12)
+        }
+        root.addView(Button(this).apply {
+            text = "JAANCH CHALAO (self-test)"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setOnClickListener {
+                jaanchView.text = "Jaanch chal rahi hai…"
+                Thread {
+                    val report = try {
+                        kotlinx.coroutines.runBlocking {
+                            com.radhe.assistant.core.Diagnostics
+                                .run(this@JobsActivity)
+                        }
+                    } catch (error: Throwable) {
+                        "Jaanch fail: ${error.message}"
+                    }
+                    runOnUiThread {
+                        try {
+                            jaanchView.text = report
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+        })
+        root.addView(jaanchView)
         setContentView(root)
     }
 
@@ -136,7 +167,7 @@ class JobsActivity : Activity() {
                 SlackGateway.statusLine(this@JobsActivity) + "\n" +
                 WhatsAppGateway.statusLine(this@JobsActivity) + "\n" +
                 WakeWordEngine.statusLine(this@JobsActivity) + "\n" +
-                "ACP darwaza: POST /acp (wahi token)\n" +
+                "ACP darwaza: POST /acp, MCP server: POST /mcp (wahi token)\n" +
                 "Screen control: " +
                 (if (ScreenControlService.isRunning) "CHALU" else "band") +
                 "\n" +

@@ -21,9 +21,9 @@ green. Phone par chalna sabit hona baaki hai.*
 | 10 | Cron (8) | **Bana**: ek-baar/dohrane wala, WorkManager, Jobs screen, notification+history natija | `cron/CronJobs.kt`, `ui/JobsActivity.kt` |
 | 11 | UI aur Awaaz (12) | **Bana**: dark chat, 5 skins, TTS, mic, wake word, BOARD, browser screen. **Nahi**: CLI/TUI/web dashboard (phone app me matlab nahi) | `ui/`, `voice/` |
 | 12 | Plugins (13) | **Jad bana**: plugin.json ghoshna, https tool, anumati gate. **Nahi**: image/video/browser provider plugins | `plugins/Plugins.kt` |
-| 13 | MCP (3) | **Client bana**: jodo/khojo/call, anumati gate. **Nahi**: MCP server banna | `mcp/Mcp.kt` |
+| 13 | MCP (3) | **Bana**: client (jodo/khojo/call, anumati gate) + server darwaza POST /mcp (token, anumati gate, kharcha/ghumav wale tool band) | `mcp/Mcp.kt`, `mcp/McpServerEndpoint.kt` |
 | 14 | ACP (1) | **Bana** (HTTP roop; beech ke update nahi ja sakte — imaandar seema) | `gateway/AcpBridge.kt` |
-| 15 | Dev/Eval (6) | **Nahi** — jaan-bujh kar peeche; pehle phone saboot | — |
+| 15 | Dev/Eval (6) | **Jad bana**: self-test jaanch (tool + Jobs button), model suchi jaanch. **Nahi**: poora eval dhaancha | `core/Diagnostics.kt`, `providers/ModelCatalog.kt` |
 | 16 | Machine pehchan (2) | **Aadha**: device_info tool hai; poori platform pehchan nahi | `tools/AndroidTools.kt` |
 
 ## Seedha hisaab
@@ -35,6 +35,6 @@ green. Phone par chalna sabit hona baaki hai.*
   tha — upar ki table hi imaandar tasveer hai.
 - Sabse badi kami jo jaan-bujh kar hai: terminal/code chalana (woh
   environment-app track ka kaam hai, is app ka nahi).
-- **Agla asal kadam code nahi, phone saboot hai:** taaza APK (v18) install,
+- **Agla asal kadam code nahi, phone saboot hai:** taaza APK (v20) install,
   pehla chat jawab, phir ek-ek karke tool/yaad/cron/awaaz ki parakh.
   Jo phone par girega, wahi pehle theek hoga.

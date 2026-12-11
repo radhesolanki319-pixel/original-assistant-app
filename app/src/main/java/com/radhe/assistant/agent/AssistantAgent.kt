@@ -690,6 +690,8 @@ class AssistantAgent(
         "screen_type" -> "Screen par likh raha hu…"
         "screen_scroll" -> "Screen ghuma raha hu…"
         "screen_global" -> "Phone ka button daba raha hu…"
+        "self_test" -> "Apni jaanch kar raha hu…"
+        "list_models" -> "Server ke model dekh raha hu…"
         else -> "Kaam kar raha hu…"
     }
 

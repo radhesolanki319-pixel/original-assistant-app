@@ -1,0 +1,115 @@
+package com.radhe.assistant.core
+
+import android.content.Context
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.cron.CronStore
+import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.goals.GoalStore
+import com.radhe.assistant.kanban.KanbanStore
+import com.radhe.assistant.memory.SkillStore
+import com.radhe.assistant.tools.Tool
+import java.io.File
+
+/**
+ * Self-test jaanch — phone par "kya chal raha hai, kya atka hai"
+ * ek hi jagah, imaandari se. Har jaanch apne jaal me: ek gire
+ * toh baaki phir bhi aati hain. Key/token ka asal mulya kabhi
+ * nahi dikhta — sirf hai/nahi. Network yaha nahi lagta (model
+ * server ki jaanch list_models tool se hoti hai).
+ */
+object Diagnostics {
+
+    suspend fun run(context: Context): String {
+        val app = AssistantApp.from(context)
+        val lines = mutableListOf<String>()
+        fun check(label: String, block: () -> String) {
+            lines.add(
+                try {
+                    "✓ $label: ${block()}"
+                } catch (error: Throwable) {
+                    "✗ $label: fail — " +
+                        (error.message ?: error.javaClass.simpleName)
+                }
+            )
+        }
+
+        check("Provider") {
+            val s = app.settings
+            val url = s.providerUrl.ifBlank { "(set nahi)" }
+            "$url, prakar ${s.providerKind().label}"
+        }
+        check("Model") {
+            app.settings.model.ifBlank { "(set nahi)" } +
+                ", chhota: ${app.settings.auxModelOrMain()}"
+        }
+        check("API key") {
+            if (app.settings.apiKey.isBlank()) "nahi hai — Settings me dalo"
+            else "hai (tijori me)" +
+                if (app.settings.backupApiKey.isBlank()) ""
+                else ", backup bhi hai"
+        }
+        // Session DB suspend hai — alag se, wahi jaal.
+        lines.add(
+            try {
+                "✓ Baatcheet DB: ${app.sessions.listSessions(200).size} " +
+                    "baatcheet rakhi hain"
+            } catch (error: Throwable) {
+                "✗ Baatcheet DB: fail — ${error.message}"
+            }
+        )
+        check("Yaad") {
+            val mem = app.memory.read("memory").length
+            val user = app.memory.read("user").length
+            "MEMORY $mem akshar, USER $user akshar"
+        }
+        check("Skills") { "${SkillStore(context).list().size} skills" }
+        check("Auzaar") { "${app.tools.all().size} tools taiyaar" }
+        check("Goals") {
+            val goals = GoalStore.load(context)
+            "${goals.count { !it.done }} chalu, " +
+                "${goals.count { it.done }} pure"
+        }
+        check("Board") { "${KanbanStore.load(context).size} card" }
+        check("Samay wale kaam") {
+            val jobs = CronStore(context).all()
+            "${jobs.count { it.enabled }} chalu / ${jobs.size} kul"
+        }
+        check("Gateway") {
+            if (GatewayServer.running) {
+                "chal raha hai (127.0.0.1:${GatewayServer.PORT}, " +
+                    "chat + ACP + MCP darwaze)"
+            } else {
+                "band hai — service uthne par chalu hota hai"
+            }
+        }
+        check("Telegram") {
+            when {
+                app.settings.telegramBotToken.isBlank() -> "token nahi (band)"
+                app.settings.telegramAllowedChatId != 0L -> "malik juda hai"
+                else -> "token hai, pairing baaki"
+            }
+        }
+        check("Jagah") {
+            val freeMb = File(context.filesDir.absolutePath)
+                .usableSpace / (1024 * 1024)
+            "$freeMb MB khaali"
+        }
+        return lines.joinToString("\n")
+    }
+}
+
+/** Agent tool: apni haal-chaal khud jaancho, saaf shabdon me batao. */
+class SelfTestTool(private val context: Context) : Tool {
+    override val name = "self_test"
+    override val description =
+        "App ki apni jaanch chalao: provider/model/key, baatcheet DB, " +
+            "yaad, skills, auzaar, goals, board, cron, gateway. " +
+            "User puche 'sab theek hai?' ya kuch atka lage tab use karo. " +
+            "Natija saaf shabdon me samjhao, kachchi linein chat me mat dalo."
+
+    override suspend fun run(argsJson: String): String = try {
+        Diagnostics.run(context)
+    } catch (error: Throwable) {
+        "Jaanch fail hui: ${error.message ?: error.javaClass.simpleName}"
+    }
+}

@@ -15,6 +15,7 @@ import android.widget.Toast
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.providers.ModelCatalog
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ProviderProfiles
 import com.radhe.assistant.voice.WakeWordEngine
@@ -86,6 +87,66 @@ class SettingsActivity : Activity() {
         column.addView(label("Model"))
         val modelField = field("Model ka naam", settings.model, secret = false)
         column.addView(modelField)
+
+        // Server ke model laao: chuna model asal me hai ya nahi,
+        // yahi se pakka hota hai. Tap = agla model field me.
+        // Save phir bhi user ke haath me hai.
+        var fetchedModels: List<String> = emptyList()
+        var fetchedIndex = -1
+        val modelsNote = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 12, 0, 8)
+        }
+        val modelsButton = Button(this).apply {
+            text = "SERVER KE MODEL LAAO"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                if (fetchedModels.isNotEmpty()) {
+                    fetchedIndex = (fetchedIndex + 1) % fetchedModels.size
+                    modelField.setText(fetchedModels[fetchedIndex])
+                    modelsNote.text = "Model ${fetchedIndex + 1}/" +
+                        "${fetchedModels.size}: ${fetchedModels[fetchedIndex]}" +
+                        " (tap = agla, SAVE dabana mat bhoolna)"
+                    return@setOnClickListener
+                }
+                modelsNote.text = "Model suchi aa rahi hai… (URL/key badla ho toh pehle SAVE) " +
+                    "(server jag raha ho toh ek minute lag sakta hai)"
+                Thread {
+                    val outcome = try {
+                        val list = kotlinx.coroutines.runBlocking {
+                            ModelCatalog.fetch(settings)
+                        }
+                        if (list.isEmpty()) {
+                            "Server ne koi model nahi bataya."
+                        } else {
+                            fetchedModels = list
+                            val chosen = settings.model.trim()
+                            "Server par ${list.size} model hain. " +
+                                if (chosen in list) {
+                                    "Chuna model '$chosen' suchi me hai. "
+                                } else {
+                                    "Chuna model '$chosen' suchi me " +
+                                        "NAHI hai. "
+                                } +
+                                "Button phir dabao = ek-ek karke chuno."
+                        }
+                    } catch (error: Throwable) {
+                        "Model suchi nahi aayi: ${error.message}"
+                    }
+                    runOnUiThread {
+                        try {
+                            modelsNote.text = outcome
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+        }
+        column.addView(modelsButton)
+        column.addView(modelsNote)
 
         column.addView(label("Chhota model (saar/naam ke liye, khaali = asal model)"))
         val auxModelField = field(

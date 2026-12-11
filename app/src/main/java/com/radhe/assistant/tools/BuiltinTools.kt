@@ -15,7 +15,9 @@ import com.radhe.assistant.mcp.McpRemoveTool
 import com.radhe.assistant.agent.AskModelsTool
 import com.radhe.assistant.agent.DelegateTaskTool
 import com.radhe.assistant.agent.MakePlanTool
+import com.radhe.assistant.core.SelfTestTool
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.providers.ListModelsTool
 import com.radhe.assistant.goals.GoalAddTool
 import com.radhe.assistant.goals.GoalCompleteTool
 import com.radhe.assistant.goals.GoalDeleteTool
@@ -95,7 +97,8 @@ class BuiltinToolRegistry(
             ScreenTapTool(),
             ScreenTypeTool(),
             ScreenScrollTool(),
-            ScreenGlobalTool()
+            ScreenGlobalTool(),
+            SelfTestTool(appContext)
         ) + memoryTools() + agentTools()
     }
 
@@ -108,6 +111,7 @@ class BuiltinToolRegistry(
     private fun agentTools(): List<Tool> {
         val store = settings ?: return emptyList()
         return listOf(
+            ListModelsTool(store),
             DelegateTaskTool(store) { all() },
             MakePlanTool(appContext, store),
             AskModelsTool(store)

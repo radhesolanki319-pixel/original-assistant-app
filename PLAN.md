@@ -747,3 +747,38 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 bada kadam hai (v19 APK install, pehla chat jawab, phir
 NAYI/PURANI chat, tool/yaad/cron/awaaz ek-ek karke). Phone
 saboot par fix pehle; naya bada phase koi baaki nahi.
+
+## 26. MCP server + self-test + model suchi (2026-12-11 subah, 07:33 run)
+
+- **MCP server darwaza** (`mcp/McpServerEndpoint.kt`): gateway par
+  POST /mcp, JSON-RPC 2.0 (initialize/ping/tools/list/tools/call),
+  wahi token, sirf 127.0.0.1. Dusri apps is app ke auzaar MCP
+  tareeke se chala sakti hain. Khatarnak tool par wahi anumati
+  gate (chat khuli ho toh dabba, warna mana). Model-kharcha
+  (delegate/plan/ask_models), server/plugin jodna-hatana, bolna
+  aur bahari mcp__/plugin__ tool yaha nahi milte. Notification
+  par khaali 202. Auzaar suchi ab AssistantApp me ek lazy
+  registry — agent aur MCP server dono wahi use karte hain.
+- **Self-test jaanch** (`core/Diagnostics.kt` + `self_test` tool
+  + Jobs screen me JAANCH CHALAO button): provider/model/key
+  (hai/nahi, mulya kabhi nahi), baatcheet DB, yaad, skills,
+  auzaar ginati, goals, board, cron, gateway, Telegram, khaali
+  jagah — har jaanch apne Throwable jaal me, network nahi lagta.
+- **Model suchi** (`providers/ModelCatalog.kt` + `list_models`
+  tool + Settings me SERVER KE MODEL LAAO): GET /models se asal
+  suchi, chuna model usme hai ya nahi saaf batata hai; Settings
+  me tap-tap karke model field bhar sakte ho, SAVE user ke
+  haath me. Key sirf header me. Anthropic/Gemini native par
+  imaandar wajah.
+- versionCode 20 / 0.20.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 54 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m — bina iske heap OOM, android-34 jar, asal
+dependency jars) se compile — exit 0, 472 classes, sirf purani
+onBackPressed warning. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh — ab yahi sabse
+bada kadam hai (v20 APK install, pehla chat jawab, phir
+JAANCH CHALAO + SERVER KE MODEL LAAO se seed model pakka karna,
+tool/yaad/cron/awaaz ek-ek karke). Phone saboot par fix pehle;
+naya bada phase koi baaki nahi.
