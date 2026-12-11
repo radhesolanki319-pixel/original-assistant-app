@@ -18,6 +18,7 @@ interface AgentEngine {
     suspend fun reply(
         userText: String,
         onStatus: (String) -> Unit = {},
+        imageBase64: String? = null,
         onDelta: (String) -> Unit
     ): String
 

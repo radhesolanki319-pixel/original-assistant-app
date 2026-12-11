@@ -1020,3 +1020,38 @@ notification anumati wala dabba, aur ab koi khatarnak tool
 se nahi bheja gaya (ek baar me sab wala niyam) — phone
 parakh ke jawab ke saath ek saath jayega, ya user maange
 toh turant. Phone saboot par fix pehle.
+
+## 34. Tasveer bhejna (vision) + ROKO button (2026-12-11 dopahar, 12:03 run)
+
+- **TASVEER button** (chat screen): phone ki gallery se tasveer
+  chuno, woh chhoti (adhiktam 1280 kinara, JPEG, EXIF ghumav
+  seedha, badi photo sample karke padhi jati hai — poori memory
+  me kabhi nahi) hokar agle message ke saath jati hai. Sawaal
+  khaali ho toh "Is tasveer ko dekho…" apne aap. Dobara dabao
+  = tasveer hata do. Screenshot dikha kar madad maangna ab
+  mumkin hai.
+- **Teeno provider**: OpenAI-compatible (`image_url` data URI),
+  Anthropic (`image` base64 block), Gemini (`inlineData`).
+  Tasveer sirf chalu turn me jati hai; history/DB me base64
+  kabhi nahi, sirf "[Tasveer bheji thi]" nishan. History merge
+  (fail turn ke baad) me bhi tasveer nahi khoti.
+- **Imaandar mana**: model tasveer na dekh paye (400/422) toh
+  bina tasveer chup-chaap jawab nahi — saaf wajah bulbule me,
+  Settings me tasveer wala model chunne ki salaah ke saath.
+- **ROKO button**: jawab chalte samay BHEJO hi ROKO ban jata
+  hai; dabane se sirf chat ka turn rukta hai, peeche ka
+  cron/Telegram turn nahi marta. Naya turn purane ke button
+  ko nahi chheenta.
+- versionCode 29 / 0.29.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 61 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 535 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab, chehra/awaaz, mood badalna,
+aur ab TASVEER se screenshot bhej kar jawab + ROKO dabana.
+Naya APK alag se nahi bheja gaya (ek baar me sab wala niyam)
+— phone parakh ke jawab ke saath ek saath jayega, ya user
+maange toh turant. Phone saboot par fix pehle.

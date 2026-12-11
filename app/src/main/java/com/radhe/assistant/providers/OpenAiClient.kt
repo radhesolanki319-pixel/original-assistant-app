@@ -34,7 +34,10 @@ data class ChatMessage(
     val role: String,
     val content: String,
     val toolCalls: List<ToolCall> = emptyList(),
-    val toolCallId: String? = null
+    val toolCallId: String? = null,
+    /** User ki bheji tasveer (sirf chalu turn; history me nahi rakhi jati). */
+    val imageBase64: String? = null,
+    val imageMime: String = "image/jpeg"
 )
 
 /** Model ki tool maang. */
@@ -341,7 +344,27 @@ class OpenAiClient : ModelClient {
                 for (message in messages) {
                     addJsonObject {
                         put("role", message.role)
-                        if (message.content.isNotEmpty() || message.toolCalls.isEmpty()) {
+                        if (message.imageBase64 != null) {
+                            // Tasveer wala user message: text + image_url tukde.
+                            putJsonArray("content") {
+                                addJsonObject {
+                                    put("type", "text")
+                                    put("text", message.content)
+                                }
+                                addJsonObject {
+                                    put("type", "image_url")
+                                    putJsonObject("image_url") {
+                                        put(
+                                            "url",
+                                            "data:" + message.imageMime +
+                                                ";base64," + message.imageBase64
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (message.content.isNotEmpty() ||
+                            message.toolCalls.isEmpty()
+                        ) {
                             put("content", message.content)
                         }
                         if (message.toolCallId != null) {

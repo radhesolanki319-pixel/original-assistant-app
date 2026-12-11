@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +46,12 @@ class ChatActivity : Activity() {
     private lateinit var scroller: ScrollView
     private lateinit var input: EditText
     private var statusView: TextView? = null
+    private var sendButton: Button? = null
+    private var photoButton: Button? = null
+
+    /** Bhejne ke liye taiyaar tasveer (chhoti JPEG, base64). */
+    @Volatile
+    private var pendingImageBase64: String? = null
 
     /** Anumati dabba — sirf yeh screen saamne ho tabhi (ApprovalUi). */
     private val approvalUi = ApprovalUi(this)
@@ -323,21 +330,38 @@ class ChatActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
         }
+        val photoBtn = Button(this).apply {
+            text = "TASVEER"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 28f)
+            setOnClickListener { pickPhoto() }
+        }
+        photoButton = photoBtn
         val micButton = Button(this).apply {
             text = "BOLO"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 28f)
             setOnClickListener { startListening() }
         }
-        val sendButton = Button(this).apply {
+        val sendBtn = Button(this).apply {
             text = "BHEJO"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.accent, 28f)
-            setOnClickListener { sendCurrentMessage() }
+            setOnClickListener {
+                // Jawab chal raha ho toh yahi button ROKO hai.
+                val running = turnJob
+                if (running != null && running.isActive) {
+                    running.cancel()
+                } else {
+                    sendCurrentMessage()
+                }
+            }
         }
+        sendButton = sendBtn
         inputRow.addView(input)
+        inputRow.addView(photoBtn)
         inputRow.addView(micButton)
-        inputRow.addView(sendButton)
+        inputRow.addView(sendBtn)
         root.addView(inputRow)
 
         setContentView(root)
@@ -530,11 +554,22 @@ class ChatActivity : Activity() {
     }
 
     private fun sendCurrentMessage() {
-        val text = input.text?.toString()?.trim().orEmpty()
-        if (text.isEmpty()) return
+        val typed = input.text?.toString()?.trim().orEmpty()
+        val image = pendingImageBase64
+        if (typed.isEmpty() && image == null) return
+        val text = if (typed.isEmpty()) {
+            "Is tasveer ko dekho aur batao isme kya hai."
+        } else {
+            typed
+        }
         historyGeneration++
         input.setText("")
-        addBubble(text, fromUser = true)
+        pendingImageBase64 = null
+        photoButton?.text = "TASVEER"
+        addBubble(
+            if (image != null) "[Tasveer] $text" else text,
+            fromUser = true
+        )
 
         val app = AssistantApp.from(this)
         // Naya message chat ke purane turn ko rok deta hai.
@@ -550,6 +585,7 @@ class ChatActivity : Activity() {
         var firstPieceSeen = false
         var lastPaintAt = 0L
 
+        sendButton?.text = "ROKO"
         turnJob = scope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
@@ -557,7 +593,8 @@ class ChatActivity : Activity() {
                         text,
                         onStatus = { status ->
                             runOnUiThread { paintStatus(status) }
-                        }
+                        },
+                        imageBase64 = image
                     ) { piece ->
                         if (!firstPieceSeen) {
                             firstPieceSeen = true
@@ -591,6 +628,173 @@ class ChatActivity : Activity() {
                 paintStatus("")
                 CrashRecorder.record(this@ChatActivity, "sendCurrentMessage", error)
                 paintBubble(replyBubble, errorText(error))
+            } finally {
+                // Sirf apna turn button wapas kare — naya turn
+                // chal raha ho toh uska ROKO na mite.
+                if (turnJob === currentCoroutineContext()[Job]) {
+                    sendButton?.text = "BHEJO"
+                }
+            }
+        }
+    }
+
+    /** Tasveer chuno — phone ki apni gallery screen se. */
+    private fun pickPhoto() {
+        try {
+            if (pendingImageBase64 != null) {
+                // Dobara dabao = tasveer hata do.
+                pendingImageBase64 = null
+                photoButton?.text = "TASVEER"
+                paintStatus("Tasveer hata di.")
+                return
+            }
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_PHOTO)
+        } catch (error: Throwable) {
+            addBubble(
+                "Tasveer wali screen nahi khuli: ${error.message}",
+                fromUser = false
+            )
+        }
+    }
+
+    /**
+     * Chuni tasveer ko chhota karke (adhiktam 1280 kinara, JPEG)
+     * base64 banao — asal badi photo model ko bhejna mehenga aur
+     * dheema hai, screenshot ke akshar 1280 par bhi padhe jate hain.
+     * Ghumav (EXIF) bhi seedha karo. Har raasta Throwable jaal me.
+     */
+    private fun preparePhoto(uri: android.net.Uri) {
+        paintStatus("Tasveer taiyaar kar rahi hu…")
+        scope.launch {
+            try {
+                val encoded = withContext(Dispatchers.IO) {
+                    encodePhoto(uri)
+                }
+                if (encoded == null) {
+                    paintStatus("")
+                    addBubble(
+                        "Yeh tasveer padh nahi payi — dusri tasveer " +
+                            "chun kar dekho.",
+                        fromUser = false
+                    )
+                } else {
+                    pendingImageBase64 = encoded
+                    photoButton?.text = "TASVEER ✓"
+                    paintStatus(
+                        "Tasveer lag gayi — ab sawaal likh kar BHEJO " +
+                            "dabao (sirf BHEJO bhi chalega)."
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                paintStatus("")
+                addBubble(
+                    "Tasveer taiyaar nahi hui: ${error.message}",
+                    fromUser = false
+                )
+            }
+        }
+    }
+
+    private fun encodePhoto(uri: android.net.Uri): String? {
+        // Pehle aakar dekho, phir sample karke padho — badi
+        // photo poori memory me kabhi nahi aati.
+        val bounds = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 1280 ||
+            bounds.outHeight / (sample * 2) >= 1280
+        ) {
+            sample *= 2
+        }
+        val options = android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = sample
+        }
+        var bitmap = contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream, null, options)
+        } ?: return null
+        try {
+            // EXIF ghumav seedha karo (camera photo tedhi na jaye).
+            try {
+                val rotation = contentResolver.openInputStream(uri)
+                    ?.use { stream ->
+                        val exif = android.media.ExifInterface(stream)
+                        when (
+                            exif.getAttributeInt(
+                                android.media.ExifInterface.TAG_ORIENTATION,
+                                android.media.ExifInterface.ORIENTATION_NORMAL
+                            )
+                        ) {
+                            android.media.ExifInterface
+                                .ORIENTATION_ROTATE_90 -> 90f
+                            android.media.ExifInterface
+                                .ORIENTATION_ROTATE_180 -> 180f
+                            android.media.ExifInterface
+                                .ORIENTATION_ROTATE_270 -> 270f
+                            else -> 0f
+                        }
+                    } ?: 0f
+                if (rotation != 0f) {
+                    val matrix = android.graphics.Matrix().apply {
+                        postRotate(rotation)
+                    }
+                    val rotated = android.graphics.Bitmap.createBitmap(
+                        bitmap, 0, 0, bitmap.width, bitmap.height,
+                        matrix, true
+                    )
+                    if (rotated !== bitmap) {
+                        bitmap.recycle()
+                        bitmap = rotated
+                    }
+                }
+            } catch (ignored: Throwable) {
+                // Ghumav na mile toh tasveer jaisi hai waisi jayegi.
+            }
+            // Aakhri seema: lamba kinara 1280 se zyada na ho.
+            val longest = maxOf(bitmap.width, bitmap.height)
+            if (longest > 1280) {
+                val scale = 1280f / longest
+                val scaled = android.graphics.Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = scaled
+                }
+            }
+            var quality = 82
+            var bytes: ByteArray
+            do {
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(
+                    android.graphics.Bitmap.CompressFormat.JPEG,
+                    quality, out
+                )
+                bytes = out.toByteArray()
+                quality -= 18
+            } while (bytes.size > 1_500_000 && quality >= 40)
+            if (bytes.isEmpty()) return null
+            return android.util.Base64.encodeToString(
+                bytes, android.util.Base64.NO_WRAP
+            )
+        } finally {
+            try {
+                bitmap.recycle()
+            } catch (ignored: Throwable) {
             }
         }
     }
@@ -624,6 +828,12 @@ class ChatActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         try {
+            if (requestCode == REQUEST_PHOTO) {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { uri -> preparePhoto(uri) }
+                }
+                return
+            }
             if (requestCode != REQUEST_SPEECH || resultCode != RESULT_OK) return
             val heard = data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -714,6 +924,7 @@ class ChatActivity : Activity() {
     companion object {
         private const val REQUEST_SPEECH = 77
         private const val REQUEST_NOTIFICATIONS = 78
+        private const val REQUEST_PHOTO = 79
         const val EXTRA_WAKE_COMMAND = "wake_command"
         const val EXTRA_WAKE_LISTEN = "wake_listen"
     }

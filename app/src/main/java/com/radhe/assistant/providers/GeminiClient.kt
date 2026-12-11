@@ -264,6 +264,14 @@ class GeminiClient : ModelClient {
                         else -> addJsonObject {
                             put("role", "user")
                             putJsonArray("parts") {
+                                if (message.imageBase64 != null) {
+                                    addJsonObject {
+                                        putJsonObject("inlineData") {
+                                            put("mimeType", message.imageMime)
+                                            put("data", message.imageBase64)
+                                        }
+                                    }
+                                }
                                 addJsonObject { put("text", message.content) }
                             }
                         }

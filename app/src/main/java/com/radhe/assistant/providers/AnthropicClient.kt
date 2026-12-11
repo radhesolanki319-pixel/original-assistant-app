@@ -277,7 +277,24 @@ class AnthropicClient : ModelClient {
                         }
                         else -> addJsonObject {
                             put("role", "user")
-                            put("content", message.content)
+                            if (message.imageBase64 != null) {
+                                putJsonArray("content") {
+                                    addJsonObject {
+                                        put("type", "image")
+                                        putJsonObject("source") {
+                                            put("type", "base64")
+                                            put("media_type", message.imageMime)
+                                            put("data", message.imageBase64)
+                                        }
+                                    }
+                                    addJsonObject {
+                                        put("type", "text")
+                                        put("text", message.content)
+                                    }
+                                }
+                            } else {
+                                put("content", message.content)
+                            }
                         }
                     }
                 }

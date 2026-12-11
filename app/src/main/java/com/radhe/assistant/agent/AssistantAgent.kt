@@ -99,6 +99,7 @@ class AssistantAgent(
     override suspend fun reply(
         userText: String,
         onStatus: (String) -> Unit,
+        imageBase64: String?,
         onDelta: (String) -> Unit
     ): String {
         // currentJob sirf mutex ke andar set hota hai: intezaar
@@ -108,7 +109,7 @@ class AssistantAgent(
             val job = currentCoroutineContext()[Job]
             currentJob = job
             try {
-                runTurn(userText, onDelta, onStatus)
+                runTurn(userText, onDelta, onStatus, imageBase64)
             } finally {
                 if (currentJob === job) currentJob = null
             }
@@ -126,17 +127,25 @@ class AssistantAgent(
     private fun addTurn(
         messages: MutableList<ChatMessage>,
         role: String,
-        content: String
+        content: String,
+        imageBase64: String? = null
     ) {
         val last = messages.lastOrNull()
         if (last != null && last.role == role &&
             last.toolCalls.isEmpty() && last.toolCallId == null
         ) {
             messages[messages.lastIndex] = last.copy(
-                content = last.content + "\n\n" + content
+                content = last.content + "\n\n" + content,
+                // Tasveer merge me bhi na khoye.
+                imageBase64 = imageBase64 ?: last.imageBase64
             )
         } else {
-            messages.add(ChatMessage(role = role, content = content))
+            messages.add(
+                ChatMessage(
+                    role = role, content = content,
+                    imageBase64 = imageBase64
+                )
+            )
         }
     }
 
@@ -157,7 +166,8 @@ class AssistantAgent(
     private suspend fun runTurn(
         userText: String,
         onDelta: (String) -> Unit,
-        onStatus: (String) -> Unit
+        onStatus: (String) -> Unit,
+        imageBase64: String? = null
     ): String {
         val baseUrl = settings.providerUrl
         val model = settings.model
@@ -172,7 +182,14 @@ class AssistantAgent(
         val sessionId = sessions.currentSessionId()
         val history = sessions.recentMessages(sessionId, HISTORY_LIMIT)
         sessions.ensureTitle(sessionId, userText)
-        sessions.saveMessage(sessionId, ROLE_USER, userText)
+        // Tasveer ka base64 history/DB me kabhi nahi — sirf
+        // nishan, taaki baad ki baat me pata rahe tasveer aayi thi.
+        val storedUserText = if (imageBase64 != null) {
+            userText + "\n[Tasveer bheji thi]"
+        } else {
+            userText
+        }
+        sessions.saveMessage(sessionId, ROLE_USER, storedUserText)
 
         val messages = mutableListOf<ChatMessage>()
         val memoryBlock = try {
@@ -210,7 +227,7 @@ class AssistantAgent(
         for (turn in turns) {
             addTurn(messages, turn.role, turn.content)
         }
-        addTurn(messages, ROLE_USER, userText)
+        addTurn(messages, ROLE_USER, userText, imageBase64)
 
         val toolSpecs = tools.all().map { tool ->
             ToolSpec(tool.name, tool.description, tool.parametersJson)
@@ -271,16 +288,50 @@ class AssistantAgent(
                 // toh ek baar bina tool ke koshish — pehla "hi"
                 // isi par atakta tha.
                 val message = error.message ?: ""
+                val badRequest = "HTTP 400" in message ||
+                    "HTTP 422" in message
                 val toolRejected = roundToolSpecs.isNotEmpty() &&
-                    fullText.isBlank() &&
-                    ("HTTP 400" in message || "HTTP 422" in message)
-                if (!toolRejected) throw error
+                    fullText.isBlank() && badRequest
+                if (!toolRejected) {
+                    // Tasveer par 400/422: model shayad tasveer
+                    // dekh hi nahi sakta. Bina tasveer chup-chaap
+                    // jawab dena jhooth hoga — saaf batao.
+                    if (imageBase64 != null && badRequest &&
+                        fullText.isBlank()
+                    ) {
+                        throw ModelCallException(
+                            "Yeh model tasveer nahi dekh paya " +
+                                "(server ne mana kiya). Settings me " +
+                                "tasveer dekhne wala model chuno, " +
+                                "phir tasveer phir bhejo. Asal " +
+                                "wajah: " + message.take(200)
+                        )
+                    }
+                    throw error
+                }
                 roundToolSpecs = emptyList()
                 emptyRetryDone = true
                 onStatus("Tool suchi par server atka, saada tareeke se phir koshish karti hu…")
-                streamWithBackupKey(
-                    baseUrl, apiKey, model, messages, roundToolSpecs, onStatus
-                ) { piece -> onPiece(piece) }
+                try {
+                    streamWithBackupKey(
+                        baseUrl, apiKey, model, messages, roundToolSpecs, onStatus
+                    ) { piece -> onPiece(piece) }
+                } catch (retryError: ModelCallException) {
+                    val retryMessage = retryError.message ?: ""
+                    if (imageBase64 != null && fullText.isBlank() &&
+                        ("HTTP 400" in retryMessage ||
+                            "HTTP 422" in retryMessage)
+                    ) {
+                        throw ModelCallException(
+                            "Yeh model tasveer nahi dekh paya " +
+                                "(server ne mana kiya). Settings me " +
+                                "tasveer dekhne wala model chuno, " +
+                                "phir tasveer phir bhejo. Asal " +
+                                "wajah: " + retryMessage.take(200)
+                        )
+                    }
+                    throw retryError
+                }
             }
             if (!moodResolved) {
                 // Chhota jawab tag ke bina hi khatm ho gaya.
