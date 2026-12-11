@@ -395,6 +395,18 @@ class SettingsStore(context: Context) {
     // worker ke pate Settings se aate hain. Token/secret
     // tijori me; khaali save purana kabhi nahi mitata.
 
+    /**
+     * Powers screen ke switch (2026-12-11 design): band power ke
+     * tools agent ko milte hi nahi (BuiltinToolRegistry jaanchta
+     * hai). Default sab chalu — purana bartav waisa hi.
+     */
+    fun isPowerEnabled(powerId: String): Boolean =
+        prefs.getBoolean(KEY_POWER_PREFIX + powerId, true)
+
+    fun setPowerEnabled(powerId: String, enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_POWER_PREFIX + powerId, enabled).apply()
+    }
+
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
     var jennaMood: String
         get() = prefs.getString(KEY_JENNA_MOOD, "normal") ?: "normal"
@@ -502,6 +514,7 @@ class SettingsStore(context: Context) {
         private const val KEY_WHATSAPP_LAST = "whatsapp_last_message_id"
         private const val KEY_WHATSAPP_VERIFY = "whatsapp_verify_token"
         private const val KEY_JENNA_MOOD = "jenna_mood"
+        private const val KEY_POWER_PREFIX = "power_on_"
         private const val KEY_BRIDGE_REPO = "bridge_repo"
         private const val KEY_CLOUD_WORKER_URL = "cloud_worker_url"
     }

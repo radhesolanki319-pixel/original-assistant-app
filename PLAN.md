@@ -1136,3 +1136,36 @@ versionCode 31 / 0.31.0, purane ke upar install.
 **WAITING_USER:** phone parakh (pehla jawab/chehra/awaaz
 abhi bhi baaki). APK batch niyam se alag nahi bheja.
 
+
+## 37. Pasand kiya UI design asal app me (v32, 2026-12-11)
+
+User ne chaaro design images par haan bola; waisa hi banaya:
+- **Home (nayi, launcher):** upar Jenna patti (Powers/Settings
+  gol button), salaam, badi gol photo baingani kinari (asal
+  chehra), naam, mood line (settings.jennaMood se asal),
+  bade button — Baat karo (chat), Awaaz se baat (chat+mic),
+  Kaam do (chat me kaam likhne ki jagah taiyaar).
+- **Chat:** design jaisa upar ka hissa (peeche, gol avatar,
+  Jenna + Online, Powers/Settings gol button), neeche gol
+  photo button, gol Message dabba, mic, gol neela bhejo
+  (chalte turn par roko). Board/Jobs chip suchi me rahe.
+- **Settings:** peeche + bada Settings, saar card icon wali
+  suchi (Provider/Model/API Key/Awaaz/Anumati/Yaad/Backup/
+  Dark mode asal halat ke saath), Powers button, neeche
+  maujooda saari settings waisi ki waisi icon label ke saath.
+- **Powers (nayi):** 8 card, icon + switch. Switch asal:
+  band power ke tools BuiltinToolRegistry agent ko deta hi
+  nahi (file/web/memory/cron/photo/voice/skills). Photo
+  band ho toh chat ka photo button bhi mana karta hai.
+  Terminal abhi hai hi nahi — "jald aa raha hai", switch
+  band. Phone/goals/board/backup hamesha chalu (card ke
+  neeche saaf likha).
+- **Niyam (user 13:08):** app me Hindi shabd sirf ROMAN
+  letters me; Devanagari screen par bilkul nahi. (Andar ke
+  wake-word/password pehchan shabd screen par dikhte nahi,
+  woh kaam ke liye rakhe.)
+- Jaanch: standalone kotlinc exit 0, 576 classes.
+
+**Baaki:** phone parakh (home/chat/settings/powers asal
+phone par kaisa dikhta hai), Terminal power (code chalana)
+aage ka kaam.

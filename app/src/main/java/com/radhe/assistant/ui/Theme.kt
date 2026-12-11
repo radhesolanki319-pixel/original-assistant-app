@@ -65,6 +65,25 @@ object Theme {
             setColor(color)
         }
 
+    /** Design (2026-12-11): gehra baingani rang, card, gol button. */
+    val violet: Int = Color.parseColor("#7C6CF0")
+    val card: Int = Color.parseColor("#17171F")
+    val sendBlue: Int = Color.parseColor("#2563EB")
+
+    fun card(radius: Float = 36f): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(card)
+            setStroke(2, Color.parseColor("#2A2A35"))
+        }
+
+    fun circle(color: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+
     fun rounded(color: Int, radius: Float = 24f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE

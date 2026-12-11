@@ -166,8 +166,37 @@ class BuiltinToolRegistry(
     // Phase 8: MCP bahari tools cache file se har baar taaza —
     // naya server judte hi agle message se uske tools milte hain,
     // bina app band kiye. Network yaha kabhi nahi lagta.
+    /**
+     * Powers screen ke switch: band power ke tools suchi se
+     * hat jate hain, agent unhe dekh hi nahi pata. Baaki tools
+     * (phone, goals, kanban, MCP, backup...) hamesha chalu.
+     */
+    private fun powerOf(toolName: String): String? = when {
+        toolName in setOf(
+            "list_files", "read_file", "write_file", "delete_file",
+            "patch_file", "search_files", "checkpoint_list",
+            "checkpoint_rollback", "todo_add", "todo_list",
+            "todo_done", "todo_delete", "session_export",
+            "session_import"
+        ) -> "file"
+        toolName == "web_search" || toolName == "web_fetch" ||
+            toolName == "open_url" || toolName.startsWith("browser_") -> "web"
+        toolName.startsWith("memory_") ||
+            toolName.startsWith("learning_") -> "memory"
+        toolName.startsWith("cron_") -> "cron"
+        toolName == "show_image" || toolName == "image_generate" -> "photo"
+        toolName == "speak" || toolName == "stop_speaking" -> "voice"
+        toolName.startsWith("skill_") -> "skills"
+        else -> null
+    }
+
     override fun all(): List<Tool> = try {
-        tools + mcpRemoteTools(appContext) + pluginTools(appContext)
+        val store = settings
+        (tools + mcpRemoteTools(appContext) + pluginTools(appContext))
+            .filter { tool ->
+                val power = powerOf(tool.name)
+                power == null || store == null || store.isPowerEnabled(power)
+            }
     } catch (ignored: Throwable) {
         emptyList()
     }

@@ -153,9 +153,17 @@ class ChatActivity : Activity() {
             if (intent == null) return
             val command = intent.getStringExtra(EXTRA_WAKE_COMMAND)
             val listen = intent.getBooleanExtra(EXTRA_WAKE_LISTEN, false)
-            if (command == null && !listen) return
+            val prefill = intent.getStringExtra(EXTRA_PREFILL)
+            if (command == null && !listen && prefill.isNullOrBlank()) return
             intent.removeExtra(EXTRA_WAKE_COMMAND)
             intent.removeExtra(EXTRA_WAKE_LISTEN)
+            intent.removeExtra(EXTRA_PREFILL)
+            if (!prefill.isNullOrBlank() && command.isNullOrBlank()) {
+                input.setText(prefill)
+                input.setSelection(input.text.length)
+                input.requestFocus()
+                return
+            }
             if (!command.isNullOrBlank()) {
                 input.setText(command)
                 sendCurrentMessage()
@@ -192,11 +200,36 @@ class ChatActivity : Activity() {
             setBackgroundColor(Theme.background)
         }
 
+        // Design (2026-12-11): ‹ gol avatar, Jenna + Online,
+        // dahine Powers/Settings gol button.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(32, 24, 32, 24)
+            setPadding(24, 20, 24, 20)
         }
+        fun roundButton(
+            glyph: String,
+            desc: String,
+            action: () -> Unit
+        ) = Button(this).apply {
+            text = glyph
+            textSize = 18f
+            contentDescription = desc
+            setTextColor(Theme.textPrimary)
+            background = Theme.circle(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(104, 104).apply {
+                marginStart = 14
+            }
+            setOnClickListener {
+                try {
+                    action()
+                } catch (error: Throwable) {
+                    addBubble("$desc nahi khula: ${error.message}", fromUser = false)
+                }
+            }
+        }
+        val backButton = roundButton("‹", "Home") { finish() }
+        backButton.layoutParams = LinearLayout.LayoutParams(104, 104)
         // Jenna ka chehra — user ki asal reference photo se.
         val avatar = ImageView(this).apply {
             try {
@@ -208,7 +241,8 @@ class ChatActivity : Activity() {
             } catch (ignored: Throwable) {
             }
             scaleType = ImageView.ScaleType.CENTER_CROP
-            layoutParams = LinearLayout.LayoutParams(96, 96).apply {
+            layoutParams = LinearLayout.LayoutParams(112, 112).apply {
+                marginStart = 20
                 marginEnd = 24
             }
             outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -222,55 +256,31 @@ class ChatActivity : Activity() {
             clipToOutline = true
             contentDescription = "Jenna"
         }
-        val title = TextView(this).apply {
-            text = "Jenna"
-            textSize = 20f
-            setTextColor(Theme.textPrimary)
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
         }
-        val settingsButton = Button(this).apply {
-            text = "SETTINGS"
+        titleBox.addView(TextView(this).apply {
+            text = "Jenna"
+            textSize = 21f
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            setOnClickListener {
-                try {
-                    startActivity(Intent(this@ChatActivity, SettingsActivity::class.java))
-                } catch (error: Throwable) {
-                    addBubble("Settings nahi khuli: ${error.message}", fromUser = false)
-                }
-            }
-        }
-        val jobsButton = Button(this).apply {
-            text = "JOBS"
-            setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            setOnClickListener {
-                try {
-                    startActivity(Intent(this@ChatActivity, JobsActivity::class.java))
-                } catch (error: Throwable) {
-                    addBubble("Jobs nahi khula: ${'$'}{error.message}", fromUser = false)
-                }
-            }
-        }
-        val boardButton = Button(this).apply {
-            text = "BOARD"
-            setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface)
-            setOnClickListener {
-                try {
-                    startActivity(Intent(this@ChatActivity, KanbanActivity::class.java))
-                } catch (error: Throwable) {
-                    addBubble("Board nahi khula: ${error.message}", fromUser = false)
-                }
-            }
-        }
+        })
+        titleBox.addView(TextView(this).apply {
+            text = "Online • yahi hai"
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+        })
+        topBar.addView(backButton)
         topBar.addView(avatar)
-        topBar.addView(title)
-        topBar.addView(boardButton)
-        topBar.addView(jobsButton)
-        topBar.addView(settingsButton)
+        topBar.addView(titleBox)
+        topBar.addView(roundButton("⚡", "Powers") {
+            startActivity(Intent(this, PowersActivity::class.java))
+        })
+        topBar.addView(roundButton("⚙", "Settings") {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
         root.addView(topBar)
 
         val sessionRow = LinearLayout(this).apply {
@@ -305,8 +315,44 @@ class ChatActivity : Activity() {
             setOnClickListener { pickFile() }
         }
         fileButton = attachFileButton
+        val boardButton = Button(this).apply {
+            text = "BOARD"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f
+            )
+            setOnClickListener {
+                try {
+                    startActivity(
+                        Intent(this@ChatActivity, KanbanActivity::class.java)
+                    )
+                } catch (error: Throwable) {
+                    addBubble("Board nahi khula: ${error.message}", fromUser = false)
+                }
+            }
+        }
+        val jobsButton = Button(this).apply {
+            text = "JOBS"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f
+            )
+            setOnClickListener {
+                try {
+                    startActivity(
+                        Intent(this@ChatActivity, JobsActivity::class.java)
+                    )
+                } catch (error: Throwable) {
+                    addBubble("Jobs nahi khula: ${error.message}", fromUser = false)
+                }
+            }
+        }
         sessionRow.addView(newChatButton)
         sessionRow.addView(oldChatsButton)
+        sessionRow.addView(boardButton)
+        sessionRow.addView(jobsButton)
         sessionRow.addView(attachFileButton)
         root.addView(sessionRow)
 
@@ -343,8 +389,8 @@ class ChatActivity : Activity() {
             maxLines = 4
             setHintTextColor(Theme.textMuted)
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 28f)
-            setPadding(36, 28, 36, 28)
+            background = Theme.rounded(Theme.surface, 56f)
+            setPadding(40, 28, 40, 28)
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
@@ -383,22 +429,37 @@ class ChatActivity : Activity() {
             }
         })
         val photoBtn = Button(this).apply {
-            text = "TASVEER"
+            text = "🖼"
+            textSize = 18f
+            contentDescription = "Tasveer bhejo"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 28f)
+            background = Theme.circle(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(112, 112).apply {
+                marginEnd = 16
+            }
             setOnClickListener { pickPhoto() }
         }
         photoButton = photoBtn
         val micButton = Button(this).apply {
-            text = "BOLO"
+            text = "🎙"
+            textSize = 18f
+            contentDescription = "Bolo (awaaz se likho)"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 28f)
+            background = Theme.circle(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(112, 112).apply {
+                marginStart = 16
+            }
             setOnClickListener { startListening() }
         }
         val sendBtn = Button(this).apply {
-            text = "BHEJO"
+            text = "➤"
+            textSize = 20f
+            contentDescription = "Bhejo"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.accent, 28f)
+            background = Theme.circle(Theme.sendBlue)
+            layoutParams = LinearLayout.LayoutParams(120, 120).apply {
+                marginStart = 16
+            }
             setOnClickListener {
                 // Jawab chal raha ho toh yahi button ROKO hai.
                 val running = turnJob
@@ -410,8 +471,8 @@ class ChatActivity : Activity() {
             }
         }
         sendButton = sendBtn
-        inputRow.addView(input)
         inputRow.addView(photoBtn)
+        inputRow.addView(input)
         inputRow.addView(micButton)
         inputRow.addView(sendBtn)
         root.addView(inputRow)
@@ -705,7 +766,7 @@ class ChatActivity : Activity() {
         pendingImageBase64 = null
         pendingFileName = null
         pendingFileText = null
-        photoButton?.text = "TASVEER"
+        photoButton?.text = "🖼"
         fileButton?.text = "FILE"
         val marks = buildString {
             if (image != null) append("[Tasveer] ")
@@ -729,7 +790,7 @@ class ChatActivity : Activity() {
         var firstPieceSeen = false
         var lastPaintAt = 0L
 
-        sendButton?.text = "ROKO"
+        sendButton?.text = "■"
         turnJob = scope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
@@ -778,7 +839,7 @@ class ChatActivity : Activity() {
                 // Sirf apna turn button wapas kare — naya turn
                 // chal raha ho toh uska ROKO na mite.
                 if (turnJob === currentCoroutineContext()[Job]) {
-                    sendButton?.text = "BHEJO"
+                    sendButton?.text = "➤"
                 }
             }
         }
@@ -787,10 +848,19 @@ class ChatActivity : Activity() {
     /** Tasveer chuno — phone ki apni gallery screen se. */
     private fun pickPhoto() {
         try {
+            // Powers screen me Photo band hai toh yaha bhi band.
+            if (!AssistantApp.from(this).settings.isPowerEnabled("photo")) {
+                addBubble(
+                    "Photo wali power band hai. Upar ⚡ Powers me " +
+                        "chalu karke phir tasveer bhejo.",
+                    fromUser = false
+                )
+                return
+            }
             if (pendingImageBase64 != null) {
                 // Dobara dabao = tasveer hata do.
                 pendingImageBase64 = null
-                photoButton?.text = "TASVEER"
+                photoButton?.text = "🖼"
                 paintStatus("Tasveer hata di.")
                 return
             }
@@ -830,7 +900,7 @@ class ChatActivity : Activity() {
                     )
                 } else {
                     pendingImageBase64 = encoded
-                    photoButton?.text = "TASVEER ✓"
+                    photoButton?.text = "✓"
                     paintStatus(
                         "Tasveer lag gayi — ab sawaal likh kar BHEJO " +
                             "dabao (sirf BHEJO bhi chalega)."
@@ -1201,5 +1271,6 @@ class ChatActivity : Activity() {
         private const val KEY_DRAFT = "chat_draft"
         const val EXTRA_WAKE_COMMAND = "wake_command"
         const val EXTRA_WAKE_LISTEN = "wake_listen"
+        const val EXTRA_PREFILL = "prefill"
     }
 }

@@ -58,7 +58,28 @@ class SettingsActivity : Activity() {
         }
 
         fun label(text: String): TextView = TextView(this).apply {
-            this.text = text
+            // Design jaisi icon wali suchi: naam se icon pehchano.
+            val icon = when {
+                text.startsWith("Provider URL") -> "☁  "
+                text.startsWith("Model") -> "🧩  "
+                text.startsWith("API Key") -> "🔑  "
+                text.startsWith("Backup API") -> "🗝  "
+                text.startsWith("Awaaz") -> "🔊  "
+                text.startsWith("Screen control") -> "🛡  "
+                text.startsWith("Background review") -> "🧠  "
+                text.startsWith("Skin") -> "🌙  "
+                text.startsWith("Telegram") -> "✈  "
+                text.startsWith("Discord") -> "💬  "
+                text.startsWith("Slack") -> "💬  "
+                text.startsWith("WhatsApp") -> "📱  "
+                text.startsWith("Jenna bridge") -> "🌉  "
+                text.startsWith("Jenna cloud") -> "☁  "
+                text.startsWith("Wake word") -> "👂  "
+                text.startsWith("Persona") -> "🎭  "
+                text.startsWith("Tasveer model") -> "🖼  "
+                else -> ""
+            }
+            this.text = icon + text
             textSize = 15f
             setTextColor(Theme.textMuted)
             setPadding(0, 36, 0, 12)
@@ -82,12 +103,125 @@ class SettingsActivity : Activity() {
                 )
             }
 
-        val title = TextView(this).apply {
-            text = "Settings"
-            textSize = 22f
-            setTextColor(Theme.textPrimary)
+        // Design (2026-12-11): ‹ Settings, neeche Jenna • version,
+        // phir icon wali saaf suchi wala card.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
         }
-        column.addView(title)
+        header.addView(Button(this).apply {
+            text = "‹"
+            textSize = 26f
+            contentDescription = "Peeche"
+            setTextColor(Theme.textPrimary)
+            background = Theme.circle(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(110, 110).apply {
+                marginEnd = 28
+            }
+            setOnClickListener { finish() }
+        })
+        header.addView(TextView(this).apply {
+            text = "Settings"
+            textSize = 32f
+            setTextColor(Theme.textPrimary)
+        })
+        column.addView(header)
+        column.addView(TextView(this).apply {
+            text = "Jenna • saari setting phone ke andar surakshit"
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 20, 0, 8)
+        })
+
+        // Upar wala saar card: asal halat, tap = Powers screen
+        // (Anumati/Yaad/Backup ki halat yahi se saaf dikhti hai).
+        val summary = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Theme.card(36f)
+            setPadding(36, 12, 36, 12)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 16 }
+        }
+        fun summaryRow(icon: String, name: String, value: String) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 22, 0, 22)
+            }
+            row.addView(TextView(this).apply {
+                text = icon
+                textSize = 18f
+                gravity = android.view.Gravity.CENTER
+                background = Theme.rounded(Theme.surface, 24f)
+                layoutParams = LinearLayout.LayoutParams(96, 96).apply {
+                    marginEnd = 28
+                }
+            })
+            row.addView(TextView(this).apply {
+                text = name
+                textSize = 17f
+                setTextColor(Theme.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
+            })
+            row.addView(TextView(this).apply {
+                text = value
+                textSize = 14f
+                setTextColor(Theme.textMuted)
+            })
+            summary.addView(row)
+        }
+        summaryRow("☁", "Provider", settings.providerKind().label)
+        summaryRow(
+            "🧩", "Model",
+            settings.model.ifBlank { "chuna nahi" }
+        )
+        summaryRow(
+            "🔑", "API Key",
+            if (settings.apiKey.isNotBlank()) "lagi hai" else "Not set"
+        )
+        summaryRow(
+            "🔊", "Awaaz on/off",
+            if (settings.voiceReply) "CHALU" else "BAND"
+        )
+        summaryRow("🛡", "Anumati (permissions)", "har khatarnak kaam par poochhegi")
+        summaryRow("🧠", "Yaad (memory)", "phone ke andar")
+        summaryRow(
+            "☁", "Backup",
+            if (settings.backupApiKey.isNotBlank()) {
+                "backup key lagi hai"
+            } else {
+                "backup key nahi"
+            }
+        )
+        summaryRow("🌙", "Dark mode", "hamesha chalu")
+        column.addView(summary)
+
+        val powersButton = Button(this).apply {
+            text = "⚡  Jenna ki Powers (on/off)"
+            isAllCaps = false
+            textSize = 17f
+            setTextColor(Theme.textPrimary)
+            background = Theme.card(32f)
+            setPadding(36, 32, 36, 32)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 28 }
+            setOnClickListener {
+                try {
+                    startActivity(
+                        Intent(this@SettingsActivity, PowersActivity::class.java)
+                    )
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        column.addView(powersButton)
 
         column.addView(label("Provider URL"))
         val urlField = field(
