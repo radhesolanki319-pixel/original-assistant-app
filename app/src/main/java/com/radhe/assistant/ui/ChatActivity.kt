@@ -72,6 +72,31 @@ class ChatActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
 
+    /**
+     * Chat badalna (nayi/purani/copy/clear/mitana) chal raha hai.
+     * Us beech bheja message purani chat me save hokar screen
+     * saaf hone par kho sakta tha — isliye bhejna chat badalne
+     * ke baad apne aap hota hai, sahi chat me. Sirf Main thread.
+     */
+    private var chatSwitching = false
+    private var sendAfterSwitch = false
+
+    /** Aakhri send ka samay — galti se double-tap jawab na roke. */
+    private var lastSendAtMillis = 0L
+
+    /** Chat badalna khatm: ruka hua send ab sahi chat me jaye. */
+    private fun endChatSwitch() {
+        chatSwitching = false
+        if (isFinishing || isDestroyed) {
+            sendAfterSwitch = false
+            return
+        }
+        if (sendAfterSwitch) {
+            sendAfterSwitch = false
+            sendCurrentMessage()
+        }
+    }
+
     /** Aakhri bheja sawaal — jawab fail ho toh ek-tap dobara. */
     private var lastSentText: String? = null
 
@@ -497,7 +522,12 @@ class ChatActivity : Activity() {
                 // Jawab chal raha ho toh yahi button ROKO hai.
                 val running = turnJob
                 if (running != null && running.isActive) {
-                    running.cancel()
+                    // Bhejne ke turant baad ka dusra tap aksar
+                    // galti wala double-tap hota hai — jawab
+                    // rokne ka asal tap ek pal baad bhi chalega.
+                    if (System.currentTimeMillis() - lastSendAtMillis >= 700L) {
+                        running.cancel()
+                    }
                 } else {
                     sendCurrentMessage()
                 }
@@ -528,49 +558,59 @@ class ChatActivity : Activity() {
 
     /** Purani baatcheet dikhao — peeche se, jaal ke saath. */
     private fun loadHistory() {
+        scope.launch { loadHistoryNow() }
+    }
+
+    /**
+     * History paint pura karke laut-ta hai. Chat badalne wale
+     * kaam ise andar hi chalate hain, taaki ruka hua send
+     * history ke baad jaye — purane bulbule naye message ke
+     * neeche ulta kram me na judein, aur history gire bhi na.
+     */
+    private suspend fun loadHistoryNow() {
         val generation = ++historyGeneration
-        scope.launch {
-            try {
-                val app = AssistantApp.from(this@ChatActivity)
-                val rows = withContext(Dispatchers.IO) {
-                    val sessionId = app.sessions.currentSessionId()
-                    app.sessions.recentMessages(sessionId, 50)
-                }
-                // Beech me naya message/chat ho gaya toh yeh
-                // purani paint chhod do — kram nahi bigdega.
-                if (generation != historyGeneration) return@launch
-                // Shuru wali "Today" pill hatao — asal din-pill
-                // har din ke pehle message ke upar lagegi.
-                firstPillView?.let { messagesBox.removeView(it) }
-                firstPillView = null
-                firstPillLabel = null
-                oldestShownId = rows.firstOrNull()?.id
-                var lastDay: String? = null
-                for (row in rows) {
-                    if (row.role == "user" || row.role == "assistant") {
-                        val day = dayLabel(row.createdAt)
-                        if (day != lastDay) {
-                            val pill = addDatePill(day)
-                            if (firstPillView == null) {
-                                firstPillView = pill
-                                firstPillLabel = day
-                            }
-                            lastDay = day
-                        }
-                        addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true, messageId = row.id)
-                    }
-                }
-                if (rows.size >= 50) showLoadOlderButton()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (ignored: Throwable) {
-                // Itihaas na mile toh khaali chat se shuru karo.
+        try {
+            val app = AssistantApp.from(this@ChatActivity)
+            val rows = withContext(Dispatchers.IO) {
+                val sessionId = app.sessions.currentSessionId()
+                app.sessions.recentMessages(sessionId, 50)
             }
+            // Beech me naya message/chat ho gaya toh yeh
+            // purani paint chhod do — kram nahi bigdega.
+            if (generation != historyGeneration) return
+            // Shuru wali "Today" pill hatao — asal din-pill
+            // har din ke pehle message ke upar lagegi.
+            firstPillView?.let { messagesBox.removeView(it) }
+            firstPillView = null
+            firstPillLabel = null
+            oldestShownId = rows.firstOrNull()?.id
+            var lastDay: String? = null
+            for (row in rows) {
+                if (row.role == "user" || row.role == "assistant") {
+                    val day = dayLabel(row.createdAt)
+                    if (day != lastDay) {
+                        val pill = addDatePill(day)
+                        if (firstPillView == null) {
+                            firstPillView = pill
+                            firstPillLabel = day
+                        }
+                        lastDay = day
+                    }
+                    addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true, messageId = row.id)
+                }
+            }
+            if (rows.size >= 50) showLoadOlderButton()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            // Itihaas na mile toh khaali chat se shuru karo.
         }
     }
 
     /** Nayi baatcheet: chalta turn roko, screen saaf, naya session. */
     private fun startNewChat() {
+        if (chatSwitching) return
+        chatSwitching = true
         historyGeneration++
         scope.launch {
             try {
@@ -588,6 +628,8 @@ class ChatActivity : Activity() {
                 throw error
             } catch (error: Throwable) {
                 addBubble("New chat could not start: ${error.message}", fromUser = false)
+            } finally {
+                endChatSwitch()
             }
         }
     }
@@ -750,6 +792,8 @@ class ChatActivity : Activity() {
 
     /** Chuni baatcheet chalu karo aur uske message dikhao. */
     private fun openChat(sessionId: Long) {
+        if (chatSwitching) return
+        chatSwitching = true
         historyGeneration++
         scope.launch {
             try {
@@ -766,11 +810,13 @@ class ChatActivity : Activity() {
                 resetHistoryPaging()
                 addTodayPill()
                 paintStatus("")
-                loadHistory()
+                loadHistoryNow()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 addBubble("Chat could not open: ${error.message}", fromUser = false)
+            } finally {
+                endChatSwitch()
             }
         }
     }
@@ -788,6 +834,8 @@ class ChatActivity : Activity() {
                         "messages will be deleted forever."
                 )
                 .setPositiveButton("Delete") { _, _ ->
+                    if (chatSwitching) return@setPositiveButton
+                    chatSwitching = true
                     scope.launch {
                         try {
                             val app = AssistantApp.from(this@ChatActivity)
@@ -804,7 +852,7 @@ class ChatActivity : Activity() {
                                 resetHistoryPaging()
                                 addTodayPill()
                                 paintStatus("")
-                                loadHistory()
+                                loadHistoryNow()
                             }
                             addBubble(
                                 if (done) "Chat deleted."
@@ -818,6 +866,8 @@ class ChatActivity : Activity() {
                                 "Chat could not be deleted: ${error.message}",
                                 fromUser = false
                             )
+                        } finally {
+                            endChatSwitch()
                         }
                     }
                 }
@@ -828,11 +878,19 @@ class ChatActivity : Activity() {
     }
 
     private fun sendCurrentMessage() {
+        if (chatSwitching) {
+            // Message dabbe me waisa hi rehta hai; chat badalte
+            // hi apne aap sahi chat me bhej diya jayega.
+            sendAfterSwitch = true
+            paintStatus("Ek pal, chat badal rahi hai… message uske baad jayega")
+            return
+        }
         val typed = input.text?.toString()?.trim().orEmpty()
         val image = pendingImageBase64
         val fileName = pendingFileName
         val fileText = pendingFileText
         if (typed.isEmpty() && image == null && fileText == null) return
+        lastSendAtMillis = System.currentTimeMillis()
         val text = when {
             typed.isNotEmpty() -> typed
             fileText != null -> "Is file ko padho aur batao isme kya hai."
@@ -1322,6 +1380,8 @@ class ChatActivity : Activity() {
     ): String? = withContext(Dispatchers.Main) {
         if (isFinishing || isDestroyed) return@withContext null
         val answer = CompletableDeferred<String?>()
+        lateinit var cardRef: LinearLayout
+        lateinit var submitRef: Button
         try {
             val card = LinearLayout(this@ChatActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1439,13 +1499,29 @@ class ChatActivity : Activity() {
                 }
             }
             card.addView(cancel)
+            cardRef = card
+            submitRef = submit
             messagesBox.addView(card)
             scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
         } catch (error: Throwable) {
             CrashRecorder.record(this@ChatActivity, "Chat.askCard", error)
             return@withContext null
         }
-        answer.await()
+        try {
+            answer.await()
+        } catch (error: CancellationException) {
+            // Samay khatm ya turn ruka: card band karo, warna
+            // baad me Submit dabane par "Submitted" dikhta par
+            // jawab kahin jata hi nahi — jhoothi khabar hoti.
+            try {
+                for (i in 0 until cardRef.childCount) {
+                    cardRef.getChildAt(i).isEnabled = false
+                }
+                submitRef.text = "No answer sent (time out)"
+            } catch (ignored: Throwable) {
+            }
+            throw error
+        }
     }
 
     /** Jenna ki gol anime photo — header aur bulbule ke saath. */
@@ -1529,6 +1605,8 @@ class ChatActivity : Activity() {
      * rukta hai taaki aadha jawab copy me na ghuse.
      */
     private fun duplicateCurrentChat() {
+        if (chatSwitching) return
+        chatSwitching = true
         historyGeneration++
         scope.launch {
             try {
@@ -1551,7 +1629,7 @@ class ChatActivity : Activity() {
                 addTodayPill()
                 paintStatus("Chat copy ban gayi — yeh copy khuli hai.")
                 statusView?.postDelayed({ paintStatus("") }, 3000L)
-                loadHistory()
+                loadHistoryNow()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -1559,6 +1637,8 @@ class ChatActivity : Activity() {
                     "Chat copy could not be made: ${error.message}",
                     fromUser = false
                 )
+            } finally {
+                endChatSwitch()
             }
         }
     }
@@ -1670,6 +1750,8 @@ class ChatActivity : Activity() {
                         "forever. The chat name will stay."
                 )
                 .setPositiveButton("Clear") { _, _ ->
+                    if (chatSwitching) return@setPositiveButton
+                    chatSwitching = true
                     historyGeneration++
                     scope.launch {
                         try {
@@ -1702,6 +1784,8 @@ class ChatActivity : Activity() {
                                 "Chat could not be cleared: ${error.message}",
                                 fromUser = false
                             )
+                        } finally {
+                            endChatSwitch()
                         }
                     }
                 }

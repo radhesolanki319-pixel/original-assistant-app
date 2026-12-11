@@ -1604,3 +1604,39 @@ abhi bheje nahi gaye, ek-baar-me-sab niyam; user Instagram
 mamle me vyast hai), chat full black, Jenna ka pehla jawab.
 Naya APK alag se nahi bheja — phone parakh ke jawab ke saath
 ek saath. Phone saboot par fix pehle; naya feature tab tak nahi.
+
+## 52. Chat badalte samay send jaal (v53, 2026-12-11 20:33 run)
+
+UI design user ke chunav par atka hai (ChatGPT jaisi exact ya
+Gemini jaisi exact — chunav hue bina design nahi lagega),
+isliye is run me design bilkul nahi chhua; chat code ka audit
+karke teen asal jaal band kiye:
+
+- **Chat badalte samay bheja message kho sakta tha**: nayi/
+  purani/copy/clear/mitana chalte beech Send dabane par
+  message purani chat me save hota aur screen saaf hone par
+  jawab dikhai hi nahi deta. Ab chat badalna ek samay par ek
+  hi hota hai, us beech ka send ruka rehta hai (message dabbe
+  me waisa hi) aur badalna pura hote hi sahi chat me apne
+  aap jata hai. History paint bhi switch ke andar pura hota
+  hai — purane bulbule naye message ke neeche ulta kram me
+  nahi judte aur history girti bhi nahi.
+- **Ask-card timeout ke baad bhi chalu rehta tha**: samay
+  khatm/turn rukne par card band ho jata hai aur "No answer
+  sent (time out)" dikhta hai — pehle baad me Submit dabane
+  par "Submitted" dikhta par jawab kahin jata hi nahi tha.
+- **Galti wala double-tap jawab rok deta tha**: bhejne ke
+  700ms ke andar ka dusra tap ROKO nahi banta; asal rokna
+  ek pal baad waisa hi chalta hai.
+- versionCode 53 / 0.53.0 — purane ke upar install hoga.
+  Antigravity (agy) headless permission par ruka, kaam khud
+  ke audit par hua.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 670 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** UI chunav (ChatGPT exact ya Gemini exact)
+aur phone parakh. Naya APK alag se nahi bheja (ek-baar-me-sab
+niyam). Phone saboot par fix pehle; design chunav ke baad hi.
