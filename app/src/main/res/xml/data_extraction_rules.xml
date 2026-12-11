@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: cloud backup aur phone-to-phone transfer dono me
+     tijori (band key/token) aur aadha likha draft nahi jayega —
+     Keystore chaabi naye phone par hoti hi nahi, band value
+     bekaar hai aur draft niji hai. Baaki settings/chat bachegi. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="assistant_vault.xml" />
+        <exclude domain="sharedpref" path="ui_flags.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="assistant_vault.xml" />
+        <exclude domain="sharedpref" path="ui_flags.xml" />
+    </device-transfer>
+</data-extraction-rules>

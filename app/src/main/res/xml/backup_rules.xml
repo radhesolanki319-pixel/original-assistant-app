@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 tak: tijori (band key/token) aur aadha likha draft
+     Google backup me nahi jayega. Baaki settings/chat bachegi. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="assistant_vault.xml" />
+    <exclude domain="sharedpref" path="ui_flags.xml" />
+</full-backup-content>

@@ -1765,3 +1765,52 @@ uska install, design ChatGPT jaisa laga ya nahi, ek-chat
 theek hai ya nahi, pehla asal jawab. Naya APK alag se
 nahi bheja (raat ka samay + ek-baar-me-sab niyam) —
 phone parakh ke jawab ke saath ek saath jayega.
+
+## 56. Token tijori me + chat jaal band (v57, 2026-12-11 22:33 run)
+
+Phone parakh pending hai, naya feature nahi — suraksha aur
+chat audit ke asal jaal band kiye:
+
+- **Token tijori me**: gateway token, WhatsApp verify token
+  aur teeno pairing code pehle saade prefs me the. Ab sab
+  Keystore tijori (KeyVault) me; purani value wahi ki wahi
+  tijori me jaati hai (Meta/Jobs me dala token badlega nahi),
+  saadi wali mit jati hai. Lambe token process me cache —
+  har gateway request par tijori nahi khulti, aur tijori
+  fail ho toh bhi Jobs me dikha token hi gateway wala hai.
+- **Backup rules**: `allowBackup` bina rules ke tha — tijori
+  aur aadha likha draft Google backup/transfer me ja sakta
+  tha. Ab dono band (Android 11 tak fullBackupContent,
+  12+ dataExtractionRules); settings/chat backup bacha hai.
+  Ek-chat ke baad bache "New chat/Old chats" string bhi saaf.
+- **Clear ke beech Load older**: clear chalte samay purane
+  message screen par wapas aa sakte the (DB saaf, screen
+  purani). Ab chatSwitching jaanch dono jagah + clear ke
+  baad generation phir badhta hai.
+- **Draft nahi mitega**: wake command, Try again aur
+  "Edit and send again" aadha likha draft mita dete the.
+  Ab draft bachakar wapas rakha/joda jata hai. Purana
+  Try again chalta jawab bhi rok deta tha — ab mana karta hai.
+- **Ask-card jhootha Submitted band**: Submit/Cancel/timeout
+  ke baad radio badal kar dobara Submit "Submitted" dikha
+  deta tha par jawab agent ko gaya hi nahi hota tha. Ab
+  poora card (RadioGroup ke bacche samet) band + done jaal.
+- **Band Photos power**: photo attach ke baad Powers me
+  Photos band karne par bhi photo chali jati thi. Ab bhejte
+  samay jaanch — band ho toh photo nahi jayegi, khabar milegi.
+- **Read aloud**: TTS fail par button chup rehta tha; ab
+  wajah status me dikhti hai, bolti awaaz wahi button rokta hai.
+- **Skin**: Settings me skin badal kar wapas aane par chat
+  purane rang me atki rehti thi; ab turn band ho toh screen
+  taaza banti hai (chalta jawab kabhi nahi katega).
+- versionCode 57 / 0.57.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc 1.9.20
+(JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar, .compile-jars)
+compile — exit 0, 675 classes, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v55/v56/v57 me jo taaza
+mile uska install, design ChatGPT jaisa laga ya nahi,
+ek-chat theek hai ya nahi, pehla asal jawab. Naya APK
+alag se nahi bheja (raat ka samay + ek-baar-me-sab niyam).

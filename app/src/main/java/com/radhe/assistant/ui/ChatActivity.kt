@@ -123,6 +123,7 @@ class ChatActivity : Activity() {
      */
     @Volatile
     private var historyGeneration = 0
+    private var appliedSkinId = ""
 
     /** Screen par dikh raha sabse purana message — usse pehle
      *  wale "Load older messages" se aate hain. */
@@ -376,7 +377,8 @@ class ChatActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            Theme.apply(AssistantApp.from(this).settings.skinId)
+            appliedSkinId = AssistantApp.from(this).settings.skinId
+            Theme.apply(appliedSkinId)
         } catch (ignored: Throwable) {
         }
         try {
@@ -543,8 +545,17 @@ class ChatActivity : Activity() {
                 return
             }
             if (!command.isNullOrBlank()) {
+                // Aadha likha draft wake command se na mite:
+                // command bhej kar draft dabbe me wapas rakho.
+                val savedDraft = input.text?.toString().orEmpty()
                 input.setText(command)
                 sendCurrentMessage()
+                if (savedDraft.isNotBlank() &&
+                    input.text.isNullOrEmpty()
+                ) {
+                    input.setText(savedDraft)
+                    input.setSelection(input.text.length)
+                }
             } else if (listen) {
                 // "Haan, bolo" ki awaaz khatm hone ka chhota viram.
                 input.postDelayed({ startListening() }, 900L)
@@ -556,6 +567,18 @@ class ChatActivity : Activity() {
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
+        // Settings me skin badli ho toh bane hue view purane rang
+        // liye rehte hain — turn band ho toh screen taaza banao.
+        // Chalta jawab kabhi nahi katega; skin agle khulne par lagegi.
+        try {
+            val skinNow = AssistantApp.from(this).settings.skinId
+            if (appliedSkinId.isNotEmpty() && skinNow != appliedSkinId &&
+                turnJob?.isActive != true && !chatSwitching
+            ) {
+                recreate()
+            }
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onPause() {
@@ -844,7 +867,18 @@ class ChatActivity : Activity() {
             return
         }
         val typed = input.text?.toString()?.trim().orEmpty()
-        val image = pendingImageBase64
+        var image = pendingImageBase64
+        if (image != null &&
+            !AssistantApp.from(this).settings.isPowerEnabled("photo")
+        ) {
+            // Photo attach ke baad Powers me Photos band kiya ho
+            // toh photo nahi jayegi — band power ka matlab band.
+            image = null
+            pendingImageBase64 = null
+            refreshComposer()
+            paintStatus("Photos power is off — photo not sent.")
+            if (typed.isEmpty() && pendingFileText == null) return
+        }
         val fileName = pendingFileName
         val fileText = pendingFileText
         if (typed.isEmpty() && image == null && fileText == null) return
@@ -1470,7 +1504,9 @@ class ChatActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(12) }
             }
+            val cardDoneRef = booleanArrayOf(false)
             fun refreshSubmit() {
+                if (cardDoneRef[0]) return
                 val ready = if (multiSelect) {
                     picked.any { it }
                 } else {
@@ -1513,16 +1549,29 @@ class ChatActivity : Activity() {
                 }
                 card.addView(group)
             }
+            var cardDone = false
+            fun disableCard() {
+                cardDone = true
+                cardDoneRef[0] = true
+                fun walk(view: android.view.View) {
+                    view.isEnabled = false
+                    if (view is android.view.ViewGroup) {
+                        for (i in 0 until view.childCount) {
+                            walk(view.getChildAt(i))
+                        }
+                    }
+                }
+                walk(card)
+            }
             submit.setOnClickListener {
+                if (cardDone) return@setOnClickListener
                 val chosen = if (multiSelect) {
                     options.filterIndexed { i, _ -> picked[i] }
                 } else {
                     listOfNotNull(options.getOrNull(pickedOne))
                 }
                 if (chosen.isEmpty()) return@setOnClickListener
-                for (i in 0 until card.childCount) {
-                    card.getChildAt(i).isEnabled = false
-                }
+                disableCard()
                 submit.text = "Submitted: " + chosen.joinToString(", ")
                 answer.complete(chosen.joinToString(", "))
             }
@@ -1534,9 +1583,8 @@ class ChatActivity : Activity() {
                 setTextColor(Theme.textMuted)
                 background = null
                 setOnClickListener {
-                    for (i in 0 until card.childCount) {
-                        card.getChildAt(i).isEnabled = false
-                    }
+                    if (cardDone) return@setOnClickListener
+                    disableCard()
                     submit.text = "Cancelled"
                     answer.complete(null)
                 }
@@ -1557,9 +1605,15 @@ class ChatActivity : Activity() {
             // baad me Submit dabane par "Submitted" dikhta par
             // jawab kahin jata hi nahi — jhoothi khabar hoti.
             try {
-                for (i in 0 until cardRef.childCount) {
-                    cardRef.getChildAt(i).isEnabled = false
+                fun walk(view: android.view.View) {
+                    view.isEnabled = false
+                    if (view is android.view.ViewGroup) {
+                        for (i in 0 until view.childCount) {
+                            walk(view.getChildAt(i))
+                        }
+                    }
                 }
+                walk(cardRef)
                 submitRef.text = "No answer sent (time out)"
             } catch (ignored: Throwable) {
             }
@@ -1712,6 +1766,7 @@ class ChatActivity : Activity() {
                                 app.sessions.clearCurrentChat()
                             }
                             if (done) {
+                                historyGeneration++
                                 attachmentGeneration++
                                 attachmentPreparing = false
                                 pendingImageBase64 = null
@@ -1916,7 +1971,7 @@ class ChatActivity : Activity() {
 
     private fun loadOlderMessages() {
         val beforeId = oldestShownId ?: return
-        if (loadingOlder) return
+        if (loadingOlder || chatSwitching) return
         loadingOlder = true
         val generation = historyGeneration
         scope.launch {
@@ -1926,7 +1981,9 @@ class ChatActivity : Activity() {
                     val sessionId = app.sessions.currentSessionId()
                     app.sessions.olderMessages(sessionId, beforeId, 50)
                 }
-                if (generation != historyGeneration) return@launch
+                if (generation != historyGeneration || chatSwitching) {
+                    return@launch
+                }
                 if (rows.isEmpty()) {
                     loadOlderButton?.let { messagesBox.removeView(it) }
                     loadOlderButton = null
@@ -2036,9 +2093,23 @@ class ChatActivity : Activity() {
                 }
                 setOnClickListener {
                     try {
+                        if (turnJob?.isActive == true) {
+                            paintStatus(
+                                "Wait for this reply, then try again."
+                            )
+                            return@setOnClickListener
+                        }
                         messagesBox.removeView(this)
+                        val savedDraft =
+                            input.text?.toString().orEmpty()
                         input.setText(question)
                         sendCurrentMessage()
+                        if (savedDraft.isNotBlank() &&
+                            input.text.isNullOrEmpty()
+                        ) {
+                            input.setText(savedDraft)
+                            input.setSelection(input.text.length)
+                        }
                     } catch (ignored: Throwable) {
                     }
                 }
@@ -2101,12 +2172,10 @@ class ChatActivity : Activity() {
                                 // Tasveer/file wala sawaal dobara
                                 // attach ke bina seedha nahi jayega —
                                 // dabbe me bhar do, user tay kare.
-                                input.setText(
-                                    if (plain) "" else text
-                                )
-                                input.setSelection(
-                                    input.text?.length ?: 0
-                                )
+                                if (!plain) {
+                                    appendToInput(text)
+                                }
+                                input.requestFocus()
                                 if (plain) {
                                     paintStatus(
                                         "Attach the photo/file again, " +
@@ -2114,7 +2183,15 @@ class ChatActivity : Activity() {
                                     )
                                 }
                             } else {
-                                VoiceEngine.speak(this, text)
+                                if (VoiceEngine.isSpeaking()) {
+                                    VoiceEngine.stop()
+                                    paintStatus("Voice stopped.")
+                                } else {
+                                    paintStatus(
+                                        VoiceEngine.speak(this, text)
+                                    )
+                                }
+                                clearStatusLater()
                             }
                         }
                     } catch (ignored: Throwable) {
@@ -2360,7 +2437,13 @@ class ChatActivity : Activity() {
         row.addView(glyphButton(
             "speak", "Read aloud", sizeDp = 36, color = Theme.textMuted
         ) {
-            VoiceEngine.speak(this, currentText())
+            if (VoiceEngine.isSpeaking()) {
+                VoiceEngine.stop()
+                paintStatus("Voice stopped.")
+            } else {
+                paintStatus(VoiceEngine.speak(this, currentText()))
+            }
+            clearStatusLater()
         })
         row.addView(glyphButton(
             "share", "Share", sizeDp = 36, color = Theme.textMuted

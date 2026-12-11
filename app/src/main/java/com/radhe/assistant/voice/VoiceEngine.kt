@@ -59,6 +59,12 @@ object VoiceEngine {
         }
     }
 
+    fun isSpeaking(): Boolean = try {
+        tts?.isSpeaking == true || pending != null
+    } catch (ignored: Throwable) {
+        false
+    }
+
     fun isReady(): Boolean = ready.get()
 
     private fun startEngine(appContext: Context) {

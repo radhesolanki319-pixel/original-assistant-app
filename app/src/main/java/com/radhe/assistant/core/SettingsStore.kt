@@ -19,8 +19,44 @@ class SettingsStore(context: Context) {
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val vault = KeyVault(context)
 
+    // Lambe token yaad me bhi — har gateway request par tijori
+    // kholna mehnga hai, aur tijori fail ho toh bhi ek hi token
+    // is process me chale (Jobs me dikha = gateway wala).
+    @Volatile private var cachedGatewayToken = ""
+    @Volatile private var cachedWhatsappVerify = ""
+
     init {
         migratePlainKeyIfAny()
+    }
+
+
+    /**
+     * Rahasya token tijori me rakho. Purani saadi-prefs value mile
+     * toh wahi tijori me le jakar saadi wali mita do (token badlega
+     * nahi — Meta/Jobs me dala hua chalta rahega). Tijori fail ho
+     * toh bhi naya token lautega; cache use process bhar pakdega.
+     */
+    private fun vaultToken(slot: String, plainKey: String, make: () -> String): String {
+        val inVault = vault.get(slot)
+        if (inVault.isNotBlank()) return inVault
+        val plain = prefs.getString(plainKey, "") ?: ""
+        if (plain.isNotBlank()) {
+            vault.put(plain, slot)
+            if (vault.get(slot) == plain) {
+                prefs.edit().remove(plainKey).apply()
+            }
+            return plain
+        }
+        val fresh = make()
+        vault.put(fresh, slot)
+        return fresh
+    }
+
+    private fun rotateVaultToken(slot: String, plainKey: String, make: () -> String): String {
+        val fresh = make()
+        vault.put(fresh, slot)
+        prefs.edit().remove(plainKey).apply()
+        return fresh
     }
 
     var providerUrl: String
@@ -54,11 +90,12 @@ class SettingsStore(context: Context) {
      */
     @Synchronized
     fun gatewayToken(): String {
-        val existing = prefs.getString(KEY_GATEWAY_TOKEN, "") ?: ""
-        if (existing.isNotBlank()) return existing
-        val fresh = java.util.UUID.randomUUID().toString()
-        prefs.edit().putString(KEY_GATEWAY_TOKEN, fresh).apply()
-        return fresh
+        if (cachedGatewayToken.isNotBlank()) return cachedGatewayToken
+        val token = vaultToken(KeyVault.SLOT_GATEWAY, KEY_GATEWAY_TOKEN) {
+            java.util.UUID.randomUUID().toString()
+        }
+        cachedGatewayToken = token
+        return token
     }
 
     /**
@@ -127,19 +164,13 @@ class SettingsStore(context: Context) {
 
     /** Pairing code — pehli baar banta hai, Settings me dikhta hai. */
     @Synchronized
-    fun telegramPairCode(): String {
-        val existing = prefs.getString(KEY_TELEGRAM_PAIR, "") ?: ""
-        if (existing.isNotBlank()) return existing
-        return rotateTelegramPairCode()
-    }
+    fun telegramPairCode(): String =
+        vaultToken(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR) { (100000..999999).random().toString() }
 
     /** Naya pairing code (pairing ke baad purana bekaar). */
     @Synchronized
-    fun rotateTelegramPairCode(): String {
-        val fresh = (100000..999999).random().toString()
-        prefs.edit().putString(KEY_TELEGRAM_PAIR, fresh).apply()
-        return fresh
-    }
+    fun rotateTelegramPairCode(): String =
+        rotateVaultToken(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR) { (100000..999999).random().toString() }
 
     /** Pairing todo — malik hatao, naya code banao. */
     fun resetTelegramPairing() {
@@ -181,18 +212,12 @@ class SettingsStore(context: Context) {
         }
 
     @Synchronized
-    fun discordPairCode(): String {
-        val existing = prefs.getString(KEY_DISCORD_PAIR, "") ?: ""
-        if (existing.isNotBlank()) return existing
-        return rotateDiscordPairCode()
-    }
+    fun discordPairCode(): String =
+        vaultToken(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR) { (100000..999999).random().toString() }
 
     @Synchronized
-    fun rotateDiscordPairCode(): String {
-        val fresh = (100000..999999).random().toString()
-        prefs.edit().putString(KEY_DISCORD_PAIR, fresh).apply()
-        return fresh
-    }
+    fun rotateDiscordPairCode(): String =
+        rotateVaultToken(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR) { (100000..999999).random().toString() }
 
     fun resetDiscordPairing() {
         discordOwnerId = ""
@@ -230,18 +255,12 @@ class SettingsStore(context: Context) {
         }
 
     @Synchronized
-    fun slackPairCode(): String {
-        val existing = prefs.getString(KEY_SLACK_PAIR, "") ?: ""
-        if (existing.isNotBlank()) return existing
-        return rotateSlackPairCode()
-    }
+    fun slackPairCode(): String =
+        vaultToken(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR) { (100000..999999).random().toString() }
 
     @Synchronized
-    fun rotateSlackPairCode(): String {
-        val fresh = (100000..999999).random().toString()
-        prefs.edit().putString(KEY_SLACK_PAIR, fresh).apply()
-        return fresh
-    }
+    fun rotateSlackPairCode(): String =
+        rotateVaultToken(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR) { (100000..999999).random().toString() }
 
     fun resetSlackPairing() {
         slackOwnerId = ""
@@ -420,11 +439,12 @@ class SettingsStore(context: Context) {
     /** Webhook verify token — pehli baar banta hai, Meta dashboard me dalna hai. */
     @Synchronized
     fun whatsappVerifyToken(): String {
-        val existing = prefs.getString(KEY_WHATSAPP_VERIFY, "") ?: ""
-        if (existing.isNotBlank()) return existing
-        val fresh = java.util.UUID.randomUUID().toString()
-        prefs.edit().putString(KEY_WHATSAPP_VERIFY, fresh).apply()
-        return fresh
+        if (cachedWhatsappVerify.isNotBlank()) return cachedWhatsappVerify
+        val token = vaultToken(KeyVault.SLOT_WHATSAPP_VERIFY, KEY_WHATSAPP_VERIFY) {
+            java.util.UUID.randomUUID().toString()
+        }
+        cachedWhatsappVerify = token
+        return token
     }
 
     /**
