@@ -19,6 +19,10 @@ interface AgentEngine {
         userText: String,
         onStatus: (String) -> Unit = {},
         imageBase64: String? = null,
+        // Bheji gayi text file: content sirf is turn me model ko
+        // jata hai, history/DB me sirf naam ka nishan rehta hai.
+        attachmentName: String? = null,
+        attachmentText: String? = null,
         onDelta: (String) -> Unit
     ): String
 

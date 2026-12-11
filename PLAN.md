@@ -1055,3 +1055,34 @@ aur ab TASVEER se screenshot bhej kar jawab + ROKO dabana.
 Naya APK alag se nahi bheja gaya (ek baar me sab wala niyam)
 — phone parakh ke jawab ke saath ek saath jayega, ya user
 maange toh turant. Phone saboot par fix pehle.
+
+## 35. File bhejna + draft + baatcheet khoj (2026-12-11 dopahar, 12:33 run)
+
+- **FILE button** (chat screen): phone se text file (txt/md/
+  json/csv/log/code) chun kar agle message ke saath bhejo.
+  Seema: 512 KB padhna, 30,000 akshar bhejna — lambi file kata
+  hua saaf likh kar jati hai. PDF/photo jaisi binary par
+  imaandar mana (photo ke liye TASVEER hai). Dobara dabao =
+  file hata do. Content sirf chalu turn me model ko jata hai;
+  history/DB me sirf "[File bheji thi: naam]" nishan — tasveer
+  wala hi niyam. File ka content data hai, hidayat nahi —
+  model ko saaf bola jata hai.
+- **Draft bachao**: likha hua message app band/phone kill par
+  nahi khota — dabbe ka text bacha rehta hai, khulte hi wapas.
+  Bhejte hi draft saaf.
+- **Baatcheet khoj**: PURANI BAATCHEET me KHOJO — naam +
+  message dono me khoj (FTS5/LIKE jo mile), natije me baatcheet
+  ka naam + mila tukda, tap par woh baatcheet khulti hai.
+- versionCode 30 / 0.30.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 61 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 540 classes, sirf purani onBackPressed
+warning. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab, chehra/awaaz, mood badalna,
+TASVEER/FILE se bhej kar jawab, draft, khoj. Naya APK alag
+se nahi bheja gaya (ek baar me sab wala niyam) — phone
+parakh ke jawab ke saath ek saath jayega, ya user maange
+toh turant. Phone saboot par fix pehle.

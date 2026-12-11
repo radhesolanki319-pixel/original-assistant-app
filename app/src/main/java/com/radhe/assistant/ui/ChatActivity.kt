@@ -48,10 +48,18 @@ class ChatActivity : Activity() {
     private var statusView: TextView? = null
     private var sendButton: Button? = null
     private var photoButton: Button? = null
+    private var fileButton: Button? = null
 
     /** Bhejne ke liye taiyaar tasveer (chhoti JPEG, base64). */
     @Volatile
     private var pendingImageBase64: String? = null
+
+    /** Bhejne ke liye taiyaar text file (naam + seema-band content). */
+    @Volatile
+    private var pendingFileName: String? = null
+
+    @Volatile
+    private var pendingFileText: String? = null
 
     /** Anumati dabba — sirf yeh screen saamne ho tabhi (ApprovalUi). */
     private val approvalUi = ApprovalUi(this)
@@ -287,8 +295,19 @@ class ChatActivity : Activity() {
             )
             setOnClickListener { showOldChats(deleteMode = false) }
         }
+        val attachFileButton = Button(this).apply {
+            text = "FILE"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f
+            )
+            setOnClickListener { pickFile() }
+        }
+        fileButton = attachFileButton
         sessionRow.addView(newChatButton)
         sessionRow.addView(oldChatsButton)
+        sessionRow.addView(attachFileButton)
         root.addView(sessionRow)
 
         scroller = ScrollView(this).apply {
@@ -330,6 +349,39 @@ class ChatActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
         }
+        // Draft bachao: likha hua message app band/phone kill
+        // par na khoye. Bhejte hi dabba khaali hota hai, draft
+        // bhi saaf ho jata hai (watcher khaali likh deta hai).
+        try {
+            val draft = getSharedPreferences("ui_flags", MODE_PRIVATE)
+                .getString(KEY_DRAFT, "").orEmpty()
+            if (draft.isNotEmpty()) {
+                input.setText(draft)
+                input.setSelection(input.text.length)
+            }
+        } catch (ignored: Throwable) {
+        }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {
+            }
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+            }
+
+            override fun afterTextChanged(s: android.text.Editable?) {
+                try {
+                    getSharedPreferences("ui_flags", MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_DRAFT, s?.toString()?.take(8000) ?: "")
+                        .apply()
+                } catch (ignored: Throwable) {
+                }
+            }
+        })
         val photoBtn = Button(this).apply {
             text = "TASVEER"
             setTextColor(Theme.textPrimary)
@@ -467,12 +519,96 @@ class ChatActivity : Activity() {
                     builder.setNeutralButton("MITANA HAI") { _, _ ->
                         showOldChats(deleteMode = true)
                     }
+                    builder.setPositiveButton("KHOJO") { _, _ ->
+                        askSearchChats()
+                    }
                 }
                 builder.show()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 addBubble("Purani baatcheet nahi khuli: ${error.message}", fromUser = false)
+            }
+        }
+    }
+
+    /** Khoj ka shabd maango, phir saari baatcheeton me dhoondo. */
+    private fun askSearchChats() {
+        try {
+            val field = EditText(this).apply {
+                hint = "Kya dhoondna hai?"
+                setTextColor(Theme.textPrimary)
+                setHintTextColor(Theme.textMuted)
+            }
+            AlertDialog.Builder(
+                this,
+                android.R.style.Theme_Material_Dialog_Alert
+            )
+                .setTitle("Baatcheet me khojo")
+                .setView(field)
+                .setPositiveButton("KHOJO") { _, _ ->
+                    val query = field.text?.toString()?.trim().orEmpty()
+                    if (query.isNotEmpty()) searchChats(query)
+                }
+                .setNegativeButton("BAND KARO", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Naam + message dono me khoj (FTS5 ho toh usse, warna LIKE —
+     * SessionStore sambhalta hai). Natija tap karne par woh
+     * baatcheet khulti hai.
+     */
+    private fun searchChats(query: String) {
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                val (sessions, hits) = withContext(Dispatchers.IO) {
+                    app.sessions.listSessions(100) to
+                        app.sessions.search(query, 30)
+                }
+                val byId = sessions.associateBy { it.id }
+                // Ek baatcheet ek hi baar, pehla mila tukda saath.
+                val found = LinkedHashMap<Long, String>()
+                for (session in sessions) {
+                    if (session.title.contains(query, ignoreCase = true)) {
+                        found[session.id] = session.title
+                    }
+                }
+                for (hit in hits) {
+                    if (hit.sessionId !in found) {
+                        val title = byId[hit.sessionId]?.title
+                            ?.ifBlank { null }
+                        val snippet = hit.content
+                            .replace(Regex("\\s+"), " ").take(70)
+                        found[hit.sessionId] =
+                            (title ?: "(bina naam ki baatcheet)") +
+                            "\n…$snippet…"
+                    }
+                }
+                if (found.isEmpty()) {
+                    addBubble(
+                        "\"$query\" kisi baatcheet me nahi mila.",
+                        fromUser = false
+                    )
+                    return@launch
+                }
+                val ids = found.keys.toList()
+                val labels = found.values.toTypedArray()
+                AlertDialog.Builder(
+                    this@ChatActivity,
+                    android.R.style.Theme_Material_Dialog_Alert
+                )
+                    .setTitle("\"$query\" — ${ids.size} baatcheet mili")
+                    .setItems(labels) { _, which -> openChat(ids[which]) }
+                    .setNegativeButton("BAND KARO", null)
+                    .show()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                addBubble("Khoj nahi hui: ${error.message}", fromUser = false)
             }
         }
     }
@@ -556,20 +692,28 @@ class ChatActivity : Activity() {
     private fun sendCurrentMessage() {
         val typed = input.text?.toString()?.trim().orEmpty()
         val image = pendingImageBase64
-        if (typed.isEmpty() && image == null) return
-        val text = if (typed.isEmpty()) {
-            "Is tasveer ko dekho aur batao isme kya hai."
-        } else {
-            typed
+        val fileName = pendingFileName
+        val fileText = pendingFileText
+        if (typed.isEmpty() && image == null && fileText == null) return
+        val text = when {
+            typed.isNotEmpty() -> typed
+            fileText != null -> "Is file ko padho aur batao isme kya hai."
+            else -> "Is tasveer ko dekho aur batao isme kya hai."
         }
         historyGeneration++
         input.setText("")
         pendingImageBase64 = null
+        pendingFileName = null
+        pendingFileText = null
         photoButton?.text = "TASVEER"
-        addBubble(
-            if (image != null) "[Tasveer] $text" else text,
-            fromUser = true
-        )
+        fileButton?.text = "FILE"
+        val marks = buildString {
+            if (image != null) append("[Tasveer] ")
+            if (fileText != null) {
+                append("[File: ").append(fileName ?: "file").append("] ")
+            }
+        }
+        addBubble(marks + text, fromUser = true)
 
         val app = AssistantApp.from(this)
         // Naya message chat ke purane turn ko rok deta hai.
@@ -594,7 +738,9 @@ class ChatActivity : Activity() {
                         onStatus = { status ->
                             runOnUiThread { paintStatus(status) }
                         },
-                        imageBase64 = image
+                        imageBase64 = image,
+                        attachmentName = fileName,
+                        attachmentText = fileText
                     ) { piece ->
                         if (!firstPieceSeen) {
                             firstPieceSeen = true
@@ -800,6 +946,126 @@ class ChatActivity : Activity() {
     }
 
 
+    /** Text file chuno — phone ki apni file screen se. */
+    private fun pickFile() {
+        try {
+            if (pendingFileText != null) {
+                // Dobara dabao = file hata do.
+                pendingFileName = null
+                pendingFileText = null
+                fileButton?.text = "FILE"
+                paintStatus("File hata di.")
+                return
+            }
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_FILE)
+        } catch (error: Throwable) {
+            addBubble(
+                "File wali screen nahi khuli: ${error.message}",
+                fromUser = false
+            )
+        }
+    }
+
+    /**
+     * Chuni file padho — sirf text wali (txt/md/json/csv/log/
+     * code aadi). PDF/photo jaisi binary file par imaandar mana:
+     * unka text yaha nahi nikalta. Seema: 512 KB padhna,
+     * 30,000 akshar bhejna — zyada ho toh kata hua saaf likha
+     * jata hai, chup-chaap nahi.
+     */
+    private fun prepareFile(uri: android.net.Uri) {
+        paintStatus("File padh rahi hu…")
+        scope.launch {
+            try {
+                val prepared = withContext(Dispatchers.IO) {
+                    readTextFile(uri)
+                }
+                paintStatus("")
+                if (prepared == null) {
+                    addBubble(
+                        "Yeh file text wali nahi lagti — PDF ya " +
+                            "photo ka text main yaha se nahi nikal " +
+                            "sakti. Photo/screenshot ke liye TASVEER " +
+                            "button hai; text file (txt, md, json, " +
+                            "csv, log, code) chun kar dekho.",
+                        fromUser = false
+                    )
+                } else {
+                    pendingFileName = prepared.first
+                    pendingFileText = prepared.second
+                    fileButton?.text = "FILE ✓"
+                    paintStatus(
+                        "File lag gayi (${prepared.first}) — ab " +
+                            "sawaal likh kar BHEJO dabao (sirf BHEJO " +
+                            "bhi chalega)."
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                paintStatus("")
+                addBubble(
+                    "File nahi padhi gayi: ${error.message}",
+                    fromUser = false
+                )
+            }
+        }
+    }
+
+    /** (naam, content) ya null agar file text wali nahi hai. */
+    private fun readTextFile(uri: android.net.Uri): Pair<String, String>? {
+        var name = "file"
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.takeIf { it.isNotBlank() }
+                        ?.let { name = it.take(80) }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        val bytes = contentResolver.openInputStream(uri)?.use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16_384)
+            var total = 0
+            while (total <= 512_000) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                total += read
+            }
+            out.toByteArray()
+        } ?: return null
+        if (bytes.isEmpty()) return null
+        // Binary pehchan: NUL byte ya bahut saare control akshar.
+        val probe = bytes.copyOf(minOf(bytes.size, 8192))
+        var control = 0
+        for (byte in probe) {
+            val value = byte.toInt() and 0xFF
+            if (value == 0) return null
+            if (value < 9 || (value in 14..31)) control++
+        }
+        if (control > probe.size / 20) return null
+        val decoded = String(bytes, Charsets.UTF_8)
+        val text = if (decoded.length > 30_000) {
+            decoded.take(30_000) +
+                "\n\n[File lambi thi — aage ka hissa kata gaya hai.]"
+        } else {
+            decoded
+        }
+        if (text.isBlank()) return null
+        return name to text
+    }
+
     /** Mic: phone ki apni sunne wali screen; suna hua seedha bhejo. */
     private fun startListening() {
         try {
@@ -831,6 +1097,12 @@ class ChatActivity : Activity() {
             if (requestCode == REQUEST_PHOTO) {
                 if (resultCode == RESULT_OK) {
                     data?.data?.let { uri -> preparePhoto(uri) }
+                }
+                return
+            }
+            if (requestCode == REQUEST_FILE) {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { uri -> prepareFile(uri) }
                 }
                 return
             }
@@ -925,6 +1197,8 @@ class ChatActivity : Activity() {
         private const val REQUEST_SPEECH = 77
         private const val REQUEST_NOTIFICATIONS = 78
         private const val REQUEST_PHOTO = 79
+        private const val REQUEST_FILE = 80
+        private const val KEY_DRAFT = "chat_draft"
         const val EXTRA_WAKE_COMMAND = "wake_command"
         const val EXTRA_WAKE_LISTEN = "wake_listen"
     }
