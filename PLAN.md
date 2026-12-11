@@ -1296,3 +1296,40 @@ install, Jenna ka pehla jawab/chehra/awaaz, aur ab kisi app
 se text/photo Share karke "Ask Jenna", widget lagakar tap,
 icon der tak dabakar shortcut. Naya APK alag se nahi bheja
 gaya (ek-baar-me-sab niyam). Phone saboot par fix pehle.
+
+## 42. Key pool rotation + background process + transcription (v41, 2026-12-11 15:33 run)
+
+- **Credential pool asal rotation**: Settings ke Backup API Keys
+  me comma se kai key (adhiktam 5, tijori me hi). Asal key
+  401/403/429 par atke aur ek akshar bhi na aaya ho toh agent
+  backup key ek-ek karke aazmata hai; kisi se text shuru ho
+  jaye toh aage koshish band — dohra jawab kabhi nahi. Aakhri
+  key par hi 429 retry hota hai.
+- **Background process registry** (Hermes process_registry ka
+  phone roop): `terminal_run` me `background=true` — kaam
+  peeche shuru, id milta hai. `process_list` / `process_output`
+  (aakhri 12k akshar) / `process_kill` (anumati, yaad kabhi
+  nahi). Adhiktam 5 chalte kaam; app band = kaam band, koi
+  chhupa daemon nahi. Terminal power switch teeno par lagta
+  hai; subagent/MCP ke liye band.
+- **transcribe_file** (Hermes transcription ka phone roop):
+  workspace ki audio file (mp3/m4a/wav/ogg/webm/flac, 25 MB
+  seema) OpenAI-compatible `/audio/transcriptions` se likhai
+  me. Anumati lazmi (kharcha), ek hi koshish retry kabhi
+  nahi, key sirf header me. Model Settings ke naye "Voice
+  transcription model" se (khaali = imaandar wajah, khaali
+  save se band). Voice power switch is par lagta hai;
+  subagent/MCP ke liye band.
+- versionCode 41 / 0.41.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 70 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 610 classes, sirf purani onBackPressed warning.
+CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab/chehra/awaaz, aur ab Settings
+me backup keys + transcription model bharna, "terminal me
+background me ping chalao" bolkar process_output dekhna.
+Naya APK alag se nahi bheja gaya (ek-baar-me-sab niyam).
+Phone saboot par fix pehle.

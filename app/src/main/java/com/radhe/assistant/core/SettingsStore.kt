@@ -89,6 +89,22 @@ class SettingsStore(context: Context) {
             }
         }
 
+    /**
+     * Backup key pool (credential rotation): ek hi slot me kai
+     * key comma ya nayi line se alag karke rakhi ja sakti hain.
+     * Asal key atke toh agent ek-ek karke inhe aazmata hai.
+     * Seema 5 — usse zyada par kharcha/samajh dono bigadte hain.
+     */
+    fun backupApiKeys(): List<String> = try {
+        backupApiKey.split(',', '\n', ';')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(5)
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
 
     /** Telegram bot token — tijori me, khaali save purana nahi mitata. */
     var telegramBotToken: String
@@ -304,6 +320,18 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_IMAGE_MODEL, value.trim()).apply()
         }
 
+    /**
+     * Awaaz-likhai (transcription) model — usi provider/key par
+     * transcribe_file ke liye. Khaali ho toh likhai nahi hoti
+     * (chat model se andaza nahi). Aux ki tarah khaali save se
+     * band ho sakta hai; asal provider/model/key par asar nahi.
+     */
+    var transcriptionModel: String
+        get() = prefs.getString(KEY_TRANSCRIPTION_MODEL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, value.trim()).apply()
+        }
+
     /** MoA ke liye model suchi: di gayi, warna asal+chhota. */
     fun moaModelList(): List<String> {
         val listed = moaModels.split(",")
@@ -514,6 +542,7 @@ class SettingsStore(context: Context) {
         private const val KEY_APPROVAL_ONCE = "approval_once_per_session"
         private const val KEY_MOA_MODELS = "moa_models"
         private const val KEY_IMAGE_MODEL = "image_model"
+        private const val KEY_TRANSCRIPTION_MODEL = "transcription_model"
         private const val KEY_DISCORD_CHANNEL = "discord_channel_id"
         private const val KEY_DISCORD_OWNER = "discord_owner_id"
         private const val KEY_DISCORD_LAST = "discord_last_message_id"

@@ -368,6 +368,15 @@ class SettingsActivity : Activity() {
         )
         column.addView(imageModelField)
 
+        column.addView(
+            label("Voice transcription model (empty = off)")
+        )
+        val transcriptionModelField = field(
+            "Awaaz likhne wale model ka naam (khaali chhod sakte ho)",
+            settings.transcriptionModel, secret = false
+        )
+        column.addView(transcriptionModelField)
+
         column.addView(label("Multiple models (MoA) — comma separated"))
         val moaField = field(
             "model1, model2 (khaali chhod sakte ho)",
@@ -391,7 +400,7 @@ class SettingsActivity : Activity() {
         val keyField = field("Apni key yaha dalo", settings.apiKey, secret = true)
         column.addView(keyField)
 
-        column.addView(label("Backup API Key (if the main key fails)"))
+        column.addView(label("Backup API Keys (comma separated, tried one by one)"))
         val backupKeyField = field(
             "Backup key (khaali = koi backup nahi)",
             settings.backupApiKey,
@@ -816,6 +825,8 @@ class SettingsActivity : Activity() {
                     settings.moaModels = moaField.text?.toString().orEmpty()
                     settings.imageModel =
                         imageModelField.text?.toString().orEmpty()
+                    settings.transcriptionModel =
+                        transcriptionModelField.text?.toString().orEmpty()
                     settings.personaInstruction =
                         personaField.text?.toString().orEmpty()
                     settings.apiKey = keyField.text?.toString().orEmpty()

@@ -39,10 +39,12 @@ class TerminalRunTool(context: Context) : Tool {
             "getprop) — there is NO Python, Node, git or package " +
             "manager. The user approves every command and sees it " +
             "first. Output is capped; long commands time out. " +
-            "Prefer the file tools for reading/writing files."
+            "Prefer the file tools for reading/writing files. " +
+            "For a long job set background=true and poll " +
+            "process_output; stop it with process_kill."
 
     override val parametersJson =
-        """{"type":"object","properties":{"command":{"type":"string","description":"The shell command to run"},"timeout_sec":{"type":"integer","description":"Seconds to wait, 5-120, default 30"}},"required":["command"]}"""
+        """{"type":"object","properties":{"command":{"type":"string","description":"The shell command to run"},"timeout_sec":{"type":"integer","description":"Seconds to wait, 5-120, default 30"},"background":{"type":"boolean","description":"true = start and return a process id immediately; check with process_output, stop with process_kill"}},"required":["command"]}"""
 
     override val needsApproval = true
 
@@ -65,8 +67,13 @@ class TerminalRunTool(context: Context) : Tool {
         }
         val timeoutSec = ToolArgs.long(args, "timeout_sec", 30L)
             .coerceIn(5L, 120L)
+        val background = ToolArgs.bool(args, "background")
         return withContext(Dispatchers.IO) {
-            runCommand(command, timeoutSec)
+            if (background) {
+                ProcessRegistry.start(appContext, command)
+            } else {
+                runCommand(command, timeoutSec)
+            }
         }
     }
 
@@ -175,5 +182,203 @@ class TerminalRunTool(context: Context) : Tool {
     private companion object {
         const val MAX_COMMAND_CHARS = 2000
         const val MAX_OUTPUT_CHARS = 12000
+    }
+}
+
+/**
+ * Background process registry (Hermes process_registry ka phone
+ * roop). terminal_run background=true se shuru kaam yaha rehta
+ * hai — process_output se natija, process_kill se rokna.
+ *
+ * Jaan-bujh kar seemayein:
+ * - Adhiktam 5 chalte kaam ek saath; purane pure hue hat jate
+ *   hain (aakhri 10 yaad). App band ho toh kaam bhi band —
+ *   koi chhupa daemon nahi.
+ * - Output aakhri 12k akshar hi rehta hai (lamba kaam memory
+ *   nahi khayega). Command hamesha anumati dabbe se shuru
+ *   hota hai (terminal_run ka hi niyam); peeche se shuru
+ *   kabhi nahi.
+ */
+object ProcessRegistry {
+
+    class Entry(
+        val id: Int,
+        val command: String,
+        val process: Process,
+        val startedAt: Long
+    ) {
+        val output = StringBuilder()
+        @Volatile var exitCode: Int? = null
+    }
+
+    private val entries = LinkedHashMap<Int, Entry>()
+    private var nextId = 1
+    private const val MAX_RUNNING = 5
+    private const val MAX_KEPT = 10
+    private const val MAX_OUTPUT_CHARS = 12_000
+
+    @Synchronized
+    fun start(context: Context, command: String): String {
+        prune()
+        val running = entries.values.count { it.process.isAlive }
+        if (running >= MAX_RUNNING) {
+            return "Pehle se $running kaam chal rahe hain (seema " +
+                "$MAX_RUNNING). process_list dekho, koi rok kar phir " +
+                "shuru karo."
+        }
+        val workspace = Workspace(context).root
+        val process = try {
+            ProcessBuilder("/system/bin/sh", "-c", command)
+                .directory(workspace)
+                .redirectErrorStream(true)
+                .apply {
+                    environment()["HOME"] = workspace.absolutePath
+                    environment()["PATH"] =
+                        "/system/bin:/system/xbin:/vendor/bin"
+                    environment()["TERM"] = "dumb"
+                }
+                .start()
+        } catch (error: Throwable) {
+            return "Shell shuru nahi hua: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+        try {
+            process.outputStream.close()
+        } catch (ignored: Throwable) {
+        }
+        val entry = Entry(nextId++, command, process,
+            System.currentTimeMillis())
+        entries[entry.id] = entry
+        val reader = Thread {
+            try {
+                process.inputStream.bufferedReader().use { stream ->
+                    val buffer = CharArray(4096)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        synchronized(entry.output) {
+                            entry.output.append(buffer, 0, read)
+                            if (entry.output.length > MAX_OUTPUT_CHARS) {
+                                entry.output.delete(
+                                    0,
+                                    entry.output.length - MAX_OUTPUT_CHARS
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+            entry.exitCode = try {
+                process.waitFor()
+            } catch (ignored: Throwable) {
+                -1
+            }
+        }
+        reader.isDaemon = true
+        reader.start()
+        return "Kaam peeche shuru ho gaya, id ${entry.id}. " +
+            "Natija process_output(id=${entry.id}) se, rokna ho " +
+            "toh process_kill(id=${entry.id})."
+    }
+
+    @Synchronized
+    fun list(): String {
+        prune()
+        if (entries.isEmpty()) return "Koi peeche wala kaam nahi hai."
+        val now = System.currentTimeMillis()
+        return entries.values.joinToString("\n") { entry ->
+            val state = if (entry.process.isAlive) {
+                "chal raha hai, ${(now - entry.startedAt) / 1000}s se"
+            } else {
+                "pura, exit code ${entry.exitCode ?: "?"}"
+            }
+            "#${entry.id} [$state] ${entry.command.take(80)}"
+        }
+    }
+
+    @Synchronized
+    fun output(id: Int): String {
+        val entry = entries[id]
+            ?: return "Id $id wala kaam nahi mila. process_list dekho."
+        val text = synchronized(entry.output) {
+            entry.output.toString()
+        }.trim()
+        val state = if (entry.process.isAlive) {
+            "abhi chal raha hai"
+        } else {
+            "pura ho gaya, exit code ${entry.exitCode ?: "?"}"
+        }
+        return "Kaam #${entry.id} ($state):\n" +
+            text.ifBlank { "(abhi koi output nahi aaya)" }
+    }
+
+    @Synchronized
+    fun kill(id: Int): String {
+        val entry = entries[id]
+            ?: return "Id $id wala kaam nahi mila. process_list dekho."
+        if (!entry.process.isAlive) {
+            return "Kaam #${entry.id} pehle se pura hai " +
+                "(exit code ${entry.exitCode ?: "?"})."
+        }
+        try {
+            entry.process.destroyForcibly()
+        } catch (ignored: Throwable) {
+            try {
+                entry.process.destroy()
+            } catch (ignoredAgain: Throwable) {
+            }
+        }
+        return "Kaam #${entry.id} rok diya gaya."
+    }
+
+    /** Pure hue purane kaam hatao — suchi phoolti nahi. */
+    private fun prune() {
+        val done = entries.values.filter { !it.process.isAlive }
+        val excess = entries.size - MAX_KEPT
+        if (excess > 0) {
+            done.take(excess).forEach { entries.remove(it.id) }
+        }
+    }
+}
+
+class ProcessListTool : Tool {
+    override val name = "process_list"
+    override val description =
+        "List background terminal jobs started with " +
+            "terminal_run background=true, with their ids and state."
+    override suspend fun run(argsJson: String): String =
+        ProcessRegistry.list()
+}
+
+class ProcessOutputTool : Tool {
+    override val name = "process_output"
+    override val description =
+        "Read the latest output of a background terminal job by id."
+    override val parametersJson =
+        """{"type":"object","properties":{"id":{"type":"integer","description":"Process id from terminal_run"}},"required":["id"]}"""
+    override suspend fun run(argsJson: String): String {
+        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)
+            .toInt()
+        return ProcessRegistry.output(id)
+    }
+}
+
+class ProcessKillTool : Tool {
+    override val name = "process_kill"
+    override val description =
+        "Stop a background terminal job by id. The user approves first."
+    override val parametersJson =
+        """{"type":"object","properties":{"id":{"type":"integer","description":"Process id from terminal_run"}},"required":["id"]}"""
+    override val needsApproval = true
+    override val rememberApproval = false
+    override fun approvalSummary(argsJson: String): String {
+        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)
+        return "Stop background job #$id?"
+    }
+    override suspend fun run(argsJson: String): String {
+        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)
+            .toInt()
+        return ProcessRegistry.kill(id)
     }
 }

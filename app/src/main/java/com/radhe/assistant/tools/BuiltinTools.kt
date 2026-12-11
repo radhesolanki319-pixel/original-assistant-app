@@ -125,7 +125,10 @@ class BuiltinToolRegistry(
             SearchFilesTool(workspace),
             CheckpointListTool(appContext),
             CheckpointRollbackTool(appContext, workspace),
-            TerminalRunTool(appContext)
+            TerminalRunTool(appContext),
+            ProcessListTool(),
+            ProcessOutputTool(),
+            ProcessKillTool()
         ) + memoryTools() + agentTools()
     }
 
@@ -140,6 +143,7 @@ class BuiltinToolRegistry(
         return listOf(
             ListModelsTool(store),
             ImageGenerateTool(appContext, store),
+            TranscribeFileTool(appContext, store),
             DelegateTaskTool(store) { all() },
             MakePlanTool(appContext, store),
             AskModelsTool(store)
@@ -190,9 +194,10 @@ class BuiltinToolRegistry(
             toolName.startsWith("learning_") -> "memory"
         toolName.startsWith("cron_") -> "cron"
         toolName == "show_image" || toolName == "image_generate" -> "photo"
-        toolName == "speak" || toolName == "stop_speaking" -> "voice"
+        toolName == "speak" || toolName == "stop_speaking" ||
+            toolName == "transcribe_file" -> "voice"
         toolName.startsWith("skill_") -> "skills"
-        toolName == "terminal_run" -> "terminal"
+        toolName == "terminal_run" || toolName.startsWith("process_") -> "terminal"
         else -> null
     }
 

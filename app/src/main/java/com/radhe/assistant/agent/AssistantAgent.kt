@@ -715,12 +715,12 @@ class AssistantAgent(
         onDelta: (String) -> Unit
     ): ChatResult {
         val client = clientFor(settings.providerKind())
-        val hasBackup = try {
-            settings.backupApiKey.isNotBlank() &&
-                settings.backupApiKey != apiKey
+        val pool = try {
+            settings.backupApiKeys().filter { it != apiKey }
         } catch (ignored: Throwable) {
-            false
+            emptyList()
         }
+        val hasBackup = pool.isNotEmpty()
         var streamedAny = false
         try {
             return streamWithRetry(
@@ -731,24 +731,41 @@ class AssistantAgent(
                 onDelta(piece)
             }
         } catch (error: ModelCallException) {
-            val backupKey = try {
-                settings.backupApiKey
-            } catch (ignored: Throwable) {
-                ""
-            }
-            val keyProblem = listOf("HTTP 401", "HTTP 403", "HTTP 429")
-                .any { it in (error.message ?: "") }
-            if (streamedAny || !keyProblem || backupKey.isBlank() ||
-                backupKey == apiKey
-            ) {
+            // Credential pool: asal key 401/403/429 par atki aur
+            // ek akshar bhi na aaya ho toh backup key ek-ek karke
+            // aazmao. Kisi se text aana shuru ho jaye toh aage
+            // koshish band — dohra jawab kabhi nahi.
+            fun keyProblem(e: ModelCallException): Boolean =
+                listOf("HTTP 401", "HTTP 403", "HTTP 429")
+                    .any { it in (e.message ?: "") }
+            if (streamedAny || !keyProblem(error) || pool.isEmpty()) {
                 throw error
             }
-            onStatus("Asal key atki, backup key se koshish kar rahi hu…")
+            var lastError = error
             try {
-                return streamWithRetry(
-                    client, baseUrl, backupKey, model, messages, toolSpecs,
-                    onStatus, onDelta = onDelta
-                )
+                for ((index, backupKey) in pool.withIndex()) {
+                    onStatus(
+                        "Asal key atki, backup key ${index + 1}" +
+                            "/${pool.size} se koshish kar rahi hu…"
+                    )
+                    var poolStreamed = false
+                    try {
+                        return streamWithRetry(
+                            client, baseUrl, backupKey, model,
+                            messages, toolSpecs, onStatus,
+                            retryRateLimit = index == pool.lastIndex
+                        ) { piece ->
+                            poolStreamed = true
+                            onDelta(piece)
+                        }
+                    } catch (poolError: ModelCallException) {
+                        if (poolStreamed || !keyProblem(poolError)) {
+                            throw poolError
+                        }
+                        lastError = poolError
+                    }
+                }
+                throw lastError
             } finally {
                 try {
                     onStatus("")
@@ -897,6 +914,10 @@ class AssistantAgent(
         "goal_complete" -> "Goal pura mark kar rahi hu…"
         "goal_delete" -> "Goal hata rahi hu…"
         "terminal_run" -> "Command chala rahi hu…"
+        "process_list" -> "Chalte kaam dekh rahi hu…"
+        "process_output" -> "Kaam ka natija padh rahi hu…"
+        "process_kill" -> "Kaam rok rahi hu…"
+        "transcribe_file" -> "Awaaz sun kar likh rahi hu, thoda samay lagega…"
         "delegate_task" -> "Bada kaam chhote agent ko diya hai, woh laga hai…"
         "make_plan" -> "Yojana bana rahi hu…"
         "ask_models" -> "Kai modelon ki rai le rahi hu…"
