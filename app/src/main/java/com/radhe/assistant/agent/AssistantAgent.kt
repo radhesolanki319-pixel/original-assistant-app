@@ -219,6 +219,10 @@ class AssistantAgent(
         var round = 0
         while (true) {
             round++
+            // Har round ka jawab apne mood tag se shuru ho sakta
+            // hai (tool ke baad wala bhi) — jaal har round taaza.
+            moodPending = StringBuilder()
+            moodResolved = false
             val result = streamWithBackupKey(
                 baseUrl, apiKey, model, messages, toolSpecs, onStatus
             ) { piece -> onPiece(piece) }
@@ -238,7 +242,7 @@ class AssistantAgent(
             }
 
             if (result.toolCalls.isEmpty() || round >= MAX_TOOL_ROUNDS) {
-                val answer = JennaPersona.stripMoodTag(
+                val answer = JennaPersona.stripAllMoodTags(
                     fullText.toString()
                 ).trim()
                 val finalText = if (answer.isEmpty()) {

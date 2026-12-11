@@ -827,3 +827,31 @@ sabse bada kadam hai (v21 APK install, pehla chat jawab, phir
 JAANCH CHALAO, alarm/calendar, Settings me tasveer model
 bhar kar tasveer, backup bana kar suchi dekhna — ek-ek karke).
 Phone saboot par fix pehle; naya bada phase koi baaki nahi.
+
+## 28. Jenna bas gayi (v22) + mood tag jaal (2026-12-11 subah, 08:33 run)
+
+- **v22 (user order par)**: saari Jenna/Rin repos mila kar ek
+  Jenna is app me basi — naam "Jenna", chehra user ki asal
+  reference photo se (chat avatar + launcher icon),
+  `agent/JennaPersona.kt` (Rin rooh + v2 companion + Hinglish
+  mastery, ladki grammar, mood tag), Swara-rang Hindi awaaz,
+  bridge mailbox + cloud worker tools, 3 Jenna skills.
+  Pura hisaab `JENNA_MERGE.md` me. Package wahi
+  `com.radhe.assistant` — purana install/data bacha.
+  CI green, APK subah ~08:25 IST bheja gaya.
+- **v23 fix**: tool round ke baad dusre jawab ka `[mood:...]`
+  tag chat me dikh sakta tha (jaal sirf pehle round par tha).
+  Ab har round taaza jaal, antim jawab se beech ka tag bhi
+  saaf, awaaz me bhi tag kahin se nahi padha jata.
+- versionCode 23 / 0.23.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 60 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 517 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v22/v23 install, Jenna ka
+pehla jawab, chehra/awaaz, mood badalna. v23 APK alag se
+nahi bheja (ek baar me sab wala niyam; v22 abhi gaya hai) —
+phone parakh ke jawab ke saath ek saath jayega, ya user
+maange toh turant. Phone saboot par fix pehle.

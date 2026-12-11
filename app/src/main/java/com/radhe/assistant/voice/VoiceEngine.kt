@@ -149,7 +149,7 @@ object VoiceEngine {
     fun cleanForSpeech(raw: String): String {
         var text = raw
         // Mood tag awaaz me kabhi nahi padha jayega.
-        text = text.replace(Regex("""^\s*\[mood:\s*[a-zA-Z]+\s*\]\s*"""), " ")
+        text = text.replace(Regex("""\[mood:\s*[a-zA-Z]+\s*\]"""), " ")
         text = text.replace(Regex("```[\\s\\S]*?```"), " ")
         text = text.replace(Regex("`[^`]*`"), " ")
         text = text.replace(Regex("https?://\\S+"), " ")

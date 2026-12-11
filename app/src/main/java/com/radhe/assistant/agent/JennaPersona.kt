@@ -34,6 +34,16 @@ object JennaPersona {
     fun stripMoodTag(text: String): String =
         text.replaceFirst(MOOD_TAG, "")
 
+    private val MOOD_TAG_ANYWHERE =
+        Regex("""\[mood:\s*[a-zA-Z]+\s*\]\s*""")
+
+    /**
+     * Beech me ghusa mood tag bhi hatao (tool round ke baad model
+     * dobara tag likh sakta hai) — tag user ko kabhi nahi dikhta.
+     */
+    fun stripAllMoodTags(text: String): String =
+        text.replace(MOOD_TAG_ANYWHERE, "")
+
     /** Abhi ke mood ki ek line system prompt ke liye. */
     fun moodBlock(currentMood: String): String {
         val mood = if (currentMood in MOODS) currentMood else "normal"
