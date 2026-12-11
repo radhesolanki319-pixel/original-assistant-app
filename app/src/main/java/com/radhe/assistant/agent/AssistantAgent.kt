@@ -820,7 +820,9 @@ class AssistantAgent(
                     name
                 }
                 onStatus("Anumati ka intezaar hai…")
-                val allowed = ApprovalGate.request("Permission needed", summary)
+                val allowed = ApprovalGate.request(
+                        "Permission needed", summary, toolKey = name
+                    )
                 if (!allowed) {
                     return "User ne anumati nahi di, isliye yeh kaam nahi hua: $summary"
                 }

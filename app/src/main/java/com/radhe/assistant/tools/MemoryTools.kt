@@ -169,3 +169,135 @@ class SkillDeleteTool(private val skills: SkillStore) : Tool {
             )
         }
 }
+
+/**
+ * skill_install: bahar se (https) ek SKILL.md laakar skill
+ * banana — Hermes skills-hub ka phone roop. Anumati lazmi:
+ * bahari hidayat aage ke vyavhaar ko badalti hai, isliye
+ * dabbe me pura pata dikhta hai aur user haan bole tabhi
+ * aata hai. Sirf https, seema-band padhai (64 KB), phir
+ * SkillStore.save ki apni 12k seema + naam jaanch. Koi code
+ * nahi chalta — sirf likha tareeka rakha jata hai. Naam na
+ * diya ho toh file ke frontmatter "name:" ya pehle heading
+ * se banta hai; na bane toh imaandar mana.
+ */
+class SkillInstallTool(private val skills: SkillStore) : Tool {
+    override val name = "skill_install"
+    override val description =
+        "Bahar se ek skill (SKILL.md) https pate se laakar rakho. " +
+            "Sirf jab user bole. url lazmi; name na do toh file se " +
+            "apne aap banta hai. Rakhi skill skill_list me dikhegi."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"url\":{\"type\":\"string\",\"description\":" +
+            "\"SKILL.md ka https pata\"}," +
+            "\"name\":{\"type\":\"string\",\"description\":" +
+            "\"Skill ka naam (khaali = file se)\"}}," +
+            "\"required\":[\"url\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Bahar se skill laani hai: " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "url")
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val args = ToolArgs.parse(argsJson)
+            val url = ToolArgs.string(args, "url").trim()
+            val givenName = ToolArgs.string(args, "name").trim()
+            if (!url.startsWith("https://", ignoreCase = true)) {
+                return@withContext "Sirf https pata chalega, " +
+                    "skill nahi laayi gayi."
+            }
+            val text = try {
+                fetchLimited(url)
+            } catch (error: Throwable) {
+                return@withContext "Skill nahi aayi: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+            if (text.isBlank()) {
+                return@withContext "Us pate par khaali file mili, " +
+                    "skill nahi rakhi gayi."
+            }
+            val skillName = givenName.ifBlank { nameFromText(text) }
+            if (skillName.isBlank()) {
+                return@withContext "Skill ka naam file se nahi bana. " +
+                    "name dekar dobara bolo."
+            }
+            skills.save(skillName, text) +
+                " (pata: $url)"
+        }
+
+    /** https se seema-band padhai — badi file memory nahi khayegi. */
+    private fun fetchLimited(url: String): String {
+        val http = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val request = okhttp3.Request.Builder().url(url).get().build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException(
+                    "server ne mana kiya (HTTP ${response.code})"
+                )
+            }
+            val body = response.body
+                ?: throw IllegalStateException("khaali jawab aaya")
+            val bytes = body.byteStream().use { stream ->
+                val buffer = ByteArray(8192)
+                val out = java.io.ByteArrayOutputStream()
+                var total = 0
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_DOWNLOAD_BYTES) {
+                        throw IllegalStateException(
+                            "file bahut badi hai (seema 64 KB)"
+                        )
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
+            return String(bytes, Charsets.UTF_8)
+        }
+    }
+
+    /** Frontmatter name: ya pehle heading se surakshit naam. */
+    private fun nameFromText(text: String): String {
+        val lines = text.lineSequence().take(40).toList()
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("name:", ignoreCase = true)) {
+                val slug = slugify(
+                    trimmed.substringAfter(":").trim()
+                        .trim('"', '\'')
+                )
+                if (slug.isNotBlank()) return slug
+            }
+        }
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("#")) {
+                val slug = slugify(
+                    trimmed.trimStart('#').trim()
+                        .substringBefore("—").substringBefore("-")
+                )
+                if (slug.isNotBlank()) return slug
+            }
+        }
+        return ""
+    }
+
+    private fun slugify(raw: String): String =
+        raw.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .take(48)
+            .trim('-')
+
+    private companion object {
+        const val MAX_DOWNLOAD_BYTES = 64 * 1024
+    }
+}

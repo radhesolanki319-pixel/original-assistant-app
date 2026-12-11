@@ -707,6 +707,28 @@ class SettingsActivity : Activity() {
         column.addView(label("Background review (auto-save key facts to memory)"))
         column.addView(reviewButton)
 
+        // Permission mode: har baar poochho (default) ya is
+        // session me ek tool ke liye ek baar. Peeche bina
+        // screen ke khatarnak kaam phir bhi kabhi nahi.
+        var approvalOnce = settings.approvalOncePerSession
+        fun approvalLabel(): String = if (approvalOnce) {
+            "Permissions: ask once per tool (this session)"
+        } else {
+            "Permissions: ask every time"
+        }
+        val approvalButton = Button(this).apply {
+            text = approvalLabel()
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(32, 28, 32, 28)
+            setOnClickListener {
+                approvalOnce = !approvalOnce
+                text = approvalLabel()
+            }
+        }
+        column.addView(label("Permissions for risky actions"))
+        column.addView(approvalButton)
+
         column.addView(label("Skin (all dark, tap = next)"))
         column.addView(skinButton)
 
@@ -830,6 +852,9 @@ class SettingsActivity : Activity() {
                         wakePhraseField.text?.toString().orEmpty()
                     settings.voiceReply = voiceOn
                     settings.backgroundReview = reviewOn
+                    settings.approvalOncePerSession = approvalOnce
+                    com.radhe.assistant.tools.ApprovalGate
+                        .oncePerSession = approvalOnce
                     settings.skinId = Theme.skins[skinIndex].id
                     Theme.apply(settings.skinId)
                     WakeWordEngine.refresh(this@SettingsActivity)

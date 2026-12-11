@@ -72,8 +72,37 @@ object ApprovalGate {
 
     private val gateMutex = DialogGateMutex.mutex
 
-    suspend fun request(title: String, detail: String): Boolean {
+    /**
+     * Permission mode (Settings): chalu ho toh is app-session
+     * me jis tool ko ek baar haan mili, usi tool par dobara
+     * dabba nahi khulta. Yaad sirf process tak hai — app band
+     * toh sab bhool. Screen saamne na ho (handler null) toh
+     * yaad ke bawjood jawab NA: peeche bina dekhe khatarnak
+     * kaam kabhi nahi, yeh niyam mode se nahi badalta.
+     */
+    @Volatile
+    var oncePerSession: Boolean = false
+        set(value) {
+            field = value
+            if (!value) approvedTools.clear()
+        }
+
+    private val approvedTools: MutableSet<String> =
+        java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        )
+
+    suspend fun request(
+        title: String,
+        detail: String,
+        toolKey: String? = null
+    ): Boolean {
         val current = handler ?: return false
+        if (oncePerSession && toolKey != null &&
+            toolKey in approvedTools
+        ) {
+            return true
+        }
         return try {
             gateMutex.withLock {
                 // Kataar me intezaar karte screen peeche chali
@@ -81,9 +110,13 @@ object ApprovalGate {
                 if (handler !== current) {
                     false
                 } else {
-                    withTimeoutOrNull(TIMEOUT_MS) {
+                    val ok = withTimeoutOrNull(TIMEOUT_MS) {
                         current(title, detail)
                     } ?: false
+                    if (ok && oncePerSession && toolKey != null) {
+                        approvedTools.add(toolKey)
+                    }
+                    ok
                 }
             }
         } catch (error: CancellationException) {

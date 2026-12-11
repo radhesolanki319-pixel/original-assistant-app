@@ -42,7 +42,7 @@ private val SUBAGENT_BANNED = setOf(
     "learning_delete", "plugin_install", "plugin_remove",
     "screen_read", "screen_tap", "screen_type",
     "screen_scroll", "screen_global",
-    "skill_save", "skill_delete",
+    "skill_save", "skill_delete", "skill_install",
     "session_export", "session_import",
     "set_alarm", "set_timer", "calendar_event", "share_text",
     "dial_number", "sms_compose", "image_generate", "show_image",
@@ -174,7 +174,11 @@ class DelegateTaskTool(
                 } catch (ignored: Throwable) {
                     name
                 }
-                if (!ApprovalGate.request("Anumati chahiye (subagent)", summary)) {
+                if (!ApprovalGate.request(
+                        "Anumati chahiye (subagent)", summary,
+                        toolKey = name
+                    )
+                ) {
                     return "User ne anumati nahi di: $summary"
                 }
             }

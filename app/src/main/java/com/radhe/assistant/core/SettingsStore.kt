@@ -260,6 +260,20 @@ class SettingsStore(context: Context) {
      * nahi hota. Rahasya (key/password/OTP) kabhi nahi rakha
      * jata — niyam agent me pakka hai.
      */
+    /**
+     * Permission mode: band (default) = har khatarnak tool par
+     * har baar poochho. Chalu = is app-session me ek tool ko
+     * ek baar haan mili toh dobara nahi poochha jayega — par
+     * sirf jab screen saamne ho; peeche (cron/Telegram) bina
+     * dekhe khatarnak kaam phir bhi kabhi nahi. Stored chunav
+     * kabhi apne aap reset nahi hota.
+     */
+    var approvalOncePerSession: Boolean
+        get() = prefs.getBoolean(KEY_APPROVAL_ONCE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_APPROVAL_ONCE, value).apply()
+        }
+
     var backgroundReview: Boolean
         get() = prefs.getBoolean(KEY_BACKGROUND_REVIEW, true)
         set(value) {
@@ -497,6 +511,7 @@ class SettingsStore(context: Context) {
         private const val KEY_SKIN = "skin_id"
         private const val KEY_PERSONA = "persona_instruction"
         private const val KEY_BACKGROUND_REVIEW = "background_review"
+        private const val KEY_APPROVAL_ONCE = "approval_once_per_session"
         private const val KEY_MOA_MODELS = "moa_models"
         private const val KEY_IMAGE_MODEL = "image_model"
         private const val KEY_DISCORD_CHANNEL = "discord_channel_id"

@@ -1211,3 +1211,34 @@ hisaab. Phone saboot par fix pehle; naya bada phase baaki nahi.
 - Chat: green Online, Today pill, "Message Jenna…" dabba; single saaf chat waisi hi.
 - Powers: "Turn capabilities on or off for Jenna", switch asal, Terminal Coming soon.
 - Settings: Companion/Preferences group naam, summary par › teer; saari settings asal.
+
+## 39. Permission mode + skill_install (v38, 2026-12-11 14:03 run)
+
+- **Permissions mode** (Settings, default "ask every time"):
+  "ask once per tool (this session)" chuno toh is app-session
+  me jis tool ko ek baar haan mili, usi par dobara dabba
+  nahi khulta (yaad sirf process tak; mode band karte hi
+  saaf). Screen saamne na ho toh yaad ke bawjood jawab NA —
+  peeche (cron/Telegram) bina dekhe khatarnak kaam kabhi
+  nahi, yeh niyam mode se nahi badalta. Teeno raaste
+  (chat/subagent/MCP server) tool naam ke saath gate se
+  guzarte hain.
+- **skill_install**: bahar se https SKILL.md laakar skill
+  rakho (skills-hub ka phone roop). Anumati dabbe me pura
+  pata; sirf https, 64 KB seema-band padhai, naam arg ya
+  frontmatter/heading se, SkillStore ki 12k seema + naam
+  jaanch waisi ki waisi. Koi code nahi chalta. Subagent aur
+  MCP server ke liye band.
+- versionCode 38 / 0.38.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 67 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) se
+compile — exit 0, 421 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab, chehra/awaaz, aur ab
+Settings se permission mode + koi skill_install. Naya APK
+alag se nahi bheja gaya (ek baar me sab wala niyam) —
+phone parakh ke jawab ke saath ek saath jayega, ya user
+maange toh turant. Phone saboot par fix pehle.

@@ -155,7 +155,8 @@ class BuiltinToolRegistry(
             SkillListTool(skills),
             SkillReadTool(skills),
             SkillSaveTool(skills),
-            SkillDeleteTool(skills)
+            SkillDeleteTool(skills),
+            SkillInstallTool(skills)
         )
         sessions?.let {
             list.add(MemorySearchTool(it, mem))

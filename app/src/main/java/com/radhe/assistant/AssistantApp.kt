@@ -56,6 +56,11 @@ class AssistantApp : Application() {
         CrashRecorder.install(this)
         UsageRecorder.init(this)
         try {
+            com.radhe.assistant.tools.ApprovalGate.oncePerSession =
+                settings.approvalOncePerSession
+        } catch (ignored: Throwable) {
+        }
+        try {
             Theme.apply(settings.skinId)
         } catch (ignored: Throwable) {
         }

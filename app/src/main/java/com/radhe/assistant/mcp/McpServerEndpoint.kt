@@ -31,7 +31,7 @@ object McpServerEndpoint {
     private val hidden = setOf(
         "delegate_task", "make_plan", "ask_models",
         "mcp_add", "mcp_remove", "mcp_refresh",
-        "plugin_install", "plugin_remove",
+        "plugin_install", "plugin_remove", "skill_install",
         "speak", "stop_speaking", "self_test",
         "set_alarm", "set_timer", "calendar_event", "share_text",
         "dial_number", "sms_compose", "image_generate", "show_image",
@@ -124,7 +124,8 @@ object McpServerEndpoint {
                             name
                         }
                         val allowed = ApprovalGate.request(
-                            "Bahar se anumati chahiye", summary
+                            "Bahar se anumati chahiye", summary,
+                            toolKey = name
                         )
                         if (!allowed) {
                             return@withTimeoutOrNull "User ne anumati " +
