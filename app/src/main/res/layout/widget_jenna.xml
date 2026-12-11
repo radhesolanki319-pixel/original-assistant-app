@@ -56,7 +56,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:background="@drawable/widget_button"
-            android:text="New chat"
+            android:text="Settings"
             android:textAllCaps="false"
             android:textColor="#FFFFFF" />
     </LinearLayout>

@@ -8,7 +8,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 
 /**
- * Home screen widget — ek tap me Chat, awaaz, ya nayi chat.
+ * Home screen widget — ek tap me Chat, awaaz, ya Settings.
  * Koi bhaari kaam nahi; sirf ChatActivity khulta hai, agent
  * wahi lazy banta hai. Har raasta Throwable jaal me.
  */
@@ -37,9 +37,21 @@ class JennaWidget : AppWidgetProvider() {
                     resId("widget_voice", "id"),
                     chatIntent(context, 2, ChatActivity.EXTRA_WAKE_LISTEN)
                 )
+                // Ek hi chat hai — teesra button Settings kholta
+                // hai, mara hua "New chat" nahi.
+                val settingsIntent = Intent(
+                    context, SettingsActivity::class.java
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
                 views.setOnClickPendingIntent(
                     resId("widget_new", "id"),
-                    chatIntent(context, 3, ChatActivity.EXTRA_NEW_CHAT)
+                    PendingIntent.getActivity(
+                        context, 3, settingsIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or
+                            PendingIntent.FLAG_IMMUTABLE
+                    )
                 )
                 manager.updateAppWidget(id, views)
             } catch (ignored: Throwable) {

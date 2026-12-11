@@ -200,7 +200,6 @@ class PowersActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.background)
             addView(scroller)
-            addView(NavBar.bar(this@PowersActivity, "powers"))
         }
         setContentView(root)
     }

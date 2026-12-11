@@ -81,6 +81,20 @@ class ChatActivity : Activity() {
     private var chatSwitching = false
     private var sendAfterSwitch = false
 
+    /** History abhi aa rahi hai — us beech bheja message history
+     *  ke baad jayega, warna purani baatcheet screen se gayab
+     *  ho jati thi (data DB me surakshit rehta tha). */
+    private var historyLoading = true
+    private var sendAfterHistory = false
+
+    /** Attachment taiyaar ho raha hai + uski peedhi: der se aaya
+     *  purana photo/file agle message me chupke se nahi ghusega. */
+    private var attachmentPreparing = false
+    private var attachmentGeneration = 0
+
+    /** Status line ki peedhi — purana timer nayi khabar na mitaye. */
+    private var statusGeneration = 0
+
     /** Aakhri send ka samay — galti se double-tap jawab na roke. */
     private var lastSendAtMillis = 0L
 
@@ -431,6 +445,19 @@ class ChatActivity : Activity() {
         intent.getBooleanExtra(name, false) ||
             intent.getStringExtra(name) == "true"
 
+    /** Naya text draft ke neeche jodo — aadha likha message
+     *  share/prefill aane par khoye nahi. */
+    private fun appendToInput(text: String) {
+        val old = input.text?.toString().orEmpty()
+        val joined = when {
+            old.isBlank() -> text
+            old.endsWith("\n") -> old + text
+            else -> old + "\n" + text
+        }
+        input.setText(joined)
+        input.setSelection(input.text.length)
+    }
+
     /**
      * Dusri app se Share: text Message dabbe me taiyaar (bhejna
      * user ke haath me — apne aap kabhi nahi), photo attach ho
@@ -467,15 +494,13 @@ class ChatActivity : Activity() {
                     return
                 }
                 if (caption.isNotEmpty()) {
-                    input.setText(caption)
-                    input.setSelection(input.text.length)
+                    appendToInput(caption)
                 }
                 preparePhoto(stream)
                 return
             }
             if (caption.isNotEmpty()) {
-                input.setText(caption)
-                input.setSelection(input.text.length)
+                appendToInput(caption)
                 input.requestFocus()
                 paintStatus("Shared text is ready — tap send.")
             }
@@ -513,8 +538,7 @@ class ChatActivity : Activity() {
             intent.removeExtra(EXTRA_WAKE_LISTEN)
             intent.removeExtra(EXTRA_PREFILL)
             if (!prefill.isNullOrBlank() && command.isNullOrBlank()) {
-                input.setText(prefill)
-                input.setSelection(input.text.length)
+                appendToInput(prefill)
                 input.requestFocus()
                 return
             }
@@ -591,6 +615,16 @@ class ChatActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
             isVerticalScrollBarEnabled = false
+            // Keyboard khulne par aakhri message dabbe ke peeche
+            // na chhupe — neeche the toh neeche hi raho.
+            addOnLayoutChangeListener { _, _, top, _, bottom,
+                    _, oldTop, _, oldBottom ->
+                val newHeight = bottom - top
+                val oldHeight = oldBottom - oldTop
+                if (oldHeight > 0 && newHeight < oldHeight - dp(80)) {
+                    scrollDown(force = true)
+                }
+            }
         }
         messagesBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -775,7 +809,7 @@ class ChatActivity : Activity() {
                         }
                         lastDay = day
                     }
-                    addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true, messageId = row.id)
+                    addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true, messageId = row.id, showActions = row.role == "assistant")
                 }
             }
             if (rows.size >= 50) showLoadOlderButton()
@@ -783,10 +817,25 @@ class ChatActivity : Activity() {
             throw error
         } catch (ignored: Throwable) {
             // Itihaas na mile toh khaali chat se shuru karo.
+        } finally {
+            historyLoading = false
+            if (sendAfterHistory && !isFinishing && !isDestroyed) {
+                sendAfterHistory = false
+                sendCurrentMessage()
+            }
         }
     }
 
     private fun sendCurrentMessage() {
+        if (historyLoading) {
+            sendAfterHistory = true
+            paintStatus("Ek pal, purani baatcheet aa rahi hai…")
+            return
+        }
+        if (attachmentPreparing) {
+            paintStatus("Attachment taiyaar ho raha hai — ek pal ruko…")
+            return
+        }
         if (chatSwitching) {
             // Message dabbe me waisa hi rehta hai; chat badalte
             // hi apne aap sahi chat me bhej diya jayega.
@@ -807,6 +856,7 @@ class ChatActivity : Activity() {
         }
         historyGeneration++
         input.setText("")
+        attachmentGeneration++
         pendingImageBase64 = null
         pendingFileName = null
         pendingFileText = null
@@ -863,6 +913,7 @@ class ChatActivity : Activity() {
                 }
                 paintStatus("")
                 paintBubble(replyBubble, reply)
+                attachReplyActions(replyBubble)
                 try {
                     if (app.settings.voiceReply) {
                         VoiceEngine.speak(this@ChatActivity, reply)
@@ -876,6 +927,7 @@ class ChatActivity : Activity() {
                     replyBubble,
                     if (partial.isBlank()) "(roka gaya)" else partial + "\n(roka gaya)"
                 )
+                if (partial.isNotBlank()) attachReplyActions(replyBubble)
             } catch (error: Throwable) {
                 paintStatus("")
                 CrashRecorder.record(this@ChatActivity, "sendCurrentMessage", error)
@@ -885,7 +937,10 @@ class ChatActivity : Activity() {
                 // Sirf apna turn button wapas kare — naya turn
                 // chal raha ho toh uska ROKO na mite.
                 if (turnJob === currentCoroutineContext()[Job]) {
-                    refreshComposer()
+                    // Finally ke pal job abhi active dikhta hai —
+                    // button stop par atka reh jata tha. Agle pal
+                    // refresh karo, tab job asal me khatm hoga.
+                    sendButton?.post { refreshComposer() }
                 }
             }
         }
@@ -901,6 +956,7 @@ class ChatActivity : Activity() {
             val items = mutableListOf<Pair<String, () -> Unit>>()
             if (pendingImageBase64 != null || pendingFileText != null) {
                 items.add("Remove attachment" to {
+                    attachmentGeneration++
                     pendingImageBase64 = null
                     pendingFileName = null
                     pendingFileText = null
@@ -908,8 +964,14 @@ class ChatActivity : Activity() {
                     paintStatus("Attachment removed.")
                 })
             }
-            items.add("Add photo" to { pickPhoto() })
-            items.add("Add file" to { pickFile() })
+            items.add(
+                (if (pendingImageBase64 != null) "Remove photo"
+                else "Add photo") to { pickPhoto() }
+            )
+            items.add(
+                (if (pendingFileText != null) "Remove file"
+                else "Add file") to { pickFile() }
+            )
             items.add("Create image" to {
                 prefillInput("Image banao: ")
             })
@@ -959,6 +1021,7 @@ class ChatActivity : Activity() {
             }
             if (pendingImageBase64 != null) {
                 // Dobara dabao = tasveer hata do.
+                attachmentGeneration++
                 pendingImageBase64 = null
                 refreshComposer()
                 paintStatus("Photo removed.")
@@ -985,12 +1048,15 @@ class ChatActivity : Activity() {
      * Ghumav (EXIF) bhi seedha karo. Har raasta Throwable jaal me.
      */
     private fun preparePhoto(uri: android.net.Uri) {
+        val generation = ++attachmentGeneration
+        attachmentPreparing = true
         paintStatus("Preparing photo…")
         scope.launch {
             try {
                 val encoded = withContext(Dispatchers.IO) {
                     encodePhoto(uri)
                 }
+                if (generation != attachmentGeneration) return@launch
                 if (encoded == null) {
                     paintStatus("")
                     addBubble(
@@ -1007,11 +1073,17 @@ class ChatActivity : Activity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                paintStatus("")
-                addBubble(
-                    "Photo could not be prepared: ${error.message}",
-                    fromUser = false
-                )
+                if (generation == attachmentGeneration) {
+                    paintStatus("")
+                    addBubble(
+                        "Photo could not be prepared: ${error.message}",
+                        fromUser = false
+                    )
+                }
+            } finally {
+                if (generation == attachmentGeneration) {
+                    attachmentPreparing = false
+                }
             }
         }
     }
@@ -1119,9 +1191,11 @@ class ChatActivity : Activity() {
         try {
             if (pendingFileText != null) {
                 // Dobara dabao = file hata do.
+                attachmentGeneration++
                 pendingFileName = null
                 pendingFileText = null
-                        paintStatus("File removed.")
+                refreshComposer()
+                paintStatus("File removed.")
                 return
             }
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -1146,12 +1220,15 @@ class ChatActivity : Activity() {
      * jata hai, chup-chaap nahi.
      */
     private fun prepareFile(uri: android.net.Uri) {
+        val generation = ++attachmentGeneration
+        attachmentPreparing = true
         paintStatus("Reading file…")
         scope.launch {
             try {
                 val prepared = withContext(Dispatchers.IO) {
                     readTextFile(uri)
                 }
+                if (generation != attachmentGeneration) return@launch
                 paintStatus("")
                 if (prepared == null) {
                     addBubble(
@@ -1173,11 +1250,17 @@ class ChatActivity : Activity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                paintStatus("")
-                addBubble(
-                    "File could not be read: ${error.message}",
-                    fromUser = false
-                )
+                if (generation == attachmentGeneration) {
+                    paintStatus("")
+                    addBubble(
+                        "File could not be read: ${error.message}",
+                        fromUser = false
+                    )
+                }
+            } finally {
+                if (generation == attachmentGeneration) {
+                    attachmentPreparing = false
+                }
             }
         }
     }
@@ -1234,6 +1317,13 @@ class ChatActivity : Activity() {
     /** Mic: phone ki apni sunne wali screen; suna hua seedha bhejo. */
     private fun startListening() {
         try {
+            if (turnJob?.isActive == true) {
+                paintStatus(
+                    "Jawab chal raha hai — pehle use rukne do, " +
+                        "ya neele button se roko."
+                )
+                return
+            }
             WakeWordEngine.pauseFor(30_000L)
             VoiceEngine.stop()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1276,14 +1366,30 @@ class ChatActivity : Activity() {
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()?.trim().orEmpty()
             if (heard.isNotEmpty()) {
-                input.setText(heard)
+                // Aadha likha draft mic se na mite — suna hua
+                // uske aage jud kar jayega.
+                val draft = input.text?.toString()?.trim().orEmpty()
+                input.setText(
+                    if (draft.isEmpty()) heard else draft + " " + heard
+                )
+                input.setSelection(input.text.length)
                 sendCurrentMessage()
             }
         } catch (ignored: Throwable) {
         }
     }
 
+    /** Thodi der baad status saaf — par beech me nayi khabar
+     *  aayi ho toh use purana timer nahi mitayega. */
+    private fun clearStatusLater() {
+        val generation = statusGeneration
+        statusView?.postDelayed({
+            if (generation == statusGeneration) paintStatus("")
+        }, 1500L)
+    }
+
     private fun paintStatus(status: String) {
+        statusGeneration++
         try {
             val view = statusView ?: return
             view.text = status
@@ -1606,6 +1712,13 @@ class ChatActivity : Activity() {
                                 app.sessions.clearCurrentChat()
                             }
                             if (done) {
+                                attachmentGeneration++
+                                attachmentPreparing = false
+                                pendingImageBase64 = null
+                                pendingFileName = null
+                                pendingFileText = null
+                                lastSentText = null
+                                refreshComposer()
                                 messagesBox.removeAllViews()
                                 resetHistoryPaging()
                                 paintStatus("")
@@ -1847,7 +1960,8 @@ class ChatActivity : Activity() {
                         atMillis = row.createdAt,
                         forceScroll = false,
                         insertAt = insertAt++,
-                        messageId = row.id
+                        messageId = row.id,
+                        showActions = row.role == "assistant"
                     )
                 }
                 // Judne wale hisse ka aakhri din wahi ho jo neeche
@@ -1972,9 +2086,7 @@ class ChatActivity : Activity() {
                                         .newPlainText("Jenna", text)
                                 )
                                 paintStatus("Copied.")
-                                statusView?.postDelayed(
-                                    { paintStatus("") }, 1500L
-                                )
+                                clearStatusLater()
                             }
                             1 -> {
                                 val share = Intent(Intent.ACTION_SEND)
@@ -2038,9 +2150,7 @@ class ChatActivity : Activity() {
                                     messagesBox.removeView(row)
                                 }
                                 paintStatus("Message deleted.")
-                                statusView?.postDelayed(
-                                    { paintStatus("") }, 1500L
-                                )
+                                clearStatusLater()
                             }
                         } catch (error: CancellationException) {
                             throw error
@@ -2075,7 +2185,8 @@ class ChatActivity : Activity() {
         atMillis: Long = System.currentTimeMillis(),
         forceScroll: Boolean = fromUser,
         insertAt: Int = -1,
-        messageId: Long? = null
+        messageId: Long? = null,
+        showActions: Boolean = false
     ): TextView? {
         return try {
             val bubble = TextView(this).apply {
@@ -2127,7 +2238,7 @@ class ChatActivity : Activity() {
                 }
             }
             outer.addView(bubble)
-            if (!fromUser) {
+            if (!fromUser && showActions) {
                 outer.addView(replyActionRow(bubble))
             }
             bubble.tag = outer
@@ -2143,7 +2254,19 @@ class ChatActivity : Activity() {
         }
     }
 
-    /** Jawab ke neeche wale chhote button — sab asal kaam ke. */
+    /** Pura jawab aane par hi copy/like/share wali patti —
+     *  aadhe stream ya khabar-bulbule par nahi. */
+    private fun attachReplyActions(bubble: TextView?) {
+        try {
+            val outer = bubble?.tag as? LinearLayout ?: return
+            outer.addView(replyActionRow(bubble))
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Jawab ke neeche wale chhote button — sab asal kaam ke.
+     *  Like/dislike phone par save hota hai, history me wapas
+     *  aane par wahi rang dikhta hai. */
     private fun replyActionRow(bubble: TextView): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2167,38 +2290,71 @@ class ChatActivity : Activity() {
                 )
             )
             paintStatus("Copied.")
-            statusView?.postDelayed({ paintStatus("") }, 1500L)
+            clearStatusLater()
         })
+        // Feedback phone par save: jawab ke text ki pehchan se.
+        // History me wahi jawab wapas aaye toh wahi rang dikhega.
+        fun feedbackKey(): String {
+            val text = currentText()
+            return "fb_" + text.length + "_" + text.hashCode()
+        }
+        fun savedFeedback(): String? = try {
+            getSharedPreferences("reply_feedback", MODE_PRIVATE)
+                .getString(feedbackKey(), null)
+        } catch (ignored: Throwable) {
+            null
+        }
+        fun saveFeedback(value: String?) {
+            try {
+                val editor = getSharedPreferences(
+                    "reply_feedback", MODE_PRIVATE
+                ).edit()
+                if (value == null) editor.remove(feedbackKey())
+                else editor.putString(feedbackKey(), value)
+                editor.apply()
+            } catch (ignored: Throwable) {
+            }
+        }
         lateinit var likeBtn: GlyphView
         lateinit var dislikeBtn: GlyphView
+        fun paintFeedback() {
+            val saved = savedFeedback()
+            likeBtn.glyphColor =
+                if (saved == "like") Theme.accent else Theme.textMuted
+            dislikeBtn.glyphColor =
+                if (saved == "dislike") Theme.accent else Theme.textMuted
+            likeBtn.contentDescription =
+                if (saved == "like") "Good reply (chosen)"
+                else "Good reply"
+            dislikeBtn.contentDescription =
+                if (saved == "dislike") "Bad reply (chosen)"
+                else "Bad reply"
+            likeBtn.invalidate()
+            dislikeBtn.invalidate()
+        }
         likeBtn = glyphButton(
             "like", "Good reply", sizeDp = 36, color = Theme.textMuted
         ) {
-            val on = likeBtn.glyphColor != Theme.accent
-            likeBtn.glyphColor =
-                if (on) Theme.accent else Theme.textMuted
-            dislikeBtn.glyphColor = Theme.textMuted
-            likeBtn.invalidate()
-            dislikeBtn.invalidate()
+            val on = savedFeedback() != "like"
+            saveFeedback(if (on) "like" else null)
+            paintFeedback()
             if (on) {
-                paintStatus("Thanks for the feedback.")
-                statusView?.postDelayed({ paintStatus("") }, 1500L)
+                paintStatus("Feedback saved on this phone.")
+                clearStatusLater()
             }
         }
         dislikeBtn = glyphButton(
             "dislike", "Bad reply", sizeDp = 36, color = Theme.textMuted
         ) {
-            val on = dislikeBtn.glyphColor != Theme.accent
-            dislikeBtn.glyphColor =
-                if (on) Theme.accent else Theme.textMuted
-            likeBtn.glyphColor = Theme.textMuted
-            likeBtn.invalidate()
-            dislikeBtn.invalidate()
+            val on = savedFeedback() != "dislike"
+            saveFeedback(if (on) "dislike" else null)
+            paintFeedback()
             if (on) {
-                paintStatus("Thanks — Jenna will do better.")
-                statusView?.postDelayed({ paintStatus("") }, 1500L)
+                paintStatus("Feedback saved on this phone.")
+                clearStatusLater()
             }
         }
+        paintFeedback()
         row.addView(likeBtn)
         row.addView(dislikeBtn)
         row.addView(glyphButton(

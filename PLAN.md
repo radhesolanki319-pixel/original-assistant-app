@@ -1722,3 +1722,46 @@ Saaf key grep: 0. CI APK push ke baad.
 
 **WAITING_USER:** phone parakh — design ChatGPT jaisa
 laga ya nahi, ek-chat theek hai ya nahi.
+
+## 55. v55 audit jaal band (v56, 2026-12-11 21:33 run)
+
+Phone parakh pending hai, isliye naya feature nahi — v55 ke
+naye ChatGPT-UI code ka poora audit karke asal jaal band kiye:
+
+- **History gayab nahi hogi**: app khulte hi message/wake
+  command bhejne par purani baatcheet screen se gayab ho
+  jati thi. Ab send history aane ke baad apne aap jata hai.
+- **Stop button atka nahi rahega**: jawab khatm hone par
+  neela button stop par atka reh sakta tha; ab sahi pal
+  refresh hota hai.
+- **Mic jawab nahi katega**: jawab chalte samay mic band
+  (khbar ke saath); suna hua aadhe likhe draft ko mitata
+  nahi, uske aage judta hai. Share/prefill bhi draft ke
+  neeche judta hai, upar nahi likhta.
+- **Attachment race band**: photo/file taiyaar hote samay
+  send rukta hai khabar ke saath; der se aaya purana
+  attachment agle message me chupke se nahi ghusega
+  (peedhi jaal). "+" menu me ab "Remove photo/file" saaf
+  likha aata hai; file hatane par button bhi sahi hota hai.
+- **Copy/like patti sirf pure jawab par**: aadhe stream,
+  khabar-bulbule aur galti par nahi. Like/dislike ab phone
+  par save hota hai — history me wapas aane par wahi rang.
+- **Widget/Powers safai**: widget ka mara hua "New chat"
+  button ab Settings kholta hai (ek hi chat hai); Powers
+  se purani NavBar patti hati (purana Home UI khul jata tha).
+- **Settings ghumne par edit surakshit** (configChanges);
+  Clear chat purana attachment bhi saaf karta hai; status
+  line ka purana timer nayi khabar nahi mitata; keyboard
+  khulne par aakhri message peeche nahi chhupta.
+- versionCode 56 / 0.56.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc
+1.9.20 (JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar,
+.compile-jars) compile — 667 classes, sirf purani
+warnings. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v55/v56 me jo taaza mile
+uska install, design ChatGPT jaisa laga ya nahi, ek-chat
+theek hai ya nahi, pehla asal jawab. Naya APK alag se
+nahi bheja (raat ka samay + ek-baar-me-sab niyam) —
+phone parakh ke jawab ke saath ek saath jayega.
