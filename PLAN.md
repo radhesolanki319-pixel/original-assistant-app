@@ -1271,3 +1271,28 @@ install, Jenna ka pehla jawab/chehra/awaaz, aur ab
 "terminal me ls chalao" bolkar anumati dabba + natija.
 Naya APK alag se nahi bheja gaya (ek-baar-me-sab niyam).
 Phone saboot par fix pehle.
+
+## 41. Share target + widget + shortcuts (v40, 2026-12-11 15:03 run)
+
+- **Share to Jenna**: dusri app se Share (text ya photo) seedha
+  chat me — text Message dabbe me taiyaar (bhejna user ke haath
+  me, apne aap kabhi nahi), photo attach (Photos power band ho
+  toh saaf wajah). Extra saaf, ghumne par dohra nahi.
+- **Home screen widget** (`ui/JennaWidget.kt`): dark card,
+  Chat / Voice / New chat button, ek tap me chat. Koi bhaari
+  kaam nahi, agent lazy waisa hi.
+- **App shortcuts**: launcher icon der tak dabane par New chat /
+  Talk by voice / Old chats. Shortcut extras string "true"
+  bankar aate hain — chat ab dono roop samajhta hai.
+- versionCode 40 / 0.40.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 69 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 600 classes, sirf purani onBackPressed warning.
+Saare XML well-formed. Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab/chehra/awaaz, aur ab kisi app
+se text/photo Share karke "Ask Jenna", widget lagakar tap,
+icon der tak dabakar shortcut. Naya APK alag se nahi bheja
+gaya (ek-baar-me-sab niyam). Phone saboot par fix pehle.

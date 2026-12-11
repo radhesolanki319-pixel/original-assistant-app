@@ -95,6 +95,7 @@ class ChatActivity : Activity() {
         } catch (error: Throwable) {
             CrashRecorder.record(this, "AssistantService.start", error)
         }
+        handleShareIntent(intent)
         handleWakeIntent(intent)
         askNotificationPermissionOnce()
     }
@@ -138,8 +139,72 @@ class ChatActivity : Activity() {
         super.onNewIntent(intent)
         try {
             setIntent(intent)
-            if (intent != null) handleWakeIntent(intent)
+            if (intent != null) { handleShareIntent(intent); handleWakeIntent(intent) }
         } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Shortcut/widget extras kabhi string "true" bankar aate hain. */
+    private fun boolExtra(intent: Intent, name: String): Boolean =
+        intent.getBooleanExtra(name, false) ||
+            intent.getStringExtra(name) == "true"
+
+    /**
+     * Dusri app se Share: text Message dabbe me taiyaar (bhejna
+     * user ke haath me — apne aap kabhi nahi), photo attach ho
+     * jati hai. Extra saaf, taaki ghumne par dohra na ho.
+     */
+    private fun handleShareIntent(intent: Intent?) {
+        try {
+            if (intent == null) return
+            if (intent.action != Intent.ACTION_SEND) return
+            val type = intent.type ?: return
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            @Suppress("DEPRECATION")
+            val stream = intent.getParcelableExtra<android.net.Uri>(
+                Intent.EXTRA_STREAM
+            )
+            intent.action = null
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.removeExtra(Intent.EXTRA_SUBJECT)
+            intent.removeExtra(Intent.EXTRA_STREAM)
+            val caption = listOfNotNull(
+                subject?.trim()?.takeIf { it.isNotEmpty() },
+                sharedText?.trim()?.takeIf { it.isNotEmpty() }
+            ).joinToString("\n").take(8000)
+            if (type.startsWith("image/") && stream != null) {
+                if (!AssistantApp.from(this).settings
+                        .isPowerEnabled("photo")
+                ) {
+                    addBubble(
+                        "The Photos power is off. Turn it on in " +
+                            "Powers, then share the photo again.",
+                        fromUser = false
+                    )
+                    return
+                }
+                if (caption.isNotEmpty()) {
+                    input.setText(caption)
+                    input.setSelection(input.text.length)
+                }
+                preparePhoto(stream)
+                return
+            }
+            if (caption.isNotEmpty()) {
+                input.setText(caption)
+                input.setSelection(input.text.length)
+                input.requestFocus()
+                paintStatus("Shared text is ready — tap send.")
+            }
+        } catch (error: Throwable) {
+            try {
+                addBubble(
+                    "Shared item could not open: ${error.message}",
+                    fromUser = false
+                )
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -152,10 +217,10 @@ class ChatActivity : Activity() {
         try {
             if (intent == null) return
             val command = intent.getStringExtra(EXTRA_WAKE_COMMAND)
-            val listen = intent.getBooleanExtra(EXTRA_WAKE_LISTEN, false)
+            val listen = boolExtra(intent, EXTRA_WAKE_LISTEN)
             val prefill = intent.getStringExtra(EXTRA_PREFILL)
-            val newChat = intent.getBooleanExtra(EXTRA_NEW_CHAT, false)
-            val oldChats = intent.getBooleanExtra(EXTRA_OLD_CHATS, false)
+            val newChat = boolExtra(intent, EXTRA_NEW_CHAT)
+            val oldChats = boolExtra(intent, EXTRA_OLD_CHATS)
             if (command == null && !listen && prefill.isNullOrBlank() &&
                 !newChat && !oldChats
             ) return

@@ -2,4 +2,11 @@
 <resources>
     <string name="app_name">Jenna</string>
     <string name="accessibility_description">Screen control: sirf tab, jab aap chat me anumati do, Jenna screen padhkar tap/type/scroll kar sakta hai. Password kabhi nahi padha jata.</string>
+    <string name="widget_description">Chat, voice and new chat with Jenna</string>
+    <string name="shortcut_new_chat">New chat</string>
+    <string name="shortcut_new_chat_long">Start a new chat with Jenna</string>
+    <string name="shortcut_voice">Talk by voice</string>
+    <string name="shortcut_voice_long">Talk to Jenna by voice</string>
+    <string name="shortcut_old_chats">Old chats</string>
+    <string name="shortcut_old_chats_long">Open your old chats with Jenna</string>
 </resources>
