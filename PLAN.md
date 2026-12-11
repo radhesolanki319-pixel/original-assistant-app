@@ -1676,3 +1676,49 @@ onBackPressed warning. CI APK push ke baad.
 exact) aur phone parakh. Naya APK alag se nahi bheja
 (ek-baar-me-sab niyam). Phone saboot par fix pehle;
 design chunav ke baad hi.
+
+## 54. ChatGPT-exact UI, ek hi chat (v55, 2026-12-11 21:10 user haan)
+
+User ne browser me asal ChatGPT dekh kar wahi design
+chuna aur pakka kiya: chat EK hi hogi, koi new chat,
+koi purani chat list nahi.
+
+- **Rang (asal ChatGPT se note):** kala #000000, text
+  #EDEDED, dabbe #212121, menu #262626, neela accent
+  #2F7CF6, user bulbula gehra neela #1D4E89, kinare
+  gol 24-28dp, card 16dp. Default skin "dark" ab yahi;
+  stored skin choice reset nahi hoti.
+- **Chat screen:** upar saaf patti (Jenna anime photo +
+  naam, dayein Powers/Settings/menu ke saaf outline
+  icon — emoji icon band, haath se bane GlyphView).
+  User message dayein neele gol bulbule me; Jenna ka
+  jawab bina dabbe ke saaf text, neeche chhote grey
+  button (copy/like/dislike/awaaz/share, sab asal).
+  Koi avatar/samaj/tick bulbule ke saath nahi, din
+  sirf halka grey text. Neeche bada gol Message dabba:
+  bayein "+", dayein mic + neela gol voice button;
+  likhne par wahi send teer, jawab chalte samay roko.
+  "+" menu: Add photo / Add file / Create image /
+  Search the web / Emoji (attachment ho toh Remove).
+  Neeche wali Home/Chat/Powers/Settings patti band.
+- **Ek hi chat:** menu, Settings aur long-press shortcut
+  se New chat / Old chats hata diye; new/old chat ke
+  code raaste bhi band (function mitaye). Andar ka data
+  (purane session/message) bilkul nahi mita — chalu
+  chat waisi ki waisi khulti hai. App ab seedha chat
+  par khulta hai (launcher ChatActivity).
+- **Settings ChatGPT andaaz me:** saaf list, 16dp card,
+  gol neela Save pill, neele toggle, sirf kaam ke item
+  upar (Provider/Model/API Key/Voice/Permissions/
+  Memory/Backup/Dark mode + Powers/Board/Jobs), baaki
+  band Advanced peeche. Emoji icon hata, saare naap dp.
+- versionCode 55 / 0.55.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc
+1.9.20 (JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar,
+.compile-jars) compile — exit 0, 667 classes, sirf
+purani onBackPressed + 2 unused-parameter warning.
+Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — design ChatGPT jaisa
+laga ya nahi, ek-chat theek hai ya nahi.

@@ -7,36 +7,37 @@ import android.widget.CompoundButton
 import android.widget.Switch
 
 /**
- * Full dark black (user order 2026-12-11: "gulabi nahi mujhe
- * full dark black chahiye") — gehra kala peeche, accent sirf
- * safed/grey, user bulbula gehra grey, jawab bulbula usse
- * halka gehra. Default skin "dark" yahi hai. Advanced me
+ * ChatGPT-exact andaaz (user order 2026-12-11 21:10 IST —
+ * browser me asal ChatGPT dekh kar note kiya): kala #000000
+ * peeche, text #EDEDED, dabbe #212121, menu #262626, neela
+ * accent #2F7CF6, user bulbula gehra neela #1D4E89, jawab
+ * bina dabbe ke. Default skin "dark" yahi hai. Advanced me
  * purani skins ab bhi hain; stored choice reset nahi hoti.
  */
 object Theme {
     var background: Int = Color.parseColor("#000000")
         private set
-    var surface: Int = Color.parseColor("#161616")
+    var surface: Int = Color.parseColor("#212121")
         private set
-    var userBubble: Int = Color.parseColor("#333333")
+    var userBubble: Int = Color.parseColor("#1D4E89")
         private set
-    var agentBubble: Int = Color.parseColor("#1E1E1E")
+    var agentBubble: Int = Color.parseColor("#000000")
         private set
-    var textPrimary: Int = Color.WHITE
+    var textPrimary: Int = Color.parseColor("#EDEDED")
         private set
-    var textMuted: Int = Color.parseColor("#9E9E9E")
+    var textMuted: Int = Color.parseColor("#9B9B9B")
         private set
-    var accent: Int = Color.WHITE
+    var accent: Int = Color.parseColor("#2F7CF6")
         private set
 
-    /** Accent (safed) dabbe par likhne ka rang — kala. */
-    var onAccent: Int = Color.BLACK
+    /** Neeche accent dabbe par likhne ka rang — safed. */
+    var onAccent: Int = Color.WHITE
         private set
 
     data class Skin(val id: String, val label: String)
 
     val skins = listOf(
-        Skin("dark", "Full Black"),
+        Skin("dark", "ChatGPT Black"),
         Skin("neela", "Gehra Neela"),
         Skin("hara", "Gehra Hara"),
         Skin("gulabi", "Gehra Gulabi"),
@@ -51,8 +52,8 @@ object Theme {
                 "hara" -> set("#04120B", "#0E2417", "#2E7D32", "#17301F", "#66BB6A", "#000000")
                 "gulabi" -> set("#16060F", "#2A1020", "#AD1457", "#38182B", "#F06292", "#000000")
                 "sunahra" -> set("#140E02", "#2A2008", "#B8860B", "#382D10", "#FFCA28", "#000000")
-                // Full dark black — asal default.
-                else -> set("#000000", "#161616", "#333333", "#1E1E1E", "#FFFFFF", "#000000")
+                // ChatGPT-exact — asal default.
+                else -> set("#000000", "#212121", "#1D4E89", "#000000", "#2F7CF6", "#FFFFFF")
             }
         } catch (ignored: Throwable) {
         }
@@ -68,14 +69,13 @@ object Theme {
         agentBubble = Color.parseColor(agent)
         accent = Color.parseColor(acc)
         onAccent = Color.parseColor(onAcc)
-        textPrimary = Color.WHITE
-        textMuted = Color.parseColor("#9E9E9E")
+        textPrimary = Color.parseColor("#EDEDED")
+        textMuted = Color.parseColor("#9B9B9B")
     }
 
     /**
-     * Chat bulbula — zyada gol kinari, neeche wala ek kona
-     * chhota (poochh jaisa andaaz). radiusPx dp se badla hua
-     * aata hai; kaccha pixel naap phone par chipka lagta tha.
+     * User bulbula — ChatGPT jaisa: chaaron kone ek jaise gol
+     * (24dp), koi poochh nahi. Jawab par dabba lagta hi nahi.
      */
     fun bubble(
         color: Int,
@@ -84,38 +84,28 @@ object Theme {
     ): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            val tail = radiusPx * 0.3f
-            // Kram: upar-bayein, upar-dayein, neeche-dayein,
-            // neeche-bayein (har kona x,y joda).
-            cornerRadii = if (fromUser) {
-                floatArrayOf(
-                    radiusPx, radiusPx, radiusPx, radiusPx,
-                    tail, tail, radiusPx, radiusPx
-                )
-            } else {
-                floatArrayOf(
-                    radiusPx, radiusPx, radiusPx, radiusPx,
-                    radiusPx, radiusPx, tail, tail
-                )
-            }
+            cornerRadius = radiusPx
             setColor(color)
         }
 
-    /** Halka grey accent text (pehle baingani tha). */
-    val violet: Int = Color.parseColor("#E8E8E8")
+    /** Neela accent text/link. */
+    val violet: Int = Color.parseColor("#2F7CF6")
 
-    /** Card ka rang — kaale par halka gehra. */
-    val card: Int = Color.parseColor("#161616")
+    /** Card ka rang — ChatGPT dabba #212121. */
+    val card: Int = Color.parseColor("#212121")
 
-    /** Send / bada button — safed gol, kala nishaan. */
-    val sendBlue: Int = Color.WHITE
+    /** Menu ka rang — ChatGPT menu #262626. */
+    val menu: Int = Color.parseColor("#262626")
+
+    /** Send / voice gol button — neela, safed nishaan. */
+    val sendBlue: Int = Color.parseColor("#2F7CF6")
 
     fun card(radius: Float = 36f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
             setColor(card)
-            setStroke(2, Color.parseColor("#2A2A2A"))
+            setStroke(2, Color.parseColor("#2E2E2E"))
         }
 
     fun circle(color: Int): GradientDrawable =
@@ -131,7 +121,7 @@ object Theme {
             setColor(color)
         }
 
-    /** Switch safed/grey — phone ka neela-teal rang na aaye. */
+    /** Switch ChatGPT jaisa — ON neela, OFF gehra grey. */
     fun tintSwitch(toggle: Switch) {
         try {
             val states = arrayOf(
@@ -140,12 +130,12 @@ object Theme {
             )
             toggle.thumbTintList = ColorStateList(
                 states,
-                intArrayOf(accent, Color.parseColor("#757575"))
+                intArrayOf(Color.WHITE, Color.parseColor("#9B9B9B"))
             )
             toggle.trackTintList = ColorStateList(
                 states,
                 intArrayOf(
-                    Color.parseColor("#616161"),
+                    Color.parseColor("#2F7CF6"),
                     Color.parseColor("#333333")
                 )
             )
@@ -153,7 +143,7 @@ object Theme {
         }
     }
 
-    /** Radio/checkbox safed/grey — form card ke liye. */
+    /** Radio/checkbox neela/grey — form card ke liye. */
     fun tintCompound(button: CompoundButton) {
         try {
             val states = arrayOf(

@@ -52,8 +52,8 @@ class ChatActivity : Activity() {
     private lateinit var scroller: ScrollView
     private lateinit var input: EditText
     private var statusView: TextView? = null
-    private var sendButton: Button? = null
-    private var photoButton: Button? = null
+    private var sendButton: GlyphView? = null
+    private var plusButton: GlyphView? = null
 
     /** Bhejne ke liye taiyaar tasveer (chhoti JPEG, base64). */
     @Volatile
@@ -131,6 +131,233 @@ class ChatActivity : Activity() {
 
     private fun dpF(value: Float): Float =
         value * resources.displayMetrics.density
+
+    /**
+     * ChatGPT jaise saaf outline icon — haath se bane, emoji
+     * nahi (emoji cartoon lagte the). Plus, mic, voice bars,
+     * send teer, roko, copy, like, dislike, awaaz, share,
+     * gear, teen bindu, bijli — sab ek hi andaaz me.
+     */
+    inner class GlyphView(
+        var glyph: String,
+        var glyphColor: Int,
+        var filledCircle: Boolean = false
+    ) : android.view.View(this@ChatActivity) {
+        init {
+            isClickable = true
+            isFocusable = true
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val cx = w / 2f
+            val cy = h / 2f
+            val u = minOf(w, h) / 24f
+            val paint = android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG
+            ).apply {
+                color = glyphColor
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 1.8f * u
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+            }
+            if (filledCircle) {
+                val bg = android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG
+                ).apply { color = Theme.sendBlue }
+                canvas.drawCircle(cx, cy, minOf(w, h) / 2f, bg)
+            }
+            fun line(x1: Float, y1: Float, x2: Float, y2: Float) {
+                canvas.drawLine(
+                    cx + x1 * u, cy + y1 * u,
+                    cx + x2 * u, cy + y2 * u, paint
+                )
+            }
+            fun rect(
+                l: Float, t: Float, r: Float, b: Float,
+                radius: Float, filled: Boolean = false
+            ) {
+                val old = paint.style
+                if (filled) paint.style =
+                    android.graphics.Paint.Style.FILL
+                canvas.drawRoundRect(
+                    android.graphics.RectF(
+                        cx + l * u, cy + t * u,
+                        cx + r * u, cy + b * u
+                    ),
+                    radius * u, radius * u, paint
+                )
+                paint.style = old
+            }
+            when (glyph) {
+                "plus" -> {
+                    line(-6f, 0f, 6f, 0f)
+                    line(0f, -6f, 0f, 6f)
+                }
+                "mic" -> {
+                    rect(-3.2f, -8f, 3.2f, 2.5f, 3.2f)
+                    val arc = android.graphics.RectF(
+                        cx - 6f * u, cy - 4f * u,
+                        cx + 6f * u, cy + 6f * u
+                    )
+                    canvas.drawArc(arc, 15f, 150f, false, paint)
+                    line(0f, 6f, 0f, 9f)
+                }
+                "voice" -> {
+                    val heights = floatArrayOf(4f, 8f, 12f, 8f, 4f)
+                    for (i in heights.indices) {
+                        val x = -6f + i * 3f
+                        val half = heights[i] / 2f
+                        line(x, -half, x, half)
+                    }
+                }
+                "send" -> {
+                    line(0f, 6.5f, 0f, -6.5f)
+                    line(-4.5f, -2.5f, 0f, -7f)
+                    line(4.5f, -2.5f, 0f, -7f)
+                }
+                "stop" -> rect(-4.5f, -4.5f, 4.5f, 4.5f, 1.5f, true)
+                "copy" -> {
+                    rect(-7f, -4f, 3f, 7f, 2f)
+                    rect(-3f, -7f, 7f, 4f, 2f)
+                }
+                "like", "dislike" -> {
+                    canvas.save()
+                    if (glyph == "dislike") {
+                        canvas.scale(1f, -1f, cx, cy)
+                    }
+                    val path = android.graphics.Path().apply {
+                        moveTo(cx - 7f * u, cy + 7f * u)
+                        lineTo(cx - 7f * u, cy - 1f * u)
+                        lineTo(cx - 2f * u, cy - 1f * u)
+                        lineTo(cx + 1f * u, cy - 8f * u)
+                        lineTo(cx + 4f * u, cy - 8f * u)
+                        lineTo(cx + 3f * u, cy - 2f * u)
+                        lineTo(cx + 8f * u, cy - 2f * u)
+                        lineTo(cx + 6.5f * u, cy + 7f * u)
+                        close()
+                    }
+                    canvas.drawPath(path, paint)
+                    canvas.restore()
+                }
+                "speak" -> {
+                    val path = android.graphics.Path().apply {
+                        moveTo(cx - 7f * u, cy - 2.5f * u)
+                        lineTo(cx - 3.5f * u, cy - 2.5f * u)
+                        lineTo(cx + 1.5f * u, cy - 7f * u)
+                        lineTo(cx + 1.5f * u, cy + 7f * u)
+                        lineTo(cx - 3.5f * u, cy + 2.5f * u)
+                        lineTo(cx - 7f * u, cy + 2.5f * u)
+                        close()
+                    }
+                    canvas.drawPath(path, paint)
+                    val arc = android.graphics.RectF(
+                        cx + 1f * u, cy - 5f * u,
+                        cx + 9f * u, cy + 5f * u
+                    )
+                    canvas.drawArc(arc, -55f, 110f, false, paint)
+                }
+                "share" -> {
+                    line(0f, 3f, 0f, -7f)
+                    line(-4f, -3.5f, 0f, -7.5f)
+                    line(4f, -3.5f, 0f, -7.5f)
+                    line(-7f, -1f, -7f, 7f)
+                    line(-7f, 7f, 7f, 7f)
+                    line(7f, 7f, 7f, -1f)
+                }
+                "gear" -> {
+                    canvas.drawCircle(cx, cy, 3.4f * u, paint)
+                    for (i in 0 until 8) {
+                        val angle = Math.toRadians(i * 45.0)
+                        val x1 = (kotlin.math.cos(angle) * 5.6).toFloat()
+                        val y1 = (kotlin.math.sin(angle) * 5.6).toFloat()
+                        val x2 = (kotlin.math.cos(angle) * 8.2).toFloat()
+                        val y2 = (kotlin.math.sin(angle) * 8.2).toFloat()
+                        line(x1, y1, x2, y2)
+                    }
+                }
+                "dots" -> {
+                    val old = paint.style
+                    paint.style = android.graphics.Paint.Style.FILL
+                    for (dy in floatArrayOf(-6f, 0f, 6f)) {
+                        canvas.drawCircle(cx, cy + dy * u, 1.5f * u, paint)
+                    }
+                    paint.style = old
+                }
+                "powers" -> {
+                    val path = android.graphics.Path().apply {
+                        moveTo(cx + 2f * u, cy - 9f * u)
+                        lineTo(cx - 5f * u, cy + 1f * u)
+                        lineTo(cx - 0.5f * u, cy + 1f * u)
+                        lineTo(cx - 2f * u, cy + 9f * u)
+                        lineTo(cx + 5f * u, cy - 1f * u)
+                        lineTo(cx + 0.5f * u, cy - 1f * u)
+                        close()
+                    }
+                    val old = paint.style
+                    paint.style = android.graphics.Paint.Style.FILL
+                    canvas.drawPath(path, paint)
+                    paint.style = old
+                }
+            }
+        }
+    }
+
+    private fun glyphButton(
+        glyph: String,
+        desc: String,
+        sizeDp: Int = 40,
+        color: Int = Theme.textPrimary,
+        filledCircle: Boolean = false,
+        action: () -> Unit
+    ): GlyphView = GlyphView(glyph, color, filledCircle).apply {
+        contentDescription = desc
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        setOnClickListener {
+            try {
+                action()
+            } catch (error: Throwable) {
+                addBubble(
+                    "$desc could not open: ${error.message}",
+                    fromUser = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Message dabbe ki haalat: khaali = neela voice button,
+     * likha hai = neela send teer, jawab chal raha = roko.
+     * Attachment laga ho toh "+" neela ho jata hai.
+     */
+    private fun refreshComposer() {
+        try {
+            val running = turnJob?.isActive == true
+            val hasText = input.text?.toString()
+                ?.isNotBlank() == true
+            val hasAttachment = pendingImageBase64 != null ||
+                pendingFileText != null
+            sendButton?.glyph = when {
+                running -> "stop"
+                hasText || hasAttachment -> "send"
+                else -> "voice"
+            }
+            sendButton?.contentDescription = when {
+                running -> "Stop"
+                hasText || hasAttachment -> "Send"
+                else -> "Voice"
+            }
+            sendButton?.invalidate()
+            plusButton?.glyphColor =
+                if (hasAttachment) Theme.accent
+                else Theme.textPrimary
+            plusButton?.invalidate()
+        } catch (ignored: Throwable) {
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -274,21 +501,14 @@ class ChatActivity : Activity() {
             val command = intent.getStringExtra(EXTRA_WAKE_COMMAND)
             val listen = boolExtra(intent, EXTRA_WAKE_LISTEN)
             val prefill = intent.getStringExtra(EXTRA_PREFILL)
-            val newChat = boolExtra(intent, EXTRA_NEW_CHAT)
-            val oldChats = boolExtra(intent, EXTRA_OLD_CHATS)
-            if (command == null && !listen && prefill.isNullOrBlank() &&
-                !newChat && !oldChats
-            ) return
+            // Ek hi chat hai (user order 2026-12-11) — purane
+            // new/old chat extra aayein toh bas ignore karo,
+            // data waisa ka waisa rehta hai.
             intent.removeExtra(EXTRA_NEW_CHAT)
             intent.removeExtra(EXTRA_OLD_CHATS)
-            if (newChat) {
-                startNewChat()
-                return
-            }
-            if (oldChats) {
-                showOldChats(deleteMode = false)
-                return
-            }
+            if (command == null && !listen &&
+                prefill.isNullOrBlank()
+            ) return
             intent.removeExtra(EXTRA_WAKE_COMMAND)
             intent.removeExtra(EXTRA_WAKE_LISTEN)
             intent.removeExtra(EXTRA_PREFILL)
@@ -334,125 +554,85 @@ class ChatActivity : Activity() {
             setBackgroundColor(Theme.background)
         }
 
-        // Design (user photo 2026-12-11, full dark black):
-        // gol avatar, Jenna + green Online, dahine call wala
-        // nishaan (awaaz se baat) aur teen-bindu menu.
+        // ChatGPT jaisi saaf upar wali patti: Jenna photo +
+        // naam bayein, Powers / Settings / menu dayein.
+        // Koi side list nahi, ek hi chat hai.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(16), dp(10), dp(10), dp(10))
         }
-        fun roundButton(
-            glyph: String,
-            desc: String,
-            action: () -> Unit
-        ) = Button(this).apply {
-            text = glyph
-            textSize = 19f
-            contentDescription = desc
+        val avatar = jennaAvatar(38).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(10)
+        }
+        topBar.addView(avatar)
+        topBar.addView(TextView(this).apply {
+            text = "Jenna"
+            textSize = 18f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Theme.textPrimary)
-            background = null
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
-                marginStart = dp(2)
-            }
-            setOnClickListener {
-                try {
-                    action()
-                } catch (error: Throwable) {
-                    addBubble("$desc could not open: ${error.message}", fromUser = false)
-                }
-            }
-        }
-        // Jenna ka chehra — hamari anime wali photo hi.
-        val avatar = jennaAvatar(46).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(12)
-        }
-        val titleBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
-        }
-        titleBox.addView(TextView(this).apply {
-            text = "Jenna"
-            textSize = 19f
-            setTextColor(Theme.textPrimary)
         })
-        titleBox.addView(TextView(this).apply {
-            // Hara bindu asal hara, "Online" halka — saaf header.
-            val online = android.text.SpannableString("● Online")
-            online.setSpan(
-                android.text.style.ForegroundColorSpan(
-                    android.graphics.Color.parseColor("#3DDC84")
-                ),
-                0, 1,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-            text = online
-            textSize = 13f
-            setTextColor(Theme.textMuted)
+        topBar.addView(glyphButton("powers", "Powers") {
+            startActivity(Intent(this, PowersActivity::class.java))
         })
-        topBar.addView(avatar)
-        topBar.addView(titleBox)
-        // Call wala nishaan: awaaz se baat shuru (mic khulta hai,
-        // suna hua seedha Jenna ko jata hai).
-        topBar.addView(roundButton("📞", "Voice call") {
-            startListening()
+        topBar.addView(glyphButton("gear", "Settings") {
+            startActivity(Intent(this, SettingsActivity::class.java))
         })
-        topBar.addView(roundButton("⋮", "Menu") {
+        topBar.addView(glyphButton("dots", "Menu") {
             showChatMenu()
         })
         root.addView(topBar)
-        // Header ke neeche halki si lakeer — screen saaf bante.
-        root.addView(android.view.View(this).apply {
-            setBackgroundColor(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
-            )
-        })
 
         scroller = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
-            // Ghumne wali patti bulbule ke upar neeli lakeer
-            // jaisi lagti thi — band rakho.
             isVerticalScrollBarEnabled = false
         }
         messagesBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(16))
+            setPadding(dp(20), dp(8), dp(20), dp(16))
         }
         scroller.addView(messagesBox)
-        addTodayPill()
         root.addView(scroller)
 
         statusView = TextView(this).apply {
             text = ""
             textSize = 13f
             setTextColor(Theme.textMuted)
-            setPadding(dp(20), dp(2), dp(20), 0)
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(2), dp(20), dp(2))
             visibility = android.view.View.GONE
         }
         root.addView(statusView)
 
-        val inputRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(12))
+        // ChatGPT jaisa bada gol Message dabba: upar likhne ki
+        // jagah, neeche bayein "+", dayein mic aur neela gol
+        // voice button (likhne par send teer ban jata hai).
+        val composerWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(12))
+        }
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Theme.rounded(Theme.surface, dpF(28f))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         input = EditText(this).apply {
-            hint = "Type a message..."
+            hint = "Message Jenna"
             textSize = 16f
-            // Lamba message likhne par dabba badhe, phir ghume.
             isSingleLine = false
             maxLines = 4
             setHintTextColor(Theme.textMuted)
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, dpF(28f))
-            setPadding(dp(18), dp(13), dp(18), dp(13))
+            background = null
+            setPadding(dp(14), dp(10), dp(14), dp(2))
             layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
         // Draft bachao: likha hua message app band/phone kill
@@ -486,62 +666,61 @@ class ChatActivity : Activity() {
                         .apply()
                 } catch (ignored: Throwable) {
                 }
+                refreshComposer()
             }
         })
-        // Design photo jaisa: emoji | dabba | pin | send.
-        val emojiButton = Button(this).apply {
-            text = "😊"
-            textSize = 20f
-            contentDescription = "Emoji"
-            background = null
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-            setOnClickListener { showEmojiPicker() }
+        composer.addView(input)
+        val composerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(2))
         }
-        val photoBtn = Button(this).apply {
-            text = "📎"
-            textSize = 19f
-            contentDescription = "Attach photo or file"
-            background = null
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
-                marginStart = dp(2)
-            }
-            setOnClickListener { pickAttachment() }
+        val plusBtn = glyphButton("plus", "Add photo or file") {
+            showPlusMenu()
         }
-        photoButton = photoBtn
-        val sendBtn = Button(this).apply {
-            text = "➤"
-            textSize = 20f
-            contentDescription = "Send"
-            // Safed gol send, kala nishaan — full black andaaz.
-            setTextColor(Theme.onAccent)
-            background = Theme.circle(Theme.sendBlue)
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-                marginStart = dp(8)
-            }
-            setOnClickListener {
-                // Jawab chal raha ho toh yahi button ROKO hai.
-                val running = turnJob
-                if (running != null && running.isActive) {
-                    // Bhejne ke turant baad ka dusra tap aksar
-                    // galti wala double-tap hota hai — jawab
-                    // rokne ka asal tap ek pal baad bhi chalega.
-                    if (System.currentTimeMillis() - lastSendAtMillis >= 700L) {
-                        running.cancel()
-                    }
-                } else {
-                    sendCurrentMessage()
+        plusButton = plusBtn
+        composerRow.addView(plusBtn)
+        composerRow.addView(android.view.View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, dp(1), 1f
+            )
+        })
+        composerRow.addView(glyphButton("mic", "Mic") {
+            startListening()
+        })
+        val sendBtn = glyphButton(
+            "voice", "Voice",
+            sizeDp = 44,
+            color = android.graphics.Color.WHITE,
+            filledCircle = true
+        ) {
+            val running = turnJob
+            if (running != null && running.isActive) {
+                // Bhejne ke turant baad ka dusra tap aksar
+                // galti wala double-tap hota hai — jawab
+                // rokne ka asal tap ek pal baad bhi chalega.
+                if (System.currentTimeMillis() - lastSendAtMillis >= 700L) {
+                    running.cancel()
                 }
+            } else if (input.text?.toString()?.isNotBlank() == true ||
+                pendingImageBase64 != null || pendingFileText != null
+            ) {
+                sendCurrentMessage()
+            } else {
+                // Khaali dabba: neela button awaaz se baat hai.
+                startListening()
             }
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
         }
         sendButton = sendBtn
-        inputRow.addView(emojiButton)
-        inputRow.addView(input)
-        inputRow.addView(photoBtn)
-        inputRow.addView(sendBtn)
-        root.addView(inputRow)
-        root.addView(NavBar.bar(this, "chat"))
+        composerRow.addView(sendBtn)
+        composer.addView(composerRow)
+        composerWrap.addView(composer)
+        root.addView(composerWrap)
 
         setContentView(root)
+        refreshComposer()
     }
 
     private fun showLastCrashIfAny() {
@@ -607,276 +786,6 @@ class ChatActivity : Activity() {
         }
     }
 
-    /** Nayi baatcheet: chalta turn roko, screen saaf, naya session. */
-    private fun startNewChat() {
-        if (chatSwitching) return
-        chatSwitching = true
-        historyGeneration++
-        scope.launch {
-            try {
-                val app = AssistantApp.from(this@ChatActivity)
-                // Sirf cancel kaafi nahi — turn asal me rukne tak
-                // ruko, warna aadha jawab nayi chat me jud sakta hai.
-                turnJob?.cancelAndJoin()
-                withContext(Dispatchers.IO) { app.sessions.newSession() }
-                messagesBox.removeAllViews()
-                resetHistoryPaging()
-                addTodayPill()
-                paintStatus("")
-                addBubble("New chat started. What can I do for you?", fromUser = false)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                addBubble("New chat could not start: ${error.message}", fromUser = false)
-            } finally {
-                endChatSwitch()
-            }
-        }
-    }
-
-    /**
-     * Purani baatcheeton ki suchi. Tap = woh baatcheet kholo.
-     * Neeche wale button se mitane wala roop khulta hai; mitana
-     * hamesha pakki haan ke baad hi hota hai.
-     */
-    private fun showOldChats(deleteMode: Boolean) {
-        scope.launch {
-            try {
-                val app = AssistantApp.from(this@ChatActivity)
-                val sessions = withContext(Dispatchers.IO) {
-                    app.sessions.listSessions(50)
-                }
-                if (sessions.isEmpty()) {
-                    addBubble("No old chats yet.", fromUser = false)
-                    return@launch
-                }
-                val counts = withContext(Dispatchers.IO) {
-                    app.sessions.messageCounts(sessions.map { it.id })
-                }
-                val activeId = app.sessions.activeSessionId()
-                val labels = sessions.map { session ->
-                    val name = session.title.ifBlank { "(untitled chat)" }
-                    val mark = if (session.id == activeId) "  ● current" else ""
-                    val count = counts[session.id] ?: 0
-                    val countLabel = if (count == 1) {
-                        "1 message"
-                    } else {
-                        "$count messages"
-                    }
-                    name + mark + "\n" + dayLabel(session.updatedAt) +
-                        " • " + countLabel
-                }.toTypedArray()
-                val builder = AlertDialog.Builder(
-                    this@ChatActivity,
-                    android.R.style.Theme_Material_Dialog_Alert
-                )
-                    .setTitle(
-                        if (deleteMode) "Delete which chat?"
-                        else "Old chats"
-                    )
-                    .setItems(labels) { _, which ->
-                        val chosen = sessions[which]
-                        if (deleteMode) {
-                            confirmDeleteChat(chosen.id, chosen.title)
-                        } else {
-                            openChat(chosen.id)
-                        }
-                    }
-                    .setNegativeButton("Close", null)
-                if (!deleteMode) {
-                    builder.setNeutralButton("Delete") { _, _ ->
-                        showOldChats(deleteMode = true)
-                    }
-                    builder.setPositiveButton("Search") { _, _ ->
-                        askSearchChats()
-                    }
-                }
-                builder.show()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                addBubble("Old chats could not open: ${error.message}", fromUser = false)
-            }
-        }
-    }
-
-    /** Khoj ka shabd maango, phir saari baatcheeton me dhoondo. */
-    private fun askSearchChats() {
-        try {
-            val field = EditText(this).apply {
-                hint = "Search chats"
-                setTextColor(Theme.textPrimary)
-                setHintTextColor(Theme.textMuted)
-            }
-            AlertDialog.Builder(
-                this,
-                android.R.style.Theme_Material_Dialog_Alert
-            )
-                .setTitle("Search chats")
-                .setView(field)
-                .setPositiveButton("Search") { _, _ ->
-                    val query = field.text?.toString()?.trim().orEmpty()
-                    if (query.isNotEmpty()) searchChats(query)
-                }
-                .setNegativeButton("Close", null)
-                .show()
-        } catch (ignored: Throwable) {
-        }
-    }
-
-    /**
-     * Naam + message dono me khoj (FTS5 ho toh usse, warna LIKE —
-     * SessionStore sambhalta hai). Natija tap karne par woh
-     * baatcheet khulti hai.
-     */
-    private fun searchChats(query: String) {
-        scope.launch {
-            try {
-                val app = AssistantApp.from(this@ChatActivity)
-                val (sessions, hits) = withContext(Dispatchers.IO) {
-                    app.sessions.listSessions(100) to
-                        app.sessions.search(query, 30)
-                }
-                val byId = sessions.associateBy { it.id }
-                // Ek baatcheet ek hi baar, pehla mila tukda saath.
-                val found = LinkedHashMap<Long, String>()
-                for (session in sessions) {
-                    if (session.title.contains(query, ignoreCase = true)) {
-                        found[session.id] = session.title
-                    }
-                }
-                for (hit in hits) {
-                    if (hit.sessionId !in found) {
-                        val title = byId[hit.sessionId]?.title
-                            ?.ifBlank { null }
-                        // Tukda mile hue shabd ke aas-paas ka —
-                        // message ke shuru ka nahi, warna khoja
-                        // shabd dikhai hi nahi deta tha.
-                        val flat = hit.content
-                            .replace(Regex("\\s+"), " ")
-                        val at = flat.indexOf(query, ignoreCase = true)
-                        val start = if (at < 0) 0 else maxOf(0, at - 25)
-                        val end = minOf(flat.length, start + 80)
-                        val snippet = (if (start > 0) "…" else "") +
-                            flat.substring(start, end) +
-                            (if (end < flat.length) "…" else "")
-                        found[hit.sessionId] =
-                            (title ?: "(untitled chat)") +
-                            "\n$snippet"
-                    }
-                }
-                if (found.isEmpty()) {
-                    addBubble(
-                        "No chat found for \"$query\".",
-                        fromUser = false
-                    )
-                    return@launch
-                }
-                val ids = found.keys.toList()
-                val labels = found.values.toTypedArray()
-                AlertDialog.Builder(
-                    this@ChatActivity,
-                    android.R.style.Theme_Material_Dialog_Alert
-                )
-                    .setTitle("\"$query\" — ${ids.size} chats found")
-                    .setItems(labels) { _, which -> openChat(ids[which]) }
-                    .setNegativeButton("Close", null)
-                    .show()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                addBubble("Search failed: ${error.message}", fromUser = false)
-            }
-        }
-    }
-
-    /** Chuni baatcheet chalu karo aur uske message dikhao. */
-    private fun openChat(sessionId: Long) {
-        if (chatSwitching) return
-        chatSwitching = true
-        historyGeneration++
-        scope.launch {
-            try {
-                val app = AssistantApp.from(this@ChatActivity)
-                turnJob?.cancelAndJoin()
-                val opened = withContext(Dispatchers.IO) {
-                    app.sessions.switchTo(sessionId)
-                }
-                if (!opened) {
-                    addBubble("That chat was not found.", fromUser = false)
-                    return@launch
-                }
-                messagesBox.removeAllViews()
-                resetHistoryPaging()
-                addTodayPill()
-                paintStatus("")
-                loadHistoryNow()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                addBubble("Chat could not open: ${error.message}", fromUser = false)
-            } finally {
-                endChatSwitch()
-            }
-        }
-    }
-
-    /** Mitane se pehle pakki haan; chalu wali miti toh screen nayi. */
-    private fun confirmDeleteChat(sessionId: Long, title: String) {
-        try {
-            AlertDialog.Builder(
-                this,
-                android.R.style.Theme_Material_Dialog_Alert
-            )
-                .setTitle("Delete this chat?")
-                .setMessage(
-                    "\"${title.ifBlank { "Untitled chat" }}\" and all its " +
-                        "messages will be deleted forever."
-                )
-                .setPositiveButton("Delete") { _, _ ->
-                    if (chatSwitching) return@setPositiveButton
-                    chatSwitching = true
-                    scope.launch {
-                        try {
-                            val app = AssistantApp.from(this@ChatActivity)
-                            val wasActive =
-                                app.sessions.activeSessionId() == sessionId
-                            if (wasActive) {
-                                turnJob?.cancelAndJoin()
-                            }
-                            val done = withContext(Dispatchers.IO) {
-                                app.sessions.deleteSession(sessionId)
-                            }
-                            if (done && wasActive) {
-                                messagesBox.removeAllViews()
-                                resetHistoryPaging()
-                                addTodayPill()
-                                paintStatus("")
-                                loadHistoryNow()
-                            }
-                            addBubble(
-                                if (done) "Chat deleted."
-                                else "Chat could not be deleted.",
-                                fromUser = false
-                            )
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Throwable) {
-                            addBubble(
-                                "Chat could not be deleted: ${error.message}",
-                                fromUser = false
-                            )
-                        } finally {
-                            endChatSwitch()
-                        }
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        } catch (ignored: Throwable) {
-        }
-    }
-
     private fun sendCurrentMessage() {
         if (chatSwitching) {
             // Message dabbe me waisa hi rehta hai; chat badalte
@@ -901,7 +810,7 @@ class ChatActivity : Activity() {
         pendingImageBase64 = null
         pendingFileName = null
         pendingFileText = null
-        photoButton?.text = "📎"
+        refreshComposer()
         val marks = buildString {
             if (image != null) append("[Tasveer] ")
             if (fileText != null) {
@@ -927,7 +836,6 @@ class ChatActivity : Activity() {
         var firstPieceSeen = false
         var lastPaintAt = 0L
 
-        sendButton?.text = "■"
         turnJob = scope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
@@ -977,34 +885,63 @@ class ChatActivity : Activity() {
                 // Sirf apna turn button wapas kare — naya turn
                 // chal raha ho toh uska ROKO na mite.
                 if (turnJob === currentCoroutineContext()[Job]) {
-                    sendButton?.text = "➤"
+                    refreshComposer()
                 }
             }
         }
+        refreshComposer()
     }
 
-    /** Tasveer chuno — phone ki apni gallery screen se. */
-    /** Attach button: photo ya text file — chat screen par sirf ek gol button. */
-    private fun pickAttachment() {
+    /**
+     * "+" menu ChatGPT andaaz me — sirf asal kaam wale item:
+     * photo, file, image banana, web search, emoji.
+     */
+    private fun showPlusMenu() {
         try {
+            val items = mutableListOf<Pair<String, () -> Unit>>()
             if (pendingImageBase64 != null || pendingFileText != null) {
-                pendingImageBase64 = null
-                pendingFileName = null
-                pendingFileText = null
-                photoButton?.text = "📎"
-                paintStatus("Attachment removed.")
-                return
+                items.add("Remove attachment" to {
+                    pendingImageBase64 = null
+                    pendingFileName = null
+                    pendingFileText = null
+                    refreshComposer()
+                    paintStatus("Attachment removed.")
+                })
             }
+            items.add("Add photo" to { pickPhoto() })
+            items.add("Add file" to { pickFile() })
+            items.add("Create image" to {
+                prefillInput("Image banao: ")
+            })
+            items.add("Search the web" to {
+                prefillInput("Web par khojo: ")
+            })
+            items.add("Emoji" to { showEmojiPicker() })
             AlertDialog.Builder(
                 this,
                 android.R.style.Theme_Material_Dialog_Alert
             )
-                .setTitle("Attach")
-                .setItems(arrayOf("Photo", "Text file")) { _, which ->
-                    if (which == 0) pickPhoto() else pickFile()
+                .setItems(items.map { it.first }.toTypedArray()) { _, which ->
+                    try {
+                        items[which].second()
+                    } catch (ignored: Throwable) {
+                    }
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Close", null)
                 .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Message dabbe me shuruaat bhar do, aage user likhega. */
+    private fun prefillInput(prefix: String) {
+        try {
+            val old = input.text?.toString().orEmpty()
+            if (!old.startsWith(prefix)) {
+                input.setText(prefix + old)
+            }
+            input.setSelection(input.text?.length ?: 0)
+            input.requestFocus()
         } catch (ignored: Throwable) {
         }
     }
@@ -1023,7 +960,7 @@ class ChatActivity : Activity() {
             if (pendingImageBase64 != null) {
                 // Dobara dabao = tasveer hata do.
                 pendingImageBase64 = null
-                photoButton?.text = "📎"
+                refreshComposer()
                 paintStatus("Photo removed.")
                 return
             }
@@ -1062,7 +999,7 @@ class ChatActivity : Activity() {
                     )
                 } else {
                     pendingImageBase64 = encoded
-                    photoButton?.text = "✓"
+                    refreshComposer()
                     paintStatus(
                         "Photo attached — write your question and tap send."
                     )
@@ -1227,7 +1164,7 @@ class ChatActivity : Activity() {
                 } else {
                     pendingFileName = prepared.first
                     pendingFileText = prepared.second
-                    photoButton?.text = "✓"
+                    refreshComposer()
                     paintStatus(
                         "File attached (${prepared.first}) — write your " +
                             "question and tap send."
@@ -1549,100 +1486,6 @@ class ChatActivity : Activity() {
             contentDescription = "Jenna"
         }
 
-    /** Chalu baatcheet ka naam badlo — purana naam bhara milega. */
-    private fun askRenameChat() {
-        scope.launch {
-            try {
-                val app = AssistantApp.from(this@ChatActivity)
-                val current = withContext(Dispatchers.IO) {
-                    app.sessions.currentSession()
-                }
-                val field = EditText(this@ChatActivity).apply {
-                    hint = "Chat name"
-                    setText(current?.title.orEmpty())
-                    setSelection(text?.length ?: 0)
-                    setTextColor(Theme.textPrimary)
-                    setHintTextColor(Theme.textMuted)
-                }
-                AlertDialog.Builder(
-                    this@ChatActivity,
-                    android.R.style.Theme_Material_Dialog_Alert
-                )
-                    .setTitle("Rename this chat")
-                    .setView(field)
-                    .setPositiveButton("Save") { _, _ ->
-                        val name = field.text?.toString().orEmpty()
-                        scope.launch {
-                            try {
-                                val ok = withContext(Dispatchers.IO) {
-                                    app.sessions.renameCurrentSession(name)
-                                }
-                                paintStatus(
-                                    if (ok) "Chat name saved."
-                                    else "Name khaali hai, kuch likho."
-                                )
-                                statusView?.postDelayed(
-                                    { paintStatus("") }, 2000L
-                                )
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (ignored: Throwable) {
-                            }
-                        }
-                    }
-                    .setNegativeButton("Close", null)
-                    .show()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (ignored: Throwable) {
-            }
-        }
-    }
-
-    /**
-     * Chalu baatcheet ki copy banao aur copy kholo — asal
-     * baatcheet waisi ki waisi rehti hai. Chalta turn pehle
-     * rukta hai taaki aadha jawab copy me na ghuse.
-     */
-    private fun duplicateCurrentChat() {
-        if (chatSwitching) return
-        chatSwitching = true
-        historyGeneration++
-        scope.launch {
-            try {
-                val app = AssistantApp.from(this@ChatActivity)
-                // Turn rukne tak ruko — aadha jawab copy me na ghuse
-                // aur copy ke baad asal chat me bhi na jude.
-                turnJob?.cancelAndJoin()
-                val newId = withContext(Dispatchers.IO) {
-                    app.sessions.duplicateCurrentChat()
-                }
-                if (newId == null) {
-                    addBubble(
-                        "This chat is empty — nothing to copy yet.",
-                        fromUser = false
-                    )
-                    return@launch
-                }
-                messagesBox.removeAllViews()
-                resetHistoryPaging()
-                addTodayPill()
-                paintStatus("Chat copy ban gayi — yeh copy khuli hai.")
-                statusView?.postDelayed({ paintStatus("") }, 3000L)
-                loadHistoryNow()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                addBubble(
-                    "Chat copy could not be made: ${error.message}",
-                    fromUser = false
-                )
-            } finally {
-                endChatSwitch()
-            }
-        }
-    }
-
     /**
      * Chalu baatcheet saada text me Share karo — sirf aakhri
      * 200 message, kul 60k akshar seema. Key/setting kabhi nahi
@@ -1765,7 +1608,6 @@ class ChatActivity : Activity() {
                             if (done) {
                                 messagesBox.removeAllViews()
                                 resetHistoryPaging()
-                                addTodayPill()
                                 paintStatus("")
                                 addBubble(
                                     "Chat cleared. What can I do for you?",
@@ -1795,7 +1637,7 @@ class ChatActivity : Activity() {
         }
     }
 
-    /** Teen-bindu menu — saare asal kaam, dikhawa nahi. */
+    /** Teen-bindu menu — ek hi chat, new/old wala koi item nahi. */
     private fun showChatMenu() {
         try {
             AlertDialog.Builder(
@@ -1805,10 +1647,9 @@ class ChatActivity : Activity() {
                 .setTitle("Jenna")
                 .setItems(
                     arrayOf(
-                        "⚡ Powers", "⚙ Settings",
-                        "New chat", "Old chats", "Rename this chat",
-                        "Duplicate this chat", "Share this chat",
-                        "Chat info", "Clear this chat"
+                        "Powers", "Settings",
+                        "Share this chat", "Chat info",
+                        "Clear this chat"
                     )
                 ) { _, which ->
                     try {
@@ -1819,12 +1660,8 @@ class ChatActivity : Activity() {
                             1 -> startActivity(
                                 Intent(this, SettingsActivity::class.java)
                             )
-                            2 -> startNewChat()
-                            3 -> showOldChats(deleteMode = false)
-                            4 -> askRenameChat()
-                            5 -> duplicateCurrentChat()
-                            6 -> shareCurrentChat()
-                            7 -> showChatInfo()
+                            2 -> shareCurrentChat()
+                            3 -> showChatInfo()
                             else -> confirmClearChat()
                         }
                     } catch (error: Throwable) {
@@ -1889,7 +1726,6 @@ class ChatActivity : Activity() {
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(Theme.textMuted)
-            background = Theme.rounded(Theme.surface, dpF(20f))
             setPadding(dp(14), dp(5), dp(14), dp(5))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2081,7 +1917,6 @@ class ChatActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
                     gravity = Gravity.START
-                    marginStart = dp(40)
                     topMargin = dp(2)
                     bottomMargin = dp(8)
                 }
@@ -2197,8 +2032,7 @@ class ChatActivity : Activity() {
                                 app.sessions.deleteMessage(messageId)
                             }
                             if (ok) {
-                                // bulbula -> column -> row hatao
-                                val row = bubble?.parent?.parent
+                                val row = bubble?.tag
                                     as? android.view.View
                                 if (row != null) {
                                     messagesBox.removeView(row)
@@ -2229,6 +2063,12 @@ class ChatActivity : Activity() {
         }
     }
 
+    /**
+     * ChatGPT andaaz: user ka message dayein gehre neele gol
+     * bulbule me; Jenna ka jawab bina dabbe ke saaf text,
+     * neeche chhote grey button (copy/like/dislike/awaaz/share).
+     * Koi avatar, koi samay, koi tick nahi.
+     */
     private fun addBubble(
         text: String,
         fromUser: Boolean,
@@ -2242,8 +2082,6 @@ class ChatActivity : Activity() {
                 this.text = if (fromUser) text
                 else JennaPersona.cleanForChat(text)
                 textSize = 16f
-                // Der tak dabao toh menu: Copy/Share/Speak,
-                // apne sawaal par Edit and send again.
                 setOnLongClickListener { view ->
                     showBubbleMenu(
                         (view as TextView).text?.toString().orEmpty(),
@@ -2254,77 +2092,129 @@ class ChatActivity : Activity() {
                     true
                 }
                 setTextColor(Theme.textPrimary)
-                // Line ke beech saans — text chipka na lage.
-                setLineSpacing(dpF(3f), 1.15f)
-                background = Theme.bubble(
-                    if (fromUser) Theme.userBubble else Theme.agentBubble,
-                    radiusPx = dpF(22f),
-                    fromUser = fromUser
-                )
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
+                setLineSpacing(dpF(3f), 1.25f)
+                if (fromUser) {
+                    background = Theme.bubble(
+                        Theme.userBubble,
+                        radiusPx = dpF(24f),
+                        fromUser = true
+                    )
+                    setPadding(dp(16), dp(10), dp(16), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        gravity = Gravity.END
+                        marginStart = dp(64)
+                    }
+                } else {
+                    setPadding(0, dp(2), 0, dp(2))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                }
             }
-            // Design photo jaisa: Jenna ke bulbule ke saath
-            // chhota gol avatar, neeche halka samay; user ke
-            // bulbule ke neeche samay + tick.
-            val timeText = java.text.SimpleDateFormat(
-                "h:mm a", java.util.Locale.US
-            ).format(java.util.Date(atMillis))
-            val column = LinearLayout(this).apply {
+            val outer = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = if (fromUser) Gravity.END else Gravity.START
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            }
-            column.addView(bubble)
-            column.addView(TextView(this).apply {
-                this.text = if (fromUser) "$timeText  ✓✓" else timeText
-                textSize = 11f
-                setTextColor(Theme.textMuted)
-                setPadding(dp(6), dp(3), dp(6), 0)
-            })
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = if (fromUser) {
-                    Gravity.END or Gravity.BOTTOM
-                } else {
-                    Gravity.START or Gravity.BOTTOM
-                }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = dp(5)
-                    bottomMargin = dp(5)
-                    // Dusri taraf khaali jagah — bulbula poori
-                    // chaudai ka dabba na bane.
-                    if (fromUser) marginStart = dp(56)
-                    else marginEnd = dp(40)
+                    topMargin = if (fromUser) dp(12) else dp(16)
+                    bottomMargin = dp(2)
                 }
             }
+            outer.addView(bubble)
             if (!fromUser) {
-                row.addView(jennaAvatar(32).apply {
-                    (layoutParams as LinearLayout.LayoutParams)
-                        .marginEnd = dp(8)
-                })
+                outer.addView(replyActionRow(bubble))
             }
-            row.addView(column)
+            bubble.tag = outer
             if (insertAt >= 0) {
-                // Purane message upar judte hain — screen nahi hilti.
-                messagesBox.addView(row, insertAt)
+                messagesBox.addView(outer, insertAt)
             } else {
-                messagesBox.addView(row)
+                messagesBox.addView(outer)
                 scrollDown(force = forceScroll)
             }
             bubble
         } catch (ignored: Throwable) {
             null
         }
+    }
+
+    /** Jawab ke neeche wale chhote button — sab asal kaam ke. */
+    private fun replyActionRow(bubble: TextView): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        fun currentText(): String =
+            bubble.text?.toString().orEmpty()
+        row.addView(glyphButton(
+            "copy", "Copy", sizeDp = 36, color = Theme.textMuted
+        ) {
+            val clipboard = getSystemService(
+                android.content.ClipboardManager::class.java
+            )
+            clipboard?.setPrimaryClip(
+                android.content.ClipData.newPlainText(
+                    "Jenna", currentText()
+                )
+            )
+            paintStatus("Copied.")
+            statusView?.postDelayed({ paintStatus("") }, 1500L)
+        })
+        lateinit var likeBtn: GlyphView
+        lateinit var dislikeBtn: GlyphView
+        likeBtn = glyphButton(
+            "like", "Good reply", sizeDp = 36, color = Theme.textMuted
+        ) {
+            val on = likeBtn.glyphColor != Theme.accent
+            likeBtn.glyphColor =
+                if (on) Theme.accent else Theme.textMuted
+            dislikeBtn.glyphColor = Theme.textMuted
+            likeBtn.invalidate()
+            dislikeBtn.invalidate()
+            if (on) {
+                paintStatus("Thanks for the feedback.")
+                statusView?.postDelayed({ paintStatus("") }, 1500L)
+            }
+        }
+        dislikeBtn = glyphButton(
+            "dislike", "Bad reply", sizeDp = 36, color = Theme.textMuted
+        ) {
+            val on = dislikeBtn.glyphColor != Theme.accent
+            dislikeBtn.glyphColor =
+                if (on) Theme.accent else Theme.textMuted
+            likeBtn.glyphColor = Theme.textMuted
+            likeBtn.invalidate()
+            dislikeBtn.invalidate()
+            if (on) {
+                paintStatus("Thanks — Jenna will do better.")
+                statusView?.postDelayed({ paintStatus("") }, 1500L)
+            }
+        }
+        row.addView(likeBtn)
+        row.addView(dislikeBtn)
+        row.addView(glyphButton(
+            "speak", "Read aloud", sizeDp = 36, color = Theme.textMuted
+        ) {
+            VoiceEngine.speak(this, currentText())
+        })
+        row.addView(glyphButton(
+            "share", "Share", sizeDp = 36, color = Theme.textMuted
+        ) {
+            val share = Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, currentText())
+            startActivity(Intent.createChooser(share, "Share"))
+        })
+        return row
     }
 
     companion object {

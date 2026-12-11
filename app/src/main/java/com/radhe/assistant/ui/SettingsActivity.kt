@@ -50,39 +50,22 @@ class SettingsActivity : Activity() {
 
     private fun buildUi() {
         val settings = AssistantApp.from(this).settings
+        // ChatGPT andaaz: saare naap dp me, kacche pixel nahi.
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density + 0.5f).toInt()
+        fun dpF(value: Float): Float = value * density
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.background)
-            setPadding(40, 40, 40, 40)
+            setPadding(dp(20), dp(16), dp(20), dp(24))
         }
 
         fun label(text: String): TextView = TextView(this).apply {
-            // Design jaisi icon wali suchi: naam se icon pehchano.
-            val icon = when {
-                text.startsWith("Provider URL") -> "☁  "
-                text.startsWith("Model") -> "🧩  "
-                text.startsWith("API Key") -> "🔑  "
-                text.startsWith("Backup API") -> "🗝  "
-                text.startsWith("Voice") -> "🔊  "
-                text.startsWith("Screen control") -> "🛡  "
-                text.startsWith("Background review") -> "🧠  "
-                text.startsWith("Skin") -> "🌙  "
-                text.startsWith("Telegram") -> "✈  "
-                text.startsWith("Discord") -> "💬  "
-                text.startsWith("Slack") -> "💬  "
-                text.startsWith("WhatsApp") -> "📱  "
-                text.startsWith("Jenna bridge") -> "🌉  "
-                text.startsWith("Jenna cloud") -> "☁  "
-                text.startsWith("Wake word") -> "👂  "
-                text.startsWith("Persona") -> "🎭  "
-                text.startsWith("Image model") -> "🖼  "
-                else -> ""
-            }
-            this.text = icon + text
-            textSize = 15f
+            this.text = text
+            textSize = 14f
             setTextColor(Theme.textMuted)
-            setPadding(0, 36, 0, 12)
+            setPadding(dp(2), dp(18), dp(2), dp(6))
         }
 
         fun field(hint: String, current: String, secret: Boolean): EditText =
@@ -91,8 +74,8 @@ class SettingsActivity : Activity() {
                 setText(current)
                 setHintTextColor(Theme.textMuted)
                 setTextColor(Theme.textPrimary)
-                background = Theme.rounded(Theme.surface, 20f)
-                setPadding(32, 28, 32, 28)
+                background = Theme.rounded(Theme.surface, dpF(14f))
+                setPadding(dp(16), dp(14), dp(16), dp(14))
                 if (secret) {
                     inputType = InputType.TYPE_CLASS_TEXT or
                         InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -115,14 +98,15 @@ class SettingsActivity : Activity() {
             contentDescription = "Back"
             setTextColor(Theme.textPrimary)
             background = Theme.circle(Theme.surface)
-            layoutParams = LinearLayout.LayoutParams(110, 110).apply {
-                marginEnd = 28
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginEnd = dp(12)
             }
             setOnClickListener { finish() }
         })
         header.addView(TextView(this).apply {
             text = "Settings"
-            textSize = 32f
+            textSize = 28f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Theme.textPrimary)
         })
         column.addView(header)
@@ -130,48 +114,49 @@ class SettingsActivity : Activity() {
             text = "Jenna • all settings stay safe on this phone"
             textSize = 13f
             setTextColor(Theme.textMuted)
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 20, 0, 8)
+            setPadding(dp(2), dp(6), 0, dp(4))
         })
 
 
         // Stitch design: group wale naam (Companion / Preferences).
         fun groupTitle(text: String): TextView = TextView(this).apply {
             this.text = text
-            textSize = 14f
-            setTextColor(Theme.accent)
-            setPadding(8, 40, 8, 4)
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(dp(2), dp(24), dp(2), dp(8))
         }
 
         // Upar wala saar card: asal halat, tap = Powers screen
         // (Anumati/Yaad/Backup ki halat yahi se saaf dikhti hai).
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Theme.card(36f)
-            setPadding(36, 12, 36, 12)
+            background = Theme.card(dpF(16f))
+            setPadding(dp(16), dp(4), dp(16), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 16 }
+            ).apply { topMargin = dp(4) }
         }
         fun summaryRow(icon: String, name: String, value: String) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, 22, 0, 22)
+                setPadding(0, dp(12), 0, dp(12))
             }
             row.addView(TextView(this).apply {
                 text = icon
-                textSize = 18f
+                textSize = 15f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(Theme.textMuted)
                 gravity = android.view.Gravity.CENTER
-                background = Theme.rounded(Theme.surface, 24f)
-                layoutParams = LinearLayout.LayoutParams(96, 96).apply {
-                    marginEnd = 28
+                background = Theme.rounded(Theme.menu, dpF(10f))
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                    marginEnd = dp(12)
                 }
             })
             row.addView(TextView(this).apply {
                 text = name
-                textSize = 17f
+                textSize = 16f
                 setTextColor(Theme.textPrimary)
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -179,7 +164,7 @@ class SettingsActivity : Activity() {
             })
             row.addView(TextView(this).apply {
                 text = value
-                textSize = 14f
+                textSize = 13f
                 setTextColor(Theme.textMuted)
             })
             row.addView(TextView(this).apply {
@@ -189,44 +174,44 @@ class SettingsActivity : Activity() {
             })
             summary.addView(row)
         }
-        summaryRow("☁", "Provider", settings.providerKind().label)
+        summaryRow("P", "Provider", settings.providerKind().label)
         summaryRow(
-            "🧩", "Model",
+            "M", "Model",
             settings.model.ifBlank { "not chosen" }
         )
         summaryRow(
-            "🔑", "API Key",
+            "K", "API Key",
             if (settings.apiKey.isNotBlank()) "set" else "Not set"
         )
         summaryRow(
-            "🔊", "Voice",
+            "V", "Voice",
             if (settings.voiceReply) "ON" else "OFF"
         )
-        summaryRow("🛡", "Permissions", "asks before every risky task")
-        summaryRow("🧠", "Memory", "on this phone")
+        summaryRow("!", "Permissions", "asks before every risky task")
+        summaryRow("◉", "Memory", "on this phone")
         summaryRow(
-            "☁", "Backup",
+            "B", "Backup",
             if (settings.backupApiKey.isNotBlank()) {
                 "backup key set"
             } else {
                 "no backup key"
             }
         )
-        summaryRow("🌙", "Dark mode", "always on")
+        summaryRow("☾", "Dark mode", "always on")
         column.addView(groupTitle("Companion"))
         column.addView(summary)
 
         val powersButton = Button(this).apply {
-            text = "⚡  Powers (on/off)"
+            text = "Powers (on/off)"
             isAllCaps = false
             textSize = 17f
             setTextColor(Theme.textPrimary)
-            background = Theme.card(32f)
-            setPadding(36, 32, 36, 32)
+            background = Theme.card(dpF(16f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 28 }
+            ).apply { topMargin = dp(16) }
             setOnClickListener {
                 try {
                     startActivity(
@@ -238,19 +223,19 @@ class SettingsActivity : Activity() {
         }
         column.addView(powersButton)
 
-        // Chat screen saaf hai (single chat) — Board/Jobs/Chats yaha milte hain.
+        // Ek hi chat hai — Board/Jobs yaha milte hain, new/old chat nahi.
         fun navButton(label: String, action: () -> Unit) {
             val button = Button(this).apply {
                 text = label
                 isAllCaps = false
                 textSize = 17f
                 setTextColor(Theme.textPrimary)
-                background = Theme.card(32f)
-                setPadding(36, 32, 36, 32)
+                background = Theme.card(dpF(16f))
+                setPadding(dp(16), dp(14), dp(16), dp(14))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = 16 }
+                ).apply { topMargin = dp(10) }
                 setOnClickListener {
                     try {
                         action()
@@ -259,18 +244,6 @@ class SettingsActivity : Activity() {
                 }
             }
             column.addView(button)
-        }
-        navButton("New chat") {
-            startActivity(
-                Intent(this, ChatActivity::class.java)
-                    .putExtra(ChatActivity.EXTRA_NEW_CHAT, true)
-            )
-        }
-        navButton("Old chats") {
-            startActivity(
-                Intent(this, ChatActivity::class.java)
-                    .putExtra(ChatActivity.EXTRA_OLD_CHATS, true)
-            )
         }
         navButton("Board") {
             startActivity(Intent(this, KanbanActivity::class.java))
@@ -298,12 +271,12 @@ class SettingsActivity : Activity() {
             isAllCaps = false
             textSize = 17f
             setTextColor(Theme.textPrimary)
-            background = Theme.card(32f)
-            setPadding(36, 32, 36, 32)
+            background = Theme.card(dpF(16f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 36 }
+            ).apply { topMargin = dp(20) }
             setOnClickListener {
                 val show = advancedBox.visibility != android.view.View.VISIBLE
                 advancedBox.visibility = if (show) {
@@ -341,8 +314,8 @@ class SettingsActivity : Activity() {
         val modelsButton = Button(this).apply {
             text = "FETCH SERVER MODELS"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 if (fetchedModels.isNotEmpty()) {
                     fetchedIndex = (fetchedIndex + 1) % fetchedModels.size
@@ -465,8 +438,8 @@ class SettingsActivity : Activity() {
         val kindButton = Button(this).apply {
             text = kindLabel()
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 val order = listOf("", "openai", "anthropic", "gemini")
                 val next = (order.indexOf(chosenKindId) + 1) % order.size
@@ -483,8 +456,8 @@ class SettingsActivity : Activity() {
         val profileButton = Button(this).apply {
             text = "Choose a profile (tap)"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 profileIndex = (profileIndex + 1) % ProviderProfiles.all.size
                 val profile = ProviderProfiles.all[profileIndex]
@@ -524,8 +497,8 @@ class SettingsActivity : Activity() {
             val unpairButton = Button(this).apply {
                 text = "END TELEGRAM PAIRING"
                 setTextColor(Theme.textPrimary)
-                background = Theme.rounded(Theme.surface, 20f)
-                setPadding(32, 24, 32, 24)
+                background = Theme.rounded(Theme.surface, dpF(14f))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 setOnClickListener {
                     try {
                         settings.resetTelegramPairing()
@@ -571,8 +544,8 @@ class SettingsActivity : Activity() {
             val discordUnpair = Button(this).apply {
                 text = "END DISCORD PAIRING"
                 setTextColor(Theme.textPrimary)
-                background = Theme.rounded(Theme.surface, 20f)
-                setPadding(32, 24, 32, 24)
+                background = Theme.rounded(Theme.surface, dpF(14f))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 setOnClickListener {
                     try {
                         settings.resetDiscordPairing()
@@ -618,8 +591,8 @@ class SettingsActivity : Activity() {
             val slackUnpair = Button(this).apply {
                 text = "END SLACK PAIRING"
                 setTextColor(Theme.textPrimary)
-                background = Theme.rounded(Theme.surface, 20f)
-                setPadding(32, 24, 32, 24)
+                background = Theme.rounded(Theme.surface, dpF(14f))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 setOnClickListener {
                     try {
                         settings.resetSlackPairing()
@@ -679,8 +652,8 @@ class SettingsActivity : Activity() {
         val voiceButton = Button(this).apply {
             text = if (voiceOn) "Voice replies: ON" else "Voice replies: OFF"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 voiceOn = !voiceOn
                 text = if (voiceOn) "Voice replies: ON" else "Voice replies: OFF"
@@ -695,8 +668,8 @@ class SettingsActivity : Activity() {
         val wakeButton = Button(this).apply {
             text = if (wakeOn) "Wake word: ON" else "Wake word: OFF"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 wakeOn = !wakeOn
                 text = if (wakeOn) "Wake word: ON" else "Wake word: OFF"
@@ -729,8 +702,8 @@ class SettingsActivity : Activity() {
         val skinButton = Button(this).apply {
             text = "Skin: ${Theme.skins[skinIndex].label}"
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 skinIndex = (skinIndex + 1) % Theme.skins.size
                 text = "Skin: ${Theme.skins[skinIndex].label}"
@@ -745,8 +718,8 @@ class SettingsActivity : Activity() {
                 "Background learning: OFF"
             }
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 reviewOn = !reviewOn
                 text = if (reviewOn) {
@@ -771,8 +744,8 @@ class SettingsActivity : Activity() {
         val approvalButton = Button(this).apply {
             text = approvalLabel()
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 approvalOnce = !approvalOnce
                 text = approvalLabel()
@@ -793,8 +766,8 @@ class SettingsActivity : Activity() {
                 "Turn on screen control (Accessibility)"
             }
             setTextColor(Theme.textPrimary)
-            background = Theme.rounded(Theme.surface, 20f)
-            setPadding(32, 28, 32, 28)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 try {
                     startActivity(
@@ -852,14 +825,17 @@ class SettingsActivity : Activity() {
             text = "Leave a field empty to keep its old value."
             textSize = 13f
             setTextColor(Theme.textMuted)
-            setPadding(0, 28, 0, 28)
+            setPadding(dp(2), dp(16), dp(2), dp(16))
         }
         column.addView(note)
 
         val saveButton = Button(this).apply {
-            text = "SAVE"
+            text = "Save"
+            isAllCaps = false
+            textSize = 16f
             setTextColor(Theme.onAccent)
-            background = Theme.rounded(Theme.accent, 24f)
+            background = Theme.rounded(Theme.accent, dpF(28f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 try {
                     settings.providerUrl = urlField.text?.toString().orEmpty()
@@ -941,7 +917,6 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.background)
             addView(scroller)
-            addView(NavBar.bar(this@SettingsActivity, "settings"))
         }
         setContentView(root)
     }

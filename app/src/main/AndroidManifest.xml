@@ -60,9 +60,17 @@
 
         <activity
             android:name=".ui.HomeActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- App seedha ek hi chat par khulta hai (ChatGPT andaaz) -->
+        <activity
+            android:name=".ui.ChatActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -70,14 +78,6 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
-        </activity>
-
-        <activity
-            android:name=".ui.ChatActivity"
-            android:exported="true"
-            android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:windowSoftInputMode="adjustResize">
             <!-- Dusri app se Share karke Jenna ko bhejo -->
             <intent-filter android:label="Ask Jenna">
                 <action android:name="android.intent.action.SEND" />
