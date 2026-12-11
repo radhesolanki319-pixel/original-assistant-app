@@ -25,6 +25,14 @@ interface Tool {
     val needsApproval: Boolean
         get() = false
 
+    /**
+     * "Ek baar haan" permission mode me is tool ki haan yaad
+     * rakhi jaye ya nahi. Terminal jaise tool par false —
+     * waha har command alag hota hai, har baar dabba khulega.
+     */
+    val rememberApproval: Boolean
+        get() = true
+
     /** Anumati dabbe me dikhne wali saaf ek-line baat. */
     fun approvalSummary(argsJson: String): String = name
 

@@ -124,7 +124,8 @@ class BuiltinToolRegistry(
             PatchFileTool(appContext, workspace),
             SearchFilesTool(workspace),
             CheckpointListTool(appContext),
-            CheckpointRollbackTool(appContext, workspace)
+            CheckpointRollbackTool(appContext, workspace),
+            TerminalRunTool(appContext)
         ) + memoryTools() + agentTools()
     }
 
@@ -191,6 +192,7 @@ class BuiltinToolRegistry(
         toolName == "show_image" || toolName == "image_generate" -> "photo"
         toolName == "speak" || toolName == "stop_speaking" -> "voice"
         toolName.startsWith("skill_") -> "skills"
+        toolName == "terminal_run" -> "terminal"
         else -> null
     }
 

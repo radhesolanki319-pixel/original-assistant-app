@@ -1242,3 +1242,32 @@ Settings se permission mode + koi skill_install. Naya APK
 alag se nahi bheja gaya (ek baar me sab wala niyam) —
 phone parakh ke jawab ke saath ek saath jayega, ya user
 maange toh turant. Phone saboot par fix pehle.
+
+## 40. Terminal power asal (v39, 2026-12-11 14:33 run)
+
+- **terminal_run tool** (`tools/TerminalTools.kt`): phone ka
+  apna shell (/system/bin/sh) app ke workspace folder me.
+  Imaandar seema varnan me saaf — sirf buniyadi phone command
+  (ls/cat/cp/ping/getprop), Python/Node/git nahi hai.
+- **Har command par anumati dabba**, pura command dikhakar.
+  "Ek baar haan" yaad is par kabhi nahi (naya
+  `Tool.rememberApproval = false`, teeno raaste — chat,
+  subagent, MCP — iska samman karte hain). Peeche
+  (cron/Telegram) handler na hone se mana; subagent aur MCP
+  server ke liye band.
+- Samay seema 30s default (5–120), output 12k kata, stdin
+  band, turn ruke toh process marta hai, HOME=workspace.
+- Powers ka Terminal card ab asal switch hai ("Coming soon"
+  hata) — band karne par tool agent ko milta hi nahi.
+- versionCode 39 / 0.39.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 68 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 599 classes, sirf purani onBackPressed warning.
+CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab/chehra/awaaz, aur ab
+"terminal me ls chalao" bolkar anumati dabba + natija.
+Naya APK alag se nahi bheja gaya (ek-baar-me-sab niyam).
+Phone saboot par fix pehle.

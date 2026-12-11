@@ -46,7 +46,7 @@ private val SUBAGENT_BANNED = setOf(
     "session_export", "session_import",
     "set_alarm", "set_timer", "calendar_event", "share_text",
     "dial_number", "sms_compose", "image_generate", "show_image",
-    "backup_create", "backup_restore", "ask_user"
+    "backup_create", "backup_restore", "ask_user", "terminal_run"
 )
 
 private fun clientFor(settings: SettingsStore): ModelClient =
@@ -176,7 +176,7 @@ class DelegateTaskTool(
                 }
                 if (!ApprovalGate.request(
                         "Anumati chahiye (subagent)", summary,
-                        toolKey = name
+                        toolKey = if (tool.rememberApproval) name else null
                     )
                 ) {
                     return "User ne anumati nahi di: $summary"

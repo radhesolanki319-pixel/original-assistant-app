@@ -17,9 +17,8 @@ import com.radhe.assistant.core.CrashRecorder
 /**
  * Jenna ki Powers — user ke pasand kiye design (2026-12-11)
  * jaisi card suchi. Switch jhootha nahi: band power ke tools
- * BuiltinToolRegistry agent ko deta hi nahi. Terminal abhi
- * app me hai hi nahi, isliye saaf "jald aa raha hai" aur
- * switch band (dabega nahi).
+ * BuiltinToolRegistry agent ko deta hi nahi. Terminal bhi
+ * asal hai (v39) — phone ka shell, har command par anumati.
  */
 class PowersActivity : Activity() {
 
@@ -58,8 +57,7 @@ class PowersActivity : Activity() {
         Power("voice", "🎙", "#16A34A", "Voice",
             "Speak replies out loud"),
         Power("terminal", ">_", "#1E3A8A", "Terminal",
-            "Coming soon — not in the app yet",
-            available = false),
+            "Run phone shell commands (you approve each one)"),
         Power("skills", "⭐", "#CA8A04", "Skills",
             "Create and run skills")
     )

@@ -35,7 +35,7 @@ object McpServerEndpoint {
         "speak", "stop_speaking", "self_test",
         "set_alarm", "set_timer", "calendar_event", "share_text",
         "dial_number", "sms_compose", "image_generate", "show_image",
-        "backup_create", "backup_restore", "ask_user"
+        "backup_create", "backup_restore", "ask_user", "terminal_run"
     )
 
     private fun exposed(context: Context): List<Tool> = try {
@@ -125,7 +125,7 @@ object McpServerEndpoint {
                         }
                         val allowed = ApprovalGate.request(
                             "Bahar se anumati chahiye", summary,
-                            toolKey = name
+                            toolKey = if (tool.rememberApproval) name else null
                         )
                         if (!allowed) {
                             return@withTimeoutOrNull "User ne anumati " +
