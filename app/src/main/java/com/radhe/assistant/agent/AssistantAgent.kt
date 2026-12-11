@@ -101,12 +101,16 @@ class AssistantAgent(
         onStatus: (String) -> Unit,
         onDelta: (String) -> Unit
     ): String {
-        currentJob = currentCoroutineContext()[Job]
-        try {
-            return turnMutex.withLock { runTurn(userText, onDelta, onStatus) }
-        } finally {
-            if (currentJob === currentCoroutineContext()[Job]) {
-                currentJob = null
+        // currentJob sirf mutex ke andar set hota hai: intezaar
+        // karta turn chalte turn ki pehchan nahi chheenega,
+        // warna cancel galat turn ko maarta tha.
+        return turnMutex.withLock {
+            val job = currentCoroutineContext()[Job]
+            currentJob = job
+            try {
+                runTurn(userText, onDelta, onStatus)
+            } finally {
+                if (currentJob === job) currentJob = null
             }
         }
     }

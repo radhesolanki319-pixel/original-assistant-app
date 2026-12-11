@@ -3,6 +3,8 @@ package com.radhe.assistant.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -83,6 +85,42 @@ class ChatActivity : Activity() {
             CrashRecorder.record(this, "AssistantService.start", error)
         }
         handleWakeIntent(intent)
+        askNotificationPermissionOnce()
+    }
+
+    /**
+     * Android 13+ par notification anumati runtime par maangni
+     * padti hai — sirf manifest se cron natija / service
+     * notification dikhegi hi nahi. Ek baar hi maango (chat
+     * dikhne ke baad); na mile toh baar-baar tang nahi karenge,
+     * Settings se kabhi bhi chalu ho sakti hai.
+     */
+    private fun askNotificationPermissionOnce() {
+        try {
+            if (Build.VERSION.SDK_INT < 33) return
+            if (checkSelfPermission(
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            ) return
+            val prefs = getSharedPreferences("ui_flags", MODE_PRIVATE)
+            if (prefs.getBoolean("notif_asked", false)) return
+            prefs.edit().putBoolean("notif_asked", true).apply()
+            window.decorView.postDelayed({
+                try {
+                    if (!isFinishing && !isDestroyed) {
+                        requestPermissions(
+                            arrayOf(
+                                android.Manifest.permission
+                                    .POST_NOTIFICATIONS
+                            ),
+                            REQUEST_NOTIFICATIONS
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }, 900L)
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -122,10 +160,9 @@ class ChatActivity : Activity() {
         if (ApprovalGate.handler === approvalHandler) {
             ApprovalGate.handler = null
         }
-        try {
-            AssistantApp.from(this).agent.cancelCurrent()
-        } catch (ignored: Throwable) {
-        }
+        // Sirf chat ka apna turn rukega — peeche chalta cron/
+        // Telegram turn chat band hone se nahi marega.
+        turnJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -346,10 +383,6 @@ class ChatActivity : Activity() {
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
-                try {
-                    app.agent.cancelCurrent()
-                } catch (ignored: Throwable) {
-                }
                 turnJob?.cancel()
                 withContext(Dispatchers.IO) { app.sessions.newSession() }
                 messagesBox.removeAllViews()
@@ -422,10 +455,6 @@ class ChatActivity : Activity() {
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
-                try {
-                    app.agent.cancelCurrent()
-                } catch (ignored: Throwable) {
-                }
                 turnJob?.cancel()
                 val opened = withContext(Dispatchers.IO) {
                     app.sessions.switchTo(sessionId)
@@ -465,10 +494,6 @@ class ChatActivity : Activity() {
                             val wasActive =
                                 app.sessions.activeSessionId() == sessionId
                             if (wasActive) {
-                                try {
-                                    app.agent.cancelCurrent()
-                                } catch (ignored: Throwable) {
-                                }
                                 turnJob?.cancel()
                             }
                             val done = withContext(Dispatchers.IO) {
@@ -508,11 +533,9 @@ class ChatActivity : Activity() {
         addBubble(text, fromUser = true)
 
         val app = AssistantApp.from(this)
-        // Naya message purane turn ko rok deta hai.
-        try {
-            app.agent.cancelCurrent()
-        } catch (ignored: Throwable) {
-        }
+        // Naya message chat ke purane turn ko rok deta hai.
+        // Global cancel nahi — peeche ka cron/Telegram turn
+        // isse nahi marega; naya turn mutex par intezaar karega.
         turnJob?.cancel()
 
         val replyBubble = addBubble("…", fromUser = false)
@@ -715,6 +738,7 @@ class ChatActivity : Activity() {
 
     companion object {
         private const val REQUEST_SPEECH = 77
+        private const val REQUEST_NOTIFICATIONS = 78
         const val EXTRA_WAKE_COMMAND = "wake_command"
         const val EXTRA_WAKE_LISTEN = "wake_listen"
     }

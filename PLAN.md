@@ -953,3 +953,34 @@ install, Jenna ka pehla jawab, chehra/awaaz, mood badalna.
 Naya APK alag se nahi bheja gaya (ek baar me sab wala niyam)
 — phone parakh ke jawab ke saath ek saath jayega, ya user
 maange toh turant. Phone saboot par fix pehle.
+
+## 32. Notification anumati + cancel ki maliki (2026-12-11 subah, 10:33 run)
+
+- **Notification anumati asal me maangi jayegi**: manifest me
+  POST_NOTIFICATIONS tha par runtime par kabhi maanga hi nahi
+  gaya — Android 13+ par cron ka natija aur service ki
+  notification dikhti hi nahi. Ab chat khulne ke ~1 second baad
+  ek hi baar maanga jata hai (flag yaad rehta hai; na mile toh
+  baar-baar tang nahi, Settings se kabhi bhi chalu ho sakta hai).
+- **Cancel ki maliki**: chat band karna / nayi chat / naya
+  message pehle global `cancelCurrent()` bulata tha — peeche
+  chalta cron/Telegram turn bhi mar sakta tha. Ab chat sirf
+  apna turn rokta hai; naya turn mutex par intezaar karta hai.
+  Agent me `currentJob` ab mutex ke andar set hota hai, taaki
+  intezaar karta turn chalte turn ki pehchan na chheene aur
+  cancel (ACP) sahi turn ko mare.
+- versionCode 27 / 0.27.0 — purane ke upar install hoga.
+  Antigravity (agy) headless permission par atka, kaam khud ke
+  audit par hua.
+
+**Jaanch:** saari 60 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 521 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab, chehra/awaaz, mood badalna,
+notification anumati wala dabba. Naya APK alag se nahi bheja
+gaya (ek baar me sab wala niyam) — phone parakh ke jawab ke
+saath ek saath jayega, ya user maange toh turant.
+Phone saboot par fix pehle.
