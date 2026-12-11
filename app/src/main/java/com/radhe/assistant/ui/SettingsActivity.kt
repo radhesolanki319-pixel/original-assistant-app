@@ -184,7 +184,7 @@ class SettingsActivity : Activity() {
 
         if (settings.telegramAllowedChatId != 0L) {
             val unpairButton = Button(this).apply {
-                text = "TELEGRAM PAIRING TODO"
+                text = "TELEGRAM PAIRING KHATAM KARO"
                 setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, 20f)
                 setPadding(32, 24, 32, 24)
@@ -231,7 +231,7 @@ class SettingsActivity : Activity() {
         column.addView(discordPairNote)
         if (settings.discordOwnerId.isNotBlank()) {
             val discordUnpair = Button(this).apply {
-                text = "DISCORD PAIRING TODO"
+                text = "DISCORD PAIRING KHATAM KARO"
                 setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, 20f)
                 setPadding(32, 24, 32, 24)
@@ -278,7 +278,7 @@ class SettingsActivity : Activity() {
         column.addView(slackPairNote)
         if (settings.slackOwnerId.isNotBlank()) {
             val slackUnpair = Button(this).apply {
-                text = "SLACK PAIRING TODO"
+                text = "SLACK PAIRING KHATAM KARO"
                 setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, 20f)
                 setPadding(32, 24, 32, 24)

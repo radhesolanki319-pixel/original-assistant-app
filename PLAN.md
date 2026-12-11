@@ -641,3 +641,27 @@ Phone saboot mile bina yeh hissa "pura" nahi. Bache hisse
 ab sirf phone saboot / user setup par atke hain — koi bada
 phase bacha nahi; agla kaam phone saboot par fix, phir
 205 ginati ki antim jaanch.
+
+## 22. Parity audit + chhoti safai (2026-12-11 subah, 05:33 run)
+
+- **PARITY_AUDIT.md** bana: 205-hisso ke nakse (16 section) ke
+  saamne is app ka imaandar haal — kya bana, kya aadha, kya nahi.
+  205/205 ka daawa is app ke liye nahi (woh Hermes rebuild ki
+  ginati hai). Sabse badi jaan-bujh kar chhodi cheez: terminal/
+  code chalana (environment-app track ka kaam).
+- Settings ke pairing-todne wale buttonon ke naam saaf kiye
+  ("PAIRING TODO" uljha hua tha → "PAIRING KHATAM KARO").
+- Mazbooti jaanch: koi `catch (Exception)`-only raasta nahi,
+  koi `!!` nahi, saare thread Throwable jaal me, saaf key grep
+  0 hits.
+- versionCode 16 / 0.16.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 50 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 406 classes, sirf purani onBackPressed warning.
+CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh — ab yahi sabse
+bada kadam hai (v16 APK install, pehla chat jawab, phir
+tool/yaad/cron/awaaz ek-ek karke). Phone saboot par fix pehle;
+naya bada phase koi baaki nahi.
