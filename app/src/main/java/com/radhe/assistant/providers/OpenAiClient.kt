@@ -153,6 +153,11 @@ class OpenAiClient : ModelClient {
         val toolCalls = linkedMapOf<Int, ToolCallBuilder>()
         var finishReason: String? = null
         var sawAnyData = false
+        // Kuch model asal jawab reasoning_content me rakh dete
+        // hain aur content khaali chhodte hain. Soch chat me
+        // nahi dikhayenge — sirf tab kaam aayegi jab asal
+        // jawab aaya hi na ho (khaali bulbule se behtar).
+        val reasoning = StringBuilder()
         // Kuch server stream maangne par bhi saada JSON bhej
         // dete hain — woh linein yaha jama hoti hain.
         val plainJson = StringBuilder()
@@ -212,6 +217,19 @@ class OpenAiClient : ModelClient {
                     onDelta(piece)
                 }
             }
+            // Kuch server delta me "text" bhejte hain (content nahi).
+            if (delta["content"] == null) {
+                contentText(delta["text"])?.let { piece ->
+                    if (piece.isNotEmpty()) {
+                        text.append(piece)
+                        onDelta(piece)
+                    }
+                }
+            }
+            contentText(delta["reasoning_content"])
+                ?.let { reasoning.append(it) }
+            contentText(delta["reasoning"])
+                ?.let { reasoning.append(it) }
 
             (delta["tool_calls"] as? JsonArray)?.forEach { element ->
                 val callObject = element as? JsonObject ?: return@forEach
@@ -248,6 +266,10 @@ class OpenAiClient : ModelClient {
                     onDelta(piece)
                 }
             }
+            contentText(message?.get("reasoning_content"))
+                ?.let { reasoning.append(it) }
+            contentText(message?.get("reasoning"))
+                ?.let { reasoning.append(it) }
             (message?.get("tool_calls") as? JsonArray)?.forEachIndexed { index, element ->
                 val callObject = element as? JsonObject ?: return@forEachIndexed
                 val function = callObject["function"] as? JsonObject
@@ -267,6 +289,14 @@ class OpenAiClient : ModelClient {
                     throw ModelCallException("Server galti: $serverError")
                 }
             }
+        }
+
+        if (text.isEmpty() && toolCalls.isEmpty() &&
+            reasoning.isNotBlank()
+        ) {
+            val piece = reasoning.toString().trim()
+            text.append(piece)
+            onDelta(piece)
         }
 
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {

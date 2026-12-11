@@ -76,6 +76,10 @@ class AssistantAgent(
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
+    /** Peeche ki chhoti model call ek-ek karke — ek hi key par
+     *  title + review + agla jawab ek saath takrayein nahi. */
+    private val auxMutex = Mutex()
+
     /**
      * Tier 2 saar ka cache: har turn par model se saar dobara
      * nahi banwayenge. Purane turns 8 se zyada badhein tabhi
@@ -217,15 +221,38 @@ class AssistantAgent(
             emitClean(JennaPersona.stripMoodTag(buffered))
         }
         var round = 0
+        // Khaali jawab par ek baar bina tool ke koshish: kuch
+        // model badi tool suchi dekh kar khaali jawab de dete
+        // hain — pehla chat wahi atakta tha.
+        var emptyRetryDone = false
+        var roundToolSpecs = toolSpecs
         while (true) {
             round++
             // Har round ka jawab apne mood tag se shuru ho sakta
             // hai (tool ke baad wala bhi) — jaal har round taaza.
             moodPending = StringBuilder()
             moodResolved = false
-            val result = streamWithBackupKey(
-                baseUrl, apiKey, model, messages, toolSpecs, onStatus
-            ) { piece -> onPiece(piece) }
+            val result = try {
+                streamWithBackupKey(
+                    baseUrl, apiKey, model, messages, roundToolSpecs, onStatus
+                ) { piece -> onPiece(piece) }
+            } catch (error: ModelCallException) {
+                // Kuch model badi tool suchi/schema par 400/422
+                // de dete hain. Jawab ka ek akshar bhi na aaya ho
+                // toh ek baar bina tool ke koshish — pehla "hi"
+                // isi par atakta tha.
+                val message = error.message ?: ""
+                val toolRejected = roundToolSpecs.isNotEmpty() &&
+                    fullText.isBlank() &&
+                    ("HTTP 400" in message || "HTTP 422" in message)
+                if (!toolRejected) throw error
+                roundToolSpecs = emptyList()
+                emptyRetryDone = true
+                onStatus("Tool suchi par server atka, saada tareeke se phir koshish karti hu…")
+                streamWithBackupKey(
+                    baseUrl, apiKey, model, messages, roundToolSpecs, onStatus
+                ) { piece -> onPiece(piece) }
+            }
             if (!moodResolved) {
                 // Chhota jawab tag ke bina hi khatm ho gaya.
                 moodResolved = true
@@ -239,6 +266,16 @@ class AssistantAgent(
                     }
                 }
                 emitClean(JennaPersona.stripMoodTag(buffered))
+            }
+
+            if (result.toolCalls.isEmpty() &&
+                result.text.isBlank() && fullText.isBlank() &&
+                !emptyRetryDone && roundToolSpecs.isNotEmpty()
+            ) {
+                emptyRetryDone = true
+                roundToolSpecs = emptyList()
+                onStatus("Khaali jawab aaya, saada tareeke se phir koshish karti hu…")
+                continue
             }
 
             if (result.toolCalls.isEmpty() || round >= MAX_TOOL_ROUNDS) {
@@ -293,6 +330,11 @@ class AssistantAgent(
                         toolCallId = toolCall.id
                     )
                 )
+            }
+            // Tool se pehle ki baat aur agla jawab chipke nahi.
+            if (fullText.isNotBlank() && !fullText.endsWith("\n")) {
+                fullText.append("\n\n")
+                onDelta("\n\n")
             }
         }
     }
@@ -383,6 +425,7 @@ class AssistantAgent(
         if (sessionId == null) return
         try {
             backgroundScope.launch {
+                auxMutex.withLock {
                 try {
                     val title = auxCall(
                         baseUrl, apiKey,
@@ -398,6 +441,7 @@ class AssistantAgent(
                     }
                 } catch (ignored: Throwable) {
                     // Naam na bane toh auto-naam hi sahi hai.
+                }
                 }
             }
         } catch (ignored: Throwable) {
@@ -430,6 +474,7 @@ class AssistantAgent(
             if (userText.trim().length < REVIEW_MIN_USER_CHARS) return
             if (!reviewRunning.compareAndSet(false, true)) return
             backgroundScope.launch {
+                auxMutex.withLock {
                 try {
                     val extracted = auxCall(
                         baseUrl, apiKey,
@@ -458,6 +503,7 @@ class AssistantAgent(
                     // Review fail ho toh chup — jawab ja chuka hai.
                 } finally {
                     reviewRunning.set(false)
+                }
                 }
             }
         } catch (ignored: Throwable) {

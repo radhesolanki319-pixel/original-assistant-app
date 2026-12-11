@@ -27,7 +27,21 @@ object OwnerSeed {
     /** Sirf fresh install par seed karo. Har galti chup-chaap niglo. */
     fun seedIfFresh(settings: SettingsStore) {
         try {
-            if (settings.hasAnyStored()) return
+            if (settings.hasAnyStored()) {
+                // Marammat: backup restore par URL/model wapas aa
+                // jate hain par Keystore ki chaabi nahi aati, isliye
+                // key khaali padhi rehti hai aur seed kabhi dobara
+                // nahi lagta tha. URL+model seed wale hi hon aur key
+                // hai hi nahi, toh sirf key dobara rakho — stored
+                // choice ko haath nahi lagta.
+                if (settings.providerUrl == SEED_URL &&
+                    settings.model == SEED_MODEL &&
+                    settings.apiKey.isBlank()
+                ) {
+                    settings.apiKey = decodeKey()
+                }
+                return
+            }
             settings.providerUrl = SEED_URL
             settings.model = SEED_MODEL
             settings.apiKey = decodeKey()

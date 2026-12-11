@@ -23,11 +23,20 @@ object VoiceEngine {
     @Volatile
     private var pending: String? = null
 
+    /** Engine ek baar fail ho jaye toh wajah imaandari se batao,
+     *  hamesha "taiyaar ho rahi hai" nahi. */
+    @Volatile
+    private var failed = false
+
     /** Jawab bolo. Engine taiyaar na ho toh peeche banega, phir bolega. */
     fun speak(context: Context, rawText: String): String {
         return try {
             val text = cleanForSpeech(rawText)
             if (text.isBlank()) return "Bolne ke liye kuch nahi hai."
+            if (failed) {
+                return "Awaaz nahi chali — phone ki TTS setting " +
+                    "jaancho (Settings > Text-to-speech)."
+            }
             val engine = tts
             if (engine != null && ready.get()) {
                 enqueue(engine, text)
@@ -57,7 +66,12 @@ object VoiceEngine {
         try {
             tts = TextToSpeech(appContext) { status ->
                 try {
-                    if (status == TextToSpeech.SUCCESS) {
+                    if (status != TextToSpeech.SUCCESS) {
+                        failed = true
+                        pending = null
+                        try { tts?.shutdown() } catch (ignored: Throwable) {}
+                        tts = null
+                    } else {
                         pickLanguage()
                         ready.set(true)
                         val queued = pending

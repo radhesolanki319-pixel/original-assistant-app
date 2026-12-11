@@ -915,3 +915,41 @@ taaza mile uska install, Jenna ka pehla jawab, chehra/awaaz,
 mood badalna. Naya APK alag se nahi bheja gaya (ek baar me
 sab wala niyam) — phone parakh ke jawab ke saath ek saath
 jayega, ya user maange toh turant. Phone saboot par fix pehle.
+
+## 31. Pehle jawab ke jaal (2026-12-11 subah, 10:03 run)
+
+- **Tool suchi par 400/422**: kuch model badi tool suchi/schema
+  par mana kar dete hain — jawab ka ek akshar bhi na aaya ho
+  toh ek baar bina tool ke koshish. Khaali jawab par bhi wahi
+  bina-tool koshish (ek hi baar, dohra kharcha nahi).
+- **Reasoning-only jawab**: model asal jawab
+  `reasoning_content` me rakh kar content khaali chhode toh
+  wohi jawab banta hai (soch aam haal me chat me nahi dikhti);
+  delta ke `text` roop ko bhi padhte hain.
+- **Peeche ki callon ki bheed band**: session naam + background
+  review ab ek-ek karke (aux Mutex) — pehle jawab ke turant
+  baad dusra message bhejne par ek hi key par 3 call nahi
+  takrayengi.
+- **Seed marammat**: backup restore par URL/model seed wale
+  hon par key khaali ho (Keystore chaabi restore nahi hoti)
+  toh sirf key dobara seed hoti hai; stored choice surakshit.
+- **Cold-start khabar**: message bhejte hi sthiti line
+  "Soch rahi hu… server jag raha ho toh ek minute lag sakta
+  hai", pehle tukde par saaf — user dobara bhej kar turn
+  nahi rokega. Tool se pehle ki baat aur agla jawab ab
+  khaali line se alag.
+- **TTS fail imaandar**: engine fail ho toh shutdown + wajah
+  ("phone ki TTS setting jaancho"), hamesha "taiyaar ho rahi
+  hai" nahi, engine leak bhi nahi.
+- versionCode 26 / 0.26.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 60 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 521 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab, chehra/awaaz, mood badalna.
+Naya APK alag se nahi bheja gaya (ek baar me sab wala niyam)
+— phone parakh ke jawab ke saath ek saath jayega, ya user
+maange toh turant. Phone saboot par fix pehle.

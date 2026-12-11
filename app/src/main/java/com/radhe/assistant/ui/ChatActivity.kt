@@ -516,7 +516,11 @@ class ChatActivity : Activity() {
         turnJob?.cancel()
 
         val replyBubble = addBubble("…", fromUser = false)
+        // Cold-start par server jagte ek minute lag sakta hai —
+        // pehle se batao, warna user dobara bhej kar turn rok deta hai.
+        paintStatus("Soch rahi hu… server jag raha ho toh ek minute lag sakta hai")
         val streamed = StringBuilder()
+        var firstPieceSeen = false
         var lastPaintAt = 0L
 
         turnJob = scope.launch {
@@ -528,6 +532,10 @@ class ChatActivity : Activity() {
                             runOnUiThread { paintStatus(status) }
                         }
                     ) { piece ->
+                        if (!firstPieceSeen) {
+                            firstPieceSeen = true
+                            runOnUiThread { paintStatus("") }
+                        }
                         synchronized(streamed) { streamed.append(piece) }
                         val now = System.currentTimeMillis()
                         if (now - lastPaintAt >= 80) {
