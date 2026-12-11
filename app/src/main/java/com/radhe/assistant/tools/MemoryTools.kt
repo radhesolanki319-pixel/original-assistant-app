@@ -12,6 +12,8 @@ import kotlinx.coroutines.withContext
  * memory_search: purani baatcheet (FTS5 ho toh usse, warna
  * LIKE) + yaad files, dono me khoj.
  * skill_list / skill_read: likhe hue kaam ke tareeke.
+ * skill_save / skill_delete: tareeka banana/sudharna/mitana —
+ * dono anumati se, kyunki skill aage ke vyavhaar ko badalti hai.
  * Sab app ke apne folder ke andar; koi anumati nahi lagti
  * (padhna aur apni yaad likhna khatarnak nahi).
  */
@@ -113,5 +115,57 @@ class SkillReadTool(private val skills: SkillStore) : Tool {
             val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
             skills.read(name)
                 ?: "Skill nahi mili: $name. skill_list se suchi dekho."
+        }
+}
+
+class SkillSaveTool(private val skills: SkillStore) : Tool {
+    override val name = "skill_save"
+    override val description =
+        "Naya kaam ka tareeka (skill) banao ya purana sudharo. " +
+            "Sirf tab jab user bole, ya koi pakka tareeka baar-baar " +
+            "kaam aane wala ho. body me kadam-dar-kadam saaf hidayat; " +
+            "rahasya (key/password) kabhi mat likho."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"name\":{\"type\":\"string\",\"description\":" +
+            "\"Chhota naam, jaise web-khoj\"}," +
+            "\"body\":{\"type\":\"string\",\"description\":" +
+            "\"Poora tareeka, pehli line varnan\"}}," +
+            "\"required\":[\"name\",\"body\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Skill banana/sudharna hai: " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val args = ToolArgs.parse(argsJson)
+            skills.save(
+                ToolArgs.string(args, "name"),
+                ToolArgs.string(args, "body")
+            )
+        }
+}
+
+class SkillDeleteTool(private val skills: SkillStore) : Tool {
+    override val name = "skill_delete"
+    override val description =
+        "Ek skill mitao. Sirf user ke kehne par."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{\"name\":" +
+            "{\"type\":\"string\",\"description\":\"Skill ka naam\"}}," +
+            "\"required\":[\"name\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Skill mitana hai (wapas nahi aayegi): " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            skills.delete(
+                ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            )
         }
 }

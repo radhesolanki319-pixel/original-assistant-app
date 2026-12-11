@@ -41,7 +41,9 @@ private val SUBAGENT_BANNED = setOf(
     "goal_delete", "speak", "stop_speaking", "ask_models",
     "learning_delete", "plugin_install", "plugin_remove",
     "screen_read", "screen_tap", "screen_type",
-    "screen_scroll", "screen_global"
+    "screen_scroll", "screen_global",
+    "skill_save", "skill_delete",
+    "session_export", "session_import"
 )
 
 private fun clientFor(settings: SettingsStore): ModelClient =

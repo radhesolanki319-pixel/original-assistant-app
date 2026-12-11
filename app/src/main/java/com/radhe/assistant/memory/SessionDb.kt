@@ -70,6 +70,20 @@ interface SessionDao {
             "ORDER BY id DESC LIMIT :limit"
     )
     suspend fun searchLike(term: String, limit: Int): List<MessageEntity>
+
+    /** Export ke liye: taaza sessions pehle, seema ke andar. */
+    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun allSessions(limit: Int): List<SessionEntity>
+
+    /** Export ke liye: ek session ke message purane-se-naye kram me. */
+    @Query(
+        "SELECT * FROM messages WHERE sessionId = :sessionId " +
+            "ORDER BY id ASC LIMIT :limit"
+    )
+    suspend fun messagesForSession(
+        sessionId: Long,
+        limit: Int
+    ): List<MessageEntity>
 }
 
 /**

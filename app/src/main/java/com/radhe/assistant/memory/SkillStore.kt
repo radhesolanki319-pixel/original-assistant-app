@@ -102,6 +102,61 @@ class SkillStore(context: Context) {
         }
     }
 
+    /**
+     * Skill banao ya sudharo — sirf anumati-gate wale tool se
+     * aata hai. Naam wahi surakshit aakar jo read() maanta hai,
+     * taaki raasta folder ke bahar kabhi na jaye. Likhai atomic
+     * hai: pehle asthaayi file, phir naam badal — aadhi skill
+     * kabhi nahi bachegi.
+     */
+    fun save(name: String, body: String): String {
+        val clean = name.trim().lowercase()
+        if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) {
+            return "Skill ka naam theek nahi hai. Sirf chhote " +
+                "Angrezi akshar, ank, - aur _ chalenge, jaise web-khoj."
+        }
+        val text = body.trim()
+        if (text.isBlank()) return "Skill ka tareeka khaali hai."
+        if (text.length > MAX_SKILL_CHARS) {
+            return "Skill bahut lambi hai (seema $MAX_SKILL_CHARS akshar)."
+        }
+        return try {
+            val folder = File(dir, clean)
+            if (!folder.exists()) folder.mkdirs()
+            val target = File(folder, "SKILL.md")
+            val existed = target.exists()
+            val temp = File(folder, "SKILL.md.tmp")
+            temp.writeText(text + "\n", Charsets.UTF_8)
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                return "Skill nahi likhi gayi."
+            }
+            if (existed) "Skill sudhar di: $clean" else "Skill bana di: $clean"
+        } catch (error: Throwable) {
+            "Skill nahi likhi gayi: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    /** Skill mitao — sirf anumati-gate wale tool se aata hai. */
+    fun delete(name: String): String {
+        val clean = name.trim().lowercase()
+        if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) {
+            return "Skill ka naam theek nahi hai."
+        }
+        return try {
+            val folder = File(dir, clean)
+            val file = File(folder, "SKILL.md")
+            if (!file.exists()) return "Skill mili hi nahi: $clean"
+            if (!file.delete()) return "Skill nahi miti: $clean"
+            folder.delete() // khaali ho toh folder bhi jayega
+            "Skill mita di: $clean"
+        } catch (error: Throwable) {
+            "Skill nahi miti: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
     companion object {
         private const val MAX_SKILL_CHARS = 12_000
 

@@ -122,9 +122,16 @@ class BuiltinToolRegistry(
         val list = mutableListOf<Tool>(
             MemorySaveTool(mem),
             SkillListTool(skills),
-            SkillReadTool(skills)
+            SkillReadTool(skills),
+            SkillSaveTool(skills),
+            SkillDeleteTool(skills)
         )
-        sessions?.let { list.add(MemorySearchTool(it, mem)) }
+        sessions?.let {
+            list.add(MemorySearchTool(it, mem))
+            val workspace = Workspace(appContext)
+            list.add(SessionExportTool(it, workspace))
+            list.add(SessionImportTool(it, workspace))
+        }
         return list
     }
 

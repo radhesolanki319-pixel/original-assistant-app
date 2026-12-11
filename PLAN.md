@@ -665,3 +665,30 @@ CI APK push ke baad.
 bada kadam hai (v16 APK install, pehla chat jawab, phir
 tool/yaad/cron/awaaz ek-ek karke). Phone saboot par fix pehle;
 naya bada phase koi baaki nahi.
+
+## 23. Skill banana + baatcheet export/import (2026-12-11 subah, 06:03 run)
+
+- **skill_save / skill_delete**: agent ab naya kaam ka tareeka
+  bana/sudhar/mita sakta hai — dono anumati-gate se (skill aage
+  ke vyavhaar ko badalti hai), peeche (cron/Telegram) apne aap
+  mana, subagent ke liye band. Naam surakshit aakar me band,
+  likhai atomic, seema 12k akshar. System prompt ka niyam:
+  skill tabhi rakho jab user bole.
+- **session_export / session_import** (`tools/SessionTools.kt`):
+  poori baatcheet ki JSON copy workspace/exports me (sirf
+  session naam + message — key/setting kabhi nahi), wahi copy
+  wapas la sakte ho. Dono anumati se; import hamesha naye
+  session banata hai, maujooda baatcheet aur chalu chat kabhi
+  nahi chhinti. Seema: 100 session, 10k message, 5 MB file;
+  ajnabi role/khaali/hadd-lamba content chhod diya jata hai.
+- versionCode 17 / 0.17.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 51 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34 jar, asal dependency jars) se compile —
+exit 0, 419 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh — ab yahi sabse
+bada kadam hai (v17 APK install, pehla chat jawab, phir
+tool/yaad/cron/awaaz ek-ek karke). Phone saboot par fix pehle;
+naya bada phase koi baaki nahi.

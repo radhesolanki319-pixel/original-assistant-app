@@ -578,6 +578,10 @@ class AssistantAgent(
         "memory_save" -> "Yaad me rakh raha hu…"
         "memory_search" -> "Purani baat khoj raha hu…"
         "skill_list", "skill_read" -> "Kaam ka tareeka dekh raha hu…"
+        "skill_save" -> "Kaam ka tareeka rakh raha hu…"
+        "skill_delete" -> "Kaam ka tareeka hata raha hu…"
+        "session_export" -> "Baatcheet ki copy bana raha hu…"
+        "session_import" -> "Purani baatcheet la raha hu…"
         "cron_create" -> "Samay wala kaam laga raha hu…"
         "cron_list" -> "Samay wale kaam dekh raha hu…"
         "cron_delete" -> "Samay wala kaam hata raha hu…"
@@ -661,7 +665,10 @@ class AssistantAgent(
                 "mat karo, saaf bata do ki kaam nahi hua. Pakki baat mile " +
                 "toh memory_save se yaad rakho; purani baat puche toh " +
                 "memory_search chalao. Naya tarah ka kaam ho toh " +
-                "skill_list dekhkar sahi skill padho. Samay wala kaam " +
+                "skill_list dekhkar sahi skill padho. Pakka tareeka " +
+                "skill_save se tabhi rakho jab user bole. Baatcheet " +
+                "ki copy (session_export/import) sirf user ke kehne " +
+                "par. Samay wala kaam " +
                 "bole toh cron_create se lagao (delay minute me, " +
                 "dohrana ho toh interval; roz wala interval 1440). " +
                 "Kaam ki suchi/board bole toh kanban tools chalao. " +

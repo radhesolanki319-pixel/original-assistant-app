@@ -1,6 +1,8 @@
 package com.radhe.assistant.memory
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +49,12 @@ class SessionStore(context: Context) {
     }
 
     companion object {
+        private const val EXPORT_FORMAT = "original-assistant-chat-v1"
+        private const val MAX_EXPORT_SESSIONS = 100
+        private const val MAX_EXPORT_MESSAGES_PER_SESSION = 2_000
+        private const val MAX_IMPORT_MESSAGES = 10_000
+        private const val MAX_IMPORT_CONTENT_CHARS = 50_000
+
         /** Pehle message se banna wala auto-naam (ek hi jagah). */
         fun autoTitle(firstUserText: String): String =
             firstUserText.replace(Regex("\\s+"), " ").trim().take(60)
@@ -86,6 +94,120 @@ class SessionStore(context: Context) {
             .replace("%", "\\%")
             .replace("_", "\\_")
         return quietly { dao.searchLike(escaped, limit) } ?: emptyList()
+    }
+
+    /**
+     * Baatcheet ka export — saaf JSON text. Sirf session naam +
+     * message; koi key/setting kabhi nahi jati. Galti par null.
+     * Seema: 100 session, har session 2000 message.
+     */
+    suspend fun exportJson(): String? = quietly {
+        val sessions = dao.allSessions(MAX_EXPORT_SESSIONS)
+        val sessionArray = JSONArray()
+        var messageCount = 0
+        for (session in sessions) {
+            val messages = dao.messagesForSession(
+                session.id, MAX_EXPORT_MESSAGES_PER_SESSION
+            )
+            messageCount += messages.size
+            val messageArray = JSONArray()
+            for (message in messages) {
+                messageArray.put(
+                    JSONObject()
+                        .put("role", message.role)
+                        .put("content", message.content)
+                        .put("createdAt", message.createdAt)
+                )
+            }
+            sessionArray.put(
+                JSONObject()
+                    .put("title", session.title)
+                    .put("createdAt", session.createdAt)
+                    .put("updatedAt", session.updatedAt)
+                    .put("messages", messageArray)
+            )
+        }
+        JSONObject()
+            .put("format", EXPORT_FORMAT)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("sessionCount", sessions.size)
+            .put("messageCount", messageCount)
+            .put("sessions", sessionArray)
+            .toString(2)
+    }
+
+    /**
+     * Export ki gayi baatcheet wapas lao. Hamesha NAYE session
+     * bante hain — maujooda baatcheet kabhi upar se nahi likhi
+     * jati. Sirf user/assistant message aate hain; ajnabi role,
+     * khaali ya hadd se lamba content chhod diya jata hai.
+     * Import ki gayi baatcheet chalu chat ko nahi chhinti
+     * (updatedAt abhi ke samay se peeche rakha jata hai).
+     * Natija: (session ginati, message ginati) ya null.
+     */
+    suspend fun importJson(text: String): Pair<Int, Int>? = quietly {
+        val root = JSONObject(text)
+        if (root.optString("format") != EXPORT_FORMAT) {
+            return@quietly null
+        }
+        val sessions = root.optJSONArray("sessions") ?: return@quietly null
+        val now = System.currentTimeMillis()
+        var sessionCount = 0
+        var messageCount = 0
+        val sessionLimit = minOf(sessions.length(), MAX_EXPORT_SESSIONS)
+        for (index in 0 until sessionLimit) {
+            if (messageCount >= MAX_IMPORT_MESSAGES) break
+            val session = sessions.optJSONObject(index) ?: continue
+            val messages = session.optJSONArray("messages") ?: continue
+            val clean = mutableListOf<MessageEntity>()
+            val messageLimit = minOf(
+                messages.length(), MAX_EXPORT_MESSAGES_PER_SESSION
+            )
+            for (m in 0 until messageLimit) {
+                if (messageCount + clean.size >= MAX_IMPORT_MESSAGES) break
+                val item = messages.optJSONObject(m) ?: continue
+                val role = item.optString("role")
+                if (role != "user" && role != "assistant") continue
+                val content = item.optString("content")
+                if (content.isBlank() ||
+                    content.length > MAX_IMPORT_CONTENT_CHARS
+                ) {
+                    continue
+                }
+                val createdAt = item.optLong("createdAt", now)
+                    .takeIf { it in 1..now } ?: now
+                clean.add(
+                    MessageEntity(
+                        sessionId = 0,
+                        role = role,
+                        content = content,
+                        createdAt = createdAt
+                    )
+                )
+            }
+            if (clean.isEmpty()) continue
+            val createdAt = session.optLong("createdAt", now)
+                .takeIf { it in 1..now } ?: now
+            val updatedAt = minOf(
+                session.optLong("updatedAt", createdAt)
+                    .takeIf { it in 1..now } ?: createdAt,
+                now - 1_000L
+            )
+            val newId = dao.insertSession(
+                SessionEntity(
+                    title = session.optString("title")
+                        .replace(Regex("\\s+"), " ").trim().take(60),
+                    createdAt = createdAt,
+                    updatedAt = updatedAt
+                )
+            )
+            for (message in clean) {
+                dao.insertMessage(message.copy(sessionId = newId))
+            }
+            sessionCount++
+            messageCount += clean.size
+        }
+        sessionCount to messageCount
     }
 
     private fun searchFts(term: String, limit: Int): List<MessageEntity> {
