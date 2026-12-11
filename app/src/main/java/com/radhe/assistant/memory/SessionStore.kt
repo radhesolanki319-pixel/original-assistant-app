@@ -78,11 +78,13 @@ class SessionStore(context: Context) {
     suspend fun deleteSession(sessionId: Long): Boolean =
         quietly {
             dao.deleteMessages(sessionId)
-            dao.deleteSession(sessionId)
+            // Asal ginati: chat pehle se gayab ho toh jhootha
+            // "mit gayi" nahi.
+            val removed = dao.deleteSession(sessionId) > 0
             if (prefs.getLong(KEY_ACTIVE_SESSION, 0L) == sessionId) {
                 prefs.edit().remove(KEY_ACTIVE_SESSION).apply()
             }
-            true
+            removed
         } ?: false
 
     /**
@@ -124,14 +126,14 @@ class SessionStore(context: Context) {
 
     /** Ek message mitao. Ho gaya toh sach. */
     suspend fun deleteMessage(messageId: Long): Boolean =
-        quietly { dao.deleteMessage(messageId); true } ?: false
+        quietly { dao.deleteMessage(messageId) > 0 } ?: false
 
     /** Chalu baatcheet ka naam user ke shabdon me rakho. */
     suspend fun renameCurrentSession(title: String): Boolean {
         val clean = title.replace(Regex("\\s+"), " ").trim().take(60)
         if (clean.isBlank()) return false
         val id = currentSessionId() ?: return false
-        return quietly { dao.renameSession(id, clean); true } ?: false
+        return quietly { dao.renameSession(id, clean) > 0 } ?: false
     }
 
     /** Chalu baatcheet (naam ke saath), na mile toh null. */
@@ -207,10 +209,17 @@ class SessionStore(context: Context) {
     suspend fun saveMessage(sessionId: Long?, role: String, content: String) {
         if (sessionId == null || content.isBlank()) return
         quietly {
-            dao.insertMessage(
-                MessageEntity(sessionId = sessionId, role = role, content = content)
-            )
-            dao.touchSession(sessionId, System.currentTimeMillis())
+            // Chat beech me mit gayi ho (peeche ka turn chal
+            // raha tha) toh anath message nahi bachega —
+            // woh khoj me miti baat wapas la deta tha.
+            if (dao.sessionById(sessionId) != null) {
+                dao.insertMessage(
+                    MessageEntity(
+                        sessionId = sessionId, role = role, content = content
+                    )
+                )
+                dao.touchSession(sessionId, System.currentTimeMillis())
+            }
         }
     }
 
@@ -383,6 +392,7 @@ class SessionStore(context: Context) {
         readable.query(
             "SELECT m.id, m.sessionId, m.role, m.content, m.createdAt " +
                 "FROM messages_fts f JOIN messages m ON m.id = f.rowid " +
+                "JOIN sessions s ON s.id = m.sessionId " +
                 "WHERE messages_fts MATCH ? ORDER BY m.id DESC LIMIT ?",
             arrayOf<Any>(ftsQuery(term), limit)
         ).use { cursor ->

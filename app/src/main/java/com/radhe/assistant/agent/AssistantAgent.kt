@@ -88,6 +88,11 @@ class AssistantAgent(
     @Volatile private var cachedSummary: String = ""
     @Volatile private var cachedSummarySession: Long? = null
     @Volatile private var cachedSummaryOlderCount: Int = 0
+    /** Cache wale purane hisse ki pehchan (pehla/aakhri id +
+     *  kul akshar). Message mit jaye toh pehchan badal jati
+     *  hai aur saar taaza banta hai — miti baat saar me
+     *  zinda nahi rehti. */
+    @Volatile private var cachedSummaryMark: String = ""
 
     override fun cancelCurrent() {
         try {
@@ -465,10 +470,24 @@ class AssistantAgent(
             ?: return ContextCompressor.fit(all)
         val older = parts.older
 
+        // Pehchan sirf unhi purane turns ki jinpar cache bana
+        // tha; beech me koi message mita ho toh pehchan nahi
+        // milegi aur saar dobara banega.
+        val kept = history.filter {
+            it.role == ROLE_USER || it.role == ROLE_ASSISTANT
+        }
+        fun mark(count: Int): String {
+            val head = kept.take(count)
+            return count.toString() + ":" +
+                (head.firstOrNull()?.id ?: 0L) + ":" +
+                (head.lastOrNull()?.id ?: 0L) + ":" +
+                head.sumOf { it.content.length }
+        }
         val cacheUsable = cachedSummary.isNotBlank() &&
             cachedSummarySession == sessionId &&
             older.size >= cachedSummaryOlderCount &&
-            older.size - cachedSummaryOlderCount < SUMMARY_REFRESH_GROWTH
+            older.size - cachedSummaryOlderCount < SUMMARY_REFRESH_GROWTH &&
+            cachedSummaryMark == mark(cachedSummaryOlderCount)
         if (cacheUsable) {
             val gap = older.drop(cachedSummaryOlderCount)
             val summary = if (gap.isEmpty()) {
@@ -512,6 +531,7 @@ class AssistantAgent(
         cachedSummary = summary
         cachedSummarySession = sessionId
         cachedSummaryOlderCount = older.size
+        cachedSummaryMark = mark(older.size)
         return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
     }
 

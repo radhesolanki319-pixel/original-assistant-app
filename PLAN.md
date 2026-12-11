@@ -1640,3 +1640,39 @@ Saaf key grep: 0. CI APK push ke baad.
 **WAITING_USER:** UI chunav (ChatGPT exact ya Gemini exact)
 aur phone parakh. Naya APK alag se nahi bheja (ek-baar-me-sab
 niyam). Phone saboot par fix pehle; design chunav ke baad hi.
+
+## 53. Miti baat wapas na aaye (v54, 2026-12-11 21:03 run)
+
+UI design user ke chunav par atka hai (ChatGPT exact ya
+Gemini exact), isliye design bilkul nahi chhua; yaad/DB
+code ka audit karke teen asal jaal band kiye:
+
+- **Anath message khoj me nahi**: peeche ka turn (cron/
+  Telegram/gateway) chalte samay chat mit jaye toh jawab
+  miti chat ke naam par save ho jata tha aur khoj
+  (Search chats / memory_search) me miti baat wapas
+  dikhti thi. Ab save se pehle chat ka hona jaancha jata
+  hai, aur dono khoj (FTS + LIKE) sirf zinda chat ke
+  message deti hain.
+- **Saar cache pehchan ke saath**: lambi chat ka Tier 2
+  saar cache me rehta tha; beech me purana message mit
+  jaye toh bhi purana saar chalta rehta — miti baat
+  model ko jaati rehti thi. Ab cache ke saath purane
+  hisse ki pehchan (id + akshar ginati) rakhi jati hai;
+  pehchan badle toh saar taaza banta hai.
+- **Asal mitne ki ginati**: chat/message mitana aur naam
+  badalna pehle hamesha "ho gaya" kehta tha, chahe woh
+  cheez pehle se gayab ho. Ab DAO ki asal ginati se sach
+  jawab jata hai; screen pehle se jhooth par sahi khabar
+  dikhati thi.
+- versionCode 54 / 0.54.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc
+1.9.20 (JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar,
+.compile-jars) compile — exit 0, 670 classes, sirf purani
+onBackPressed warning. CI APK push ke baad.
+
+**WAITING_USER:** UI chunav (ChatGPT exact ya Gemini
+exact) aur phone parakh. Naya APK alag se nahi bheja
+(ek-baar-me-sab niyam). Phone saboot par fix pehle;
+design chunav ke baad hi.

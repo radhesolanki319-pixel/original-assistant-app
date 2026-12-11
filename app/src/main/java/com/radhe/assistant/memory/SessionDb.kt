@@ -46,18 +46,18 @@ interface SessionDao {
     suspend fun messageCount(sessionId: Long): Int
 
     @Query("DELETE FROM messages WHERE sessionId = :sessionId")
-    suspend fun deleteMessages(sessionId: Long)
+    suspend fun deleteMessages(sessionId: Long): Int
 
     @Query("DELETE FROM sessions WHERE id = :sessionId")
-    suspend fun deleteSession(sessionId: Long)
+    suspend fun deleteSession(sessionId: Long): Int
 
     /** Ek message mitao (FTS trigger khoj se bhi hata deta hai). */
     @Query("DELETE FROM messages WHERE id = :messageId")
-    suspend fun deleteMessage(messageId: Long)
+    suspend fun deleteMessage(messageId: Long): Int
 
     /** User ka rakha naam — auto-naam wale jaal se alag, seedha. */
     @Query("UPDATE sessions SET title = :title WHERE id = :sessionId")
-    suspend fun renameSession(sessionId: Long, title: String)
+    suspend fun renameSession(sessionId: Long, title: String): Int
 
     @Query("UPDATE sessions SET updatedAt = :now WHERE id = :sessionId")
     suspend fun touchSession(sessionId: Long, now: Long)
@@ -96,9 +96,13 @@ interface SessionDao {
         limit: Int
     ): List<MessageEntity>
 
+    // JOIN sessions: miti hui chat ke anath message khoj me
+    // kabhi wapas nahi aayenge.
     @Query(
-        "SELECT * FROM messages WHERE content LIKE '%' || :term || '%' ESCAPE '\\' " +
-            "ORDER BY id DESC LIMIT :limit"
+        "SELECT messages.* FROM messages " +
+            "JOIN sessions ON sessions.id = messages.sessionId " +
+            "WHERE messages.content LIKE '%' || :term || '%' ESCAPE '\\' " +
+            "ORDER BY messages.id DESC LIMIT :limit"
     )
     suspend fun searchLike(term: String, limit: Int): List<MessageEntity>
 
