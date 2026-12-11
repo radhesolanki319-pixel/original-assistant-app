@@ -3,6 +3,7 @@ package com.radhe.assistant.ui
 import android.app.Activity
 import android.app.AlertDialog
 import com.radhe.assistant.tools.ApprovalGate
+import com.radhe.assistant.tools.AskUserGate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,9 +28,13 @@ class ApprovalUi(private val activity: Activity) {
     private val handler: suspend (String, String) -> Boolean =
         { title, detail -> ask(title, detail) }
 
+    private val askHandler: suspend (String, List<String>) -> String? =
+        { question, options -> askChoice(question, options) }
+
     fun attach() {
         try {
             ApprovalGate.handler = handler
+            AskUserGate.handler = askHandler
         } catch (ignored: Throwable) {
         }
     }
@@ -39,7 +44,46 @@ class ApprovalUi(private val activity: Activity) {
             if (ApprovalGate.handler === handler) {
                 ApprovalGate.handler = null
             }
+            if (AskUserGate.handler === askHandler) {
+                AskUserGate.handler = null
+            }
         } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Sawaal-dabba (ask_user): chune hue jawab suchi me, tap =
+     * chunav. Dabba band karna = koi jawab nahi (null).
+     */
+    private suspend fun askChoice(
+        question: String,
+        options: List<String>
+    ): String? = withContext(Dispatchers.Main) {
+        if (activity.isFinishing || activity.isDestroyed) {
+            return@withContext null
+        }
+        val answer = CompletableDeferred<String?>()
+        val dialog = AlertDialog.Builder(
+            activity,
+            android.R.style.Theme_Material_Dialog_Alert
+        )
+            .setTitle(question)
+            .setItems(options.toTypedArray()) { _, which ->
+                answer.complete(options.getOrNull(which))
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                answer.complete(null)
+            }
+            .setOnCancelListener { answer.complete(null) }
+            .create()
+        try {
+            dialog.show()
+            answer.await()
+        } finally {
+            try {
+                if (dialog.isShowing) dialog.dismiss()
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -60,10 +104,10 @@ class ApprovalUi(private val activity: Activity) {
             )
                 .setTitle(title)
                 .setMessage(detail)
-                .setPositiveButton("HAAN, KARO") { _, _ ->
+                .setPositiveButton("Yes, do it") { _, _ ->
                     answer.complete(true)
                 }
-                .setNegativeButton("NAHI") { _, _ ->
+                .setNegativeButton("No") { _, _ ->
                     answer.complete(false)
                 }
                 .setOnCancelListener { answer.complete(false) }

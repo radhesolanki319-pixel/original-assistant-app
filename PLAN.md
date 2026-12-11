@@ -1171,3 +1171,34 @@ User ne chaaro design images par haan bola; waisa hi banaya:
 **Baaki:** phone parakh (home/chat/settings/powers asal
 phone par kaisa dikhta hai), Terminal power (code chalana)
 aage ka kaam.
+
+## 38. Sawaal-dabba (clarify) + usage hisaab (v36, 2026-12-11 13:33 run)
+
+- **ask_user tool** (`tools/ClarifyTools.kt` + `AskUserGate`):
+  agent atke toh andaza nahi — sawaal-dabba 2-4 chune hue
+  jawab ke saath, tap = chunav. Dabba band/samays-seema (3 min)/
+  screen saamne na ho = koi jawab nahi, agent ruk kar batayega.
+  Saare dabbe (anumati + sawaal) ek hi kataar me — ek ke upar
+  ek kabhi nahi. Subagent aur MCP server ke liye band.
+- **Usage hisaab** (`core/Usage.kt`): teeno provider jawab me
+  token ginati dein toh din + model hisaab se jama (usage.json,
+  atomic, 60 din seema). OpenAI usage-chunk (khaali choices
+  wala bhi) + saada JSON, Anthropic message_start/delta,
+  Gemini usageMetadata. `usage_report` tool aaj + pichhle din
+  batata hai. Paisa ka andaza nahi — daam har company ke alag,
+  sirf asal token. Server ginati na de toh khaali hisaab saaf
+  batata hai (stream_options nahi bheja — kuch server ajnabi
+  field par 400 dete hain; ginati aaye tabhi judti hai).
+- Anumati dabbe ke button ab English me ("Yes, do it" / "No",
+  title "Permission needed") — user ka label niyam.
+- versionCode 36 / 0.36.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 66 Kotlin files standalone kotlinc (JDK 21,
+-Xmx2560m, android-34 jar, asal dependency jars) se compile —
+exit 0, sirf purani onBackPressed warning. Saaf key grep: 0.
+CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab, chehra/awaaz, aur ab koi
+do-raasta wala kaam dekar sawaal-dabba + "usage batao" par
+hisaab. Phone saboot par fix pehle; naya bada phase baaki nahi.

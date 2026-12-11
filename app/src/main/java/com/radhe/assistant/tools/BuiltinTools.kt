@@ -16,6 +16,7 @@ import com.radhe.assistant.agent.AskModelsTool
 import com.radhe.assistant.agent.DelegateTaskTool
 import com.radhe.assistant.agent.MakePlanTool
 import com.radhe.assistant.core.SelfTestTool
+import com.radhe.assistant.core.UsageReportTool
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ListModelsTool
 import com.radhe.assistant.goals.GoalAddTool
@@ -100,6 +101,8 @@ class BuiltinToolRegistry(
             ScreenScrollTool(),
             ScreenGlobalTool(),
             SelfTestTool(appContext),
+            UsageReportTool(appContext),
+            AskUserTool(),
             SetAlarmTool(appContext),
             SetTimerTool(appContext),
             CalendarEventTool(appContext),

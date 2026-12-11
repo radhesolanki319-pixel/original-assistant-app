@@ -1,0 +1,69 @@
+package com.radhe.assistant.tools
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * ask_user (Hermes clarify ka roop): agent atke toh andaza
+ * lagane ke bajaye user se sawaal-dabbe me puche — 2-4 chune
+ * hue jawab, tap karke chunav. Dabba band karna / samay khatam
+ * = koi jawab nahi, agent imaandari se aage badhega ya rukega.
+ *
+ * Screen saamne na ho (cron/Telegram/peeche ka kaam) toh dabba
+ * khulta hi nahi — jawab "user saamne nahi" milta hai, kaam
+ * atka nahi rehta.
+ */
+class AskUserTool : Tool {
+    override val name = "ask_user"
+    override val description =
+        "User se sawaal pucho jab do-teen saaf raaste hon aur " +
+            "galat chunav se kaam bigad sakta ho (jaise konsi " +
+            "file, konsa andaaz). Sawaal chhota rakho, 2-4 chune " +
+            "hue jawab do. Har chhoti baat par mat pucho — " +
+            "saaf kaam seedha karo. User jawab na de toh andaza " +
+            "mat lagao; ruk kar batao kya atka hai."
+    override val parametersJson: String =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"question\":{\"type\":\"string\",\"description\":" +
+            "\"Chhota sawaal, user ki boli me\"}," +
+            "\"options\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}," +
+            "\"description\":\"2 se 4 chune hue jawab, har ek chhota\"}}," +
+            "\"required\":[\"question\",\"options\"]}"
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val question = ToolArgs.string(args, "question").trim()
+            .take(MAX_QUESTION_CHARS)
+        val options = try {
+            (args["options"] as? JsonArray)
+                ?.mapNotNull {
+                    it.jsonPrimitive.contentOrNull?.trim()
+                        ?.take(MAX_OPTION_CHARS)
+                }
+                ?.filter { it.isNotBlank() }
+                ?.distinct()
+                ?.take(MAX_OPTIONS)
+                ?: emptyList()
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        if (question.isBlank() || options.size < 2) {
+            return "Sawaal adhoora hai — sawaal aur kam se kam " +
+                "2 jawab chahiye. Andaza lagane ke bajaye chat " +
+                "me saaf puch lo."
+        }
+        val chosen = AskUserGate.request(question, options)
+            ?: return "User ne jawab nahi diya (dabba band hua, " +
+                "samay khatam, ya user screen ke saamne nahi " +
+                "hai). Andaza mat lagao — chat me batao kya " +
+                "atka hai aur ruk jao."
+        return "User ne chuna: $chosen"
+    }
+
+    companion object {
+        private const val MAX_QUESTION_CHARS = 300
+        private const val MAX_OPTION_CHARS = 80
+        private const val MAX_OPTIONS = 4
+    }
+}

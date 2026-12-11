@@ -70,7 +70,7 @@ object ApprovalGate {
     @Volatile
     var handler: (suspend (title: String, detail: String) -> Boolean)? = null
 
-    private val gateMutex = Mutex()
+    private val gateMutex = DialogGateMutex.mutex
 
     suspend fun request(title: String, detail: String): Boolean {
         val current = handler ?: return false
@@ -90,6 +90,49 @@ object ApprovalGate {
             throw error
         } catch (ignored: Throwable) {
             false
+        }
+    }
+
+    private const val TIMEOUT_MS = 180_000L
+}
+
+/**
+ * Saare dabbe (anumati + sawaal) ek hi kataar me — do dabbe
+ * ek ke upar ek kabhi nahi chadhenge, chahe chat turn ho ya
+ * MCP server ka tool.
+ */
+object DialogGateMutex {
+    val mutex = Mutex()
+}
+
+/**
+ * Sawaal darwaza (ask_user tool). Saamne wali screen handler
+ * lagati hai; handler na ho toh jawab null — peeche chalta
+ * kaam user ke intezaar me atka nahi rahega. 3 minute seema,
+ * anumati wala hi niyam.
+ */
+object AskUserGate {
+
+    @Volatile
+    var handler: (suspend (question: String, options: List<String>) -> String?)? =
+        null
+
+    suspend fun request(question: String, options: List<String>): String? {
+        val current = handler ?: return null
+        return try {
+            DialogGateMutex.mutex.withLock {
+                if (handler !== current) {
+                    null
+                } else {
+                    withTimeoutOrNull(TIMEOUT_MS) {
+                        current(question, options)
+                    }
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            null
         }
     }
 

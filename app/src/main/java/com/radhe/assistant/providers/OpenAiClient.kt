@@ -1,5 +1,6 @@
 package com.radhe.assistant.providers
 
+import com.radhe.assistant.core.UsageRecorder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -58,7 +59,11 @@ data class ToolSpec(
 data class ChatResult(
     val text: String,
     val toolCalls: List<ToolCall>,
-    val finishReason: String?
+    val finishReason: String?,
+    // Server ne batayi token ginati (na bataye toh null) —
+    // usage hisaab ke liye, core/Usage.kt dekho.
+    val promptTokens: Int? = null,
+    val completionTokens: Int? = null
 )
 
 /** Model call ki imaandar galti — wajah ke saath. */
@@ -131,7 +136,7 @@ class OpenAiClient : ModelClient {
                         "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
                     )
                 }
-                readStream(responseBody, onDelta)
+                readStream(responseBody, model, onDelta)
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -150,11 +155,14 @@ class OpenAiClient : ModelClient {
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
+        model: String,
         onDelta: (String) -> Unit
     ): ChatResult {
         val text = StringBuilder()
         val toolCalls = linkedMapOf<Int, ToolCallBuilder>()
         var finishReason: String? = null
+        var promptTokens: Int? = null
+        var completionTokens: Int? = null
         var sawAnyData = false
         // Kuch model asal jawab reasoning_content me rakh dete
         // hain aur content khaali chhodte hain. Soch chat me
@@ -207,6 +215,14 @@ class OpenAiClient : ModelClient {
                 }
             }
 
+            (root["usage"] as? JsonObject)?.let { usage ->
+                usage["prompt_tokens"]?.jsonPrimitive?.intOrNull?.let {
+                    promptTokens = it
+                }
+                usage["completion_tokens"]?.jsonPrimitive?.intOrNull?.let {
+                    completionTokens = it
+                }
+            }
             val choice = (root["choices"] as? JsonArray)
                 ?.firstOrNull() as? JsonObject ?: continue
             choice["finish_reason"]?.jsonPrimitive?.contentOrNull?.let {
@@ -257,6 +273,14 @@ class OpenAiClient : ModelClient {
                 json.parseToJsonElement(plainJson.toString()).jsonObject
             } catch (ignored: Throwable) {
                 null
+            }
+            (root?.get("usage") as? JsonObject)?.let { usage ->
+                usage["prompt_tokens"]?.jsonPrimitive?.intOrNull?.let {
+                    promptTokens = it
+                }
+                usage["completion_tokens"]?.jsonPrimitive?.intOrNull?.let {
+                    completionTokens = it
+                }
             }
             val choice = (root?.get("choices") as? JsonArray)
                 ?.firstOrNull() as? JsonObject
@@ -315,8 +339,12 @@ class OpenAiClient : ModelClient {
                     argumentsJson = builder.arguments.toString().ifBlank { "{}" }
                 )
             }.filter { it.name.isNotBlank() },
-            finishReason = finishReason
-        )
+            finishReason = finishReason,
+            promptTokens = promptTokens,
+            completionTokens = completionTokens
+        ).also {
+            UsageRecorder.record(model, it.promptTokens, it.completionTokens)
+        }
     }
 
     /** Content saada text bhi ho sakta hai, tukdo ki suchi bhi. */

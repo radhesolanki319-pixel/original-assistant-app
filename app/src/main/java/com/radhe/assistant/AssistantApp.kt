@@ -5,6 +5,7 @@ import com.radhe.assistant.agent.AgentEngine
 import com.radhe.assistant.agent.AssistantAgent
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.core.UsageRecorder
 import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.providers.OwnerSeed
@@ -53,6 +54,7 @@ class AssistantApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashRecorder.install(this)
+        UsageRecorder.init(this)
         try {
             Theme.apply(settings.skinId)
         } catch (ignored: Throwable) {

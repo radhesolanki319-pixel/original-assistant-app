@@ -1,5 +1,6 @@
 package com.radhe.assistant.providers
 
+import com.radhe.assistant.core.UsageRecorder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -19,6 +20,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -93,7 +95,7 @@ class GeminiClient : ModelClient {
                         "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
                     )
                 }
-                readStream(responseBody, onDelta)
+                readStream(responseBody, model, onDelta)
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -112,11 +114,14 @@ class GeminiClient : ModelClient {
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
+        model: String,
         onDelta: (String) -> Unit
     ): ChatResult {
         val text = StringBuilder()
         val toolCalls = mutableListOf<ToolCall>()
         var finishReason: String? = null
+        var promptTokens: Int? = null
+        var completionTokens: Int? = null
         var sawAnyData = false
 
         val source = body.source()
@@ -153,6 +158,14 @@ class GeminiClient : ModelClient {
                 }
             }
 
+            (root["usageMetadata"] as? JsonObject)?.let { usage ->
+                usage["promptTokenCount"]?.jsonPrimitive?.intOrNull?.let {
+                    promptTokens = it
+                }
+                usage["candidatesTokenCount"]?.jsonPrimitive?.intOrNull?.let {
+                    completionTokens = it
+                }
+            }
             val candidate = (root["candidates"] as? JsonArray)
                 ?.firstOrNull() as? JsonObject ?: continue
             candidate["finishReason"]?.jsonPrimitive?.contentOrNull?.let {
@@ -190,7 +203,12 @@ class GeminiClient : ModelClient {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }
 
-        return ChatResult(text.toString(), toolCalls, finishReason)
+        return ChatResult(
+            text.toString(), toolCalls, finishReason,
+            promptTokens, completionTokens
+        ).also {
+            UsageRecorder.record(model, it.promptTokens, it.completionTokens)
+        }
     }
 
     private fun buildRequestBody(

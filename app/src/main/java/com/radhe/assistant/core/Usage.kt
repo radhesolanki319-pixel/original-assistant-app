@@ -1,0 +1,193 @@
+package com.radhe.assistant.core
+
+import android.content.Context
+import com.radhe.assistant.tools.Tool
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import org.json.JSONObject
+
+/**
+ * Model usage hisaab (Hermes usage/cost ka roop).
+ *
+ * Har provider jawab me token ginati de toh yaha jama hoti hai —
+ * din + model ke hisaab se. Paisa (cost) ka andaza nahi lagate:
+ * har company ke daam alag hain aur badalte rehte hain, jhootha
+ * hisaab imaandar nahi. Sirf asal token ginati jo server ne di.
+ * Server ginati na de toh kuch nahi judta — khaali hisaab saaf
+ * batata hai.
+ *
+ * Likhai chhoti file me, synchronized + atomic (tmp + rename).
+ * Record kabhi jawab ko nahi rokta: har raasta Throwable jaal me.
+ */
+object UsageRecorder {
+
+    @Volatile
+    private var appContext: Context? = null
+
+    /** App shuru hone par ek baar — sirf context rakha jata hai. */
+    fun init(context: Context) {
+        try {
+            appContext = context.applicationContext
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    fun record(model: String, promptTokens: Int?, completionTokens: Int?) {
+        try {
+            val context = appContext ?: return
+            val prompt = promptTokens ?: 0
+            val completion = completionTokens ?: 0
+            if (prompt <= 0 && completion <= 0) return
+            UsageStore.add(
+                context,
+                model.ifBlank { "unknown" }.take(80),
+                prompt.coerceAtLeast(0),
+                completion.coerceAtLeast(0)
+            )
+        } catch (ignored: Throwable) {
+            // Hisaab fail ho toh bhi jawab chalega.
+        }
+    }
+}
+
+object UsageStore {
+
+    private const val MAX_DAYS = 60
+
+    private fun file(context: Context): File =
+        File(context.filesDir, "usage.json")
+
+    private fun today(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    @Synchronized
+    fun add(context: Context, model: String, prompt: Int, completion: Int) {
+        try {
+            val root = read(context)
+            val day = today()
+            val days = root.optJSONObject("days") ?: JSONObject()
+            val dayObject = days.optJSONObject(day) ?: JSONObject()
+            val entry = dayObject.optJSONObject(model) ?: JSONObject()
+            entry.put("calls", entry.optInt("calls") + 1)
+            entry.put("prompt", entry.optLong("prompt") + prompt)
+            entry.put("completion", entry.optLong("completion") + completion)
+            dayObject.put(model, entry)
+            days.put(day, dayObject)
+            // Purane din kaato — file phoolti nahi rahegi.
+            val keys = mutableListOf<String>()
+            val iterator = days.keys()
+            while (iterator.hasNext()) keys.add(iterator.next())
+            keys.sorted().dropLast(MAX_DAYS).forEach { days.remove(it) }
+            root.put("days", days)
+            write(context, root)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun read(context: Context): JSONObject = try {
+        val target = file(context)
+        if (target.exists()) {
+            JSONObject(target.readText(Charsets.UTF_8))
+        } else {
+            JSONObject()
+        }
+    } catch (ignored: Throwable) {
+        JSONObject()
+    }
+
+    private fun write(context: Context, root: JSONObject) {
+        val target = file(context)
+        val tmp = File(context.filesDir, "usage.json.tmp")
+        tmp.writeText(root.toString(), Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(root.toString(), Charsets.UTF_8)
+            try {
+                tmp.delete()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** Saaf hisaab text — aaj + pichhle 7 din + kul. */
+    @Synchronized
+    fun report(context: Context): String {
+        return try {
+            val days = read(context).optJSONObject("days")
+                ?: return "Abhi tak koi usage hisaab nahi hai. " +
+                    "Kuch server token ginati bhejte hi nahi — " +
+                    "ginati aayegi toh yaha judti jayegi."
+            val keys = mutableListOf<String>()
+            val iterator = days.keys()
+            while (iterator.hasNext()) keys.add(iterator.next())
+            if (keys.isEmpty()) {
+                return "Abhi tak koi usage hisaab nahi hai."
+            }
+            val sorted = keys.sorted()
+            val builder = StringBuilder()
+            fun appendDay(day: String) {
+                val dayObject = days.optJSONObject(day) ?: return
+                var calls = 0
+                var prompt = 0L
+                var completion = 0L
+                val models = mutableListOf<String>()
+                val modelIterator = dayObject.keys()
+                while (modelIterator.hasNext()) {
+                    val model = modelIterator.next()
+                    val entry = dayObject.optJSONObject(model) ?: continue
+                    calls += entry.optInt("calls")
+                    prompt += entry.optLong("prompt")
+                    completion += entry.optLong("completion")
+                    models.add(
+                        "$model: ${entry.optInt("calls")} call, " +
+                            "${entry.optLong("prompt")} bheje + " +
+                            "${entry.optLong("completion")} aaye token"
+                    )
+                }
+                builder.append(day)
+                    .append(" — ").append(calls).append(" call, ")
+                    .append(prompt).append(" bheje + ")
+                    .append(completion).append(" aaye = ")
+                    .append(prompt + completion).append(" token\n")
+                models.sorted().forEach {
+                    builder.append("  ").append(it).append('\n')
+                }
+            }
+            builder.append("Aaj ka hisaab:\n")
+            if (today() in sorted) appendDay(today())
+            else builder.append("Aaj abhi koi ginati nahi aayi.\n")
+            val recent = sorted.takeLast(7)
+            if (recent.size > 1 || (recent.size == 1 && recent[0] != today())) {
+                builder.append("\nPichhle din:\n")
+                recent.filter { it != today() }.forEach { appendDay(it) }
+            }
+            builder.append(
+                "\nNote: yeh sirf woh token hain jo server ne " +
+                    "jawab me bataye. Paisa ka hisaab yaha nahi " +
+                    "lagta — daam har company ke alag hote hain."
+            )
+            builder.toString().trim()
+        } catch (error: Throwable) {
+            "Usage hisaab padhna fail hua: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+}
+
+/** usage_report tool — user puche toh hisaab saaf shabdon me. */
+class UsageReportTool(private val context: Context) : Tool {
+    override val name = "usage_report"
+    override val description =
+        "Model usage ka hisaab dekho: aaj aur pichhle dinon me " +
+            "kitni call aur kitne token (bheje + aaye) lage, " +
+            "model ke hisaab se. User kharcha/usage/token puche " +
+            "tab use karo. Paisa ka andaza kabhi mat lagao — " +
+            "sirf token ginati batao."
+
+    override suspend fun run(argsJson: String): String = try {
+        UsageStore.report(context)
+    } catch (error: Throwable) {
+        "Usage hisaab fail hua: ${error.message ?: error.javaClass.simpleName}"
+    }
+}

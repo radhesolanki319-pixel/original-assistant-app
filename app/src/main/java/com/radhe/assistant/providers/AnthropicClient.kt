@@ -1,5 +1,6 @@
 package com.radhe.assistant.providers
 
+import com.radhe.assistant.core.UsageRecorder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -88,7 +89,7 @@ class AnthropicClient : ModelClient {
                         "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
                     )
                 }
-                readStream(responseBody, onDelta)
+                readStream(responseBody, model, onDelta)
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -107,11 +108,14 @@ class AnthropicClient : ModelClient {
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
+        model: String,
         onDelta: (String) -> Unit
     ): ChatResult {
         val text = StringBuilder()
         val toolBlocks = linkedMapOf<Int, ToolBlockBuilder>()
         var finishReason: String? = null
+        var promptTokens: Int? = null
+        var completionTokens: Int? = null
         var sawAnyData = false
 
         val source = body.source()
@@ -140,6 +144,16 @@ class AnthropicClient : ModelClient {
             }
 
             when (root["type"]?.jsonPrimitive?.contentOrNull) {
+                "message_start" -> {
+                    val usage = (root["message"] as? JsonObject)
+                        ?.get("usage") as? JsonObject
+                    usage?.get("input_tokens")?.jsonPrimitive?.intOrNull?.let {
+                        promptTokens = it
+                    }
+                    usage?.get("output_tokens")?.jsonPrimitive?.intOrNull?.let {
+                        completionTokens = it
+                    }
+                }
                 "content_block_start" -> {
                     val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
                     val block = root["content_block"] as? JsonObject
@@ -170,6 +184,10 @@ class AnthropicClient : ModelClient {
                     }
                 }
                 "message_delta" -> {
+                    (root["usage"] as? JsonObject)
+                        ?.get("output_tokens")?.jsonPrimitive?.intOrNull?.let {
+                            completionTokens = it
+                        }
                     val delta = root["delta"] as? JsonObject
                     delta?.get("stop_reason")?.jsonPrimitive?.contentOrNull?.let {
                         finishReason = it
@@ -199,8 +217,12 @@ class AnthropicClient : ModelClient {
                     argumentsJson = builder.arguments.toString().ifBlank { "{}" }
                 )
             }.filter { it.name.isNotBlank() },
-            finishReason = finishReason
-        )
+            finishReason = finishReason,
+            promptTokens = promptTokens,
+            completionTokens = completionTokens
+        ).also {
+            UsageRecorder.record(model, it.promptTokens, it.completionTokens)
+        }
     }
 
     private fun buildRequestBody(
