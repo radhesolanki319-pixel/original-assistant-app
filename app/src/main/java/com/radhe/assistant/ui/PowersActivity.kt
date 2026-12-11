@@ -45,23 +45,23 @@ class PowersActivity : Activity() {
     )
 
     private val powers = listOf(
-        Power("file", "📄", "#2563EB", "File banana",
-            "File banao, padho, badlo, khojo"),
-        Power("web", "🌐", "#6D28D9", "Web khojna",
-            "Web par jaankari khojo, page padho"),
-        Power("memory", "🧠", "#0F766E", "Yaad rakhna",
-            "Notes aur baatein yaad rakhe"),
-        Power("cron", "🕐", "#EA580C", "Time par kaam (cron)",
-            "Samay par kaam aur reminder (band = naye nahi banenge)"),
-        Power("photo", "🖼", "#C026D3", "Photo dekhna",
-            "Photo dekhe, tasveer banaye"),
-        Power("voice", "🎙", "#16A34A", "Awaaz",
-            "Bolkar jawab dene wala tool"),
+        Power("file", "📄", "#2563EB", "Files",
+            "Create, read, edit and search files"),
+        Power("web", "🌐", "#6D28D9", "Web search",
+            "Search the web and read pages"),
+        Power("memory", "🧠", "#0F766E", "Memory",
+            "Remember notes and conversations"),
+        Power("cron", "🕐", "#EA580C", "Scheduled tasks (cron)",
+            "Tasks and reminders on time (off = no new ones)"),
+        Power("photo", "🖼", "#C026D3", "Photos",
+            "View photos and create images"),
+        Power("voice", "🎙", "#16A34A", "Voice",
+            "Speak replies out loud"),
         Power("terminal", ">_", "#1E3A8A", "Terminal",
-            "Jald aa raha hai — abhi app me nahi hai",
+            "Coming soon — not in the app yet",
             available = false),
         Power("skills", "⭐", "#CA8A04", "Skills",
-            "Skills banana aur chalana")
+            "Create and run skills")
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,7 +92,7 @@ class PowersActivity : Activity() {
         header.addView(Button(this).apply {
             text = "‹"
             textSize = 26f
-            contentDescription = "Peeche"
+            contentDescription = "Back"
             setTextColor(Theme.textPrimary)
             background = Theme.circle(Theme.surface)
             layoutParams = LinearLayout.LayoutParams(110, 110).apply {
@@ -101,15 +101,15 @@ class PowersActivity : Activity() {
             setOnClickListener { finish() }
         })
         header.addView(TextView(this).apply {
-            text = "Jenna ki Powers"
+            text = "Powers"
             textSize = 30f
             setTextColor(Color.WHITE)
         })
         column.addView(header)
 
         column.addView(TextView(this).apply {
-            text = "8 shaktiyaan • on/off karne ke liye switch dabao\n" +
-                "Band power ke tools Jenna ko milte hi nahi."
+            text = "8 powers • tap a switch to turn on/off\n" +
+                "Tools of a power that is off are not given to Jenna."
             textSize = 14f
             setTextColor(Theme.textMuted)
             setPadding(8, 20, 8, 36)
@@ -168,9 +168,9 @@ class PowersActivity : Activity() {
                         Toast.makeText(
                             this@PowersActivity,
                             if (checked) {
-                                "${power.title}: CHALU"
+                                "${power.title}: ON"
                             } else {
-                                "${power.title}: BAND"
+                                "${power.title}: OFF"
                             },
                             Toast.LENGTH_SHORT
                         ).show()
@@ -183,8 +183,8 @@ class PowersActivity : Activity() {
         }
 
         column.addView(TextView(this).apply {
-            text = "Phone wale kaam (alarm, calendar, app kholna), " +
-                "goals, board aur backup hamesha chalu rehte hain."
+            text = "Phone tasks (alarm, calendar, open app), " +
+                "goals, board and backup always stay on."
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(8, 12, 8, 0)

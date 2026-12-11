@@ -1160,10 +1160,12 @@ User ne chaaro design images par haan bola; waisa hi banaya:
   Terminal abhi hai hi nahi — "jald aa raha hai", switch
   band. Phone/goals/board/backup hamesha chalu (card ke
   neeche saaf likha).
-- **Niyam (user 13:08):** app me Hindi shabd sirf ROMAN
-  letters me; Devanagari screen par bilkul nahi. (Andar ke
-  wake-word/password pehchan shabd screen par dikhte nahi,
-  woh kaam ke liye rakhe.)
+- **Niyam (user 13:10, badla hua):** app ke labels seedhi
+  NORMAL ENGLISH me (Chat, Settings, Powers, Memory,
+  Voice, Permissions). Devanagari bilkul nahi, Roman Hindi
+  labels bhi nahi. (Andar ke wake-word/password pehchan
+  shabd screen par dikhte nahi, woh kaam ke liye rakhe.
+  Jenna ke jawab ki boli persona se hai, label nahi.)
 - Jaanch: standalone kotlinc exit 0, 576 classes.
 
 **Baaki:** phone parakh (home/chat/settings/powers asal

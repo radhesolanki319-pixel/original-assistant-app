@@ -58,11 +58,11 @@ class HomeActivity : Activity() {
     private fun greeting(): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         return when {
-            hour < 5 -> "Itni raat ko jaag rahe ho?"
-            hour < 12 -> "Suprabhat"
-            hour < 17 -> "Namaste"
-            hour < 21 -> "Shubhsandhya"
-            else -> "Shubh raatri"
+            hour < 5 -> "Still awake?"
+            hour < 12 -> "Good morning"
+            hour < 17 -> "Hello"
+            hour < 21 -> "Good evening"
+            else -> "Good night"
         }
     }
 
@@ -73,14 +73,14 @@ class HomeActivity : Activity() {
             "normal"
         }
         val label = when (mood) {
-            "khush" -> "Khush"
-            "gussa" -> "Thoda gussa"
-            "sharma" -> "Sharma rahi hai"
-            "udaas" -> "Thoda udaas"
-            "pyaar" -> "Pyaar bhara"
-            else -> "Shant aur khush"
+            "khush" -> "Happy"
+            "gussa" -> "A little upset"
+            "sharma" -> "Shy"
+            "udaas" -> "A little sad"
+            "pyaar" -> "Loving"
+            else -> "Calm and happy"
         }
-        return "Aaj ka mood: $label"
+        return "Today's mood: $label"
     }
 
     private fun openChat(listen: Boolean = false, prefill: String? = null) {
@@ -142,7 +142,7 @@ class HomeActivity : Activity() {
                     }
                 }
             }
-        topBar.addView(iconButton("⚡", "Jenna ki Powers") {
+        topBar.addView(iconButton("⚡", "Powers") {
             startActivity(Intent(this, PowersActivity::class.java))
         })
         topBar.addView(iconButton("⚙", "Settings") {
@@ -158,7 +158,7 @@ class HomeActivity : Activity() {
             setPadding(0, 56, 0, 8)
         })
         column.addView(TextView(this).apply {
-            text = "Aaj kya karna hai, bolo?"
+            text = "What shall we do today?"
             textSize = 15f
             setTextColor(Theme.textMuted)
             gravity = Gravity.CENTER
@@ -235,10 +235,10 @@ class HomeActivity : Activity() {
                 }
             }
         }
-        column.addView(bigButton("💬   Baat karo") { openChat() })
-        column.addView(bigButton("🎙   Awaaz se baat") { openChat(listen = true) })
-        column.addView(bigButton("🧰   Kaam do") {
-            openChat(prefill = "Jenna, ek kaam hai: ")
+        column.addView(bigButton("💬   Chat") { openChat() })
+        column.addView(bigButton("🎙   Talk by voice") { openChat(listen = true) })
+        column.addView(bigButton("🧰   Give a task") {
+            openChat(prefill = "Jenna, I have a task: ")
         })
 
         val scroller = ScrollView(this).apply {

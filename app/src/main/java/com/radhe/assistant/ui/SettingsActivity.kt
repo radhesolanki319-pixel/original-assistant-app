@@ -64,7 +64,7 @@ class SettingsActivity : Activity() {
                 text.startsWith("Model") -> "🧩  "
                 text.startsWith("API Key") -> "🔑  "
                 text.startsWith("Backup API") -> "🗝  "
-                text.startsWith("Awaaz") -> "🔊  "
+                text.startsWith("Voice") -> "🔊  "
                 text.startsWith("Screen control") -> "🛡  "
                 text.startsWith("Background review") -> "🧠  "
                 text.startsWith("Skin") -> "🌙  "
@@ -76,7 +76,7 @@ class SettingsActivity : Activity() {
                 text.startsWith("Jenna cloud") -> "☁  "
                 text.startsWith("Wake word") -> "👂  "
                 text.startsWith("Persona") -> "🎭  "
-                text.startsWith("Tasveer model") -> "🖼  "
+                text.startsWith("Image model") -> "🖼  "
                 else -> ""
             }
             this.text = icon + text
@@ -112,7 +112,7 @@ class SettingsActivity : Activity() {
         header.addView(Button(this).apply {
             text = "‹"
             textSize = 26f
-            contentDescription = "Peeche"
+            contentDescription = "Back"
             setTextColor(Theme.textPrimary)
             background = Theme.circle(Theme.surface)
             layoutParams = LinearLayout.LayoutParams(110, 110).apply {
@@ -127,7 +127,7 @@ class SettingsActivity : Activity() {
         })
         column.addView(header)
         column.addView(TextView(this).apply {
-            text = "Jenna • saari setting phone ke andar surakshit"
+            text = "Jenna • all settings stay safe on this phone"
             textSize = 13f
             setTextColor(Theme.textMuted)
             gravity = android.view.Gravity.CENTER
@@ -178,31 +178,31 @@ class SettingsActivity : Activity() {
         summaryRow("☁", "Provider", settings.providerKind().label)
         summaryRow(
             "🧩", "Model",
-            settings.model.ifBlank { "chuna nahi" }
+            settings.model.ifBlank { "not chosen" }
         )
         summaryRow(
             "🔑", "API Key",
-            if (settings.apiKey.isNotBlank()) "lagi hai" else "Not set"
+            if (settings.apiKey.isNotBlank()) "set" else "Not set"
         )
         summaryRow(
-            "🔊", "Awaaz on/off",
-            if (settings.voiceReply) "CHALU" else "BAND"
+            "🔊", "Voice",
+            if (settings.voiceReply) "ON" else "OFF"
         )
-        summaryRow("🛡", "Anumati (permissions)", "har khatarnak kaam par poochhegi")
-        summaryRow("🧠", "Yaad (memory)", "phone ke andar")
+        summaryRow("🛡", "Permissions", "asks before every risky task")
+        summaryRow("🧠", "Memory", "on this phone")
         summaryRow(
             "☁", "Backup",
             if (settings.backupApiKey.isNotBlank()) {
-                "backup key lagi hai"
+                "backup key set"
             } else {
-                "backup key nahi"
+                "no backup key"
             }
         )
-        summaryRow("🌙", "Dark mode", "hamesha chalu")
+        summaryRow("🌙", "Dark mode", "always on")
         column.addView(summary)
 
         val powersButton = Button(this).apply {
-            text = "⚡  Jenna ki Powers (on/off)"
+            text = "⚡  Powers (on/off)"
             isAllCaps = false
             textSize = 17f
             setTextColor(Theme.textPrimary)
@@ -246,7 +246,7 @@ class SettingsActivity : Activity() {
             setPadding(0, 12, 0, 8)
         }
         val modelsButton = Button(this).apply {
-            text = "SERVER KE MODEL LAAO"
+            text = "FETCH SERVER MODELS"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 20f)
             setPadding(32, 28, 32, 28)
@@ -295,7 +295,7 @@ class SettingsActivity : Activity() {
         column.addView(modelsButton)
         column.addView(modelsNote)
 
-        column.addView(label("Chhota model (saar/naam ke liye, khaali = asal model)"))
+        column.addView(label("Small model (for summaries, empty = main model)"))
         val auxModelField = field(
             "Chhote model ka naam (khaali chhod sakte ho)",
             settings.auxModel, secret = false
@@ -303,7 +303,7 @@ class SettingsActivity : Activity() {
         column.addView(auxModelField)
 
         column.addView(
-            label("Tasveer model (khaali = tasveer nahi banegi)")
+            label("Image model (empty = no images)")
         )
         val imageModelField = field(
             "Tasveer wale model ka naam (khaali chhod sakte ho)",
@@ -311,7 +311,7 @@ class SettingsActivity : Activity() {
         )
         column.addView(imageModelField)
 
-        column.addView(label("Kai model (MoA) — comma se alag, khaali = asal+chhota"))
+        column.addView(label("Multiple models (MoA) — comma separated"))
         val moaField = field(
             "model1, model2 (khaali chhod sakte ho)",
             settings.moaModels, secret = false
@@ -319,7 +319,7 @@ class SettingsActivity : Activity() {
         column.addView(moaField)
 
         column.addView(
-            label("Persona hidayat (Jenna kaisi bole, khaali = asal andaaz)")
+            label("Persona instruction (empty = default style)")
         )
         val personaField = field(
             "Jaise: seedhi aasan Hinglish me chhota jawab do",
@@ -334,7 +334,7 @@ class SettingsActivity : Activity() {
         val keyField = field("Apni key yaha dalo", settings.apiKey, secret = true)
         column.addView(keyField)
 
-        column.addView(label("Backup API Key (asal key atke toh)"))
+        column.addView(label("Backup API Key (if the main key fails)"))
         val backupKeyField = field(
             "Backup key (khaali = koi backup nahi)",
             settings.backupApiKey,
@@ -365,14 +365,14 @@ class SettingsActivity : Activity() {
                 text = kindLabel()
             }
         }
-        column.addView(label("Provider prakar (tap karke badlo)"))
+        column.addView(label("Provider type (tap to change)"))
         column.addView(kindButton)
 
         // Taiyaar profile: tap karte hi URL/model/prakar bhar jayenge,
         // key tumhari waisi ki waisi — save tumhare haath me hai.
         var profileIndex = -1
         val profileButton = Button(this).apply {
-            text = "Taiyaar profile chuno (tap)"
+            text = "Choose a profile (tap)"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 20f)
             setPadding(32, 28, 32, 28)
@@ -386,13 +386,13 @@ class SettingsActivity : Activity() {
                 text = "Profile: ${profile.name} (tap = agla)"
             }
         }
-        column.addView(label("Taiyaar provider profile"))
+        column.addView(label("Ready provider profiles"))
         column.addView(profileButton)
 
 
         // Telegram darwaza (Phase 6): BotFather se bot banao, token
         // yaha dalo, phir bot ko "/pair CODE" bhejo — wahi chat malik.
-        column.addView(label("Telegram bot token (BotFather se)"))
+        column.addView(label("Telegram bot token (from BotFather)"))
         val telegramField = field(
             "Bot token (khaali = Telegram band)",
             settings.telegramBotToken, secret = true
@@ -413,7 +413,7 @@ class SettingsActivity : Activity() {
 
         if (settings.telegramAllowedChatId != 0L) {
             val unpairButton = Button(this).apply {
-                text = "TELEGRAM PAIRING KHATAM KARO"
+                text = "END TELEGRAM PAIRING"
                 setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, 20f)
                 setPadding(32, 24, 32, 24)
@@ -460,7 +460,7 @@ class SettingsActivity : Activity() {
         column.addView(discordPairNote)
         if (settings.discordOwnerId.isNotBlank()) {
             val discordUnpair = Button(this).apply {
-                text = "DISCORD PAIRING KHATAM KARO"
+                text = "END DISCORD PAIRING"
                 setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, 20f)
                 setPadding(32, 24, 32, 24)
@@ -507,7 +507,7 @@ class SettingsActivity : Activity() {
         column.addView(slackPairNote)
         if (settings.slackOwnerId.isNotBlank()) {
             val slackUnpair = Button(this).apply {
-                text = "SLACK PAIRING KHATAM KARO"
+                text = "END SLACK PAIRING"
                 setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, 20f)
                 setPadding(32, 24, 32, 24)
@@ -568,29 +568,29 @@ class SettingsActivity : Activity() {
         // Awaaz + skin (Phase 9): tap karke badlo, save par pakka.
         var voiceOn = settings.voiceReply
         val voiceButton = Button(this).apply {
-            text = if (voiceOn) "Jawab awaaz me: CHALU" else "Jawab awaaz me: BAND"
+            text = if (voiceOn) "Voice replies: ON" else "Voice replies: OFF"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 20f)
             setPadding(32, 28, 32, 28)
             setOnClickListener {
                 voiceOn = !voiceOn
-                text = if (voiceOn) "Jawab awaaz me: CHALU" else "Jawab awaaz me: BAND"
+                text = if (voiceOn) "Voice replies: ON" else "Voice replies: OFF"
             }
         }
-        column.addView(label("Awaaz (mic chat screen par BOLO button hai)"))
+        column.addView(label("Voice (mic button is on the chat screen)"))
         column.addView(voiceButton)
 
         // Wake word: default band. Chalu karne par mic anumati
         // mangi jayegi. Battery lagegi — saaf likha hai.
         var wakeOn = settings.wakeWordEnabled
         val wakeButton = Button(this).apply {
-            text = if (wakeOn) "Wake word: CHALU" else "Wake word: BAND"
+            text = if (wakeOn) "Wake word: ON" else "Wake word: OFF"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 20f)
             setPadding(32, 28, 32, 28)
             setOnClickListener {
                 wakeOn = !wakeOn
-                text = if (wakeOn) "Wake word: CHALU" else "Wake word: BAND"
+                text = if (wakeOn) "Wake word: ON" else "Wake word: OFF"
                 if (wakeOn && !WakeWordEngine.hasMicPermission(
                         this@SettingsActivity
                     )
@@ -606,7 +606,7 @@ class SettingsActivity : Activity() {
             }
         }
         column.addView(
-            label("Wake word — naam bolo, app jagegi (battery lagegi)")
+            label("Wake word — say the name to wake (uses battery)")
         )
         column.addView(wakeButton)
         val wakePhraseField = field(
@@ -631,9 +631,9 @@ class SettingsActivity : Activity() {
         var reviewOn = settings.backgroundReview
         val reviewButton = Button(this).apply {
             text = if (reviewOn) {
-                "Peeche se yaad seekhna: CHALU"
+                "Background learning: ON"
             } else {
-                "Peeche se yaad seekhna: BAND"
+                "Background learning: OFF"
             }
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 20f)
@@ -641,25 +641,25 @@ class SettingsActivity : Activity() {
             setOnClickListener {
                 reviewOn = !reviewOn
                 text = if (reviewOn) {
-                    "Peeche se yaad seekhna: CHALU"
+                    "Background learning: ON"
                 } else {
-                    "Peeche se yaad seekhna: BAND"
+                    "Background learning: OFF"
                 }
             }
         }
-        column.addView(label("Background review (pakki baat apne aap yaad me)"))
+        column.addView(label("Background review (auto-save key facts to memory)"))
         column.addView(reviewButton)
 
-        column.addView(label("Skin (sab dark, tap = agla)"))
+        column.addView(label("Skin (all dark, tap = next)"))
         column.addView(skinButton)
 
         // Screen control (computer_use): chalu sirf user karega,
         // phone ki Accessibility settings se. Button wahi le jata hai.
         val screenButton = Button(this).apply {
             text = if (ScreenControlService.isRunning) {
-                "Screen control: CHALU hai"
+                "Screen control: ON"
             } else {
-                "Screen control chalu karo (Accessibility)"
+                "Turn on screen control (Accessibility)"
             }
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 20f)
@@ -684,14 +684,14 @@ class SettingsActivity : Activity() {
             }
         }
         column.addView(
-            label("Screen control (anumati ke bina kabhi nahi chalega)")
+            label("Screen control (never runs without permission)")
         )
         column.addView(screenButton)
 
         // Jenna bridge (jenna-bridge mailbox) + cloud worker.
         // Token/secret tijori me; khaali save purana nahi mitata.
         column.addView(
-            label("Jenna bridge — Muse ko kaam bhejne ka dibba")
+            label("Jenna bridge — task mailbox")
         )
         val bridgeRepoField = field(
             "Bridge repo (khaali = radhesolanki319-pixel/jenna-bridge)",
@@ -709,7 +709,7 @@ class SettingsActivity : Activity() {
         )
         column.addView(bridgeSecretField)
         column.addView(
-            label("Jenna cloud worker — bhaari kaam cloud par")
+            label("Jenna cloud worker — heavy tasks on cloud")
         )
         val cloudUrlField = field(
             "Cloud worker ka pata (https://... khaali = band)",
@@ -718,7 +718,7 @@ class SettingsActivity : Activity() {
         column.addView(cloudUrlField)
 
         val note = TextView(this).apply {
-            text = "Khaali chhodoge toh purani value waisi ki waisi rahegi."
+            text = "Leave a field empty to keep its old value."
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 28, 0, 28)
@@ -726,7 +726,7 @@ class SettingsActivity : Activity() {
         column.addView(note)
 
         val saveButton = Button(this).apply {
-            text = "SAVE KARO"
+            text = "SAVE"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.accent, 24f)
             setOnClickListener {

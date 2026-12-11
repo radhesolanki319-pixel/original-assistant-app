@@ -268,7 +268,7 @@ class ChatActivity : Activity() {
             setTextColor(Theme.textPrimary)
         })
         titleBox.addView(TextView(this).apply {
-            text = "Online • yahi hai"
+            text = "Online • here"
             textSize = 13f
             setTextColor(Theme.textMuted)
         })
@@ -288,7 +288,7 @@ class ChatActivity : Activity() {
             setPadding(32, 0, 32, 12)
         }
         val newChatButton = Button(this).apply {
-            text = "NAYI CHAT"
+            text = "NEW CHAT"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface)
             layoutParams = LinearLayout.LayoutParams(
@@ -297,7 +297,7 @@ class ChatActivity : Activity() {
             setOnClickListener { startNewChat() }
         }
         val oldChatsButton = Button(this).apply {
-            text = "PURANI BAATCHEET"
+            text = "OLD CHATS"
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface)
             layoutParams = LinearLayout.LayoutParams(
@@ -431,7 +431,7 @@ class ChatActivity : Activity() {
         val photoBtn = Button(this).apply {
             text = "🖼"
             textSize = 18f
-            contentDescription = "Tasveer bhejo"
+            contentDescription = "Send a photo"
             setTextColor(Theme.textPrimary)
             background = Theme.circle(Theme.surface)
             layoutParams = LinearLayout.LayoutParams(112, 112).apply {
@@ -443,7 +443,7 @@ class ChatActivity : Activity() {
         val micButton = Button(this).apply {
             text = "🎙"
             textSize = 18f
-            contentDescription = "Bolo (awaaz se likho)"
+            contentDescription = "Voice input"
             setTextColor(Theme.textPrimary)
             background = Theme.circle(Theme.surface)
             layoutParams = LinearLayout.LayoutParams(112, 112).apply {
@@ -454,7 +454,7 @@ class ChatActivity : Activity() {
         val sendBtn = Button(this).apply {
             text = "➤"
             textSize = 20f
-            contentDescription = "Bhejo"
+            contentDescription = "Send"
             setTextColor(Theme.textPrimary)
             background = Theme.circle(Theme.sendBlue)
             layoutParams = LinearLayout.LayoutParams(120, 120).apply {
@@ -851,8 +851,8 @@ class ChatActivity : Activity() {
             // Powers screen me Photo band hai toh yaha bhi band.
             if (!AssistantApp.from(this).settings.isPowerEnabled("photo")) {
                 addBubble(
-                    "Photo wali power band hai. Upar ⚡ Powers me " +
-                        "chalu karke phir tasveer bhejo.",
+                    "The Photos power is off. Turn it on in ⚡ Powers " +
+                        "above, then send the photo.",
                     fromUser = false
                 )
                 return
