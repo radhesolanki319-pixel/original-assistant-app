@@ -17,12 +17,10 @@ import android.widget.TextView
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
-import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.voice.VoiceEngine
 import com.radhe.assistant.voice.WakeWordEngine
 import android.speech.RecognizerIntent
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,9 +46,8 @@ class ChatActivity : Activity() {
     private lateinit var input: EditText
     private var statusView: TextView? = null
 
-    /** Anumati dabba — agent ke khatarnak tool se pehle user ki haan/na. */
-    private val approvalHandler: suspend (String, String) -> Boolean =
-        { title, detail -> askApproval(title, detail) }
+    /** Anumati dabba — sirf yeh screen saamne ho tabhi (ApprovalUi). */
+    private val approvalUi = ApprovalUi(this)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
@@ -76,7 +73,6 @@ class ChatActivity : Activity() {
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ChatActivity.onCreate", error)
         }
-        ApprovalGate.handler = approvalHandler
         showLastCrashIfAny()
         loadHistory()
         try {
@@ -156,10 +152,18 @@ class ChatActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        approvalUi.attach()
+    }
+
+    override fun onPause() {
+        approvalUi.detach()
+        super.onPause()
+    }
+
     override fun onDestroy() {
-        if (ApprovalGate.handler === approvalHandler) {
-            ApprovalGate.handler = null
-        }
+        approvalUi.detach()
         // Sirf chat ka apna turn rukega — peeche chalta cron/
         // Telegram turn chat band hone se nahi marega.
         turnJob?.cancel()
@@ -641,35 +645,6 @@ class ChatActivity : Activity() {
         } catch (ignored: Throwable) {
         }
     }
-
-    /**
-     * Anumati dabba dikhao aur user ke jawab ka intezaar karo.
-     * Turn ruke (naya message) toh dabba band, jawab na.
-     * Dabba band karna bhi na hi hai — chuppi haan kabhi nahi.
-     */
-    private suspend fun askApproval(title: String, detail: String): Boolean =
-        withContext(Dispatchers.Main) {
-            val answer = CompletableDeferred<Boolean>()
-            val dialog = AlertDialog.Builder(
-                this@ChatActivity,
-                android.R.style.Theme_Material_Dialog_Alert
-            )
-                .setTitle(title)
-                .setMessage(detail)
-                .setPositiveButton("HAAN, KARO") { _, _ -> answer.complete(true) }
-                .setNegativeButton("NAHI") { _, _ -> answer.complete(false) }
-                .setOnCancelListener { answer.complete(false) }
-                .create()
-            try {
-                dialog.show()
-                answer.await()
-            } finally {
-                try {
-                    if (dialog.isShowing) dialog.dismiss()
-                } catch (ignored: Throwable) {
-                }
-            }
-        }
 
     private fun errorText(error: Throwable): String = buildString {
         append("Jawab nahi aaya — galti: ")

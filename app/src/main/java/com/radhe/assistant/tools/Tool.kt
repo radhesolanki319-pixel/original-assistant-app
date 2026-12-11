@@ -1,6 +1,9 @@
 package com.radhe.assistant.tools
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Auzaar (tool) ka aakar. Har tool lazy banta hai aur uski galti
@@ -51,24 +54,44 @@ class EmptyToolRegistry : ToolRegistry {
 }
 
 /**
- * Anumati darwaza. Chat screen apna handler lagati hai (dabba
- * dikhakar haan/na leti hai). Handler na ho — jaise app peeche
- * ho — toh jawab NA hai: bina user ke dekhe khatarnak kaam
- * kabhi nahi hoga. Yeh jaan-bujh kar surakshit default hai.
+ * Anumati darwaza. Saamne wali screen apna handler lagati hai
+ * (dabba dikhakar haan/na leti hai; ui/ApprovalUi dekho).
+ * Handler na ho — app peeche ho ya koi screen saamne na ho —
+ * toh jawab NA hai: bina user ke dekhe khatarnak kaam kabhi
+ * nahi hoga. Yeh jaan-bujh kar surakshit default hai.
+ *
+ * Ek samay par ek hi dabba (Mutex): chat turn aur MCP server
+ * ka tool ek saath anumati mangein toh dabbe ek ke upar ek
+ * nahi chadhenge. Jawab 3 minute me na aaye toh na — atka
+ * dabba turn ko hamesha ke liye nahi rokega.
  */
 object ApprovalGate {
 
     @Volatile
     var handler: (suspend (title: String, detail: String) -> Boolean)? = null
 
+    private val gateMutex = Mutex()
+
     suspend fun request(title: String, detail: String): Boolean {
         val current = handler ?: return false
         return try {
-            current(title, detail)
+            gateMutex.withLock {
+                // Kataar me intezaar karte screen peeche chali
+                // gayi ho toh purane handler par dabba nahi.
+                if (handler !== current) {
+                    false
+                } else {
+                    withTimeoutOrNull(TIMEOUT_MS) {
+                        current(title, detail)
+                    } ?: false
+                }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
             false
         }
     }
+
+    private const val TIMEOUT_MS = 180_000L
 }

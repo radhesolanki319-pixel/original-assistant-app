@@ -20,6 +20,9 @@ import com.radhe.assistant.kanban.KanbanStore
  */
 class KanbanActivity : Activity() {
 
+    /** Anumati dabba sirf yeh screen saamne ho tabhi. */
+    private val approvalUi = ApprovalUi(this)
+
     private lateinit var listBox: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,10 +37,16 @@ class KanbanActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        approvalUi.attach()
         try {
             if (::listBox.isInitialized) refresh()
         } catch (ignored: Throwable) {
         }
+    }
+
+    override fun onPause() {
+        approvalUi.detach()
+        super.onPause()
     }
 
     private fun buildUi() {

@@ -17,6 +17,19 @@ import java.io.File
  */
 class ImageActivity : Activity() {
 
+    /** Anumati dabba sirf yeh screen saamne ho tabhi. */
+    private val approvalUi = ApprovalUi(this)
+
+    override fun onResume() {
+        super.onResume()
+        approvalUi.attach()
+    }
+
+    override fun onPause() {
+        approvalUi.detach()
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val name = intent?.getStringExtra(EXTRA_FILE_NAME).orEmpty()

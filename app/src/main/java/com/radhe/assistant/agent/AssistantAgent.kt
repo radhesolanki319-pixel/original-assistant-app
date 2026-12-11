@@ -115,6 +115,31 @@ class AssistantAgent(
         }
     }
 
+    /**
+     * Turn jodo; lagatar ek hi role ho toh ek hi message me
+     * mila do. Fail/ruka turn baatcheet me akela user message
+     * chhod jata hai (jawab save nahi hota) — agle turn par
+     * user,user lagatar jata tha, jispar kuch provider
+     * (khaas kar Gemini/Anthropic ke sakht roop) atak sakte
+     * hain. Tool wale message yaha kabhi nahi aate.
+     */
+    private fun addTurn(
+        messages: MutableList<ChatMessage>,
+        role: String,
+        content: String
+    ) {
+        val last = messages.lastOrNull()
+        if (last != null && last.role == role &&
+            last.toolCalls.isEmpty() && last.toolCallId == null
+        ) {
+            messages[messages.lastIndex] = last.copy(
+                content = last.content + "\n\n" + content
+            )
+        } else {
+            messages.add(ChatMessage(role = role, content = content))
+        }
+    }
+
     /** User ki persona hidayat, seema-band; khaali ho toh kuch nahi. */
     private fun personaBlock(): String = try {
         val persona = settings.personaInstruction.trim()
@@ -183,9 +208,9 @@ class AssistantAgent(
         // fail ho toh Tier 1. Taaza turns poore rehte hain.
         val turns = fitHistory(sessionId, history, baseUrl, apiKey, onStatus)
         for (turn in turns) {
-            messages.add(ChatMessage(role = turn.role, content = turn.content))
+            addTurn(messages, turn.role, turn.content)
         }
-        messages.add(ChatMessage(role = ROLE_USER, content = userText))
+        addTurn(messages, ROLE_USER, userText)
 
         val toolSpecs = tools.all().map { tool ->
             ToolSpec(tool.name, tool.description, tool.parametersJson)

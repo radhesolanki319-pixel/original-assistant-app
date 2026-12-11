@@ -28,8 +28,21 @@ import com.radhe.assistant.tools.formatTime
  */
 class JobsActivity : Activity() {
 
+    /** Anumati dabba sirf yeh screen saamne ho tabhi. */
+    private val approvalUi = ApprovalUi(this)
+
     private lateinit var listBox: LinearLayout
     private lateinit var statusView: TextView
+
+    override fun onResume() {
+        super.onResume()
+        approvalUi.attach()
+    }
+
+    override fun onPause() {
+        approvalUi.detach()
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

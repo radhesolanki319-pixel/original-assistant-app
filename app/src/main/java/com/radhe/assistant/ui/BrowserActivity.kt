@@ -31,6 +31,9 @@ import com.radhe.assistant.tools.BrowserBridge
  */
 class BrowserActivity : Activity() {
 
+    /** Anumati dabba sirf yeh screen saamne ho tabhi. */
+    private val approvalUi = ApprovalUi(this)
+
     private var webView: WebView? = null
     private lateinit var addressView: TextView
 
@@ -44,6 +47,16 @@ class BrowserActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    override fun onResume() {
+        super.onResume()
+        approvalUi.attach()
+    }
+
+    override fun onPause() {
+        approvalUi.detach()
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {

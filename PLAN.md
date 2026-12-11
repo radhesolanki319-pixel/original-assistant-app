@@ -984,3 +984,39 @@ notification anumati wala dabba. Naya APK alag se nahi bheja
 gaya (ek baar me sab wala niyam) — phone parakh ke jawab ke
 saath ek saath jayega, ya user maange toh turant.
 Phone saboot par fix pehle.
+
+## 33. Anumati sirf saamne wali screen se + history jod (2026-12-11 subah, 11:03 run)
+
+- **Anumati jaal (asal bug)**: handler ChatActivity ke bante
+  hi lag jata tha aur band hone tak rehta tha — chat peeche
+  ho tab bhi peeche chalta cron/Telegram turn khatarnak tool
+  par dabba kholne ki koshish karta: dabba dikhta nahi, turn
+  atka rehta, "bina dekhe khatarnak kaam nahi" kamzor padta.
+  Ab `ui/ApprovalUi.kt` — har screen (Chat/Browser/Settings/
+  Jobs/Board/Tasveer) onResume attach, onPause detach.
+  Koi screen saamne nahi = handler nahi = jawab na. Browser
+  screen saamne ho toh browser_click ki anumati wahi dikhegi.
+- **Ek dabba, samay-seema**: ApprovalGate me Mutex (chat +
+  MCP server ek saath mangein toh dabbe nahi chadhenge) aur
+  3 minute timeout = na. Kataar me screen peeche chali gayi
+  ho toh purane handler par dabba nahi khulta.
+- **History jod**: fail/ruka turn akela user message chhod
+  jata tha; agle turn par user,user lagatar model ko jata —
+  sakht provider (Gemini/Anthropic) atak sakte the. Ab
+  lagatar ek-role wale turn ek message me mil kar jate hain.
+- versionCode 28 / 0.28.0 — purane ke upar install hoga.
+  Antigravity (agy) headless permission par atka, kaam khud
+  ke audit par hua.
+
+**Jaanch:** saari 61 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 523 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab, chehra/awaaz, mood badalna,
+notification anumati wala dabba, aur ab koi khatarnak tool
+(file likho) par anumati dabba saamne dikhna. Naya APK alag
+se nahi bheja gaya (ek baar me sab wala niyam) — phone
+parakh ke jawab ke saath ek saath jayega, ya user maange
+toh turant. Phone saboot par fix pehle.

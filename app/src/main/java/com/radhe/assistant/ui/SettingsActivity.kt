@@ -26,6 +26,19 @@ import com.radhe.assistant.voice.WakeWordEngine
  */
 class SettingsActivity : Activity() {
 
+    /** Anumati dabba sirf yeh screen saamne ho tabhi. */
+    private val approvalUi = ApprovalUi(this)
+
+    override fun onResume() {
+        super.onResume()
+        approvalUi.attach()
+    }
+
+    override fun onPause() {
+        approvalUi.detach()
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
