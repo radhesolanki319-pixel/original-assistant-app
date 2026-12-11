@@ -1574,3 +1574,33 @@ abhi bheje nahi gaye, ek-baar-me-sab niyam), chat full
 black, menu se Duplicate, khoj tukda, Old chats ginati.
 Naya APK alag se nahi bheja — phone parakh ke jawab ke
 saath ek saath.
+
+## 51. Turn rukne ka asal intezaar + retry jaal (v52, 2026-12-11 20:03 run)
+
+Phone parakh pending hai, isliye naya feature nahi — v47-v51
+ke naye chat code ka audit karke asal jaal band kiye:
+
+- **Cancel asal me rukna**: New chat / Old chat kholna / chalu
+  chat mitana / Duplicate / Clear — pehle sirf `cancel()` tha,
+  turn peeche chal raha ho toh aadha jawab mitne ke baad wapas
+  jud sakta tha ya copy me ghus sakta tha. Ab `cancelAndJoin()`
+  — turn asal me rukne ke baad hi aage ka kaam.
+- **Try again jaal**: tasveer/file wale sawaal par jawab fail
+  ho toh Try again wahi sawaal bina attachment dobara bhej
+  deta tha. Ab attachment wale sawaal par retry nahi milta;
+  saada text wala sawaal pehle jaisa.
+- **Aadhi copy anath nahi**: Duplicate ya import beech me
+  fail ho toh aadhi bani baatcheet purani suchi me nahi
+  bachegi — safai NonCancellable me hoti hai.
+- versionCode 52 / 0.52.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 669 classes, sirf purani onBackPressed warning.
+CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v52 install (v46-v51 bhi
+abhi bheje nahi gaye, ek-baar-me-sab niyam; user Instagram
+mamle me vyast hai), chat full black, Jenna ka pehla jawab.
+Naya APK alag se nahi bheja — phone parakh ke jawab ke saath
+ek saath. Phone saboot par fix pehle; naya feature tab tak nahi.

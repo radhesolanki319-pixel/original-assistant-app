@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -181,10 +182,22 @@ class SessionStore(context: Context) {
         val newId = dao.insertSession(
             SessionEntity(title = title, createdAt = now, updatedAt = now)
         )
-        for (message in messages) {
-            dao.insertMessage(
-                message.copy(id = 0, sessionId = newId)
-            )
+        try {
+            for (message in messages) {
+                dao.insertMessage(
+                    message.copy(id = 0, sessionId = newId)
+                )
+            }
+        } catch (error: Throwable) {
+            // Aadhi copy purani chat suchi me anath na bane.
+            try {
+                withContext(NonCancellable) {
+                    dao.deleteMessages(newId)
+                    dao.deleteSession(newId)
+                }
+            } catch (ignored: Throwable) {
+            }
+            throw error
         }
         prefs.edit().putLong(KEY_ACTIVE_SESSION, newId).apply()
         newId
@@ -344,8 +357,19 @@ class SessionStore(context: Context) {
                     updatedAt = updatedAt
                 )
             )
-            for (message in clean) {
-                dao.insertMessage(message.copy(sessionId = newId))
+            try {
+                for (message in clean) {
+                    dao.insertMessage(message.copy(sessionId = newId))
+                }
+            } catch (error: Throwable) {
+                try {
+                    withContext(NonCancellable) {
+                        dao.deleteMessages(newId)
+                        dao.deleteSession(newId)
+                    }
+                } catch (ignored: Throwable) {
+                }
+                throw error
             }
             sessionCount++
             messageCount += clean.size

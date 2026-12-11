@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -574,7 +575,9 @@ class ChatActivity : Activity() {
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
-                turnJob?.cancel()
+                // Sirf cancel kaafi nahi — turn asal me rukne tak
+                // ruko, warna aadha jawab nayi chat me jud sakta hai.
+                turnJob?.cancelAndJoin()
                 withContext(Dispatchers.IO) { app.sessions.newSession() }
                 messagesBox.removeAllViews()
                 resetHistoryPaging()
@@ -751,7 +754,7 @@ class ChatActivity : Activity() {
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
-                turnJob?.cancel()
+                turnJob?.cancelAndJoin()
                 val opened = withContext(Dispatchers.IO) {
                     app.sessions.switchTo(sessionId)
                 }
@@ -791,7 +794,7 @@ class ChatActivity : Activity() {
                             val wasActive =
                                 app.sessions.activeSessionId() == sessionId
                             if (wasActive) {
-                                turnJob?.cancel()
+                                turnJob?.cancelAndJoin()
                             }
                             val done = withContext(Dispatchers.IO) {
                                 app.sessions.deleteSession(sessionId)
@@ -848,7 +851,9 @@ class ChatActivity : Activity() {
             }
         }
         addBubble(marks + text, fromUser = true)
-        lastSentText = text
+        // Tasveer/file wala sawaal Try again se bina attachment
+        // dobara jata — isliye us par retry nahi milega.
+        lastSentText = if (image == null && fileText == null) text else null
 
         val app = AssistantApp.from(this)
         // Naya message chat ke purane turn ko rok deta hai.
@@ -1528,7 +1533,9 @@ class ChatActivity : Activity() {
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
-                turnJob?.cancel()
+                // Turn rukne tak ruko — aadha jawab copy me na ghuse
+                // aur copy ke baad asal chat me bhi na jude.
+                turnJob?.cancelAndJoin()
                 val newId = withContext(Dispatchers.IO) {
                     app.sessions.duplicateCurrentChat()
                 }
@@ -1667,7 +1674,9 @@ class ChatActivity : Activity() {
                     scope.launch {
                         try {
                             val app = AssistantApp.from(this@ChatActivity)
-                            turnJob?.cancel()
+                            // Turn rukne tak ruko — warna mitne ke
+                            // baad aadha jawab wapas jud jata tha.
+                            turnJob?.cancelAndJoin()
                             val done = withContext(Dispatchers.IO) {
                                 app.sessions.clearCurrentChat()
                             }
