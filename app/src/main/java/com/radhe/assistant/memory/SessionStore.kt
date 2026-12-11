@@ -158,6 +158,38 @@ class SessionStore(context: Context) {
         true
     } ?: false
 
+    /** In baatcheeton ke message ki ginati (purani chat suchi). */
+    suspend fun messageCounts(
+        sessionIds: List<Long>
+    ): Map<Long, Int> = quietly {
+        sessionIds.associateWith { dao.messageCount(it) }
+    } ?: emptyMap()
+
+    /**
+     * Chalu baatcheet ki copy banao aur use chalu karo — asal
+     * baatcheet bilkul nahi chhinti. Taaza 2000 message tak copy
+     * hote hain, samay wahi rehta hai. Khaali chat par null.
+     */
+    suspend fun duplicateCurrentChat(): Long? = quietly {
+        val id = currentSessionId() ?: return@quietly null
+        val session = dao.sessionById(id) ?: return@quietly null
+        val messages = dao.recentMessages(id, 2_000).reversed()
+        if (messages.isEmpty()) return@quietly null
+        val base = session.title.ifBlank { "Chat" }
+        val title = (base.take(53) + " (copy)").take(60)
+        val now = System.currentTimeMillis()
+        val newId = dao.insertSession(
+            SessionEntity(title = title, createdAt = now, updatedAt = now)
+        )
+        for (message in messages) {
+            dao.insertMessage(
+                message.copy(id = 0, sessionId = newId)
+            )
+        }
+        prefs.edit().putLong(KEY_ACTIVE_SESSION, newId).apply()
+        newId
+    }
+
     /** Message yaad me rakho. Galti chup-chaap niglo. */
     suspend fun saveMessage(sessionId: Long?, role: String, content: String) {
         if (sessionId == null || content.isBlank()) return

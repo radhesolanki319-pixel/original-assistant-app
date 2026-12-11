@@ -1547,3 +1547,30 @@ CI APK push ke baad.
 abhi bheje nahi gaye, ek-baar-me-sab niyam), chat full
 black, menu se Share/Chat info/Clear. Naya APK alag se
 nahi bheja — phone parakh ke jawab ke saath ek saath.
+
+## 50. Chat copy + khoj tukda + ginati (v51, 2026-12-11 19:33 run)
+
+- **Duplicate this chat** (teen-bindu menu): chalu baatcheet ki
+  copy "(copy)" naam ke saath banti hai aur copy khul jati hai;
+  asal baatcheet bilkul nahi chhinti. Taaza 2000 message tak,
+  samay wahi. Khaali chat par imaandar khabar. Chalta turn
+  pehle rukta hai. DB schema bilkul nahi badla.
+- **Khoj ka tukda sahi jagah ka**: Search chats ke natije me
+  ab mile hue shabd ke aas-paas ka tukda dikhta hai — pehle
+  message ke shuru ke 70 akshar dikhte the, khoja shabd aksar
+  dikhai hi nahi deta tha.
+- **Purani chat ginati**: Old chats suchi me har baatcheet ke
+  neeche taareekh ke saath message ginati bhi ("Today • 12
+  messages") — konsi baatcheet kitni badi hai, saaf dikhta hai.
+- versionCode 51 / 0.51.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 667 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v51 install (v46-v50 bhi
+abhi bheje nahi gaye, ek-baar-me-sab niyam), chat full
+black, menu se Duplicate, khoj tukda, Old chats ginati.
+Naya APK alag se nahi bheja — phone parakh ke jawab ke
+saath ek saath.

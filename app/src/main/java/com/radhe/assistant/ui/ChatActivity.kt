@@ -605,11 +605,21 @@ class ChatActivity : Activity() {
                     addBubble("No old chats yet.", fromUser = false)
                     return@launch
                 }
+                val counts = withContext(Dispatchers.IO) {
+                    app.sessions.messageCounts(sessions.map { it.id })
+                }
                 val activeId = app.sessions.activeSessionId()
                 val labels = sessions.map { session ->
                     val name = session.title.ifBlank { "(untitled chat)" }
                     val mark = if (session.id == activeId) "  ● current" else ""
-                    name + mark + "\n" + dayLabel(session.updatedAt)
+                    val count = counts[session.id] ?: 0
+                    val countLabel = if (count == 1) {
+                        "1 message"
+                    } else {
+                        "$count messages"
+                    }
+                    name + mark + "\n" + dayLabel(session.updatedAt) +
+                        " • " + countLabel
                 }.toTypedArray()
                 val builder = AlertDialog.Builder(
                     this@ChatActivity,
@@ -694,11 +704,20 @@ class ChatActivity : Activity() {
                     if (hit.sessionId !in found) {
                         val title = byId[hit.sessionId]?.title
                             ?.ifBlank { null }
-                        val snippet = hit.content
-                            .replace(Regex("\\s+"), " ").take(70)
+                        // Tukda mile hue shabd ke aas-paas ka —
+                        // message ke shuru ka nahi, warna khoja
+                        // shabd dikhai hi nahi deta tha.
+                        val flat = hit.content
+                            .replace(Regex("\\s+"), " ")
+                        val at = flat.indexOf(query, ignoreCase = true)
+                        val start = if (at < 0) 0 else maxOf(0, at - 25)
+                        val end = minOf(flat.length, start + 80)
+                        val snippet = (if (start > 0) "…" else "") +
+                            flat.substring(start, end) +
+                            (if (end < flat.length) "…" else "")
                         found[hit.sessionId] =
                             (title ?: "(untitled chat)") +
-                            "\n…$snippet…"
+                            "\n$snippet"
                     }
                 }
                 if (found.isEmpty()) {
@@ -1500,6 +1519,44 @@ class ChatActivity : Activity() {
     }
 
     /**
+     * Chalu baatcheet ki copy banao aur copy kholo — asal
+     * baatcheet waisi ki waisi rehti hai. Chalta turn pehle
+     * rukta hai taaki aadha jawab copy me na ghuse.
+     */
+    private fun duplicateCurrentChat() {
+        historyGeneration++
+        scope.launch {
+            try {
+                val app = AssistantApp.from(this@ChatActivity)
+                turnJob?.cancel()
+                val newId = withContext(Dispatchers.IO) {
+                    app.sessions.duplicateCurrentChat()
+                }
+                if (newId == null) {
+                    addBubble(
+                        "This chat is empty — nothing to copy yet.",
+                        fromUser = false
+                    )
+                    return@launch
+                }
+                messagesBox.removeAllViews()
+                resetHistoryPaging()
+                addTodayPill()
+                paintStatus("Chat copy ban gayi — yeh copy khuli hai.")
+                statusView?.postDelayed({ paintStatus("") }, 3000L)
+                loadHistory()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                addBubble(
+                    "Chat copy could not be made: ${error.message}",
+                    fromUser = false
+                )
+            }
+        }
+    }
+
+    /**
      * Chalu baatcheet saada text me Share karo — sirf aakhri
      * 200 message, kul 60k akshar seema. Key/setting kabhi nahi
      * jati; bhejna kahan hai, woh user chooser me tay karta hai.
@@ -1657,7 +1714,8 @@ class ChatActivity : Activity() {
                     arrayOf(
                         "⚡ Powers", "⚙ Settings",
                         "New chat", "Old chats", "Rename this chat",
-                        "Share this chat", "Chat info", "Clear this chat"
+                        "Duplicate this chat", "Share this chat",
+                        "Chat info", "Clear this chat"
                     )
                 ) { _, which ->
                     try {
@@ -1671,8 +1729,9 @@ class ChatActivity : Activity() {
                             2 -> startNewChat()
                             3 -> showOldChats(deleteMode = false)
                             4 -> askRenameChat()
-                            5 -> shareCurrentChat()
-                            6 -> showChatInfo()
+                            5 -> duplicateCurrentChat()
+                            6 -> shareCurrentChat()
+                            7 -> showChatInfo()
                             else -> confirmClearChat()
                         }
                     } catch (error: Throwable) {
