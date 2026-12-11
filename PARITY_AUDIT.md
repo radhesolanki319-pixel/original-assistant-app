@@ -14,7 +14,7 @@ green. Phone par chalna sabit hona baaki hai.*
 | 3 | Memory (11) | **Bana**: MEMORY/USER files, memory_save/search, learning graph. **Aadha**: bahari memory provider plugins nahi | `memory/MemoryFiles.kt`, `LearningGraph.kt` |
 | 4 | Persona aur Config (7) | **Jad bana**: apni pehchan prompt me, Settings. **Bana**: persona hidayat Settings se badal sakte ho (seema-band, suraksha niyam pakke) | `core/SettingsStore.kt` |
 | 5 | Providers (9) | **Bada hissa bana**: OpenAI-compatible, Anthropic native, Gemini native, taiyaar profile, backup key pool, auxiliary/MoA model. **Nahi**: Bedrock/Vertex/Codex native wire, credential pool ki bareeki | `providers/` (5 files) |
-| 6 | Tools (57) | **Apni fauj bani** (~47 tool): file, web, Android, browser (7), screen control (5), cron, memory, skills, kanban, goals, MCP/plugin tools. **Nahi**: Hermes ke saare 57 samooh — khaaskar terminal/code chalana (jaan-bujh kar nahi: is app me Linux mahaul nahi hai), image/video banana | `tools/` (11 files) |
+| 6 | Tools (57) | **Apni fauj bani** (~58 tool): file, web, Android, browser (7), screen control (5), cron, memory, skills, kanban, goals, MCP/plugin tools, phone ke roz ke kaam (alarm/timer/calendar/share/dial/SMS-screen), tasveer banana+dikhana, poora backup/restore. **Nahi**: Hermes ke saare 57 samooh — khaaskar terminal/code chalana (jaan-bujh kar nahi: is app me Linux mahaul nahi hai), video banana | `tools/` (11 files) |
 | 7 | Skills (12) | **Bana**: SKILL.md padhna, 4 buniyadi seed, background seeding, skill_save/delete (anumati-gate). **Aadha**: badi library import nahi | `memory/SkillStore.kt` |
 | 8 | Gateway/API (14) | **Jad bana**: 127.0.0.1:8643, /health, token-wala chat completions, ACP /acp. **Bana**: SSE streaming (`stream:true`); routing bareeki nahi | `gateway/GatewayServer.kt`, `AcpBridge.kt` |
 | 9 | Messaging (8) | **4 darwaze bane**: Telegram, Discord, Slack, WhatsApp (webhook; tunnel lagega). **Nahi**: baaki adapters | `gateway/TelegramGateway.kt`, `ChatGateways.kt`, `WhatsAppGateway.kt` |
@@ -35,6 +35,6 @@ green. Phone par chalna sabit hona baaki hai.*
   tha — upar ki table hi imaandar tasveer hai.
 - Sabse badi kami jo jaan-bujh kar hai: terminal/code chalana (woh
   environment-app track ka kaam hai, is app ka nahi).
-- **Agla asal kadam code nahi, phone saboot hai:** taaza APK (v20) install,
+- **Agla asal kadam code nahi, phone saboot hai:** taaza APK (v21) install,
   pehla chat jawab, phir ek-ek karke tool/yaad/cron/awaaz ki parakh.
   Jo phone par girega, wahi pehle theek hoga.

@@ -98,7 +98,17 @@ class BuiltinToolRegistry(
             ScreenTypeTool(),
             ScreenScrollTool(),
             ScreenGlobalTool(),
-            SelfTestTool(appContext)
+            SelfTestTool(appContext),
+            SetAlarmTool(appContext),
+            SetTimerTool(appContext),
+            CalendarEventTool(appContext),
+            ShareTextTool(appContext),
+            DialNumberTool(appContext),
+            SmsComposeTool(appContext),
+            ShowImageTool(appContext),
+            BackupCreateTool(appContext),
+            BackupListTool(appContext),
+            BackupRestoreTool(appContext)
         ) + memoryTools() + agentTools()
     }
 
@@ -112,6 +122,7 @@ class BuiltinToolRegistry(
         val store = settings ?: return emptyList()
         return listOf(
             ListModelsTool(store),
+            ImageGenerateTool(appContext, store),
             DelegateTaskTool(store) { all() },
             MakePlanTool(appContext, store),
             AskModelsTool(store)

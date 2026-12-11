@@ -692,6 +692,17 @@ class AssistantAgent(
         "screen_global" -> "Phone ka button daba raha hu…"
         "self_test" -> "Apni jaanch kar raha hu…"
         "list_models" -> "Server ke model dekh raha hu…"
+        "set_alarm" -> "Alarm laga raha hu…"
+        "set_timer" -> "Timer laga raha hu…"
+        "calendar_event" -> "Calendar event bana raha hu…"
+        "share_text" -> "Share screen khol raha hu…"
+        "dial_number" -> "Dial screen khol raha hu…"
+        "sms_compose" -> "SMS screen khol raha hu…"
+        "image_generate" -> "Tasveer bana raha hu, thoda samay lagega…"
+        "show_image" -> "Tasveer dikha raha hu…"
+        "backup_create" -> "Backup bana raha hu…"
+        "backup_list" -> "Backup suchi dekh raha hu…"
+        "backup_restore" -> "Backup wapas la raha hu…"
         else -> "Kaam kar raha hu…"
     }
 

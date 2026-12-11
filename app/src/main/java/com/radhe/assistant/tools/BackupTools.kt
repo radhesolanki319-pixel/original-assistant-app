@@ -1,0 +1,291 @@
+package com.radhe.assistant.tools
+
+import android.content.Context
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Poora backup — yaad, skills, workspace, goals, board,
+ * seekh, cron, plugins ek zip me (workspace/backups).
+ *
+ * Pakke niyam:
+ * - Key/settings/session-DB kabhi backup me nahi. Rahasya
+ *   jaise naam wali file (.env, *key*, *token*, *secret*,
+ *   credentials) bhi chhod di jati hai, ginati batayi jati hai.
+ * - Restore anumati se; pehle alag jagah khulta hai, phir
+ *   hisso-hisso me badla jata hai — beech me atke toh asal
+ *   data aadha-toota nahi rehta.
+ * - Zip-slip jaanch canonical raaste se; allowlist ke bahar
+ *   ka hissa chup-chaap chhoda jata hai. Asal byte gin kar
+ *   seema (zip ka likha size jhootha ho sakta hai).
+ * Cron wapas aane par app dobara kholne se samay phir lagta hai.
+ */
+private val BACKUP_ITEMS = listOf(
+    "memory", "skills", "workspace", "goals.json",
+    "kanban.json", "learnings.json", "cron", "plugins"
+)
+
+private const val MAX_BACKUP_BYTES = 100L * 1024 * 1024
+private const val MAX_ENTRY_BYTES = 50L * 1024 * 1024
+private const val MAX_ENTRIES = 5_000
+
+private fun secretLike(name: String): Boolean {
+    val lower = name.lowercase()
+    return lower == ".env" || lower.startsWith(".env.") ||
+        "secret" in lower || "credential" in lower ||
+        lower.endsWith(".key") || lower.endsWith(".pem") ||
+        "_key" in lower || "-key" in lower || "_token" in lower ||
+        "-token" in lower || "apikey" in lower || "api_key" in lower
+}
+
+private fun backupDir(context: Context): File =
+    File(context.filesDir, "workspace/backups").apply { mkdirs() }
+
+class BackupCreateTool(private val context: Context) : Tool {
+    override val name = "backup_create"
+    override val description =
+        "Yaad/skills/workspace/goals/board/cron ka zip backup " +
+            "banao. Key aur settings kabhi nahi jati."
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Poora backup banana hai (key/settings nahi jayegi)"
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            try {
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                    .format(Date())
+                val target = File(backupDir(context), "backup-$stamp.zip")
+                val tmp = File(backupDir(context), "backup-$stamp.zip.tmp")
+                var files = 0
+                var skipped = 0
+                var total = 0L
+                ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
+                    for (item in BACKUP_ITEMS) {
+                        // workspace ke andar backups khud na ghuse.
+                        val root = File(context.filesDir, item)
+                        if (!root.exists()) continue
+                        val walk = if (root.isDirectory) {
+                            root.walkTopDown().toList()
+                        } else {
+                            listOf(root)
+                        }
+                        for (file in walk) {
+                            if (!file.isFile) continue
+                            val rel = file.relativeTo(context.filesDir).path
+                            if (rel.startsWith("workspace/backups/") ||
+                                file.name.endsWith(".tmp")
+                            ) {
+                                continue
+                            }
+                            if (secretLike(file.name)) {
+                                skipped++
+                                continue
+                            }
+                            if (files >= MAX_ENTRIES ||
+                                total + file.length() > MAX_BACKUP_BYTES
+                            ) {
+                                skipped++
+                                continue
+                            }
+                            zip.putNextEntry(ZipEntry(rel))
+                            file.inputStream().use { it.copyTo(zip) }
+                            zip.closeEntry()
+                            files++
+                            total += file.length()
+                        }
+                    }
+                }
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    return@withContext "Backup nahi bana — jagah jaancho."
+                }
+                "Backup ban gaya: backups/${target.name} " +
+                    "($files file, ${target.length() / 1024} KB" +
+                    if (skipped > 0) {
+                        ", $skipped rahasya/badi file chhodi gayi"
+                    } else {
+                        ""
+                    } + "). Key/settings isme nahi hai."
+            } catch (error: Throwable) {
+                "Backup nahi bana: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+}
+
+class BackupListTool(private val context: Context) : Tool {
+    override val name = "backup_list"
+    override val description = "Bane hue backup ki suchi dekho."
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            try {
+                val files = backupDir(context).listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".zip") }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?: emptyList()
+                if (files.isEmpty()) {
+                    "Abhi koi backup nahi hai."
+                } else {
+                    files.take(20).joinToString("\n") {
+                        "${it.name} (${it.length() / 1024} KB)"
+                    }
+                }
+            } catch (error: Throwable) {
+                "Suchi nahi mili: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+}
+
+class BackupRestoreTool(private val context: Context) : Tool {
+    override val name = "backup_restore"
+    override val description =
+        "Backup zip se yaad/skills/workspace/goals/board/cron " +
+            "wapas lao. Maujooda data usi hisse me badal jayega. " +
+            "name sirf backup file ka naam."
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"name":{"type":"string"}},"required":["name"]}"""
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Backup wapas lana hai (maujooda data badal jayega): " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+                .trim().substringAfterLast('/').substringAfterLast('\\')
+            if (!raw.endsWith(".zip")) {
+                return@withContext "Backup ka naam .zip wala do."
+            }
+            val zipFile = File(backupDir(context), raw)
+            if (!zipFile.isFile) return@withContext "Backup nahi mila: $raw"
+            val staging = File(context.filesDir, "restore-staging")
+            try {
+                staging.deleteRecursively()
+                staging.mkdirs()
+                var entries = 0
+                var skipped = 0
+                var total = 0L
+                ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        val clean = entry.name.replace('\\', '/')
+                            .trimStart('/')
+                        val top = clean.substringBefore('/')
+                        val allowed = !entry.isDirectory &&
+                            top in BACKUP_ITEMS &&
+                            !clean.startsWith("workspace/backups/") &&
+                            !secretLike(clean.substringAfterLast('/'))
+                        if (!allowed) {
+                            skipped++
+                            zip.closeEntry()
+                            continue
+                        }
+                        if (entries >= MAX_ENTRIES) {
+                            skipped++
+                            zip.closeEntry()
+                            continue
+                        }
+                        val target = File(staging, clean).canonicalFile
+                        if (!target.path.startsWith(
+                                staging.canonicalFile.path + File.separator
+                            )
+                        ) {
+                            skipped++
+                            zip.closeEntry()
+                            continue
+                        }
+                        target.parentFile?.mkdirs()
+                        var entryBytes = 0L
+                        var tooBig = false
+                        target.outputStream().buffered().use { out ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = zip.read(buffer)
+                                if (read < 0) break
+                                entryBytes += read
+                                total += read
+                                if (entryBytes > MAX_ENTRY_BYTES ||
+                                    total > MAX_BACKUP_BYTES
+                                ) {
+                                    tooBig = true
+                                    break
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                        if (tooBig) {
+                            target.delete()
+                            skipped++
+                        } else {
+                            entries++
+                        }
+                        zip.closeEntry()
+                    }
+                }
+                if (entries == 0) {
+                    staging.deleteRecursively()
+                    return@withContext "Backup me kaam ka kuch nahi mila."
+                }
+                // Hisso-hisso me badlo: pehle purana side, phir naya,
+                // safal ho toh purana saaf. Workspace me backups
+                // folder bacha rehta hai (staging me woh hai hi nahi,
+                // isliye workspace file-dar-file badalta hai).
+                var restored = 0
+                for (item in BACKUP_ITEMS) {
+                    val fresh = File(staging, item)
+                    if (!fresh.exists()) continue
+                    val live = File(context.filesDir, item)
+                    if (item == "workspace" && fresh.isDirectory) {
+                        fresh.walkTopDown().filter { it.isFile }
+                            .forEach { file ->
+                                val rel = file.relativeTo(fresh).path
+                                val dest = File(live, rel)
+                                dest.parentFile?.mkdirs()
+                                file.copyTo(dest, overwrite = true)
+                                restored++
+                            }
+                    } else if (fresh.isDirectory) {
+                        val old = File(context.filesDir, "$item.old-restore")
+                        old.deleteRecursively()
+                        if (live.exists()) live.renameTo(old)
+                        if (fresh.renameTo(live)) {
+                            old.deleteRecursively()
+                            restored++
+                        } else {
+                            if (!live.exists() && old.exists()) {
+                                old.renameTo(live)
+                            }
+                        }
+                    } else {
+                        fresh.copyTo(live, overwrite = true)
+                        restored++
+                    }
+                }
+                staging.deleteRecursively()
+                "Backup wapas aa gaya ($entries file" +
+                    if (skipped > 0) ", $skipped chhodi gayi" else "" +
+                    "). Cron ke samay ke liye app ek baar band karke " +
+                    "phir kholo."
+            } catch (error: Throwable) {
+                try {
+                    staging.deleteRecursively()
+                } catch (ignored: Throwable) {
+                }
+                "Restore nahi hua: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+}

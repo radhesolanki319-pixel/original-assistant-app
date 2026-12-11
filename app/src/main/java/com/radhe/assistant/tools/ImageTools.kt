@@ -1,0 +1,228 @@
+package com.radhe.assistant.tools
+
+import android.content.Context
+import android.content.Intent
+import android.util.Base64
+import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.ui.ImageActivity
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+/**
+ * Tasveer banana — OpenAI-compatible POST {base}/images/generations.
+ *
+ * Pakke niyam:
+ * - Anumati lazmi (kharcha lag sakta hai); dabbe me model + size.
+ * - Ek hi koshish, retry kabhi nahi — dohra kharcha nahi.
+ * - Key sirf header me; jawab wala url laate samay key kabhi
+ *   nahi bheji jati (woh dusri jagah ka link hota hai).
+ * - Sirf https url; tasveer 15 MB seema, pehchan magic byte se.
+ * - Tasveer workspace/images me; dikhana show_image se.
+ * Model Settings ke "tasveer model" se aata hai; na ho toh
+ * imaandar wajah — chat model se tasveer ka andaza nahi lagta.
+ */
+class ImageGenerateTool(
+    private val context: Context,
+    private val settings: SettingsStore
+) : Tool {
+    override val name = "image_generate"
+    override val description =
+        "Prompt se tasveer banao aur workspace/images me rakho, " +
+            "phir show_image se dikhao. User tasveer/photo/image " +
+            "banane ko kahe tabhi use karo."
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"prompt":{"type":"string","description":"Tasveer kaisi ho"},""" +
+            """"size":{"type":"string","enum":["1024x1024","1792x1024","1024x1792"]},""" +
+            """"model":{"type":"string","description":"Khaali = Settings wala tasveer model"}},""" +
+            """"required":["prompt"]}"""
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val model = ToolArgs.string(args, "model").trim()
+            .ifBlank { settings.imageModel.trim() }
+            .ifBlank { "(model set nahi)" }
+        val size = ToolArgs.string(args, "size").trim()
+            .ifBlank { "1024x1024" }
+        return "Tasveer banani hai (model: $model, size: $size) — " +
+            "kharcha lag sakta hai: " +
+            ToolArgs.string(args, "prompt").take(100)
+    }
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val args = ToolArgs.parse(argsJson)
+            val prompt = ToolArgs.string(args, "prompt").trim()
+            if (prompt.isEmpty()) return@withContext "prompt khaali hai."
+            val base = settings.providerUrl.trim().trimEnd('/')
+            if (base.isBlank()) {
+                return@withContext "Provider URL set nahi hai — Settings dekho."
+            }
+            if (settings.providerKind() != ProviderKind.OPENAI_COMPAT) {
+                return@withContext "Tasveer sirf OpenAI-compatible " +
+                    "provider par banti hai."
+            }
+            val model = ToolArgs.string(args, "model").trim()
+                .ifBlank { settings.imageModel.trim() }
+            if (model.isBlank()) {
+                return@withContext "Tasveer wala model set nahi hai. " +
+                    "Settings me 'Tasveer model' bharo, ya model ka " +
+                    "naam saath batao."
+            }
+            val size = ToolArgs.string(args, "size").trim()
+                .takeIf { it in SIZES } ?: "1024x1024"
+            try {
+                val body = JSONObject()
+                    .put("model", model)
+                    .put("prompt", prompt.take(MAX_PROMPT_CHARS))
+                    .put("n", 1)
+                    .put("size", size)
+                    .toString()
+                    .toRequestBody("application/json".toMediaType())
+                val builder = Request.Builder()
+                    .url("$base/images/generations")
+                    .post(body)
+                val key = settings.apiKey.trim()
+                if (key.isNotEmpty()) {
+                    builder.header("Authorization", "Bearer $key")
+                }
+                val bytes = http.newCall(builder.build()).execute().use { response ->
+                    val text = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext "Server ne ${response.code} diya: " +
+                            text.take(300)
+                    }
+                    extractImageBytes(text)
+                } ?: return@withContext "Server ke jawab me tasveer nahi mili."
+                if (bytes.size > MAX_IMAGE_BYTES) {
+                    return@withContext "Tasveer hadd se badi aayi, nahi rakhi."
+                }
+                val ext = extensionOf(bytes)
+                    ?: return@withContext "Jo aaya woh tasveer nahi lagti, nahi rakhi."
+                val dir = File(context.filesDir, "workspace/images")
+                    .apply { mkdirs() }
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                    .format(Date())
+                val file = File(dir, "img-$stamp.$ext")
+                file.writeBytes(bytes)
+                "Tasveer ban gayi: images/${file.name} " +
+                    "(${bytes.size / 1024} KB). show_image se dikha do."
+            } catch (error: Throwable) {
+                "Tasveer nahi bani: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+
+    /** Jawab se tasveer ke byte: b64_json pehle, warna https url. */
+    private fun extractImageBytes(text: String): ByteArray? {
+        val data = JSONObject(text).optJSONArray("data") ?: return null
+        if (data.length() == 0) return null
+        val first = data.optJSONObject(0) ?: return null
+        val b64 = first.optString("b64_json").trim()
+        if (b64.isNotEmpty()) {
+            if (b64.length > MAX_IMAGE_BYTES * 2) return null
+            return try {
+                Base64.decode(b64, Base64.DEFAULT)
+            } catch (ignored: Throwable) {
+                null
+            }
+        }
+        val url = first.optString("url").trim()
+        if (!url.startsWith("https://")) return null
+        // Key yaha kabhi nahi — yeh link dusri jagah ka hai.
+        val request = Request.Builder().url(url).get().build()
+        return http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val stream = response.body?.byteStream() ?: return null
+            val buffer = ByteArray(64 * 1024)
+            val out = java.io.ByteArrayOutputStream()
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                if (out.size() > MAX_IMAGE_BYTES) return null
+            }
+            out.toByteArray()
+        }
+    }
+
+    private fun extensionOf(bytes: ByteArray): String? = when {
+        bytes.size > 8 &&
+            bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() -> "png"
+        bytes.size > 3 &&
+            bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "jpg"
+        bytes.size > 12 &&
+            String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "webp"
+        else -> null
+    }
+
+    companion object {
+        private val SIZES = setOf("1024x1024", "1792x1024", "1024x1792")
+        private const val MAX_PROMPT_CHARS = 4_000
+        private const val MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
+        private val http: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(180, TimeUnit.SECONDS)
+                .build()
+        }
+    }
+}
+
+/** Bani tasveer phone par dikhao — sirf workspace/images ke andar. */
+class ShowImageTool(private val context: Context) : Tool {
+    override val name = "show_image"
+    override val description =
+        "Workspace/images ki tasveer screen par dikhao. " +
+            "name sirf file ka naam, jaise img-20261211-080000.png"
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"name":{"type":"string"}},"required":["name"]}"""
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "Tasveer dikhani hai: " +
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.Main) {
+            val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+                .trim().substringAfterLast('/').substringAfterLast('\\')
+            if (raw.isEmpty()) return@withContext "name khaali hai."
+            val dir = File(context.filesDir, "workspace/images")
+            val file = try {
+                File(dir, raw).canonicalFile
+            } catch (ignored: Throwable) {
+                return@withContext "Tasveer nahi mili: $raw"
+            }
+            if (!file.path.startsWith(dir.canonicalFile.path + File.separator) ||
+                !file.isFile
+            ) {
+                return@withContext "Tasveer nahi mili: $raw"
+            }
+            try {
+                val intent = Intent(context, ImageActivity::class.java)
+                    .putExtra(ImageActivity.EXTRA_FILE_NAME, file.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                "Tasveer screen par dikha di: ${file.name}"
+            } catch (error: Throwable) {
+                "Tasveer nahi khuli: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+}

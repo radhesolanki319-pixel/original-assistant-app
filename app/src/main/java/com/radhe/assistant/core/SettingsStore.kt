@@ -278,6 +278,18 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_MOA_MODELS, value.trim()).apply()
         }
 
+    /**
+     * Tasveer wala model — usi provider/key par image_generate
+     * ke liye. Khaali ho toh tasveer nahi banti (chat model se
+     * andaza nahi). Aux ki tarah khaali save se band ho sakta
+     * hai; asal provider/model/key par asar nahi.
+     */
+    var imageModel: String
+        get() = prefs.getString(KEY_IMAGE_MODEL, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_IMAGE_MODEL, value.trim()).apply()
+        }
+
     /** MoA ke liye model suchi: di gayi, warna asal+chhota. */
     fun moaModelList(): List<String> {
         val listed = moaModels.split(",")
@@ -424,6 +436,7 @@ class SettingsStore(context: Context) {
         private const val KEY_PERSONA = "persona_instruction"
         private const val KEY_BACKGROUND_REVIEW = "background_review"
         private const val KEY_MOA_MODELS = "moa_models"
+        private const val KEY_IMAGE_MODEL = "image_model"
         private const val KEY_DISCORD_CHANNEL = "discord_channel_id"
         private const val KEY_DISCORD_OWNER = "discord_owner_id"
         private const val KEY_DISCORD_LAST = "discord_last_message_id"

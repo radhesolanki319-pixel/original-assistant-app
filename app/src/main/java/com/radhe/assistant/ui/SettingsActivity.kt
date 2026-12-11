@@ -155,6 +155,15 @@ class SettingsActivity : Activity() {
         )
         column.addView(auxModelField)
 
+        column.addView(
+            label("Tasveer model (khaali = tasveer nahi banegi)")
+        )
+        val imageModelField = field(
+            "Tasveer wale model ka naam (khaali chhod sakte ho)",
+            settings.imageModel, secret = false
+        )
+        column.addView(imageModelField)
+
         column.addView(label("Kai model (MoA) — comma se alag, khaali = asal+chhota"))
         val moaField = field(
             "model1, model2 (khaali chhod sakte ho)",
@@ -550,6 +559,8 @@ class SettingsActivity : Activity() {
                     settings.model = modelField.text?.toString().orEmpty()
                     settings.auxModel = auxModelField.text?.toString().orEmpty()
                     settings.moaModels = moaField.text?.toString().orEmpty()
+                    settings.imageModel =
+                        imageModelField.text?.toString().orEmpty()
                     settings.personaInstruction =
                         personaField.text?.toString().orEmpty()
                     settings.apiKey = keyField.text?.toString().orEmpty()

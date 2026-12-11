@@ -782,3 +782,48 @@ bada kadam hai (v20 APK install, pehla chat jawab, phir
 JAANCH CHALAO + SERVER KE MODEL LAAO se seed model pakka karna,
 tool/yaad/cron/awaaz ek-ek karke). Phone saboot par fix pehle;
 naya bada phase koi baaki nahi.
+
+## 27. Phone ke roz ke kaam + tasveer + backup (2026-12-11 subah, 08:03 run)
+
+- **Phone tools** (`tools/PhoneTools.kt`, sab anumati se, asli
+  screen phone ki apni): `set_alarm` / `set_timer` (ghadi app,
+  SKIP_UI band — user wahi pakka kare), `calendar_event`
+  (bhara hua event, save user kare), `share_text` (chooser),
+  `dial_number` (sirf dial screen, call seedha kabhi nahi),
+  `sms_compose` (sirf likhne ki screen, bhejna user ke haath).
+  Manifest me SET_ALARM permission + sab intent ki `<queries>`.
+- **Tasveer** (`tools/ImageTools.kt` + `ui/ImageActivity.kt`):
+  `image_generate` OpenAI-compatible `/images/generations`,
+  anumati dabbe me model+size (kharcha), ek hi koshish retry
+  kabhi nahi, key sirf header me aur jawab-url laate samay key
+  kabhi nahi, sirf https, 15 MB seema, magic-byte pehchan,
+  workspace/images me save. Model Settings ke naye "Tasveer
+  model" se (khaali = imaandar wajah, chat model se andaza
+  nahi; aux ki tarah khaali save se band). `show_image` dark
+  screen par sample-decode karke dikhata hai.
+- **Backup** (`tools/BackupTools.kt`): `backup_create/list/
+  restore` — memory/skills/workspace/goals/board/seekh/cron/
+  plugins ka zip workspace/backups me. Key/settings/session-DB
+  kabhi nahi; rahasya-naam wali file (.env/*key*/*token*/
+  *secret*/credentials) chhodi jati hai. Restore anumati se,
+  pehle staging me khulta hai (zip-slip canonical jaanch,
+  allowlist, asal byte gin kar 100 MB seema), phir hisso-hisso
+  me badla jata hai; workspace file-dar-file taaki backups
+  folder bacha rahe. Cron samay ke liye app dobara kholna hoga.
+- Naye tools subagent aur MCP server dono ke liye band
+  (phone-screen/kharcha/data-badlav wale hain).
+- versionCode 21 / 0.21.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 58 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 503 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0 hits. Antigravity (agy) se dusri
+rai li gayi — queries/SET_ALARM, chooser NEW_TASK, url par
+key leak, zip-slip/zip-bomb jaal code me sambhale gaye.
+CI APK push ke baad.
+
+**WAITING_USER:** app ka naam; phone par parakh — ab yahi
+sabse bada kadam hai (v21 APK install, pehla chat jawab, phir
+JAANCH CHALAO, alarm/calendar, Settings me tasveer model
+bhar kar tasveer, backup bana kar suchi dekhna — ek-ek karke).
+Phone saboot par fix pehle; naya bada phase koi baaki nahi.
