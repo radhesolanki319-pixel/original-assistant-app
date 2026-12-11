@@ -924,6 +924,14 @@ class AssistantAgent(
         "bridge_send" -> "Bridge par kaam bhej rahi hu…"
         "bridge_check" -> "Bridge ka jawab dekh rahi hu…"
         "cloud_run" -> "Cloud par kaam chala rahi hu…"
+        "todo_add" -> "Kaam ki suchi me jod rahi hu…"
+        "todo_list" -> "Kaam ki suchi dekh rahi hu…"
+        "todo_done" -> "Kaam pura nishan laga rahi hu…"
+        "todo_delete" -> "Suchi se kaam hata rahi hu…"
+        "patch_file" -> "File ka hissa badal rahi hu…"
+        "search_files" -> "Files ke andar khoj rahi hu…"
+        "checkpoint_list" -> "Purani file-copy dekh rahi hu…"
+        "checkpoint_rollback" -> "Purani copy wapas rakh rahi hu…"
         else -> "Kaam kar rahi hu…"
     }
 

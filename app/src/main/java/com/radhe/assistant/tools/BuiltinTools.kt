@@ -112,7 +112,16 @@ class BuiltinToolRegistry(
             BackupRestoreTool(appContext),
             jenna.BridgeSendTool(),
             jenna.BridgeCheckTool(),
-            jenna.CloudRunTool()
+            jenna.CloudRunTool(),
+            // Hermes-taakat (2026-12-11): todo, patch, search, checkpoint.
+            TodoAddTool(appContext),
+            TodoListTool(appContext),
+            TodoDoneTool(appContext),
+            TodoDeleteTool(appContext),
+            PatchFileTool(appContext, workspace),
+            SearchFilesTool(workspace),
+            CheckpointListTool(appContext),
+            CheckpointRollbackTool(appContext, workspace)
         ) + memoryTools() + agentTools()
     }
 

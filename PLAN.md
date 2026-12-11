@@ -1086,3 +1086,52 @@ TASVEER/FILE se bhej kar jawab, draft, khoj. Naya APK alag
 se nahi bheja gaya (ek baar me sab wala niyam) — phone
 parakh ke jawab ke saath ek saath jayega, ya user maange
 toh turant. Phone saboot par fix pehle.
+
+## 36. Hermes-taakat Jenna me (2026-12-11, user order 13:02 IST)
+
+User: "Jenna ke ander powers tools capabilities sab daalna hai,
+Hermes agent cli ka pura source code pada hai, usi se apni Jenna
+ko hi banate hain." Apps alag-alag rahenge (12:58 faisla) —
+Jenna ka chehra/naam/awaaz/persona waisa hi, andar ki taakat
+Hermes jaisi. Hermes source (antigem-personal/hermes-agent-repo)
+sirf padha, kuch chalaya nahi.
+
+**Jenna me pehle se hai (Hermes hisso ke roop):** file
+list/read/write/delete, web search/fetch, browser (open/read/
+click/type/scroll), memory save/search (FTS5-optional+LIKE),
+skills list/read/save/delete, cron create/list/delete,
+kanban, MCP (client+server), subagent delegate + plan + MoA,
+goals, learning graph, plugins, screen control
+(accessibility), voice speak/wake-word, image generate/show,
+phone tools (alarm/timer/calendar/sms/dial/share/clipboard/
+open app/url), backup create/list/restore, Telegram/Discord/
+Slack/WhatsApp gateway, ACP bridge, bridge/cloud (Jenna),
+session export/import, model catalog, self-test.
+
+**Kam hai (Hermes me hai, Jenna me nahi/abhi nahi):**
+- code_execution (Python chalana) — phone par Python nahi;
+  cloud_run uska aadha roop hai.
+- terminal/process registry (background process) — native
+  app me Linux nahi; shell tool jaan-bujh kar nahi.
+- clarify (sawal-dabba options ke saath) — UI kaam baaki.
+- skills hub (bahar se skill lana), video generation,
+  transcription (whisper), computer_use gehri, CDP browser,
+  Feishu/Yuanbao/Discord gehri, credential pool/key rotation,
+  tool_search (tools badhne par lagega), approval smart/yolo
+  modes, usage/cost hisaab.
+
+**Is run me banaya (v31):** PowerTools.kt — Hermes ke
+todo_tool, file patch/search, checkpoint_manager ke roop:
+- todo_add/list/done/delete (suchi file me bachi rehti hai)
+- patch_file (sirf mila hissa badlo; 0 ya >1 match par
+  imaandar mana; anumati ke saath)
+- search_files (workspace files ke andar khoj, line number)
+- checkpoint_list/rollback (patch/rollback se pehle khud
+  copy, 30 tak; rollback anumati ke saath)
+
+**Jaanch:** saari Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34) compile exit 0, 563 classes.
+versionCode 31 / 0.31.0, purane ke upar install.
+
+**WAITING_USER:** phone parakh (pehla jawab/chehra/awaaz
+abhi bhi baaki). APK batch niyam se alag nahi bheja.

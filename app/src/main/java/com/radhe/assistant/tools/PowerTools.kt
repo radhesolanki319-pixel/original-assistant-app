@@ -1,0 +1,345 @@
+package com.radhe.assistant.tools
+
+import android.content.Context
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Hermes se seekhi taakat (user order 2026-12-11: "Jenna ke ander
+ * powers tools capabilities sab daalna hai, Hermes ke source se").
+ * Hermes ke todo_tool, file patch/search aur checkpoint_manager
+ * ke phone-roop:
+ *  - todo_add/list/done/delete: kaam ki suchi, app band ho toh bhi bachi rahe.
+ *  - patch_file: file ka sirf mila hua hissa badlo (poori file dobara nahi).
+ *  - search_files: workspace ki files ke andar shabd khojo.
+ *  - checkpoint_list/rollback: patch se pehle khud bachi copy, galti ho toh wapas.
+ * Chehra/naam/awaaz/persona Jenna ka hi hai — yeh sirf andar ki taakat hai.
+ */
+
+// ---------- Todo (Hermes todo_tool ka roop) ----------
+
+private class TodoStore(context: Context) {
+    private val file = File(context.filesDir, "jenna-todo.json")
+
+    // Har tool ka apna TodoStore hai — taala sabke liye ek hi,
+    // warna chat + MCP ek saath likhein toh suchi bigad sakti hai.
+    fun load(): JSONArray = synchronized(LOCK) {
+        try {
+            if (file.isFile) JSONArray(file.readText()) else JSONArray()
+        } catch (ignored: Throwable) {
+            JSONArray()
+        }
+    }
+
+    /** Atomic likhai (tmp + rename); fail ho toh sach batao, jhoothi haan nahi. */
+    fun save(items: JSONArray): Boolean = synchronized(LOCK) {
+        try {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(items.toString())
+            if (!tmp.renameTo(file)) {
+                file.writeText(items.toString())
+                tmp.delete()
+            }
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    companion object {
+        private val LOCK = Any()
+    }
+}
+
+class TodoAddTool(context: Context) : Tool {
+    private val store = TodoStore(context.applicationContext)
+    override val name = "todo_add"
+    override val description =
+        "Kaam ki suchi me naya kaam jodo. Bade kaam ko chhote hisso me todkar " +
+            "yahan likho, phir ek-ek karke pura karo — bhool nahi hoga."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"text\":{\"type\":\"string\",\"description\":\"Kaam kya hai\"}}," +
+            "\"required\":[\"text\"]}"
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val text = ToolArgs.string(ToolArgs.parse(argsJson), "text").trim()
+        if (text.isBlank()) return@withContext "text khaali hai — kaam kya jodu?"
+        val items = store.load()
+        if (items.length() >= 100) return@withContext "Suchi bhar gayi (100) — pehle kuch pura/mitao."
+        val id = System.currentTimeMillis().toString() + "-" + (100..999).random()
+        items.put(JSONObject().put("id", id).put("text", text.take(300)).put("done", false))
+        if (!store.save(items)) return@withContext "Kaam suchi me rakh nahi paya — jagah jaancho."
+        "Kaam jod diya (id $id): ${text.take(300)}"
+    }
+}
+
+class TodoListTool(context: Context) : Tool {
+    private val store = TodoStore(context.applicationContext)
+    override val name = "todo_list"
+    override val description = "Kaam ki suchi dikhao — kya baaki hai, kya ho gaya."
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val items = store.load()
+        if (items.length() == 0) return@withContext "Suchi khaali hai — koi kaam nahi."
+        buildString {
+            for (i in 0 until items.length()) {
+                val o = items.optJSONObject(i) ?: continue
+                append(if (o.optBoolean("done")) "[ho gaya] " else "[baaki] ")
+                append(o.optString("text")).append(" (id ").append(o.optString("id")).append(")\n")
+            }
+        }.trim()
+    }
+}
+
+class TodoDoneTool(context: Context) : Tool {
+    private val store = TodoStore(context.applicationContext)
+    override val name = "todo_done"
+    override val description = "Suchi ke kaam ko pura (done) nishan lagao, id se."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"id\":{\"type\":\"string\",\"description\":\"Kaam ki id (todo_list se)\"}}," +
+            "\"required\":[\"id\"]}"
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
+        val items = store.load()
+        for (i in 0 until items.length()) {
+            val o = items.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) {
+                o.put("done", true)
+                if (!store.save(items)) return@withContext "Nishan rakh nahi paya — jagah jaancho."
+                return@withContext "Ho gaya nishan lag gaya: ${o.optString("text")}"
+            }
+        }
+        "Is id ka kaam nahi mila: $id — todo_list se sahi id dekho."
+    }
+}
+
+class TodoDeleteTool(context: Context) : Tool {
+    private val store = TodoStore(context.applicationContext)
+    override val name = "todo_delete"
+    override val description = "Suchi se kaam hatao, id se."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"id\":{\"type\":\"string\",\"description\":\"Kaam ki id\"}}," +
+            "\"required\":[\"id\"]}"
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
+        val items = store.load()
+        val kept = JSONArray()
+        var removed: String? = null
+        for (i in 0 until items.length()) {
+            val o = items.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) removed = o.optString("text") else kept.put(o)
+        }
+        if (removed == null) return@withContext "Is id ka kaam nahi mila: $id"
+        if (!store.save(kept)) return@withContext "Hata nahi paya — jagah jaancho."
+        "Hata diya: $removed"
+    }
+}
+
+// ---------- Checkpoint (Hermes checkpoint_manager ka roop) ----------
+
+object Checkpoints {
+    private const val MAX_KEEP = 30
+
+    private fun dir(context: Context): File =
+        File(context.filesDir, "checkpoints").apply { mkdirs() }
+
+    /** Badlav se pehle file ki copy bacha lo; copy ka naam wapas. */
+    fun snapshot(context: Context, workspace: Workspace, file: File): String? = try {
+        if (!file.isFile || file.length() > 2_000_000L) {
+            null
+        } else {
+            val stamp = System.currentTimeMillis()
+            val safe = workspace.relative(file).replace('/', '_').replace('\\', '_')
+            val copy = File(dir(context), "$stamp-${(1000..9999).random()}-$safe")
+            file.copyTo(copy, overwrite = true)
+            prune(context)
+            copy.name
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    private fun prune(context: Context) {
+        try {
+            val files = dir(context).listFiles()?.sortedBy { it.lastModified() } ?: return
+            if (files.size > MAX_KEEP) {
+                files.take(files.size - MAX_KEEP).forEach { it.delete() }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    fun list(context: Context): List<File> = try {
+        dir(context).listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    fun find(context: Context, name: String): File? =
+        list(context).firstOrNull { it.name == name.trim() }
+}
+
+class CheckpointListTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "checkpoint_list"
+    override val description =
+        "Bachi hui purani file-copy (checkpoint) ki suchi — patch se pehle khud banti hain."
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val files = Checkpoints.list(appContext)
+        if (files.isEmpty()) return@withContext "Koi checkpoint nahi hai abhi."
+        files.joinToString("\n") { "${it.name} (${it.length()} bytes)" }
+    }
+}
+
+class CheckpointRollbackTool(
+    context: Context,
+    private val workspace: Workspace,
+) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "checkpoint_rollback"
+    override val description =
+        "Checkpoint copy ko asal file par wapas rakho (galat badlav ulta karo). " +
+            "name checkpoint_list se, path woh file jahan wapas rakhna hai."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"name\":{\"type\":\"string\",\"description\":\"Checkpoint ka naam\"}," +
+            "\"path\":{\"type\":\"string\",\"description\":\"Asal file ka raasta\"}}," +
+            "\"required\":[\"name\",\"path\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        return "Purani copy wapas rakhna hai: ${ToolArgs.string(args, "path")}"
+    }
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val args = ToolArgs.parse(argsJson)
+        val copy = Checkpoints.find(appContext, ToolArgs.string(args, "name"))
+            ?: return@withContext "Yeh checkpoint nahi mila — checkpoint_list dekho."
+        val target = workspace.resolve(ToolArgs.string(args, "path"))
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai."
+        try {
+            // Wapas rakhne se pehle maujuda halat bhi bacha lo.
+            Checkpoints.snapshot(appContext, workspace, target)
+            target.parentFile?.mkdirs()
+            copy.copyTo(target, overwrite = true)
+            "Wapas rakh diya: ${workspace.relative(target)}"
+        } catch (error: Throwable) {
+            "Wapas nahi rakh paya: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+}
+
+// ---------- Patch + Search (Hermes file_tools ka roop) ----------
+
+class PatchFileTool(
+    context: Context,
+    private val workspace: Workspace,
+) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "patch_file"
+    override val description =
+        "File ka sirf mila hua hissa badlo — old_text bilkul waisa hi hona chahiye " +
+            "jaisa file me hai, uski jagah new_text aa jayega. Poori file dobara " +
+            "likhne se yeh surakshit hai; badlav se pehle checkpoint copy khud banti hai."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"path\":{\"type\":\"string\",\"description\":\"File ka raasta\"}," +
+            "\"old_text\":{\"type\":\"string\",\"description\":\"Badalne wala hissa (bilkul waisa)\"}," +
+            "\"new_text\":{\"type\":\"string\",\"description\":\"Naya hissa\"}}," +
+            "\"required\":[\"path\",\"old_text\",\"new_text\"]}"
+    override val needsApproval = true
+
+    override fun approvalSummary(argsJson: String): String =
+        "File ka hissa badalna hai: ${ToolArgs.string(ToolArgs.parse(argsJson), "path")}"
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val args = ToolArgs.parse(argsJson)
+        val path = ToolArgs.string(args, "path")
+        val oldText = ToolArgs.string(args, "old_text")
+        val newText = ToolArgs.string(args, "new_text")
+        if (oldText.isEmpty()) return@withContext "old_text khaali hai — kya badlu?"
+        val file = workspace.resolve(path)
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
+        if (!file.isFile) return@withContext "File nahi mili: $path"
+        if (file.length() > 2_000_000L) return@withContext "File bahut badi hai patch ke liye: $path"
+        try {
+            val bytes = file.readBytes()
+            if (bytes.any { it == 0.toByte() }) {
+                return@withContext "Yeh text file nahi lagti — patch mana hai: $path"
+            }
+            val content = String(bytes, Charsets.UTF_8)
+            val count = content.split(oldText).size - 1
+            when {
+                count == 0 -> "old_text file me mila hi nahi — pehle read_file se asal text dekho."
+                count > 1 -> "old_text $count jagah mila — zyada bada hissa do taaki ek hi jagah mile."
+                else -> {
+                    val snap = Checkpoints.snapshot(appContext, workspace, file)
+                    val tmp = File(file.parentFile, file.name + ".patch-tmp")
+                    tmp.writeText(content.replace(oldText, newText), Charsets.UTF_8)
+                    if (!tmp.renameTo(file)) {
+                        file.writeText(content.replace(oldText, newText), Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                    "Badlav ho gaya: ${workspace.relative(file)}" +
+                        (snap?.let { " (purani copy: $it)" } ?: "")
+                }
+            }
+        } catch (error: Throwable) {
+            "Patch nahi ho paya: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+}
+
+class SearchFilesTool(private val workspace: Workspace) : Tool {
+    override val name = "search_files"
+    override val description =
+        "Workspace ki text files ke andar shabd khojo — konsi file, konsi line. " +
+            "Badi/binary files chhod di jati hain."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"query\":{\"type\":\"string\",\"description\":\"Khojne wala shabd\"}}," +
+            "\"required\":[\"query\"]}"
+
+    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "query").trim()
+        if (query.isBlank()) return@withContext "query khaali hai — kya khoju?"
+        val hits = mutableListOf<String>()
+        try {
+            workspace.root.walkTopDown()
+                .onEnter { dir -> dir.name !in setOf("checkpoints", "backups", "images") }
+                .filter { it.isFile && it.length() in 1..500_000L }
+                .take(2000)
+                .forEach { file ->
+                    if (hits.size >= 50) return@forEach
+                    try {
+                        file.readLines(Charsets.UTF_8).forEachIndexed { index, line ->
+                            if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
+                                hits.add(
+                                    "${workspace.relative(file)}:${index + 1}: " +
+                                        line.trim().take(160)
+                                )
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                        // Binary/na-padhne wali file chup-chaap chhodo.
+                    }
+                }
+        } catch (ignored: Throwable) {
+        }
+        if (hits.isEmpty()) {
+            "\"$query\" kisi file me nahi mila."
+        } else {
+            hits.joinToString("\n")
+        }
+    }
+}
