@@ -1136,33 +1136,3 @@ versionCode 31 / 0.31.0, purane ke upar install.
 **WAITING_USER:** phone parakh (pehla jawab/chehra/awaaz
 abhi bhi baaki). APK batch niyam se alag nahi bheja.
 
-## 36. Hermes-taakat tools (2026-12-11 dopahar, 13:03 run)
-
-- **Todo** (`tools/PowerTools.kt`, `todo_add/list/done/delete`):
-  kaam ki suchi file me bachi rehti hai (100 seema), atomic
-  likhai + ek hi taala (chat/MCP takraav nahi), save fail ho
-  toh imaandar wajah — jhoothi haan nahi.
-- **patch_file**: file ka sirf mila hissa badlo (old_text ek
-  hi jagah mile tabhi; 0 ya zyada mile toh saaf mana), anumati
-  se, binary file mana, atomic likhai, badlav se pehle
-  checkpoint copy khud banti hai.
-- **search_files**: workspace ki text files me shabd khoj
-  (file:line), backups/images/checkpoints chhode jate hain,
-  50 natije seema.
-- **checkpoint_list/rollback**: aakhri 30 purani copy; wapas
-  rakhna anumati se, wapas rakhne se pehle maujuda halat bhi
-  bacha li jati hai.
-- Chat me in tools ki saaf sthiti linein.
-  versionCode 31 / 0.31.0 — purane ke upar install hoga.
-
-**Jaanch:** saari 62 Kotlin files standalone kotlinc 1.9.20
-(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
-compile — exit 0, 564 classes, sirf purani onBackPressed
-warning. Saaf key grep: 0 hits. CI APK push ke baad.
-
-**WAITING_USER:** phone parakh — jo taaza APK mile uska
-install, Jenna ka pehla jawab, chehra/awaaz, mood badalna,
-TASVEER/FILE, aur ab todo/patch/search wale kaam. Naya APK
-alag se nahi bheja gaya (ek baar me sab wala niyam) — phone
-parakh ke jawab ke saath ek saath jayega, ya user maange
-toh turant. Phone saboot par fix pehle.
