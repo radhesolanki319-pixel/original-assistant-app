@@ -1891,3 +1891,23 @@ mile uska install, design ChatGPT jaisa laga ya nahi,
 ek-chat theek hai ya nahi, pehla asal jawab. Naya APK
 alag se nahi bheja (raat ka samay + ek-baar-me-sab
 niyam).
+
+## 59. UI reject — kaam user ki haan par ruka (2026-12-11 23:37 IST)
+
+- Phone parakh ho gayi: user ne v55 UI **reject** kiya
+  (video bheja) — chat message ek dusre par chadh rahe
+  the, Settings khulte hi screen hilti thi, neeche
+  Home/Chat/Powers patti abhi bhi thi.
+- User ka pakka order: **UI ek-ek screen karke banao,
+  pehle chat screen photo me dikhao.** Chat screen ki
+  image ~23:42 IST bhej di gayi; uski haan/badlav
+  pending hai.
+- **WAITING_USER (sabse upar): haan mile bina agli
+  screen/code aage mat badhao.** APK bhejne se pehle
+  khud screen dekh kar jaancho (user ko vaada).
+  v56–v59 ke jaal-fix code me hain par UI wahi
+  reject wali hai — naya APK tabhi jayega jab nayi
+  chat screen haan ke baad ban kar khud jaanchi jaye.
+- 2026-12-12 00:03 run: isiliye naya code nahi likha
+  gaya; sirf yeh rukawat darj ki gayi. Raat ka samay
+  (21:30–06:30 chup) — user ko khabar nahi.
