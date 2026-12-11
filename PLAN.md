@@ -1849,3 +1849,45 @@ Saaf key grep: 0. CI APK push ke baad.
 taaza mile uska install, design ChatGPT jaisa laga ya nahi,
 ek-chat theek hai ya nahi, pehla asal jawab. Naya APK alag
 se nahi bheja (raat ka samay + ek-baar-me-sab niyam).
+
+## 58. Web/plugin pata jaal band (v59, 2026-12-11 23:33 run)
+
+Phone parakh pending hai, naya feature nahi — bahari pate
+wale raaston ka audit karke asal jaal band kiye:
+
+- **web_fetch ghar/local tak nahi jayega**: pehle koi bhi
+  http pata khul jata tha — apna gateway
+  (127.0.0.1:8643), router, ghar ki sevaein bhi, bina
+  anumati ke, aur redirect ghuma kar bhi wahi pahuncha
+  sakta tha. Ab `core/UrlGuard.kt` ek saajhi jaanch hai:
+  host resolve karke private/loopback/link-local band,
+  har redirect par wahi jaanch (adhiktam 5), aur OkHttp
+  DNS jaal asal judav par bhi private pata rokta hai
+  (naam pehle public, baad me private — woh chaal bhi
+  band). User ke apne chune raaste (Settings provider,
+  dikhai dene wala browser) isse bahar hain.
+- **Bada page memory nahi phulayega**: web khoj/fetch
+  pehle poora jawab memory me lete the. Ab seema-band
+  padhai (2 MB), usse aage kata.
+- **Plugin pata prefix jaal band**: pehle
+  "http://127.0.0.1" se shuru hona hi kaafi tha —
+  "127.0.0.1.evil.com" aur "127.0.0.1@evil.com" jaise
+  pate nikal jate. Ab host ki poori pehchan: https
+  kahin bhi, http sirf asal loopback, userinfo band.
+  Plugin laana/chalana redirect bhi nahi lega (anumati
+  jis pate par mili, args wahi jayenge) aur jawab
+  seema-band (ghoshna 256 KB, jawab 64 KB).
+- versionCode 59 / 0.59.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 74 Kotlin files standalone kotlinc
+1.9.20 (JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar,
+.compile-jars) compile — exit 0, 678 classes, sirf
+purani warnings. UrlGuard ka alag test pass (11/11:
+loopback/LAN/userinfo/evil-suffix sahi pehchane).
+Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v55-v59 me jo taaza
+mile uska install, design ChatGPT jaisa laga ya nahi,
+ek-chat theek hai ya nahi, pehla asal jawab. Naya APK
+alag se nahi bheja (raat ka samay + ek-baar-me-sab
+niyam).

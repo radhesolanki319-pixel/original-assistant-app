@@ -1,6 +1,7 @@
 package com.radhe.assistant.plugins
 
 import android.content.Context
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import okhttp3.MediaType.Companion.toMediaType
@@ -134,9 +135,7 @@ object PluginStore {
             .take(32)
 
     fun urlAllowed(url: String): Boolean =
-        url.startsWith("https://") ||
-            url.startsWith("http://127.0.0.1") ||
-            url.startsWith("http://localhost")
+        UrlGuard.isPluginUrlAllowed(url)
 
     /** Plugin ke prompt hisse — seema-band, system prompt ke liye. */
     fun promptBlock(context: Context): String = try {
@@ -152,6 +151,28 @@ object PluginStore {
     } catch (ignored: Throwable) {
         ""
     }
+}
+
+/**
+ * Seema-band padhai: bada jawab poora memory me nahi aayega.
+ * Seema se bada ho toh null — aadha JSON chupke se nahi chalega.
+ */
+private fun readBounded(
+    body: okhttp3.ResponseBody?,
+    maxBytes: Int
+): String? {
+    if (body == null) return ""
+    val out = java.io.ByteArrayOutputStream()
+    body.byteStream().use { input ->
+        val buffer = ByteArray(32 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (out.size() + read > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+    }
+    return out.toString(Charsets.UTF_8.name())
 }
 
 /** Plugin ke tools agent ke auzaar bankar — har call par anumati. */
@@ -182,6 +203,10 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
             val http = OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
+                // Redirect band: anumati jis pate par mili,
+                // args wahi jayenge, ghuma kar kahin aur nahi.
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
             val body = JSONObject()
                 .put("plugin", spec.plugin)
@@ -199,10 +224,12 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
             http.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     "Plugin ne mana kiya (HTTP ${response.code})."
                 } else {
+                    val raw = readBounded(response.body, 64_000)
+                        ?: return "Plugin ka jawab bahut bada hai, " +
+                            "nahi liya."
                     raw.take(8_000).ifBlank { "(plugin ka khaali jawab)" }
                 }
             }
@@ -266,13 +293,17 @@ class PluginInstallTool(context: Context) : Tool {
             val http = OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
             val request = Request.Builder().url(url).get().build()
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return "Plugin nahi mila (HTTP ${response.code})."
                 }
-                response.body?.string().orEmpty()
+                readBounded(response.body, 256_000)
+                    ?: return "Plugin ki ghoshna bahut badi hai, " +
+                        "nahi joda."
             }
         } catch (error: Throwable) {
             return "Plugin laane me galti: " +

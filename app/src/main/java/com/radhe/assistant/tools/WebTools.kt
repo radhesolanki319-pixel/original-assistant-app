@@ -1,5 +1,8 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.UrlGuard
+import java.io.ByteArrayOutputStream
+import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -25,20 +28,73 @@ class WebTools {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
-            .followRedirects(true)
+            // Redirect haath se: har naye pate par wahi
+            // public-host jaanch, taaki bahari page ghuma kar
+            // phone/ghar ke network tak na le jaye. DNS jaal
+            // asal judav par bhi private pata rokta hai.
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(UrlGuard.publicOnlyDns)
             .build()
     }
 
-    private fun get(url: String): Pair<Int, String> {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9")
-            .get()
-            .build()
-        http.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            return response.code to body
+    private fun get(startUrl: String): Pair<Int, String> {
+        var url = startUrl
+        var hops = 0
+        while (true) {
+            if (!UrlGuard.isPublicHttpUrl(url)) {
+                throw IllegalArgumentException(
+                    "Yeh pata ghar/local network ka lagta hai — " +
+                        "web se woh nahi khulega: $url"
+                )
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .header(
+                    "Accept",
+                    "text/html,application/xhtml+xml,text/plain;q=0.9"
+                )
+                .get()
+                .build()
+            val redirect = http.newCall(request).execute()
+                .use { response ->
+                    if (response.code in REDIRECT_CODES) {
+                        val location = response.header("Location")
+                            ?.trim().orEmpty()
+                        if (location.isBlank()) {
+                            return response.code to ""
+                        }
+                        return@use try {
+                            URI(url).resolve(location).toString()
+                        } catch (ignored: Throwable) {
+                            location
+                        }
+                    }
+                    // Seema-band padhai: bada page poora memory
+                    // me nahi aayega, pehle 2 MB hi padhte hain.
+                    val body = response.body ?: return response.code to ""
+                    val out = ByteArrayOutputStream()
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(32 * 1024)
+                        while (out.size() < MAX_BODY_BYTES) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            val take = minOf(
+                                read, MAX_BODY_BYTES - out.size()
+                            )
+                            out.write(buffer, 0, take)
+                        }
+                    }
+                    return response.code to
+                        out.toString(Charsets.UTF_8.name())
+                }
+            if (++hops > MAX_REDIRECTS) {
+                throw IllegalStateException(
+                    "Bahut zyada redirect — page rok diya: $startUrl"
+                )
+            }
+            url = redirect
         }
     }
 
@@ -104,8 +160,12 @@ class WebTools {
 
         override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
             val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                return@withContext "Sirf http/https link chalega: $url"
+            if (UrlGuard.parseHttp(url) == null) {
+                return@withContext "Sirf sahi http/https link chalega: $url"
+            }
+            if (!UrlGuard.isPublicHttpUrl(url)) {
+                return@withContext "Yeh pata ghar/local network ka " +
+                    "lagta hai — web se woh nahi khulega: $url"
             }
             try {
                 val (code, html) = get(url)
@@ -227,6 +287,9 @@ class WebTools {
     companion object {
         private const val MAX_RESULTS = 8
         private const val MAX_FETCH_CHARS = 20_000
+        private const val MAX_BODY_BYTES = 2_000_000
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
