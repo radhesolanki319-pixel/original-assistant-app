@@ -20,7 +20,9 @@ class AskUserTool : Tool {
         "User se sawaal pucho jab do-teen saaf raaste hon aur " +
             "galat chunav se kaam bigad sakta ho (jaise konsi " +
             "file, konsa andaaz). Sawaal chhota rakho, 2-4 chune " +
-            "hue jawab do. Har chhoti baat par mat pucho — " +
+            "hue jawab do. Yeh chat me form card ban kar aata " +
+            "hai. Kai jawab ek saath chunne hon toh multi=true " +
+            "rakho. Har chhoti baat par mat pucho — " +
             "saaf kaam seedha karo. User jawab na de toh andaza " +
             "mat lagao; ruk kar batao kya atka hai."
     override val parametersJson: String =
@@ -28,7 +30,9 @@ class AskUserTool : Tool {
             "\"question\":{\"type\":\"string\",\"description\":" +
             "\"Chhota sawaal, user ki boli me\"}," +
             "\"options\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}," +
-            "\"description\":\"2 se 4 chune hue jawab, har ek chhota\"}}," +
+            "\"description\":\"2 se 4 chune hue jawab, har ek chhota\"}," +
+            "\"multi\":{\"type\":\"boolean\",\"description\":" +
+            "\"true = kai jawab tick kar sakta hai, false = ek hi\"}}," +
             "\"required\":[\"question\",\"options\"]}"
 
     override suspend fun run(argsJson: String): String {
@@ -53,7 +57,13 @@ class AskUserTool : Tool {
                 "2 jawab chahiye. Andaza lagane ke bajaye chat " +
                 "me saaf puch lo."
         }
-        val chosen = AskUserGate.request(question, options)
+        val multi = try {
+            args["multi"]?.jsonPrimitive?.contentOrNull
+                ?.equals("true", ignoreCase = true) == true
+        } catch (ignored: Throwable) {
+            false
+        }
+        val chosen = AskUserGate.request(question, options, multi)
             ?: return "User ne jawab nahi diya (dabba band hua, " +
                 "samay khatam, ya user screen ke saamne nahi " +
                 "hai). Andaza mat lagao — chat me batao kya " +

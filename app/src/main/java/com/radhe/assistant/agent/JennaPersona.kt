@@ -44,6 +44,18 @@ object JennaPersona {
     fun stripAllMoodTags(text: String): String =
         text.replace(MOOD_TAG_ANYWHERE, "")
 
+    /**
+     * Chat bubble safai (user order 2026-12-11): ** taare aur
+     * ` wale nishaan user ko kabhi na dikhein — purani history
+     * me bhi saaf dikhe. Sirf dikhai saaf hoti hai, asal text
+     * history me waisa hi rehta hai.
+     */
+    fun cleanForChat(text: String): String =
+        stripAllMoodTags(text)
+            .replace("**", "")
+            .replace("__", "")
+            .replace("`", "")
+
     /** Abhi ke mood ki ek line system prompt ke liye. */
     fun moodBlock(currentMood: String): String {
         val mood = if (currentMood in MOODS) currentMood else "normal"
@@ -146,5 +158,14 @@ object JennaPersona {
             "kaam bhejna ho toh bridge_send (jenna-bridge " +
             "mailbox), jawab bridge_check se dekho. Bhaari " +
             "compute cloud par karna ho toh cloud_run, jab " +
-            "Settings me cloud worker ka pata ho."
+            "Settings me cloud worker ka pata ho." +
+            "\n\nSaaf chat (pakka niyam): Jawab hamesha chhota, " +
+            "saaf aur seedha — Muse app jaisa. Tool ke code-naam " +
+            "(web_search, read_file jaise) chat me KABHI mat " +
+            "likho; kaam seedhi boli me batao, jaise 'main web " +
+            "par khojti hu'. ** taare, ` wale nishaan aur bada " +
+            "markdown likhaav bilkul nahi — saada text. Powers " +
+            "ya capabilities puche toh lambi list mat do; seedhi " +
+            "boli me 5-6 chhoti line me batao kya-kya kar sakti " +
+            "ho. Bada-bada faltu text kabhi nahi."
 }

@@ -28,8 +28,16 @@ class ApprovalUi(private val activity: Activity) {
     private val handler: suspend (String, String) -> Boolean =
         { title, detail -> ask(title, detail) }
 
-    private val askHandler: suspend (String, List<String>) -> String? =
-        { question, options -> askChoice(question, options) }
+    private val askHandler:
+        suspend (String, List<String>, Boolean) -> String? =
+        { question, options, multi ->
+            val chat = activity as? ChatActivity
+            if (chat != null) {
+                chat.showAskCard(question, options, multi)
+            } else {
+                askChoice(question, options, multi)
+            }
+        }
 
     fun attach() {
         try {
@@ -57,20 +65,35 @@ class ApprovalUi(private val activity: Activity) {
      */
     private suspend fun askChoice(
         question: String,
-        options: List<String>
+        options: List<String>,
+        multiSelect: Boolean = false
     ): String? = withContext(Dispatchers.Main) {
         if (activity.isFinishing || activity.isDestroyed) {
             return@withContext null
         }
         val answer = CompletableDeferred<String?>()
-        val dialog = AlertDialog.Builder(
+        val picked = BooleanArray(options.size)
+        val builder = AlertDialog.Builder(
             activity,
             android.R.style.Theme_Material_Dialog_Alert
-        )
-            .setTitle(question)
-            .setItems(options.toTypedArray()) { _, which ->
+        ).setTitle(question)
+        if (multiSelect) {
+            builder.setMultiChoiceItems(
+                options.toTypedArray(), picked
+            ) { _, which, checked -> picked[which] = checked }
+            builder.setPositiveButton("Submit") { _, _ ->
+                val chosen = options.filterIndexed { i, _ -> picked[i] }
+                answer.complete(
+                    if (chosen.isEmpty()) null
+                    else chosen.joinToString(", ")
+                )
+            }
+        } else {
+            builder.setItems(options.toTypedArray()) { _, which ->
                 answer.complete(options.getOrNull(which))
             }
+        }
+        val dialog = builder
             .setNegativeButton("Cancel") { _, _ ->
                 answer.complete(null)
             }

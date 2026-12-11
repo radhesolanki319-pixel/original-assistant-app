@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -22,6 +25,7 @@ import com.radhe.assistant.voice.VoiceEngine
 import com.radhe.assistant.voice.WakeWordEngine
 import android.speech.RecognizerIntent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1251,10 +1255,147 @@ class ChatActivity : Activity() {
         }
     }
 
+    /**
+     * Form card (GenUI, user order 2026-12-11): Jenna sawal
+     * puche toh chat ke andar saaf card — sawal, gole radio
+     * (ek chunna) ya tick checkbox (kai chunna), Submit button.
+     * Submit par jawab agent ko milta hai, kaam aage badhta hai.
+     */
+    suspend fun showAskCard(
+        question: String,
+        options: List<String>,
+        multiSelect: Boolean
+    ): String? = withContext(Dispatchers.Main) {
+        if (isFinishing || isDestroyed) return@withContext null
+        val answer = CompletableDeferred<String?>()
+        try {
+            val card = LinearLayout(this@ChatActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = Theme.card(36f)
+                setPadding(40, 36, 40, 36)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = 12
+                    bottomMargin = 12
+                    marginEnd = 60
+                }
+            }
+            card.addView(TextView(this@ChatActivity).apply {
+                text = question
+                textSize = 18f
+                setTextColor(Theme.textPrimary)
+            })
+            card.addView(TextView(this@ChatActivity).apply {
+                text = if (multiSelect) {
+                    "Pick one or more"
+                } else {
+                    "Pick one"
+                }
+                textSize = 13f
+                setTextColor(Theme.textMuted)
+                setPadding(0, 8, 0, 16)
+            })
+            val picked = BooleanArray(options.size)
+            var pickedOne = -1
+            val submit = Button(this@ChatActivity).apply {
+                text = "Submit"
+                isAllCaps = false
+                textSize = 17f
+                isEnabled = false
+                alpha = 0.5f
+                setTextColor(Theme.textPrimary)
+                background = Theme.rounded(Theme.accent, 28f)
+                setPadding(36, 30, 36, 30)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = 24 }
+            }
+            fun refreshSubmit() {
+                val ready = if (multiSelect) {
+                    picked.any { it }
+                } else {
+                    pickedOne >= 0
+                }
+                submit.isEnabled = ready
+                submit.alpha = if (ready) 1f else 0.5f
+            }
+            if (multiSelect) {
+                options.forEachIndexed { index, option ->
+                    card.addView(CheckBox(this@ChatActivity).apply {
+                        text = option
+                        textSize = 17f
+                        setTextColor(Theme.textPrimary)
+                        setPadding(8, 18, 8, 18)
+                        setOnCheckedChangeListener { _, checked ->
+                            picked[index] = checked
+                            refreshSubmit()
+                        }
+                    })
+                }
+            } else {
+                val group = RadioGroup(this@ChatActivity).apply {
+                    orientation = RadioGroup.VERTICAL
+                }
+                options.forEachIndexed { index, option ->
+                    group.addView(RadioButton(this@ChatActivity).apply {
+                        text = option
+                        textSize = 17f
+                        setTextColor(Theme.textPrimary)
+                        setPadding(8, 18, 8, 18)
+                        id = index + 1
+                    })
+                }
+                group.setOnCheckedChangeListener { _, checkedId ->
+                    pickedOne = checkedId - 1
+                    refreshSubmit()
+                }
+                card.addView(group)
+            }
+            submit.setOnClickListener {
+                val chosen = if (multiSelect) {
+                    options.filterIndexed { i, _ -> picked[i] }
+                } else {
+                    listOfNotNull(options.getOrNull(pickedOne))
+                }
+                if (chosen.isEmpty()) return@setOnClickListener
+                for (i in 0 until card.childCount) {
+                    card.getChildAt(i).isEnabled = false
+                }
+                submit.text = "Submitted: " + chosen.joinToString(", ")
+                answer.complete(chosen.joinToString(", "))
+            }
+            card.addView(submit)
+            val cancel = Button(this@ChatActivity).apply {
+                text = "Cancel"
+                isAllCaps = false
+                textSize = 15f
+                setTextColor(Theme.textMuted)
+                background = null
+                setOnClickListener {
+                    for (i in 0 until card.childCount) {
+                        card.getChildAt(i).isEnabled = false
+                    }
+                    submit.text = "Cancelled"
+                    answer.complete(null)
+                }
+            }
+            card.addView(cancel)
+            messagesBox.addView(card)
+            scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
+        } catch (error: Throwable) {
+            CrashRecorder.record(this@ChatActivity, "Chat.askCard", error)
+            return@withContext null
+        }
+        answer.await()
+    }
+
     private fun paintBubble(bubble: TextView?, text: String) {
         try {
             // Mood tag kabhi dikhega nahi — streaming/history dono par jaal.
-            bubble?.text = JennaPersona.stripAllMoodTags(text)
+            bubble?.text = JennaPersona.cleanForChat(text)
             scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
         } catch (ignored: Throwable) {
         }
@@ -1264,7 +1405,7 @@ class ChatActivity : Activity() {
         return try {
             val bubble = TextView(this).apply {
                 this.text = if (fromUser) text
-                else JennaPersona.stripAllMoodTags(text)
+                else JennaPersona.cleanForChat(text)
                 textSize = 16f
                 // Der tak dabao toh bulbula copy — galti ki
                 // wajah ya jawab aage bhejne ke kaam aayega.

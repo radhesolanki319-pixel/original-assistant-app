@@ -155,10 +155,14 @@ object DialogGateMutex {
 object AskUserGate {
 
     @Volatile
-    var handler: (suspend (question: String, options: List<String>) -> String?)? =
+    var handler: (suspend (question: String, options: List<String>, multiSelect: Boolean) -> String?)? =
         null
 
-    suspend fun request(question: String, options: List<String>): String? {
+    suspend fun request(
+        question: String,
+        options: List<String>,
+        multiSelect: Boolean = false
+    ): String? {
         val current = handler ?: return null
         return try {
             DialogGateMutex.mutex.withLock {
@@ -166,7 +170,7 @@ object AskUserGate {
                     null
                 } else {
                     withTimeoutOrNull(TIMEOUT_MS) {
-                        current(question, options)
+                        current(question, options, multiSelect)
                     }
                 }
             }
