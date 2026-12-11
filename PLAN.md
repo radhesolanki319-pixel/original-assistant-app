@@ -1364,3 +1364,41 @@ install, Jenna ka pehla jawab/chehra/awaaz, aur ab Settings
 me video model bhar kar "video banao" + play_video, aur
 tool_search wala kaam. Naya APK alag se nahi bheja gaya
 (ek-baar-me-sab niyam). Phone saboot par fix pehle.
+
+## 44. Code chalana + recording + download (v44, 2026-12-11 16:33 run)
+
+(v43 Settings safai pehle ke commit me ho chuki thi.)
+
+- **javascript_run** (Hermes code_execution ka phone roop):
+  chhupa WebView sandbox — network har request par roka,
+  file/content access band, storage band. Code async
+  function me chalta hai, `return` = natija, console.log
+  pakda jata hai. Samay seema 1–30s, natija 12k kata.
+  Har baar anumati dabbe me code dikhakar, "ek baar haan"
+  yaad is par nahi. Terminal power switch is par lagta hai.
+- **record_audio**: mic se 1–60 second recording
+  workspace/recordings me .m4a (anumati ke turant baad
+  shuru — dabbe me saaf likha). Mic anumati na ho toh
+  chalu karne ka tareeka jawab me. Rukne par aadhi file
+  saaf. transcribe_file se likhai ban sakti hai. Voice
+  power switch lagta hai.
+- **download_file**: https file workspace/downloads me,
+  50 MB seema, .part se atomic, maujooda file upar se
+  kabhi nahi (naam ke peeche -1, -2). Har redirect par
+  https + ghar/local pata (127.0.0.1, 192.168.x, .local)
+  jaanch — app ke apne gateway tak is raaste se koi
+  nahi pahunchega. Web power switch lagta hai.
+- Teeno subagent aur MCP server ke liye band.
+- versionCode 44 / 0.44.0 — purane ke upar install hoga.
+
+**Jaanch:** saari 73 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 636 classes, sirf purani onBackPressed
+warning. Saaf key grep: 0. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — jo taaza APK mile uska
+install, Jenna ka pehla jawab/chehra/awaaz, aur ab
+"JavaScript me 123*456 chalao", "10 second record karo",
+koi https file download — teeno par anumati dabba.
+Naya APK alag se nahi bheja gaya (ek-baar-me-sab niyam).
+Phone saboot par fix pehle.

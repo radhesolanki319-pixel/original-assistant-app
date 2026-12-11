@@ -128,6 +128,9 @@ class BuiltinToolRegistry(
             CheckpointListTool(appContext),
             CheckpointRollbackTool(appContext, workspace),
             TerminalRunTool(appContext),
+            JavascriptRunTool(appContext),
+            RecordAudioTool(appContext),
+            DownloadFileTool(appContext),
             ProcessListTool(),
             ProcessOutputTool(),
             ProcessKillTool()
@@ -192,6 +195,7 @@ class BuiltinToolRegistry(
             "session_import"
         ) -> "file"
         toolName == "web_search" || toolName == "web_fetch" ||
+            toolName == "download_file" ||
             toolName == "open_url" || toolName.startsWith("browser_") -> "web"
         toolName.startsWith("memory_") ||
             toolName.startsWith("learning_") -> "memory"
@@ -199,9 +203,11 @@ class BuiltinToolRegistry(
         toolName == "show_image" || toolName == "image_generate" ||
             toolName == "video_generate" || toolName == "play_video" -> "photo"
         toolName == "speak" || toolName == "stop_speaking" ||
-            toolName == "transcribe_file" -> "voice"
+            toolName == "transcribe_file" ||
+            toolName == "record_audio" -> "voice"
         toolName.startsWith("skill_") -> "skills"
-        toolName == "terminal_run" || toolName.startsWith("process_") -> "terminal"
+        toolName == "terminal_run" || toolName.startsWith("process_") ||
+            toolName == "javascript_run" -> "terminal"
         else -> null
     }
 

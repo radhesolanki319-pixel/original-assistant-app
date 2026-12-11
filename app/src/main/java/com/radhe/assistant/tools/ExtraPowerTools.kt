@@ -1,0 +1,559 @@
+package com.radhe.assistant.tools
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.InetAddress
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Hermes ke bache hue auzaaron ke phone roop (v44):
+ * javascript_run (code_execution), record_audio,
+ * download_file. Teeno par har baar anumati — "ek baar
+ * haan" yaad in par nahi lagti, kyunki har baar kaam
+ * alag hota hai (code / mic / pata).
+ */
+
+/**
+ * JavaScript chalana — chhupa WebView sandbox.
+ * Network band (har request roki jati hai), file/content
+ * access band, koi storage nahi. Code async function ke
+ * andar chalta hai: `return` se natija, console.log
+ * pakda jata hai. Samay seema par WebView band.
+ */
+class JavascriptRunTool(private val context: Context) : Tool {
+    override val name = "javascript_run"
+    override val description =
+        "Run JavaScript code in a sandbox (no network, no " +
+            "files) for calculations and data work. The code " +
+            "runs inside an async function: use return for " +
+            "the result, console.log is captured. Python is " +
+            "not available on the phone; this is the code " +
+            "execution tool."
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"code":{"type":"string","description":"JavaScript code; use return for the result"},""" +
+            """"timeout_seconds":{"type":"integer","description":"1-30, default 10"}},""" +
+            """"required":["code"]}"""
+    override val needsApproval = true
+    override val rememberApproval = false
+
+    override fun approvalSummary(argsJson: String): String {
+        val code = ToolArgs.string(ToolArgs.parse(argsJson), "code")
+            .trim().replace(Regex("\\s+"), " ")
+        return "Run this JavaScript (no network/files): " +
+            code.take(200)
+    }
+
+    override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val code = ToolArgs.string(args, "code")
+        if (code.isBlank()) return "Code khaali hai — chalane ko kuch nahi."
+        if (code.length > 50_000) {
+            return "Code bahut lamba hai (50,000 akshar seema)."
+        }
+        val timeoutSec = ToolArgs.long(args, "timeout_seconds", 10)
+            .coerceIn(1, 30)
+        val wrapped = """
+            (async function() {
+              var __logs = [];
+              function __fmt(v) {
+                try {
+                  var s = JSON.stringify(v);
+                  return s === undefined ? String(v) : s;
+                } catch (e) { return String(v); }
+              }
+              console.log = console.info = console.warn =
+                console.error = function() {
+                  __logs.push(Array.prototype.map.call(
+                    arguments, __fmt).join(' '));
+                };
+              try {
+                var __result = await (async function() {
+            $code
+                })();
+                var __out = __result === undefined
+                  ? '(no return value)' : __fmt(__result);
+                AndroidBridge.done(
+                  (__logs.length
+                    ? __logs.join('\n') + '\n' : '') + __out);
+              } catch (e) {
+                AndroidBridge.done(
+                  (__logs.length
+                    ? __logs.join('\n') + '\n' : '') +
+                  'Error: ' + (e && e.stack ? e.stack : e));
+              }
+            })();
+        """.trimIndent()
+        return try {
+            val result = runInWebView(wrapped, timeoutSec * 1000)
+            result.take(12_000)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            "JavaScript nahi chala: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun runInWebView(
+        script: String,
+        timeoutMs: Long
+    ): String = suspendCancellableCoroutine { cont ->
+        val mainHandler = Handler(Looper.getMainLooper())
+        val finished = AtomicBoolean(false)
+        var webView: WebView? = null
+
+        fun finish(text: String) {
+            if (!finished.compareAndSet(false, true)) return
+            mainHandler.post {
+                try {
+                    webView?.stopLoading()
+                    webView?.destroy()
+                } catch (ignored: Throwable) {
+                }
+                webView = null
+            }
+            if (cont.isActive) cont.resume(text)
+        }
+
+        val timeout = Runnable {
+            finish(
+                "Samay seema khatam — code ${timeoutMs / 1000} " +
+                    "second me pura nahi hua, rok diya gaya."
+            )
+        }
+        mainHandler.postDelayed(timeout, timeoutMs)
+
+        cont.invokeOnCancellation {
+            mainHandler.removeCallbacks(timeout)
+            if (finished.compareAndSet(false, true)) {
+                mainHandler.post {
+                    try {
+                        webView?.stopLoading()
+                        webView?.destroy()
+                    } catch (ignored: Throwable) {
+                    }
+                    webView = null
+                }
+            }
+        }
+
+        mainHandler.post {
+            try {
+                val view = WebView(context)
+                webView = view
+                view.settings.javaScriptEnabled = true
+                view.settings.allowFileAccess = false
+                view.settings.allowContentAccess = false
+                view.settings.domStorageEnabled = false
+                view.settings.blockNetworkLoads = true
+                view.addJavascriptInterface(
+                    object {
+                        @JavascriptInterface
+                        fun done(text: String) {
+                            mainHandler.removeCallbacks(timeout)
+                            finish(text)
+                        }
+                    },
+                    "AndroidBridge"
+                )
+                view.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse = WebResourceResponse(
+                        "text/plain", "utf-8",
+                        ByteArrayInputStream(ByteArray(0))
+                    )
+
+                    override fun onPageFinished(
+                        view: WebView?,
+                        url: String?
+                    ) {
+                        try {
+                            view?.evaluateJavascript(script, null)
+                        } catch (error: Throwable) {
+                            mainHandler.removeCallbacks(timeout)
+                            finish(
+                                "JavaScript nahi chala: " +
+                                    (error.message
+                                        ?: error.javaClass.simpleName)
+                            )
+                        }
+                    }
+                }
+                view.loadDataWithBaseURL(
+                    "about:blank", "<html><body></body></html>",
+                    "text/html", "utf-8", null
+                )
+            } catch (error: Throwable) {
+                mainHandler.removeCallbacks(timeout)
+                finish(
+                    "JavaScript sandbox nahi khula: " +
+                        (error.message ?: error.javaClass.simpleName)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Mic se awaaz record karna — workspace/recordings me .m4a.
+ * Anumati ke turant baad recording shuru hoti hai; file
+ * transcribe_file se likhai me badli ja sakti hai.
+ */
+class RecordAudioTool(private val context: Context) : Tool {
+    override val name = "record_audio"
+    override val description =
+        "Record the microphone for a few seconds and save " +
+            "it as an .m4a file in workspace/recordings. " +
+            "Recording starts right after the user approves. " +
+            "Use transcribe_file afterwards to turn it into text."
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"seconds":{"type":"integer","description":"1-60, default 10"}}}"""
+    override val needsApproval = true
+    override val rememberApproval = false
+
+    override fun approvalSummary(argsJson: String): String {
+        val seconds = ToolArgs.long(
+            ToolArgs.parse(argsJson), "seconds", 10
+        ).coerceIn(1, 60)
+        return "Record the microphone for $seconds seconds? " +
+            "Recording starts as soon as you tap Yes."
+    }
+
+    override suspend fun run(argsJson: String): String {
+        val seconds = ToolArgs.long(
+            ToolArgs.parse(argsJson), "seconds", 10
+        ).coerceIn(1, 60)
+        if (context.checkSelfPermission(
+                Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return "Mic ki anumati nahi mili hai. Phone ki " +
+                "Settings > Apps > Jenna > Permissions me " +
+                "Microphone chalu karo, phir dobara bolo."
+        }
+        val workspace = Workspace(context)
+        val dir = File(workspace.root, "recordings")
+        try {
+            if (!dir.exists()) dir.mkdirs()
+        } catch (ignored: Throwable) {
+        }
+        val stamp = SimpleDateFormat(
+            "yyyyMMdd-HHmmss", Locale.US
+        ).format(Date())
+        val target = File(dir, "voice-$stamp.m4a")
+        val part = File(dir, "voice-$stamp.m4a.part")
+
+        var recorder: MediaRecorder? = null
+        return try {
+            recorder = if (Build.VERSION.SDK_INT >= 31) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(
+                MediaRecorder.OutputFormat.MPEG_4
+            )
+            recorder.setAudioEncoder(
+                MediaRecorder.AudioEncoder.AAC
+            )
+            recorder.setAudioSamplingRate(44_100)
+            recorder.setAudioEncodingBitRate(128_000)
+            recorder.setOutputFile(part.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            delay(seconds * 1000)
+            try {
+                recorder.stop()
+            } catch (ignored: Throwable) {
+                // Bahut chhoti recording par stop fail ho sakta
+                // hai; file jaanch neeche hogi.
+            }
+            recorder.release()
+            recorder = null
+            if (!part.exists() || part.length() == 0L) {
+                part.delete()
+                "Recording khaali rahi — mic se awaaz nahi aayi. " +
+                    "Dobara koshish karo."
+            } else if (part.renameTo(target)) {
+                "Recording ho gayi: recordings/${target.name} " +
+                    "($seconds second, ${target.length() / 1024} KB). " +
+                    "Likhai chahiye toh transcribe_file chalao."
+            } else {
+                part.delete()
+                "Recording save nahi hui — dobara koshish karo."
+            }
+        } catch (error: CancellationException) {
+            try {
+                recorder?.stop()
+            } catch (ignored: Throwable) {
+            }
+            try {
+                recorder?.release()
+            } catch (ignored: Throwable) {
+            }
+            part.delete()
+            throw error
+        } catch (error: Throwable) {
+            try {
+                recorder?.release()
+            } catch (ignored: Throwable) {
+            }
+            part.delete()
+            "Recording nahi hui: " +
+                (error.message ?: error.javaClass.simpleName)
+        }
+    }
+}
+
+/**
+ * Internet se file workspace me laana. Sirf https, har
+ * redirect par wahi jaanch, ghar/local pate (127.0.0.1,
+ * 192.168.x aadi) mana — app ke apne gateway tak is
+ * raaste se koi nahi pahunchega. 50 MB seema, .part se
+ * atomic, maujooda file kabhi upar se nahi likhi jati.
+ */
+class DownloadFileTool(private val context: Context) : Tool {
+    override val name = "download_file"
+    override val description =
+        "Download a file from an https URL into the " +
+            "workspace (default workspace/downloads). " +
+            "Max 50 MB. Use when the user asks to save a " +
+            "file, document or media from a link."
+    override val parametersJson =
+        """{"type":"object","properties":{""" +
+            """"url":{"type":"string","description":"https URL of the file"},""" +
+            """"path":{"type":"string","description":"Optional save path inside the workspace"}},""" +
+            """"required":["url"]}"""
+    override val needsApproval = true
+    override val rememberApproval = false
+
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val url = ToolArgs.string(args, "url").trim()
+        val path = ToolArgs.string(args, "path").trim()
+        return "Download this file into the workspace" +
+            (if (path.isNotBlank()) " as $path" else "") +
+            ": $url"
+    }
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) {
+            val args = ToolArgs.parse(argsJson)
+            var url = ToolArgs.string(args, "url").trim()
+            val pathArg = ToolArgs.string(args, "path").trim()
+            if (!url.startsWith("https://", ignoreCase = true)) {
+                return@withContext "Sirf https pata chalega — " +
+                    "yeh pata surakshit nahi hai: $url"
+            }
+            val workspace = Workspace(context)
+            val client = OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            try {
+                var hops = 0
+                var finalText: String? = null
+                while (finalText == null) {
+                    val host = try {
+                        java.net.URI(url).host ?: ""
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                    if (host.isBlank() || isPrivateHost(host)) {
+                        finalText = "Yeh pata ghar/local network " +
+                            "ka lagta hai — download mana hai: $url"
+                        break
+                    }
+                    // Ek koshish: ya redirect ka naya pata,
+                    // ya antim natija (safalta/gakti text).
+                    val (redirect, done) = attempt(
+                        client, workspace, url, pathArg
+                    )
+                    if (done != null) {
+                        finalText = done
+                    } else if (redirect != null) {
+                        if (++hops > 5) {
+                            finalText = "Bahut zyada redirect — " +
+                                "download rok diya."
+                        } else if (!redirect.startsWith(
+                                "https://", ignoreCase = true
+                            )
+                        ) {
+                            finalText = "Redirect asurakshit " +
+                                "(https nahi) pate par ja raha " +
+                                "tha — rok diya."
+                        } else {
+                            url = redirect
+                        }
+                    } else {
+                        finalText = "Download pura nahi hua."
+                    }
+                }
+                finalText ?: "Download pura nahi hua."
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                "Download nahi hua: " +
+                    (error.message ?: error.javaClass.simpleName)
+            }
+        }
+
+    /**
+     * Ek HTTP koshish. Natija joda: (redirectPata, antimText)
+     * — dono me se ek hi bhara hota hai.
+     */
+    private fun attempt(
+        client: OkHttpClient,
+        workspace: Workspace,
+        url: String,
+        pathArg: String
+    ): Pair<String?, String?> {
+        val request = Request.Builder().url(url)
+            .header("User-Agent", "Jenna/1.0")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code in 300..399) {
+                val location =
+                    response.header("Location")?.trim()
+                        ?: return null to
+                            "Server ne redirect diya par naya " +
+                                "pata nahi diya."
+                val next = try {
+                    java.net.URI(url).resolve(location).toString()
+                } catch (ignored: Throwable) {
+                    location
+                }
+                return next to null
+            }
+            if (!response.isSuccessful) {
+                return null to "Download nahi hua (server " +
+                    "jawab ${response.code}). Pata jaanch kar " +
+                    "dobara bolo."
+            }
+            val body = response.body
+                ?: return null to "Server ne khaali jawab diya."
+            val declared = body.contentLength()
+            if (declared > MAX_BYTES) {
+                return null to "File bahut badi hai " +
+                    "(${declared / 1_000_000} MB) — seema " +
+                    "50 MB hai."
+            }
+            val fileName = pathArg.ifBlank {
+                val fromUrl = url.substringBefore('?')
+                    .substringAfterLast('/')
+                    .ifBlank { "download.bin" }
+                "downloads/" + fromUrl.replace(
+                    Regex("[^A-Za-z0-9._-]"), "_"
+                )
+            }
+            var target = workspace.resolve(fileName)
+                ?: return null to "Save ka raasta workspace " +
+                    "ke bahar ja raha hai — mana hai."
+            if (target.exists()) {
+                val base = target.nameWithoutExtension
+                val ext = target.extension
+                var n = 1
+                do {
+                    val candidate = if (ext.isBlank()) {
+                        "$base-$n"
+                    } else {
+                        "$base-$n.$ext"
+                    }
+                    target = File(target.parentFile, candidate)
+                    n++
+                } while (target.exists() && n < 100)
+            }
+            try {
+                target.parentFile?.mkdirs()
+            } catch (ignored: Throwable) {
+            }
+            val part = File(target.parentFile, target.name + ".part")
+            var total = 0L
+            var tooBig = false
+            body.byteStream().use { input ->
+                part.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_BYTES) {
+                            tooBig = true
+                            break
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (tooBig) {
+                part.delete()
+                return null to "File 50 MB se badi nikli — " +
+                    "download rok kar aadhi file hata di."
+            }
+            if (!part.renameTo(target)) {
+                part.delete()
+                return null to "File save nahi hui — dobara " +
+                    "koshish karo."
+            }
+            val type = body.contentType()?.toString() ?: "unknown"
+            return null to "Download ho gaya: " +
+                "${workspace.relative(target)} " +
+                "(${total / 1024} KB, $type)."
+        }
+    }
+
+    /** Ghar/local pate ki pehchan — naam resolve karke. */
+    private fun isPrivateHost(host: String): Boolean = try {
+        val lower = host.lowercase(Locale.US)
+        if (lower == "localhost" || lower.endsWith(".local")) {
+            true
+        } else {
+            InetAddress.getAllByName(host).any { address ->
+                address.isLoopbackAddress ||
+                    address.isSiteLocalAddress ||
+                    address.isLinkLocalAddress ||
+                    address.isAnyLocalAddress
+            }
+        }
+    } catch (ignored: Throwable) {
+        // Naam resolve hi na ho toh aage badhne ka matlab
+        // nahi — surakshit taraf raho.
+        true
+    }
+
+    private companion object {
+        const val MAX_BYTES = 50L * 1024 * 1024
+    }
+}
