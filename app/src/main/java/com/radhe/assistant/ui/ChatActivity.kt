@@ -53,6 +53,16 @@ class ChatActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
 
+    /**
+     * History paint ki peedhi: naya message / nayi chat / purani
+     * chat khulne par badh jati hai. Peeche se aayi purani
+     * history uske baad paint nahi hogi — warna wake-word ya
+     * turant bheje message ke neeche purane bulbule ulta-seedha
+     * jud jate the.
+     */
+    @Volatile
+    private var historyGeneration = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -261,6 +271,9 @@ class ChatActivity : Activity() {
         }
         input = EditText(this).apply {
             hint = "Message"
+            // Lamba message likhne par dabba badhe, phir ghume.
+            isSingleLine = false
+            maxLines = 4
             setHintTextColor(Theme.textMuted)
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 28f)
@@ -303,6 +316,7 @@ class ChatActivity : Activity() {
 
     /** Purani baatcheet dikhao — peeche se, jaal ke saath. */
     private fun loadHistory() {
+        val generation = ++historyGeneration
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
@@ -310,6 +324,9 @@ class ChatActivity : Activity() {
                     val sessionId = app.sessions.currentSessionId()
                     app.sessions.recentMessages(sessionId, 50)
                 }
+                // Beech me naya message/chat ho gaya toh yeh
+                // purani paint chhod do — kram nahi bigdega.
+                if (generation != historyGeneration) return@launch
                 for (row in rows) {
                     if (row.role == "user" || row.role == "assistant") {
                         addBubble(row.content, fromUser = row.role == "user")
@@ -325,6 +342,7 @@ class ChatActivity : Activity() {
 
     /** Nayi baatcheet: chalta turn roko, screen saaf, naya session. */
     private fun startNewChat() {
+        historyGeneration++
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
@@ -400,6 +418,7 @@ class ChatActivity : Activity() {
 
     /** Chuni baatcheet chalu karo aur uske message dikhao. */
     private fun openChat(sessionId: Long) {
+        historyGeneration++
         scope.launch {
             try {
                 val app = AssistantApp.from(this@ChatActivity)
@@ -484,6 +503,7 @@ class ChatActivity : Activity() {
     private fun sendCurrentMessage() {
         val text = input.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
+        historyGeneration++
         input.setText("")
         addBubble(text, fromUser = true)
 
@@ -644,6 +664,24 @@ class ChatActivity : Activity() {
             val bubble = TextView(this).apply {
                 this.text = text
                 textSize = 16f
+                // Der tak dabao toh bulbula copy — galti ki
+                // wajah ya jawab aage bhejne ke kaam aayega.
+                setOnLongClickListener { view ->
+                    try {
+                        val clipboard = getSystemService(
+                            android.content.ClipboardManager::class.java
+                        )
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "Jenna", (view as TextView).text
+                            )
+                        )
+                        paintStatus("Copy ho gaya.")
+                        view.postDelayed({ paintStatus("") }, 1500L)
+                    } catch (ignored: Throwable) {
+                    }
+                    true
+                }
                 setTextColor(Theme.textPrimary)
                 background = Theme.bubble(
                     if (fromUser) Theme.userBubble else Theme.agentBubble

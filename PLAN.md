@@ -855,3 +855,35 @@ pehla jawab, chehra/awaaz, mood badalna. v23 APK alag se
 nahi bheja (ek baar me sab wala niyam; v22 abhi gaya hai) —
 phone parakh ke jawab ke saath ek saath jayega, ya user
 maange toh turant. Phone saboot par fix pehle.
+
+## 29. Phone-test se pehle ki mazbooti (2026-12-11 subah, 09:03 run)
+
+- **History race jaal**: peeche se aayi purani baatcheet ab
+  naya message / nayi chat / purani chat khulne ke baad paint
+  nahi hoti (peedhi ginati) — wake-word ya turant bheje
+  message ke neeche purane bulbule ulta-seedha nahi judenge.
+- **Rotation par turn nahi marega**: ChatActivity par
+  configChanges (orientation/screenSize/keyboardHidden) —
+  phone ghumane se chalta jawab nahi katega.
+- **Tool round seema imaandar**: 8 round par ruke toh "kaam
+  lamba ho gaya, aakhri kadam pura nahi hua, aage badho bolo"
+  — pehle khaali jawab ka jhootha sandesh ja sakta tha.
+  Mood tag ab model ko tool-round me wapas bhi nahi jata.
+- **Chhoti safai**: retry sthiti me ladki grammar ("karti hu"),
+  bridge/cloud/plugin tools ki saaf sthiti linein, bulbula
+  der tak dabane se copy, Message dabba lamba likhne par
+  4 line tak badhta hai.
+- versionCode 24 / 0.24.0 — purane ke upar install hoga.
+  Antigravity (agy) se dusri rai ki koshish interrupted rahi,
+  kaam khud ke audit par hua.
+
+**Jaanch:** saari 60 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, asal dependency jars) se
+compile — exit 0, 517 classes, sirf purani onBackPressed
+warning. CI APK push ke baad.
+
+**WAITING_USER:** phone parakh — v22/v23/v24 me se jo taaza
+mile uska install, Jenna ka pehla jawab, chehra/awaaz, mood
+badalna. Naya APK alag se nahi bheja gaya (ek baar me sab
+wala niyam) — phone parakh ke jawab ke saath ek saath jayega,
+ya user maange toh turant. Phone saboot par fix pehle.

@@ -245,11 +245,23 @@ class AssistantAgent(
                 val answer = JennaPersona.stripAllMoodTags(
                     fullText.toString()
                 ).trim()
-                val finalText = if (answer.isEmpty()) {
-                    "Model ne khaali jawab diya. Ek baar phir koshish karo, " +
-                        "ya Settings me model jaancho."
-                } else {
-                    answer
+                // Tool round ki seema par ruke hain toh imaandari se
+                // batao — aakhri tool maang chalayi nahi gayi hai,
+                // "khaali jawab" kehna jhooth hoga.
+                val hitToolLimit = result.toolCalls.isNotEmpty()
+                val finalText = when {
+                    hitToolLimit && answer.isEmpty() ->
+                        "Kaam lamba ho gaya, isliye yahi ruk gayi — " +
+                            "aakhri kadam abhi pura nahi hua. " +
+                            "\"Aage badho\" bolo toh wahi se jaari karungi."
+                    hitToolLimit ->
+                        answer + "\n\n(Kaam lamba ho gaya, isliye yahi " +
+                            "ruk gayi — aakhri kadam abhi pura nahi " +
+                            "hua. \"Aage badho\" bolo toh jaari karungi.)"
+                    answer.isEmpty() ->
+                        "Model ne khaali jawab diya. Ek baar phir koshish karo, " +
+                            "ya Settings me model jaancho."
+                    else -> answer
                 }
                 sessions.saveMessage(sessionId, ROLE_ASSISTANT, finalText)
                 if (history.isEmpty()) {
@@ -266,7 +278,9 @@ class AssistantAgent(
             messages.add(
                 ChatMessage(
                     role = ROLE_ASSISTANT,
-                    content = result.text,
+                    // Mood tag model ko wapas nahi jata — warna
+                    // woh beech me tag dohrane lagta hai.
+                    content = JennaPersona.stripAllMoodTags(result.text),
                     toolCalls = result.toolCalls
                 )
             )
@@ -630,7 +644,7 @@ class AssistantAgent(
                         listOf("HTTP 500", "HTTP 502",
                             "HTTP 503", "HTTP 504").any { it in message })
                 if (!retryable) throw error
-                onStatus("Server atka hai, thodi der me phir koshish karta hu…")
+                onStatus("Server atka hai, thodi der me phir koshish karti hu…")
                 delay(if (attempt == 1) 2_000L else 5_000L)
             }
         }
@@ -684,6 +698,8 @@ class AssistantAgent(
     private fun statusLine(toolName: String): String =
         if (toolName.startsWith("mcp__")) {
             "Bahari server ka kaam chala rahi hu…"
+        } else if (toolName.startsWith("plugin__")) {
+            "Plugin ka kaam chala rahi hu…"
         } else when (toolName) {
         "list_files" -> "Files dekh rahi hu…"
         "read_file" -> "File padh rahi hu…"
@@ -754,6 +770,9 @@ class AssistantAgent(
         "backup_create" -> "Backup bana rahi hu…"
         "backup_list" -> "Backup suchi dekh rahi hu…"
         "backup_restore" -> "Backup wapas la rahi hu…"
+        "bridge_send" -> "Bridge par kaam bhej rahi hu…"
+        "bridge_check" -> "Bridge ka jawab dekh rahi hu…"
+        "cloud_run" -> "Cloud par kaam chala rahi hu…"
         else -> "Kaam kar rahi hu…"
     }
 
