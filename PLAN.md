@@ -2271,3 +2271,44 @@ CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 71. Store load seema-band + chup-chaap kho jana band (v70, 2026-12-12 18:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mile aur band kiye:
+
+- **Store load seema-band**: goals/kanban/learnings/MCP-cache
+  file restore ya haath se badi ho toh load hazaaron item aur
+  MB-lambe field memory (aur goals/seekh system prompt) me
+  ghusa sakta tha — save par seema thi, load par nahi. Ab
+  scan + har field seema-band, seema wahi jo add()/save()
+  lagate hain (goal 30, card 500, seekh aakhri 200, MCP
+  8 server × 40 tool). Cron load ke field bhi seema-band
+  (title/prompt/result/interval).
+- **Seema par chup-chaap kho jana band**: 31va goal / 501va
+  card pehle "rakha gaya / lag gaya" bolkar asal me kho jata
+  tha (save seema par kaat deta tha). Ab sabse purana pura
+  goal/card hatakar jagah banti hai; koi pura na ho toh
+  imaandar mana. Kanban id overflow (Long.MAX) bhi band.
+- **MCP schema seema-band**: bahari server ka 20k se bada
+  tool schema har turn model ko jata tha — ab khaali schema
+  (kata JSON kabhi nahi). Tool suchi scan adhiktam 200,
+  natije ke tukde adhiktam 50.
+- **Cron samay overflow band**: restore file me nextRunAt
+  bahut bada ho toh deri ka ghataav negative hokar kaam
+  turant chal padta tha — ab adhiktam ek saal ki deri.
+- versionCode 70 / 0.70.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 679 classes, sirf purani warnings.
+boundedSchema + cron deri ka alag test pass 9/9.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

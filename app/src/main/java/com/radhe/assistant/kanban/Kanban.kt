@@ -57,9 +57,13 @@ object KanbanStore {
         if (!f.exists()) {
             emptyList()
         } else {
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000)).jsonArray.mapNotNull { el ->
+            // Seema-band scan + field (restore/haath se bani badi
+            // file ke liye); seema wahi jo add()/save() lagate hain.
+            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
+                .jsonArray.take(MAX_CARDS).mapNotNull { el ->
                 val obj = el.jsonObject
-                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: ""
+                val title = (obj["title"]?.jsonPrimitive?.contentOrNull ?: "")
+                    .take(200)
                 if (title.isBlank()) {
                     null
                 } else {
@@ -67,7 +71,8 @@ object KanbanStore {
                         id = obj["id"]?.jsonPrimitive?.contentOrNull
                             ?.toLongOrNull() ?: 0L,
                         title = title,
-                        note = obj["note"]?.jsonPrimitive?.contentOrNull ?: "",
+                        note = (obj["note"]?.jsonPrimitive
+                            ?.contentOrNull ?: "").take(1000),
                         column = normalizeColumn(
                             obj["column"]?.jsonPrimitive?.contentOrNull ?: "todo"
                         ),
@@ -106,16 +111,34 @@ object KanbanStore {
         }
     }
 
+    /**
+     * Naya card. Seema (500) par sabse purana "Ho gaya" card
+     * hatakar jagah banti hai; koi pura card na ho toh null —
+     * pehle naya card chup-chaap kho jata tha aur jawab jhootha
+     * "lag gaya" aata tha.
+     */
     @Synchronized
     fun add(
         context: Context,
         title: String,
         note: String,
         column: String
-    ): KanbanCard {
-        val cards = load(context)
+    ): KanbanCard? {
+        val cards = load(context).toMutableList()
+        if (cards.size >= MAX_CARDS) {
+            val oldestDone = cards.firstOrNull { it.column == "done" }
+                ?: return null
+            cards.remove(oldestDone)
+        }
+        val maxId = cards.maxOfOrNull { it.id } ?: 0L
         val card = KanbanCard(
-            id = (cards.maxOfOrNull { it.id } ?: 0L) + 1L,
+            // Restore file me id Long.MAX ho toh +1 overflow
+            // hokar negative/dohra id ban sakta tha.
+            id = if (maxId >= Long.MAX_VALUE - 1L) {
+                System.currentTimeMillis()
+            } else {
+                maxId + 1L
+            },
             title = title.trim().take(200),
             note = note.trim().take(1000),
             column = normalizeColumn(column),
@@ -167,7 +190,8 @@ class KanbanAddTool(context: Context) : Tool {
             appContext, title,
             ToolArgs.string(args, "note"),
             ToolArgs.string(args, "column")
-        )
+        ) ?: return "Board bhar gaya hai (500 card, koi pura " +
+            "card bhi nahi) — kuch card hata kar phir lagao."
         return "Card lag gaya (id ${card.id}): '${card.title}' — " +
             KanbanStore.columnLabel(card.column) + "."
     }

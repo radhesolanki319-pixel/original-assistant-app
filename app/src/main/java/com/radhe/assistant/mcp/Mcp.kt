@@ -59,6 +59,23 @@ object McpStore {
         raw.lowercase().replace(Regex("[^a-z0-9_]+"), "_")
             .trim('_').take(24)
 
+    /**
+     * Tool schema seema-band: bahut bada schema har turn model
+     * ko jata hai (kharcha + context phoolna). 20k se bada ho
+     * toh khaali schema — tool phir bhi chalega, model args
+     * description se samjhega. Kata hua JSON kabhi nahi rakha
+     * jata (woh parse hi nahi hota).
+     */
+    fun boundedSchema(raw: String?): String {
+        val schema = raw?.takeIf { it.isNotBlank() }
+            ?: return "{\"type\":\"object\",\"properties\":{}}"
+        return if (schema.length > MAX_SCHEMA_CHARS) {
+            "{\"type\":\"object\",\"properties\":{}}"
+        } else {
+            schema
+        }
+    }
+
     private fun file(context: Context): File {
         val dir = File(context.filesDir, "mcp")
         if (!dir.exists()) dir.mkdirs()
@@ -71,22 +88,31 @@ object McpStore {
         if (!f.exists()) {
             emptyList()
         } else {
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000)).jsonArray.mapNotNull { el ->
+            // Seema-band scan + field (restore/haath se bani badi
+            // cache file ke liye); seema wahi jo save() lagata hai.
+            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
+                .jsonArray.take(MAX_SERVERS).mapNotNull { el ->
                 val obj = el.jsonObject
-                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
-                val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: ""
+                val name = (obj["name"]?.jsonPrimitive?.contentOrNull ?: "")
+                    .take(64)
+                val url = (obj["url"]?.jsonPrimitive?.contentOrNull ?: "")
+                    .take(500)
                 if (name.isBlank() || url.isBlank()) {
                     null
                 } else {
-                    val tools = (obj["tools"] as? JsonArray)?.mapNotNull { t ->
+                    val tools = (obj["tools"] as? JsonArray)
+                        ?.take(MAX_TOOLS)?.mapNotNull { t ->
                         val to = t.jsonObject
-                        val tn = to["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                        val tn = (to["name"]?.jsonPrimitive
+                            ?.contentOrNull ?: "").take(120)
                         if (tn.isBlank()) null else McpToolSpec(
                             originalName = tn,
-                            description = to["description"]
-                                ?.jsonPrimitive?.contentOrNull ?: "",
-                            schemaJson = to["schema"]?.toString()
-                                ?: "{\"type\":\"object\",\"properties\":{}}"
+                            description = (to["description"]
+                                ?.jsonPrimitive?.contentOrNull ?: "")
+                                .take(500),
+                            schemaJson = boundedSchema(
+                                to["schema"]?.toString()
+                            )
                         )
                     } ?: emptyList()
                     McpServer(name, url, tools)
@@ -140,6 +166,7 @@ object McpStore {
 
     const val MAX_SERVERS = 8
     const val MAX_TOOLS = 40
+    const val MAX_SCHEMA_CHARS = 20_000
 }
 
 /** Ek MCP server se JSON-RPC baat — initialize, tools/list, tools/call. */
@@ -166,15 +193,19 @@ class McpClient(
         initialize()
         val result = rpc("tools/list", buildJsonObject {})
         val tools = (result["tools"] as? JsonArray) ?: JsonArray(emptyList())
-        return tools.mapNotNull { el ->
+        // Scan seema-band: ajnabi server hazaaron tool bhej kar
+        // thread/memory nahi phasa sakta; field bhi seema-band.
+        return tools.take(200).mapNotNull { el ->
             val obj = el.jsonObject
-            val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
+            val name = (obj["name"]?.jsonPrimitive?.contentOrNull ?: "")
+                .take(120)
             if (name.isBlank()) null else McpToolSpec(
                 originalName = name,
-                description = obj["description"]?.jsonPrimitive
-                    ?.contentOrNull ?: "",
-                schemaJson = obj["inputSchema"]?.toString()
-                    ?: "{\"type\":\"object\",\"properties\":{}}"
+                description = (obj["description"]?.jsonPrimitive
+                    ?.contentOrNull ?: "").take(500),
+                schemaJson = McpStore.boundedSchema(
+                    obj["inputSchema"]?.toString()
+                )
             )
         }.take(McpStore.MAX_TOOLS)
     }
@@ -194,7 +225,9 @@ class McpClient(
         val isError = result["isError"]?.jsonPrimitive
             ?.contentOrNull?.toBooleanStrictOrNull() ?: false
         val parts = mutableListOf<String>()
-        (result["content"] as? JsonArray)?.forEach { el ->
+        // Tukde seema-band: hazaaron tukde jodkar memory nahi
+        // phulegi (kul text agent loop me waise bhi kata jata hai).
+        (result["content"] as? JsonArray)?.take(50)?.forEach { el ->
             val obj = el.jsonObject
             val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: ""
             when (type) {

@@ -69,14 +69,17 @@ class CronStore(context: Context) {
             (0 until minOf(array.length(), 200)).mapNotNull { i ->
                 try {
                     val o = array.getJSONObject(i)
+                    // Field seema-band (restore/haath se bani file
+                    // ke liye); seema wahi jo create() lagata hai.
                     CronJob(
-                        id = o.getString("id"),
-                        title = o.optString("title"),
-                        prompt = o.optString("prompt"),
-                        intervalMinutes = o.optLong("intervalMinutes"),
+                        id = o.getString("id").take(64),
+                        title = o.optString("title").take(120),
+                        prompt = o.optString("prompt").take(4_000),
+                        intervalMinutes = o.optLong("intervalMinutes")
+                            .let { if (it <= 0L) 0L else it.coerceIn(15L, 525_600L) },
                         nextRunAt = o.optLong("nextRunAt"),
                         lastRunAt = o.optLong("lastRunAt"),
-                        lastResult = o.optString("lastResult"),
+                        lastResult = o.optString("lastResult").take(2_000),
                         enabled = o.optBoolean("enabled", true),
                         createdAt = o.optLong("createdAt")
                     )
@@ -171,8 +174,16 @@ object CronScheduler {
     fun schedule(context: Context, job: CronJob) {
         try {
             if (!job.enabled) return
-            val delayMs = (job.nextRunAt - System.currentTimeMillis())
-                .coerceAtLeast(1_000L)
+            // Overflow jaal: restore file me nextRunAt bahut bada
+            // (Long.MAX jaisa) ho toh ghataav negative hokar kaam
+            // turant chal padta. Ab adhiktam ek saal ki deri.
+            val now = System.currentTimeMillis()
+            val maxDelayMs = MAX_MINUTES * 60_000L
+            val delayMs = when {
+                job.nextRunAt <= now -> 1_000L
+                job.nextRunAt - now > maxDelayMs -> maxDelayMs
+                else -> (job.nextRunAt - now).coerceAtLeast(1_000L)
+            }
             val request = OneTimeWorkRequestBuilder<CronWorker>()
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .setInputData(

@@ -56,10 +56,16 @@ object LearningStore {
         if (!f.exists()) {
             emptyList()
         } else {
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000)).jsonArray.mapNotNull { el ->
+            // Seema-band scan + field (restore/haath se bani badi
+            // file ke liye); seema wahi jo add() lagata hai.
+            // Aakhri seekhein taaza hoti hain, isliye takeLast.
+            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
+                .jsonArray.takeLast(MAX_LEARNINGS).mapNotNull { el ->
                 val obj = el.jsonObject
-                val topic = obj["topic"]?.jsonPrimitive?.contentOrNull ?: ""
-                val lesson = obj["lesson"]?.jsonPrimitive?.contentOrNull ?: ""
+                val topic = (obj["topic"]?.jsonPrimitive?.contentOrNull ?: "")
+                    .take(MAX_TOPIC_CHARS)
+                val lesson = (obj["lesson"]?.jsonPrimitive?.contentOrNull ?: "")
+                    .take(MAX_LESSON_CHARS)
                 if (topic.isBlank() || lesson.isBlank()) {
                     null
                 } else {
@@ -69,9 +75,12 @@ object LearningStore {
                         topic = topic,
                         lesson = lesson,
                         related = try {
-                            obj["related"]?.jsonArray?.mapNotNull {
-                                it.jsonPrimitive.contentOrNull
-                            } ?: emptyList()
+                            obj["related"]?.jsonArray
+                                ?.take(MAX_RELATED)
+                                ?.mapNotNull {
+                                    it.jsonPrimitive.contentOrNull
+                                        ?.take(MAX_TOPIC_CHARS)
+                                } ?: emptyList()
                         } catch (ignored: Throwable) {
                             emptyList()
                         },

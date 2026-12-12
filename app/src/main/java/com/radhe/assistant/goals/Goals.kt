@@ -50,9 +50,14 @@ object GoalStore {
         if (!f.exists()) {
             emptyList()
         } else {
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000)).jsonArray.mapNotNull { el ->
+            // Seema-band scan + field: restore/haath se bani badi
+            // file hazaaron goal ya MB-lamba title memory/prompt
+            // me nahi ghusayegi. Seema wahi jo add() lagata hai.
+            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
+                .jsonArray.take(MAX_GOALS).mapNotNull { el ->
                 val obj = el.jsonObject
-                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: ""
+                val title = (obj["title"]?.jsonPrimitive?.contentOrNull ?: "")
+                    .take(200)
                 if (title.isBlank()) {
                     null
                 } else {
@@ -60,14 +65,17 @@ object GoalStore {
                         id = obj["id"]?.jsonPrimitive?.contentOrNull
                             ?.toLongOrNull() ?: 0L,
                         title = title,
-                        detail = obj["detail"]?.jsonPrimitive
-                            ?.contentOrNull ?: "",
+                        detail = (obj["detail"]?.jsonPrimitive
+                            ?.contentOrNull ?: "").take(1000),
                         done = obj["done"]?.jsonPrimitive?.contentOrNull
                             ?.toBooleanStrictOrNull() ?: false,
                         notes = try {
-                            obj["notes"]?.jsonArray?.mapNotNull {
-                                it.jsonPrimitive.contentOrNull
-                            } ?: emptyList()
+                            obj["notes"]?.jsonArray
+                                ?.takeLast(MAX_NOTES)
+                                ?.mapNotNull {
+                                    it.jsonPrimitive.contentOrNull
+                                        ?.take(MAX_NOTE_CHARS)
+                                } ?: emptyList()
                         } catch (ignored: Throwable) {
                             emptyList()
                         },
@@ -118,6 +126,14 @@ object GoalStore {
         val goals = load(context).toMutableList()
         if (goals.any { !it.done && it.title.equals(cleanTitle, true) }) {
             return goals.first { !it.done && it.title.equals(cleanTitle, true) }
+        }
+        // Seema par chup-chaap kho jana band: pehle sabse purana
+        // pura goal hatakar jagah banao; saare chalu hon toh
+        // imaandar mana (null) — jhootha "rakha gaya" nahi.
+        if (goals.size >= MAX_GOALS) {
+            val oldestDone = goals.firstOrNull { it.done }
+                ?: return null
+            goals.remove(oldestDone)
         }
         val goal = Goal(
             id = System.currentTimeMillis(),
@@ -226,7 +242,9 @@ class GoalAddTool(private val context: Context) : Tool {
         val goal = GoalStore.add(
             context, ToolArgs.string(args, "title"),
             ToolArgs.string(args, "detail")
-        ) ?: return "Goal nahi rakha gaya — naam khaali tha ya likhai fail hui."
+        ) ?: return "Goal nahi rakha gaya — naam khaali tha, " +
+            "30 chalu goal ki seema bhar gayi (koi pura karke " +
+            "ya hata kar jagah banao), ya likhai fail hui."
         return "Goal rakha gaya: " + describe(goal)
     }
 }
