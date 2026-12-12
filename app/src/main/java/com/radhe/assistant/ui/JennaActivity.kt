@@ -10,6 +10,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.voice.VoiceEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +67,13 @@ class JennaActivity : Activity() {
             }
             web = view
             setContentView(view)
+            // Peeche ka kaam (cron, gateway, heartbeat) zinda rahe.
+            try {
+                AssistantService.start(this)
+            } catch (error: Throwable) {
+                CrashRecorder.record(this, "AssistantService.start", error)
+            }
+            askNotificationPermissionOnce()
         } catch (error: Throwable) {
             CrashRecorder.record(this, "JennaActivity.onCreate", error)
         }
@@ -105,6 +113,31 @@ class JennaActivity : Activity() {
         }
     }
 
+    private fun askNotificationPermissionOnce() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 33) return
+            if (checkSelfPermission(
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) return
+            val prefs = getSharedPreferences("ui_flags", MODE_PRIVATE)
+            if (prefs.getBoolean("notif_asked", false)) return
+            prefs.edit().putBoolean("notif_asked", true).apply()
+            window.decorView.postDelayed({
+                try {
+                    if (!isFinishing && !isDestroyed) {
+                        requestPermissions(
+                            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                            41
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }, 1200)
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun jsCall(fn: String, text: String) {
         val quoted = JSONObject.quote(text)
         runOnUiThread {
@@ -116,6 +149,28 @@ class JennaActivity : Activity() {
     }
 
     inner class Bridge {
+        /** Shizuku app phone me hai ya nahi — asal haalat. */
+        @JavascriptInterface
+        fun shizukuInstalled(): Boolean = try {
+            packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /** Shizuku app kholo (chalu karne ke liye). */
+        @JavascriptInterface
+        fun openShizuku(): Boolean = try {
+            val intent = packageManager.getLaunchIntentForPackage(
+                "moe.shizuku.privileged.api"
+            ) ?: return false
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+
         /** HTML se aam chat message — asal dimag ko. */
         @JavascriptInterface
         fun send(text: String) {

@@ -4593,6 +4593,15 @@
       if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
       addJenna(text || 'Kuch gadbad ho gayi, dobara bolo.');
     };
+    if (window.JennaBridge && JennaBridge.shizukuInstalled &&
+        !JennaBridge.shizukuInstalled()) {
+      phone.querySelectorAll('.shizukustatustext').forEach(function (el) {
+        el.textContent = 'Not installed · Shizuku app lagao';
+      });
+      phone.querySelectorAll('.shizukusetval,.shizukuconnaction').forEach(function (el) {
+        el.textContent = 'Not installed';
+      });
+    }
     window.__jennaStatus = function (text) {
       if (!__pendingRow) return;
       var b = __pendingRow.querySelector('.msgbubble');
