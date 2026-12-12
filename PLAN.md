@@ -2125,3 +2125,41 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 67. Model stream seema-band (v66, 2026-12-12 16:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Padhai/likhai seema-band ho
+chuki thi, par model jawab ka stream abhi bina seema tha —
+band kiya:
+
+- **Ek SSE line seema-band**: teeno provider client
+  (OpenAI-compatible, Anthropic, Gemini) `readUtf8Line()` se
+  bina seema line padhte the — server bina newline ke badi
+  line bheje toh memory phul sakti thi. Ab
+  `BoundedRead.line` 1 MB seema ke saath; badi line par
+  kata-stream wala purana jaal (jo text aa chuka woh
+  bachta hai, app nahi girti).
+- **Poora stream seema-band**: kul 8M akshar se aage jawab
+  rok diya jata hai, chat me imaandar note judta hai
+  ("Jawab bahut lamba ho gaya tha…"). Aadhi tool maang
+  kata stream par kabhi nahi chalti — chhod di jati hai.
+  Text hi na aaya ho toh saaf galti, khaali bulbula nahi.
+- **Tool maang ginati seema-band**: ek turn me adhiktam 32
+  tool call — ajnabi index/list se hazaaron builder nahi
+  bante (teeno client).
+- versionCode 66 / 0.66.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 679 classes, sirf purani warnings.
+BoundedRead.line ka alag test pass 6/6 (CRLF, Hindi UTF-8,
+EOF, badi line par IOException, theek-seema line).
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

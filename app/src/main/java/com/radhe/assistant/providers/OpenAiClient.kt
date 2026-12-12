@@ -174,11 +174,13 @@ class OpenAiClient : ModelClient {
         // dete hain — woh linein yaha jama hoti hain.
         val plainJson = StringBuilder()
 
-        val source = body.source()
+        val source = body.byteStream().buffered()
+        var streamChars = 0L
+        var streamTruncated = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
-                source.readUtf8Line()
+                BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
                 // Beech me kata stream: jo text aa chuka hai wohi natija.
@@ -188,6 +190,11 @@ class OpenAiClient : ModelClient {
                 )
             } ?: break
 
+            streamChars += line.length
+            if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
+                streamTruncated = true
+                break
+            }
             val trimmed = line.trim()
             if (!trimmed.startsWith("data:")) {
                 if (trimmed.startsWith("{") || plainJson.isNotEmpty()) {
@@ -254,6 +261,9 @@ class OpenAiClient : ModelClient {
             (delta["tool_calls"] as? JsonArray)?.forEach { element ->
                 val callObject = element as? JsonObject ?: return@forEach
                 val index = callObject["index"]?.jsonPrimitive?.intOrNull ?: 0
+                if (index !in toolCalls &&
+                    toolCalls.size >= BoundedRead.MAX_TOOL_CALLS
+                ) return@forEach
                 val builder = toolCalls.getOrPut(index) { ToolCallBuilder() }
                 callObject["id"]?.jsonPrimitive?.contentOrNull?.let { builder.id = it }
                 val function = callObject["function"] as? JsonObject
@@ -301,6 +311,9 @@ class OpenAiClient : ModelClient {
             (message?.get("tool_calls") as? JsonArray)?.forEachIndexed { index, element ->
                 val callObject = element as? JsonObject ?: return@forEachIndexed
                 val function = callObject["function"] as? JsonObject
+                if (index !in toolCalls &&
+                    toolCalls.size >= BoundedRead.MAX_TOOL_CALLS
+                ) return@forEachIndexed
                 val builder = toolCalls.getOrPut(index) { ToolCallBuilder() }
                 builder.id = callObject["id"]?.jsonPrimitive?.contentOrNull ?: ""
                 builder.name.append(
@@ -316,6 +329,20 @@ class OpenAiClient : ModelClient {
                 if (!serverError.isNullOrBlank()) {
                     throw ModelCallException("Server galti: $serverError")
                 }
+            }
+        }
+
+        if (streamTruncated) {
+            // Aadhi tool maang chalana surakshit nahi — chhodo.
+            toolCalls.clear()
+            if (text.isNotEmpty()) {
+                val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
+                text.append(note)
+                onDelta(note)
+            } else if (reasoning.isBlank()) {
+                throw ModelCallException(
+                    "Server ka jawab seema se bada tha, rok diya gaya"
+                )
             }
         }
 

@@ -19,6 +19,42 @@ import java.nio.charset.StandardCharsets
  */
 object BoundedRead {
 
+    /** Ek SSE line ki seema — isse badi line stream kaat deti hai. */
+    const val MAX_STREAM_LINE_BYTES = 1_000_000
+
+    /** Poore model stream ki seema (akshar) — rukta-na jawab
+     *  memory/DB nahi phulayega; kata jawab imaandari se dikhega. */
+    const val MAX_STREAM_TOTAL_CHARS = 8_000_000L
+
+    /** Ek turn me adhiktam tool maangein. */
+    const val MAX_TOOL_CALLS = 32
+
+    /**
+     * Stream se ek line seema-band. EOF par null. Line seema
+     * se badi ho toh IOException — caller kata stream sambhalta
+     * hai (jo text aa chuka woh bachta hai, app nahi girti).
+     * Buffered stream do, warna byte-byte padhai dheemi hogi.
+     */
+    fun line(input: InputStream, maxBytes: Int): String? {
+        val limit = maxBytes.coerceAtLeast(1)
+        val out = ByteArrayOutputStream(minOf(limit, 8192))
+        while (true) {
+            val b = input.read()
+            if (b < 0) {
+                return if (out.size() == 0) null
+                else String(out.toByteArray(), StandardCharsets.UTF_8)
+            }
+            if (b == '\n'.code) break
+            if (b != '\r'.code) {
+                if (out.size() >= limit) {
+                    throw java.io.IOException("Stream line seema se badi hai")
+                }
+                out.write(b)
+            }
+        }
+        return String(out.toByteArray(), StandardCharsets.UTF_8)
+    }
+
     /** Stream se adhiktam [maxBytes] padh kar UTF-8 text. */
     fun text(input: InputStream, maxBytes: Int): String {
         val limit = maxBytes.coerceAtLeast(0)

@@ -119,11 +119,13 @@ class AnthropicClient : ModelClient {
         var completionTokens: Int? = null
         var sawAnyData = false
 
-        val source = body.source()
+        val source = body.byteStream().buffered()
+        var streamChars = 0L
+        var streamTruncated = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
-                source.readUtf8Line()
+                BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
                 if (text.isNotEmpty() || toolBlocks.isNotEmpty()) break
@@ -132,6 +134,11 @@ class AnthropicClient : ModelClient {
                 )
             } ?: break
 
+            streamChars += line.length
+            if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
+                streamTruncated = true
+                break
+            }
             val trimmed = line.trim()
             if (!trimmed.startsWith("data:")) continue
             val data = trimmed.removePrefix("data:").trim()
@@ -158,7 +165,10 @@ class AnthropicClient : ModelClient {
                 "content_block_start" -> {
                     val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
                     val block = root["content_block"] as? JsonObject
-                    if (block?.get("type")?.jsonPrimitive?.contentOrNull == "tool_use") {
+                    if (block?.get("type")?.jsonPrimitive?.contentOrNull == "tool_use" &&
+                        (index in toolBlocks ||
+                            toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
+                    ) {
                         val builder = toolBlocks.getOrPut(index) { ToolBlockBuilder() }
                         builder.id = block["id"]?.jsonPrimitive?.contentOrNull ?: ""
                         builder.name = block["name"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -177,7 +187,10 @@ class AnthropicClient : ModelClient {
                         }
                         "input_json_delta" -> {
                             val piece = delta["partial_json"]?.jsonPrimitive?.contentOrNull
-                            if (!piece.isNullOrEmpty()) {
+                            if (!piece.isNullOrEmpty() &&
+                                (index in toolBlocks ||
+                                    toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
+                            ) {
                                 toolBlocks.getOrPut(index) { ToolBlockBuilder() }
                                     .arguments.append(piece)
                             }
@@ -202,6 +215,19 @@ class AnthropicClient : ModelClient {
                         throw ModelCallException("Server galti: $message")
                     }
                 }
+            }
+        }
+
+        if (streamTruncated) {
+            toolBlocks.clear()
+            if (text.isNotEmpty()) {
+                val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
+                text.append(note)
+                onDelta(note)
+            } else {
+                throw ModelCallException(
+                    "Server ka jawab seema se bada tha, rok diya gaya"
+                )
             }
         }
 

@@ -125,11 +125,13 @@ class GeminiClient : ModelClient {
         var completionTokens: Int? = null
         var sawAnyData = false
 
-        val source = body.source()
+        val source = body.byteStream().buffered()
+        var streamChars = 0L
+        var streamTruncated = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
-                source.readUtf8Line()
+                BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
                 if (text.isNotEmpty() || toolCalls.isNotEmpty()) break
@@ -138,6 +140,11 @@ class GeminiClient : ModelClient {
                 )
             } ?: break
 
+            streamChars += line.length
+            if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
+                streamTruncated = true
+                break
+            }
             val trimmed = line.trim()
             if (!trimmed.startsWith("data:")) continue
             val data = trimmed.removePrefix("data:").trim()
@@ -188,7 +195,7 @@ class GeminiClient : ModelClient {
                     val name = callObject["name"]?.jsonPrimitive?.contentOrNull
                     if (!name.isNullOrBlank()) {
                         val args = callObject["args"]?.toString() ?: "{}"
-                        toolCalls.add(
+                        if (toolCalls.size < BoundedRead.MAX_TOOL_CALLS) toolCalls.add(
                             ToolCall(
                                 id = "gemini_${toolCalls.size}_$name",
                                 name = name,
@@ -197,6 +204,19 @@ class GeminiClient : ModelClient {
                         )
                     }
                 }
+            }
+        }
+
+        if (streamTruncated) {
+            toolCalls.clear()
+            if (text.isNotEmpty()) {
+                val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
+                text.append(note)
+                onDelta(note)
+            } else {
+                throw ModelCallException(
+                    "Server ka jawab seema se bada tha, rok diya gaya"
+                )
             }
         }
 
