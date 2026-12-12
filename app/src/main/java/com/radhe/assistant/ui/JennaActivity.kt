@@ -138,6 +138,18 @@ class JennaActivity : Activity() {
             // WebView bankar wahi page phir khul jata hai —
             // app zinda, dimag/data waisa hi.
             override fun onPageFinished(view: WebView?, url: String?) {
+                // Error wali saadi page (loadData) bhi
+                // onPageFinished bulati hai. Use asal Jenna
+                // samajh liya toh purani baatcheet, crash wajah
+                // aur wake/draft usi khaali page me kharch ho
+                // jate — asal page khulne par kuch bachta hi
+                // nahi. Sirf asal asset page hi taiyaar hai.
+                if (url == null ||
+                    !url.startsWith("file:///android_asset/")
+                ) {
+                    pageReady = false
+                    return
+                }
                 pageReady = true
                 if (!historyDelivered) {
                     historyDelivered = true
@@ -172,6 +184,7 @@ class JennaActivity : Activity() {
             ) {
                 try {
                     if (request?.isForMainFrame != true) return
+                    pageReady = false
                     CrashRecorder.record(
                         this@JennaActivity,
                         "JennaActivity.pageLoad",

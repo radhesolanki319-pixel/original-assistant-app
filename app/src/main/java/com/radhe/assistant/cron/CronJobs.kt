@@ -282,11 +282,11 @@ class CronWorker(
             if (updated.enabled) CronScheduler.schedule(applicationContext, updated)
         } catch (ignored: Throwable) {
         }
-        notifyResult(job.title, resultText)
+        notifyResult(job.id, job.title, resultText)
         return Result.success()
     }
 
-    private fun notifyResult(title: String, text: String) {
+    private fun notifyResult(jobId: String, title: String, text: String) {
         try {
             val manager = applicationContext
                 .getSystemService(NotificationManager::class.java) ?: return
@@ -298,8 +298,12 @@ class CronWorker(
                     )
                 )
             }
+            // Pehchan job se, naam se nahi: ek jaise naam wale
+            // do kaamon ki notification pehle ek-dusre ko kaat
+            // deti thi — pehle ka natija dikhta hi nahi tha.
+            val notificationId = ("cron-" + jobId).hashCode()
             val tap = PendingIntent.getActivity(
-                applicationContext, title.hashCode(),
+                applicationContext, notificationId,
                 Intent(applicationContext, JennaActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -319,7 +323,7 @@ class CronWorker(
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .build()
             manager.notify(
-                title.hashCode(),
+                notificationId,
                 newBuilder()
                     .setContentTitle(title.take(120))
                     .setContentText(text.take(120))

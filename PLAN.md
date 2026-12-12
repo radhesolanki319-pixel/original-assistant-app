@@ -3090,3 +3090,37 @@ node --check pass. Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 91. Page-fail jaal + restart par service + cron notification (v95, 2026-12-13 04:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen mare raaste band kiye:
+
+- **Page fail par history/note nahi khoyega**: asal page load
+  fail hone par dikhne wali saadi error page bhi
+  `onPageFinished` bulati thi, aur use asal Jenna samajh kar
+  purani baatcheet, crash wajah (readAndClear) aur wake/draft
+  usi khaali page me kharch ho jate the — asal page khulne
+  par kuch bachta hi nahi. Ab sirf asal asset page hi
+  "taiyaar" hai; error page par kuch kharch nahi hota.
+- **Restart/update par service wapas** (`service/BootReceiver.kt`):
+  phone band-chalu ho ya naya APK lage toh gateway/Telegram/
+  wake word tab tak mare rehte the jab tak user app na khole.
+  Ab BOOT_COMPLETED + MY_PACKAGE_REPLACED par service apne
+  aap uthti hai (agent ab bhi lazy, startup halka).
+- **Cron notification pehchan job se**: ek jaise naam wale do
+  kaamon ki notification naam ki pehchan se ek-dusre ko kaat
+  deti thi — pehle ka natija dikhta hi nahi tha. Ab pehchan
+  job id se hai.
+- versionCode 95 / 0.95.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 78 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 699 classes, sirf purani warnings. Manifest XML sahi.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

@@ -1,0 +1,42 @@
+package com.radhe.assistant.service
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.radhe.assistant.core.CrashRecorder
+
+/**
+ * Phone restart ya naya APK lagne ke baad peeche wali service
+ * apne aap wapas uthaye.
+ *
+ * Pehle service sirf Jenna screen khulne par uthti thi — phone
+ * band-chalu ho ya update lage toh gateway/Telegram/wake word
+ * tab tak mare rehte the jab tak user app na khole, aur user
+ * ko pata bhi nahi chalta tha. Cron WorkManager se bach jata
+ * tha, baaki sab nahi.
+ *
+ * Sirf service uthata hai; agent ab bhi lazy hai, startup
+ * halka wala niyam waisa hi. Galti ho toh record, app kabhi
+ * is wajah se nahi giregi.
+ */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        try {
+            val action = intent?.action ?: return
+            if (action != Intent.ACTION_BOOT_COMPLETED &&
+                action != Intent.ACTION_MY_PACKAGE_REPLACED
+            ) {
+                return
+            }
+            val ctx = context?.applicationContext ?: return
+            AssistantService.start(ctx)
+        } catch (error: Throwable) {
+            try {
+                context?.let {
+                    CrashRecorder.record(it, "BootReceiver", error)
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+}
