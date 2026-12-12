@@ -184,7 +184,7 @@ object DiscordGateway {
         if (owner.isBlank()) {
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                code == settings.discordPairCode()
+                settings.tryDiscordPair(code)
             ) {
                 settings.discordOwnerId = authorId
                 settings.rotateDiscordPairCode()
@@ -385,7 +385,7 @@ object SlackGateway {
         if (owner.isBlank()) {
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                code == settings.slackPairCode()
+                settings.trySlackPair(code)
             ) {
                 settings.slackOwnerId = userId
                 settings.rotateSlackPairCode()

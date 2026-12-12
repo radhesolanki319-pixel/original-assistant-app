@@ -140,7 +140,7 @@ object TelegramGateway {
             // Pairing: sirf sahi code par malik banta hai.
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                code == settings.telegramPairCode()
+                settings.tryTelegramPair(code)
             ) {
                 settings.telegramAllowedChatId = chatId
                 settings.rotateTelegramPairCode()

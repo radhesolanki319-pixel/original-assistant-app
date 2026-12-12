@@ -28,24 +28,63 @@ object CrashRecorder {
         }
     }
 
+    /**
+     * Galti ka sandesh seema-band aur rahasya-saaf: kuch galtiyon
+     * ke sandesh me pura pata/key/token aa sakta hai (jaise galat
+     * URL wali galti), aur report bahari folder me bhi jati hai
+     * jaha file-manager se dikhti hai. Pehle sandesh jaisa tha
+     * waisa hi, bina seema, likha jata tha.
+     */
+    private fun clean(raw: String?): String {
+        var s = (raw ?: "").take(2000)
+        s = s.replace(
+            Regex("(?i)(bearer\\s+)[^\\s\"']+"), "$1***"
+        )
+        s = s.replace(
+            Regex(
+                "(?i)((?:api[_-]?key|access[_-]?token|token|secret|" +
+                    "password|authorization|x-api-key|x-goog-api-key)" +
+                    "\\s*[:=]\\s*)[^\\s\"',}]+"
+            ), "$1***"
+        )
+        s = s.replace(
+            Regex("(?i)(https?://)[^/\\s@]+@"), "$1***@"
+        )
+        s = s.replace(
+            Regex("(?i)([?&](?:key|token|secret|password|access_token|api_key)=)[^&\\s\"']+"),
+            "$1***"
+        )
+        // Telegram bot token aakar: ank, colon, lambe akshar.
+        // Pate me "bot" chipka aata hai, woh roop pehle.
+        s = s.replace(
+            Regex("(?i)bot\\d{6,}:[A-Za-z0-9_-]{20,}"), "bot***"
+        )
+        s = s.replace(Regex("\\b\\d{6,}:[A-Za-z0-9_-]{20,}\\b"), "***")
+        s = s.replace(
+            Regex("\\b(?:sk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{10,}\\b"),
+            "***"
+        )
+        return s.take(500)
+    }
+
     fun record(context: Context, where: String, error: Throwable) {
         try {
             val text = buildString {
-                append(where).append(": ")
-                append(error.javaClass.name).append(": ")
-                append(error.message ?: "").append('\n')
+                append(where.take(120)).append(": ")
+                append(error.javaClass.name.take(200)).append(": ")
+                append(clean(error.message)).append('\n')
                 var cause = error.cause
                 var depth = 0
                 while (cause != null && depth < 5) {
-                    append("Caused by: ").append(cause.javaClass.name)
-                    append(": ").append(cause.message ?: "").append('\n')
+                    append("Caused by: ").append(cause.javaClass.name.take(200))
+                    append(": ").append(clean(cause.message)).append('\n')
                     cause = cause.cause
                     depth++
                 }
                 for (frame in error.stackTrace.take(20)) {
-                    append("  at ").append(frame.toString()).append('\n')
+                    append("  at ").append(frame.toString().take(300)).append('\n')
                 }
-            }
+            }.take(8000)
             try {
                 File(context.filesDir, FILE_NAME).writeText(text)
             } catch (ignored: Throwable) {
@@ -61,20 +100,27 @@ object CrashRecorder {
     }
 
     /** Pichli crash report padho aur saaf kar do, taaki purani
-     *  report har baar na dikhe. */
+     *  report har baar na dikhe. Bahari copy bhi saath saaf —
+     *  pehle woh hamesha padi rehti thi. */
     fun readAndClear(context: Context): String? {
         return try {
             val file = File(context.filesDir, FILE_NAME)
-            if (!file.exists()) {
+            val text = if (!file.exists()) {
                 null
             } else {
-                val text = BoundedRead.fileText(file, 262_144)
-                try {
-                    file.delete()
-                } catch (ignored: Throwable) {
-                }
-                text.takeIf { it.isNotBlank() }
+                BoundedRead.fileText(file, 262_144)
             }
+            try {
+                file.delete()
+            } catch (ignored: Throwable) {
+            }
+            try {
+                context.getExternalFilesDir(null)?.let { dir ->
+                    File(dir, FILE_NAME).delete()
+                }
+            } catch (ignored: Throwable) {
+            }
+            text?.takeIf { it.isNotBlank() }
         } catch (ignored: Throwable) {
             null
         }

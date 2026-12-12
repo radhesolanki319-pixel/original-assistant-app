@@ -83,6 +83,70 @@ class SettingsStore(context: Context) {
         return code
     }
 
+    /**
+     * Pairing andaza-rok: 6-ank code par ajnabi baar-baar andaza
+     * laga sakta tha — koi seema nahi thi. Ab 5 galat koshish par
+     * 15 minute ke liye woh darwaza band; ginati prefs me rehti
+     * hai, app band karke kholne se nahi mit ti. Sahi code par
+     * ginati saaf. Settings se pairing todna bhi rok hatata hai
+     * (malik ke paas hamesha rasta rahe).
+     */
+    @Synchronized
+    private fun tryPair(slot: String, plainKey: String, given: String): Boolean {
+        val now = System.currentTimeMillis()
+        val lockUntil = prefs.getLong(KEY_PAIR_LOCK_PREFIX + slot, 0L)
+        if (lockUntil > now && lockUntil - now <= PAIR_LOCK_MS) return false
+        if (lockUntil != 0L) {
+            // Rok pura hua ya ghadi peeche gayi — saaf shuruaat.
+            prefs.edit()
+                .remove(KEY_PAIR_LOCK_PREFIX + slot)
+                .remove(KEY_PAIR_FAIL_PREFIX + slot)
+                .apply()
+        }
+        val expected = pairCode(slot, plainKey)
+        val matches = java.security.MessageDigest.isEqual(
+            given.trim().toByteArray(Charsets.UTF_8),
+            expected.toByteArray(Charsets.UTF_8)
+        )
+        if (matches) {
+            prefs.edit()
+                .remove(KEY_PAIR_LOCK_PREFIX + slot)
+                .remove(KEY_PAIR_FAIL_PREFIX + slot)
+                .apply()
+            return true
+        }
+        val fails = prefs.getInt(KEY_PAIR_FAIL_PREFIX + slot, 0) + 1
+        val editor = prefs.edit()
+        if (fails >= PAIR_MAX_FAILS) {
+            editor.putLong(KEY_PAIR_LOCK_PREFIX + slot, now + PAIR_LOCK_MS)
+            editor.remove(KEY_PAIR_FAIL_PREFIX + slot)
+        } else {
+            editor.putInt(KEY_PAIR_FAIL_PREFIX + slot, fails)
+        }
+        editor.apply()
+        return false
+    }
+
+    @Synchronized
+    private fun clearPairLock(slot: String) {
+        prefs.edit()
+            .remove(KEY_PAIR_LOCK_PREFIX + slot)
+            .remove(KEY_PAIR_FAIL_PREFIX + slot)
+            .apply()
+    }
+
+    @Synchronized
+    fun tryTelegramPair(given: String): Boolean =
+        tryPair(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR, given)
+
+    @Synchronized
+    fun tryDiscordPair(given: String): Boolean =
+        tryPair(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR, given)
+
+    @Synchronized
+    fun trySlackPair(given: String): Boolean =
+        tryPair(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR, given)
+
     var providerUrl: String
         get() = prefs.getString(KEY_PROVIDER_URL, "") ?: ""
         set(value) {
@@ -200,6 +264,7 @@ class SettingsStore(context: Context) {
     @Synchronized
     fun resetTelegramPairing() {
         telegramAllowedChatId = 0L
+        clearPairLock(KeyVault.SLOT_TELEGRAM_PAIR)
         rotateTelegramPairCode()
     }
 
@@ -247,6 +312,7 @@ class SettingsStore(context: Context) {
     @Synchronized
     fun resetDiscordPairing() {
         discordOwnerId = ""
+        clearPairLock(KeyVault.SLOT_DISCORD_PAIR)
         rotateDiscordPairCode()
     }
 
@@ -291,6 +357,7 @@ class SettingsStore(context: Context) {
     @Synchronized
     fun resetSlackPairing() {
         slackOwnerId = ""
+        clearPairLock(KeyVault.SLOT_SLACK_PAIR)
         rotateSlackPairCode()
     }
 
@@ -621,5 +688,9 @@ class SettingsStore(context: Context) {
         private const val KEY_POWER_PREFIX = "power_on_"
         private const val KEY_BRIDGE_REPO = "bridge_repo"
         private const val KEY_CLOUD_WORKER_URL = "cloud_worker_url"
+        private const val KEY_PAIR_FAIL_PREFIX = "pair_fail_"
+        private const val KEY_PAIR_LOCK_PREFIX = "pair_lock_"
+        private const val PAIR_MAX_FAILS = 5
+        private const val PAIR_LOCK_MS = 15 * 60_000L
     }
 }

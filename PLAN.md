@@ -2719,3 +2719,48 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 81. Pairing andaza-rok + crash rahasya-saaf + lock-screen niji (v80, 2026-12-12 23:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi; HTML app me lagana bhi user
+ne abhi mana kiya hai). Peeche ke audit me teen jaal mile:
+
+- **Pairing code par andaza-rok**: Telegram/Discord/Slack ka
+  6-ank code ajnabi baar-baar aazma sakta tha — koi seema
+  nahi thi. Ab 5 galat koshish par woh darwaza 15 minute
+  band; ginati prefs me rehti hai (app band-khol se nahi
+  mit ti), sahi code par saaf, tulna constant-time.
+  Settings se pairing todne par rok bhi hat ti hai, taaki
+  malik kabhi phanse nahi.
+- **Crash report rahasya-saaf**: galti ka sandesh jaisa tha
+  waisa bina seema likha jata tha, aur bahari folder wali
+  copy kabhi saaf hi nahi hoti thi — galat-pate wali galti
+  me key/token sandesh me aa sakta tha. Ab sandesh
+  seema-band (500 akshar, kul 8,000), Bearer/key/token/
+  password, pate ka userinfo aur query-rahasya, Telegram
+  bot token (bot-chipka roop samet) aur sk-/ghp- jaise
+  tukde *** ban jate hain. Report padhne par bahari copy
+  bhi saaf hoti hai.
+- **Cron natija lock-screen par niji**: samay wale kaam ka
+  naam aur jawab band screen par poora dikhta tha. Ab
+  notification VISIBILITY_PRIVATE hai; band screen par
+  sirf "Samay wala kaam pura hua" dikhega, asal natija
+  khuli screen par hi.
+- versionCode 80 / 0.80.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 682 classes, sirf purani warnings.
+Rahasya-saaf pattern alag test me pass (userinfo, query
+key, Bearer, bot token, sk- tukda — sab ***; aam sandesh
+waisa hi). Saaf key grep: 0 hits. Antigravity (agy)
+headless permission par atka, kaam khud ke audit par hua.
+CI APK push ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.

@@ -304,21 +304,31 @@ class CronWorker(
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(applicationContext, CHANNEL_ID)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(applicationContext)
-            }
+            fun newBuilder(): Notification.Builder =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(applicationContext, CHANNEL_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(applicationContext)
+                }
+            // Lock-screen par natija nahi dikhega: kaam ka naam aur
+            // jawab niji hai. Band screen par sirf aam khabar.
+            val publicVersion = newBuilder()
+                .setContentTitle("Jenna")
+                .setContentText("Samay wala kaam pura hua")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .build()
             manager.notify(
                 title.hashCode(),
-                builder
-                    .setContentTitle(title)
+                newBuilder()
+                    .setContentTitle(title.take(120))
                     .setContentText(text.take(120))
                     .setStyle(Notification.BigTextStyle().bigText(text.take(1000)))
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentIntent(tap)
                     .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicVersion)
                     .build()
             )
         } catch (ignored: Throwable) {
