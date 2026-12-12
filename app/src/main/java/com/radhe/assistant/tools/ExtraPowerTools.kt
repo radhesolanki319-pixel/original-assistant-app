@@ -14,7 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.net.InetAddress
+import com.radhe.assistant.core.UrlGuard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -411,6 +411,9 @@ class DownloadFileTool(private val context: Context) : Tool {
             val client = OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
+                // DNS rebinding jaal: naam judte samay
+                // private nikle toh connection nahi banega.
+                .dns(UrlGuard.publicOnlyDns)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
@@ -418,12 +421,12 @@ class DownloadFileTool(private val context: Context) : Tool {
                 var hops = 0
                 var finalText: String? = null
                 while (finalText == null) {
-                    val host = try {
-                        java.net.URI(url).host ?: ""
-                    } catch (ignored: Throwable) {
-                        ""
-                    }
-                    if (host.isBlank() || isPrivateHost(host)) {
+                    // Ek hi pakki jaanch (UrlGuard): userinfo
+                    // jaal, .local/.internal/.home, multicast
+                    // aur resolve-na-hone par bhi mana —
+                    // pehle wali apni jaanch in sab se kamzor
+                    // thi, aur redirect par bhi yahi chalti hai.
+                    if (!UrlGuard.isPublicHttpUrl(url)) {
                         finalText = "Yeh pata ghar/local network " +
                             "ka lagta hai — download mana hai: $url"
                         break
@@ -587,25 +590,6 @@ class DownloadFileTool(private val context: Context) : Tool {
                 "${workspace.relative(target)} " +
                 "(${total / 1024} KB, $type)."
         }
-    }
-
-    /** Ghar/local pate ki pehchan — naam resolve karke. */
-    private fun isPrivateHost(host: String): Boolean = try {
-        val lower = host.lowercase(Locale.US)
-        if (lower == "localhost" || lower.endsWith(".local")) {
-            true
-        } else {
-            InetAddress.getAllByName(host).any { address ->
-                address.isLoopbackAddress ||
-                    address.isSiteLocalAddress ||
-                    address.isLinkLocalAddress ||
-                    address.isAnyLocalAddress
-            }
-        }
-    } catch (ignored: Throwable) {
-        // Naam resolve hi na ho toh aage badhne ka matlab
-        // nahi — surakshit taraf raho.
-        true
     }
 
     private companion object {

@@ -2583,3 +2583,43 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 78. Bahari pata jaanch ek pakki (v77, 2026-12-12 22:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi; HTML app me lagana bhi user
+ne abhi mana kiya hai). Peeche ke audit me teen raaste mile
+jahan bahari pata ghar/local network tak ja sakta tha:
+
+- **download_file**: apni kamzor private-host jaanch thi
+  (.internal/.home/multicast chhut-te the, userinfo jaal
+  nahi pakda jata tha, resolve khaali aaye toh aage badh
+  jata tha) aur DNS rebinding ka jaal hi nahi tha. Ab
+  ek hi pakki UrlGuard jaanch har kadam par (redirect
+  samet) + judav par publicOnlyDns.
+- **skill_install**: sirf "https://" prefix jaanch thi —
+  https://192.168.x ya redirect ghuma kar local seva se
+  skill "laayi" ja sakti thi, anumati dabbe me woh pata
+  dikhta hi nahi tha. Ab pata seema-band (4,000), aam
+  internet https lazmi, redirect haath se adhiktam 5,
+  har kadam par wahi jaanch + DNS jaal.
+- **image_generate ka jawab-link**: provider ke diye url
+  par sirf https prefix tha; ghuma kar phone ke andar ki
+  seva tak pahuncha ja sakta tha. Ab alag public client
+  (provider wala client user ke chune pate ke liye waisa
+  hi), redirect haath se har kadam jaanch ke saath —
+  IP wale pate par DNS jaal lagta hi nahi, isliye
+  kadam-dar-kadam jaanch lazmi thi.
+- versionCode 77 / 0.77.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 681 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.

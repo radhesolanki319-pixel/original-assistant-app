@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.ui.ImageActivity
 import java.io.File
@@ -151,22 +152,50 @@ class ImageGenerateTool(
                 null
             }
         }
-        val url = first.optString("url").trim()
-        if (!url.startsWith("https://")) return null
-        // Key yaha kabhi nahi — yeh link dusri jagah ka hai.
-        val request = Request.Builder().url(url).get().build()
-        return http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val stream = response.body?.byteStream() ?: return null
-            val buffer = ByteArray(64 * 1024)
-            val out = java.io.ByteArrayOutputStream()
-            while (true) {
-                val read = stream.read(buffer)
-                if (read < 0) break
-                out.write(buffer, 0, read)
-                if (out.size() > MAX_IMAGE_BYTES) return null
+        var url = first.optString("url").trim()
+        // Jawab wala link dusri jagah ka hai: key kabhi
+        // nahi, aur ghar/local pata bhi kabhi nahi —
+        // provider ghuma kar phone ke andar ki seva tak
+        // nahi pahunchega. Redirect haath se, har kadam
+        // par wahi jaanch (IP wale pate par DNS jaal
+        // lagta hi nahi, isliye kadam-dar-kadam jaanch
+        // lazmi hai).
+        var hops = 0
+        while (true) {
+            if (url.length > 4_000 ||
+                !url.startsWith("https://") ||
+                !UrlGuard.isPublicHttpUrl(url)
+            ) {
+                return null
             }
-            out.toByteArray()
+            val request = Request.Builder().url(url).get().build()
+            val redirect = publicHttp.newCall(request)
+                .execute().use { response ->
+                    if (response.code in 300..399) {
+                        val location = response.header("Location")
+                            ?.trim() ?: return null
+                        return@use try {
+                            java.net.URI(url).resolve(location)
+                                .toString()
+                        } catch (ignored: Throwable) {
+                            location
+                        }
+                    }
+                    if (!response.isSuccessful) return null
+                    val stream = response.body?.byteStream()
+                        ?: return null
+                    val buffer = ByteArray(64 * 1024)
+                    val out = java.io.ByteArrayOutputStream()
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        if (out.size() > MAX_IMAGE_BYTES) return null
+                    }
+                    return out.toByteArray()
+                }
+            if (++hops > 5) return null
+            url = redirect
         }
     }
 
@@ -190,6 +219,19 @@ class ImageGenerateTool(
             OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(180, TimeUnit.SECONDS)
+                .build()
+        }
+
+        // Jawab wale link ke liye alag client: provider
+        // user ka chuna pata hai (local bhi ho sakta hai),
+        // par jawab wala link sirf aam internet ka hoga.
+        private val publicHttp: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .dns(UrlGuard.publicOnlyDns)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
         }
     }

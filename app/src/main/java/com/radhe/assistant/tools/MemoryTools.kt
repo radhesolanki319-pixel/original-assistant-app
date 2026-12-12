@@ -1,5 +1,6 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.memory.SkillStore
@@ -224,9 +225,17 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             val args = ToolArgs.parse(argsJson)
             val url = ToolArgs.string(args, "url").trim()
             val givenName = ToolArgs.string(args, "name").trim()
-            if (!url.startsWith("https://", ignoreCase = true)) {
-                return@withContext "Sirf https pata chalega, " +
+            if (url.length > MAX_URL_CHARS) {
+                return@withContext "Pata bahut lamba hai — " +
                     "skill nahi laayi gayi."
+            }
+            if (!url.startsWith("https://", ignoreCase = true) ||
+                !UrlGuard.isPublicHttpUrl(url)
+            ) {
+                // Ghar/local pata mana: anumati dabbe me
+                // dikha pata hi chalega, andar ki seva nahi.
+                return@withContext "Sirf aam internet ka https " +
+                    "pata chalega, skill nahi laayi gayi."
             }
             val text = try {
                 fetchLimited(url)
@@ -247,39 +256,75 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                 " (pata: $url)"
         }
 
-    /** https se seema-band padhai — badi file memory nahi khayegi. */
-    private fun fetchLimited(url: String): String {
+    /**
+     * https se seema-band padhai — badi file memory nahi
+     * khayegi. Redirect haath se (adhiktam 5): har naya
+     * pata phir https + aam internet jaanch se guzrega,
+     * warna anumati wala pata ghuma kar ghar/local seva
+     * tak ja sakta tha. DNS jaal judav par bhi hai.
+     */
+    private fun fetchLimited(startUrl: String): String {
         val http = okhttp3.OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .dns(UrlGuard.publicOnlyDns)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
-        val request = okhttp3.Request.Builder().url(url).get().build()
-        http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
+        var url = startUrl
+        var hops = 0
+        while (true) {
+            val request = okhttp3.Request.Builder().url(url).get().build()
+            val redirect = http.newCall(request).execute().use { response ->
+                if (response.code in 300..399) {
+                    val location = response.header("Location")?.trim()
+                        ?: throw IllegalStateException(
+                            "server ne redirect diya par naya pata nahi"
+                        )
+                    return@use try {
+                        java.net.URI(url).resolve(location).toString()
+                    } catch (ignored: Throwable) {
+                        location
+                    }
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "server ne mana kiya (HTTP ${response.code})"
+                    )
+                }
+                val body = response.body
+                    ?: throw IllegalStateException("khaali jawab aaya")
+                val bytes = body.byteStream().use { stream ->
+                    val buffer = ByteArray(8192)
+                    val out = java.io.ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_DOWNLOAD_BYTES) {
+                            throw IllegalStateException(
+                                "file bahut badi hai (seema 64 KB)"
+                            )
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }
+                return String(bytes, Charsets.UTF_8)
+            }
+            if (++hops > 5) {
+                throw IllegalStateException("bahut zyada redirect")
+            }
+            if (redirect.length > MAX_URL_CHARS ||
+                !redirect.startsWith("https://", ignoreCase = true) ||
+                !UrlGuard.isPublicHttpUrl(redirect)
+            ) {
                 throw IllegalStateException(
-                    "server ne mana kiya (HTTP ${response.code})"
+                    "redirect asurakshit pate par ja raha tha"
                 )
             }
-            val body = response.body
-                ?: throw IllegalStateException("khaali jawab aaya")
-            val bytes = body.byteStream().use { stream ->
-                val buffer = ByteArray(8192)
-                val out = java.io.ByteArrayOutputStream()
-                var total = 0
-                while (true) {
-                    val read = stream.read(buffer)
-                    if (read < 0) break
-                    total += read
-                    if (total > MAX_DOWNLOAD_BYTES) {
-                        throw IllegalStateException(
-                            "file bahut badi hai (seema 64 KB)"
-                        )
-                    }
-                    out.write(buffer, 0, read)
-                }
-                out.toByteArray()
-            }
-            return String(bytes, Charsets.UTF_8)
+            url = redirect
         }
     }
 
@@ -318,5 +363,6 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
 
     private companion object {
         const val MAX_DOWNLOAD_BYTES = 64 * 1024
+        const val MAX_URL_CHARS = 4_000
     }
 }
