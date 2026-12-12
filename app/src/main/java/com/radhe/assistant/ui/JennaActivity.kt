@@ -5,6 +5,7 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebResourceRequest
@@ -52,42 +53,78 @@ class JennaActivity : Activity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
+    private fun createWebView(): WebView = WebView(this).apply {
+        setBackgroundColor(Color.BLACK)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.allowFileAccessFromFileURLs = false
+        settings.allowUniversalAccessFromFileURLs = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.safeBrowsingEnabled = true
+        // Naya APK = naya HTML pakka. Cache se purana design
+        // chipka reh jaye toh user ko lagega update laga hi nahi.
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        webChromeClient = WebChromeClient()
+        webViewClient = object : WebViewClient() {
+            // Bahari link app ke andar nahi khulega — warna
+            // bahari page ko JennaBridge (asal dimag) mil
+            // jata. Dono roop band: purana aur naya.
+            override fun shouldOverrideUrlLoading(
+                view: WebView?, url: String?
+            ): Boolean = url != null &&
+                !url.startsWith("file:///android_asset/")
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?, request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url?.toString() ?: return true
+                return !url.startsWith("file:///android_asset/")
+            }
+
+            // WebView ka renderer mar jaye (memory dabav) toh
+            // default me poori app band ho jati hai. Yaha naya
+            // WebView bankar wahi page phir khul jata hai —
+            // app zinda, dimag/data waisa hi.
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                return try {
+                    turnGeneration.incrementAndGet()
+                    turnJob?.cancel()
+                    turnJob = null
+                    val dead = web
+                    web = null
+                    try { dead?.removeJavascriptInterface("JennaBridge") }
+                    catch (ignored: Throwable) {}
+                    try { dead?.destroy() } catch (ignored: Throwable) {}
+                    if (!isFinishing && !isDestroyed) {
+                        val fresh = createWebView()
+                        web = fresh
+                        setContentView(fresh)
+                        fresh.loadUrl("file:///android_asset/jenna/index.html")
+                    }
+                    true
+                } catch (ignored: Throwable) {
+                    // Naya chehra bhi na bane toh imaandar band —
+                    // aadhi tooti screen par atke rehna aur bura.
+                    false
+                }
+            }
+        }
+        addJavascriptInterface(Bridge(), "JennaBridge")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            val view = WebView(this).apply {
-                setBackgroundColor(Color.BLACK)
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.allowFileAccessFromFileURLs = false
-                settings.allowUniversalAccessFromFileURLs = false
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                settings.safeBrowsingEnabled = true
-                webChromeClient = WebChromeClient()
-                webViewClient = object : WebViewClient() {
-                    // Bahari link app ke andar nahi khulega — warna
-                    // bahari page ko JennaBridge (asal dimag) mil
-                    // jata. Dono roop band: purana aur naya.
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?, url: String?
-                    ): Boolean = url != null &&
-                        !url.startsWith("file:///android_asset/")
-
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?, request: WebResourceRequest?
-                    ): Boolean {
-                        val url = request?.url?.toString() ?: return true
-                        return !url.startsWith("file:///android_asset/")
-                    }
-                }
-                addJavascriptInterface(Bridge(), "JennaBridge")
-                loadUrl("file:///android_asset/jenna/index.html")
-            }
+            val view = createWebView()
             web = view
             setContentView(view)
+            view.loadUrl("file:///android_asset/jenna/index.html")
             // Peeche ka kaam (cron, gateway, heartbeat) zinda rahe.
             try {
                 AssistantService.start(this)
@@ -164,7 +201,16 @@ class JennaActivity : Activity() {
 
     private fun jsCall(fn: String, text: String, generation: Long) {
         if (generation != turnGeneration.get()) return
-        val quoted = JSONObject.quote(text)
+        // Hadd-bada jawab ek hi evaluateJavascript me jaye toh
+        // woh chup-chaap fail ho sakta hai aur "Soch rahi hu"
+        // hamesha atka rahega. Seema par kaat kar saaf keh do.
+        val safe = if (text.length > MAX_PAINT_CHARS) {
+            text.take(MAX_PAINT_CHARS) +
+                "\n\n(Jawab bahut lamba tha, yaha kata hua dikh raha hai.)"
+        } else {
+            text
+        }
+        val quoted = JSONObject.quote(safe)
         runOnUiThread {
             // Kataar me intezaar karte-karte naya message aa gaya
             // ho toh purana paint bilkul nahi hoga.
@@ -203,8 +249,16 @@ class JennaActivity : Activity() {
 
         /** HTML se aam chat message — asal dimag ko. */
         @JavascriptInterface
-        fun send(text: String) {
-            val clean = text.trim()
+        fun send(text: String?) {
+            // Bridge binder thread par chalta hai: do message
+            // ek saath aayein toh pehchan/cancel/launch ek hi
+            // taale me — warna purana turn naye ko kaat sakta
+            // tha ya do turn ek saath khade ho sakte the.
+            synchronized(this@JennaActivity) { sendLocked(text) }
+        }
+
+        private fun sendLocked(text: String?) {
+            val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return
             val generation = turnGeneration.incrementAndGet()
             turnJob?.cancel()
@@ -272,5 +326,6 @@ class JennaActivity : Activity() {
         // Ek message ki seema: isse lamba paste model kharcha aur
         // yaad dono phula deta hai; imaandar wajah ke saath mana.
         private const val MAX_MESSAGE_CHARS = 20_000
+        private const val MAX_PAINT_CHARS = 100_000
     }
 }

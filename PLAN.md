@@ -2851,3 +2851,35 @@ exit 0, 690 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v86 phone parakh — install, Jenna ka
 pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
+
+## 84. Jenna chehra mazbooti (v88, 2026-12-13 01:03 run)
+
+UI design bilkul nahi chhua gaya (v86 phone parakh pending,
+badlav sirf user guide se). Peeche ke teen jaal band kiye:
+
+- **Renderer mare toh app nahi maregi**: WebView renderer
+  process memory dabav me mar jaye toh default me poori app
+  band ho jati thi. Ab `onRenderProcessGone` naya WebView
+  banakar wahi page phir kholta hai; chalta turn saaf rukta
+  hai (pehchan badal jati hai), dimag/data waisa hi.
+- **Naya APK = naya HTML pakka**: WebView cache se purana
+  design chipka reh sakta tha — `LOAD_NO_CACHE` laga diya,
+  taaki guide wala agla build install karte hi dikhe.
+- **Bridge race + paint seema**: `JennaBridge.send` binder
+  thread par chalta hai — do message ek saath aayein toh
+  pehchan/cancel/launch ab ek taale me, null text bhi
+  surakshit. Hadd-bada jawab (100,000 akshar se zyada) ek
+  hi JS call me chup-chaap fail hokar "Soch rahi hu" atka
+  sakta tha — ab seema par kata hua, saaf note ke saath.
+- versionCode 88 / 0.88.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v86
+  abhi phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 77 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 690 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v86 phone parakh — install, Jenna ka
+pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.
