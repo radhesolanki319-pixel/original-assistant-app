@@ -32,18 +32,33 @@ class CronCreateTool(context: Context) : Tool {
             "\"required\":[\"prompt\",\"delay_minutes\"]}"
     override val needsApproval = true
 
+    // Prompt hi asal kaam hai jo baad me bina dabbe chalega —
+    // poora prompt dabbe me, aur yaad wali haan kabhi nahi
+    // (pehle sirf title/40 akshar dikhte the).
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val title = ToolArgs.string(args, "title")
-            .ifBlank { ToolArgs.string(args, "prompt").take(40) }
+        val prompt = ToolArgs.string(args, "prompt").trim()
+        val title = ToolArgs.string(args, "title").trim()
+            .ifBlank { prompt.take(40) }
+        // Asal lagne wala samay hi dikhao (seema-band wala).
         val delay = ToolArgs.long(args, "delay_minutes", 0L)
-        val interval = ToolArgs.long(args, "interval_minutes", 0L)
-        return if (interval > 0L) {
-            "Samay wala kaam '$title' lagau? Pehli baar $delay minute " +
-                "baad, phir har $interval minute."
-        } else {
-            "Samay wala kaam '$title' lagau? $delay minute baad ek baar chalega."
+            .coerceIn(1L, 525_600L)
+        val rawInterval = ToolArgs.long(args, "interval_minutes", 0L)
+        val interval = when {
+            rawInterval <= 0L -> 0L
+            rawInterval < 15L -> 15L
+            else -> rawInterval.coerceAtMost(525_600L)
         }
+        val whenText = if (interval > 0L) {
+            "Pehli baar $delay minute baad, phir har " +
+                "$interval minute chalega."
+        } else {
+            "$delay minute baad ek baar chalega."
+        }
+        return "Samay wala kaam '$title' lagau? $whenText" +
+            "\n\nSamay par yeh kaam hoga:\n" + prompt
     }
 
     override suspend fun run(argsJson: String): String =
@@ -52,6 +67,14 @@ class CronCreateTool(context: Context) : Tool {
             val prompt = ToolArgs.string(args, "prompt").trim()
             if (prompt.isBlank()) {
                 "Prompt khaali hai, kaam nahi laga."
+            } else if (prompt.length > 4_000 ||
+                ToolArgs.string(args, "title").trim().length > 120
+            ) {
+                // Chup-chaap kaat kar alag kaam lagana imaandar
+                // nahi — dabbe me jo dikha, wahi lagega.
+                "Prompt/title hadd se lamba hai (prompt seema " +
+                    "4,000, title seema 120 akshar) — chhota " +
+                    "karke bhejo."
             } else if (CronStore(appContext).all().size >=
                 CronScheduler.MAX_JOBS
             ) {

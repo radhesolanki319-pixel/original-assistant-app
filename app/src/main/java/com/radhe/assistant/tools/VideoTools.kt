@@ -57,15 +57,21 @@ class VideoGenerateTool(
             """"required":["prompt"]}"""
     override val needsApproval = true
 
+    // Har prompt alag — yaad wali haan nahi, poora prompt
+    // dabbe me (pehle 100 akshar hi dikhte the).
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val model = ToolArgs.string(args, "model").trim()
             .ifBlank { settings.videoModel.trim() }
             .ifBlank { "(model set nahi)" }
         val seconds = secondsOf(args)
-        return "Video banana hai (model: $model, $seconds second) — " +
-            "kharcha lag sakta hai: " +
-            ToolArgs.string(args, "prompt").take(100)
+        val size = ToolArgs.string(args, "size").trim()
+            .takeIf { it in SIZES } ?: "720x1280"
+        return "Video banana hai (model: $model, $seconds " +
+            "second, size: $size) — kharcha lag sakta hai:\n\n" +
+            ToolArgs.string(args, "prompt").trim()
     }
 
     private fun secondsOf(
@@ -78,6 +84,12 @@ class VideoGenerateTool(
             val args = ToolArgs.parse(argsJson)
             val prompt = ToolArgs.string(args, "prompt").trim()
             if (prompt.isEmpty()) return@withContext "prompt khaali hai."
+            if (prompt.length > MAX_PROMPT_CHARS) {
+                return@withContext "Prompt hadd se lamba hai " +
+                    "(${prompt.length} akshar, seema " +
+                    "$MAX_PROMPT_CHARS) — chhota karke bhejo, " +
+                    "chup-chaap kata nahi jayega."
+            }
             val base = settings.providerUrl.trim().trimEnd('/')
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
@@ -98,7 +110,7 @@ class VideoGenerateTool(
             try {
                 val body = JSONObject()
                     .put("model", model)
-                    .put("prompt", prompt.take(MAX_PROMPT_CHARS))
+                    .put("prompt", prompt)
                     .put("seconds", secondsOf(args).toString())
                     .put("size", size)
                     .toString()
@@ -186,7 +198,7 @@ class VideoGenerateTool(
         val key = settings.apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
         val dir = File(context.filesDir, "workspace/videos").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
         val file = File(dir, "vid-$stamp.mp4")
         val part = File(dir, "vid-$stamp.part")
         return try {

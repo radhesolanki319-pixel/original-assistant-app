@@ -138,9 +138,16 @@ class SkillSaveTool(private val skills: SkillStore) : Tool {
             "\"required\":[\"name\",\"body\"]}"
     override val needsApproval = true
 
-    override fun approvalSummary(argsJson: String): String =
-        "Skill banana/sudharna hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+    // Skill aage ke vyavhaar ko badalti hai — poora tareeka
+    // dabbe me, yaad wali haan nahi (pehle sirf naam dikhta tha).
+    override val rememberApproval = false
+
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        return "Skill banana/sudharna hai: " +
+            ToolArgs.string(args, "name").trim() + "\n\n" +
+            ToolArgs.string(args, "body").trim()
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {

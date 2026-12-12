@@ -2413,3 +2413,47 @@ grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 74. Anumati dabba imaandar — bache hue (v73, 2026-12-12 20:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). v72 wala jaal baaki
+content-wale toolon par bhi mila aur band kiya
+(Antigravity headless permission par atka, kaam khud ke
+audit par hua):
+
+- **Poora content dabbe me**: tasveer/video prompt (pehle
+  100 akshar, peeche 4,000 tak), cron ka poora prompt
+  (pehle sirf title — prompt baad me bina dabbe chalta
+  hai), skill ka poora tareeka (pehle sirf naam),
+  screen_type poora text (pehle 60), share/SMS poora text
+  (pehle 80), clipboard likhne wala text (pehle bilkul
+  nahi), calendar title+description+samay, timer ka naam.
+  Asal lagne wala size/samay hi dikhta hai (seema-band
+  wala), jo chalega wahi.
+- **Yaad wali haan band**: upar wale sab toolon par
+  `rememberApproval = false` — har prompt/text alag hota
+  hai, ek baar ki haan se agla bina dekhe nahi chalega.
+- **Chup-chaap kaatna band**: seema se bada prompt
+  (tasveer/video 4,000), cron prompt/title (4,000/120),
+  share (10,000), SMS (1,000), calendar title/description
+  (200/2,000), alarm/timer naam (100), clipboard text
+  (4,000) ab imaandari se mana — dabbe me jo dikha, wahi
+  hoga, kata hua alag kaam nahi.
+- **Chhote jaal**: calendar delay overflow (bada delay
+  guna hokar samay peeche ja sakta tha) seema-band;
+  video file naam me millisecond (ek hi second ki dusri
+  video pehli par upar nahi likhegi).
+- versionCode 73 / 0.73.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 677 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

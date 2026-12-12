@@ -56,13 +56,17 @@ class SetAlarmTool(private val context: Context) : Tool {
             if (hour !in 0..23 || minute !in 0..59) {
                 return@withContext "Samay galat hai: hour 0-23, minute 0-59 chahiye."
             }
+            if (ToolArgs.string(args, "message").trim().length > 100) {
+                return@withContext "Alarm ka naam hadd se lamba " +
+                    "hai (seema 100 akshar)."
+            }
             val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                 putExtra(AlarmClock.EXTRA_HOUR, hour)
                 putExtra(AlarmClock.EXTRA_MINUTES, minute)
                 putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 val message = ToolArgs.string(args, "message").trim()
                 if (message.isNotEmpty()) {
-                    putExtra(AlarmClock.EXTRA_MESSAGE, message.take(100))
+                    putExtra(AlarmClock.EXTRA_MESSAGE, message)
                 }
             }
             val error = launch(context, intent)
@@ -83,9 +87,13 @@ class SetTimerTool(private val context: Context) : Tool {
             """"required":["seconds"]}"""
     override val needsApproval = true
 
-    override fun approvalSummary(argsJson: String): String =
-        "Timer lagana hai: " +
-            ToolArgs.long(ToolArgs.parse(argsJson), "seconds", 0) + " second"
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val message = ToolArgs.string(args, "message").trim()
+        return "Timer lagana hai: " +
+            ToolArgs.long(args, "seconds", 0) + " second" +
+            if (message.isNotEmpty()) " ($message)" else ""
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
@@ -94,12 +102,16 @@ class SetTimerTool(private val context: Context) : Tool {
             if (seconds !in 1..86_400) {
                 return@withContext "Timer 1 second se 24 ghante ke beech rakho."
             }
+            if (ToolArgs.string(args, "message").trim().length > 100) {
+                return@withContext "Timer ka naam hadd se lamba " +
+                    "hai (seema 100 akshar)."
+            }
             val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
                 putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                 putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 val message = ToolArgs.string(args, "message").trim()
                 if (message.isNotEmpty()) {
-                    putExtra(AlarmClock.EXTRA_MESSAGE, message.take(100))
+                    putExtra(AlarmClock.EXTRA_MESSAGE, message)
                 }
             }
             val error = launch(context, intent)
@@ -123,17 +135,45 @@ class CalendarEventTool(private val context: Context) : Tool {
             """"description":{"type":"string"}},""" +
             """"required":["title"]}"""
     override val needsApproval = true
+    override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Calendar event banana hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "title")
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val delay = ToolArgs.long(args, "delay_minutes", 0)
+        val duration = ToolArgs.long(args, "duration_minutes", 60)
+            .coerceIn(1, 7 * 24 * 60)
+        val whenText = if (delay > 0) {
+            "$delay minute baad shuru, $duration minute ka"
+        } else {
+            "$duration minute ka (samay calendar screen par " +
+                "dekh lena)"
+        }
+        val description = ToolArgs.string(args, "description").trim()
+        return "Calendar event banana hai: " +
+            ToolArgs.string(args, "title").trim() +
+            "\n$whenText" +
+            if (description.isNotEmpty()) "\n\n$description" else ""
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
             val args = ToolArgs.parse(argsJson)
             val title = ToolArgs.string(args, "title").trim()
             if (title.isEmpty()) return@withContext "title khaali hai."
+            if (title.length > 200 ||
+                ToolArgs.string(args, "description").trim().length > 2_000
+            ) {
+                return@withContext "Title/description hadd se " +
+                    "lamba hai (200/2,000 akshar) — chhota karo, " +
+                    "chup-chaap kata nahi jayega."
+            }
             val delay = ToolArgs.long(args, "delay_minutes", 0)
+            if (delay < 0 || delay > 525_600L) {
+                // Bada delay guna hokar overflow se samay peeche
+                // ja sakta tha.
+                return@withContext "delay_minutes sahi nahi hai " +
+                    "(0 se 525,600 ke beech rakho)."
+            }
             val begin = when {
                 delay > 0 -> System.currentTimeMillis() + delay * 60_000L
                 ToolArgs.long(args, "begin_epoch_ms", 0) > 0 ->
@@ -144,7 +184,7 @@ class CalendarEventTool(private val context: Context) : Tool {
                 .coerceIn(1, 7 * 24 * 60)
             val intent = Intent(Intent.ACTION_INSERT).apply {
                 data = CalendarContract.Events.CONTENT_URI
-                putExtra(CalendarContract.Events.TITLE, title.take(200))
+                putExtra(CalendarContract.Events.TITLE, title)
                 putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin)
                 putExtra(
                     CalendarContract.EXTRA_EVENT_END_TIME,
@@ -154,7 +194,7 @@ class CalendarEventTool(private val context: Context) : Tool {
                 if (description.isNotEmpty()) {
                     putExtra(
                         CalendarContract.Events.DESCRIPTION,
-                        description.take(2_000)
+                        description
                     )
                 }
             }
@@ -173,18 +213,26 @@ class ShareTextTool(private val context: Context) : Tool {
         """{"type":"object","properties":{""" +
             """"text":{"type":"string"}},"required":["text"]}"""
     override val needsApproval = true
+    // Poora text dabbe me, yaad wali haan nahi (pehle 80
+    // akshar dikhte, 10,000 tak ja sakta tha).
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
-        "Share screen kholni hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "text").take(80)
+        "Share screen kholni hai, yeh text jayega:\n\n" +
+            ToolArgs.string(ToolArgs.parse(argsJson), "text")
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
             val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
             if (text.isBlank()) return@withContext "text khaali hai."
+            if (text.length > 10_000) {
+                return@withContext "Text hadd se lamba hai " +
+                    "(seema 10,000 akshar) — chup-chaap kata " +
+                    "nahi jayega."
+            }
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, text.take(10_000))
+                putExtra(Intent.EXTRA_TEXT, text)
             }
             val chooser = Intent.createChooser(send, "Kahan bhejna hai?")
             val error = launch(context, chooser)
@@ -238,12 +286,14 @@ class SmsComposeTool(private val context: Context) : Tool {
             """"text":{"type":"string"}},""" +
             """"required":["number","text"]}"""
     override val needsApproval = true
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         return "SMS screen kholni hai " +
-            ToolArgs.string(args, "number") + " ke liye: " +
-            ToolArgs.string(args, "text").take(80)
+            cleanNumber(ToolArgs.string(args, "number")) +
+            " ke liye, yeh text bhara jayega:\n\n" +
+            ToolArgs.string(args, "text")
     }
 
     override suspend fun run(argsJson: String): String =
@@ -255,10 +305,15 @@ class SmsComposeTool(private val context: Context) : Tool {
                 return@withContext "Number sahi nahi lagta."
             }
             if (text.isBlank()) return@withContext "text khaali hai."
+            if (text.length > 1_000) {
+                return@withContext "SMS text hadd se lamba hai " +
+                    "(seema 1,000 akshar) — chup-chaap kata " +
+                    "nahi jayega."
+            }
             val intent = Intent(
                 Intent.ACTION_SENDTO, Uri.parse("smsto:$number")
             ).apply {
-                putExtra("sms_body", text.take(1_000))
+                putExtra("sms_body", text)
             }
             val error = launch(context, intent)
             if (error.isNotEmpty()) error

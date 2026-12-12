@@ -138,10 +138,17 @@ class ClipboardTool(private val context: Context) : Tool {
     // Padhna bhi anumati se: clipboard me password jaisi cheez ho sakti hai.
     override val needsApproval = true
 
+    // Padhna/likhna har baar alag — yaad wali haan nahi;
+    // likhne wala poora text dabbe me dikhega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
-        val action = ToolArgs.string(ToolArgs.parse(argsJson), "action")
+        val args = ToolArgs.parse(argsJson)
+        val action = ToolArgs.string(args, "action")
+            .trim().lowercase()
         return if (action == "write") {
-            "Clipboard par text rakhna hai"
+            "Clipboard par yeh text rakhna hai:\n\n" +
+                ToolArgs.string(args, "text")
         } else {
             "Clipboard padhna hai (usme jo copy hai woh dikhega)"
         }
@@ -168,6 +175,11 @@ class ClipboardTool(private val context: Context) : Tool {
                 "write" -> {
                     val text = ToolArgs.string(args, "text")
                     if (text.isEmpty()) return@withContext "text khaali hai — kya rakhu?"
+                    if (text.length > MAX_CLIP_CHARS) {
+                        return@withContext "Text hadd se lamba " +
+                            "hai (seema $MAX_CLIP_CHARS akshar) — " +
+                            "clipboard par nahi rakha."
+                    }
                     clipboard.setPrimaryClip(ClipData.newPlainText("assistant", text))
                     "Clipboard par rakh diya (${text.length} akshar)"
                 }

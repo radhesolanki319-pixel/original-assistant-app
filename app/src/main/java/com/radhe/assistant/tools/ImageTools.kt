@@ -50,16 +50,21 @@ class ImageGenerateTool(
             """"required":["prompt"]}"""
     override val needsApproval = true
 
+    // Har prompt alag hota hai — "ek baar haan" yaad nahi,
+    // dabbe me poora prompt dikhega (pehle 100 akshar hi
+    // dikhte the, peeche 4,000 tak ja sakta tha).
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val model = ToolArgs.string(args, "model").trim()
             .ifBlank { settings.imageModel.trim() }
             .ifBlank { "(model set nahi)" }
         val size = ToolArgs.string(args, "size").trim()
-            .ifBlank { "1024x1024" }
+            .takeIf { it in SIZES } ?: "1024x1024"
         return "Tasveer banani hai (model: $model, size: $size) — " +
-            "kharcha lag sakta hai: " +
-            ToolArgs.string(args, "prompt").take(100)
+            "kharcha lag sakta hai:\n\n" +
+            ToolArgs.string(args, "prompt").trim()
     }
 
     override suspend fun run(argsJson: String): String =
@@ -67,6 +72,12 @@ class ImageGenerateTool(
             val args = ToolArgs.parse(argsJson)
             val prompt = ToolArgs.string(args, "prompt").trim()
             if (prompt.isEmpty()) return@withContext "prompt khaali hai."
+            if (prompt.length > MAX_PROMPT_CHARS) {
+                return@withContext "Prompt hadd se lamba hai " +
+                    "(${prompt.length} akshar, seema " +
+                    "$MAX_PROMPT_CHARS) — chhota karke bhejo, " +
+                    "chup-chaap kata nahi jayega."
+            }
             val base = settings.providerUrl.trim().trimEnd('/')
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
@@ -87,7 +98,7 @@ class ImageGenerateTool(
             try {
                 val body = JSONObject()
                     .put("model", model)
-                    .put("prompt", prompt.take(MAX_PROMPT_CHARS))
+                    .put("prompt", prompt)
                     .put("n", 1)
                     .put("size", size)
                     .toString()

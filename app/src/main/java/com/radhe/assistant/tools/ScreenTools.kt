@@ -77,9 +77,16 @@ class ScreenTypeTool : Tool {
     override val parametersJson =
         """{"type":"object","properties":{"text":{"type":"string"},"append":{"type":"boolean"}},"required":["text"]}"""
     override val needsApproval = true
+    // Har text alag — poora dabbe me, yaad wali haan nahi
+    // (pehle 60 akshar dikhte, 4,000 tak likha ja sakta tha).
+    override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
-        val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
-        return "Screen ke dabbe me \"${text.take(60)}\" likhu?"
+        val args = ToolArgs.parse(argsJson)
+        val text = ToolArgs.string(args, "text")
+        val append = ToolArgs.bool(args, "append")
+        return "Screen ke dabbe me yeh likhu" +
+            (if (append) " (purane ke aage jod kar)" else "") +
+            "?\n\n" + text
     }
 
     override suspend fun run(argsJson: String): String {
