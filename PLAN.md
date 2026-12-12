@@ -2764,3 +2764,52 @@ CI APK push ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 82. Browser/screen rahasya + local-redirect jaal (v81, 2026-12-13 00:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi; HTML app me lagana bhi user
+ne abhi mana kiya hai). Peeche ke audit me teen jaal mile:
+
+- **Browser page local pate par ghuma nahi sakta**: pehle
+  browser_open par anumati + pata jaanch thi, par khula page
+  link/redirect/JS se router, 127.0.0.1 ya .local pate par
+  ja sakta tha. Ab anumati dabbe me dikha host hi yaad rehta
+  hai; uske alawa koi local/private host navigation aur
+  onPageStarted dono jaal se rukta hai (redirect dusre se
+  bachta tha). Userinfo wala jaal-pata bhi andar nahi khulta.
+  Local page chahiye toh browser_open se seedha, dabbe me
+  pata dekh kar khulega — wahi purana raasta chalu hai.
+  WebView ki file/content access, mixed content, apne aap
+  khulne wali khidki aur location bhi saaf band; Safe
+  Browsing chalu.
+- **Link/form ki manzil pehle dikhegi, local manzil rukegi**:
+  browser_read ki suchi me link ke saath host + raasta aata
+  hai (query nahi — usme token ho sakta hai). Click/type ke
+  anumati dabbe me asal page ka host dikhta hai. Link ya
+  form ki manzil local/anjaan ho toh click/bharna-bhejna
+  pehle hi ruk jata hai — public page agent ke haath se
+  router/local seva par POST nahi karwa sakta.
+- **Rahasya dabba sirf password-type nahi**: browser_type aur
+  screen_type pehle sirf type=password / isPassword dekhte
+  the — password dikh raha ho, ya OTP/card number/CVV/PIN
+  dabba ho, toh type ho sakta tha. Ab autocomplete, naam,
+  placeholder, hint, id aur varnan se pehchan kar hamesha
+  mana. Screen padhne me aise dabbe ka text aur screen par
+  likha OTP/code bhi chhupa rehta hai, model tak nahi jata.
+- versionCode 81 / 0.81.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 682 classes, sirf purani warnings.
+Browser JS jaal ke alag test 28/28 pass (private/public
+host, link/form manzil, rahasya dabba pehchan — shipping/
+pincode galti se nahi rukte). Screen pattern test 11/11.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.

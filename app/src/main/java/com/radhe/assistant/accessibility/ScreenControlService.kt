@@ -21,8 +21,10 @@ import kotlin.coroutines.resume
  * - Screen ki koi recording/history nahi banti; event aate hi
  *   chhod diye jate hain. Sirf tool bulane par, user ki anumati
  *   ke baad, usi pal ki screen padhi jati hai.
- * - Password dabbe ka text kabhi nahi padha jata, aur password
- *   dabbe me type karna hamesha mana hai.
+ * - Password/OTP/card jaise rahasya dabbe ka text kabhi nahi
+ *   padha jata, aur aise dabbe me type karna hamesha mana hai.
+ *   Password dikh raha ho (isPassword band) tab bhi hint/id/
+ *   varnan se pehchan kar rok lagti hai.
  * - Har raasta Throwable jaal me — seva app ko kabhi nahi girayegi.
  */
 class ScreenControlService : AccessibilityService() {
@@ -43,6 +45,25 @@ class ScreenControlService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     }
 
+    /**
+     * Rahasya dabba hai kya. Sirf isPassword kaafi nahi: password
+     * dikhane par woh band ho jata hai, aur OTP/card dabbe aam
+     * text dabbe hi hote hain. Hint, id aur varnan se pehchano.
+     */
+    private fun isSensitiveField(node: AccessibilityNodeInfo): Boolean {
+        if (node.isPassword) return true
+        val marks = listOfNotNull(
+            try { node.hintText?.toString() } catch (ignored: Throwable) { null },
+            try { node.viewIdResourceName } catch (ignored: Throwable) { null },
+            node.contentDescription?.toString()
+        ).joinToString(" ")
+        return SENSITIVE_MARK.containsMatchIn(marks)
+    }
+
+    /** Screen par likha OTP/code jaisa rahasya model tak nahi jayega. */
+    private fun looksLikeSecretText(text: String): Boolean =
+        SECRET_TEXT.containsMatchIn(text)
+
     override fun onInterrupt() {
     }
 
@@ -59,10 +80,13 @@ class ScreenControlService : AccessibilityService() {
                     depth > MAX_DEPTH
                 ) return
                 seen++
-                val text = if (node.isPassword) {
-                    "[password dabba — text chhupa hai]"
+                val rawText = node.text?.toString()?.trim().orEmpty()
+                val text = if (isSensitiveField(node) ||
+                    looksLikeSecretText(rawText)
+                ) {
+                    "[rahasya dabba — text chhupa hai]"
                 } else {
-                    node.text?.toString()?.trim().orEmpty()
+                    rawText
                 }
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
                 val label = when {
@@ -124,9 +148,10 @@ class ScreenControlService : AccessibilityService() {
                     depth > MAX_DEPTH
                 ) return
                 seen++
-                val text = if (node.isPassword) "" else {
-                    node.text?.toString().orEmpty()
-                }
+                val rawText = node.text?.toString().orEmpty()
+                val text = if (isSensitiveField(node) ||
+                    looksLikeSecretText(rawText)
+                ) "" else rawText
                 val desc = node.contentDescription?.toString().orEmpty()
                 if (text.contains(target, ignoreCase = true) ||
                     desc.contains(target, ignoreCase = true)
@@ -206,8 +231,9 @@ class ScreenControlService : AccessibilityService() {
     }
 
     /**
-     * Chune hue (focused) dabbe me text likho. Password dabba
-     * hamesha mana. append=true toh purane text ke aage judta hai.
+     * Chune hue (focused) dabbe me text likho. Password/OTP/card
+     * jaisa rahasya dabba hamesha mana. append=true toh purane
+     * text ke aage judta hai.
      */
     fun typeText(text: String, append: Boolean): String {
         if (text.isEmpty()) return "Type karne ke liye text khaali hai."
@@ -221,9 +247,9 @@ class ScreenControlService : AccessibilityService() {
             val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: return "Koi dabba chuna hua nahi hai — pehle dabbe par " +
                     "screen_tap karo, phir type karo."
-            if (focused.isPassword) {
-                return "Password dabbe me type karna mana hai — " +
-                    "yeh user khud karega."
+            if (isSensitiveField(focused)) {
+                return "Password/OTP/card jaise rahasya dabbe me " +
+                    "type karna mana hai — yeh user khud karega."
             }
             if (!focused.isEditable) {
                 return "Chuni hui cheez type karne wali nahi hai."
@@ -362,5 +388,15 @@ class ScreenControlService : AccessibilityService() {
         private const val MAX_TYPE_CHARS = 4_000
         private const val MAX_LINES = 160
         private const val MAX_CHARS = 9_000
+
+        private val SENSITIVE_MARK = Regex(
+            "(?i)(password|passwd|one[\\s_-]?time|otp|cvv|cvc|" +
+                "credit[\\s_-]?card|card[\\s_-]?(number|no)|" +
+                "(^|[\\s_/-])pin($|[\\s_/-]))"
+        )
+        private val SECRET_TEXT = Regex(
+            "(?i)(otp|one[\\s-]?time|verification code|security code)" +
+                "[^0-9]{0,40}[0-9]{4,8}"
+        )
     }
 }

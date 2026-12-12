@@ -42,6 +42,20 @@ object BrowserBridge {
     var currentTitle: String = ""
         private set
 
+    /**
+     * User ne anumati dabbe me dekh kar jo host kholne diya.
+     * Page wahan se ghuma kar kisi aur local/ghar ke pate par
+     * jaye toh BrowserActivity rokega — local pata sirf seedha
+     * browser_open ki anumati se khulega, page ke ishare se nahi.
+     */
+    @Volatile
+    var approvedHost: String = ""
+        private set
+
+    fun noteApprovedHost(host: String) {
+        approvedHost = host.lowercase().trimEnd('.')
+    }
+
     @Volatile
     private var loadWaiter: CompletableDeferred<Boolean>? = null
 
@@ -54,6 +68,7 @@ object BrowserBridge {
             webViewRef = null
             currentUrl = ""
             currentTitle = ""
+            approvedHost = ""
             loadWaiter?.complete(false)
             loadWaiter = null
         }
@@ -66,6 +81,12 @@ object BrowserBridge {
     fun onPageFinished(url: String, title: String) {
         currentUrl = url
         currentTitle = title
+        loadWaiter?.complete(true)
+        loadWaiter = null
+    }
+
+    /** Roki gayi manzil page nahi bani — purana page hi chalu hai. */
+    fun onNavigationBlocked() {
         loadWaiter?.complete(true)
         loadWaiter = null
     }
@@ -88,6 +109,7 @@ object BrowserBridge {
      * Screen pehle se khuli ho toh wahi naye pate par jati hai.
      */
     suspend fun open(context: Context, url: String): String {
+        noteApprovedHost(UrlGuard.parseHttp(url)?.host.orEmpty())
         val existing = webView()
         if (existing != null) {
             val waiter = CompletableDeferred<Boolean>()
@@ -222,6 +244,48 @@ object BrowserBridge {
 /** JS string me surakshit daalne ke liye. */
 private fun jsQuote(value: String): String = JSONObject.quote(value)
 
+/** Anumati dabbe ke liye sirf host — pate ki query me rahasya ho sakta hai. */
+private fun currentPageHost(): String =
+    UrlGuard.parseHttp(BrowserBridge.currentUrl)?.host ?: "khula page"
+
+/**
+ * Page ke andar local/ghar ka host pehchanne wala JS tukda.
+ * Link/form ki manzil click/bhejne se pehle jaanchi jati hai,
+ * taaki public page agent ke haath se router/local seva par
+ * POST na karwa sake (navigation jaal POST ko rok nahi pata).
+ */
+private val JS_PRIVATE_HOST = """
+    function jennaPrivateHost(h){
+      h = (h || '').toLowerCase().replace(/\.$/, '')
+        .replace(/^\[|\]$/g, '');
+      if (h === 'localhost' || /\.local$/.test(h) ||
+          /\.internal$/.test(h) || /\.home$/.test(h)) return true;
+      var m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+      if (m) {
+        var a = +m[1], b = +m[2];
+        return a === 10 || a === 127 || a === 0 ||
+          (a === 172 && b >= 16 && b <= 31) ||
+          (a === 192 && b === 168) ||
+          (a === 169 && b === 254) || a >= 224;
+      }
+      return h === '::1' || h.indexOf('fe80:') === 0 ||
+        /^f[cd][0-9a-f]*:/.test(h);
+    }
+    function jennaBlockedDest(el){
+      var dest = '';
+      if (el.tagName === 'A' && el.href) dest = el.href;
+      else if (el.form && el.form.action) dest = el.form.action;
+      if (!dest) return false;
+      try {
+        var u = new URL(dest);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:')
+          return true;
+        return jennaPrivateHost(u.hostname) &&
+          u.hostname.toLowerCase() !== location.hostname.toLowerCase();
+      } catch (e) { return true; }
+    }
+""".trimIndent()
+
 private fun validWebUrl(raw: String): String? {
     val url = raw.trim()
     val withScheme = when {
@@ -289,7 +353,15 @@ class BrowserReadTool : Tool {
                 if (!label) continue;
                 var r = el.getBoundingClientRect();
                 if (r.width===0 || r.height===0) continue;
-                items.push((items.length+1)+'. '+label.slice(0,80));
+                var dest = '';
+                if (el.tagName === 'A' && el.href) {
+                  try {
+                    var u = new URL(el.href);
+                    // Sirf host + raasta — query me token ho sakta hai.
+                    dest = ' -> ' + u.hostname + u.pathname.slice(0,60);
+                  } catch (e) { dest = ' -> (anjaan pata)'; }
+                }
+                items.push((items.length+1)+'. '+label.slice(0,80)+dest);
               }
               return 'PAGE: '+(document.title||'')+'\nPATA: '+location.href+
                      '\n\n'+text+'\n\nCLICK KARNE LAYAK:\n'+items.join('\n');
@@ -311,7 +383,8 @@ class BrowserClickTool : Tool {
     override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
-        return "Browser me \"$text\" par click karu?"
+        return "Browser me \"${text.take(200)}\" par click karu?" +
+            "\n\nPage: " + currentPageHost()
     }
 
     override suspend fun run(argsJson: String): String {
@@ -321,6 +394,7 @@ class BrowserClickTool : Tool {
         if (text.length > 200) return "Click wala text hadd se bada hai (200 akshar seema)."
         val js = """
             (function(){
+              $JS_PRIVATE_HOST
               var want = ${jsQuote(text.lowercase())};
               var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],[role=button]');
               var partial = null;
@@ -330,10 +404,16 @@ class BrowserClickTool : Tool {
                 if (!label) continue;
                 var r = el.getBoundingClientRect();
                 if (r.width===0 || r.height===0) continue;
-                if (label.toLowerCase() === want) { el.scrollIntoView(); el.click(); return 'Click hua: '+label.slice(0,80); }
+                if (label.toLowerCase() === want) {
+                  if (jennaBlockedDest(el))
+                    return 'NAHI: yeh link/button local ya anjaan pate par jata hai — click nahi hua. Local page chahiye toh browser_open se seedha kholo.';
+                  el.scrollIntoView(); el.click(); return 'Click hua: '+label.slice(0,80);
+                }
                 if (!partial && label.toLowerCase().indexOf(want) >= 0) partial = el;
               }
               if (partial) {
+                if (jennaBlockedDest(partial))
+                  return 'NAHI: yeh link/button local ya anjaan pate par jata hai — click nahi hua. Local page chahiye toh browser_open se seedha kholo.';
                 var l = (partial.innerText || partial.value || '').trim().replace(/\s+/g,' ');
                 partial.scrollIntoView(); partial.click();
                 return 'Click hua: '+l.slice(0,80);
@@ -351,7 +431,8 @@ class BrowserTypeTool : Tool {
     override val description =
         "Khule page ke form dabbe me text bharo (khoj dabba, naam aadi). " +
             "field me dabbe ke paas likha shabd ya placeholder do. " +
-            "Password dabba kabhi nahi bharta. submit=true par Enter/form bhejta hai."
+            "Password/OTP/card jaisa rahasya dabba kabhi nahi bharta. " +
+            "submit=true par Enter/form bhejta hai."
     override val parametersJson =
         """{"type":"object","properties":{"field":{"type":"string","description":"Dabbe ki pehchan: placeholder ya paas ka shabd (khaali = pehla khoj/text dabba)"},"value":{"type":"string","description":"Bharne wala text"},"submit":{"type":"boolean","description":"Bharne ke baad form bhejna hai ya nahi"}},"required":["value"]}"""
     override val needsApproval = true
@@ -369,7 +450,8 @@ class BrowserTypeTool : Tool {
             "\"$field\" dabbe"
         }
         return "Browser form ke $where me yeh bharu" +
-            (if (submit) " aur bhej du?" else "?") + "\n\n" + value
+            (if (submit) " aur bhej du?" else "?") +
+            "\n\nPage: " + currentPageHost() + "\n\n" + value
     }
 
     override suspend fun run(argsJson: String): String {
@@ -380,6 +462,7 @@ class BrowserTypeTool : Tool {
         val submit = ToolArgs.bool(args, "submit")
         val js = """
             (function(){
+              $JS_PRIVATE_HOST
               var want = ${jsQuote(field.lowercase())};
               var val = ${jsQuote(value)};
               var els = document.querySelectorAll('input,textarea');
@@ -390,13 +473,21 @@ class BrowserTypeTool : Tool {
                 if (type==='hidden'||type==='submit'||type==='button'||type==='checkbox'||type==='radio'||type==='file') continue;
                 var r = el.getBoundingClientRect();
                 if (r.width===0 || r.height===0) continue;
-                var hint = ((el.placeholder||'')+' '+(el.name||'')+' '+(el.id||'')+' '+(el.getAttribute('aria-label')||'')).toLowerCase();
+                var hint = ((el.placeholder||'')+' '+(el.name||'')+' '+(el.id||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('autocomplete')||'')).toLowerCase();
                 if (!want) { if (type==='search'||type==='text'||el.tagName==='TEXTAREA') { chosen = el; break; } continue; }
                 if (hint.indexOf(want) >= 0) { chosen = el; break; }
               }
               if (!chosen) return 'NAHI mila: aisa form dabba page par nahi hai. browser_read se dekho.';
-              if ((chosen.type||'').toLowerCase() === 'password')
-                return 'NAHI: password dabba main kabhi nahi bharta. User khud bharega.';
+              // Rahasya dabba sirf type=password nahi hota:
+              // password dikh raha ho (type=text), OTP, card
+              // number/CVV, PIN — autocomplete/name/placeholder
+              // se pehchan kar hamesha mana. User khud bharega.
+              var chosenHint = ((chosen.placeholder||'')+' '+(chosen.name||'')+' '+(chosen.id||'')+' '+(chosen.getAttribute('aria-label')||'')+' '+(chosen.getAttribute('autocomplete')||'')).toLowerCase();
+              var sensitive = /(password|passwd|one[-_ ]?time|otp|cvv|cvc|credit[-_ ]?card|card[-_ ]?(number|no)|cc[-_ ](number|csc|exp)|(^|[\s_-])pin([\s_-]|$))/.test(chosenHint);
+              if ((chosen.type||'').toLowerCase() === 'password' || sensitive)
+                return 'NAHI: password/OTP/card jaisa rahasya dabba main kabhi nahi bharta. User khud bharega.';
+              if ($submit && chosen.form && jennaBlockedDest(chosen))
+                return 'NAHI: yeh form local ya anjaan pate par bhejta hai — kuch nahi bhara gaya.';
               chosen.focus();
               var proto = chosen.tagName==='TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
               var setter = Object.getOwnPropertyDescriptor(proto,'value');

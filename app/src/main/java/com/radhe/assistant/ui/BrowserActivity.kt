@@ -14,12 +14,14 @@ import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.BrowserBridge
 
 /**
@@ -107,6 +109,20 @@ class BrowserActivity : Activity() {
                 // File access band — page app ki files nahi padh sakta.
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.allowUniversalAccessFromFileURLs = false
+                // https page ke andar http tukde, apne aap khulne
+                // wali khidkiyaan aur jagah (location) — sab band.
+                // Camera/mic/file chunav ke liye WebChromeClient me
+                // koi handler hi nahi hai, woh bhi band hi rehte hain.
+                settings.mixedContentMode =
+                    WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.setSupportMultipleWindows(false)
+                settings.setGeolocationEnabled(false)
+                settings.safeBrowsingEnabled = true
                 webChromeClient = object : WebChromeClient() {
                     override fun onReceivedTitle(view: WebView?, title: String?) {
                         try {
@@ -121,6 +137,25 @@ class BrowserActivity : Activity() {
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         try {
+                            // Redirect/JS se aayi manzil
+                            // shouldOverrideUrlLoading se bach
+                            // sakti hai — yaha dusra jaal: anumati
+                            // wala host chhod kar local pata load
+                            // hi nahi hoga.
+                            val parsed = UrlGuard.parseHttp(url ?: "")
+                            val host = parsed?.host?.lowercase()
+                                ?.trimEnd('.').orEmpty()
+                            if (host.isNotEmpty() &&
+                                UrlGuard.isLiteralPrivateHost(host) &&
+                                host != BrowserBridge.approvedHost
+                            ) {
+                                view?.stopLoading()
+                                addressView.text =
+                                    "Roka gaya: page local pate " +
+                                        "($host) par ja raha tha"
+                                BrowserBridge.onNavigationBlocked()
+                                return
+                            }
                             addressView.text = url ?: ""
                             BrowserBridge.onPageStarted(url ?: "")
                         } catch (ignored: Throwable) {
@@ -161,7 +196,33 @@ class BrowserActivity : Activity() {
                         // woh bhi sirf user ke tap par, apne aap nahi.
                         val uri: Uri = request?.url ?: return true
                         val scheme = uri.scheme?.lowercase() ?: return true
-                        if (scheme == "http" || scheme == "https") return false
+                        if (scheme == "http" || scheme == "https") {
+                            val host = uri.host?.lowercase()
+                                ?.trimEnd('.').orEmpty()
+                            // Userinfo jaal ("https://asli@bura") aur
+                            // bina host wala pata browser ke andar
+                            // kabhi nahi khulega.
+                            if (host.isEmpty() || uri.userInfo != null) {
+                                addressView.text =
+                                    "Roka gaya: pata sahi nahi lagta"
+                                return true
+                            }
+                            // Page ghuma kar local/ghar ke pate
+                            // (router, 127.0.0.1, .local) par nahi
+                            // ja sakta. Local pata sirf tab, jab
+                            // user ne browser_open ke dabbe me wahi
+                            // host dekh kar haan kahi ho — aur tab
+                            // bhi sirf usi host ke andar ghumna hai.
+                            if (UrlGuard.isLiteralPrivateHost(host) &&
+                                host != BrowserBridge.approvedHost
+                            ) {
+                                addressView.text =
+                                    "Roka gaya: page local pate " +
+                                        "($host) par ja raha tha"
+                                return true
+                            }
+                            return false
+                        }
                         if (request.hasGesture()) {
                             try {
                                 startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -180,7 +241,9 @@ class BrowserActivity : Activity() {
             registerCloseReceiver()
 
             val url = intent?.getStringExtra(EXTRA_URL).orEmpty()
-            if (url.startsWith("http://") || url.startsWith("https://")) {
+            val parsed = UrlGuard.parseHttp(url)
+            if (parsed != null) {
+                BrowserBridge.noteApprovedHost(parsed.host.orEmpty())
                 view.loadUrl(url)
             } else {
                 view.loadUrl("about:blank")
