@@ -1,5 +1,7 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.core.BoundedRead
+
 import android.content.Context
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
@@ -54,7 +56,7 @@ object LearningStore {
         if (!f.exists()) {
             emptyList()
         } else {
-            json.parseToJsonElement(f.readText()).jsonArray.mapNotNull { el ->
+            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000)).jsonArray.mapNotNull { el ->
                 val obj = el.jsonObject
                 val topic = obj["topic"]?.jsonPrimitive?.contentOrNull ?: ""
                 val lesson = obj["lesson"]?.jsonPrimitive?.contentOrNull ?: ""

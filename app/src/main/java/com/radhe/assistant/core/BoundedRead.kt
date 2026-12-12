@@ -2,6 +2,7 @@ package com.radhe.assistant.core
 
 import okhttp3.ResponseBody
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 
@@ -37,6 +38,11 @@ object BoundedRead {
         if (body == null) return ""
         return body.byteStream().use { text(it, maxBytes) }
     }
+
+    /** Local file ka seema-band text; badi file kata hua milega,
+     *  parse fail par caller ka purana jaal khaali natija dega. */
+    fun fileText(file: File, maxBytes: Int): String =
+        file.inputStream().use { text(it, maxBytes) }
 
     /** Jawab sirf band karne ke liye seema-band khaali padhai. */
     fun drain(input: InputStream, maxBytes: Int) {

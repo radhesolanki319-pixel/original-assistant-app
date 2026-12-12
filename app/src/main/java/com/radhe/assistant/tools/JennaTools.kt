@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import android.util.Base64
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SettingsStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -196,8 +197,7 @@ class JennaTools(context: Context) {
                                 "Natija padhna nahi hua (HTTP " +
                                     response.code + ")."
                             else -> {
-                                val raw = response.body?.string()
-                                    .orEmpty()
+                                val raw = BoundedRead.text(response.body, 2_000_000)
                                 decodeOutbox(raw)
                             }
                         }
@@ -283,7 +283,7 @@ class JennaTools(context: Context) {
                         )
                         .build()
                     http.newCall(request).execute().use { response ->
-                        val raw = response.body?.string().orEmpty()
+                        val raw = BoundedRead.text(response.body, 2_000_000)
                         if (!response.isSuccessful) {
                             "Cloud worker ne mana kiya (HTTP " +
                                 response.code + ")."

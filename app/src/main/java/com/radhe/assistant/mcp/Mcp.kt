@@ -1,6 +1,7 @@
 package com.radhe.assistant.mcp
 
 import android.content.Context
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.KeyVault
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
@@ -70,7 +71,7 @@ object McpStore {
         if (!f.exists()) {
             emptyList()
         } else {
-            json.parseToJsonElement(f.readText()).jsonArray.mapNotNull { el ->
+            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000)).jsonArray.mapNotNull { el ->
                 val obj = el.jsonObject
                 val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
                 val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -292,7 +293,7 @@ class McpClient(
         sessionId?.let { builder.header("Mcp-Session-Id", it) }
         http.newCall(builder.build()).execute().use { response ->
             response.header("Mcp-Session-Id")?.let { sessionId = it }
-            val text = response.body?.string() ?: ""
+            val text = BoundedRead.text(response.body, 4_000_000)
             if (!response.isSuccessful && text.isBlank()) {
                 throw IllegalStateException(
                     "MCP server ne HTTP ${response.code} diya."

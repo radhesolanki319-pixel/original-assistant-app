@@ -2,6 +2,7 @@ package com.radhe.assistant.gateway
 
 import android.content.Context
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -243,7 +244,7 @@ object DiscordGateway {
             if (response.code == 429) {
                 // Rate limit: Discord jitna kahe utna ruko.
                 val retry = try {
-                    JSONObject(response.body?.string().orEmpty())
+                    JSONObject(BoundedRead.text(response.body, 65_536))
                         .optDouble("retry_after", 5.0)
                 } catch (ignored: Throwable) {
                     5.0
@@ -256,7 +257,7 @@ object DiscordGateway {
                 lastError = "HTTP ${response.code}"
                 return null
             }
-            return response.body?.string()
+            return BoundedRead.text(response.body, 4_000_000)
         }
     }
 }
@@ -428,7 +429,7 @@ object SlackGateway {
                 return null
             }
             val parsed = try {
-                JSONObject(response.body?.string().orEmpty())
+                JSONObject(BoundedRead.text(response.body, 4_000_000))
             } catch (ignored: Throwable) {
                 return null
             }

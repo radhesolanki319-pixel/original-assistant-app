@@ -2023,3 +2023,34 @@ ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla step
 guide — wahi sabse upar hai. Guide mile bina naya UI code
 nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 64. Bachi hui bina-seema padhai bhi band (v63, 2026-12-12 15:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). v62 ke BoundedRead ke baad
+bhi kuch jagah poora jawab memory me utarta tha — sab band:
+
+- **Network jawab seema-band**: tasveer (24 MB — b64 tasveer
+  ke liye jagah rakhi), video/transcribe/bridge/cloud
+  (2 MB), Discord/Slack (4 MB; rate-limit jawab 64 KB),
+  MCP server jawab (4 MB). Ab code me koi `.string()` nahi
+  bacha.
+- **Local store file seema-band**: `BoundedRead.fileText`
+  naya — goals/board/seekh/cron/MCP/todo suchi 4 MB,
+  crash record 256 KB. In sab ki asal seema isse bahut
+  chhoti hai; badi/tooti file par purana jaal khaali
+  natija dega, memory nahi phulegi. Plugin file pehle se
+  256 KB jaanch ke peeche thi, waisi hi.
+- versionCode 63 / 0.63.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, zero error, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

@@ -1,5 +1,7 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.BoundedRead
+
 import android.content.Context
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +30,7 @@ private class TodoStore(context: Context) {
     // warna chat + MCP ek saath likhein toh suchi bigad sakti hai.
     fun load(): JSONArray = synchronized(LOCK) {
         try {
-            if (file.isFile) JSONArray(file.readText()) else JSONArray()
+            if (file.isFile) JSONArray(BoundedRead.fileText(file, 4_000_000)) else JSONArray()
         } catch (ignored: Throwable) {
             JSONArray()
         }

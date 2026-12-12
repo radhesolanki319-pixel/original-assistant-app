@@ -1,5 +1,7 @@
 package com.radhe.assistant.cron
 
+import com.radhe.assistant.core.BoundedRead
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -63,7 +65,7 @@ class CronStore(context: Context) {
         if (!file.exists()) {
             emptyList()
         } else {
-            val array = JSONArray(file.readText())
+            val array = JSONArray(BoundedRead.fileText(file, 4_000_000))
             (0 until array.length()).mapNotNull { i ->
                 try {
                     val o = array.getJSONObject(i)

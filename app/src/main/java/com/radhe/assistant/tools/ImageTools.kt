@@ -3,6 +3,7 @@ package com.radhe.assistant.tools
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.ui.ImageActivity
@@ -99,7 +100,7 @@ class ImageGenerateTool(
                     builder.header("Authorization", "Bearer $key")
                 }
                 val bytes = http.newCall(builder.build()).execute().use { response ->
-                    val text = response.body?.string().orEmpty()
+                    val text = BoundedRead.text(response.body, 24_000_000)
                     if (!response.isSuccessful) {
                         return@withContext "Server ne ${response.code} diya: " +
                             text.take(300)

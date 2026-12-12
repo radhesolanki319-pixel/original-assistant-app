@@ -1,6 +1,7 @@
 package com.radhe.assistant.tools
 
 import android.content.Context
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import java.util.concurrent.TimeUnit
@@ -112,7 +113,7 @@ class TranscribeFileTool(
                 }
                 http.newCall(requestBuilder.build()).execute()
                     .use { response ->
-                        val text = response.body?.string().orEmpty()
+                        val text = BoundedRead.text(response.body, 2_000_000)
                         if (!response.isSuccessful) {
                             return@withContext "Server ne " +
                                 "${response.code} diya: " +

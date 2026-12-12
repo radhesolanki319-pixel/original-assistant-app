@@ -68,7 +68,7 @@ object CrashRecorder {
             if (!file.exists()) {
                 null
             } else {
-                val text = file.readText()
+                val text = BoundedRead.fileText(file, 262_144)
                 try {
                     file.delete()
                 } catch (ignored: Throwable) {

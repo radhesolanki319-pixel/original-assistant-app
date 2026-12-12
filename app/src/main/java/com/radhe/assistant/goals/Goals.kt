@@ -1,5 +1,7 @@
 package com.radhe.assistant.goals
 
+import com.radhe.assistant.core.BoundedRead
+
 import android.content.Context
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
@@ -48,7 +50,7 @@ object GoalStore {
         if (!f.exists()) {
             emptyList()
         } else {
-            json.parseToJsonElement(f.readText()).jsonArray.mapNotNull { el ->
+            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000)).jsonArray.mapNotNull { el ->
                 val obj = el.jsonObject
                 val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: ""
                 if (title.isBlank()) {

@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import android.content.Intent
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.ui.VideoActivity
@@ -164,7 +165,7 @@ class VideoGenerateTool(
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
         return try {
             http.newCall(builder.build()).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = BoundedRead.text(response.body, 2_000_000)
                 if (!response.isSuccessful) {
                     lastError = "Server ne ${response.code} diya: " +
                         text.take(300)
