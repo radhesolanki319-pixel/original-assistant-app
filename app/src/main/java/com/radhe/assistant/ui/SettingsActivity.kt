@@ -42,6 +42,13 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
+            window.setSoftInputMode(
+                android.view.WindowManager.LayoutParams
+                    .SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            )
+        } catch (ignored: Throwable) {
+        }
+        try {
             buildUi()
         } catch (error: Throwable) {
             CrashRecorder.record(this, "SettingsActivity.onCreate", error)
@@ -93,11 +100,11 @@ class SettingsActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
         }
         header.addView(Button(this).apply {
-            text = "‹"
+            text = "←"
             textSize = 26f
             contentDescription = "Back"
             setTextColor(Theme.textPrimary)
-            background = Theme.circle(Theme.surface)
+            background = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
                 marginEnd = dp(12)
             }
@@ -105,7 +112,7 @@ class SettingsActivity : Activity() {
         })
         header.addView(TextView(this).apply {
             text = "Settings"
-            textSize = 28f
+            textSize = 22f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Theme.textPrimary)
         })

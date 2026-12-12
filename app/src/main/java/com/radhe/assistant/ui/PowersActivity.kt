@@ -44,21 +44,21 @@ class PowersActivity : Activity() {
     )
 
     private val powers = listOf(
-        Power("file", "📄", "#262626", "Files",
+        Power("file", "📄", "#33452F", "Files",
             "Create, read, edit and search files"),
-        Power("web", "🌐", "#262626", "Web search",
+        Power("web", "🌐", "#33452F", "Web search",
             "Search the web and read pages"),
-        Power("memory", "🧠", "#262626", "Memory",
+        Power("memory", "🧠", "#33452F", "Memory",
             "Remember notes and conversations"),
-        Power("cron", "🕐", "#262626", "Scheduled tasks (cron)",
+        Power("cron", "🕐", "#33452F", "Scheduled tasks (cron)",
             "Tasks and reminders on time (off = no new ones)"),
-        Power("photo", "🖼", "#262626", "Photos",
+        Power("photo", "🖼", "#33452F", "Photos",
             "View photos and create images"),
-        Power("voice", "🎙", "#262626", "Voice",
+        Power("voice", "🎙", "#33452F", "Voice",
             "Speak replies out loud"),
-        Power("terminal", ">_", "#262626", "Terminal",
+        Power("terminal", ">_", "#33452F", "Terminal",
             "Run phone shell commands (you approve each one)"),
-        Power("skills", "⭐", "#262626", "Skills",
+        Power("skills", "⭐", "#33452F", "Skills",
             "Create and run skills")
     )
 
@@ -88,11 +88,11 @@ class PowersActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(Button(this).apply {
-            text = "‹"
+            text = "←"
             textSize = 26f
             contentDescription = "Back"
             setTextColor(Theme.textPrimary)
-            background = Theme.circle(Theme.surface)
+            background = null
             layoutParams = LinearLayout.LayoutParams(110, 110).apply {
                 marginEnd = 28
             }
@@ -100,7 +100,7 @@ class PowersActivity : Activity() {
         })
         header.addView(TextView(this).apply {
             text = "Powers"
-            textSize = 30f
+            textSize = 24f
             setTextColor(Color.WHITE)
         })
         column.addView(header)

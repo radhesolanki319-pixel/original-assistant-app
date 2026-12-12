@@ -296,7 +296,6 @@ class HomeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.background)
             addView(scroller)
-            addView(NavBar.bar(this@HomeActivity, "home"))
         }
         setContentView(root)
     }

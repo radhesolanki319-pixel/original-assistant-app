@@ -633,10 +633,24 @@ class ChatActivity : Activity() {
         topBar.addView(TextView(this).apply {
             text = "Jenna"
             textSize = 18f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Theme.textPrimary)
+        })
+        // Rin wala gehra hara pill — model/provider switch
+        // nahi hai (user ne hataya), sirf haalat dikhta hai.
+        topBar.addView(TextView(this).apply {
+            text = "Online"
+            textSize = 13f
+            setTextColor(android.graphics.Color.parseColor("#CDE6BE"))
+            background = Theme.rounded(Theme.pillGreen, dpF(18f))
+            setPadding(dp(14), dp(7), dp(14), dp(7))
             layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(12) }
+        })
+        topBar.addView(android.view.View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, dp(1), 1f
             )
         })
         topBar.addView(glyphButton("powers", "Powers") {
@@ -691,22 +705,22 @@ class ChatActivity : Activity() {
             setPadding(dp(12), dp(6), dp(12), dp(12))
         }
         val composer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Theme.rounded(Theme.surface, dpF(28f))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Theme.pillOutline(dpF(32f))
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         input = EditText(this).apply {
-            hint = "Message Jenna"
+            hint = "Message..."
             textSize = 16f
             isSingleLine = false
             maxLines = 4
             setHintTextColor(Theme.textMuted)
             setTextColor(Theme.textPrimary)
             background = null
-            setPadding(dp(14), dp(10), dp(14), dp(2))
+            setPadding(dp(8), dp(10), dp(8), dp(10))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
         }
         // Draft bachao: likha hua message app band/phone kill
@@ -743,29 +757,20 @@ class ChatActivity : Activity() {
                 refreshComposer()
             }
         })
-        composer.addView(input)
-        val composerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-        }
+        val composerRow = composer
         val plusBtn = glyphButton("plus", "Add photo or file") {
             showPlusMenu()
         }
         plusButton = plusBtn
         composerRow.addView(plusBtn)
-        composerRow.addView(android.view.View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                0, dp(1), 1f
-            )
-        })
+        composerRow.addView(input)
         composerRow.addView(glyphButton("mic", "Mic") {
             startListening()
         })
         val sendBtn = glyphButton(
             "voice", "Voice",
             sizeDp = 44,
-            color = android.graphics.Color.WHITE,
+            color = android.graphics.Color.BLACK,
             filledCircle = true
         ) {
             val running = turnJob
@@ -789,7 +794,6 @@ class ChatActivity : Activity() {
         }
         sendButton = sendBtn
         composerRow.addView(sendBtn)
-        composer.addView(composerRow)
         composerWrap.addView(composer)
         root.addView(composerWrap)
 

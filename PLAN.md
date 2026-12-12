@@ -1929,3 +1929,34 @@ niyam).
   isiliye naya code NAHI likha gaya, repo saaf hai.
   Haan mile toh pehle sirf chat screen banegi, khud screen
   dekh kar jaanch ke baad hi APK jayega.
+
+## 61. Asal Rin wala UI laga (v60, 2026-12-12 12:58 IST faisla)
+
+- User ne banaye Jenna-andaaz design reject karke kaha:
+  **"Pasand nahi, asal Rin wala hi lagao"** — Rin app ke
+  andar wala asal UI (showcase 02-chat / 06-settings /
+  08-plugins) hi chehra hai. §59-60 ki rukawat khatam.
+- Theme ab Rin palette: kala peeche, card #141414, user
+  bulbula gehra grey #2A2A2A (neela gaya), halka hara
+  accent #B7D8A8 — voice/send gol button hara kala
+  nishaan, switch/link hara. Skin naam "Rin Black";
+  stored skin choice reset nahi.
+- Chat: upar Jenna photo + naam + gehra hara "Online"
+  pill (provider/model switch bilkul nahi — user ne
+  hataya), dayein Powers/Settings/menu. Neeche ek-patti
+  gol Message dabba kinari ke saath: "+" bayein,
+  "Message...", mic, hara gol voice/send button — Rin
+  jaisa. Ek hi chat, new/purani list nahi.
+- Settings/Powers: peeche teer sada (gola nahi), bade
+  card wahi; Powers icon dabbe gehre hare. Settings
+  khulte hi keyboard khud nahi khulega (screen hilna
+  band). Home se neeche Home/Chat/Powers patti hati.
+- Dimag/tools/settings data waisa hi — sirf chehra badla.
+  versionCode 60 / 0.60.0.
+- **Jaanch:** standalone kotlinc exit 0, 678 classes.
+  Asal rang-naap se chat screen render karke khud dekha
+  (`apk/v60-chat-render.png`) — Rin reference jaisa:
+  kala, grey bulbula dayein, jawab bina dabbe, hara
+  pill/button, gol Message dabba. Render me emoji tofu
+  hai, app me nishaan haath ke bane glyph hain. Asal
+  phone parakh phir bhi user ki hai.
