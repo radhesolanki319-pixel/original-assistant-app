@@ -286,6 +286,7 @@ class BrowserClickTool : Tool {
     override val parametersJson =
         """{"type":"object","properties":{"text":{"type":"string","description":"Click karne wale link/button par likha text"}},"required":["text"]}"""
     override val needsApproval = true
+    override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
         return "Browser me \"$text\" par click karu?"
@@ -295,6 +296,7 @@ class BrowserClickTool : Tool {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text").trim()
         if (text.isEmpty()) return "Click karne wala text nahi mila."
+        if (text.length > 200) return "Click wala text hadd se bada hai (200 akshar seema)."
         val js = """
             (function(){
               var want = ${jsQuote(text.lowercase())};
@@ -331,11 +333,21 @@ class BrowserTypeTool : Tool {
     override val parametersJson =
         """{"type":"object","properties":{"field":{"type":"string","description":"Dabbe ki pehchan: placeholder ya paas ka shabd (khaali = pehla khoj/text dabba)"},"value":{"type":"string","description":"Bharne wala text"},"submit":{"type":"boolean","description":"Bharne ke baad form bhejna hai ya nahi"}},"required":["value"]}"""
     override val needsApproval = true
+    override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
+        val field = ToolArgs.string(args, "field").trim()
         val value = ToolArgs.string(args, "value")
         val submit = ToolArgs.bool(args, "submit")
-        return "Browser form me \"$value\" bharu" + if (submit) " aur bhej du?" else "?"
+        if (field.length > 200) return "Dabbe ki pehchan hadd se badi hai (200 akshar seema)."
+        if (value.length > 4_000) return "Bharne wala text hadd se bada hai (4000 akshar seema)."
+        val where = if (field.isBlank()) {
+            "pehle khoj/text dabbe"
+        } else {
+            "\"$field\" dabbe"
+        }
+        return "Browser form ke $where me yeh bharu" +
+            (if (submit) " aur bhej du?" else "?") + "\n\n" + value
     }
 
     override suspend fun run(argsJson: String): String {

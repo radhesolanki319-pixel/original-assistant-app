@@ -250,10 +250,24 @@ class CheckpointRollbackTool(
             "\"path\":{\"type\":\"string\",\"description\":\"Asal file ka raasta\"}}," +
             "\"required\":[\"name\",\"path\"]}"
     override val needsApproval = true
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        return "Purani copy wapas rakhna hai: ${ToolArgs.string(args, "path")}"
+        val name = ToolArgs.string(args, "name")
+        val path = ToolArgs.string(args, "path")
+        val copy = Checkpoints.find(appContext, name)
+        val target = workspace.resolve(path)
+        val copyInfo = copy?.let { "${it.length()} bytes" }
+            ?: "checkpoint nahi mila"
+        val targetInfo = when {
+            target == null -> "raasta workspace ke bahar"
+            target.isFile -> "maujooda file ${target.length()} bytes mit jayegi"
+            else -> "nayi file banegi"
+        }
+        return "Purani copy wapas rakhna hai:\n" +
+            "Checkpoint: $name ($copyInfo)\n" +
+            "File: $path ($targetInfo)"
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
@@ -296,9 +310,19 @@ class PatchFileTool(
             "\"new_text\":{\"type\":\"string\",\"description\":\"Naya hissa\"}}," +
             "\"required\":[\"path\",\"old_text\",\"new_text\"]}"
     override val needsApproval = true
+    // Purana+naya hissa poora dabbe me; yaad wali haan nahi
+    // (pehle sirf raasta dikhta tha, badlav bina dekhe hota).
+    override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "File ka hissa badalna hai: ${ToolArgs.string(ToolArgs.parse(argsJson), "path")}"
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        return "File ka hissa badalna hai: " +
+            ToolArgs.string(args, "path") +
+            "\n\n--- Purana hissa (mit jayega) ---\n" +
+            ToolArgs.string(args, "old_text") +
+            "\n\n--- Naya hissa ---\n" +
+            ToolArgs.string(args, "new_text")
+    }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val args = ToolArgs.parse(argsJson)
@@ -306,8 +330,11 @@ class PatchFileTool(
         val oldText = ToolArgs.string(args, "old_text")
         val newText = ToolArgs.string(args, "new_text")
         if (oldText.isEmpty()) return@withContext "old_text khaali hai — kya badlu?"
-        if (newText.length > 256_000) {
-            return@withContext "new_text hadd se bada hai (256000 akshar seema) — tukdo me badlo."
+        if (oldText.length > 10_000) {
+            return@withContext "old_text hadd se bada hai (10000 akshar seema) — chhota pakka hissa do."
+        }
+        if (newText.length > 20_000) {
+            return@withContext "new_text hadd se bada hai (20000 akshar seema) — tukdo me badlo."
         }
         val file = workspace.resolve(path)
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"

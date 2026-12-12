@@ -195,12 +195,19 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
         "[Plugin ${spec.plugin}] ${spec.description}"
     override val parametersJson: String = spec.parametersJson
     override val needsApproval: Boolean = true
+    // Args bahar jate hain — poore dabbe me, yaad wali haan
+    // nahi (pehle args dabbe me dikhte hi nahi the).
+    override val rememberApproval: Boolean = false
 
     override fun approvalSummary(argsJson: String): String =
         "Plugin '${spec.plugin}' ka '${spec.tool}' chalau? " +
-            "(${spec.url})"
+            "(${spec.url}) Args bahar jayenge:\n\n" + argsJson
 
     override suspend fun run(argsJson: String): String {
+        if (argsJson.length > 8_000) {
+            return "Args hadd se bade hain (8000 akshar seema) " +
+                "— plugin ko nahi bheje."
+        }
         if (!PluginStore.urlAllowed(spec.url)) {
             return "Plugin ka pata surakshit nahi hai, nahi chalaya."
         }
@@ -218,10 +225,13 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
                 .put("tool", spec.tool)
                 .put(
                     "args",
+                    // Toota JSON chup-chaap khaali args nahi
+                    // banega — dabbe me jo dikha, wahi jayega
+                    // ya kuch nahi.
                     try {
                         JSONObject(argsJson.ifBlank { "{}" })
                     } catch (ignored: Throwable) {
-                        JSONObject()
+                        return "Args sahi JSON nahi hain, plugin nahi chalaya."
                     }
                 )
             val request = Request.Builder()

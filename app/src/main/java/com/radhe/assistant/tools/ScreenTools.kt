@@ -27,6 +27,7 @@ class ScreenReadTool : Tool {
             "cheezein aur unke bindu. Kisi app me kuch karne se " +
             "pehle hamesha yahi chalao. Password text kabhi nahi aata."
     override val needsApproval = true
+    override val rememberApproval = false
     override fun approvalSummary(argsJson: String) =
         "Phone ki screen padhu?"
 
@@ -42,13 +43,16 @@ class ScreenTapTool : Tool {
     override val parametersJson =
         """{"type":"object","properties":{"text":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"}}}"""
     override val needsApproval = true
+    override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         return if (text.isNotBlank()) {
             "Screen par \"$text\" dabau?"
         } else {
-            "Screen par diye bindu par tap karu?"
+            val x = ToolArgs.long(args, "x", -1)
+            val y = ToolArgs.long(args, "y", -1)
+            "Screen par bindu ($x, $y) par tap karu?"
         }
     }
 
@@ -106,8 +110,17 @@ class ScreenScrollTool : Tool {
     override val parametersJson =
         """{"type":"object","properties":{"direction":{"type":"string"}},"required":["direction"]}"""
     override val needsApproval = true
-    override fun approvalSummary(argsJson: String) =
-        "Screen ghumau?"
+    override val rememberApproval = false
+    override fun approvalSummary(argsJson: String): String {
+        val direction = ToolArgs.string(
+            ToolArgs.parse(argsJson), "direction"
+        ).lowercase()
+        return if (direction == "up") {
+            "Screen upar ghumau?"
+        } else {
+            "Screen neeche ghumau?"
+        }
+    }
 
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
@@ -125,6 +138,7 @@ class ScreenGlobalTool : Tool {
     override val parametersJson =
         """{"type":"object","properties":{"action":{"type":"string"}},"required":["action"]}"""
     override val needsApproval = true
+    override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
         val action = ToolArgs.string(ToolArgs.parse(argsJson), "action")
         return "Phone ka $action button dabau?"

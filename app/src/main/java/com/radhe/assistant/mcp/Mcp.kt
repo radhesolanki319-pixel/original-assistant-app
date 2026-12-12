@@ -360,14 +360,22 @@ class McpRemoteTool(
     override val parametersJson: String = spec.schemaJson
 
     override val needsApproval: Boolean = true
+    // Har call ke args alag aur bahar jate hain — poore
+    // dabbe me, yaad wali haan nahi (pehle 160 akshar ke
+    // peeche ka hissa bina dekhe bahar ja sakta tha).
+    override val rememberApproval: Boolean = false
 
     override fun approvalSummary(argsJson: String): String =
         "Bahari server '${server.name}' ka tool " +
-            "'${spec.originalName}' chalau? " +
-            argsJson.take(160)
+            "'${spec.originalName}' chalau? Args bahar jayenge:\n\n" +
+            argsJson
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
+            if (argsJson.length > 8_000) {
+                return@withContext "Args hadd se bade hain " +
+                    "(8000 akshar seema) — bahari tool ko nahi bheje."
+            }
             try {
                 val token = try {
                     KeyVault(appContext).get(McpStore.tokenSlot(server.name))

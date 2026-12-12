@@ -56,7 +56,7 @@ class Workspace(private val context: Context) {
 
 private const val MAX_READ_CHARS = 40_000
 private const val MAX_LIST_ENTRIES = 200
-private const val MAX_WRITE_CHARS = 256_000
+private const val MAX_WRITE_CHARS = 20_000
 private const val MAX_FILE_BYTES = 2_000_000L
 
 class ListFilesTool(private val workspace: Workspace) : Tool {
@@ -142,17 +142,24 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
             "\"append\":{\"type\":\"boolean\",\"description\":\"Neeche jodna hai kya\"}}," +
             "\"required\":[\"path\",\"content\"]}"
     override val needsApproval = true
+    // Har content alag — poora dabbe me dikhega, yaad wali
+    // haan nahi (pehle sirf raasta+ginati dikhti thi, content
+    // bina dekhe likha ja sakta tha). Badi file tukdo me:
+    // pehla tukda likho, baaki append se — har tukda dabbe se.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val path = ToolArgs.string(args, "path")
         val append = ToolArgs.bool(args, "append")
-        val size = ToolArgs.string(args, "content").length
-        return if (append) {
-            "File ke neeche jodna hai: $path ($size akshar)"
+        val content = ToolArgs.string(args, "content")
+        val head = if (append) {
+            "File ke neeche jodna hai: $path (${content.length} akshar)"
         } else {
-            "File likhna hai (purani ho toh mit jayegi): $path ($size akshar)"
+            "File likhna hai (purani ho toh mit jayegi): " +
+                "$path (${content.length} akshar)"
         }
+        return head + "\n\n" + content
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
@@ -200,6 +207,7 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
         "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"," +
             "\"description\":\"Mitane wali file ka raasta\"}},\"required\":[\"path\"]}"
     override val needsApproval = true
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         "File mitana hai (wapas nahi aayegi): " +

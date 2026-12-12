@@ -2457,3 +2457,46 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 75. Anumati dabba imaandar — file/bahari/screen (v74, 2026-12-12 20:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). v72/v73 wala jaal bache hue
+bade toolon par mila aur band kiya:
+
+- **File likhna/badlav poora dabbe me**: `write_file` pehle
+  sirf raasta+ginati dikhata tha, content (256,000 akshar
+  tak) bina dekhe likha ja sakta tha aur yaad wali haan se
+  agla content bhi bina dabbe chalta. Ab poora content
+  dabbe me, ek baar me 20,000 akshar seema (badi file
+  append tukdo me, har tukda dabbe se), yaad-haan band.
+  `patch_file` me purana+naya hissa poora dikhta hai
+  (seema 10,000/20,000), yaad-haan band. `delete_file`
+  par bhi yaad-haan band — har raasta alag.
+- **Checkpoint rollback pehchan ke saath**: dabbe me ab
+  checkpoint ka naam+size aur asal file ka haal (maujooda
+  size mit jayegi / nayi banegi) dikhta hai; yaad-haan band.
+- **Bahari call ke args poore**: MCP tool pehle args ke
+  sirf 160 akshar dikhata tha, plugin tool args dikhata
+  hi nahi tha — dono par yaad wali haan bhi chal sakti
+  thi. Ab poore args dabbe me, 8,000 akshar seema, har
+  call par dabba. Plugin ka toota JSON chup-chaap khaali
+  args nahi banega — imaandar mana.
+- **Browser/screen har baar dabba**: browser_click,
+  browser_type (dabbe ki pehchan + poora text; seema
+  200/4,000), screen_read/tap/scroll/global par yaad wali
+  haan band. Screen tap me bindu (x, y) aur scroll me
+  disha ab dabbe me asal dikhti hai.
+- versionCode 74 / 0.74.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 677 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.
