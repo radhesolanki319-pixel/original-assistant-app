@@ -1,5 +1,7 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.BoundedRead
+
 import com.radhe.assistant.memory.SessionStore
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -108,7 +110,7 @@ class SessionImportTool(
         }
         val text = withContext(Dispatchers.IO) {
             try {
-                file.readText(Charsets.UTF_8)
+                BoundedRead.fileText(file, MAX_IMPORT_FILE_BYTES.toInt())
             } catch (ignored: Throwable) {
                 null
             }

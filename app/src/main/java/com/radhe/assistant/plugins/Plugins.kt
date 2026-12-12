@@ -1,6 +1,7 @@
 package com.radhe.assistant.plugins
 
 import android.content.Context
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
@@ -80,7 +81,7 @@ object PluginStore {
                 // Badi file memory me laane se pehle hi mana —
                 // parse ki 64k seema padhne ke baad lagti thi.
                 if (specFile.length() > 262_144L) null
-                else parse(specFile.readText())
+                else parse(BoundedRead.fileText(specFile, 262_144))
             } catch (ignored: Throwable) {
                 null
             }

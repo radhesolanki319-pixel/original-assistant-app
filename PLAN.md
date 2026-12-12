@@ -2054,3 +2054,43 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 65. Aakhri bina-seema file padhai + symlink jaal (v64, 2026-12-12 15:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). v62-63 ke baad bhi kuch
+file-padhai poori file memory me leti thi — sab band:
+
+- **`BoundedRead.bytes/fileBytes/fileTailText`** naye:
+  fileTailText aakhri (taaza) hissa seema-band padhta hai,
+  beech se kati pehli line chhod deta hai.
+- **Saari `readText/readLines/readBytes` gayi**: read_file
+  (256 KB), session import (5 MB), usage hisaab (1 MB),
+  skill suchi/skill padhai (8/64 KB), plugin.json (256 KB),
+  patch_file (2 MB + 1 byte jaanch — file beech me badhe
+  toh bhi mana). Yaad files (MEMORY/USER) aakhri hisse se
+  padhti hain taaki taaza baat kabhi na khoye.
+- **Symlink jaal band**: search_files aur backup_create
+  symlink se workspace/app folder ke bahar ki file padh/
+  backup kar sakte the — ab canonical raasta jaanch,
+  bahar wali chhodi jati hai. Search 50 hit par asal me
+  rukta hai (pehle 2000 file phir bhi scan hoti thi).
+- **Backup mazboot**: ped suchi memory me nahi (lazy,
+  20,000 visited seema), asal byte gin kar 100 MB seema
+  (file beech me badhe toh aadha backup tmp samet mit
+  jata hai, kharab zip nahi bachta).
+- versionCode 64 / 0.64.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 679 classes, sirf purani warnings.
+BoundedRead ka alag test pass 7/7 (tail seema, taaza
+line, aadhi line nahi, Hindi, bytes cap). Saaf key
+grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

@@ -1,5 +1,7 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.BoundedRead
+
 import android.content.Context
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -111,7 +113,9 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
         if (!file.exists()) return@withContext "File nahi mili: $path"
         if (file.isDirectory) return@withContext "Yeh folder hai, file nahi: $path"
         try {
-            val text = file.readText(Charsets.UTF_8)
+            // Seema padhte samay: 40k akshar ke liye 256 KB
+            // kaafi hai (sabse bhaari akshar 4 byte).
+            val text = BoundedRead.fileText(file, 262_144)
             if (text.length > MAX_READ_CHARS) {
                 text.take(MAX_READ_CHARS) +
                     "\n... [file lambi hai, pehle $MAX_READ_CHARS akshar dikhaye]"

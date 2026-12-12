@@ -89,7 +89,7 @@ object UsageStore {
     private fun read(context: Context): JSONObject = try {
         val target = file(context)
         if (target.exists()) {
-            JSONObject(target.readText(Charsets.UTF_8))
+            JSONObject(BoundedRead.fileText(target, 1_000_000))
         } else {
             JSONObject()
         }

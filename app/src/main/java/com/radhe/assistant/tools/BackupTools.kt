@@ -35,6 +35,7 @@ private val BACKUP_ITEMS = listOf(
 private const val MAX_BACKUP_BYTES = 100L * 1024 * 1024
 private const val MAX_ENTRY_BYTES = 50L * 1024 * 1024
 private const val MAX_ENTRIES = 5_000
+private const val MAX_VISITED = 20_000
 
 private fun secretLike(name: String): Boolean {
     val lower = name.lowercase()
@@ -68,41 +69,86 @@ class BackupCreateTool(private val context: Context) : Tool {
                 var files = 0
                 var skipped = 0
                 var total = 0L
+                try {
                 ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
+                    val filesBase = context.filesDir.canonicalFile
+                    var visited = 0
                     for (item in BACKUP_ITEMS) {
                         // workspace ke andar backups khud na ghuse.
                         val root = File(context.filesDir, item)
                         if (!root.exists()) continue
-                        val walk = if (root.isDirectory) {
-                            root.walkTopDown().toList()
+                        // Suchi memory me nahi — ek-ek karke chalo,
+                        // bahut bade ped par visited seema rokegi.
+                        val walk: Sequence<File> = if (root.isDirectory) {
+                            root.walkTopDown()
                         } else {
-                            listOf(root)
+                            sequenceOf(root)
                         }
                         for (file in walk) {
-                            if (!file.isFile) continue
-                            val rel = file.relativeTo(context.filesDir).path
-                            if (rel.startsWith("workspace/backups/") ||
-                                file.name.endsWith(".tmp")
-                            ) {
-                                continue
+                            if (++visited > MAX_VISITED) {
+                                skipped++
+                                break
                             }
-                            if (secretLike(file.name)) {
+                            if (!file.isFile) continue
+                            // Symlink se app folder ke bahar ki
+                            // file backup me nahi jayegi.
+                            val canonical = try {
+                                file.canonicalFile
+                            } catch (ignored: Throwable) {
+                                skipped++; continue
+                            }
+                            if (!canonical.path.startsWith(
+                                    filesBase.path + File.separator
+                                )
+                            ) {
                                 skipped++
                                 continue
                             }
+                            val rel = canonical.relativeTo(filesBase).path
+                            if (rel.startsWith("workspace/backups/") ||
+                                canonical.name.endsWith(".tmp")
+                            ) {
+                                continue
+                            }
+                            if (secretLike(canonical.name)) {
+                                skipped++
+                                continue
+                            }
+                            val declared = canonical.length()
                             if (files >= MAX_ENTRIES ||
-                                total + file.length() > MAX_BACKUP_BYTES
+                                total + declared > MAX_BACKUP_BYTES
                             ) {
                                 skipped++
                                 continue
                             }
                             zip.putNextEntry(ZipEntry(rel))
-                            file.inputStream().use { it.copyTo(zip) }
+                            // Asal byte gino — file beech me badhe
+                            // toh seema phir bhi nahi tootegi;
+                            // aadha backup tmp ke saath mit jayega.
+                            var copied = 0L
+                            canonical.inputStream().use { input ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    copied += read
+                                    if (total + copied > MAX_BACKUP_BYTES) {
+                                        throw IllegalStateException(
+                                            "backup seema se bada ho gaya"
+                                        )
+                                    }
+                                    zip.write(buffer, 0, read)
+                                }
+                            }
                             zip.closeEntry()
                             files++
-                            total += file.length()
+                            total += copied
                         }
                     }
+                }
+                } catch (error: Throwable) {
+                    try { tmp.delete() } catch (ignored: Throwable) { }
+                    throw error
                 }
                 if (!tmp.renameTo(target)) {
                     tmp.delete()

@@ -1,5 +1,7 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.core.BoundedRead
+
 import android.content.Context
 import java.io.File
 
@@ -88,7 +90,8 @@ class SkillStore(context: Context) {
                     val file = File(folder, "SKILL.md")
                     if (!file.exists()) return@mapNotNull null
                     val first = try {
-                        file.readLines(Charsets.UTF_8)
+                        BoundedRead.fileText(file, 8_192)
+                            .lineSequence()
                             .firstOrNull { it.isNotBlank() }
                             ?.trim()?.trimStart('#')?.trim() ?: ""
                     } catch (ignored: Throwable) {
@@ -110,7 +113,7 @@ class SkillStore(context: Context) {
             if (!file.exists()) {
                 null
             } else {
-                file.readText(Charsets.UTF_8).take(MAX_SKILL_CHARS)
+                BoundedRead.fileText(file, 65_536).take(MAX_SKILL_CHARS)
             }
         } catch (ignored: Throwable) {
             null

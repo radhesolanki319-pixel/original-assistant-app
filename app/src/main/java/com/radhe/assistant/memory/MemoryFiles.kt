@@ -1,5 +1,7 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.core.BoundedRead
+
 import android.content.Context
 import java.io.File
 
@@ -33,7 +35,7 @@ class MemoryFiles(context: Context) {
         if (!file.exists()) {
             ""
         } else {
-            val text = file.readText(Charsets.UTF_8).trim()
+            val text = BoundedRead.fileTailText(file, 262_144).trim()
             if (text.length <= maxChars) text else text.takeLast(maxChars)
         }
     } catch (ignored: Throwable) {
@@ -56,7 +58,9 @@ class MemoryFiles(context: Context) {
         return try {
             val file = fileFor(kind)
             val existing = if (file.exists()) {
-                file.readText(Charsets.UTF_8)
+                // Aakhri hissa hi bachta hai (64k seema) —
+                // poori badi file memory me nahi aayegi.
+                BoundedRead.fileTailText(file, 524_288)
             } else {
                 ""
             }
@@ -85,7 +89,8 @@ class MemoryFiles(context: Context) {
             try {
                 val file = fileFor(kind)
                 if (!file.exists()) continue
-                file.readLines(Charsets.UTF_8).forEach { line ->
+                BoundedRead.fileTailText(file, 1_000_000)
+                    .lineSequence().forEach { line ->
                     if (hits.size < limit &&
                         line.lowercase().contains(needle)
                     ) {

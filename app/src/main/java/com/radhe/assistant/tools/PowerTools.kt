@@ -275,7 +275,12 @@ class PatchFileTool(
         if (!file.isFile) return@withContext "File nahi mili: $path"
         if (file.length() > 2_000_000L) return@withContext "File bahut badi hai patch ke liye: $path"
         try {
-            val bytes = file.readBytes()
+            // Seema se ek byte zyada maango — file beech me
+            // badh gayi ho toh bhi memory nahi phulegi.
+            val bytes = BoundedRead.fileBytes(file, 2_000_001)
+            if (bytes.size > 2_000_000) {
+                return@withContext "File bahut badi hai patch ke liye: $path"
+            }
             if (bytes.any { it == 0.toByte() }) {
                 return@withContext "Yeh text file nahi lagti — patch mana hai: $path"
             }
@@ -317,14 +322,19 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
         if (query.isBlank()) return@withContext "query khaali hai — kya khoju?"
         val hits = mutableListOf<String>()
         try {
-            workspace.root.walkTopDown()
-                .onEnter { dir -> dir.name !in setOf("checkpoints", "backups", "images") }
-                .filter { it.isFile && it.length() in 1..500_000L }
-                .take(2000)
-                .forEach { file ->
-                    if (hits.size >= 50) return@forEach
-                    try {
-                        file.readLines(Charsets.UTF_8).forEachIndexed { index, line ->
+            val base = workspace.root.canonicalFile
+            var scanned = 0
+            for (file in workspace.root.walkTopDown()
+                .onEnter { dir -> dir.name !in setOf("checkpoints", "backups", "images") }) {
+                if (hits.size >= 50 || scanned >= 2000) break
+                if (!file.isFile || file.length() !in 1..500_000L) continue
+                // Symlink se workspace ke bahar ki file nahi padhenge.
+                val canonical = try { file.canonicalFile } catch (ignored: Throwable) { continue }
+                if (!canonical.path.startsWith(base.path + File.separator)) continue
+                scanned++
+                try {
+                    BoundedRead.fileText(canonical, 500_000)
+                        .lineSequence().forEachIndexed { index, line ->
                             if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
                                 hits.add(
                                     "${workspace.relative(file)}:${index + 1}: " +
