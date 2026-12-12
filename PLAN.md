@@ -2883,3 +2883,38 @@ exit 0, 690 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v86 phone parakh — install, Jenna ka
 pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
+
+## 85. Chat turn seema + page fail imaandari + awaaz bandish (v89, 2026-12-13 01:33 run)
+
+UI design bilkul nahi chhua gaya (v86 phone parakh pending,
+badlav sirf user guide se). Peeche ke teen jaal band kiye:
+
+- **Chat turn ki samay-seema**: baaki sab darwazon (cron,
+  Telegram, gateway, ACP, WhatsApp) par turn 10 minute par
+  rukta tha, par Jenna chat par koi seema nahi thi — atka
+  server "Soch rahi hu" hamesha latka sakta tha (read timeout
+  sirf khaali samay ginata hai, dheere-dheere aata jawab use
+  kabhi nahi chhuta). Ab 20 minute par imaandar ruk; aadha
+  jawab aaya ho toh woh dikha kar "aage badho" ka rasta.
+- **Page fail = wajah, kaali chuppi nahi**: asal HTML page
+  load fail ho toh pehle kaali screen chup rehti thi. Ab
+  crash record + saaf sandesh (app phir kholo / naya APK).
+  Renderer marne ke baad naya page khule toh ek imaandar
+  note bhi aata hai ki pichhla jawab ruk gaya tha.
+- **Awaaz bandish**: naya message bhejne aur app band hone
+  par purani awaaz band; jawab peeche pura ho toh awaaz
+  peeche se achanak nahi bolegi (sirf screen saamne ho tab).
+  Page ko mic/camera/location/khidki ki anumati hamesha na —
+  asal awaaz app ke apne raaste se hai.
+- versionCode 89 / 0.89.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v86
+  abhi phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 77 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 692 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v86 phone parakh — install, Jenna ka
+pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.

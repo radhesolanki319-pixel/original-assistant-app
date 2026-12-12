@@ -6,7 +6,9 @@ import android.graphics.Color
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebView
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -23,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
@@ -50,6 +53,12 @@ class JennaActivity : Activity() {
     private val turnGeneration = AtomicLong(0)
     private var web: WebView? = null
     private val approvalUi = ApprovalUi(this)
+    // Screen saamne hai ya nahi: jawab peeche pura ho toh
+    // awaaz achanak peeche se nahi bolegi.
+    @Volatile private var resumed = false
+    // Renderer marne ke baad naya page khule toh imaandar
+    // note ek baar dikhega — chup-chaap taaza page nahi.
+    @Volatile private var rendererGoneNote = false
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -64,10 +73,29 @@ class JennaActivity : Activity() {
         settings.allowUniversalAccessFromFileURLs = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.safeBrowsingEnabled = true
+        // Jenna page ko mic/camera/location/khidki ki koi
+        // zaroorat nahi — sab saaf band, andaze par nahi.
+        settings.setGeolocationEnabled(false)
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
         // Naya APK = naya HTML pakka. Cache se purana design
         // chipka reh jaye toh user ko lagega update laga hi nahi.
         settings.cacheMode = WebSettings.LOAD_NO_CACHE
-        webChromeClient = WebChromeClient()
+        webChromeClient = object : WebChromeClient() {
+            // Page mic/camera maange toh hamesha na — asal
+            // awaaz wala raasta app ke apne button se hai.
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                try { request?.deny() } catch (ignored: Throwable) {}
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: android.webkit.GeolocationPermissions.Callback?
+            ) {
+                try { callback?.invoke(origin, false, false) }
+                catch (ignored: Throwable) {}
+            }
+        }
         webViewClient = object : WebViewClient() {
             // Bahari link app ke andar nahi khulega — warna
             // bahari page ko JennaBridge (asal dimag) mil
@@ -88,11 +116,59 @@ class JennaActivity : Activity() {
             // default me poori app band ho jati hai. Yaha naya
             // WebView bankar wahi page phir khul jata hai —
             // app zinda, dimag/data waisa hi.
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (rendererGoneNote) {
+                    rendererGoneNote = false
+                    // Naya page taiyaar: chalta jawab ruk gaya
+                    // tha, yeh imaandari se keh do.
+                    jsCall(
+                        "__jennaDone",
+                        "Ek pal ke liye screen band ho gayi thi, " +
+                            "isliye pichhla jawab ruk gaya. " +
+                            "Dobara bolo, main yahi hu.",
+                        turnGeneration.get()
+                    )
+                }
+            }
+
+            // Asal page hi na khule (asset toota) toh kaali
+            // screen par chup nahi rahenge — wajah dikhegi.
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                try {
+                    if (request?.isForMainFrame != true) return
+                    CrashRecorder.record(
+                        this@JennaActivity,
+                        "JennaActivity.pageLoad",
+                        RuntimeException(
+                            "page load fail: " +
+                                (error?.description?.toString() ?: "unknown")
+                        )
+                    )
+                    view?.loadDataWithBaseURL(
+                        null,
+                        "<html><body style='background:#000;color:#fff;" +
+                            "font-family:sans-serif;padding:24px'>" +
+                            "<h3>Jenna khul nahi payi</h3>" +
+                            "<p>App band karke phir kholo. Phir bhi " +
+                            "na khule toh naya APK lagana hoga.</p>" +
+                            "</body></html>",
+                        "text/html",
+                        "UTF-8",
+                        null
+                    )
+                } catch (ignored: Throwable) {}
+            }
+
             override fun onRenderProcessGone(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
             ): Boolean {
                 return try {
+                    rendererGoneNote = true
                     turnGeneration.incrementAndGet()
                     turnJob?.cancel()
                     turnJob = null
@@ -139,17 +215,22 @@ class JennaActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         try { approvalUi.attach() } catch (ignored: Throwable) {}
         try { web?.onResume() } catch (ignored: Throwable) {}
     }
 
     override fun onPause() {
+        resumed = false
         try { approvalUi.detach() } catch (ignored: Throwable) {}
         try { web?.onPause() } catch (ignored: Throwable) {}
         super.onPause()
     }
 
     override fun onDestroy() {
+        resumed = false
+        // App band toh awaaz bhi band — peeche bolti nahi rahegi.
+        try { VoiceEngine.stop() } catch (ignored: Throwable) {}
         try { approvalUi.detach() } catch (ignored: Throwable) {}
         turnGeneration.incrementAndGet()
         turnJob?.cancel()
@@ -262,6 +343,8 @@ class JennaActivity : Activity() {
             if (clean.isEmpty()) return
             val generation = turnGeneration.incrementAndGet()
             turnJob?.cancel()
+            // Naya message = purani awaaz band, baat kat-ti nahi.
+            try { VoiceEngine.stop() } catch (ignored: Throwable) {}
             if (clean.length > MAX_MESSAGE_CHARS) {
                 jsCall(
                     "__jennaDone",
@@ -276,28 +359,56 @@ class JennaActivity : Activity() {
                     val app = AssistantApp.from(this@JennaActivity)
                     val streamed = StringBuilder()
                     var lastPaintAt = 0L
-                    val reply = withContext(Dispatchers.IO) {
-                        app.agent.reply(
-                            clean,
-                            onStatus = { status -> jsCall("__jennaStatus", status, generation) }
-                        ) { piece ->
-                            synchronized(streamed) { streamed.append(piece) }
-                            val now = System.currentTimeMillis()
-                            if (now - lastPaintAt >= 90) {
-                                lastPaintAt = now
-                                val snapshot = synchronized(streamed) {
-                                    streamed.toString()
+                    // Baaki sab darwazon (cron/Telegram/gateway)
+                    // par turn ki samay-seema hai, chat par nahi
+                    // thi — atka server "Soch rahi hu" hamesha
+                    // latka sakta tha. 20 minute par imaandar ruk.
+                    val reply = withTimeoutOrNull(TURN_TIMEOUT_MS) {
+                        withContext(Dispatchers.IO) {
+                            app.agent.reply(
+                                clean,
+                                onStatus = { status ->
+                                    jsCall("__jennaStatus", status, generation)
                                 }
-                                if (snapshot.isNotBlank()) {
-                                    jsCall("__jennaDelta", snapshot, generation)
+                            ) { piece ->
+                                synchronized(streamed) { streamed.append(piece) }
+                                val now = System.currentTimeMillis()
+                                if (now - lastPaintAt >= 90) {
+                                    lastPaintAt = now
+                                    val snapshot = synchronized(streamed) {
+                                        streamed.toString()
+                                    }
+                                    if (snapshot.isNotBlank()) {
+                                        jsCall("__jennaDelta", snapshot, generation)
+                                    }
                                 }
                             }
                         }
                     }
+                    if (reply == null) {
+                        val partial = synchronized(streamed) {
+                            streamed.toString()
+                        }.trim()
+                        jsCall(
+                            "__jennaDone",
+                            if (partial.isBlank()) {
+                                "Jawab me bahut der ho gayi, isliye " +
+                                    "ruk gayi. Dobara bolo, phir " +
+                                    "try karti hu."
+                            } else {
+                                partial + "\n\n(Jawab me bahut der " +
+                                    "ho gayi, isliye yahi ruk gayi. " +
+                                    "\u2018Aage badho\u2019 bolo toh " +
+                                    "wahi se jaari karungi.)"
+                            },
+                            generation
+                        )
+                        return@launch
+                    }
                     jsCall("__jennaDone", reply, generation)
                     try {
                         if (generation == turnGeneration.get() &&
-                            app.settings.voiceReply
+                            resumed && app.settings.voiceReply
                         ) {
                             VoiceEngine.speak(this@JennaActivity, reply)
                         }
@@ -327,5 +438,8 @@ class JennaActivity : Activity() {
         // yaad dono phula deta hai; imaandar wajah ke saath mana.
         private const val MAX_MESSAGE_CHARS = 20_000
         private const val MAX_PAINT_CHARS = 100_000
+        // Chat turn ki seema: baaki darwaze 10 minute par
+        // rukte hain; saamne baithe user ke liye 20 minute.
+        private const val TURN_TIMEOUT_MS = 20 * 60_000L
     }
 }
