@@ -124,7 +124,7 @@ object DiscordGateway {
                     val messages = JSONArray(raw)
                     // Discord naye-se-purana deta hai; purane se
                     // naye ki taraf chalo taaki kram sahi rahe.
-                    val sorted = (0 until messages.length())
+                    val sorted = (maxOf(0, messages.length() - 20) until messages.length())
                         .mapNotNull { messages.optJSONObject(it) }
                         .sortedBy { it.optString("id", "0").toLongOrNull() ?: 0L }
                     if (last.isBlank()) {
@@ -172,6 +172,7 @@ object DiscordGateway {
         if (authorId.isBlank() || authorId == botUserId) return
         if (author.optBoolean("bot", false)) return
         val text = message.optString("content", "").trim()
+            .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
         if (text.isBlank()) return
 
         val settings = AssistantApp.from(context).settings
@@ -201,7 +202,7 @@ object DiscordGateway {
     private fun send(
         http: OkHttpClient, token: String, channel: String, text: String
     ) {
-        val clean = text.ifBlank { "(khaali jawab)" }
+        val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         var start = 0
         while (start < clean.length) {
             val end = minOf(start + 1900, clean.length)
@@ -326,7 +327,7 @@ object SlackGateway {
                 lastError = ""
                 val messages = result?.optJSONArray("messages")
                 if (messages != null) {
-                    val sorted = (0 until messages.length())
+                    val sorted = (maxOf(0, messages.length() - 20) until messages.length())
                         .mapNotNull { messages.optJSONObject(it) }
                         .sortedBy { it.optString("ts", "") }
                     if (last.isBlank()) {
@@ -372,6 +373,7 @@ object SlackGateway {
         val userId = message.optString("user", "")
         if (userId.isBlank() || userId == botUserId) return
         val text = message.optString("text", "").trim()
+            .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
         if (text.isBlank()) return
 
         val settings = AssistantApp.from(context).settings
@@ -400,7 +402,7 @@ object SlackGateway {
     private fun send(
         http: OkHttpClient, token: String, channel: String, text: String
     ) {
-        val clean = text.ifBlank { "(khaali jawab)" }
+        val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         var start = 0
         while (start < clean.length) {
             val end = minOf(start + 3500, clean.length)

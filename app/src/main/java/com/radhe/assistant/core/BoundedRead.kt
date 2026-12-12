@@ -29,6 +29,22 @@ object BoundedRead {
     /** Ek turn me adhiktam tool maangein. */
     const val MAX_TOOL_CALLS = 32
 
+    /** Bahar ke darwaze (Telegram/Discord/Slack/WhatsApp) se
+     *  aaya ek message adhiktam itna — bada text agent turn
+     *  aur DB dono phula sakta tha. */
+    const val MAX_GATEWAY_IN_CHARS = 32_000
+
+    /** Bahar bheja jawab adhiktam itna — warna 8M-akshar jawab
+     *  hazaaron API call ban jata (rate-limit + thread phasa). */
+    const val MAX_GATEWAY_OUT_CHARS = 20_000
+
+    /** Gateway jawab seema-band, kata ho toh imaandar note ke saath. */
+    fun gatewayText(text: String): String =
+        if (text.length <= MAX_GATEWAY_OUT_CHARS) text
+        else text.take(MAX_GATEWAY_OUT_CHARS) +
+            "\n... [Jawab bahut lamba tha, yaha kata gaya — " +
+            "poora jawab app ki chat me hai.]"
+
     /**
      * Stream se ek line seema-band. EOF par null. Line seema
      * se badi ho toh IOException — caller kata stream sambhalta

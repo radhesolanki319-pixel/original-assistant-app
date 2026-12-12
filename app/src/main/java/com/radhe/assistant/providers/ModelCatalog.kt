@@ -56,16 +56,24 @@ object ModelCatalog {
     fun parse(text: String): List<String> {
         val data = JSONObject(text).optJSONArray("data")
             ?: return emptyList()
-        val names = mutableListOf<String>()
-        for (i in 0 until data.length()) {
+        // Scan seema-band: 2 MB jawab me hazaaron dohre/khaali
+        // naam ho sakte hain; `id !in names` wali khoj ke saath
+        // poora scan thread phasa sakta tha. Bahut lamba naam
+        // asal model naam nahi hota — chhod do.
+        val names = LinkedHashSet<String>()
+        for (i in 0 until minOf(data.length(), MAX_SCAN)) {
             val id = data.optJSONObject(i)?.optString("id")?.trim()
-            if (!id.isNullOrEmpty() && id !in names) names.add(id)
+            if (!id.isNullOrEmpty() && id.length <= MAX_ID_CHARS) {
+                names.add(id)
+            }
             if (names.size >= MAX_MODELS) break
         }
         return names.sorted()
     }
 
     private const val MAX_MODELS = 500
+    private const val MAX_SCAN = 2_000
+    private const val MAX_ID_CHARS = 200
 }
 
 /** Agent tool: server par kaun se model hain, chuna hai ya nahi. */

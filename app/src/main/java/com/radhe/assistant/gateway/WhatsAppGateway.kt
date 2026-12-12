@@ -174,7 +174,7 @@ object WhatsAppGateway {
         val phoneId = settings.whatsappPhoneNumberId
         val owner = settings.whatsappOwnerNumber
         if (token.isBlank() || phoneId.isBlank() || owner.isBlank()) return
-        var rest = reply
+        var rest = BoundedRead.gatewayText(reply)
         while (rest.isNotEmpty()) {
             val chunk = if (rest.length <= MAX_CHUNK) {
                 rest

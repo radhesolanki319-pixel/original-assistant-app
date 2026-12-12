@@ -2231,3 +2231,43 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 70. Gateway jawab seema-band + suchi scan band (v69, 2026-12-12 18:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mile aur band kiye:
+
+- **Bahar bheja jawab seema-band**: Telegram/Discord/Slack/
+  WhatsApp par jawab tukdo me jata tha bina kul seema ke —
+  8M-akshar jawab hazaaron API call ban sakta tha (rate
+  limit + gateway thread phasa). Ab `BoundedRead.gatewayText`
+  kul 20,000 akshar, kata ho toh imaandar note ("poora jawab
+  app ki chat me hai").
+- **Aaya message seema-band**: teeno polling darwazon par
+  ek message adhiktam 32,000 akshar (WhatsApp par pehle se
+  tha), ek poll me adhiktam 20 message. Telegram me bache
+  update agle poll me aayenge (offset sirf chale hue ka
+  badhta hai); Discord/Slack me sabse purane 20 pehle —
+  beech ka message chhootega nahi.
+- **Model suchi scan seema-band**: 2 MB jawab me hazaaron
+  dohre/khaali naam poora scan kar sakte the — ab adhiktam
+  2,000 scan, 200 akshar se lamba naam chhod diya jata hai,
+  dohra naam set se turant kata.
+- **Todo suchi seema-band**: file restore/haath se badi ho
+  toh list adhiktam 100 dikhayegi (bachi ginati ke saath),
+  done/delete adhiktam 1,000 scan.
+- versionCode 69 / 0.69.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 679 classes, sirf purani warnings.
+gatewayText ka alag test pass 4/4. Saaf key grep: 0 hits.
+CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

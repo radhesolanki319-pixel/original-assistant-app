@@ -88,10 +88,17 @@ class TodoListTool(context: Context) : Tool {
         val items = store.load()
         if (items.length() == 0) return@withContext "Suchi khaali hai — koi kaam nahi."
         buildString {
-            for (i in 0 until items.length()) {
+            // File haath se/restore se badi ho toh bhi suchi
+            // seema-band dikhegi (add par seema 100 hai).
+            val shown = minOf(items.length(), 100)
+            for (i in 0 until shown) {
                 val o = items.optJSONObject(i) ?: continue
                 append(if (o.optBoolean("done")) "[ho gaya] " else "[baaki] ")
-                append(o.optString("text")).append(" (id ").append(o.optString("id")).append(")\n")
+                append(o.optString("text").take(300))
+                    .append(" (id ").append(o.optString("id").take(64)).append(")\n")
+            }
+            if (items.length() > shown) {
+                append("... (aur ${items.length() - shown} kaam suchi me hain)\n")
             }
         }.trim()
     }
@@ -109,7 +116,7 @@ class TodoDoneTool(context: Context) : Tool {
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
         val items = store.load()
-        for (i in 0 until items.length()) {
+        for (i in 0 until minOf(items.length(), 1_000)) {
             val o = items.optJSONObject(i) ?: continue
             if (o.optString("id") == id) {
                 o.put("done", true)
@@ -135,7 +142,7 @@ class TodoDeleteTool(context: Context) : Tool {
         val items = store.load()
         val kept = JSONArray()
         var removed: String? = null
-        for (i in 0 until items.length()) {
+        for (i in 0 until minOf(items.length(), 1_000)) {
             val o = items.optJSONObject(i) ?: continue
             if (o.optString("id") == id) removed = o.optString("text") else kept.put(o)
         }

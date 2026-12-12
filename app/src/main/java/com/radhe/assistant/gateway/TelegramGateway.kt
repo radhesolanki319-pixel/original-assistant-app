@@ -91,7 +91,7 @@ object TelegramGateway {
                 backoffMs = 2_000L
                 lastError = ""
                 if (updates != null) {
-                    for (i in 0 until updates.length()) {
+                    for (i in 0 until minOf(updates.length(), 20)) {
                         val update = updates.optJSONObject(i) ?: continue
                         val updateId = update.optLong("update_id", -1L)
                         if (updateId >= 0L) {
@@ -126,6 +126,7 @@ object TelegramGateway {
         val message = update.optJSONObject("message") ?: return
         val chatId = message.optJSONObject("chat")?.optLong("id", 0L) ?: 0L
         val text = message.optString("text", "").trim()
+            .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
         if (chatId == 0L || text.isBlank()) return
 
         val settings = AssistantApp.from(context).settings
@@ -174,7 +175,7 @@ object TelegramGateway {
 
     /** Telegram seema 4096 akshar — lambe jawab tukdo me. */
     private fun send(http: OkHttpClient, token: String, chatId: Long, text: String) {
-        val clean = text.ifBlank { "(khaali jawab)" }
+        val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         var start = 0
         while (start < clean.length) {
             val end = minOf(start + 4000, clean.length)
