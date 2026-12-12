@@ -1911,3 +1911,21 @@ niyam).
 - 2026-12-12 00:03 run: isiliye naya code nahi likha
   gaya; sirf yeh rukawat darj ki gayi. Raat ka samay
   (21:30–06:30 chup) — user ko khabar nahi.
+
+## 60. Chat screen photo phir reject, asal ChatGPT photo wali bheji (2026-12-12 subah)
+
+- Subah sudhaari hui chat-screen photo bhi user ko pasand
+  nahi aayi — usne kaha ab tak diye sab design gatiya hain.
+- User ka naya saaf order (~08:24 IST): **"ChatGPT ki asal
+  photo jaisi exact banao"** — andaz wale design band.
+- Asal ChatGPT screenshot ko reference dekar nayi chat-screen
+  photo bana kar ~08:25 IST bhej di gayi
+  (`workspace/imagine_media/media-generation-jenna-chat-screen-chatgpt-exac-0-ab88fcb7-67f7-4513-9cf7-fa6fd34e8f47.png`).
+  Asal photo safed thi, isliye yeh bhi safed hai; user se
+  poochha gaya: yahi pakki, yahi kaale rang me, ya pasand nahi.
+- **WAITING_USER (sabse upar, §59 wala niyam waisa hi):**
+  is photo par haan/badlav mile bina koi screen/code aage
+  nahi badhega. 11:33 run me bhi jawab nahi aaya tha —
+  isiliye naya code NAHI likha gaya, repo saaf hai.
+  Haan mile toh pehle sirf chat screen banegi, khud screen
+  dekh kar jaanch ke baad hi APK jayega.
