@@ -402,9 +402,13 @@ class AssistantAgent(
             }
 
             if (result.toolCalls.isEmpty() || round >= MAX_TOOL_ROUNDS) {
-                val answer = JennaPersona.cleanForChat(
-                    fullText.toString()
-                ).trim()
+                // Aakhri jaal: dohraai baat kati, aam baat par
+                // jawab 1-3 chhote vaakya — lamba paragraph aur
+                // ek hi baat do baar kabhi chat me nahi jayegi.
+                val answer = JennaPersona.tidyReply(
+                    fullText.toString(),
+                    JennaPersona.isCasualAsk(userText)
+                )
                 // Tool round ki seema par ruke hain toh imaandari se
                 // batao — aakhri tool maang chalayi nahi gayi hai,
                 // "khaali jawab" kehna jhooth hoga.

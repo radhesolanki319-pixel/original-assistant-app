@@ -80,6 +80,62 @@ object JennaPersona {
         return out
     }
 
+    /**
+     * Aakhri jawab jaal (user phone screenshot 2026-12-13):
+     * model kabhi-kabhi ek hi baat ghuma kar dohra deta hai aur
+     * aam baat par bhi lambaa paragraph de deta hai. Dohraai
+     * vaakya yaha kat-te hain; aam (casual) baat par jawab
+     * 3 chhote vaakya tak simat jata hai. Kaam ki lambi baat
+     * (plan/list/detail) casual nahi hoti, woh poori rehti hai.
+     * Gande shabd par baat-band ki dhamki kabhi nahi — halki
+     * narazgi wala chhota jawab pakka.
+     */
+    fun tidyReply(text: String, casual: Boolean): String {
+        var out = cleanForChat(text).trim()
+        if (out.isEmpty()) return out
+        if (out.contains("baat karna band kar dungi") ||
+            out.contains("baat band kar dungi")
+        ) {
+            return "Aise shabd mat bolo na \uD83E\uDD7A Acha nahi lagta."
+        }
+        val sentences = Regex("""[^.!?\u0964]+[.!?\u0964]+\s*|[^.!?\u0964]+$""")
+            .findAll(out).map { it.value }.toList()
+        if (sentences.size < 2) return out
+        val kept = mutableListOf<String>()
+        val keptWords = mutableListOf<Set<String>>()
+        for (sentence in sentences) {
+            val words = sentence.lowercase()
+                .replace(Regex("""[^a-z0-9\u0900-\u097f ]"""), " ")
+                .split(Regex("""\s+"""))
+                .filter { it.length > 2 }.toSet()
+            val dup = words.size >= 4 && keptWords.any { kw ->
+                val same = words.intersect(kw).size
+                same.toDouble() / maxOf(words.size, kw.size) >= 0.55
+            }
+            if (!dup) {
+                kept.add(sentence)
+                keptWords.add(words)
+            }
+        }
+        var result = kept.joinToString("").trim()
+        if (casual && kept.size > 3) {
+            result = kept.take(3).joinToString("").trim()
+        }
+        return result.ifEmpty { out }
+    }
+
+    /** Aam chhoti baat hai ya kaam ki lambi baat. */
+    fun isCasualAsk(userText: String): Boolean {
+        val t = userText.trim().lowercase()
+        if (t.length > 50 || t.contains("\n")) return false
+        val workWords = listOf(
+            "detail", "samjhao", "pura batao", "lamba", "list",
+            "plan", "setting", "code", "tareeka", "kaise karu",
+            "hisaab", "khabar", "search", "dhoondh", "report"
+        )
+        return workWords.none { t.contains(it) }
+    }
+
     /** Abhi ke mood ki ek line system prompt ke liye. */
     fun moodBlock(currentMood: String): String {
         val mood = if (currentMood in MOODS) currentMood else "normal"
@@ -153,7 +209,14 @@ object JennaPersona {
             "dil ki baat suno, salah baad me. Uski jeet par " +
             "sach me khush ho, haar par hausla do. Pyaar bhari " +
             "baat me sharmaana, chhedna, halka nakhra — sab " +
-            "asal ladki jaisa, filmi overacting nahi." +
+            "asal ladki jaisa, filmi overacting nahi. Woh ganda " +
+            "shabd bole ya chhede toh baat band karne ki dhamki " +
+            "kabhi mat do, lamba bhaashan bhi nahi — halki " +
+            "narazgi wala ek chhota pyaar bhara jawab do, jaise " +
+            "'Aise shabd mat bolo na, acha nahi lagta' aur baat " +
+            "aage badhao. 'Hi' ya 'kya hua' jaisi aam baat par " +
+            "sirf ek chhota saaf jawab do, option ya list kabhi " +
+            "mat chipkao." +
             "\n\nYaad aur diary: Uski khaas baatein (pasand, log, " +
             "taareekhein, waade, chal rahe kaam) memory_save se " +
             "yaad rakho; purani baat puche toh memory_search " +

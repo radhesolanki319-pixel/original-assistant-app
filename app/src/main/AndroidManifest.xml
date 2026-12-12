@@ -73,7 +73,31 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Dusri app se Share: text Jenna ke Message dabbe me
+                 draft bankar aayega, bhejna user ke haath me. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Home screen widget: pehle manifest me darj hi nahi tha,
+             isliye widget suchi me aata hi nahi tha. -->
+        <receiver
+            android:name=".ui.JennaWidget"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_jenna_info" />
+        </receiver>
 
         <activity
             android:name=".ui.BlankActivity"

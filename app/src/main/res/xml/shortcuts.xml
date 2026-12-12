@@ -9,7 +9,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.radhe.assistant"
-            android:targetClass="com.radhe.assistant.ui.ChatActivity">
+            android:targetClass="com.radhe.assistant.ui.JennaActivity">
             <extra android:name="wake_listen" android:value="true" />
         </intent>
         <categories android:name="android.shortcut.conversation" />

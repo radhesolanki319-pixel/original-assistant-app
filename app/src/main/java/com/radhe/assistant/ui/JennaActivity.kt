@@ -17,6 +17,9 @@ import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.voice.VoiceEngine
+import com.radhe.assistant.voice.WakeWordEngine
+import android.content.Intent
+import android.speech.RecognizerIntent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +70,11 @@ class JennaActivity : Activity() {
     // Wake word se suna kaam: page taiyaar hote hi chat me
     // jayega. Page pehle se khula ho toh turant.
     @Volatile private var pendingWakeCommand: String? = null
+    // Share/prefill/ajnabi command: draft bankar Message dabbe
+    // me jayega, apne aap kabhi nahi bheja jayega.
+    @Volatile private var pendingDraft: String? = null
+    // Widget/shortcut/wake se awaaz: asal phone mic khulega.
+    @Volatile private var pendingListen = false
     @Volatile private var pageReady = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -128,6 +136,7 @@ class JennaActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 pageReady = true
                 deliverWakeCommand()
+                deliverDraft()
                 if (rendererGoneNote) {
                     rendererGoneNote = false
                     // Naya page taiyaar: chalta jawab ruk gaya
@@ -247,6 +256,8 @@ class JennaActivity : Activity() {
         setIntent(intent)
         handleWakeIntent(intent)
         deliverWakeCommand()
+        deliverDraft()
+        maybeStartListening()
     }
 
     /**
@@ -255,17 +266,133 @@ class JennaActivity : Activity() {
      * andar ke raaste (token wala) ka command apne aap chalega,
      * ajnabi ka command chup-chaap chhod diya jayega.
      */
-    private fun handleWakeIntent(intent: android.content.Intent?) {
+    private fun handleWakeIntent(intent: Intent?) {
         try {
             if (intent == null) return
+            // Dusri app se Share (text): draft, apne aap nahi.
+            if (intent.action == Intent.ACTION_SEND &&
+                intent.type?.startsWith("text/") == true
+            ) {
+                val caption = listOfNotNull(
+                    intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                        ?.trim()?.takeIf { it.isNotEmpty() },
+                    intent.getStringExtra(Intent.EXTRA_TEXT)
+                        ?.trim()?.takeIf { it.isNotEmpty() }
+                ).joinToString("\n").take(8_000)
+                intent.action = null
+                intent.removeExtra(Intent.EXTRA_TEXT)
+                intent.removeExtra(Intent.EXTRA_SUBJECT)
+                if (caption.isNotEmpty()) pendingDraft = caption
+                return
+            }
             val command =
                 intent.getStringExtra(ChatActivity.EXTRA_WAKE_COMMAND)
+            val listen = intent.getBooleanExtra(
+                ChatActivity.EXTRA_WAKE_LISTEN, false
+            ) || intent.getStringExtra(
+                ChatActivity.EXTRA_WAKE_LISTEN
+            ) == "true"
+            val prefill =
+                intent.getStringExtra(ChatActivity.EXTRA_PREFILL)
             val trusted = ChatActivity.isInternal(intent)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_COMMAND)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_LISTEN)
+            intent.removeExtra(ChatActivity.EXTRA_PREFILL)
             intent.removeExtra(ChatActivity.EXTRA_INTERNAL_TOKEN)
-            if (!command.isNullOrBlank() && trusted) {
-                pendingWakeCommand = command.trim().take(8_000)
+            when {
+                !command.isNullOrBlank() && trusted ->
+                    pendingWakeCommand = command.trim().take(8_000)
+                // Ajnabi app ka command apne aap nahi chalega —
+                // draft me rahega, bhejna user ke haath me.
+                !command.isNullOrBlank() ->
+                    pendingDraft = command.trim().take(8_000)
+                !prefill.isNullOrBlank() ->
+                    pendingDraft = prefill.trim().take(8_000)
+                // Mic sirf apne raaste (widget/wake, token wala)
+                // ya launcher shortcut (ACTION_VIEW, user ka
+                // apna tap) se khulega. Ajnabi extra se nahi.
+                listen && (trusted ||
+                    intent.action == Intent.ACTION_VIEW) ->
+                    pendingListen = true
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun deliverDraft() {
+        val draft = pendingDraft ?: return
+        if (!pageReady) return
+        pendingDraft = null
+        try {
+            val quoted = JSONObject.quote(draft)
+            runOnUiThread {
+                try {
+                    web?.evaluateJavascript(
+                        "window.__jennaDraft && " +
+                            "window.__jennaDraft($quoted)",
+                        null
+                    )
+                } catch (ignored: Throwable) {
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Widget/shortcut/wake awaaz: phone ka asal mic. */
+    private fun maybeStartListening() {
+        if (!pendingListen || !resumed) return
+        pendingListen = false
+        try {
+            window.decorView.postDelayed({
+                try {
+                    if (isFinishing || isDestroyed || !resumed) {
+                        return@postDelayed
+                    }
+                    WakeWordEngine.pauseFor(30_000L)
+                    VoiceEngine.stop()
+                    val intent = Intent(
+                        RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+                    ).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE, "hi-IN"
+                        )
+                        putExtra(
+                            RecognizerIntent.EXTRA_PROMPT,
+                            "Speak now\u2026"
+                        )
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQUEST_SPEECH)
+                } catch (ignored: Throwable) {
+                    // Mic na khule toh chat waisi hi saamne hai.
+                }
+            }, 600L)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(
+        requestCode: Int, resultCode: Int, data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+        try {
+            if (requestCode != REQUEST_SPEECH ||
+                resultCode != RESULT_OK
+            ) return
+            val heard = data
+                ?.getStringArrayListExtra(
+                    RecognizerIntent.EXTRA_RESULTS
+                )
+                ?.firstOrNull()?.trim().orEmpty()
+            if (heard.isNotEmpty()) {
+                pendingWakeCommand = heard.take(8_000)
+                deliverWakeCommand()
             }
         } catch (ignored: Throwable) {
         }
@@ -295,6 +422,7 @@ class JennaActivity : Activity() {
         resumed = true
         try { approvalUi.attach() } catch (ignored: Throwable) {}
         try { web?.onResume() } catch (ignored: Throwable) {}
+        maybeStartListening()
     }
 
     override fun onPause() {
@@ -531,6 +659,7 @@ class JennaActivity : Activity() {
         // Chat turn ki seema: baaki darwaze 10 minute par
         // rukte hain; saamne baithe user ke liye 20 minute.
         private const val TURN_TIMEOUT_MS = 20 * 60_000L
+        private const val REQUEST_SPEECH = 93
 
         // Peeche wala kadam: "1" = kuch band hua ya lock khula
         // hai (app saamne rahe), "0" = kuch khula nahi tha.

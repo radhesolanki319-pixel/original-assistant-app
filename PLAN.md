@@ -3022,3 +3022,38 @@ exit 0, 694 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v86 phone parakh — install, Jenna ka
 pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
+
+## 89. Share/widget/shortcut/awaaz ke mare darwaze (v93, 2026-12-13 03:33 run)
+
+UI design bilkul nahi chhua gaya (v86 phone parakh pending,
+badlav sirf user guide se). Teen mare raaste asal Jenna par:
+
+- **Share se Jenna**: dusri app se text Share karne par Jenna
+  suchi me aati hi nahi thi (manifest me SEND darwaza nahi tha,
+  purani chat band thi). Ab text Message dabbe me draft bankar
+  aata hai — bhejna user ke haath me, apne aap kabhi nahi.
+  Ajnabi app ka wake command aur prefill bhi wahi draft raasta
+  lete hain; aadha likha draft mitega nahi, neeche jud jayega.
+- **Widget + shortcut asal me**: widget manifest me darj hi
+  nahi tha (suchi me aata hi nahi), aur launcher shortcut
+  band purani chat par jata tha aur ghoshit bhi nahi tha.
+  Dono ab asal Jenna kholte hain.
+- **Awaaz wala button asal mic**: widget/shortcut/wake se
+  "sunna hai" aane par pehle kuch hota hi nahi tha. Ab phone
+  ka asal mic (hi-IN) khulta hai, suna hua chat ke aam raaste
+  se jata hai. Mic sirf apne token wale raaste ya shortcut ke
+  apne tap (ACTION_VIEW) se khulega — ajnabi app ka extra
+  mic nahi kholega.
+- versionCode 93 / 0.93.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v86
+  abhi phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 77 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 694 classes, sirf purani warnings. HTML JS
+node --check pass, manifest/shortcuts XML sahi, saaf key
+grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v86 phone parakh — install, Jenna ka
+pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.
