@@ -15,7 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
-import com.radhe.assistant.ui.ChatActivity
+import com.radhe.assistant.ui.BlankActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -278,7 +278,7 @@ class CronWorker(
             }
             val tap = PendingIntent.getActivity(
                 applicationContext, title.hashCode(),
-                Intent(applicationContext, ChatActivity::class.java)
+                Intent(applicationContext, BlankActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )

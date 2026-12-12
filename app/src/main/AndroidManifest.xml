@@ -60,38 +60,31 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true">
 
+        <!-- Khaali screen: purana UI hata, naya user guide se banega -->
+        <activity
+            android:name=".ui.BlankActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".ui.HomeActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
-        <!-- App seedha ek hi chat par khulta hai (ChatGPT andaaz) -->
+        <!-- Purani chat screen: code pada hai, darwaza band (UI hata) -->
         <activity
             android:name=".ui.ChatActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
-            <!-- Dusri app se Share karke Jenna ko bhejo -->
-            <intent-filter android:label="Ask Jenna">
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-            <intent-filter android:label="Ask Jenna">
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-        </activity>
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.PowersActivity"
@@ -139,17 +132,6 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <receiver
-            android:name=".ui.JennaWidget"
-            android:exported="true"
-            android:label="Jenna">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_jenna_info" />
-        </receiver>
 
         <service
             android:name=".service.AssistantService"

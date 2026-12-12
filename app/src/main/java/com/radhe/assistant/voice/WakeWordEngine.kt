@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.ui.BlankActivity
 import com.radhe.assistant.ui.ChatActivity
 
 /**
@@ -226,7 +227,7 @@ object WakeWordEngine {
             if (command.isBlank()) {
                 VoiceEngine.speak(ctx, "Haan, bolo")
             }
-            val intent = Intent(ctx, ChatActivity::class.java).apply {
+            val intent = Intent(ctx, BlankActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP

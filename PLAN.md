@@ -1960,3 +1960,34 @@ niyam).
   pill/button, gol Message dabba. Render me emoji tofu
   hai, app me nishaan haath ke bane glyph hain. Asal
   phone parakh phir bhi user ki hai.
+
+## 62. Pura purana UI hata — khaali screen (v61, 2026-12-12)
+
+- User order: **"jab tak Jenna ka pura ui user interface
+  pura hata do remove kar do"** — naya UI ab uske
+  step-by-step guide se banega, apne andaaz se kuch nahi.
+  v60 phone par bhi gadbad nikli thi (bijli/suraj button,
+  kata bulbula, bade jawab-button); user ne asal Rin
+  screenshot dekar kaha wahi chahiye, phir guide wala
+  raasta pakka kiya. Pehla kadam: chat screen ki 5 khaali
+  images bhej di gayi, chunav pending.
+- App khulne par ab sirf `BlankActivity`: kaali khaali
+  screen, beech me chhota grey "Jenna" naam. Koi button,
+  menu, patti nahi.
+- Purane saare UI darwaze band: ChatActivity launcher/
+  share/shortcut hata (exported false), home-screen
+  widget receiver hata, notification/cron/wake-word tap
+  bhi khaali screen par aata hai. Purana UI code
+  (chat/home/settings/powers sab) pada hai, dikhta nahi —
+  naye UI me lagega toh wahi se uthega.
+- Pichhle worker ke uncommitted ChatActivity badlav saaf
+  kiye; version 61 / 0.61.0 rakha.
+- Dimag/tools/data/settings/key-provider stored choice
+  bilkul waisa hi — sirf chehra gaya. Startup halka,
+  crash jaal waisa hi.
+- **Jaanch:** standalone kotlinc exit 0, 679 classes,
+  sirf purani warnings. Khaali screen render karke khud
+  dekha (`apk/v61-blank-render.png`) — kaala, beech me
+  "Jenna", aur kuch nahi.
+- **WAITING_USER:** khaali chat images me se chunav /
+  agla step guide. Guide mile bina naya UI code nahi.

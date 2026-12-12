@@ -16,7 +16,7 @@ import com.radhe.assistant.gateway.GatewayServer
 import com.radhe.assistant.gateway.DiscordGateway
 import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
-import com.radhe.assistant.ui.ChatActivity
+import com.radhe.assistant.ui.BlankActivity
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.voice.WakeWordEngine
 
@@ -121,7 +121,7 @@ class AssistantService : Service() {
         }
         val tap = PendingIntent.getActivity(
             this, 0,
-            Intent(this, ChatActivity::class.java)
+            Intent(this, BlankActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
