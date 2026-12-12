@@ -77,7 +77,7 @@ object JennaPersona {
         // Naam hatne se bane dohre khaali sthan saaf
         out = out.replace(Regex("[ \\t]{2,}"), " ")
             .replace(Regex("\\n{3,}"), "\n\n")
-        return out.trim()
+        return out
     }
 
     /** Abhi ke mood ki ek line system prompt ke liye. */

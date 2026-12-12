@@ -404,7 +404,7 @@ class AssistantAgent(
             if (result.toolCalls.isEmpty() || round >= MAX_TOOL_ROUNDS) {
                 val answer = JennaPersona.cleanForChat(
                     fullText.toString()
-                )
+                ).trim()
                 // Tool round ki seema par ruke hain toh imaandari se
                 // batao — aakhri tool maang chalayi nahi gayi hai,
                 // "khaali jawab" kehna jhooth hoga.
