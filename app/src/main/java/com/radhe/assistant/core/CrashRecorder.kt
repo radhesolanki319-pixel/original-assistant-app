@@ -35,6 +35,10 @@ object CrashRecorder {
      * jaha file-manager se dikhti hai. Pehle sandesh jaisa tha
      * waisa hi, bina seema, likha jata tha.
      */
+    /** Chat bubble me dikhane ke liye bhi wahi rahasya-saaf
+     *  sandesh — galti ka kachcha sandesh kabhi seedha nahi. */
+    fun cleanMessage(raw: String?): String = clean(raw)
+
     private fun clean(raw: String?): String {
         var s = (raw ?: "").take(2000)
         s = s.replace(

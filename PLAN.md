@@ -2813,3 +2813,41 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 83. Jenna HTML app me (v82-v86) + bridge jaal (v87, 2026-12-13 00:33 run)
+
+- **v82-v86 (user order "Ab yeh pura app me daalo")**: step-by-step
+  guide wala pura HTML design WebView chehre me laga
+  (`ui/JennaActivity.kt`, assets/jenna/index.html), chat asal
+  dimag se juda (streaming), peeche service + Shizuku asal
+  haalat + notification anumati, Jenna persona pakka, jawab
+  pure saaf (code-naam/** chat me kabhi nahi), streaming
+  tukdo ke beech ki jagah bachi rehti hai. v86 APK user ko
+  bheja gaya; phone parakh pending.
+- **v87 turn race jaal**: dusra message bhejne par purana
+  (roka gaya) turn "(roka gaya)" bhej kar naye turn ki
+  pending kataar hata sakta tha. Ab har turn ki pehchan
+  (generation) hai — purane turn ka status/delta/done/awaaz
+  naye turn ko kabhi nahi chhuta; app band hone par bhi
+  pehchan badal jati hai.
+- **v87 WebView bandish pakki**: bahari pata dono
+  shouldOverrideUrlLoading roop se rukta hai (bahari page ko
+  JennaBridge kabhi nahi milega), file-URL se file/universal
+  access band, mixed content band, Safe Browsing chalu,
+  band hone par bridge hataya jata hai.
+- **v87 message seema + galti saaf**: ek message 20,000
+  akshar se lamba ho toh imaandar wajah ke saath mana (purana
+  turn bhi rukta hai); galti ka sandesh chat me rahasya-saaf
+  hokar jata hai (CrashRecorder.cleanMessage), kachcha nahi.
+- versionCode 87 / 0.87.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v86
+  abhi phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 77 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 690 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v86 phone parakh — install, Jenna ka
+pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.

@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
@@ -21,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Jenna ka naya chehra (2026-12-13 user order: "Ab yeh pura app
@@ -41,10 +44,14 @@ class JennaActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
+    // Har naye message ki pehchan: purana (roka gaya) turn naye
+    // turn ki kataar/jawab ko kabhi nahi chhuega.
+    private val turnGeneration = AtomicLong(0)
     private var web: WebView? = null
     private val approvalUi = ApprovalUi(this)
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -55,12 +62,26 @@ class JennaActivity : Activity() {
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
+                settings.allowFileAccessFromFileURLs = false
+                settings.allowUniversalAccessFromFileURLs = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                settings.safeBrowsingEnabled = true
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
-                    // Bahari link app ke andar nahi khulega.
+                    // Bahari link app ke andar nahi khulega — warna
+                    // bahari page ko JennaBridge (asal dimag) mil
+                    // jata. Dono roop band: purana aur naya.
                     override fun shouldOverrideUrlLoading(
                         view: WebView?, url: String?
-                    ): Boolean = url != null && !url.startsWith("file:///android_asset/")
+                    ): Boolean = url != null &&
+                        !url.startsWith("file:///android_asset/")
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?, request: WebResourceRequest?
+                    ): Boolean {
+                        val url = request?.url?.toString() ?: return true
+                        return !url.startsWith("file:///android_asset/")
+                    }
                 }
                 addJavascriptInterface(Bridge(), "JennaBridge")
                 loadUrl("file:///android_asset/jenna/index.html")
@@ -93,8 +114,11 @@ class JennaActivity : Activity() {
 
     override fun onDestroy() {
         try { approvalUi.detach() } catch (ignored: Throwable) {}
+        turnGeneration.incrementAndGet()
         turnJob?.cancel()
         scope.cancel()
+        try { web?.stopLoading() } catch (ignored: Throwable) {}
+        try { web?.removeJavascriptInterface("JennaBridge") } catch (ignored: Throwable) {}
         try { web?.destroy() } catch (ignored: Throwable) {}
         web = null
         super.onDestroy()
@@ -138,9 +162,13 @@ class JennaActivity : Activity() {
         }
     }
 
-    private fun jsCall(fn: String, text: String) {
+    private fun jsCall(fn: String, text: String, generation: Long) {
+        if (generation != turnGeneration.get()) return
         val quoted = JSONObject.quote(text)
         runOnUiThread {
+            // Kataar me intezaar karte-karte naya message aa gaya
+            // ho toh purana paint bilkul nahi hoga.
+            if (generation != turnGeneration.get()) return@runOnUiThread
             try {
                 web?.evaluateJavascript("window.$fn && window.$fn($quoted)", null)
             } catch (ignored: Throwable) {
@@ -178,7 +206,17 @@ class JennaActivity : Activity() {
         fun send(text: String) {
             val clean = text.trim()
             if (clean.isEmpty()) return
+            val generation = turnGeneration.incrementAndGet()
             turnJob?.cancel()
+            if (clean.length > MAX_MESSAGE_CHARS) {
+                jsCall(
+                    "__jennaDone",
+                    "Message bahut lamba hai — chhota karke bhejo, " +
+                        "phir pura jawab dungi.",
+                    generation
+                )
+                return
+            }
             turnJob = scope.launch {
                 try {
                     val app = AssistantApp.from(this@JennaActivity)
@@ -187,7 +225,7 @@ class JennaActivity : Activity() {
                     val reply = withContext(Dispatchers.IO) {
                         app.agent.reply(
                             clean,
-                            onStatus = { status -> jsCall("__jennaStatus", status) }
+                            onStatus = { status -> jsCall("__jennaStatus", status, generation) }
                         ) { piece ->
                             synchronized(streamed) { streamed.append(piece) }
                             val now = System.currentTimeMillis()
@@ -197,30 +235,42 @@ class JennaActivity : Activity() {
                                     streamed.toString()
                                 }
                                 if (snapshot.isNotBlank()) {
-                                    jsCall("__jennaDelta", snapshot)
+                                    jsCall("__jennaDelta", snapshot, generation)
                                 }
                             }
                         }
                     }
-                    jsCall("__jennaDone", reply)
+                    jsCall("__jennaDone", reply, generation)
                     try {
-                        if (app.settings.voiceReply) {
+                        if (generation == turnGeneration.get() &&
+                            app.settings.voiceReply
+                        ) {
                             VoiceEngine.speak(this@JennaActivity, reply)
                         }
                     } catch (ignored: Throwable) {
                     }
                 } catch (error: CancellationException) {
-                    jsCall("__jennaDone", "(roka gaya)")
+                    // Naya message aane par purana turn chup rahega —
+                    // "(roka gaya)" naye turn ki kataar hata deta tha.
+                    jsCall("__jennaDone", "(roka gaya)", generation)
                 } catch (error: Throwable) {
                     CrashRecorder.record(this@JennaActivity, "JennaBridge.send", error)
+                    val wajah = CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
                     jsCall(
                         "__jennaDone",
-                        "Jawab nahi aaya — " +
-                            (error.message ?: error.javaClass.simpleName) +
-                            " Dobara bolo, phir try karti hu."
+                        "Jawab nahi aaya — " + wajah +
+                            " Dobara bolo, phir try karti hu.",
+                        generation
                     )
                 }
             }
         }
+    }
+
+    companion object {
+        // Ek message ki seema: isse lamba paste model kharcha aur
+        // yaad dono phula deta hai; imaandar wajah ke saath mana.
+        private const val MAX_MESSAGE_CHARS = 20_000
     }
 }
