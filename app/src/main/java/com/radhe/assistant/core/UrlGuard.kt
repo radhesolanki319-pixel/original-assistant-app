@@ -72,10 +72,69 @@ object UrlGuard {
     fun isPluginUrlAllowed(url: String): Boolean {
         val uri = parseHttp(url) ?: return false
         val scheme = uri.scheme?.lowercase(Locale.US)
-        if (scheme == "https") return true
         val host = uri.host?.lowercase(Locale.US)?.trimEnd('.')
+            ?: return false
+        // https bhi ghar/local network par nahi jayega —
+        // pehle https://192.168.x.x ya https://127.0.0.1
+        // seedha nikal jata tha. Naam wala pata judav par
+        // pluginDns se jaancha jata hai (rebinding jaal).
+        if (scheme == "https") return !isLiteralPrivateHost(host)
         return host == "127.0.0.1" || host == "localhost" ||
             host == "::1"
+    }
+
+    /**
+     * Host bina DNS ke hi local/private hai kya — local naam
+     * ya seedha IP pata. Naam resolve nahi karte (suchi
+     * padhne par network nahi lagna chahiye); naam wala
+     * jaal judav par DNS se band hota hai.
+     */
+    fun isLiteralPrivateHost(host: String): Boolean {
+        val lower = host.lowercase(Locale.US).trimEnd('.')
+            .removeSurrounding("[", "]")
+        if (lower == "localhost" || lower.endsWith(".local") ||
+            lower.endsWith(".internal") || lower.endsWith(".home")
+        ) {
+            return true
+        }
+        val isIpLiteral = lower.contains(':') ||
+            lower.matches(Regex("[0-9.]+"))
+        if (!isIpLiteral) return false
+        return try {
+            isPrivateAddress(InetAddress.getByName(lower))
+        } catch (ignored: Throwable) {
+            true
+        }
+    }
+
+    /**
+     * Plugin ke liye DNS jaal: sirf asal localhost chhuta
+     * hai (http loopback wala raasta), baaki har private
+     * judav band — naam pehle public, judte samay private
+     * (rebinding) ho toh bhi connection nahi banega.
+     */
+    val pluginDns: Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val lower = hostname.lowercase(Locale.US).trimEnd('.')
+            if (lower == "localhost") return Dns.SYSTEM.lookup(hostname)
+            if (lower.endsWith(".local") ||
+                lower.endsWith(".internal") ||
+                lower.endsWith(".home")
+            ) {
+                throw UnknownHostException(
+                    "Local pata band hai: $hostname"
+                )
+            }
+            val addresses = Dns.SYSTEM.lookup(hostname)
+            if (addresses.isEmpty() ||
+                addresses.any { isPrivateAddress(it) }
+            ) {
+                throw UnknownHostException(
+                    "Local pata band hai: $hostname"
+                )
+            }
+            return addresses
+        }
     }
 
     /**

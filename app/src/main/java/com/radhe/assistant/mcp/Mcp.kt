@@ -3,6 +3,7 @@ package com.radhe.assistant.mcp
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.KeyVault
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.coroutines.Dispatchers
@@ -93,11 +94,17 @@ object McpStore {
             json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
                 .jsonArray.take(MAX_SERVERS).mapNotNull { el ->
                 val obj = el.jsonObject
-                val name = (obj["name"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .take(64)
+                val name = sanitize(
+                    obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                )
                 val url = (obj["url"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .take(500)
-                if (name.isBlank() || url.isBlank()) {
+                    .trim()
+                // Restore/haath se bani cache: kata hua ya
+                // userinfo wala pata asal server nahi banega —
+                // anumati me jo dikha, wahi pata chalega.
+                if (name.isBlank() || url.length > MAX_URL_CHARS ||
+                    UrlGuard.parseHttp(url) == null
+                ) {
                     null
                 } else {
                     val tools = (obj["tools"] as? JsonArray)
@@ -115,9 +122,12 @@ object McpStore {
                             )
                         )
                     } ?: emptyList()
-                    McpServer(name, url, tools)
+                    McpServer(
+                        name, url,
+                        tools.distinctBy { sanitize(it.originalName) }
+                    )
                 }
-            }
+            }.distinctBy { it.name }
         }
     } catch (ignored: Throwable) {
         emptyList()
@@ -165,6 +175,7 @@ object McpStore {
     fun tokenSlot(serverName: String): String = "mcp_$serverName"
 
     const val MAX_SERVERS = 8
+    const val MAX_URL_CHARS = 500
     const val MAX_TOOLS = 40
     const val MAX_SCHEMA_CHARS = 20_000
 }
@@ -185,6 +196,10 @@ class McpClient(
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
+            // Redirect band: anumati jis pate par mili,
+            // token/args wahi jayenge, ghuma kar kahin aur nahi.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -207,16 +222,21 @@ class McpClient(
                     obj["inputSchema"]?.toString()
                 )
             )
-        }.take(McpStore.MAX_TOOLS)
+        }.distinctBy { McpStore.sanitize(it.originalName) }
+            .take(McpStore.MAX_TOOLS)
     }
 
     /** Ek tool chalao; natija saaf text. */
     fun callTool(toolName: String, argsJson: String): String {
         initialize()
+        // Toota JSON chup-chaap khaali args nahi banega —
+        // dabbe me jo dikha, wahi jayega ya kuch nahi.
         val args = try {
             json.parseToJsonElement(argsJson.ifBlank { "{}" }).jsonObject
         } catch (ignored: Throwable) {
-            JsonObject(emptyMap())
+            throw IllegalStateException(
+                "Args sahi JSON nahi hain, MCP tool nahi chalaya."
+            )
         }
         val result = rpc("tools/call", buildJsonObject {
             put("name", toolName)
@@ -307,7 +327,12 @@ class McpClient(
             } ?: continue
             val msgId = obj["id"]?.jsonPrimitive?.contentOrNull
             if (msgId == id.toString()) return obj
-            if (obj.containsKey("result") || obj.containsKey("error")) {
+            // Dusri id wala jawab is call ka nahi hai — sirf
+            // bina-id wala (kuch server aisa bhejte hain)
+            // fallback ban sakta hai.
+            if (msgId == null &&
+                (obj.containsKey("result") || obj.containsKey("error"))
+            ) {
                 fallback = obj
             }
         }
@@ -325,7 +350,9 @@ class McpClient(
         }
         sessionId?.let { builder.header("Mcp-Session-Id", it) }
         http.newCall(builder.build()).execute().use { response ->
-            response.header("Mcp-Session-Id")?.let { sessionId = it }
+            response.header("Mcp-Session-Id")?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= 256 }
+                ?.let { sessionId = it }
             val text = BoundedRead.text(response.body, 4_000_000)
             if (!response.isSuccessful && text.isBlank()) {
                 throw IllegalStateException(
@@ -366,7 +393,7 @@ class McpRemoteTool(
     override val rememberApproval: Boolean = false
 
     override fun approvalSummary(argsJson: String): String =
-        "Bahari server '${server.name}' ka tool " +
+        "Bahari server '${server.name}' (${server.url}) ka tool " +
             "'${spec.originalName}' chalau? Args bahar jayenge:\n\n" +
             argsJson
 
@@ -375,6 +402,12 @@ class McpRemoteTool(
             if (argsJson.length > 8_000) {
                 return@withContext "Args hadd se bade hain " +
                     "(8000 akshar seema) — bahari tool ko nahi bheje."
+            }
+            if (server.url.length > McpStore.MAX_URL_CHARS ||
+                UrlGuard.parseHttp(server.url) == null
+            ) {
+                return@withContext "Server ka pata surakshit nahi " +
+                    "hai, tool nahi chalaya."
             }
             try {
                 val token = try {
@@ -412,9 +445,17 @@ class McpAddTool(context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
+        val tokenNote = if (
+            ToolArgs.string(args, "token").isNotBlank()
+        ) {
+            " Token bhi usi pate par jayega (mulya nahi dikhaya)."
+        } else {
+            ""
+        }
         return "MCP server '${ToolArgs.string(args, "name")}' " +
             "(${ToolArgs.string(args, "url")}) jodu? Uske tools " +
-            "agent chala sakega (har call par anumati lagegi)."
+            "agent chala sakega (har call par anumati lagegi)." +
+            tokenNote
     }
 
     override suspend fun run(argsJson: String): String =
@@ -425,8 +466,13 @@ class McpAddTool(context: Context) : Tool {
             val token = ToolArgs.string(args, "token").trim()
             when {
                 serverName.isBlank() -> "Server ka naam khaali hai."
-                !url.startsWith("https://") && !url.startsWith("http://") ->
-                    "Pata http/https se shuru hona chahiye."
+                url.length > McpStore.MAX_URL_CHARS ||
+                    UrlGuard.parseHttp(url) == null ->
+                    "Pata sahi http/https nahi hai (host lazmi, " +
+                        "userinfo wala jaal mana, seema " +
+                        "${McpStore.MAX_URL_CHARS} akshar)."
+                token.length > 4_096 ->
+                    "Token hadd se bada hai, server nahi joda."
                 else -> try {
                     val existing = McpStore.load(appContext)
                     if (existing.none { it.name == serverName } &&
@@ -488,9 +534,19 @@ class McpRemoveTool(context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "MCP server '${ToolArgs.string(ToolArgs.parse(argsJson), "name")}' " +
-            "hata du?"
+    override fun approvalSummary(argsJson: String): String {
+        val name = McpStore.sanitize(
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        )
+        val server = McpStore.load(appContext)
+            .firstOrNull { it.name == name }
+        return if (server == null) {
+            "'$name' naam ka MCP server suchi me nahi hai."
+        } else {
+            "MCP server '$name' (${server.url}) hata du? " +
+                "Token bhi saaf ho jayega."
+        }
+    }
 
     override suspend fun run(argsJson: String): String {
         val serverName = McpStore.sanitize(
@@ -514,6 +570,24 @@ class McpRefreshTool(context: Context) : Tool {
     override val name = "mcp_refresh"
     override val description =
         "Ek jude MCP server ke tools ki taaza suchi lao."
+    // Taaza suchi ke liye server ko asal call jati hai
+    // (token samet) — bina dabbe peeche se nahi chalegi.
+    override val needsApproval = true
+    override val rememberApproval = false
+
+    override fun approvalSummary(argsJson: String): String {
+        val name = McpStore.sanitize(
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        )
+        val server = McpStore.load(appContext)
+            .firstOrNull { it.name == name }
+        return if (server == null) {
+            "'$name' naam ka MCP server suchi me nahi hai."
+        } else {
+            "MCP server '$name' (${server.url}) se taaza tool " +
+                "suchi lau? Token usi pate par jayega."
+        }
+    }
     override val parametersJson =
         "{\"type\":\"object\",\"properties\":{" +
             "\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}"

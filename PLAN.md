@@ -2623,3 +2623,55 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 79. MCP/plugin bahari pata jaal (v78, 2026-12-12 22:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi; HTML app me lagana bhi user
+ne abhi mana kiya hai). Peeche ke audit me v77 ke baad
+bache do bahari raaste mile:
+
+- **Plugin https bhi local par nahi**: pehle
+  `https://192.168.x.x` / `https://127.0.0.1` seedha
+  nikal jata tha (sirf http par loopback jaanch thi).
+  Ab https par local/private seedha pata mana, naam wala
+  pata judav par pluginDns se jaancha jata hai (DNS
+  rebinding band; sirf asal localhost http wala raasta
+  chhuta hai). Plugin tool/install dono par yahi DNS
+  jaal, pata 4,000 akshar seema.
+- **MCP anumati me asal pata**: bahari tool ke dabbe me
+  ab server ka poora pata dikhta hai (pehle sirf naam —
+  restore se aaya server kahin aur ja sakta tha).
+  `mcp_refresh` bina dabbe server ko token samet call
+  karta tha — ab anumati lazmi, dabbe me naam+pata.
+  `mcp_remove` dabbe me bhi asal pata. `mcp_add` dabbe
+  me token jayega ya nahi saaf dikhta hai (mulya kabhi
+  nahi).
+- **MCP pata jaanch pakki**: sirf prefix jaanch thi —
+  userinfo jaal (`https://asli@bura`) aur hadd-bada pata
+  nikal jata tha, cache load par pata chup-chaap kat
+  jata tha. Ab parseHttp jaanch + 500 seema har jagah
+  (add/load/tool), token 4,096 seema, redirect band
+  (token/args ghuma kar kahin aur nahi), session id
+  256 seema.
+- **MCP chhote jaal**: toota args JSON chup-chaap khaali
+  args bankar chal jata tha — ab imaandar mana. Dusri
+  id wala SSE jawab is call ka natija nahi banega.
+  Cache me dohre server/tool (sanitize takraav) ek hi
+  rahenge, naam load par bhi sanitize.
+- versionCode 78 / 0.78.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 682 classes, sirf purani warnings.
+Plugin pata jaanch ka alag test pass 11/11 (https
+private/localhost/userinfo mana, http loopback chala,
+public https chala). Saaf key grep: 0 hits. CI APK push
+ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.

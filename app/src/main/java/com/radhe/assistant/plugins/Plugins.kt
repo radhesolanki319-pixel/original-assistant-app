@@ -106,7 +106,9 @@ object PluginStore {
             val item = toolsJson.optJSONObject(i) ?: continue
             val toolName = cleanName(item.optString("name", ""))
             val url = item.optString("url", "").trim()
-            if (toolName.isBlank() || !urlAllowed(url)) continue
+            if (toolName.isBlank() || url.length > 4_000 ||
+                !urlAllowed(url)
+            ) continue
             val params = item.optJSONObject("parameters")?.toString()
                 ?: "{\"type\":\"object\",\"properties\":{}}"
             tools.add(
@@ -219,6 +221,7 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
                 // args wahi jayenge, ghuma kar kahin aur nahi.
                 .followRedirects(false)
                 .followSslRedirects(false)
+                .dns(UrlGuard.pluginDns)
                 .build()
             val body = JSONObject()
                 .put("plugin", spec.plugin)
@@ -305,7 +308,7 @@ class PluginInstallTool(context: Context) : Tool {
 
     override suspend fun run(argsJson: String): String {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
-        if (!PluginStore.urlAllowed(url)) {
+        if (url.length > 4_000 || !PluginStore.urlAllowed(url)) {
             return "Sirf https pata chalega."
         }
         val raw = try {
@@ -314,6 +317,7 @@ class PluginInstallTool(context: Context) : Tool {
                 .readTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
+                .dns(UrlGuard.pluginDns)
                 .build()
             val request = Request.Builder().url(url).get().build()
             http.newCall(request).execute().use { response ->
