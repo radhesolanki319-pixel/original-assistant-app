@@ -96,6 +96,10 @@ class SkillListTool(private val skills: SkillStore) : Tool {
             } else {
                 items.joinToString("\n") { (name, about) ->
                     if (about.isBlank()) "- $name" else "- $name: $about"
+                } + if (items.size >= 200) {
+                    "\n... pehli 200 skill dikhayi gayi hain"
+                } else {
+                    ""
                 }
             }
         }

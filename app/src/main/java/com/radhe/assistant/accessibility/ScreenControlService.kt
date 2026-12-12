@@ -55,7 +55,9 @@ class ScreenControlService : AccessibilityService() {
             val lines = mutableListOf<String>()
             var seen = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
-                if (seen >= MAX_NODES || lines.size >= MAX_LINES) return
+                if (seen >= MAX_NODES || lines.size >= MAX_LINES ||
+                    depth > MAX_DEPTH
+                ) return
                 seen++
                 val text = if (node.isPassword) {
                     "[password dabba — text chhupa hai]"
@@ -114,8 +116,14 @@ class ScreenControlService : AccessibilityService() {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — click nahi hua."
             val found = mutableListOf<AccessibilityNodeInfo>()
-            fun walk(node: AccessibilityNodeInfo) {
-                if (found.size >= 20) return
+            var seen = 0
+            fun walk(node: AccessibilityNodeInfo, depth: Int) {
+                // Badi/gehri screen par bina seema khoj thread
+                // phasa sakti thi — node + gehraai seema-band.
+                if (found.size >= 20 || seen >= MAX_SEARCH_NODES ||
+                    depth > MAX_DEPTH
+                ) return
+                seen++
                 val text = if (node.isPassword) "" else {
                     node.text?.toString().orEmpty()
                 }
@@ -131,10 +139,10 @@ class ScreenControlService : AccessibilityService() {
                     } catch (ignored: Throwable) {
                         null
                     } ?: continue
-                    walk(child)
+                    walk(child, depth + 1)
                 }
             }
-            walk(root)
+            walk(root, 0)
             if (found.isEmpty()) {
                 return "\"$target\" screen par nahi mila — pehle screen_read karo."
             }
@@ -143,7 +151,8 @@ class ScreenControlService : AccessibilityService() {
                 (it.text?.length ?: it.contentDescription?.length ?: 999)
             } ?: found.first()
             var node: AccessibilityNodeInfo? = best
-            while (node != null) {
+            var hops = 0
+            while (node != null && hops++ < MAX_DEPTH) {
                 if (node.isClickable &&
                     node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 ) {
@@ -202,6 +211,10 @@ class ScreenControlService : AccessibilityService() {
      */
     fun typeText(text: String, append: Boolean): String {
         if (text.isEmpty()) return "Type karne ke liye text khaali hai."
+        if (text.length > MAX_TYPE_CHARS) {
+            return "Text bahut lamba hai (seema $MAX_TYPE_CHARS " +
+                "akshar) — tukdo me bhejo."
+        }
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — type nahi hua."
@@ -245,8 +258,12 @@ class ScreenControlService : AccessibilityService() {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — scroll nahi hua."
             var scrollable: AccessibilityNodeInfo? = null
-            fun walk(node: AccessibilityNodeInfo) {
-                if (scrollable != null) return
+            var seen = 0
+            fun walk(node: AccessibilityNodeInfo, depth: Int) {
+                if (scrollable != null || seen >= MAX_SEARCH_NODES ||
+                    depth > MAX_DEPTH
+                ) return
+                seen++
                 if (node.isScrollable) {
                     scrollable = node
                     return
@@ -257,10 +274,10 @@ class ScreenControlService : AccessibilityService() {
                     } catch (ignored: Throwable) {
                         null
                     } ?: continue
-                    walk(child)
+                    walk(child, depth + 1)
                 }
             }
-            walk(root)
+            walk(root, 0)
             val action = if (forward) {
                 AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
             } else {
@@ -340,6 +357,9 @@ class ScreenControlService : AccessibilityService() {
             get() = instance != null
 
         private const val MAX_NODES = 400
+        private const val MAX_SEARCH_NODES = 2_000
+        private const val MAX_DEPTH = 40
+        private const val MAX_TYPE_CHARS = 4_000
         private const val MAX_LINES = 160
         private const val MAX_CHARS = 9_000
     }

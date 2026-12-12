@@ -218,7 +218,13 @@ class CheckpointListTool(context: Context) : Tool {
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val files = Checkpoints.list(appContext)
         if (files.isEmpty()) return@withContext "Koi checkpoint nahi hai abhi."
-        files.joinToString("\n") { "${it.name} (${it.length()} bytes)" }
+        files.take(50).joinToString("\n") {
+            "${it.name} (${it.length()} bytes)"
+        } + if (files.size > 50) {
+            "\n... aur ${files.size - 50} checkpoint"
+        } else {
+            ""
+        }
     }
 }
 

@@ -86,6 +86,9 @@ class SkillStore(context: Context) {
             (dir.listFiles() ?: emptyArray())
                 .filter { it.isDirectory }
                 .sortedBy { it.name }
+                // Hazaaron folder hon toh har ek ki file padhna
+                // suchi ko phasa dega — pehli seema-band suchi.
+                .take(MAX_LIST_SKILLS)
                 .mapNotNull { folder ->
                     val file = File(folder, "SKILL.md")
                     if (!file.exists()) return@mapNotNull null
@@ -177,6 +180,7 @@ class SkillStore(context: Context) {
 
     companion object {
         private const val MAX_SKILL_CHARS = 12_000
+        private const val MAX_LIST_SKILLS = 200
 
         /** Apni original buniyadi skills — chhoti, saaf, kaam ki. */
         private val BUILTIN_SKILLS: Map<String, String> = mapOf(

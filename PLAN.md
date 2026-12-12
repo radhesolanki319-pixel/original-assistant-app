@@ -2163,3 +2163,36 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 68. Screen khoj + suchi seema-band (v67, 2026-12-12 17:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mile aur band kiye:
+
+- **Screen control khoj seema-band**: `screen_tap` (text
+  khoj) aur `screen_scroll` poori accessibility ped bina
+  seema ghumte the — badi/gehri screen par thread phas
+  sakta tha. Ab adhiktam 2,000 node + 40 gehraai;
+  `screen_read` par bhi gehraai seema. Click ke liye
+  upar (parent) chadhna bhi 40 kadam seema-band.
+- **Type text seema-band**: `screen_type` kitna bhi lamba
+  text le sakta tha — ab 4,000 akshar, zyada par imaandar
+  wajah (tukdo me bhejo). Password dabba mana waisa hi.
+- **Skill/checkpoint suchi seema-band**: skill suchi
+  hazaaron folder ki file padh sakti thi — ab pehli 200
+  (note ke saath). Checkpoint suchi pehli 50 + bachi
+  ginati.
+- versionCode 67 / 0.67.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 679 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.
