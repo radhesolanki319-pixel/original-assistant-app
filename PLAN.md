@@ -2954,3 +2954,39 @@ Feed se main tab). Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v86 phone parakh — install, Jenna ka
 pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
+
+## 87. Anumati dabba + screen badlav + renderer note (v91, 2026-12-13 02:33 run)
+
+UI design bilkul nahi chhua gaya (v86 phone parakh pending,
+badlav sirf user guide se). Peeche ke teen jaal band kiye:
+
+- **Screen peeche = anumati dabba band, jawab na**: anumati/
+  sawaal dabba khula ho aur user dusri app me chala jaye toh
+  dabba wahi khula rehta tha — wapas aakar purane khatarnak
+  kaam par haan dab sakta tha, aur screen mar jaye toh turn
+  3 minute atka rehta tha. Ab detach (onPause) par dabba
+  band aur jawab na/khaali; "bina dekhe khatarnak kaam nahi"
+  wala niyam aur pakka.
+- **Dark mode/font/bhasha badalne par chat nahi maregi**:
+  Jenna screen ke configChanges me sirf ghumav tha — phone
+  ka dark mode, font size ya bhasha badalte hi screen dobara
+  banti, dikhti chat saaf aur chalta jawab kat jata. Ab woh
+  badlav bhi screen ke andar hi sambhalte hain; chat aur
+  turn bache rehte hain.
+- **Renderer note naye turn ko nahi katega**: renderer marne
+  ke baad wala imaandar note usi pehchan (generation) ke
+  saath jata hai jo marne par bani thi. Beech me user naya
+  message bhej de toh purana note nayi "Soch rahi hu" kataar
+  ko kaat kar nahi aayega.
+- versionCode 91 / 0.91.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v86
+  abhi phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 77 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 490 classes, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v86 phone parakh — install, Jenna ka
+pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.

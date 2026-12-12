@@ -60,12 +60,14 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true">
 
-        <!-- Jenna naya chehra: user guide wala HTML design, asal dimag se juda -->
+        <!-- Jenna naya chehra: user guide wala HTML design, asal dimag se juda.
+             configChanges lamba hai taaki dark mode/font/bhasha badalne par
+             screen dobara na bane — dikhti chat aur chalta jawab bacha rahe. -->
         <activity
             android:name=".ui.JennaActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|fontScale|locale|layoutDirection|density"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

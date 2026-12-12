@@ -59,6 +59,11 @@ class JennaActivity : Activity() {
     // Renderer marne ke baad naya page khule toh imaandar
     // note ek baar dikhega — chup-chaap taaza page nahi.
     @Volatile private var rendererGoneNote = false
+    // Note usi pehchan (generation) ke saath jayega jo renderer
+    // marne par bani thi. Beech me user naya message bhej de
+    // toh pehchan badal jayegi aur purana note naye turn ki
+    // "Soch rahi hu" kataar ko nahi katega.
+    @Volatile private var rendererGoneGeneration = -1L
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -126,7 +131,7 @@ class JennaActivity : Activity() {
                         "Ek pal ke liye screen band ho gayi thi, " +
                             "isliye pichhla jawab ruk gaya. " +
                             "Dobara bolo, main yahi hu.",
-                        turnGeneration.get()
+                        rendererGoneGeneration
                     )
                 }
             }
@@ -168,8 +173,9 @@ class JennaActivity : Activity() {
                 detail: RenderProcessGoneDetail?
             ): Boolean {
                 return try {
-                    rendererGoneNote = true
                     turnGeneration.incrementAndGet()
+                    rendererGoneGeneration = turnGeneration.get()
+                    rendererGoneNote = true
                     turnJob?.cancel()
                     turnJob = null
                     val dead = web

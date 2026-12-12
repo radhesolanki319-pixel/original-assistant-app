@@ -25,6 +25,13 @@ import kotlinx.coroutines.withContext
  */
 class ApprovalUi(private val activity: Activity) {
 
+    // Khule dabbe ko band karne wala kaam. Screen peeche jaye
+    // (detach) toh dabba band aur jawab na — warna user dusri
+    // app se wapas aakar purane khatarnak kaam par haan dabaa
+    // sakta tha, aur screen mar jaye toh turn 3 minute atka
+    // rehta tha.
+    @Volatile private var activeCancel: (() -> Unit)? = null
+
     private val handler: suspend (String, String) -> Boolean =
         { title, detail -> ask(title, detail) }
 
@@ -48,6 +55,12 @@ class ApprovalUi(private val activity: Activity) {
     }
 
     fun detach() {
+        try {
+            val cancel = activeCancel
+            activeCancel = null
+            cancel?.invoke()
+        } catch (ignored: Throwable) {
+        }
         try {
             if (ApprovalGate.handler === handler) {
                 ApprovalGate.handler = null
@@ -99,10 +112,20 @@ class ApprovalUi(private val activity: Activity) {
             }
             .setOnCancelListener { answer.complete(null) }
             .create()
+        val cancel = {
+            answer.complete(null)
+            try {
+                if (dialog.isShowing) dialog.dismiss()
+            } catch (ignored: Throwable) {
+            }
+            Unit
+        }
+        activeCancel = cancel
         try {
             dialog.show()
             answer.await()
         } finally {
+            if (activeCancel === cancel) activeCancel = null
             try {
                 if (dialog.isShowing) dialog.dismiss()
             } catch (ignored: Throwable) {
@@ -135,10 +158,20 @@ class ApprovalUi(private val activity: Activity) {
                 }
                 .setOnCancelListener { answer.complete(false) }
                 .create()
+            val cancel = {
+                answer.complete(false)
+                try {
+                    if (dialog.isShowing) dialog.dismiss()
+                } catch (ignored: Throwable) {
+                }
+                Unit
+            }
+            activeCancel = cancel
             try {
                 dialog.show()
                 answer.await()
             } finally {
+                if (activeCancel === cancel) activeCancel = null
                 try {
                     if (dialog.isShowing) dialog.dismiss()
                 } catch (ignored: Throwable) {
