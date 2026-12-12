@@ -138,17 +138,17 @@ object AcpBridge {
     /** ACP prompt tukdo ki suchi hoti hai; saada string bhi chalega. */
     private fun promptText(params: JSONObject): String {
         val asString = params.optString("prompt")
-        if (asString.isNotBlank()) return asString
+        if (asString.isNotBlank()) return asString.take(MAX_PROMPT_CHARS)
         val blocks = params.optJSONArray("prompt") ?: return ""
         val parts = mutableListOf<String>()
-        for (i in 0 until blocks.length()) {
+        for (i in 0 until minOf(blocks.length(), 100)) {
             val block = blocks.optJSONObject(i) ?: continue
             if (block.optString("type") == "text") {
                 val text = block.optString("text")
                 if (text.isNotBlank()) parts.add(text)
             }
         }
-        return parts.joinToString("\n")
+        return parts.joinToString("\n").take(MAX_PROMPT_CHARS)
     }
 
     private fun result(id: Any?, value: JSONObject): String =
@@ -170,5 +170,6 @@ object AcpBridge {
             .toString()
 
     private const val MAX_SESSIONS = 64
+    private const val MAX_PROMPT_CHARS = 32_000
     private const val TURN_TIMEOUT_MS = 10 * 60_000L
 }

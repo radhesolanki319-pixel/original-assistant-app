@@ -52,6 +52,11 @@ class CronCreateTool(context: Context) : Tool {
             val prompt = ToolArgs.string(args, "prompt").trim()
             if (prompt.isBlank()) {
                 "Prompt khaali hai, kaam nahi laga."
+            } else if (CronStore(appContext).all().size >=
+                CronScheduler.MAX_JOBS
+            ) {
+                "Samay wale kaam bhar gaye (${CronScheduler.MAX_JOBS}) " +
+                    "— pehle kuch hatao, phir naya lagao."
             } else {
                 val job = CronScheduler.create(
                     appContext,

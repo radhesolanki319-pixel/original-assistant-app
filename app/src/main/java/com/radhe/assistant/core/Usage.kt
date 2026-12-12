@@ -55,6 +55,7 @@ object UsageRecorder {
 object UsageStore {
 
     private const val MAX_DAYS = 60
+    private const val MAX_MODELS_PER_DAY = 100
 
     private fun file(context: Context): File =
         File(context.filesDir, "usage.json")
@@ -69,11 +70,16 @@ object UsageStore {
             val day = today()
             val days = root.optJSONObject("days") ?: JSONObject()
             val dayObject = days.optJSONObject(day) ?: JSONObject()
-            val entry = dayObject.optJSONObject(model) ?: JSONObject()
+            // Server har baar naya model-naam bheje toh file
+            // phool kar padhai-seema se bahar ho jati thi.
+            val safeModel = if (dayObject.has(model) ||
+                dayObject.length() < MAX_MODELS_PER_DAY
+            ) model else "anya-model"
+            val entry = dayObject.optJSONObject(safeModel) ?: JSONObject()
             entry.put("calls", entry.optInt("calls") + 1)
             entry.put("prompt", entry.optLong("prompt") + prompt)
             entry.put("completion", entry.optLong("completion") + completion)
-            dayObject.put(model, entry)
+            dayObject.put(safeModel, entry)
             days.put(day, dayObject)
             // Purane din kaato — file phoolti nahi rahegi.
             val keys = mutableListOf<String>()

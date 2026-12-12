@@ -66,7 +66,7 @@ class CronStore(context: Context) {
             emptyList()
         } else {
             val array = JSONArray(BoundedRead.fileText(file, 4_000_000))
-            (0 until array.length()).mapNotNull { i ->
+            (0 until minOf(array.length(), 200)).mapNotNull { i ->
                 try {
                     val o = array.getJSONObject(i)
                     CronJob(
@@ -145,16 +145,21 @@ object CronScheduler {
         delayMinutes: Long,
         intervalMinutes: Long
     ): CronJob {
-        val safeDelay = delayMinutes.coerceAtLeast(1L)
+        // Seema-band: bahut bada delay guna karne par overflow
+        // hokar samay peeche ja sakta tha (kaam turant chal
+        // padta). Ek saal se zyada ka kaam yaha nahi lagta.
+        val safeDelay = delayMinutes.coerceIn(1L, MAX_MINUTES)
         val safeInterval = when {
             intervalMinutes <= 0L -> 0L
             intervalMinutes < MIN_INTERVAL_MINUTES -> MIN_INTERVAL_MINUTES
-            else -> intervalMinutes
+            else -> intervalMinutes.coerceAtMost(MAX_MINUTES)
         }
+        val cleanPrompt = prompt.trim().take(MAX_PROMPT_CHARS)
         val job = CronJob(
             id = UUID.randomUUID().toString().take(8),
-            title = title.ifBlank { prompt.take(40) },
-            prompt = prompt,
+            title = title.trim().take(MAX_TITLE_CHARS)
+                .ifBlank { cleanPrompt.take(40) },
+            prompt = cleanPrompt,
             intervalMinutes = safeInterval,
             nextRunAt = System.currentTimeMillis() + safeDelay * 60_000L
         )
@@ -214,6 +219,10 @@ object CronScheduler {
 
     private const val TAG = "assistant-cron"
     const val MIN_INTERVAL_MINUTES = 15L
+    const val MAX_JOBS = 50
+    private const val MAX_MINUTES = 525_600L
+    private const val MAX_TITLE_CHARS = 120
+    private const val MAX_PROMPT_CHARS = 4_000
 }
 
 /** Samay aane par agent turn chalane wala worker. */

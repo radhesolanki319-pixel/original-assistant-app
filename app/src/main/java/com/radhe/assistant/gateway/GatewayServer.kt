@@ -212,13 +212,13 @@ object GatewayServer {
         val userText = try {
             val messages = JSONObject(body).optJSONArray("messages") ?: JSONArray()
             var last = ""
-            for (i in 0 until messages.length()) {
+            for (i in 0 until minOf(messages.length(), 100)) {
                 val message = messages.optJSONObject(i) ?: continue
                 if (message.optString("role") == "user") {
                     last = message.optString("content")
                 }
             }
-            last.trim()
+            last.trim().take(MAX_USER_CHARS)
         } catch (ignored: Throwable) {
             ""
         }
@@ -411,6 +411,7 @@ object GatewayServer {
     }
 
     private const val MAX_BODY_CHARS = 200_000
+    private const val MAX_USER_CHARS = 32_000
     private const val MAX_LINE_BYTES = 8192
     private const val MAX_HEADER_LINES = 64
     private const val MAX_CONNECTIONS = 16

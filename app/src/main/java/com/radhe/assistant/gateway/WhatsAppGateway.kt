@@ -124,14 +124,14 @@ object WhatsAppGateway {
     private fun parseIncoming(body: String): Incoming? {
         val root = JSONObject(body)
         val entries = root.optJSONArray("entry") ?: return null
-        for (i in 0 until entries.length()) {
+        for (i in 0 until minOf(entries.length(), 20)) {
             val changes = entries.optJSONObject(i)
                 ?.optJSONArray("changes") ?: continue
-            for (j in 0 until changes.length()) {
+            for (j in 0 until minOf(changes.length(), 20)) {
                 val value = changes.optJSONObject(j)
                     ?.optJSONObject("value") ?: continue
                 val messages = value.optJSONArray("messages") ?: continue
-                for (k in 0 until messages.length()) {
+                for (k in 0 until minOf(messages.length(), 20)) {
                     val message = messages.optJSONObject(k) ?: continue
                     if (message.optString("type") != "text") continue
                     val text = message.optJSONObject("text")
@@ -141,7 +141,7 @@ object WhatsAppGateway {
                         id = message.optString("id"),
                         from = message.optString("from")
                             .filter { it.isDigit() },
-                        text = text
+                        text = text.take(32_000)
                     )
                 }
             }

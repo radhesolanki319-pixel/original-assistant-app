@@ -2196,3 +2196,38 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 69. Cron overflow + ginati seema-band (v68, 2026-12-12 17:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mile aur band kiye:
+
+- **Cron samay overflow band**: bahut bada delay/interval
+  guna karne par Long overflow hokar samay peeche ja sakta
+  tha — kaam turant chal padta. Ab delay/interval adhiktam
+  ek saal (525,600 minute), title 120 aur prompt 4,000
+  akshar seema-band. `cron_create` par adhiktam 50 kaam,
+  zyada par imaandar wajah. Store padhai adhiktam 200 job.
+- **Usage model ginati seema-band**: server har baar naya
+  model-naam bheje toh usage file phool kar padhai-seema
+  se bahar ho jati thi. Ab ek din me adhiktam 100 model,
+  uske baad ginati "anya-model" me judti hai.
+- **Bahar se aaya message seema-band**: gateway chat
+  (adhiktam 100 message, user text 32,000 akshar), ACP
+  prompt (100 tukde, 32,000 akshar) aur WhatsApp webhook
+  (entry/changes/messages har ek adhiktam 20, text 32,000
+  akshar) — badi/gehri body thread nahi phasayegi.
+- versionCode 68 / 0.68.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.
