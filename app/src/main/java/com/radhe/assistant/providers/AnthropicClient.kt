@@ -1,5 +1,6 @@
 package com.radhe.assistant.providers
 
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.UsageRecorder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -81,7 +82,7 @@ class AnthropicClient : ModelClient {
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
                     val preview = try {
-                        responseBody.string().take(500)
+                        BoundedRead.text(responseBody, 8_192).take(500)
                     } catch (ignored: Throwable) {
                         ""
                     }

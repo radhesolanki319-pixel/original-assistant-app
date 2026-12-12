@@ -1991,3 +1991,35 @@ niyam).
   "Jenna", aur kuch nahi.
 - **WAITING_USER:** khaali chat images me se chunav /
   agla step guide. Guide mile bina naya UI code nahi.
+
+## 63. Seema-band padhai — bada jawab memory nahi phulayega (v62, 2026-12-12 14:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me asal jaal
+mila aur band kiya:
+
+- **Jaal:** provider galti par `responseBody.string().take(500)`
+  pehle poora jawab memory me leta tha, kataai baad me lagti
+  thi. Bada error page / bada jawab phone ki memory phula
+  sakta tha. Model suchi, Telegram jawab aur WhatsApp natija
+  bhi bina seema padhe jate the; plugin.json ki 64k seema bhi
+  padhne ke baad lagti thi.
+- **`core/BoundedRead.kt`** naya saajha helper: seema padhte
+  samay hi lagti hai, aage ka hissa padha hi nahi jata.
+  Laga: teeno provider error preview (8 KB), model suchi
+  (2 MB), Telegram (4 MB), WhatsApp drain (64 KB), plugin
+  file 256 KB se badi ho toh padhe bina mana.
+- versionCode 62 / 0.62.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI wahi
+  khaali hai, guide ke baad wale build ke saath jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc 1.9.20
+(JAVA_OPTS=-Xmx2560m, JDK 21, android-34 jar, .compile-jars)
+compile — exit 0, 680 classes, sirf purani warnings.
+BoundedRead ka alag test pass 5/5 (cap, Hindi UTF-8, khaali,
+null body, drain seema). Saaf key grep: 0 hits. CI APK push
+ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla step
+guide — wahi sabse upar hai. Guide mile bina naya UI code
+nahi; peeche ke jaal-fix hi chalte rahenge.

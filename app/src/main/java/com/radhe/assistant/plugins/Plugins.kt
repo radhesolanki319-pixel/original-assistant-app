@@ -76,7 +76,11 @@ object PluginStore {
             .orEmpty()
         folders.take(MAX_PLUGINS).mapNotNull { folder ->
             try {
-                parse(File(folder, "plugin.json").readText())
+                val specFile = File(folder, "plugin.json")
+                // Badi file memory me laane se pehle hi mana —
+                // parse ki 64k seema padhne ke baad lagti thi.
+                if (specFile.length() > 262_144L) null
+                else parse(specFile.readText())
             } catch (ignored: Throwable) {
                 null
             }

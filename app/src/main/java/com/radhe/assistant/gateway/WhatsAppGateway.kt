@@ -1,5 +1,6 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.core.BoundedRead
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
@@ -220,10 +221,10 @@ object WhatsAppGateway {
             // Natija padh kar band karo; galti par chup (jawab
             // chat history me hai hi, dohra bhejna nahi hai).
             try {
-                connection.inputStream.use { it.readBytes() }
+                connection.inputStream.use { BoundedRead.drain(it, 65_536) }
             } catch (ignored: Throwable) {
                 try {
-                    connection.errorStream?.use { it.readBytes() }
+                    connection.errorStream?.use { BoundedRead.drain(it, 65_536) }
                 } catch (ignoredAgain: Throwable) {
                 }
             }

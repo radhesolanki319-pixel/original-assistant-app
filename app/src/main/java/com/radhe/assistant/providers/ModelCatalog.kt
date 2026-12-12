@@ -1,5 +1,6 @@
 package com.radhe.assistant.providers
 
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.tools.Tool
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,7 @@ object ModelCatalog {
                 builder.header("Authorization", "Bearer $key")
             }
             http.newCall(builder.build()).execute().use { response ->
-                val text = response.body?.string().orEmpty()
+                val text = BoundedRead.text(response.body, 2_000_000)
                 if (!response.isSuccessful) {
                     throw IllegalStateException(
                         "Server ne ${response.code} diya: " +

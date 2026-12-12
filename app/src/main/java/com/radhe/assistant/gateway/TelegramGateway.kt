@@ -1,5 +1,6 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.core.BoundedRead
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
@@ -199,7 +200,7 @@ object TelegramGateway {
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .build()
         http.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
+            val raw = BoundedRead.text(response.body, 4_000_000)
             if (!response.isSuccessful) {
                 lastError = "HTTP ${response.code}"
                 return null
