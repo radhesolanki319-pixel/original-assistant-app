@@ -161,9 +161,29 @@ object Checkpoints {
             val stamp = System.currentTimeMillis()
             val safe = workspace.relative(file).replace('/', '_').replace('\\', '_')
             val copy = File(dir(context), "$stamp-${(1000..9999).random()}-$safe")
-            file.copyTo(copy, overwrite = true)
-            prune(context)
-            copy.name
+            // File jaanch ke baad badh gayi ho toh bhi seema-band copy;
+            // hadd paar ho toh aadhi copy mita do.
+            var total = 0L
+            var tooBig = false
+            file.inputStream().use { input ->
+                copy.outputStream().use { out ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > 2_000_000L) { tooBig = true; break }
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (tooBig) {
+                copy.delete()
+                null
+            } else {
+                prune(context)
+                copy.name
+            }
         }
     } catch (ignored: Throwable) {
         null
@@ -229,6 +249,9 @@ class CheckpointRollbackTool(
             ?: return@withContext "Yeh checkpoint nahi mila — checkpoint_list dekho."
         val target = workspace.resolve(ToolArgs.string(args, "path"))
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai."
+        if (copy.length() > 2_000_000L) {
+            return@withContext "Checkpoint hadd se bada hai, wapas nahi rakha."
+        }
         try {
             // Wapas rakhne se pehle maujuda halat bhi bacha lo.
             Checkpoints.snapshot(appContext, workspace, target)
@@ -270,6 +293,9 @@ class PatchFileTool(
         val oldText = ToolArgs.string(args, "old_text")
         val newText = ToolArgs.string(args, "new_text")
         if (oldText.isEmpty()) return@withContext "old_text khaali hai — kya badlu?"
+        if (newText.length > 256_000) {
+            return@withContext "new_text hadd se bada hai (256000 akshar seema) — tukdo me badlo."
+        }
         val file = workspace.resolve(path)
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
         if (!file.isFile) return@withContext "File nahi mili: $path"
@@ -290,11 +316,15 @@ class PatchFileTool(
                 count == 0 -> "old_text file me mila hi nahi — pehle read_file se asal text dekho."
                 count > 1 -> "old_text $count jagah mila — zyada bada hissa do taaki ek hi jagah mile."
                 else -> {
+                    val updated = content.replace(oldText, newText)
+                    if (updated.toByteArray(Charsets.UTF_8).size > 2_000_000) {
+                        return@withContext "Badlav ke baad file hadd se badi ho jayegi (2 MB seema)."
+                    }
                     val snap = Checkpoints.snapshot(appContext, workspace, file)
                     val tmp = File(file.parentFile, file.name + ".patch-tmp")
-                    tmp.writeText(content.replace(oldText, newText), Charsets.UTF_8)
+                    tmp.writeText(updated, Charsets.UTF_8)
                     if (!tmp.renameTo(file)) {
-                        file.writeText(content.replace(oldText, newText), Charsets.UTF_8)
+                        file.writeText(updated, Charsets.UTF_8)
                         tmp.delete()
                     }
                     "Badlav ho gaya: ${workspace.relative(file)}" +

@@ -56,6 +56,8 @@ class Workspace(private val context: Context) {
 
 private const val MAX_READ_CHARS = 40_000
 private const val MAX_LIST_ENTRIES = 200
+private const val MAX_WRITE_CHARS = 256_000
+private const val MAX_FILE_BYTES = 2_000_000L
 
 class ListFilesTool(private val workspace: Workspace) : Tool {
     override val name = "list_files"
@@ -145,10 +147,11 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         val args = ToolArgs.parse(argsJson)
         val path = ToolArgs.string(args, "path")
         val append = ToolArgs.bool(args, "append")
+        val size = ToolArgs.string(args, "content").length
         return if (append) {
-            "File ke neeche jodna hai: $path"
+            "File ke neeche jodna hai: $path ($size akshar)"
         } else {
-            "File likhna hai (purani ho toh mit jayegi): $path"
+            "File likhna hai (purani ho toh mit jayegi): $path ($size akshar)"
         }
     }
 
@@ -161,12 +164,26 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         val file = workspace.resolve(path)
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
         if (file.isDirectory) return@withContext "Yeh folder hai, ispar nahi likh sakta: $path"
+        if (content.length > MAX_WRITE_CHARS) {
+            return@withContext "Content hadd se bada hai ($MAX_WRITE_CHARS akshar seema) — tukdo me likho."
+        }
+        val contentBytes = content.toByteArray(Charsets.UTF_8).size.toLong()
+        val finalBytes = if (append && file.isFile) file.length() + contentBytes else contentBytes
+        if (finalBytes > MAX_FILE_BYTES) {
+            return@withContext "File hadd se badi ho jayegi (2 MB seema) — nayi file me likho."
+        }
         try {
             file.parentFile?.mkdirs()
             if (append && file.exists()) {
                 file.appendText(content, Charsets.UTF_8)
             } else {
-                file.writeText(content, Charsets.UTF_8)
+                // Atomic: beech me fail ho toh purani file bachi rahe.
+                val tmp = File(file.parentFile, file.name + ".write-tmp")
+                tmp.writeText(content, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(content, Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
             "File likh di: ${workspace.relative(file)} (${file.length()} bytes)"
         } catch (error: Throwable) {

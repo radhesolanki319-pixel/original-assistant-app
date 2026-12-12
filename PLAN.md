@@ -2094,3 +2094,34 @@ grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 66. Likhai ki seema + atomic write (v65, 2026-12-12 16:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Padhai seema-band ho chuki
+thi, likhai me jaal bache the — band kiye:
+
+- **write_file seema-band**: content 256k akshar, antim
+  file 2 MB (append samet) — model badi file se phone ki
+  jagah nahi bhar sakta. Anumati dabbe me akshar-ginati
+  dikhti hai. Likhai atomic (tmp + rename): beech me fail
+  ho toh purani file bachi rehti hai, aadhi nahi banti.
+- **patch_file seema-band**: new_text 256k akshar, badlav
+  ke baad file 2 MB se badi ho toh mana (pehle new_text
+  kitna bhi bada ja sakta tha).
+- **Checkpoint copy seema-band**: jaanch ke baad file badh
+  gayi ho toh bhi copy 2 MB par rukti hai, aadhi copy mit
+  jati hai. Rollback me bhi 2 MB se bada checkpoint mana.
+- versionCode 65 / 0.65.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 679 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.
