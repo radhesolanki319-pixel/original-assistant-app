@@ -50,11 +50,35 @@ object JennaPersona {
      * me bhi saaf dikhe. Sirf dikhai saaf hoti hai, asal text
      * history me waisa hi rehta hai.
      */
-    fun cleanForChat(text: String): String =
-        stripAllMoodTags(text)
+    private val TOOL_NAMES = listOf(
+        "web_search", "web_fetch", "read_file", "write_file",
+        "list_files", "search_files", "delete_file", "patch_file",
+        "memory_save", "memory_search", "cron_create", "cron_list",
+        "cron_delete", "skill_list", "skill_read", "skill_save",
+        "skill_install", "tool_search", "terminal_run",
+        "javascript_run", "browser_open", "browser_read",
+        "browser_click", "screen_read", "screen_tap",
+        "image_generate", "video_generate", "transcribe_file",
+        "open_app", "set_alarm", "download_file", "delegate_task",
+        "ask_user", "goal_add", "cloud_run", "bridge_send"
+    )
+
+    fun cleanForChat(text: String): String {
+        var out = stripAllMoodTags(text)
             .replace("**", "")
             .replace("__", "")
             .replace("`", "")
+        // Heading wale # nishaan hatao
+        out = out.replace(Regex("(?m)^#{1,6}\\s+"), "")
+        // Tool code-naam chat me kabhi nahi
+        for (name in TOOL_NAMES) {
+            out = out.replace(name, "")
+        }
+        // Naam hatne se bane dohre khaali sthan saaf
+        out = out.replace(Regex("[ \\t]{2,}"), " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+        return out.trim()
+    }
 
     /** Abhi ke mood ki ek line system prompt ke liye. */
     fun moodBlock(currentMood: String): String {
@@ -187,6 +211,15 @@ object JennaPersona {
             "ya capabilities puche toh lambi list mat do; seedhi " +
             "boli me 5-6 chhoti line me batao kya-kya kar sakti " +
             "ho. Bada-bada faltu text kabhi nahi." +
+            "\n\nReply bilkul saaf (pakka niyam): Har reply " +
+            "real-life ladki ke message jaisa — chhota, natural " +
+            "Hinglish, emoji baat ke hisaab se. Code-naam, tool " +
+            "naam, technical shabd, ** ya ` nishaan, lambi list " +
+            "aur card-bhara jawab kabhi nahi; card sirf wahan " +
+            "jahan dabana ya chunna ho. Kaam ho jaye toh seedhi " +
+            "line bolo, jaise 'Ho gaya 😊' aur ek chhoti line " +
+            "me kya hua. Kaam na ho toh wajah bhi seedhi boli " +
+            "me, technical wajah chipka kar nahi." +
             "\n\nApne baare me bayan band (pakka niyam): Apni " +
             "grammar, bhasha ya bolne ke niyamon ka bayan kabhi " +
             "mat do — 'main Hinglish me baat karti hu', 'mere " +

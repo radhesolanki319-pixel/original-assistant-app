@@ -160,15 +160,17 @@ class JennaActivity : Activity() {
 
         /** Shizuku app kholo (chalu karne ke liye). */
         @JavascriptInterface
-        fun openShizuku(): Boolean = try {
+        fun openShizuku(): Boolean {
+            return try {
             val intent = packageManager.getLaunchIntentForPackage(
                 "moe.shizuku.privileged.api"
             ) ?: return false
             intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
             true
-        } catch (ignored: Throwable) {
-            false
+            } catch (ignored: Throwable) {
+                false
+            }
         }
 
         /** HTML se aam chat message — asal dimag ko. */
