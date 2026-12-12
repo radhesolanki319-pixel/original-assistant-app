@@ -173,7 +173,12 @@ object WhatsAppGateway {
         val token = settings.whatsappToken
         val phoneId = settings.whatsappPhoneNumberId
         val owner = settings.whatsappOwnerNumber
-        if (token.isBlank() || phoneId.isBlank() || owner.isBlank()) return
+        // Phone-number id sirf ank: seedha Graph pate me
+        // judta hai, "../" wala id token ko dusre raaste
+        // par le ja sakta tha.
+        if (token.isBlank() || owner.isBlank() ||
+            !phoneId.matches(Regex("[0-9]{5,20}"))
+        ) return
         var rest = BoundedRead.gatewayText(reply)
         while (rest.isNotEmpty()) {
             val chunk = if (rest.length <= MAX_CHUNK) {
@@ -203,6 +208,9 @@ object WhatsAppGateway {
                 "https://graph.facebook.com/$GRAPH_VERSION/$phoneId/messages"
             )
             connection = (url.openConnection() as HttpURLConnection).apply {
+                // Redirect band: token wala header ghuma
+                // kar dusre host par nahi jayega.
+                instanceFollowRedirects = false
                 requestMethod = "POST"
                 connectTimeout = 15_000
                 readTimeout = 30_000

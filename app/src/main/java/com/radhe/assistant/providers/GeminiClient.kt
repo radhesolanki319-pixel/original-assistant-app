@@ -48,6 +48,11 @@ class GeminiClient : ModelClient {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
+            // Redirect band: x-goog-api-key custom header
+            // hai, dusre host par khud nahi hatta — key
+            // ghuma kar kahin aur nahi jayegi.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 

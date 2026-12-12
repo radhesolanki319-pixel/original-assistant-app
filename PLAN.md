@@ -2675,3 +2675,47 @@ ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 80. Secret redirect jaal band (v79, 2026-12-12 23:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi; HTML app me lagana bhi user
+ne abhi mana kiya hai). Peeche ke audit me jaal mila:
+v77/v78 me bahari pate band hue the, par secret wale
+client ab bhi redirect follow karte the.
+
+- **Redirect band har secret/body client par**: teeno
+  model client (OpenAI-compatible, Anthropic, Gemini),
+  model suchi, tasveer/video/transcribe, bridge/cloud,
+  Telegram, Discord/Slack — sab par followRedirects +
+  followSslRedirects band. Anthropic/Gemini ki key custom
+  header (x-api-key / x-goog-api-key) me hai, jo OkHttp
+  dusre host par khud nahi hatata — redirect hota toh key
+  wahi chali jati. Transcribe me 307/308 par audio file
+  dusre host par dobara ja sakti thi. Ab 3xx imaandar
+  galti banega (HTTP code dikhega), key/body ghuma kar
+  kahin aur nahi jayenge. Jaanch: 17 OkHttp builder,
+  17 par redirect band.
+- **WhatsApp**: instanceFollowRedirects band; phone-number
+  id sirf ank (5-20) — "../" wala id token ko Graph ke
+  dusre raaste par le ja sakta tha.
+- **Bridge repo jaanch**: Settings se aaya repo naam
+  seedha GitHub pate me judta tha. Ab sirf owner/repo
+  aakar chalega, warna imaandar mana (send + check dono).
+- **Anumati dabbe me manzil**: bridge_send me asal repo,
+  cloud_run me asal cloud pata dikhega — command/text
+  kahan jayega, yeh bina dikhe haan nahi hogi. Cloud
+  pata 2,048 akshar seema.
+- versionCode 79 / 0.79.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, sirf purani onBackPressed warning.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.

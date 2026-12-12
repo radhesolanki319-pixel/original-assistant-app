@@ -261,6 +261,10 @@ class VideoGenerateTool(
             OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(180, TimeUnit.SECONDS)
+                // Redirect band: key + prompt ghuma kar
+                // dusre host par nahi jayenge.
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
         }
     }

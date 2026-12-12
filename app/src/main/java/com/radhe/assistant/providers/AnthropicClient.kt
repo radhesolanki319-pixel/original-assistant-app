@@ -42,6 +42,11 @@ class AnthropicClient : ModelClient {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
+            // Redirect band: x-api-key custom header hai,
+            // OkHttp use dusre host par khud nahi hatata —
+            // redirect follow hota toh key wahi chali jati.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 

@@ -70,6 +70,10 @@ object TelegramGateway {
         val http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
+            // Redirect band: bot token pate me hai, jawab
+            // ghuma kar kahin aur nahi jayega.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
         var backoffMs = 2_000L
         while (true) {

@@ -87,6 +87,11 @@ class OpenAiClient : ModelClient {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
+            // Redirect band: key + baatcheet jis pate par
+            // bheji, wahi jayegi — ghuma kar dusre host ya
+            // http par nahi. 3xx imaandar galti banega.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 

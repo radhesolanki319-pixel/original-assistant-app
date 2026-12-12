@@ -163,6 +163,10 @@ class TranscribeFileTool(
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
             .writeTimeout(300, TimeUnit.SECONDS)
+            // Redirect band: 307/308 par audio file + key
+            // dusre host par dobara bheje ja sakte the.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 }

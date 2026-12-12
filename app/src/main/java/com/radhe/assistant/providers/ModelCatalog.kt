@@ -24,6 +24,10 @@ object ModelCatalog {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // Redirect band: key wala header ghuma kar
+            // dusre host par nahi jayega.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 

@@ -43,6 +43,10 @@ private const val TURN_TIMEOUT_MS = 10 * 60_000L
 private fun newHttp(): OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
+    // Redirect band: Discord/Slack bot token ghuma kar
+    // dusre host par nahi jayega.
+    .followRedirects(false)
+    .followSslRedirects(false)
     .build()
 
 /** Agent se jawab — Telegram darwaze wala hi tareeka. */

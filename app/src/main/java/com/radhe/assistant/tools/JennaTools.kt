@@ -48,6 +48,10 @@ class JennaTools(context: Context) {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // Redirect band: bridge token / cloud command
+            // ghuma kar dusre host par nahi jayenge.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -84,8 +88,12 @@ class JennaTools(context: Context) {
                 "Bridge kind allowlist me nahi hai, nahi jayega: " +
                     kind.take(40)
             } else {
-                "Bridge se Muse ko bheju? ($kind)\n\n" +
-                    text.take(MAX_BRIDGE_TEXT_CHARS)
+                // Manzil bhi dabbe me: repo Settings se aata
+                // hai, badla hua repo bina dikhe nahi jayega.
+                "Bridge se Muse ko bheju? ($kind)\n" +
+                    "Repo: " +
+                    settings.bridgeRepoOrDefault().take(200) +
+                    "\n\n" + text.take(MAX_BRIDGE_TEXT_CHARS)
             }
         }
 
@@ -132,7 +140,10 @@ class JennaTools(context: Context) {
                         put("ts", ts)
                         put("sig", sig)
                     }.toString()
-                    val repo = settings.bridgeRepoOrDefault()
+                    val repo = validBridgeRepo()
+                        ?: return@withContext "Bridge repo ka " +
+                            "naam theek nahi hai — Settings me " +
+                            "owner/repo aakar me dalo."
                     val url = "https://api.github.com/repos/" + repo +
                         "/contents/inbox/" + id + ".json"
                     val body = buildJsonObject {
@@ -198,7 +209,10 @@ class JennaTools(context: Context) {
                         "Settings me bridge token dalo."
                 }
                 try {
-                    val repo = settings.bridgeRepoOrDefault()
+                    val repo = validBridgeRepo()
+                        ?: return@withContext "Bridge repo ka " +
+                            "naam theek nahi hai — Settings me " +
+                            "owner/repo aakar me dalo."
                     val url = "https://api.github.com/repos/" + repo +
                         "/contents/outbox/" + id + ".json"
                     val request = Request.Builder()
@@ -274,7 +288,13 @@ class JennaTools(context: Context) {
             // 140 akshar dikhte the, peeche ka hissa bina
             // dekhe chal sakta tha. Seema se bada command
             // run() imaandari se mana karta hai.
-            return "Cloud worker par ye command chalau?\n\n" +
+            val base = settings.cloudWorkerUrl.trim()
+                .trimEnd('/')
+            // Manzil bhi dabbe me: command kahan jayega,
+            // yeh bina dikhe haan nahi hogi.
+            return "Cloud worker par ye command chalau?\n" +
+                "Pata: " + base.ifBlank { "(juda nahi hai)" }
+                    .take(500) + "\n\n" +
                 command.take(MAX_CLOUD_COMMAND_CHARS)
         }
 
@@ -293,6 +313,11 @@ class JennaTools(context: Context) {
                 }
                 val base = settings.cloudWorkerUrl.trim()
                     .trimEnd('/')
+                if (base.length > 2048) {
+                    return@withContext "Cloud worker ka pata " +
+                        "bahut lamba hai — Settings me chhota " +
+                        "saaf pata dalo."
+                }
                 if (base.isBlank()) {
                     return@withContext "Cloud worker juda nahi hai. " +
                         "Settings me uska pata dalo, phir bhaari " +
@@ -359,6 +384,23 @@ class JennaTools(context: Context) {
                 raw.take(3000)
             }
         }
+    }
+
+    /**
+     * Bridge repo sirf owner/repo aakar me. Settings se aaya
+     * naam seedha GitHub pate me judta tha — "../" ya "?"
+     * wala naam token ko dusre GitHub raaste par le ja
+     * sakta tha. Galat aakar = imaandar mana.
+     */
+    private fun validBridgeRepo(): String? {
+        val repo = settings.bridgeRepoOrDefault().trim()
+        val ok = repo.matches(
+            Regex(
+                "[A-Za-z0-9][A-Za-z0-9-]{0,38}/" +
+                    "[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
+            )
+        ) && !repo.contains("..")
+        return if (ok) repo else null
     }
 
     private fun hmacHex(secret: String, data: String): String {
