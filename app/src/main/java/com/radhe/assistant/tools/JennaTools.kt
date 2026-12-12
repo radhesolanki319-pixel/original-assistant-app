@@ -68,11 +68,25 @@ class JennaTools(context: Context) {
                 "\"required\":[\"kind\"]}"
         override val needsApproval: Boolean = true
 
+        // Har baar text alag hota hai — "ek baar haan" yaad
+        // is par nahi lagegi, har baar dabba khulega.
+        override val rememberApproval: Boolean = false
+
         override fun approvalSummary(argsJson: String): String {
             val args = ToolArgs.parse(argsJson)
             val kind = ToolArgs.string(args, "kind").trim()
             val text = ToolArgs.string(args, "text").trim()
-            return "Bridge se Muse ko bheju? ($kind) " + text.take(120)
+            // Poora text dikhega jo jayega — kata hua saransh
+            // dikha kar peeche lamba text bhejna anumati ko
+            // jhootha bana deta tha. Seema se bada text run()
+            // imaandari se mana karta hai.
+            return if (kind !in ALLOWED_KINDS) {
+                "Bridge kind allowlist me nahi hai, nahi jayega: " +
+                    kind.take(40)
+            } else {
+                "Bridge se Muse ko bheju? ($kind)\n\n" +
+                    text.take(MAX_BRIDGE_TEXT_CHARS)
+            }
         }
 
         override suspend fun run(argsJson: String): String =
@@ -82,8 +96,13 @@ class JennaTools(context: Context) {
                 val text = ToolArgs.string(args, "text").trim()
                 if (kind !in ALLOWED_KINDS) {
                     return@withContext "Ye kind allowlist me nahi hai: " +
-                        kind + ". Sirf ye chalenge: " +
+                        kind.take(40) + ". Sirf ye chalenge: " +
                         ALLOWED_KINDS.joinToString(", ")
+                }
+                if (text.length > MAX_BRIDGE_TEXT_CHARS) {
+                    return@withContext "Bridge text bahut lamba hai " +
+                        "(${text.length} akshar), seema " +
+                        "$MAX_BRIDGE_TEXT_CHARS hai — chhota karke bhejo."
                 }
                 val token = settings.bridgeToken
                 val secret = settings.bridgeSecret
@@ -148,7 +167,7 @@ class JennaTools(context: Context) {
                     }
                 } catch (error: Throwable) {
                     "Bridge par bhejna nahi hua: " +
-                        (error.message ?: "anjaan galti")
+                        (error.message ?: "anjaan galti").take(300)
                 }
             }
     }
@@ -168,7 +187,7 @@ class JennaTools(context: Context) {
                 val id = ToolArgs.string(
                     ToolArgs.parse(argsJson), "id"
                 ).trim()
-                if (id.isBlank() ||
+                if (id.isBlank() || id.length > 64 ||
                     !id.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]*"))
                 ) {
                     return@withContext "Bridge id theek nahi hai."
@@ -204,7 +223,7 @@ class JennaTools(context: Context) {
                     }
                 } catch (error: Throwable) {
                     "Natija padhna nahi hua: " +
-                        (error.message ?: "anjaan galti")
+                        (error.message ?: "anjaan galti").take(300)
                 }
             }
 
@@ -223,7 +242,8 @@ class JennaTools(context: Context) {
                     ?.contentOrNull.orEmpty()
                 val output = result["output"]?.jsonPrimitive
                     ?.contentOrNull.orEmpty()
-                "Bridge natija ($status): " + output.take(2000)
+                "Bridge natija (${status.take(64)}): " +
+                    output.take(2000)
             } catch (ignored: Throwable) {
                 "Natija aaya par padha nahi gaya."
             }
@@ -242,11 +262,20 @@ class JennaTools(context: Context) {
                 "\"required\":[\"command\"]}"
         override val needsApproval: Boolean = true
 
+        // Har command alag hota hai — terminal wala hi niyam:
+        // "ek baar haan" yaad nahi, har baar dabba khulega.
+        override val rememberApproval: Boolean = false
+
         override fun approvalSummary(argsJson: String): String {
             val command = ToolArgs.string(
                 ToolArgs.parse(argsJson), "command"
             ).trim()
-            return "Cloud worker par chalau? " + command.take(140)
+            // Poora command dikhega jo chalega — pehle sirf
+            // 140 akshar dikhte the, peeche ka hissa bina
+            // dekhe chal sakta tha. Seema se bada command
+            // run() imaandari se mana karta hai.
+            return "Cloud worker par ye command chalau?\n\n" +
+                command.take(MAX_CLOUD_COMMAND_CHARS)
         }
 
         override suspend fun run(argsJson: String): String =
@@ -257,17 +286,37 @@ class JennaTools(context: Context) {
                 if (command.isBlank()) {
                     return@withContext "Command khaali hai."
                 }
-                val base = settings.cloudWorkerUrl
+                if (command.length > MAX_CLOUD_COMMAND_CHARS) {
+                    return@withContext "Command bahut lamba hai " +
+                        "(${command.length} akshar), seema " +
+                        "$MAX_CLOUD_COMMAND_CHARS hai."
+                }
+                val base = settings.cloudWorkerUrl.trim()
+                    .trimEnd('/')
                 if (base.isBlank()) {
                     return@withContext "Cloud worker juda nahi hai. " +
                         "Settings me uska pata dalo, phir bhaari " +
                         "kaam cloud par bhej sakungi."
                 }
-                if (!base.startsWith("https://") &&
-                    !base.startsWith("http://")
+                // Pata saaf hona chahiye: query/fragment/userinfo
+                // wala pata "/api/terminal" jodne par command ko
+                // galat jagah bhej sakta tha.
+                val parsed = try {
+                    java.net.URI(base)
+                } catch (ignored: Throwable) {
+                    null
+                }
+                if (parsed == null ||
+                    (parsed.scheme != "https" &&
+                        parsed.scheme != "http") ||
+                    parsed.host.isNullOrBlank() ||
+                    parsed.userInfo != null ||
+                    parsed.query != null ||
+                    parsed.fragment != null
                 ) {
-                    return@withContext "Cloud worker ka pata " +
-                        "http/https se shuru hona chahiye."
+                    return@withContext "Cloud worker ka pata theek " +
+                        "nahi hai — Settings me sirf " +
+                        "https://host wala saaf pata dalo."
                 }
                 try {
                     val body = buildJsonObject {
@@ -293,7 +342,7 @@ class JennaTools(context: Context) {
                     }
                 } catch (error: Throwable) {
                     "Cloud worker tak baat nahi hui: " +
-                        (error.message ?: "anjaan galti")
+                        (error.message ?: "anjaan galti").take(300)
                 }
             }
 
@@ -322,6 +371,13 @@ class JennaTools(context: Context) {
     }
 
     companion object {
+        /** Bridge text ki seema — anumati dabbe me poora
+         *  dikhta hai, isliye seema wahi jo padha ja sake. */
+        const val MAX_BRIDGE_TEXT_CHARS = 4_000
+
+        /** Cloud command ki seema — terminal wali hi. */
+        const val MAX_CLOUD_COMMAND_CHARS = 2_000
+
         /** jenna-bridge allowlist — koi shell kind nahi hai. */
         val ALLOWED_KINDS = listOf(
             "ping", "report_status", "hermes_chat", "hermes_health",

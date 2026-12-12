@@ -2365,3 +2365,51 @@ ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 73. Anumati dabba imaandar + JS natija seema-band (v72, 2026-12-12 19:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mile aur band kiye:
+
+- **Anumati me poora kaam dikhega**: `cloud_run` sirf 140,
+  `bridge_send` 120 aur `javascript_run` 200 akshar dikha
+  kar peeche ka poora command/text/code bina dekhe chala
+  sakta tha. Ab teeno poora dikhate hain aur seema se bada
+  imaandari se mana hota hai (cloud command 2,000 — terminal
+  wali seema; bridge text 4,000; JS code 20,000).
+  `cloud_run`/`bridge_send` par "ek baar haan" yaad bhi
+  band — har command/text alag hota hai, har baar dabba.
+- **Cloud pata saaf jaanch**: query/fragment/userinfo wala
+  ya host-bina pata mana ("/api/terminal" judne par command
+  galat jagah ja sakta tha); aakhri "/" apne aap hat jata
+  hai. Bridge id 64 akshar seema, natije ka status 64 par
+  kata, galti-sandesh 300 par seema-band.
+- **JS natija JS ke andar seema-band**: hazaaron
+  console.log ya lakh-akshar natija pehle poora bridge se
+  phone par aata tha, kata baad me lagta tha. Ab log
+  adhiktam 50 line / 8,000 akshar, har value 2,000 par
+  kata, poora natija 12,000 par kata — bridge paar hi
+  seema-band text karta hai.
+- **Download/record chhote jaal**: pata 4,000 / save-raasta
+  300 akshar seema (anumati me poora dikhta hai), redirect
+  pata bhi seema-band, URL se bana file-naam 120 akshar
+  (extension bacha kar), ek-naam ki 100 file ho toh
+  maujooda par upar likhne ke bajaye imaandar mana.
+  Recording naam me millisecond — ek hi second ki dusri
+  recording pehli par upar nahi likhegi.
+- versionCode 72 / 0.72.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 677 classes, sirf purani warnings.
+JS seema ka alag test pass (1 lakh console.log + 1 lakh
+akshar natija → bridge par 10,019 akshar). Saaf key
+grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

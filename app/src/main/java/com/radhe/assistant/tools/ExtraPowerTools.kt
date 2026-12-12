@@ -63,33 +63,48 @@ class JavascriptRunTool(private val context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val code = ToolArgs.string(ToolArgs.parse(argsJson), "code")
-            .trim().replace(Regex("\\s+"), " ")
-        return "Run this JavaScript (no network/files): " +
-            code.take(200)
+            .trim()
+        // Poora code dikhega jo chalega — pehle 200 akshar
+        // ke peeche ka hissa bina dekhe chal sakta tha.
+        // Seema se bada code run() mana karta hai.
+        return "Run this JavaScript (no network/files)?\n\n" +
+            code.take(MAX_CODE_CHARS)
     }
 
     override suspend fun run(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val code = ToolArgs.string(args, "code")
         if (code.isBlank()) return "Code khaali hai — chalane ko kuch nahi."
-        if (code.length > 50_000) {
-            return "Code bahut lamba hai (50,000 akshar seema)."
+        if (code.length > MAX_CODE_CHARS) {
+            return "Code bahut lamba hai (${code.length} " +
+                "akshar), seema $MAX_CODE_CHARS hai."
         }
         val timeoutSec = ToolArgs.long(args, "timeout_seconds", 10)
             .coerceIn(1, 30)
         val wrapped = """
             (async function() {
               var __logs = [];
+              var __logChars = 0;
               function __fmt(v) {
                 try {
                   var s = JSON.stringify(v);
-                  return s === undefined ? String(v) : s;
-                } catch (e) { return String(v); }
+                  s = s === undefined ? String(v) : s;
+                } catch (e) { s = String(v); }
+                return s.length > 2000
+                  ? s.slice(0, 2000) + '...' : s;
               }
               console.log = console.info = console.warn =
                 console.error = function() {
-                  __logs.push(Array.prototype.map.call(
-                    arguments, __fmt).join(' '));
+                  // Log seema-band: hazaaron console.log
+                  // bridge se bada text phone par nahi
+                  // layenge (kata natija Kotlin me baad me
+                  // lagta tha, memory pehle phulti thi).
+                  if (__logs.length >= 50 ||
+                      __logChars >= 8000) return;
+                  var line = Array.prototype.map.call(
+                    arguments, __fmt).join(' ');
+                  __logChars += line.length;
+                  __logs.push(line);
                 };
               try {
                 var __result = await (async function() {
@@ -97,14 +112,14 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 })();
                 var __out = __result === undefined
                   ? '(no return value)' : __fmt(__result);
-                AndroidBridge.done(
-                  (__logs.length
-                    ? __logs.join('\n') + '\n' : '') + __out);
-              } catch (e) {
-                AndroidBridge.done(
-                  (__logs.length
+                AndroidBridge.done(((__logs.length
                     ? __logs.join('\n') + '\n' : '') +
-                  'Error: ' + (e && e.stack ? e.stack : e));
+                  __out).slice(0, 12000));
+              } catch (e) {
+                AndroidBridge.done(((__logs.length
+                    ? __logs.join('\n') + '\n' : '') +
+                  'Error: ' +
+                  (e && e.stack ? e.stack : e)).slice(0, 12000));
               }
             })();
         """.trimIndent()
@@ -219,6 +234,9 @@ class JavascriptRunTool(private val context: Context) : Tool {
             }
         }
     }
+    private companion object {
+        const val MAX_CODE_CHARS = 20_000
+    }
 }
 
 /**
@@ -265,8 +283,10 @@ class RecordAudioTool(private val context: Context) : Tool {
             if (!dir.exists()) dir.mkdirs()
         } catch (ignored: Throwable) {
         }
+        // Millisecond samet — ek hi second me dusri
+        // recording pehli file par upar nahi likhegi.
         val stamp = SimpleDateFormat(
-            "yyyyMMdd-HHmmss", Locale.US
+            "yyyyMMdd-HHmmss-SSS", Locale.US
         ).format(Date())
         val target = File(dir, "voice-$stamp.m4a")
         val part = File(dir, "voice-$stamp.m4a.part")
@@ -361,9 +381,14 @@ class DownloadFileTool(private val context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val url = ToolArgs.string(args, "url").trim()
         val path = ToolArgs.string(args, "path").trim()
+        // Poora pata dikhega; seema se bada pata/raasta
+        // run() imaandari se mana karta hai.
         return "Download this file into the workspace" +
-            (if (path.isNotBlank()) " as $path" else "") +
-            ": $url"
+            (if (path.isNotBlank()) {
+                " as " + path.take(MAX_PATH_CHARS)
+            } else {
+                ""
+            }) + ":\n" + url.take(MAX_URL_CHARS)
     }
 
     override suspend fun run(argsJson: String): String =
@@ -371,9 +396,16 @@ class DownloadFileTool(private val context: Context) : Tool {
             val args = ToolArgs.parse(argsJson)
             var url = ToolArgs.string(args, "url").trim()
             val pathArg = ToolArgs.string(args, "path").trim()
+            if (url.length > MAX_URL_CHARS ||
+                pathArg.length > MAX_PATH_CHARS
+            ) {
+                return@withContext "Pata ya save-raasta bahut " +
+                    "lamba hai — chhota karke bolo."
+            }
             if (!url.startsWith("https://", ignoreCase = true)) {
                 return@withContext "Sirf https pata chalega — " +
-                    "yeh pata surakshit nahi hai: $url"
+                    "yeh pata surakshit nahi hai: " +
+                    url.take(200)
             }
             val workspace = Workspace(context)
             val client = OkHttpClient.Builder()
@@ -414,6 +446,9 @@ class DownloadFileTool(private val context: Context) : Tool {
                             finalText = "Redirect asurakshit " +
                                 "(https nahi) pate par ja raha " +
                                 "tha — rok diya."
+                        } else if (redirect.length > MAX_URL_CHARS) {
+                            finalText = "Redirect ka pata bahut " +
+                                "lamba hai — download rok diya."
                         } else {
                             url = redirect
                         }
@@ -474,9 +509,22 @@ class DownloadFileTool(private val context: Context) : Tool {
                 val fromUrl = url.substringBefore('?')
                     .substringAfterLast('/')
                     .ifBlank { "download.bin" }
-                "downloads/" + fromUrl.replace(
-                    Regex("[^A-Za-z0-9._-]"), "_"
-                )
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                // Naam seema-band (extension bacha kar) —
+                // hazaar-akshar naam file system mana kar
+                // deta tha, wajah saaf nahi aati thi.
+                val dot = fromUrl.lastIndexOf('.')
+                val capped = if (fromUrl.length <= 120) {
+                    fromUrl
+                } else if (dot > 0 &&
+                    fromUrl.length - dot <= 16
+                ) {
+                    fromUrl.take(120 - (fromUrl.length - dot)) +
+                        fromUrl.substring(dot)
+                } else {
+                    fromUrl.take(120)
+                }
+                "downloads/" + capped
             }
             var target = workspace.resolve(fileName)
                 ?: return null to "Save ka raasta workspace " +
@@ -494,6 +542,13 @@ class DownloadFileTool(private val context: Context) : Tool {
                     target = File(target.parentFile, candidate)
                     n++
                 } while (target.exists() && n < 100)
+                if (target.exists()) {
+                    // 100 ek-naam file pehle se hain — maujooda
+                    // file par upar kabhi nahi likhenge.
+                    return null to "Is naam ki bahut saari " +
+                        "file pehle se hain — alag save-raasta " +
+                        "batao."
+                }
             }
             try {
                 target.parentFile?.mkdirs()
@@ -555,5 +610,7 @@ class DownloadFileTool(private val context: Context) : Tool {
 
     private companion object {
         const val MAX_BYTES = 50L * 1024 * 1024
+        const val MAX_URL_CHARS = 4_000
+        const val MAX_PATH_CHARS = 300
     }
 }
