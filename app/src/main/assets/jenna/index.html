@@ -6848,6 +6848,8 @@
       ];
       return pool[replyCount++ % pool.length];
     }
+    /* Wake word se suna kaam: wahi aam chat raasta, design waisa hi */
+    window.__jennaWake = function (text) { sendMessage(text); };
     function sendMessage(text) {
       text = (text || '').trim();
       if (!text || !chatBox) return;

@@ -64,6 +64,10 @@ class JennaActivity : Activity() {
     // toh pehchan badal jayegi aur purana note naye turn ki
     // "Soch rahi hu" kataar ko nahi katega.
     @Volatile private var rendererGoneGeneration = -1L
+    // Wake word se suna kaam: page taiyaar hote hi chat me
+    // jayega. Page pehle se khula ho toh turant.
+    @Volatile private var pendingWakeCommand: String? = null
+    @Volatile private var pageReady = false
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -122,6 +126,8 @@ class JennaActivity : Activity() {
             // WebView bankar wahi page phir khul jata hai —
             // app zinda, dimag/data waisa hi.
             override fun onPageFinished(view: WebView?, url: String?) {
+                pageReady = true
+                deliverWakeCommand()
                 if (rendererGoneNote) {
                     rendererGoneNote = false
                     // Naya page taiyaar: chalta jawab ruk gaya
@@ -173,6 +179,7 @@ class JennaActivity : Activity() {
                 detail: RenderProcessGoneDetail?
             ): Boolean {
                 return try {
+                    pageReady = false
                     turnGeneration.incrementAndGet()
                     rendererGoneGeneration = turnGeneration.get()
                     rendererGoneNote = true
@@ -203,6 +210,7 @@ class JennaActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
+            handleWakeIntent(intent)
             val view = createWebView()
             web = view
             setContentView(view)
@@ -231,6 +239,54 @@ class JennaActivity : Activity() {
                 setContentView(fallback)
             } catch (ignored: Throwable) {
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWakeIntent(intent)
+        deliverWakeCommand()
+    }
+
+    /**
+     * Wake word ka suna kaam. Yeh screen launcher se khuli hai,
+     * isliye bahar ki app bhi extra bhej sakti hai — sirf apne
+     * andar ke raaste (token wala) ka command apne aap chalega,
+     * ajnabi ka command chup-chaap chhod diya jayega.
+     */
+    private fun handleWakeIntent(intent: android.content.Intent?) {
+        try {
+            if (intent == null) return
+            val command =
+                intent.getStringExtra(ChatActivity.EXTRA_WAKE_COMMAND)
+            val trusted = ChatActivity.isInternal(intent)
+            intent.removeExtra(ChatActivity.EXTRA_WAKE_COMMAND)
+            intent.removeExtra(ChatActivity.EXTRA_WAKE_LISTEN)
+            intent.removeExtra(ChatActivity.EXTRA_INTERNAL_TOKEN)
+            if (!command.isNullOrBlank() && trusted) {
+                pendingWakeCommand = command.trim().take(8_000)
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun deliverWakeCommand() {
+        val command = pendingWakeCommand ?: return
+        if (!pageReady) return
+        pendingWakeCommand = null
+        try {
+            val quoted = JSONObject.quote(command)
+            runOnUiThread {
+                try {
+                    web?.evaluateJavascript(
+                        "window.__jennaWake && window.__jennaWake($quoted)",
+                        null
+                    )
+                } catch (ignored: Throwable) {
+                }
+            }
+        } catch (ignored: Throwable) {
         }
     }
 

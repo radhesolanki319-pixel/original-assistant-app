@@ -2990,3 +2990,35 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v86 phone parakh — install, Jenna ka
 pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
+
+## 88. Notification/wake asal Jenna par (v92, 2026-12-13 03:03 run)
+
+UI design bilkul nahi chhua gaya (v86 phone parakh pending,
+badlav sirf user guide se). Peeche ke teen mare raaste theek:
+
+- **Service + cron notification tap asal Jenna kholega**:
+  dono purani khaali kaali screen (BlankActivity) par jate
+  the — notification dabane par user kaali screen par phansta.
+  Ab dono JennaActivity kholte hain. Widget ka chat button bhi
+  purani ChatActivity ki jagah Jenna par.
+- **Wake word ka suna kaam kho nahi hoga**: wake par bhi khaali
+  screen khulti thi aur suna command wahi mar jata tha. Ab
+  Jenna screen khulti hai aur command chat ke aam raaste se
+  (`__jennaWake` → wahi sendMessage, design waisa hi) chalta
+  hai — page taiyaar na ho toh kataar me ruk kar page khulte
+  hi jata hai, screen pehle se khuli ho toh onNewIntent se
+  turant. Screen launcher se khuli hai, isliye sirf apne
+  token wale andar ke raaste ka command apne aap chalega;
+  ajnabi app ka bheja command chup-chaap chhod diya jayega.
+- versionCode 92 / 0.92.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v86
+  abhi phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 77 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 694 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v86 phone parakh — install, Jenna ka
+pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.
