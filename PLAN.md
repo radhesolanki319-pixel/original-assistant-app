@@ -3057,3 +3057,36 @@ grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v86 phone parakh — install, Jenna ka
 pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
+
+## 90. Purani chat wapas + crash wajah Jenna par (v94, 2026-12-13 04:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Do mare raaste asal Jenna par:
+
+- **Purani baatcheet wapas dikhegi**: Jenna screen khulne par
+  chat hamesha khaali aati thi — dimag ko purani baat yaad thi
+  par user ko dikhti nahi thi (history sirf purani band chat
+  screen par paint hoti thi). Ab page khulte hi chalu session
+  ke aakhri 30 message wahi bulbulo me aa jate hain
+  (`__jennaHistory`, design waisa hi). Wake/draft iske baad
+  jate hain taaki kram ulta na ho; beech me user naya message
+  bhej de toh history paint chhod diya jata hai (dohra nahi);
+  DB atke toh 5 second par aage badh jata hai. Renderer marne
+  par naya page history phir paint karta hai.
+- **Crash wajah dikhegi**: crash recorder likhta tha par Jenna
+  screen use kabhi padhti hi nahi thi (`readAndClear` sirf
+  purani chat par tha) — pakka niyam 3 adhoora tha. Ab wajah
+  ek baar bulbule me aati hai (`__jennaNote`, chalta jawab
+  kataar ko chhuye bina), phir record saaf.
+- versionCode 94 / 0.94.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 698 classes, sirf purani warnings. HTML JS
+node --check pass. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

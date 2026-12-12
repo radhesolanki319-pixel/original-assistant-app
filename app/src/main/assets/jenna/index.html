@@ -4627,6 +4627,25 @@
         el.textContent = 'Not installed';
       });
     }
+    /* App ki taraf se note (crash wajah aadi): chalta jawab
+       kataar ko chhuye bina seedha bulbula. */
+    window.__jennaNote = function (text) {
+      if (text) addJenna(text);
+    };
+    /* Purani baatcheet wapas: app dobara khulne par wahi
+       bulbule, wahi design — khaali chat se shuru nahi. */
+    window.__jennaHistory = function (json) {
+      try {
+        var rows = JSON.parse(json || '[]');
+        if (!rows.length) return;
+        phone.classList.add('chatting');
+        rows.forEach(function (r) {
+          if (!r || !r.text) return;
+          if (r.role === 'user') addMe(r.text); else addJenna(r.text);
+        });
+        scrollChat();
+      } catch (e) {}
+    };
     window.__jennaStatus = function (text) {
       if (!__pendingRow) return;
       var b = __pendingRow.querySelector('.msgbubble');

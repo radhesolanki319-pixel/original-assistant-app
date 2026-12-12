@@ -29,6 +29,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
@@ -76,6 +77,9 @@ class JennaActivity : Activity() {
     // Widget/shortcut/wake se awaaz: asal phone mic khulega.
     @Volatile private var pendingListen = false
     @Volatile private var pageReady = false
+    // Purani baatcheet + crash note is page par ek hi baar.
+    // Renderer marne par naya page = taaza DOM, phir se paint.
+    @Volatile private var historyDelivered = false
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -135,8 +139,16 @@ class JennaActivity : Activity() {
             // app zinda, dimag/data waisa hi.
             override fun onPageFinished(view: WebView?, url: String?) {
                 pageReady = true
-                deliverWakeCommand()
-                deliverDraft()
+                if (!historyDelivered) {
+                    historyDelivered = true
+                    // Pehle purani baatcheet + crash wajah, phir
+                    // wake/draft — warna wake ka naya bulbula
+                    // purani chat ke upar ulta kram me judta.
+                    deliverHistoryThenPending()
+                } else {
+                    deliverWakeCommand()
+                    deliverDraft()
+                }
                 if (rendererGoneNote) {
                     rendererGoneNote = false
                     // Naya page taiyaar: chalta jawab ruk gaya
@@ -189,6 +201,7 @@ class JennaActivity : Activity() {
             ): Boolean {
                 return try {
                     pageReady = false
+                    historyDelivered = false
                     turnGeneration.incrementAndGet()
                     rendererGoneGeneration = turnGeneration.get()
                     rendererGoneNote = true
@@ -316,6 +329,89 @@ class JennaActivity : Activity() {
                     pendingListen = true
             }
         } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Page khulte hi purani baatcheet wapas dikhao aur pichhli
+     * crash ki wajah (ho toh) bulbule me — pehle dono sirf
+     * purani band chat screen par the, Jenna par chat khaali
+     * khulti thi aur crash wajah kabhi dikhti hi nahi thi.
+     * Beech me user naya message bhej de toh history paint
+     * chhod do (dohra/ulta kram na bane); wake/draft har haal
+     * me iske baad jayenge, DB atke toh 5 second par aage.
+     */
+    private fun deliverHistoryThenPending() {
+        val generationAtStart = turnGeneration.get()
+        scope.launch {
+            try {
+                val rows = withTimeoutOrNull(5_000L) {
+                    withContext(Dispatchers.IO) {
+                        val app = AssistantApp.from(this@JennaActivity)
+                        val sessionId = app.sessions.currentSessionId()
+                        app.sessions.recentMessages(sessionId, 30)
+                    }
+                }.orEmpty()
+                if (rows.isNotEmpty() &&
+                    generationAtStart == turnGeneration.get()
+                ) {
+                    val array = JSONArray()
+                    for (row in rows) {
+                        if (row.role != "user" &&
+                            row.role != "assistant"
+                        ) continue
+                        val text = row.content.trim()
+                        if (text.isEmpty()) continue
+                        array.put(
+                            JSONObject()
+                                .put("role", row.role)
+                                .put("text", text.take(6_000))
+                        )
+                    }
+                    if (array.length() > 0) {
+                        val quoted = JSONObject.quote(array.toString())
+                        runOnUiThread {
+                            try {
+                                web?.evaluateJavascript(
+                                    "window.__jennaHistory && " +
+                                        "window.__jennaHistory($quoted)",
+                                    null
+                                )
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    }
+                }
+                val report = try {
+                    CrashRecorder.readAndClear(this@JennaActivity)
+                } catch (ignored: Throwable) {
+                    null
+                }
+                if (!report.isNullOrBlank()) {
+                    val note = "Pichli baar app band ho gayi thi. " +
+                        "Wajah yeh likhi mili (iska screenshot " +
+                        "bhej dena):\n\n" + report.take(2_000)
+                    val quoted = JSONObject.quote(note)
+                    runOnUiThread {
+                        try {
+                            web?.evaluateJavascript(
+                                "window.__jennaNote && " +
+                                    "window.__jennaNote($quoted)",
+                                null
+                            )
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+                // History/crash note na mile toh khaali chat —
+                // app kabhi nahi rukegi.
+            } finally {
+                deliverWakeCommand()
+                deliverDraft()
+            }
         }
     }
 
