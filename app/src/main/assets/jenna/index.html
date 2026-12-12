@@ -4609,6 +4609,11 @@
 
     /* ===== Asal dimag bridge (Android app) ===== */
     var __pendingRow = null;
+    /* User ne is page par message bhej diya ho toh purani
+       baatcheet uske neeche paint nahi hogi — kram ulta ho
+       jata tha, kyunki asal bhejna 1.15 second baad hota hai
+       aur app ki pehchan tab tak badalti nahi thi. */
+    var __userSentCount = 0;
     window.__jennaDelta = function (text) {
       if (!__pendingRow) return;
       var b = __pendingRow.querySelector('.msgbubble');
@@ -4635,6 +4640,7 @@
     /* Purani baatcheet wapas: app dobara khulne par wahi
        bulbule, wahi design — khaali chat se shuru nahi. */
     window.__jennaHistory = function (json) {
+      if (__userSentCount > 0) return;
       try {
         var rows = JSON.parse(json || '[]');
         if (!rows.length) return;
@@ -6899,6 +6905,7 @@
     function sendMessage(text) {
       text = (text || '').trim();
       if (!text || !chatBox) return;
+      __userSentCount++;
       phone.classList.add('chatting');
       addMe(text);
       var trow = document.createElement('div'); trow.className = 'msgrow jenna';

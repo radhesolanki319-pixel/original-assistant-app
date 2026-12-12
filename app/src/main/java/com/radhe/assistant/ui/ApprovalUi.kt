@@ -25,12 +25,24 @@ import kotlinx.coroutines.withContext
  */
 class ApprovalUi(private val activity: Activity) {
 
-    // Khule dabbe ko band karne wala kaam. Screen peeche jaye
-    // (detach) toh dabba band aur jawab na — warna user dusri
-    // app se wapas aakar purane khatarnak kaam par haan dabaa
-    // sakta tha, aur screen mar jaye toh turn 3 minute atka
-    // rehta tha.
-    @Volatile private var activeCancel: (() -> Unit)? = null
+    // Khule dabbon ko band karne wale kaam. Screen peeche jaye
+    // (detach) toh saare dabbe band aur jawab na — warna user
+    // dusri app se wapas aakar purane khatarnak kaam par haan
+    // dabaa sakta tha, aur screen mar jaye toh turn 3 minute
+    // atka rehta tha. Ek se zyada dabba ek saath khul sakta
+    // hai (chat + MCP darwaza), isliye suchi hai, ek nahi —
+    // pehle dusra dabba pehle ke band-karne wale ko upar likh
+    // deta tha aur pehla dabba peeche khula reh jata tha.
+    private val activeCancels =
+        java.util.Collections.synchronizedSet(
+            mutableSetOf<() -> Unit>()
+        )
+
+    // Screen saamne hai ya nahi. Dabba khulne ki baari aane
+    // tak screen peeche ja chuki ho toh dabba khulega hi nahi
+    // — pehle sirf isFinishing dekha jata tha, isliye kataar
+    // me atka dabba peeche wali screen par khul sakta tha.
+    @Volatile private var attached = false
 
     private val handler: suspend (String, String) -> Boolean =
         { title, detail -> ask(title, detail) }
@@ -47,6 +59,7 @@ class ApprovalUi(private val activity: Activity) {
         }
 
     fun attach() {
+        attached = true
         try {
             ApprovalGate.handler = handler
             AskUserGate.handler = askHandler
@@ -55,10 +68,14 @@ class ApprovalUi(private val activity: Activity) {
     }
 
     fun detach() {
+        attached = false
         try {
-            val cancel = activeCancel
-            activeCancel = null
-            cancel?.invoke()
+            val cancels = synchronized(activeCancels) {
+                activeCancels.toList().also { activeCancels.clear() }
+            }
+            cancels.forEach { cancel ->
+                try { cancel.invoke() } catch (ignored: Throwable) {}
+            }
         } catch (ignored: Throwable) {
         }
         try {
@@ -81,7 +98,9 @@ class ApprovalUi(private val activity: Activity) {
         options: List<String>,
         multiSelect: Boolean = false
     ): String? = withContext(Dispatchers.Main) {
-        if (activity.isFinishing || activity.isDestroyed) {
+        if (!attached || activity.isFinishing ||
+            activity.isDestroyed
+        ) {
             return@withContext null
         }
         val answer = CompletableDeferred<String?>()
@@ -120,12 +139,12 @@ class ApprovalUi(private val activity: Activity) {
             }
             Unit
         }
-        activeCancel = cancel
+        activeCancels.add(cancel)
         try {
             dialog.show()
             answer.await()
         } finally {
-            if (activeCancel === cancel) activeCancel = null
+            activeCancels.remove(cancel)
             try {
                 if (dialog.isShowing) dialog.dismiss()
             } catch (ignored: Throwable) {
@@ -140,7 +159,9 @@ class ApprovalUi(private val activity: Activity) {
      */
     private suspend fun ask(title: String, detail: String): Boolean =
         withContext(Dispatchers.Main) {
-            if (activity.isFinishing || activity.isDestroyed) {
+            if (!attached || activity.isFinishing ||
+                activity.isDestroyed
+            ) {
                 return@withContext false
             }
             val answer = CompletableDeferred<Boolean>()
@@ -166,12 +187,12 @@ class ApprovalUi(private val activity: Activity) {
                 }
                 Unit
             }
-            activeCancel = cancel
+            activeCancels.add(cancel)
             try {
                 dialog.show()
                 answer.await()
             } finally {
-                if (activeCancel === cancel) activeCancel = null
+                activeCancels.remove(cancel)
                 try {
                     if (dialog.isShowing) dialog.dismiss()
                 } catch (ignored: Throwable) {

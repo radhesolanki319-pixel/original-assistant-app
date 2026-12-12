@@ -3124,3 +3124,42 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 92. Anumati dabba + history kram ke jaal (v96, 2026-12-13 05:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Anumati dabba peeche nahi khulega** (`ui/ApprovalUi.kt`):
+  dabba khulne ki baari aane tak screen peeche ja chuki ho
+  toh pehle sirf isFinishing dekha jata tha — kataar me atka
+  dabba peeche wali screen par khul sakta tha, aur wapas
+  aakar purane khatarnak kaam par haan dab sakti thi. Ab
+  attached haalat lazmi hai. Do dabbe ek saath khule hon
+  (chat + MCP darwaza) toh pehle dusra pehle ke
+  band-karne wale ko upar likh deta tha; ab detach saare
+  dabbe band karta hai, jawab na.
+- **History naye message ke neeche nahi**: page khulte hi
+  user message bhej de (ya wake command aa jaye) toh purani
+  baatcheet naye bulbule ke neeche paint ho sakti thi,
+  kyunki asal bhejna HTML me 1.15 second baad hota hai aur
+  app ki turn-pehchan tab tak badalti nahi thi. Ab page par
+  message gaya ho toh history paint chhod diya jata hai.
+- **Renderer marne par crash wajah nahi khoyegi**: history
+  ka kaam chalte-chalte renderer mar jaye toh purana kaam
+  crash wajah (readAndClear) kharch karke mare page me
+  paint kar sakta tha — wajah kabhi dikhti hi nahi. Ab
+  page-pehchan milan par hi history paint aur wajah kharch
+  hota hai; naya page dono phir se laata hai.
+- versionCode 96 / 0.96.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 78 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 699 classes, sirf purani warnings. HTML JS
+node --check pass. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

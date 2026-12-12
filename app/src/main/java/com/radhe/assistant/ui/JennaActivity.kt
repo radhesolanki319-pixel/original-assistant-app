@@ -80,6 +80,12 @@ class JennaActivity : Activity() {
     // Purani baatcheet + crash note is page par ek hi baar.
     // Renderer marne par naya page = taaza DOM, phir se paint.
     @Volatile private var historyDelivered = false
+    // Page ki pehchan: renderer marne/page fail hone par
+    // badal jati hai. Purane page ke liye chala history kaam
+    // naye page me paint nahi karega aur crash wajah
+    // (readAndClear) kharch nahi karega — warna wajah us
+    // page me jaati jo mar chuka hai aur kabhi dikhti nahi.
+    private val pageGeneration = AtomicLong(0)
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -185,6 +191,7 @@ class JennaActivity : Activity() {
                 try {
                     if (request?.isForMainFrame != true) return
                     pageReady = false
+                    pageGeneration.incrementAndGet()
                     CrashRecorder.record(
                         this@JennaActivity,
                         "JennaActivity.pageLoad",
@@ -214,6 +221,7 @@ class JennaActivity : Activity() {
             ): Boolean {
                 return try {
                     pageReady = false
+                    pageGeneration.incrementAndGet()
                     historyDelivered = false
                     turnGeneration.incrementAndGet()
                     rendererGoneGeneration = turnGeneration.get()
@@ -356,6 +364,7 @@ class JennaActivity : Activity() {
      */
     private fun deliverHistoryThenPending() {
         val generationAtStart = turnGeneration.get()
+        val pageAtStart = pageGeneration.get()
         scope.launch {
             try {
                 val rows = withTimeoutOrNull(5_000L) {
@@ -366,7 +375,8 @@ class JennaActivity : Activity() {
                     }
                 }.orEmpty()
                 if (rows.isNotEmpty() &&
-                    generationAtStart == turnGeneration.get()
+                    generationAtStart == turnGeneration.get() &&
+                    pageAtStart == pageGeneration.get() && pageReady
                 ) {
                     val array = JSONArray()
                     for (row in rows) {
@@ -396,7 +406,13 @@ class JennaActivity : Activity() {
                     }
                 }
                 val report = try {
-                    CrashRecorder.readAndClear(this@JennaActivity)
+                    if (pageAtStart == pageGeneration.get() &&
+                        pageReady
+                    ) {
+                        CrashRecorder.readAndClear(this@JennaActivity)
+                    } else {
+                        null
+                    }
                 } catch (ignored: Throwable) {
                     null
                 }
