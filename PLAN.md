@@ -2918,3 +2918,39 @@ exit 0, 692 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v86 phone parakh — install, Jenna ka
 pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
+
+## 86. Atki kataar + back button + khulne ki wajah (v90, 2026-12-13 02:03 run)
+
+UI design bilkul nahi chhua gaya (v86 phone parakh pending,
+badlav sirf user guide se). Peeche ke teen jaal band kiye:
+
+- **Do message jaldi bhejne par atki kataar**: dusra message
+  pehli "Soch rahi hu" kataar ko bhool jata tha — purane turn
+  ka jawab pehchan-jaal se paint nahi hota, isliye woh kataar
+  hamesha atki rehti thi. Ab naya message purani kataar hata
+  kar apni lagata hai.
+- **Back button asal me peeche**: pehle sirf Escape jata tha,
+  jo menu ke alawa kuch band nahi karta tha aur app se bahar
+  bhi nahi nikalta tha. Ab pehle khula menu, phir khula page
+  band hota hai (Feed/Library se main chat par tab bhi wapas);
+  kuch khula na ho toh app peeche jati hai, band nahi hoti —
+  dimag/service chalta rehta hai. App-lock khula ho toh back
+  use kabhi nahi kholega.
+- **Screen bante hi fail = wajah**: Jenna screen banne me hi
+  galti ho toh kaali chuppi rehti thi. Ab saaf sandesh dikhta
+  hai (app phir kholo / naya APK), page-fail wali imaandari
+  jaisi hi.
+- versionCode 90 / 0.90.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v86
+  abhi phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 77 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, sirf purani onBackPressed warning. HTML ka JS
+node --check pass. Back-wala JS nakli DOM par 5/5 pass
+(lock surakshit, menu pehle, phir page, khaali par 0,
+Feed se main tab). Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v86 phone parakh — install, Jenna ka
+pehla asal jawab, chehra/awaaz, page ghumna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.

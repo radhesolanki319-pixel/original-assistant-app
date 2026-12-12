@@ -6980,6 +6980,11 @@
             pb.textContent = 'Soch rahi hu...';
             pcol.appendChild(pnm); pcol.appendChild(pb);
             prow.appendChild(pimg); prow.appendChild(pcol); chatBox.appendChild(prow);
+            /* Do message jaldi-jaldi jayein toh purani "Soch rahi
+               hu" kataar hat jaye — warna woh hamesha atki rehti
+               thi, kyunki purane turn ka jawab pehchan-jaal se
+               paint hi nahi hota. */
+            if (__pendingRow) __pendingRow.remove();
             __pendingRow = prow; scrollChat();
             try { JennaBridge.send(text); }
             catch (e) { __pendingRow = null; prow.remove(); addJenna(jennaReply(text)); }

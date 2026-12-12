@@ -210,6 +210,21 @@ class JennaActivity : Activity() {
             askNotificationPermissionOnce()
         } catch (error: Throwable) {
             CrashRecorder.record(this, "JennaActivity.onCreate", error)
+            // Screen bante hi fail ho toh kaali chuppi nahi —
+            // wajah saamne, taaki user atka na rahe.
+            try {
+                val fallback = android.widget.TextView(this).apply {
+                    text = "Jenna khul nahi payi.\n\n" +
+                        "App band karke phir kholo. Phir bhi na " +
+                        "khule toh naya APK lagana hoga."
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.BLACK)
+                    textSize = 17f
+                    setPadding(64, 64, 64, 64)
+                }
+                setContentView(fallback)
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -244,14 +259,27 @@ class JennaActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        // Peeche dabane par app band nahi — HTML ko Escape bhejo,
-        // khula page/menu band ho jayega.
+        // Peeche dabane par pehle khula menu, phir khula page
+        // band hoga; kuch khula na ho toh app peeche jayegi
+        // (band nahi — dimag/service chalta rahega). Pehle
+        // sirf Escape jata tha, jo menu ke alawa kuch band
+        // nahi karta tha aur app se bahar bhi nahi nikalta
+        // tha — user phansa rehta tha. App-lock khula ho toh
+        // peeche dabana use kabhi nahi kholega.
+        val view = web
+        if (view == null) {
+            try { moveTaskToBack(true) } catch (ignored: Throwable) {}
+            return
+        }
         try {
-            web?.evaluateJavascript(
-                "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))",
-                null
-            )
+            view.evaluateJavascript(BACK_JS) { result ->
+                if (result != "\"1\"") {
+                    try { moveTaskToBack(true) }
+                    catch (ignored: Throwable) {}
+                }
+            }
         } catch (ignored: Throwable) {
+            try { moveTaskToBack(true) } catch (ignored2: Throwable) {}
         }
     }
 
@@ -441,5 +469,32 @@ class JennaActivity : Activity() {
         // Chat turn ki seema: baaki darwaze 10 minute par
         // rukte hain; saamne baithe user ke liye 20 minute.
         private const val TURN_TIMEOUT_MS = 20 * 60_000L
+
+        // Peeche wala kadam: "1" = kuch band hua ya lock khula
+        // hai (app saamne rahe), "0" = kuch khula nahi tha.
+        private const val BACK_JS =
+            "(function(){try{" +
+                "if(document.querySelector('.lockoverlay.open'))return '1';" +
+                "var menus=document.querySelectorAll(" +
+                "'.menu.open,.attachmenu.open,.photopick.open');" +
+                "if(menus.length){menus.forEach(function(m){" +
+                "m.classList.remove('open');" +
+                "m.setAttribute('aria-hidden','true');});return '1';}" +
+                "var els=document.querySelectorAll(" +
+                "'.searchpage.open,.libviewer.open,.spaceoverlay.open," +
+                ".spacepage.open,.settings.open,.powers.open," +
+                ".voicepage.open,.memorypage.open,.connectorspage.open," +
+                ".skillspage.open,.accountpage.open,.feedpage.open," +
+                ".blankpage.open');" +
+                "if(!els.length)return '0';" +
+                "var el=els[els.length-1];" +
+                "el.classList.remove('open');" +
+                "el.setAttribute('aria-hidden','true');" +
+                "if(el.classList.contains('feedpage')||" +
+                "el.classList.contains('blankpage')){" +
+                "document.querySelectorAll('.bottomtab').forEach(" +
+                "function(t){t.classList.toggle('selected'," +
+                "t.getAttribute('data-tab')==='main');});}" +
+                "return '1';}catch(e){return '0';}})()"
     }
 }
