@@ -2539,3 +2539,47 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 77. Browser/todo/process anumati jaal (v76, 2026-12-12 21:33 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mile aur band kiye:
+
+- **browser_open par anumati**: page khulna dikhai dene
+  wala kaam hai par bina dabbe khul raha tha — web page
+  ke ishare par chup-chaap naya page (tracking/GET
+  side-effect) khul sakta tha. Ab open_url ki tarah har
+  baar dabba, poora pata dikhakar, yaad-haan band;
+  peeche (cron/Telegram) handler na hone se mana.
+- **Pata jaanch pakki (browser_open + open_url)**:
+  host lazmi, userinfo wala jaal
+  ("https://asli-naam@bura-pata") mana, 2048 akshar
+  seema — UrlGuard.parseHttp se. Local pata browser me
+  band nahi (dikhai deta hai + dabba aata hai).
+- **todo_delete anumati se**: baaki delete toolon ke
+  ulta yeh bina dabbe mitata tha. Ab dabbe me asal
+  matched kaam dikhta hai, yaad-haan band.
+- **Todo store taala poora**: padh-badal-likh ab ek hi
+  taale me (chat + MCP ek saath badlein toh badlav nahi
+  mitega). todo_add 300 se bada kaam chup-chaap kaatne
+  ke bajaye imaandari se mana; done/delete ke jawab
+  seema-band.
+- **process_kill dabbe me asal command**: pehle sirf
+  id dikhta tha; ab poora command + haal (chal raha/
+  pura). terminal_run ka dabba hadd-bade command ko
+  kata dikhane ke bajaye saaf kehta hai ki chalega hi
+  nahi.
+- versionCode 76 / 0.76.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 680 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.

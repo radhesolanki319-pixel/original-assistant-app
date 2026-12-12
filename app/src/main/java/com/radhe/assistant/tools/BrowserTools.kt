@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.ui.BrowserActivity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -228,7 +229,12 @@ private fun validWebUrl(raw: String): String? {
         url.contains(".") && !url.contains(" ") -> "https://$url"
         else -> return null
     }
-    return withScheme.takeIf { it.length in 10..2048 }
+    if (withScheme.length !in 10..2048) return null
+    // Host hona chahiye aur userinfo wala jaal nahi
+    // ("https://asli-naam@bura-pata" dabbe me asli lagta hai).
+    // Local pata yahan band nahi — browser dikhai deta hai
+    // aur kholne se pehle anumati dabba aata hai.
+    return withScheme.takeIf { UrlGuard.parseHttp(it) != null }
 }
 
 class BrowserOpenTool(private val context: Context) : Tool {
@@ -238,6 +244,22 @@ class BrowserOpenTool(private val context: Context) : Tool {
             "Page padhne/click karne se pehle yahi chalao. Sirf http/https."
     override val parametersJson =
         """{"type":"object","properties":{"url":{"type":"string","description":"Khulne wala pata"}},"required":["url"]}"""
+    // Page khulna dikhai dene wala kaam hai aur pata har baar
+    // alag hota hai — open_url ki tarah har baar dabba, poora
+    // pata dikhakar. Web page ke ishare par chup-chaap naya
+    // page (tracking/GET side-effect) nahi khulega.
+    override val needsApproval = true
+    override val rememberApproval = false
+    override fun approvalSummary(argsJson: String): String {
+        val raw = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
+        val url = validWebUrl(raw)
+        return if (url == null) {
+            "Browser me yeh pata kholna hai (sahi http/https pata nahi lagta):\n\n" +
+                raw.take(2048)
+        } else {
+            "Browser me yeh page kholu?\n\n" + url
+        }
+    }
 
     override suspend fun run(argsJson: String): String {
         val url = validWebUrl(ToolArgs.string(ToolArgs.parse(argsJson), "url"))

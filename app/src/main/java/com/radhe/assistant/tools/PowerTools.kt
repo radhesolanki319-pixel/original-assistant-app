@@ -51,6 +51,23 @@ private class TodoStore(context: Context) {
         }
     }
 
+    /**
+     * Padh-badal-likh ek hi taale me — chat aur MCP ek saath
+     * badlein toh ek ka badlav dusre se mit nahi jayega.
+     * (load/save ke apne synchronized isi taale par reentrant
+     * hain.)
+     */
+    fun <T> locked(block: () -> T): T = synchronized(LOCK) { block() }
+
+    fun find(id: String): String? {
+        val items = load()
+        for (i in 0 until minOf(items.length(), 1_000)) {
+            val o = items.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) return o.optString("text")
+        }
+        return null
+    }
+
     companion object {
         private val LOCK = Any()
     }
@@ -70,12 +87,25 @@ class TodoAddTool(context: Context) : Tool {
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text").trim()
         if (text.isBlank()) return@withContext "text khaali hai — kaam kya jodu?"
-        val items = store.load()
-        if (items.length() >= 100) return@withContext "Suchi bhar gayi (100) — pehle kuch pura/mitao."
-        val id = System.currentTimeMillis().toString() + "-" + (100..999).random()
-        items.put(JSONObject().put("id", id).put("text", text.take(300)).put("done", false))
-        if (!store.save(items)) return@withContext "Kaam suchi me rakh nahi paya — jagah jaancho."
-        "Kaam jod diya (id $id): ${text.take(300)}"
+        // Chup-chaap kaatna nahi — kata kaam alag kaam hota hai.
+        if (text.length > 300) {
+            return@withContext "Kaam hadd se lamba hai (${text.length} akshar, " +
+                "seema 300) — chhota karke do, kata hua nahi jodunga."
+        }
+        store.locked {
+            val items = store.load()
+            if (items.length() >= 100) {
+                "Suchi bhar gayi (100) — pehle kuch pura/mitao."
+            } else {
+                val id = System.currentTimeMillis().toString() + "-" + (100..999).random()
+                items.put(JSONObject().put("id", id).put("text", text).put("done", false))
+                if (!store.save(items)) {
+                    "Kaam suchi me rakh nahi paya — jagah jaancho."
+                } else {
+                    "Kaam jod diya (id $id): $text"
+                }
+            }
+        }
     }
 }
 
@@ -115,16 +145,25 @@ class TodoDoneTool(context: Context) : Tool {
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
-        val items = store.load()
-        for (i in 0 until minOf(items.length(), 1_000)) {
-            val o = items.optJSONObject(i) ?: continue
-            if (o.optString("id") == id) {
-                o.put("done", true)
-                if (!store.save(items)) return@withContext "Nishan rakh nahi paya — jagah jaancho."
-                return@withContext "Ho gaya nishan lag gaya: ${o.optString("text")}"
+        store.locked {
+            val items = store.load()
+            var result: String? = null
+            for (i in 0 until minOf(items.length(), 1_000)) {
+                val o = items.optJSONObject(i) ?: continue
+                if (o.optString("id") == id) {
+                    o.put("done", true)
+                    result = if (!store.save(items)) {
+                        "Nishan rakh nahi paya — jagah jaancho."
+                    } else {
+                        "Ho gaya nishan lag gaya: " +
+                            o.optString("text").take(300)
+                    }
+                    break
+                }
             }
+            result ?: ("Is id ka kaam nahi mila: " + id.take(64) +
+                " — todo_list se sahi id dekho.")
         }
-        "Is id ka kaam nahi mila: $id — todo_list se sahi id dekho."
     }
 }
 
@@ -136,19 +175,42 @@ class TodoDeleteTool(context: Context) : Tool {
         "{\"type\":\"object\",\"properties\":{" +
             "\"id\":{\"type\":\"string\",\"description\":\"Kaam ki id\"}}," +
             "\"required\":[\"id\"]}"
+    // Mitana baaki delete toolon ki tarah anumati se, dabbe
+    // me asal matched kaam — sirf id nahi.
+    override val needsApproval = true
+    override val rememberApproval = false
+    override fun approvalSummary(argsJson: String): String {
+        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
+        val text = try {
+            store.find(id)
+        } catch (ignored: Throwable) {
+            null
+        }
+        return if (text == null) {
+            "Suchi se kaam hatana hai, par is id ka kaam mila nahi: " +
+                id.take(64)
+        } else {
+            "Suchi se yeh kaam hata du?\n\n" + text.take(300)
+        }
+    }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
-        val items = store.load()
-        val kept = JSONArray()
-        var removed: String? = null
-        for (i in 0 until minOf(items.length(), 1_000)) {
-            val o = items.optJSONObject(i) ?: continue
-            if (o.optString("id") == id) removed = o.optString("text") else kept.put(o)
+        store.locked {
+            val items = store.load()
+            val kept = JSONArray()
+            var removed: String? = null
+            for (i in 0 until minOf(items.length(), 1_000)) {
+                val o = items.optJSONObject(i) ?: continue
+                if (o.optString("id") == id) removed = o.optString("text") else kept.put(o)
+            }
+            when {
+                removed == null ->
+                    "Is id ka kaam nahi mila: " + id.take(64)
+                !store.save(kept) -> "Hata nahi paya — jagah jaancho."
+                else -> "Hata diya: " + removed.take(300)
+            }
         }
-        if (removed == null) return@withContext "Is id ka kaam nahi mila: $id"
-        if (!store.save(kept)) return@withContext "Hata nahi paya — jagah jaancho."
-        "Hata diya: $removed"
     }
 }
 

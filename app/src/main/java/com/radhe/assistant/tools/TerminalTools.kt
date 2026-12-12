@@ -53,8 +53,11 @@ class TerminalRunTool(context: Context) : Tool {
     override fun approvalSummary(argsJson: String): String {
         val command = ToolArgs.string(ToolArgs.parse(argsJson), "command")
             .trim()
-        return "Run this command in the workspace?\n\n" +
-            command.take(MAX_COMMAND_CHARS)
+        if (command.length > MAX_COMMAND_CHARS) {
+            return "Command hadd se lamba hai (${command.length} akshar, " +
+                "seema $MAX_COMMAND_CHARS) — yeh chalega hi nahi."
+        }
+        return "Run this command in the workspace?\n\n" + command
     }
 
     override suspend fun run(argsJson: String): String {
@@ -313,6 +316,20 @@ object ProcessRegistry {
             text.ifBlank { "(abhi koi output nahi aaya)" }
     }
 
+    /** Anumati dabbe ke liye asal command + haal, sirf id nahi. */
+    @Synchronized
+    fun describe(id: Int): String {
+        val entry = entries[id]
+            ?: return "Id $id wala kaam nahi mila — rokne ko kuch nahi hai."
+        val state = if (entry.process.isAlive) {
+            "abhi chal raha hai"
+        } else {
+            "pehle se pura hai (exit code ${entry.exitCode ?: "?"})"
+        }
+        return "Background kaam #${entry.id} ($state) roku?\n\n" +
+            entry.command
+    }
+
     @Synchronized
     fun kill(id: Int): String {
         val entry = entries[id]
@@ -374,7 +391,7 @@ class ProcessKillTool : Tool {
     override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
         val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)
-        return "Stop background job #$id?"
+        return ProcessRegistry.describe(id.toInt())
     }
     override suspend fun run(argsJson: String): String {
         val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)

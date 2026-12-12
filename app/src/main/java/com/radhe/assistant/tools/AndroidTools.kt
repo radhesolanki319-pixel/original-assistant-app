@@ -11,6 +11,7 @@ import android.os.Build
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.radhe.assistant.core.UrlGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -73,14 +74,23 @@ class OpenUrlTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Browser me link kholna hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "url")
+    override fun approvalSummary(argsJson: String): String {
+        val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
+        return if (url.length > 2048 || UrlGuard.parseHttp(url) == null) {
+            "Browser me link kholna hai (sahi http/https pata nahi lagta):\n\n" +
+                url.take(2048)
+        } else {
+            "Browser me link kholna hai:\n\n" + url
+        }
+    }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.Main) {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            return@withContext "Sirf http/https link khulega: $url"
+        // Host lazmi, userinfo wala jaal mana, seema-band —
+        // dabbe me jo dikha wahi khulega.
+        if (url.length > 2048 || UrlGuard.parseHttp(url) == null) {
+            return@withContext "Sirf sahi http/https link khulega " +
+                "(host ke saath, 2048 akshar seema)."
         }
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
