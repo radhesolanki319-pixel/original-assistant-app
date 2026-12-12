@@ -169,6 +169,10 @@ class SkillDeleteTool(private val skills: SkillStore) : Tool {
             "\"required\":[\"name\"]}"
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String =
         "Skill mitana hai (wapas nahi aayegi): " +
             ToolArgs.string(ToolArgs.parse(argsJson), "name")
@@ -206,6 +210,10 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             "\"Skill ka naam (khaali = file se)\"}}," +
             "\"required\":[\"url\"]}"
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         "Bahar se skill laani hai: " +

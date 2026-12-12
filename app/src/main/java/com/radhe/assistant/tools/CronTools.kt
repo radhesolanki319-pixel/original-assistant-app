@@ -137,8 +137,26 @@ class CronDeleteTool(context: Context) : Tool {
             "{\"type\":\"string\"}},\"required\":[\"id\"]}"
     override val needsApproval = true
 
-    override fun approvalSummary(argsJson: String): String =
-        "Samay wala kaam '${ToolArgs.string(ToolArgs.parse(argsJson), "id")}' hata du?"
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
+    override fun approvalSummary(argsJson: String): String {
+        // Sirf id se user ko pata nahi chalta kaunsa kaam
+        // rukega — asal title + poora prompt dabbe me.
+        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
+        val job = CronStore(appContext).find(id)
+        return if (job == null) {
+            "Samay wala kaam '$id' hata du? (is id ka koi kaam nahi mila)"
+        } else {
+            "Yeh samay wala kaam hatana hai: ${job.title}" +
+                (if (job.intervalMinutes > 0L) {
+                    " (har ${job.intervalMinutes} minute)"
+                } else {
+                    " (ek baar)"
+                }) + "\n\nPrompt:\n" + job.prompt
+        }
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {

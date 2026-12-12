@@ -300,14 +300,27 @@ class GoalDeleteTool(private val context: Context) : Tool {
     override val name = "goal_delete"
     override val description = "Goal hamesha ke liye hatao."
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
     override val parametersJson =
         "{\"type\":\"object\",\"properties\":{" +
             "\"goal\":{\"type\":\"string\",\"description\":\"Goal ke naam ka hissa\"}" +
             "},\"required\":[\"goal\"]}"
 
-    override fun approvalSummary(argsJson: String): String =
-        "Goal hatana hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "goal").ifBlank { "?" }
+    override fun approvalSummary(argsJson: String): String {
+        // Naam ka hissa kisi aur goal se bhi mil sakta hai —
+        // dabbe me asal matched goal poora dikhega.
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "goal")
+        val goal = GoalStore.find(context, query)
+        return if (goal == null) {
+            "Goal hatana hai (is naam ka koi goal nahi mila): " +
+                query.ifBlank { "?" }
+        } else {
+            "Yeh goal hamesha ke liye hatana hai:\n\n" + describe(goal)
+        }
+    }
 
     override suspend fun run(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)

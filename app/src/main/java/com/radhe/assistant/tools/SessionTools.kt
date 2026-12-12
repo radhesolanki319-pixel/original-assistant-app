@@ -35,6 +35,10 @@ class SessionExportTool(
             "\"Workspace ke andar ka .json raasta (optional)\"}}}"
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
         return if (path.isBlank()) {
@@ -92,6 +96,10 @@ class SessionImportTool(
             "\"Workspace ke andar export file ka raasta\"}}," +
             "\"required\":[\"path\"]}"
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         "Is file se purani baatcheet laani hai: " +

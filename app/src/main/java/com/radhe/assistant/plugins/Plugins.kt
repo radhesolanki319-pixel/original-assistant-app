@@ -296,6 +296,10 @@ class PluginInstallTool(context: Context) : Tool {
             "\"plugin.json ka https pata\"}},\"required\":[\"url\"]}"
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String =
         "Plugin jodu? (${ToolArgs.string(ToolArgs.parse(argsJson), "url")})"
 
@@ -356,6 +360,10 @@ class PluginRemoveTool(context: Context) : Tool {
             "{\"type\":\"string\",\"description\":\"Plugin ka naam\"}}," +
             "\"required\":[\"name\"]}"
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         "Plugin '${ToolArgs.string(ToolArgs.parse(argsJson), "name")}' hata du?"

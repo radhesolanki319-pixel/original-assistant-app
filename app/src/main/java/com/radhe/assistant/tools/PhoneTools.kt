@@ -39,6 +39,10 @@ class SetAlarmTool(private val context: Context) : Tool {
             """"required":["hour","minute"]}"""
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val hour = ToolArgs.long(args, "hour", -1)
@@ -86,6 +90,10 @@ class SetTimerTool(private val context: Context) : Tool {
             """"message":{"type":"string","description":"Timer ka naam"}},""" +
             """"required":["seconds"]}"""
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
@@ -253,6 +261,10 @@ class DialNumberTool(private val context: Context) : Tool {
         """{"type":"object","properties":{""" +
             """"number":{"type":"string"}},"required":["number"]}"""
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         "Dial screen kholni hai: " +

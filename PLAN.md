@@ -2500,3 +2500,42 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** chat design chunav / agla step guide —
 wahi sabse upar hai. Guide mile bina naya UI code nahi;
 peeche ke jaal-fix hi chalte rahenge.
+
+## 76. Yaad wali haan ka aakhri jaal band (v75, 2026-12-12 21:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mila aur band kiya:
+
+- **Yaad wali haan sirf tool-naam se yaad hoti hai** —
+  v72-v74 me content-wale tool band hue the, par bache hue
+  21 target-badalne wale tool ab bhi ek baar ki haan se
+  agla alag target bina dabbe chala sakte the: open_url
+  (dusra link), open_app, skill_delete/skill_install,
+  cron_delete, session_export/import, alarm/timer/dial,
+  show_image/play_video, backup_restore, transcribe,
+  learning_delete, mcp_add/mcp_remove,
+  plugin_install/plugin_remove, kanban_delete,
+  goal_delete. Ab sab par `rememberApproval = false` —
+  har baar dabba. Sirf `backup_create` waisa hi hai
+  (koi arg nahi, har baar wahi kaam).
+- **Delete dabbe me asal matched cheez**: goal_delete aur
+  learning_delete naam/query ke hisse se milte hain —
+  dabbe me ab asal matched goal/seekh poori dikhti hai
+  (na mile toh woh bhi saaf). cron_delete me sirf id ke
+  bajaye asal title + poora prompt dikhta hai.
+  LearningStore me `find()` nikala, delete wahi use
+  karta hai (dabbe me jo dikha, wahi hatega).
+- versionCode 75 / 0.75.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 677 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** chat design chunav / agla step guide —
+wahi sabse upar hai. Guide mile bina naya UI code nahi;
+peeche ke jaal-fix hi chalte rahenge.

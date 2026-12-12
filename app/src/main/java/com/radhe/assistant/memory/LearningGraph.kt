@@ -211,15 +211,22 @@ object LearningStore {
         return scored.map { it.first }
     }
 
-    @Synchronized
-    fun delete(context: Context, query: String): Learning? {
+    /** Query se asal matched seekh (delete wahi hatayega). */
+    fun find(context: Context, query: String): Learning? =
+        findIn(load(context), query)
+
+    private fun findIn(items: List<Learning>, query: String): Learning? {
         val q = query.trim().lowercase()
         if (q.isBlank()) return null
-        val items = load(context)
-        val target = items.firstOrNull { it.topic.lowercase() == q }
+        return items.firstOrNull { it.topic.lowercase() == q }
             ?: items.firstOrNull { q in it.topic.lowercase() }
             ?: items.firstOrNull { q in it.lesson.lowercase() }
-            ?: return null
+    }
+
+    @Synchronized
+    fun delete(context: Context, query: String): Learning? {
+        val items = load(context)
+        val target = findIn(items, query) ?: return null
         return if (save(context, items.filter { it.id != target.id })) {
             target
         } else {
@@ -317,14 +324,25 @@ class LearningDeleteTool(private val context: Context) : Tool {
     override val name = "learning_delete"
     override val description = "Ek seekh hamesha ke liye hatao."
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
     override val parametersJson =
         "{\"type\":\"object\",\"properties\":{" +
             "\"query\":{\"type\":\"string\",\"description\":\"Vishay ya seekh ka hissa\"}" +
             "},\"required\":[\"query\"]}"
 
-    override fun approvalSummary(argsJson: String): String =
-        "Seekh hatani hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "query").ifBlank { "?" }
+    override fun approvalSummary(argsJson: String): String {
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
+        val item = LearningStore.find(context, query)
+        return if (item == null) {
+            "Seekh hatani hai (is query ki koi seekh nahi mili): " +
+                query.ifBlank { "?" }
+        } else {
+            "Yeh seekh hamesha ke liye hatani hai:\n\n" + describe(item)
+        }
+    }
 
     override suspend fun run(argsJson: String): String {
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")

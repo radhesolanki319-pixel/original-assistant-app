@@ -45,6 +45,10 @@ class TranscribeFileTool(
             """"required":["path"]}"""
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val model = ToolArgs.string(args, "model").trim()

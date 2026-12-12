@@ -69,6 +69,10 @@ class OpenUrlTool(private val context: Context) : Tool {
             "\"description\":\"Kholne wala link\"}},\"required\":[\"url\"]}"
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String =
         "Browser me link kholna hai: " +
             ToolArgs.string(ToolArgs.parse(argsJson), "url")
@@ -97,6 +101,10 @@ class OpenAppTool(private val context: Context) : Tool {
         "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"," +
             "\"description\":\"App ka naam\"}},\"required\":[\"name\"]}"
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         "App kholna hai: " + ToolArgs.string(ToolArgs.parse(argsJson), "name")

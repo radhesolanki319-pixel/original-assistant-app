@@ -406,6 +406,10 @@ class McpAddTool(context: Context) : Tool {
             "\"required\":[\"name\",\"url\"]}"
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         return "MCP server '${ToolArgs.string(args, "name")}' " +
@@ -479,6 +483,10 @@ class McpRemoveTool(context: Context) : Tool {
         "{\"type\":\"object\",\"properties\":{" +
             "\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}"
     override val needsApproval = true
+
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         "MCP server '${ToolArgs.string(ToolArgs.parse(argsJson), "name")}' " +

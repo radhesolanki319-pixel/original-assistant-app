@@ -252,6 +252,10 @@ class KanbanDeleteTool(context: Context) : Tool {
             "\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}"
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", 0L)
         val card = KanbanStore.load(appContext).firstOrNull { it.id == id }

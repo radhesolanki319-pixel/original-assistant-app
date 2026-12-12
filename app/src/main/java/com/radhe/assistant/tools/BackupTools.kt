@@ -204,6 +204,10 @@ class BackupRestoreTool(private val context: Context) : Tool {
             """"name":{"type":"string"}},"required":["name"]}"""
     override val needsApproval = true
 
+    // Har baar ka target/args alag hota hai — ek baar ki
+    // haan se agla bina dabbe nahi chalega.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String =
         "Backup wapas lana hai (maujooda data badal jayega): " +
             ToolArgs.string(ToolArgs.parse(argsJson), "name")
