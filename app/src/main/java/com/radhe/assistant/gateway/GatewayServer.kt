@@ -102,40 +102,92 @@ object GatewayServer {
             val path = parts[1].substringBefore("?")
             val query = parts[1].substringAfter("?", "")
 
-            var contentLength = 0
+            var contentLength: Long? = null
+            var chunked = false
             var authorization = ""
             var signature = ""
             var headerLines = 0
             while (true) {
-                val line = readLineBytes(input) ?: break
+                // Header khatm hue bina connection kat jaye toh
+                // aadhi request par kaam nahi hoga.
+                val line = readLineBytes(input)
+                    ?: throw HttpBadRequest(400, "Header adhoora hai.")
                 if (line.isEmpty()) break
                 // Header ginati seema-band: bina seema ke dheere-
                 // dheere header bhejna thread ko hamesha phasa
                 // sakta tha.
-                if (++headerLines > MAX_HEADER_LINES) return
+                if (++headerLines > MAX_HEADER_LINES) {
+                    throw HttpBadRequest(400, "Header bahut zyada hain.")
+                }
                 val lower = line.lowercase()
                 when {
-                    lower.startsWith("content-length:") ->
-                        contentLength =
-                            line.substringAfter(":").trim().toIntOrNull() ?: 0
+                    lower.startsWith("content-length:") -> {
+                        val value = line.substringAfter(":").trim()
+                            .toLongOrNull()
+                        // Galat/negative lambai chup-chaap 0 nahi
+                        // banti; do alag lambaiyan smuggling jaal
+                        // hain — dono par saaf mana.
+                        if (value == null || value < 0) {
+                            throw HttpBadRequest(
+                                400, "Content-Length galat hai."
+                            )
+                        }
+                        if (contentLength != null &&
+                            contentLength != value
+                        ) {
+                            throw HttpBadRequest(
+                                400, "Content-Length do baar alag hai."
+                            )
+                        }
+                        contentLength = value
+                    }
+                    lower.startsWith("transfer-encoding:") -> {
+                        val value = line.substringAfter(":").trim()
+                            .lowercase()
+                        if (value == "chunked") {
+                            chunked = true
+                        } else {
+                            throw HttpBadRequest(
+                                400, "Transfer-Encoding samajh nahi aaya."
+                            )
+                        }
+                    }
                     lower.startsWith("authorization:") ->
                         authorization = line.substringAfter(":").trim()
                     lower.startsWith("x-hub-signature-256:") ->
                         signature = line.substringAfter(":").trim()
                 }
             }
-            val bodyBytes = if (contentLength > 0) {
-                val wanted = contentLength.coerceAtMost(MAX_BODY_CHARS)
-                val buffer = ByteArray(wanted)
-                var read = 0
-                while (read < wanted) {
-                    val n = input.read(buffer, read, wanted - read)
-                    if (n < 0) break
-                    read += n
+            // Chunked + Content-Length ek saath = framing uljhan
+            // (tunnel/proxy ke peeche smuggling) — mana.
+            if (chunked && contentLength != null) {
+                throw HttpBadRequest(
+                    400, "Chunked aur Content-Length dono aaye."
+                )
+            }
+            val bodyBytes = when {
+                chunked -> readChunkedBody(input)
+                contentLength == null || contentLength == 0L ->
+                    ByteArray(0)
+                contentLength > MAX_BODY_BYTES ->
+                    // Badi body chup-chaap kaatna JSON aur
+                    // WhatsApp signature dono bigadta tha.
+                    throw HttpBadRequest(413, "Body bahut badi hai.")
+                else -> {
+                    val wanted = contentLength.toInt()
+                    val buffer = ByteArray(wanted)
+                    var read = 0
+                    while (read < wanted) {
+                        val n = input.read(buffer, read, wanted - read)
+                        if (n < 0) {
+                            throw HttpBadRequest(
+                                400, "Body adhoori aayi."
+                            )
+                        }
+                        read += n
+                    }
+                    buffer
                 }
-                buffer.copyOf(read)
-            } else {
-                ByteArray(0)
             }
             val body = String(bodyBytes, StandardCharsets.UTF_8)
 
@@ -169,6 +221,8 @@ object GatewayServer {
                 else ->
                     respond(client, 404, errorJson("Darwaza nahi mila: $method $path"))
             }
+        } catch (bad: HttpBadRequest) {
+            respond(client, bad.code, errorJson(bad.message ?: "Request galat hai."))
         } catch (ignored: Throwable) {
             // Ek kharab connection server ko nahi girayega.
         } finally {
@@ -179,18 +233,87 @@ object GatewayServer {
         }
     }
 
-    /** Ek line kachche byte se (CRLF tak), seema ke saath. */
+    /** Galat framing wali request — jawab code ke saath mana. */
+    private class HttpBadRequest(val code: Int, message: String) :
+        Exception(message)
+
+    /**
+     * Ek line kachche byte se (CRLF tak), seema ke saath.
+     * null = line shuru hue bina saaf EOF. Seema se lambi line
+     * ya beech me kata EOF framing bigad deta hai (bache byte
+     * agla header/body ban jate) — isliye mana, kata jawab nahi.
+     */
     private fun readLineBytes(input: BufferedInputStream): String? {
         val bytes = java.io.ByteArrayOutputStream()
-        while (bytes.size() < MAX_LINE_BYTES) {
+        while (true) {
             val b = input.read()
             if (b < 0) {
-                return if (bytes.size() == 0) null else bytes.toString("UTF-8")
+                if (bytes.size() == 0) return null
+                throw HttpBadRequest(400, "Request beech me kat gayi.")
             }
             if (b == '\n'.code) break
-            if (b != '\r'.code) bytes.write(b)
+            if (b != '\r'.code) {
+                bytes.write(b)
+                if (bytes.size() > MAX_LINE_BYTES) {
+                    throw HttpBadRequest(400, "Ek line bahut lambi hai.")
+                }
+            }
         }
         return bytes.toString("UTF-8")
+    }
+
+    /**
+     * Chunked body (kuch client/tunnel aise bhejte hain) —
+     * kul seema wahi jo Content-Length wali body ki hai.
+     * Har tukde ka aakar hex me, phir utne byte, phir CRLF;
+     * 0 wale tukde ke baad trailer header seema-band.
+     */
+    private fun readChunkedBody(input: BufferedInputStream): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        while (true) {
+            val sizeLine = readLineBytes(input)
+                ?: throw HttpBadRequest(400, "Chunked body adhoori hai.")
+            val size = sizeLine.substringBefore(";").trim()
+                .toLongOrNull(16)
+            if (size == null || size < 0) {
+                throw HttpBadRequest(400, "Chunk ka aakar galat hai.")
+            }
+            if (size == 0L) {
+                var trailers = 0
+                while (true) {
+                    val trailer = readLineBytes(input)
+                        ?: throw HttpBadRequest(
+                            400, "Chunked body adhoori hai."
+                        )
+                    if (trailer.isEmpty()) break
+                    if (++trailers > MAX_HEADER_LINES) {
+                        throw HttpBadRequest(
+                            400, "Trailer header bahut zyada hain."
+                        )
+                    }
+                }
+                return out.toByteArray()
+            }
+            if (size > MAX_BODY_BYTES - out.size()) {
+                throw HttpBadRequest(413, "Body bahut badi hai.")
+            }
+            var left = size.toInt()
+            val buffer = ByteArray(minOf(left, 8192))
+            while (left > 0) {
+                val n = input.read(buffer, 0, minOf(left, buffer.size))
+                if (n < 0) {
+                    throw HttpBadRequest(400, "Chunked body adhoori hai.")
+                }
+                out.write(buffer, 0, n)
+                left -= n
+            }
+            // Tukde ke baad CRLF lazmi hai.
+            val cr = input.read()
+            val lf = input.read()
+            if (cr != '\r'.code || lf != '\n'.code) {
+                throw HttpBadRequest(400, "Chunk ke baad CRLF nahi aaya.")
+            }
+        }
     }
 
     private fun chat(
@@ -204,18 +327,24 @@ object GatewayServer {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
         }
-        val stream = try {
-            JSONObject(body).optBoolean("stream", false)
+        val request = try {
+            JSONObject(body)
         } catch (ignored: Throwable) {
-            false
+            respond(client, 400, errorJson("JSON galat hai."))
+            return
         }
+        val stream = request.optBoolean("stream", false)
         val userText = try {
-            val messages = JSONObject(body).optJSONArray("messages") ?: JSONArray()
+            val messages = request.optJSONArray("messages") ?: JSONArray()
             var last = ""
-            for (i in 0 until minOf(messages.length(), 100)) {
+            // Aakhri 100 message scan karo — pehle 100 scan
+            // karne se lambi baatcheet me purana user message
+            // dohra chal jata tha, taaza wala chhoot jata tha.
+            val start = maxOf(0, messages.length() - 100)
+            for (i in start until messages.length()) {
                 val message = messages.optJSONObject(i) ?: continue
                 if (message.optString("role") == "user") {
-                    last = message.optString("content")
+                    last = messageText(message)
                 }
             }
             last.trim().take(MAX_USER_CHARS)
@@ -381,6 +510,31 @@ object GatewayServer {
         respond(client, if (reply.isEmpty()) 202 else 200, reply)
     }
 
+    /**
+     * Ek message ka text: content saada string bhi ho sakta
+     * hai aur OpenAI aakar ke tukdo ki suchi bhi
+     * ([{"type":"text","text":"..."}]). Suchi ko kachcha JSON
+     * bankar agent tak jana galat tha; null content "null"
+     * shabd bhi nahi banna chahiye. Tasveer wale tukde yaha
+     * nahi padhe jate (gateway text darwaza hai).
+     */
+    internal fun messageText(message: JSONObject): String {
+        val content = message.opt("content") ?: return ""
+        if (content is String) return content
+        if (content !is JSONArray) return ""
+        val out = StringBuilder()
+        for (i in 0 until minOf(content.length(), 20)) {
+            val part = content.optJSONObject(i) ?: continue
+            val type = part.optString("type")
+            if (type == "text" || type == "input_text") {
+                if (out.isNotEmpty()) out.append("\n")
+                out.append(part.optString("text"))
+                if (out.length >= MAX_USER_CHARS) break
+            }
+        }
+        return out.toString().take(MAX_USER_CHARS)
+    }
+
     private fun errorJson(message: String): String =
         JSONObject().put(
             "error", JSONObject().put("message", message)
@@ -389,7 +543,18 @@ object GatewayServer {
     private fun respond(client: Socket, code: Int, json: String) {
         try {
             val bytes = json.toByteArray(StandardCharsets.UTF_8)
-            val head = "HTTP/1.1 $code OK\r\n" +
+            val reason = when (code) {
+                200 -> "OK"
+                202 -> "Accepted"
+                400 -> "Bad Request"
+                401 -> "Unauthorized"
+                403 -> "Forbidden"
+                404 -> "Not Found"
+                413 -> "Payload Too Large"
+                504 -> "Gateway Timeout"
+                else -> "OK"
+            }
+            val head = "HTTP/1.1 $code $reason\r\n" +
                 "Content-Type: application/json; charset=utf-8\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 "Connection: close\r\n\r\n"
@@ -410,7 +575,7 @@ object GatewayServer {
         )
     }
 
-    private const val MAX_BODY_CHARS = 200_000
+    private const val MAX_BODY_BYTES = 200_000
     private const val MAX_USER_CHARS = 32_000
     private const val MAX_LINE_BYTES = 8192
     private const val MAX_HEADER_LINES = 64

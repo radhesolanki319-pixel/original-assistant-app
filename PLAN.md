@@ -2312,3 +2312,56 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** khaali chat images me se chunav / agla
 step guide — wahi sabse upar hai. Guide mile bina naya
 UI code nahi; peeche ke jaal-fix hi chalte rahenge.
+
+## 72. Gateway framing + pairing suraksha (v71, 2026-12-12 19:03 run)
+
+Guide/chunav pending hai, isliye UI bilkul nahi chhua gaya
+(khaali kaali screen waisi hi). Peeche ke audit me jaal
+mile aur band kiye (Antigravity se dusri rai bhi li gayi —
+wahi jaal pakde):
+
+- **Gateway body framing pakki**: badi body chup-chaap katne
+  ke bajaye 413 (kata JSON/WhatsApp signature bigadta tha);
+  galat/negative/do-alag Content-Length par 400; chunked
+  Transfer-Encoding ab padha jata hai (kul seema wahi 200 KB,
+  trailer seema-band), chunked + Content-Length ek saath
+  mana (smuggling jaal); adhoori body/header aur seema se
+  lambi line par bhi saaf 400 — bache byte agla header/body
+  nahi bante. Jawab me sahi HTTP shabd (401 Unauthorized
+  aadi, pehle sab "OK" tha).
+- **Gateway chat sahi message padhta hai**: aakhri 100
+  message scan (pehle 100 scan se lambi baatcheet me purana
+  user message dohra chal sakta tha); content tukdo ki suchi
+  ([{"type":"text",...}]) se asal text judta hai, kachcha
+  JSON agent tak nahi jata; null content "null" shabd nahi
+  banta; toota JSON par saaf 400.
+- **Pairing code surakshit**: SecureRandom se banta hai
+  (pehle aam random); tijori likhai fail ho toh bhi dikha
+  code yaad me wahi rehta hai jo darwaza jaanchta hai
+  (pehle har baar naya ban sakta tha); pairing todna bhi
+  ab ek-ek karke (synchronized).
+- **Settings/tijori seema-band**: provider URL/model/channel
+  id aadi fieldon ki lambai seema (galti se chipkaya bada
+  text prefs nahi phulayega; seemayein asal value se kahin
+  badi); tijori me hadd-bada rahasya rakha hi nahi jata aur
+  restore se aayi hadd-badi band value khulti nahi.
+- **Chat message seema**: 100,000 akshar se bada message
+  imaandar mana (DB/model/history nahi phulta; badi cheez
+  attachment se) — bahar ke darwaze pehle se 32k band the,
+  chat wala raasta khula tha.
+- versionCode 71 / 0.71.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; UI
+  wahi khaali hai, guide ke baad wale build ke saath
+  jayega).
+
+**Jaanch:** saari 76 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 676 classes, sirf purani warnings.
+Chunked body ka alag test pass 8/8 (saada, extension +
+trailer, galat aakar, adhoora, CRLF gayab, 413, khaali,
+hex bada akshar). Saaf key grep: 0 hits. CI APK push
+ke baad.
+
+**WAITING_USER:** khaali chat images me se chunav / agla
+step guide — wahi sabse upar hai. Guide mile bina naya
+UI code nahi; peeche ke jaal-fix hi chalte rahenge.

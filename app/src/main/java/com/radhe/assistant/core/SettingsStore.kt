@@ -25,6 +25,11 @@ class SettingsStore(context: Context) {
     @Volatile private var cachedGatewayToken = ""
     @Volatile private var cachedWhatsappVerify = ""
 
+    // Pairing code yaad me bhi: tijori likhai fail ho toh bhi
+    // Settings me dikha code wahi rahe jo darwaza jaanchta hai
+    // (pehle har baar naya code ban sakta tha).
+    private val cachedPairCodes = mutableMapOf<String, String>()
+
     init {
         migratePlainKeyIfAny()
     }
@@ -59,11 +64,30 @@ class SettingsStore(context: Context) {
         return fresh
     }
 
+    /** Pairing code surakshit andaz se (SecureRandom), aam random nahi. */
+    private fun newPairCode(): String =
+        (100000 + java.security.SecureRandom().nextInt(900000)).toString()
+
+    @Synchronized
+    private fun pairCode(slot: String, plainKey: String): String {
+        cachedPairCodes[slot]?.let { return it }
+        val code = vaultToken(slot, plainKey) { newPairCode() }
+        cachedPairCodes[slot] = code
+        return code
+    }
+
+    @Synchronized
+    private fun rotatePairCode(slot: String, plainKey: String): String {
+        val code = rotateVaultToken(slot, plainKey) { newPairCode() }
+        cachedPairCodes[slot] = code
+        return code
+    }
+
     var providerUrl: String
         get() = prefs.getString(KEY_PROVIDER_URL, "") ?: ""
         set(value) {
             if (value.isNotBlank()) {
-                prefs.edit().putString(KEY_PROVIDER_URL, value.trim()).apply()
+                prefs.edit().putString(KEY_PROVIDER_URL, value.trim().take(2048)).apply()
             }
         }
 
@@ -71,7 +95,7 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_MODEL, "") ?: ""
         set(value) {
             if (value.isNotBlank()) {
-                prefs.edit().putString(KEY_MODEL, value.trim()).apply()
+                prefs.edit().putString(KEY_MODEL, value.trim().take(256)).apply()
             }
         }
 
@@ -106,7 +130,7 @@ class SettingsStore(context: Context) {
     var providerKindId: String
         get() = prefs.getString(KEY_PROVIDER_KIND, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_PROVIDER_KIND, value.trim()).apply()
+            prefs.edit().putString(KEY_PROVIDER_KIND, value.trim().take(32)).apply()
         }
 
     /** Asal prakar: user chunav jeetega, warna URL se pehchan. */
@@ -165,14 +189,15 @@ class SettingsStore(context: Context) {
     /** Pairing code — pehli baar banta hai, Settings me dikhta hai. */
     @Synchronized
     fun telegramPairCode(): String =
-        vaultToken(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR) { (100000..999999).random().toString() }
+        pairCode(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR)
 
     /** Naya pairing code (pairing ke baad purana bekaar). */
     @Synchronized
     fun rotateTelegramPairCode(): String =
-        rotateVaultToken(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR) { (100000..999999).random().toString() }
+        rotatePairCode(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR)
 
     /** Pairing todo — malik hatao, naya code banao. */
+    @Synchronized
     fun resetTelegramPairing() {
         telegramAllowedChatId = 0L
         rotateTelegramPairCode()
@@ -194,31 +219,32 @@ class SettingsStore(context: Context) {
     var discordChannelId: String
         get() = prefs.getString(KEY_DISCORD_CHANNEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_DISCORD_CHANNEL, value.trim()).apply()
+            prefs.edit().putString(KEY_DISCORD_CHANNEL, value.trim().take(64)).apply()
         }
 
     /** Malik ka Discord user id; khaali = pairing baki. */
     var discordOwnerId: String
         get() = prefs.getString(KEY_DISCORD_OWNER, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_DISCORD_OWNER, value.trim()).apply()
+            prefs.edit().putString(KEY_DISCORD_OWNER, value.trim().take(128)).apply()
         }
 
     /** Aakhri padha message id — dohra jawab na jaye. */
     var discordLastMessageId: String
         get() = prefs.getString(KEY_DISCORD_LAST, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_DISCORD_LAST, value.trim()).apply()
+            prefs.edit().putString(KEY_DISCORD_LAST, value.trim().take(128)).apply()
         }
 
     @Synchronized
     fun discordPairCode(): String =
-        vaultToken(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR) { (100000..999999).random().toString() }
+        pairCode(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR)
 
     @Synchronized
     fun rotateDiscordPairCode(): String =
-        rotateVaultToken(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR) { (100000..999999).random().toString() }
+        rotatePairCode(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR)
 
+    @Synchronized
     fun resetDiscordPairing() {
         discordOwnerId = ""
         rotateDiscordPairCode()
@@ -237,31 +263,32 @@ class SettingsStore(context: Context) {
     var slackChannelId: String
         get() = prefs.getString(KEY_SLACK_CHANNEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_SLACK_CHANNEL, value.trim()).apply()
+            prefs.edit().putString(KEY_SLACK_CHANNEL, value.trim().take(64)).apply()
         }
 
     /** Malik ka Slack user id; khaali = pairing baki. */
     var slackOwnerId: String
         get() = prefs.getString(KEY_SLACK_OWNER, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_SLACK_OWNER, value.trim()).apply()
+            prefs.edit().putString(KEY_SLACK_OWNER, value.trim().take(128)).apply()
         }
 
     /** Aakhri padhe message ka ts — dohra jawab na jaye. */
     var slackLastTs: String
         get() = prefs.getString(KEY_SLACK_LAST, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_SLACK_LAST, value.trim()).apply()
+            prefs.edit().putString(KEY_SLACK_LAST, value.trim().take(128)).apply()
         }
 
     @Synchronized
     fun slackPairCode(): String =
-        vaultToken(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR) { (100000..999999).random().toString() }
+        pairCode(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR)
 
     @Synchronized
     fun rotateSlackPairCode(): String =
-        rotateVaultToken(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR) { (100000..999999).random().toString() }
+        rotatePairCode(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR)
 
+    @Synchronized
     fun resetSlackPairing() {
         slackOwnerId = ""
         rotateSlackPairCode()
@@ -277,7 +304,7 @@ class SettingsStore(context: Context) {
     var auxModel: String
         get() = prefs.getString(KEY_AUX_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_AUX_MODEL, value.trim()).apply()
+            prefs.edit().putString(KEY_AUX_MODEL, value.trim().take(256)).apply()
         }
 
     /** Peeche ke kaam ka model: chhota chuna ho toh woh, warna asal. */
@@ -324,7 +351,7 @@ class SettingsStore(context: Context) {
     var moaModels: String
         get() = prefs.getString(KEY_MOA_MODELS, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_MOA_MODELS, value.trim()).apply()
+            prefs.edit().putString(KEY_MOA_MODELS, value.trim().take(1024)).apply()
         }
 
     /**
@@ -336,7 +363,7 @@ class SettingsStore(context: Context) {
     var imageModel: String
         get() = prefs.getString(KEY_IMAGE_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_IMAGE_MODEL, value.trim()).apply()
+            prefs.edit().putString(KEY_IMAGE_MODEL, value.trim().take(256)).apply()
         }
 
     /**
@@ -348,7 +375,7 @@ class SettingsStore(context: Context) {
     var transcriptionModel: String
         get() = prefs.getString(KEY_TRANSCRIPTION_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, value.trim()).apply()
+            prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, value.trim().take(256)).apply()
         }
 
     /**
@@ -360,7 +387,7 @@ class SettingsStore(context: Context) {
     var videoModel: String
         get() = prefs.getString(KEY_VIDEO_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_VIDEO_MODEL, value.trim()).apply()
+            prefs.edit().putString(KEY_VIDEO_MODEL, value.trim().take(256)).apply()
         }
 
     /** MoA ke liye model suchi: di gayi, warna asal+chhota. */
@@ -388,7 +415,7 @@ class SettingsStore(context: Context) {
     /** Jagane wala shabd; khaali ho toh asal "hey jenna". */
     var wakePhrase: String
         get() = prefs.getString(KEY_WAKE_PHRASE, "") ?: ""
-        set(value) { prefs.edit().putString(KEY_WAKE_PHRASE, value.trim()).apply() }
+        set(value) { prefs.edit().putString(KEY_WAKE_PHRASE, value.trim().take(64)).apply() }
 
     fun wakePhraseOrDefault(): String =
         wakePhrase.ifBlank { "hey jenna" }
@@ -419,7 +446,7 @@ class SettingsStore(context: Context) {
     var whatsappPhoneNumberId: String
         get() = prefs.getString(KEY_WHATSAPP_PHONE_ID, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_WHATSAPP_PHONE_ID, value.trim()).apply()
+            prefs.edit().putString(KEY_WHATSAPP_PHONE_ID, value.trim().take(64)).apply()
         }
 
     /** Malik ka number (sirf ank, desh code ke saath); khaali = sab ignore. */
@@ -427,14 +454,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_WHATSAPP_OWNER, "") ?: ""
         set(value) {
             prefs.edit().putString(
-                KEY_WHATSAPP_OWNER, value.filter { it.isDigit() }
+                KEY_WHATSAPP_OWNER, value.filter { it.isDigit() }.take(20)
             ).apply()
         }
 
     /** Aakhri padha message id — Meta dohra bheje toh dohra jawab na jaye. */
     var whatsappLastMessageId: String
         get() = prefs.getString(KEY_WHATSAPP_LAST, "") ?: ""
-        set(value) { prefs.edit().putString(KEY_WHATSAPP_LAST, value.trim()).apply() }
+        set(value) { prefs.edit().putString(KEY_WHATSAPP_LAST, value.trim().take(128)).apply() }
 
     /** Webhook verify token — pehli baar banta hai, Meta dashboard me dalna hai. */
     @Synchronized
@@ -485,14 +512,14 @@ class SettingsStore(context: Context) {
     var jennaMood: String
         get() = prefs.getString(KEY_JENNA_MOOD, "normal") ?: "normal"
         set(value) {
-            prefs.edit().putString(KEY_JENNA_MOOD, value.trim()).apply()
+            prefs.edit().putString(KEY_JENNA_MOOD, value.trim().take(32)).apply()
         }
 
     /** Bridge mailbox repo (owner/repo); khaali = asal jenna-bridge. */
     var bridgeRepo: String
         get() = prefs.getString(KEY_BRIDGE_REPO, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_BRIDGE_REPO, value.trim()).apply()
+            prefs.edit().putString(KEY_BRIDGE_REPO, value.trim().take(256)).apply()
         }
 
     fun bridgeRepoOrDefault(): String =
@@ -521,14 +548,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_CLOUD_WORKER_URL, "") ?: ""
         set(value) {
             prefs.edit().putString(
-                KEY_CLOUD_WORKER_URL, value.trim().trimEnd('/')
+                KEY_CLOUD_WORKER_URL, value.trim().trimEnd('/').take(2048)
             ).apply()
         }
 
     /** Skin ka naam (Phase 9); khaali = asal dark. */
     var skinId: String
         get() = prefs.getString(KEY_SKIN, "") ?: ""
-        set(value) { prefs.edit().putString(KEY_SKIN, value.trim()).apply() }
+        set(value) { prefs.edit().putString(KEY_SKIN, value.trim().take(64)).apply() }
 
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =

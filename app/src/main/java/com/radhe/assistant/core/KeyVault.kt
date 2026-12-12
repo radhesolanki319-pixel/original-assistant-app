@@ -30,6 +30,11 @@ class KeyVault(context: Context) {
     /** Key rakho (encrypt karke). Khaali value purani key nahi mitati. */
     fun put(secret: String, slot: String = SLOT_MAIN) {
         if (secret.isBlank()) return
+        // Hadd se bada rahasya (galti se chipkaya poora page)
+        // tijori/prefs nahi phulayega; asal key/token isse
+        // kahin chhote hote hain. Kata hua rahasya rakhna
+        // galat hota, isliye pura mana.
+        if (secret.trim().length > MAX_SECRET_CHARS) return
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey())
@@ -49,6 +54,13 @@ class KeyVault(context: Context) {
         return try {
             val cipherText = prefs.getString(cipherKey(slot), null) ?: return ""
             val iv = prefs.getString(ivKey(slot), null) ?: return ""
+            // Restore/chhed-chhad se aayi hadd-badi value
+            // Base64 kholkar memory nahi phulayegi.
+            if (cipherText.length > MAX_CIPHER_CHARS ||
+                iv.length > MAX_IV_CHARS
+            ) {
+                return ""
+            }
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
                 Cipher.DECRYPT_MODE,
@@ -114,5 +126,8 @@ class KeyVault(context: Context) {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
+        private const val MAX_SECRET_CHARS = 16_384
+        private const val MAX_CIPHER_CHARS = 32_768
+        private const val MAX_IV_CHARS = 256
     }
 }

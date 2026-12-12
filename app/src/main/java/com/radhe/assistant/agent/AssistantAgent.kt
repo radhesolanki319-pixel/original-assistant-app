@@ -181,6 +181,19 @@ class AssistantAgent(
         attachmentName: String? = null,
         attachmentText: String? = null
     ): String {
+        // Hadd-bada chipkaya message DB/model/history teeno
+        // phula deta tha (bahar ke darwaze 32k par band the,
+        // chat wala raasta khula tha). Badi file attachment
+        // se bhejni hai; yaha imaandar mana, chup-chaap kata
+        // message model ko nahi jayega.
+        if (userText.length > MAX_USER_TEXT_CHARS) {
+            val hint = "Message bahut lamba hai " +
+                "(${userText.length} akshar, seema " +
+                "$MAX_USER_TEXT_CHARS). Badi cheez file " +
+                "attachment se bhej do, ya tukdo me bhejo."
+            onDelta(hint)
+            return hint
+        }
         val baseUrl = settings.providerUrl
         val model = settings.model
         val apiKey = settings.apiKey
@@ -991,6 +1004,7 @@ class AssistantAgent(
         private const val ROLE_USER = "user"
         private const val ROLE_ASSISTANT = "assistant"
         private const val HISTORY_LIMIT = 40
+        private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8
         private const val MAX_TOOL_RESULT_CHARS = 12_000
         private const val SUMMARY_TIMEOUT_MS = 30_000L
