@@ -4969,3 +4969,53 @@ Phone saboot par fix pehle; UI badlav sirf user ke
 guide se.
 Agla audit nishana: screen ghumne (rotation) par frame
 aakar, phir naya audit.
+
+## 131. Screen ghumne par frame aakar (v135, 2026-12-14 01:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §130 ka agla nishana band:
+screen ghumne (rotation) par frame aakar.
+
+- **Ghumav par capture aakar badalta hai**
+  (`service/ScreenVisionService.kt`): pehle virtual
+  display shuruaat ke aakar par atka rehta tha — phone
+  aada karne par (reel/video/game, wahi asal istemal)
+  frame khade aakar me sikuda/kata aata, akshar padhe
+  nahi jate, ilaaj sirf band-chalu tha. Ab display
+  badlav (sab Android) + content-resize callback
+  (Android 14+, ek-app capture ki khidki bhi) par naya
+  ImageReader + virtual display resize — consent dobara
+  nahi khulta. Content callback aa jaye toh wahi asal
+  aakar hai (portrait-locked app aade phone par bhi
+  khada rehta hai; display raasta use puri screen par
+  nahi kheenchega).
+- **Purana frame nayi screen nahi banega**: aakar badalte
+  hi rakha frame + pending frame saaf, throttle reset —
+  naya frame turant banta hai, tab tak mangne wala
+  intezaar karta hai (photo bina andaza kabhi nahi).
+- **Band/resize takraav jaal** (Antigravity dusri rai se
+  pakde gaye): band aur resize ek taale me (aadhe band
+  sansadhan par resize / reader leak nahi), band ke baad
+  khatam hua encode frame wapas nahi rakhta, virtual
+  display bante-bante aaya aakar-badlav yaad rakh kar
+  bante hi lagta hai, stop ka check-set atomic.
+- **Row-padding jaal**: kuch phone par rowStride chhota
+  aaye toh padding rinatmak bankar har frame chup-chaap
+  gir jata tha — ab seema-band.
+- versionCode 135 / 0.135.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 0 error, 737 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya build
+lagne par screen vision parakh (§128) — khaas taur par
+screen chalu karke phone aada karke "screen dekho"
+(frame sahi aakar me aaya ya sikuda), ruki screen, aur
+band-chalu dobara. Phone saboot par fix pehle; UI
+badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai (screen-vision wali suchi ab band).

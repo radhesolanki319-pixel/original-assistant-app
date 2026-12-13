@@ -22,6 +22,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.Base64
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.ui.JennaActivity
@@ -46,8 +47,23 @@ object ScreenVision {
     }
 
     internal fun putFrame(base64: String) {
+        // Band hone ke baad khatam hua purana encode frame
+        // wapas na rakhe — band matlab frame saaf.
+        if (!running) return
         frameBase64 = base64
         frameAtMs = System.currentTimeMillis()
+    }
+
+    /**
+     * Rakha frame hatao (screen ghumi / aakar badla) —
+     * purane aakar ka frame nayi screen bankar na jaye.
+     * Naya frame resize ke turant baad banta hai; tab tak
+     * mangne wala intezaar karta hai (photo bina andaza
+     * kabhi nahi).
+     */
+    internal fun clearFrame() {
+        frameBase64 = null
+        frameAtMs = 0L
     }
 
     internal fun stopped() {
@@ -119,6 +135,25 @@ class ScreenVisionService : Service() {
     // hi nahi tha (purana frame taaza bankar jata tha).
     private var pendingImage: Image? = null
     private val pendingScheduled = AtomicBoolean(false)
+    // Chal raha capture aakar: screen ghume toh isi se
+    // tulna karke virtual display ka aakar badla jata hai.
+    @Volatile private var captureWidth = 0
+    @Volatile private var captureHeight = 0
+    @Volatile private var captureDensity = 0
+    // Content-resize callback ek baar aa jaye toh aakar
+    // ka asal wahi hai (Android 14+): ek-app capture me
+    // aakar khidki ka hota hai, aur ghumav par bhi wahi
+    // callback aata hai. Tab display-listener wala
+    // raasta chup rehta hai, warna woh aakar wapas puri
+    // screen par kheench sakta tha (portrait-locked app
+    // aade phone par bhi khada hi rehta hai).
+    @Volatile private var contentCallbackSeen = false
+    private var displayListener: DisplayManager.DisplayListener? = null
+    // Virtual display bante-bante aaya content-resize:
+    // yaad rakho, bante hi laga do — warna pehla aakar
+    // (jaise split-screen ek-app capture) chhut jata tha.
+    private var pendingResizeWidth = 0
+    private var pendingResizeHeight = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -144,9 +179,11 @@ class ScreenVisionService : Service() {
             // service band hi nahi hoti thi (stopVision
             // pehle se true dekh kar laut jata tha) aur
             // purani projection/virtual display leak hoti thi.
-            generation++
-            stopping = false
-            releaseResources()
+            synchronized(this) {
+                generation++
+                stopping = false
+                releaseResources()
+            }
             // Android 14 niyam: pehle mediaProjection type ke
             // saath foreground, phir projection maango.
             createChannel()
@@ -167,6 +204,19 @@ class ScreenVisionService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Phone ki asal screen ka aakar (w, h, density). */
+    private fun realSize(): Triple<Int, Int, Int> {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+            .defaultDisplay.getRealMetrics(metrics)
+        return Triple(
+            metrics.widthPixels.coerceAtLeast(320),
+            metrics.heightPixels.coerceAtLeast(320),
+            metrics.densityDpi
+        )
+    }
+
     private fun startProjection(resultCode: Int, data: Intent) {
         val manager = getSystemService(
             Context.MEDIA_PROJECTION_SERVICE
@@ -174,9 +224,17 @@ class ScreenVisionService : Service() {
         val proj = manager.getMediaProjection(resultCode, data)
             ?: throw IllegalStateException("projection nahi mila")
         projection = proj
+        val myGeneration = generation
+        // Handler pehle: frame, display badlav aur content
+        // resize — teeno ek hi thread par, aapas me takraav
+        // nahi (pending frame / reader badalna surakshit).
+        val handlerThread = HandlerThread("screen-vision")
+        handlerThread.start()
+        thread = handlerThread
+        val h = Handler(handlerThread.looper)
+        handler = h
         // Android 14: callback pehle darj, warna virtual
         // display bante hi SecurityException.
-        val myGeneration = generation
         proj.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 // User ne system se band kiya — saaf band karo.
@@ -184,25 +242,38 @@ class ScreenVisionService : Service() {
                 // ko na mare.
                 if (myGeneration == generation) stopVision()
             }
-        }, null)
 
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        (getSystemService(Context.WINDOW_SERVICE) as WindowManager)
-            .defaultDisplay.getRealMetrics(metrics)
-        val width = metrics.widthPixels.coerceAtLeast(320)
-        val height = metrics.heightPixels.coerceAtLeast(320)
-        val density = metrics.densityDpi
+            // Android 14+: pakde hue hisse ka aakar badla
+            // (screen ghumi, ya ek-app capture ki khidki
+            // badli). Purane Android par yeh bulaya hi
+            // nahi jata — wahan display listener kaam karta
+            // hai. Aakar puri screen se alag ho toh yahi
+            // asal aakar hai (partial capture).
+            override fun onCapturedContentResize(
+                width: Int, height: Int
+            ) {
+                try {
+                    if (width >= 320 && height >= 320) {
+                        contentCallbackSeen = true
+                    }
+                    resizeCapture(
+                        width, height, captureDensity,
+                        myGeneration
+                    )
+                } catch (ignored: Throwable) {}
+            }
+        }, h)
+
+        val (width, height, density) = realSize()
+        captureWidth = width
+        captureHeight = height
+        captureDensity = density
+        contentCallbackSeen = false
 
         val reader = ImageReader.newInstance(
             width, height, PixelFormat.RGBA_8888, 2
         )
         imageReader = reader
-        val handlerThread = HandlerThread("screen-vision")
-        handlerThread.start()
-        thread = handlerThread
-        val h = Handler(handlerThread.looper)
-        handler = h
         reader.setOnImageAvailableListener({ r ->
             try { onFrame(r) } catch (ignored: Throwable) {}
         }, h)
@@ -213,7 +284,108 @@ class ScreenVisionService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface, null, null
         ) ?: throw IllegalStateException("virtual display nahi bana")
+        // Bante-bante aaya aakar-badlav ab laga do.
+        synchronized(this) {
+            val pw = pendingResizeWidth
+            val ph = pendingResizeHeight
+            pendingResizeWidth = 0
+            pendingResizeHeight = 0
+            if (pw > 0 && ph > 0) {
+                resizeCapture(pw, ph, captureDensity, myGeneration)
+            }
+        }
+
+        // Screen ghumne par aakar badlo: pehle virtual
+        // display shuruaat ke aakar par atka rehta tha —
+        // phone aada karne par (reel/video/game) frame
+        // khada aakar me sikuda/kata aata tha, akshar
+        // padhe nahi jate the, aur ilaaj sirf band-chalu
+        // tha. Partial capture me yeh raasta chup rehta
+        // hai (content callback aa chuka ho), wahan wahi asal hai.
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                try {
+                    if (displayId != Display.DEFAULT_DISPLAY) return
+                    if (contentCallbackSeen) return
+                    val (w, hh, d) = realSize()
+                    resizeCapture(w, hh, d, myGeneration)
+                } catch (ignored: Throwable) {}
+            }
+        }
+        displayListener = listener
+        try {
+            (getSystemService(Context.DISPLAY_SERVICE)
+                as DisplayManager)
+                .registerDisplayListener(listener, h)
+        } catch (ignored: Throwable) {
+            // Listener na lage toh bhi vision chalegi —
+            // sirf ghumav par aakar purana rahega.
+            displayListener = null
+        }
         ScreenVision.started { stopVision() }
+    }
+
+    /**
+     * Capture ka aakar badlo (screen ghumi / khidki badli).
+     * Naya ImageReader naye aakar ka, virtual display wahi
+     * — projection dobara nahi mangna padta, consent phir
+     * nahi khulta. Purana rakha frame saaf: ulta/sikuda
+     * frame nayi screen bankar kabhi na jaye; resize ke
+     * turant baad naya frame banta hai.
+     */
+    private fun resizeCapture(
+        width: Int, height: Int, density: Int, gen: Int
+    ) {
+        if (width < 320 || height < 320) return
+        synchronized(this) {
+            if (stopping || gen != generation) return
+            val display = virtualDisplay ?: run {
+                pendingResizeWidth = width
+                pendingResizeHeight = height
+                return
+            }
+            if (width == captureWidth &&
+                height == captureHeight
+            ) return
+            val h = handler ?: return
+            val newReader = try {
+                ImageReader.newInstance(
+                    width, height, PixelFormat.RGBA_8888, 2
+                )
+            } catch (ignored: Throwable) {
+                return
+            }
+            newReader.setOnImageAvailableListener({ r ->
+                try { onFrame(r) } catch (ignored: Throwable) {}
+            }, h)
+            try {
+                display.resize(
+                    width, height,
+                    if (density > 0) density else captureDensity
+                )
+                display.setSurface(newReader.surface)
+            } catch (ignored: Throwable) {
+                // Aakar na badle toh purana capture chalta
+                // rahe — vision band karna isse bura hai.
+                try { newReader.close() } catch (ignored2: Throwable) {}
+                return
+            }
+            val oldReader = imageReader
+            imageReader = newReader
+            captureWidth = width
+            captureHeight = height
+            if (density > 0) captureDensity = density
+            // Purane aakar ka pending frame ab bekaar hai.
+            try { pendingImage?.close() } catch (ignored: Throwable) {}
+            pendingImage = null
+            pendingScheduled.set(false)
+            // Naya frame throttle me na atke.
+            lastEncodeAt = 0L
+            ScreenVision.clearFrame()
+            try { oldReader?.close() } catch (ignored: Throwable) {}
+        }
     }
 
     private fun onFrame(reader: ImageReader) {
@@ -222,6 +394,10 @@ class ScreenVisionService : Service() {
         } catch (ignored: Throwable) {
             null
         } ?: return
+        if (stopping) {
+            try { image.close() } catch (ignored: Throwable) {}
+            return
+        }
         val now = System.currentTimeMillis()
         // Lagatar taaza frame: 250ms se tez encode phone
         // garam karega. Par throttle me aaya frame phenkna
@@ -257,13 +433,20 @@ class ScreenVisionService : Service() {
     }
 
     private fun encodeFrame(image: Image) {
+        val gen = generation
         try {
             lastEncodeAt = System.currentTimeMillis()
             val plane = image.planes.firstOrNull() ?: return
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * image.width
+            // Kuch phone par rowStride ummeed se chhota aa
+            // sakta hai — tab padding rinatmak bankar bitmap
+            // chaudaai hi bigaad deta tha aur har frame
+            // chup-chaap gir jata tha.
+            val rowPadding =
+                (rowStride - pixelStride * image.width)
+                    .coerceAtLeast(0)
             val bitmapWidth = image.width +
                 if (pixelStride > 0) rowPadding / pixelStride else 0
             val bitmap = Bitmap.createBitmap(
@@ -286,9 +469,13 @@ class ScreenVisionService : Service() {
             }
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, 60, out)
-            ScreenVision.putFrame(
-                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            )
+            if (!stopping && gen == generation) {
+                ScreenVision.putFrame(
+                    Base64.encodeToString(
+                        out.toByteArray(), Base64.NO_WRAP
+                    )
+                )
+            }
             if (scaled !== cropped) scaled.recycle()
             if (cropped !== bitmap) cropped.recycle()
             bitmap.recycle()
@@ -301,8 +488,25 @@ class ScreenVisionService : Service() {
     }
 
     /** Sansadhan saaf (band karne par bhi, dobara shuruaat par bhi). */
-    private fun releaseResources() {
+    private fun releaseResources() = synchronized(this) {
+        // Pura band ek taale me: dusri thread par chalta
+        // resizeCapture aadhe band sansadhan par kaam na
+        // kare aur naya reader band ke baad leak na ho.
         ScreenVision.stopped()
+        displayListener?.let { listener ->
+            try {
+                (getSystemService(Context.DISPLAY_SERVICE)
+                    as DisplayManager)
+                    .unregisterDisplayListener(listener)
+            } catch (ignored: Throwable) {}
+        }
+        displayListener = null
+        contentCallbackSeen = false
+        pendingResizeWidth = 0
+        pendingResizeHeight = 0
+        captureWidth = 0
+        captureHeight = 0
+        captureDensity = 0
         synchronized(this) {
             try { pendingImage?.close() } catch (ignored: Throwable) {}
             pendingImage = null
@@ -320,10 +524,12 @@ class ScreenVisionService : Service() {
     }
 
     private fun stopVision() {
-        if (stopping) return
-        stopping = true
-        generation++
-        releaseResources()
+        synchronized(this) {
+            if (stopping) return
+            stopping = true
+            generation++
+            releaseResources()
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
