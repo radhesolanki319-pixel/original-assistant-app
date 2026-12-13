@@ -13,6 +13,21 @@ import com.radhe.assistant.providers.ProviderKind
  *   Phase 0 ki saaf-text wali key mile toh use tijori me le jakar
  *   saaf wali mita dete hain (migration, ek baar).
  */
+/**
+ * Ek turn ke liye provider ki ek-saath li gayi tasveer.
+ * Turn chalte samay user Settings badal de toh backup key
+ * naye provider ki purane host par nahi jayegi, aur client
+ * prakar bhi usi pate ka rahega jis par key ja rahi hai.
+ */
+data class ProviderSnapshot(
+    val url: String,
+    val model: String,
+    val apiKey: String,
+    val kind: ProviderKind,
+    val backupKeys: List<String>,
+    val auxModel: String
+)
+
 class SettingsStore(context: Context) {
 
     private val prefs = context.applicationContext
@@ -150,7 +165,7 @@ class SettingsStore(context: Context) {
     var providerUrl: String
         get() = prefs.getString(KEY_PROVIDER_URL, "") ?: ""
         set(value) {
-            if (value.isNotBlank()) {
+            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
                 prefs.edit().putString(KEY_PROVIDER_URL, value.trim().take(2048)).apply()
             }
         }
@@ -158,7 +173,7 @@ class SettingsStore(context: Context) {
     var model: String
         get() = prefs.getString(KEY_MODEL, "") ?: ""
         set(value) {
-            if (value.isNotBlank()) {
+            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
                 prefs.edit().putString(KEY_MODEL, value.trim().take(256)).apply()
             }
         }
@@ -166,10 +181,26 @@ class SettingsStore(context: Context) {
     var apiKey: String
         get() = vault.get()
         set(value) {
-            if (value.isNotBlank()) {
+            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
                 vault.put(value.trim())
             }
         }
+
+    /**
+     * Provider ki saari cheezein ek taale me ek saath —
+     * aadhi purani aadhi nayi haalat kabhi nahi milegi.
+     * Likhne wale setter bhi wahi taala lete hain.
+     */
+    fun providerSnapshot(): ProviderSnapshot = synchronized(SHARED_LOCK) {
+        ProviderSnapshot(
+            url = providerUrl,
+            model = model,
+            apiKey = apiKey,
+            kind = providerKind(),
+            backupKeys = backupApiKeys(),
+            auxModel = auxModelOrMain()
+        )
+    }
 
     /**
      * Gateway server ka token — pehli baar banta hai, phir wahi
@@ -193,7 +224,9 @@ class SettingsStore(context: Context) {
     var providerKindId: String
         get() = prefs.getString(KEY_PROVIDER_KIND, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_PROVIDER_KIND, value.trim().take(32)).apply()
+            synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_PROVIDER_KIND, value.trim().take(32)).apply()
+            }
         }
 
     /** Asal prakar: user chunav jeetega, warna URL se pehchan. */
@@ -208,7 +241,7 @@ class SettingsStore(context: Context) {
     var backupApiKey: String
         get() = vault.get(KeyVault.SLOT_BACKUP)
         set(value) {
-            if (value.isNotBlank()) {
+            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
                 vault.put(value.trim(), KeyVault.SLOT_BACKUP)
             }
         }
@@ -230,12 +263,24 @@ class SettingsStore(context: Context) {
     }
 
 
-    /** Telegram bot token — tijori me, khaali save purana nahi mitata. */
+    /**
+     * Telegram bot token — tijori me, khaali save purana nahi
+     * mitata. Token BADLE (naya bot) toh purani pairing aur
+     * offset naye bot par nahi chalenge: malik bina pair kiye
+     * naya bot nahi chala payega, aur purana offset naye bot
+     * ke shuru ke message chup-chaap chhod sakta tha. Wahi
+     * token dobara save karne par kuch nahi badalta.
+     */
     var telegramBotToken: String
         get() = vault.get(KeyVault.SLOT_TELEGRAM)
         set(value) {
-            if (value.isNotBlank()) {
-                vault.put(value.trim(), KeyVault.SLOT_TELEGRAM)
+            val clean = value.trim()
+            if (clean.isBlank()) return
+            val old = vault.get(KeyVault.SLOT_TELEGRAM)
+            vault.put(clean, KeyVault.SLOT_TELEGRAM)
+            if (old.isNotBlank() && old != clean) {
+                telegramOffset = 0L
+                resetTelegramPairing()
             }
         }
 
@@ -275,15 +320,29 @@ class SettingsStore(context: Context) {
     var discordBotToken: String
         get() = vault.get(KeyVault.SLOT_DISCORD)
         set(value) {
-            if (value.isNotBlank()) {
-                vault.put(value.trim(), KeyVault.SLOT_DISCORD)
+            val clean = value.trim()
+            if (clean.isBlank()) return
+            val old = vault.get(KeyVault.SLOT_DISCORD)
+            vault.put(clean, KeyVault.SLOT_DISCORD)
+            // Naya bot = nayi pairing, purana cursor bhi saaf
+            // (Telegram wala hi niyam).
+            if (old.isNotBlank() && old != clean) {
+                discordLastMessageId = ""
+                resetDiscordPairing()
             }
         }
 
     var discordChannelId: String
         get() = prefs.getString(KEY_DISCORD_CHANNEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_DISCORD_CHANNEL, value.trim().take(64)).apply()
+            val clean = value.trim().take(64)
+            val old = discordChannelId
+            prefs.edit().putString(KEY_DISCORD_CHANNEL, clean).apply()
+            // Channel badla toh purane channel ka cursor naye
+            // channel ke purane-id wale message chhod deta.
+            if (old.isNotBlank() && old != clean) {
+                discordLastMessageId = ""
+            }
         }
 
     /** Malik ka Discord user id; khaali = pairing baki. */
@@ -320,15 +379,29 @@ class SettingsStore(context: Context) {
     var slackBotToken: String
         get() = vault.get(KeyVault.SLOT_SLACK)
         set(value) {
-            if (value.isNotBlank()) {
-                vault.put(value.trim(), KeyVault.SLOT_SLACK)
+            val clean = value.trim()
+            if (clean.isBlank()) return
+            val old = vault.get(KeyVault.SLOT_SLACK)
+            vault.put(clean, KeyVault.SLOT_SLACK)
+            // Naya bot = nayi pairing, purana cursor bhi saaf
+            // (Telegram wala hi niyam).
+            if (old.isNotBlank() && old != clean) {
+                slackLastTs = ""
+                resetSlackPairing()
             }
         }
 
     var slackChannelId: String
         get() = prefs.getString(KEY_SLACK_CHANNEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_SLACK_CHANNEL, value.trim().take(64)).apply()
+            val clean = value.trim().take(64)
+            val old = slackChannelId
+            prefs.edit().putString(KEY_SLACK_CHANNEL, clean).apply()
+            // Channel badla toh purana ts naye channel ke
+            // message chhod deta.
+            if (old.isNotBlank() && old != clean) {
+                slackLastTs = ""
+            }
         }
 
     /** Malik ka Slack user id; khaali = pairing baki. */
@@ -370,7 +443,9 @@ class SettingsStore(context: Context) {
     var auxModel: String
         get() = prefs.getString(KEY_AUX_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_AUX_MODEL, value.trim().take(256)).apply()
+            synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_AUX_MODEL, value.trim().take(256)).apply()
+            }
         }
 
     /** Peeche ke kaam ka model: chhota chuna ho toh woh, warna asal. */

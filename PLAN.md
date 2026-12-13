@@ -4187,3 +4187,50 @@ Telegram token badalne par offset/owner reset, gateway jawab
 bhejna fail par kho jana, provider snapshot race (backup key
 purane host par), bada jawab DB seema, terminal background
 dabbe me dikhana + deadline.
+
+## 115. Bot token badle toh nayi pairing + provider tasveer + bada jawab DB seema (v119, 2026-12-13 17:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §114 ke bache audit nishano me
+se teen band kiye:
+
+- **Bot token badalne par purani pairing nahi chalegi**
+  (`core/SettingsStore.kt`): Telegram/Discord/Slack token
+  badle (naya bot) toh malik pairing khatam, naya pairing
+  code, aur purana cursor/offset saaf — pehle purana malik
+  bina pair kiye naya bot chala sakta tha aur purana
+  offset/cursor naye bot/channel ke shuru ke message
+  chup-chaap chhod sakta tha. Discord/Slack channel badalne
+  par bhi cursor saaf. Wahi token/channel dobara save
+  karne par kuch nahi badalta (Settings har save par wahi
+  value bhejta hai).
+- **Provider ki ek-saath tasveer** (`ProviderSnapshot`):
+  turn shuru me URL/model/key/prakar/backup-key/chhota-model
+  ek taale me ek saath liye jate hain; likhne wale setter
+  bhi wahi taala lete hain. Pehle backup key aur client
+  prakar turn ke beech me dobara padhe jate the — user
+  beech-turn Settings badal de toh naye provider ki backup
+  key purane host par ja sakti thi. Ab poora turn (saar,
+  naam, review samet) ek hi jodi par chalta hai.
+- **Bada jawab DB me seema-band** (`memory/SessionStore.kt`):
+  stream seema 8M akshar hai aur utni badi ek row padhne
+  par CursorWindow phat sakta tha — history har baar
+  girti. Ab yaad me 200k akshar tak, note ke saath kata;
+  chat me dikha poora jawab waisa hi rehta hai.
+- versionCode 119 / 0.119.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — 718 classes, sirf purani warnings. Saaf key
+grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (verified, bache hue): MCP/plugin tool
+description anumati dabbe me, backup checkpoint rahasya,
+gateway jawab bhejna fail par kho jana, terminal
+background dabbe me dikhana + deadline.

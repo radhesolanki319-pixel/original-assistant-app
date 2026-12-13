@@ -118,6 +118,7 @@ class SessionStore(context: Context) {
         private const val MAX_EXPORT_MESSAGES_PER_SESSION = 2_000
         private const val MAX_IMPORT_MESSAGES = 10_000
         private const val MAX_IMPORT_CONTENT_CHARS = 50_000
+        private const val MAX_STORED_CONTENT_CHARS = 200_000
 
         // Export apni hi import seemaon ke andar rahega, warna
         // apni banayi copy wapas import hi nahi hoti thi
@@ -212,9 +213,23 @@ class SessionStore(context: Context) {
         newId
     }
 
-    /** Message yaad me rakho. Galti chup-chaap niglo. */
+    /**
+     * Message yaad me rakho. Galti chup-chaap niglo.
+     * Hadd se bada jawab DB me kata rakha jata hai (note ke
+     * saath): stream seema 8M akshar hai, utni badi ek row
+     * padhne par CursorWindow phat sakta tha aur history
+     * har baar girti. Chat me dikha poora jawab waisa hi
+     * rehta hai; kata sirf yaad wala hissa hai.
+     */
     suspend fun saveMessage(sessionId: Long?, role: String, content: String) {
         if (sessionId == null || content.isBlank()) return
+        val stored = if (content.length > MAX_STORED_CONTENT_CHARS) {
+            content.take(MAX_STORED_CONTENT_CHARS) +
+                "\n\n[Note: yeh jawab bahut lamba tha, yaad me " +
+                "shuru ka hissa rakha hai.]"
+        } else {
+            content
+        }
         quietly {
             // Chat beech me mit gayi ho (peeche ka turn chal
             // raha tha) toh anath message nahi bachega —
@@ -222,7 +237,7 @@ class SessionStore(context: Context) {
             if (dao.sessionById(sessionId) != null) {
                 dao.insertMessage(
                     MessageEntity(
-                        sessionId = sessionId, role = role, content = content
+                        sessionId = sessionId, role = role, content = stored
                     )
                 )
                 dao.touchSession(sessionId, System.currentTimeMillis())

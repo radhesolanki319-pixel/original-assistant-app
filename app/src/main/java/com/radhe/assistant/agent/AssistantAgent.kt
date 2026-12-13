@@ -208,9 +208,14 @@ class AssistantAgent(
             onDelta(hint)
             return hint
         }
-        val baseUrl = settings.providerUrl
-        val model = settings.model
-        val apiKey = settings.apiKey
+        // Provider ki ek-saath tasveer: turn chalte samay
+        // Settings badle toh bhi yeh turn ek hi provider/
+        // key-jodi par chalega — backup key galat host par
+        // kabhi nahi jayegi.
+        val snap = settings.providerSnapshot()
+        val baseUrl = snap.url
+        val model = snap.model
+        val apiKey = snap.apiKey
         if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
             val hint = "Abhi main taiyaar nahi hu. Settings me apna provider, " +
                 "model aur key daal do — phir asal jawab dungi."
@@ -267,7 +272,7 @@ class AssistantAgent(
         )
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
         // fail ho toh Tier 1. Taaza turns poore rehte hain.
-        val turns = fitHistory(sessionId, history, baseUrl, apiKey, onStatus)
+        val turns = fitHistory(sessionId, history, snap, onStatus)
             // Anthropic/Gemini pehla message user maangte hain.
             // History assistant se shuru ho (import, pehla user
             // message mita, ruke turn ka nishan akela) toh har
@@ -351,7 +356,7 @@ class AssistantAgent(
             moodResolved = false
             val result = try {
                 streamWithBackupKey(
-                    baseUrl, apiKey, model, messages, roundToolSpecs, onStatus
+                    snap, messages, roundToolSpecs, onStatus
                 ) { piece -> onPiece(piece) }
             } catch (error: ModelCallException) {
                 // Kuch model badi tool suchi/schema par 400/422
@@ -385,7 +390,7 @@ class AssistantAgent(
                 onStatus("Tool suchi par server atka, saada tareeke se phir koshish karti hu…")
                 try {
                     streamWithBackupKey(
-                        baseUrl, apiKey, model, messages, roundToolSpecs, onStatus
+                        snap, messages, roundToolSpecs, onStatus
                     ) { piece -> onPiece(piece) }
                 } catch (retryError: ModelCallException) {
                     val retryMessage = retryError.message ?: ""
@@ -458,10 +463,10 @@ class AssistantAgent(
                 sessions.saveMessage(sessionId, ROLE_ASSISTANT, finalText)
                 if (history.isEmpty()) {
                     nameSessionInBackground(
-                        sessionId, userText, finalText, baseUrl, apiKey
+                        sessionId, userText, finalText, snap
                     )
                 }
-                reviewInBackground(userText, finalText, baseUrl, apiKey)
+                reviewInBackground(userText, finalText, snap)
                 return finalText
             }
 
@@ -535,8 +540,7 @@ class AssistantAgent(
     private suspend fun fitHistory(
         sessionId: Long?,
         history: List<com.radhe.assistant.memory.MessageEntity>,
-        baseUrl: String,
-        apiKey: String,
+        snap: com.radhe.assistant.core.ProviderSnapshot,
         onStatus: (String) -> Unit
     ): List<ContextCompressor.Turn> {
         val all = history
@@ -619,7 +623,7 @@ class AssistantAgent(
                 }.take(SUMMARY_INPUT_CHARS)
         }
         val modelSummary = try {
-            auxCall(baseUrl, apiKey, summaryInput, SUMMARY_TIMEOUT_MS)
+            auxCall(snap, summaryInput, SUMMARY_TIMEOUT_MS)
         } finally {
             try {
                 onStatus("")
@@ -679,8 +683,7 @@ class AssistantAgent(
         sessionId: Long?,
         userText: String,
         answerText: String,
-        baseUrl: String,
-        apiKey: String
+        snap: com.radhe.assistant.core.ProviderSnapshot
     ) {
         if (sessionId == null) return
         try {
@@ -688,7 +691,7 @@ class AssistantAgent(
                 auxMutex.withLock {
                 try {
                     val title = auxCall(
-                        baseUrl, apiKey,
+                        snap,
                         "Is baatcheet ka chhota naam banao — adhiktam 6 " +
                             "shabd, usi bhasha me jis me user bola. Sirf " +
                             "naam likho, koi nishan ya bhoomika nahi.\n\n" +
@@ -726,8 +729,7 @@ class AssistantAgent(
     private fun reviewInBackground(
         userText: String,
         answerText: String,
-        baseUrl: String,
-        apiKey: String
+        snap: com.radhe.assistant.core.ProviderSnapshot
     ) {
         try {
             if (!settings.backgroundReview) return
@@ -737,7 +739,7 @@ class AssistantAgent(
                 auxMutex.withLock {
                 try {
                     val extracted = auxCall(
-                        baseUrl, apiKey,
+                        snap,
                         "Neeche ek baatcheet hai. Us me se sirf woh " +
                             "pakki baatein nikalo jo aage ke kaam me " +
                             "yaad rakhne layak hain: user ki pasand/" +
@@ -854,17 +856,16 @@ class AssistantAgent(
      * ki cancellation aage jati hai.
      */
     private suspend fun auxCall(
-        baseUrl: String,
-        apiKey: String,
+        snap: com.radhe.assistant.core.ProviderSnapshot,
         prompt: String,
         timeoutMs: Long
     ): String? {
         return try {
             withTimeoutOrNull(timeoutMs) {
-                val client = clientFor(settings.providerKind())
+                val client = clientFor(snap.kind)
                 val text = StringBuilder()
                 client.streamChat(
-                    baseUrl, apiKey, settings.auxModelOrMain(),
+                    snap.url, snap.apiKey, snap.auxModel,
                     listOf(ChatMessage(role = ROLE_USER, content = prompt)),
                     emptyList()
                 ) { piece -> text.append(piece) }
@@ -884,20 +885,20 @@ class AssistantAgent(
      * kyunki doosri koshish sirf khaali haal me hoti hai.
      */
     private suspend fun streamWithBackupKey(
-        baseUrl: String,
-        apiKey: String,
-        model: String,
+        snap: com.radhe.assistant.core.ProviderSnapshot,
         messages: List<ChatMessage>,
         toolSpecs: List<ToolSpec>,
         onStatus: (String) -> Unit,
         onDelta: (String) -> Unit
     ): ChatResult {
-        val client = clientFor(settings.providerKind())
-        val pool = try {
-            settings.backupApiKeys().filter { it != apiKey }
-        } catch (ignored: Throwable) {
-            emptyList()
-        }
+        val baseUrl = snap.url
+        val apiKey = snap.apiKey
+        val model = snap.model
+        val client = clientFor(snap.kind)
+        // Backup key bhi turn-shuru ki tasveer se — beech me
+        // Settings badle toh naye provider ki key is purane
+        // host par kabhi nahi jayegi.
+        val pool = snap.backupKeys.filter { it != apiKey }
         val hasBackup = pool.isNotEmpty()
         var streamedAny = false
         try {
