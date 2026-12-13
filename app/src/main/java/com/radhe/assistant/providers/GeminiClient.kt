@@ -245,7 +245,12 @@ class GeminiClient : ModelClient {
                                 } else {
                                     "{}"
                                 },
-                                argumentsValid = valid
+                                argumentsValid = valid,
+                                // Gemini 3: signature agle round
+                                // me echo lazmi, warna 400.
+                                thoughtSignature = part["thoughtSignature"]
+                                    ?.jsonPrimitive?.contentOrNull
+                                    ?.takeIf { it.length <= 2_000_000 }
                             )
                         )
                     }
@@ -374,6 +379,9 @@ class GeminiClient : ModelClient {
                                 }
                                 for (toolCall in message.toolCalls) {
                                     addJsonObject {
+                                        toolCall.thoughtSignature?.let {
+                                            put("thoughtSignature", it)
+                                        }
                                         putJsonObject("functionCall") {
                                             put("name", toolCall.name)
                                             put(

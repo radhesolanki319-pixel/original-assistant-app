@@ -57,7 +57,13 @@ data class ToolCall(
      * argumentsJson aisi haal me "{}" rakha jata hai taaki
      * history wapas bhejne par server 400 na de.
      */
-    val argumentsValid: Boolean = true
+    val argumentsValid: Boolean = true,
+    /**
+     * Gemini 3 ka thoughtSignature (functionCall part ke saath
+     * aata hai) — agle round me waisa hi wapas bhejna lazmi hai,
+     * warna server 400 deta hai. Dusre provider ise nahi chhute.
+     */
+    val thoughtSignature: String? = null
 ) {
     /** Kharab-args maang ka tool-natija (model ke liye). */
     fun invalidArgsResult(): String =

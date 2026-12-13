@@ -122,12 +122,42 @@ object DiscordGateway {
                     botUserId = me?.optString("id", "") ?: ""
                 }
                 val last = settings.discordLastMessageId
-                val path = "channels/$channel/messages?limit=20" +
-                    if (last.isNotBlank()) "&after=$last" else ""
-                val raw = getRaw(http, token, path)
-                if (raw == null) {
-                    // Fail (401/429/network): backoff reset nahi,
-                    // haal me wajah dikhegi — Telegram wala niyam.
+                // limit=20 par 20-se-zyada naye message kho jate
+                // the (cursor naye par kud jata, beech wale gayab).
+                // Ab 100 ke panne before= se peeche tak jodte hain
+                // jab tak purana nishan na mil jaye (adhiktam
+                // 10 panne = 1000 message; usse bada backlog ho
+                // toh beech ka hissa chhoot sakta hai).
+                val collected = mutableListOf<JSONObject>()
+                var beforeId: String? = null
+                var fetchFailed = false
+                var pages = 0
+                while (pages < 10) {
+                    val path = "channels/$channel/messages?limit=100" +
+                        (if (last.isNotBlank()) "&after=$last" else "") +
+                        (if (beforeId != null) "&before=$beforeId" else "")
+                    val raw = getRaw(http, token, path)
+                    if (raw == null) {
+                        fetchFailed = true
+                        break
+                    }
+                    val batch = JSONArray(raw)
+                    val batchList = (0 until batch.length())
+                        .mapNotNull { batch.optJSONObject(it) }
+                    if (batchList.isEmpty()) break
+                    collected.addAll(batchList)
+                    pages++
+                    if (batchList.size < 100 || last.isBlank()) break
+                    val oldest = batchList.minOfOrNull {
+                        it.optString("id", "0").toLongOrNull() ?: 0L
+                    } ?: 0L
+                    if (oldest <= (last.toLongOrNull() ?: 0L)) break
+                    beforeId = oldest.toString()
+                }
+                if (fetchFailed) {
+                    // Beech ka panna fail: aadha backlog chalaya
+                    // toh cursor kud kar bache message kho dega —
+                    // poora dobara laao, backoff ke saath.
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
                     try {
                         Thread.sleep(backoffMs)
@@ -139,11 +169,10 @@ object DiscordGateway {
                 backoffMs = 2_000L
                 lastError = ""
                 run {
-                    val messages = JSONArray(raw)
                     // Discord naye-se-purana deta hai; purane se
                     // naye ki taraf chalo taaki kram sahi rahe.
-                    val sorted = (maxOf(0, messages.length() - 20) until messages.length())
-                        .mapNotNull { messages.optJSONObject(it) }
+                    val sorted = collected
+                        .distinctBy { it.optString("id", "") }
                         .sortedBy { it.optString("id", "0").toLongOrNull() ?: 0L }
                     if (last.isBlank()) {
                         // Pehli baar: purani baat par jawab nahi,
@@ -339,14 +368,44 @@ object SlackGateway {
                     botUserId = me?.optString("user_id", "") ?: ""
                 }
                 val last = settings.slackLastTs
-                val params = JSONObject()
-                    .put("channel", channel)
-                    .put("limit", 20)
-                if (last.isNotBlank()) {
-                    params.put("oldest", last).put("inclusive", false)
+                // limit=20 par 20-se-zyada naye message kho jate
+                // the. Ab 100 ke panne next_cursor se peeche tak
+                // (adhiktam 10 panne = 1000; usse bada backlog ho
+                // toh beech ka hissa chhoot sakta hai).
+                val collected = mutableListOf<JSONObject>()
+                var cursor: String? = null
+                var fetchFailed = false
+                var pages = 0
+                while (pages < 10) {
+                    val params = JSONObject()
+                        .put("channel", channel)
+                        .put("limit", 100)
+                    if (last.isNotBlank()) {
+                        params.put("oldest", last).put("inclusive", false)
+                    }
+                    if (cursor != null) params.put("cursor", cursor)
+                    val result = call(http, token, "conversations.history", params)
+                    if (result == null) {
+                        fetchFailed = true
+                        break
+                    }
+                    val batch = result.optJSONArray("messages")
+                    if (batch != null) {
+                        for (i in 0 until batch.length()) {
+                            batch.optJSONObject(i)?.let { collected.add(it) }
+                        }
+                    }
+                    pages++
+                    if (last.isBlank() || !result.optBoolean("has_more", false)) {
+                        break
+                    }
+                    cursor = result.optJSONObject("response_metadata")
+                        ?.optString("next_cursor", "")
+                        ?.takeIf { it.isNotBlank() } ?: break
                 }
-                val result = call(http, token, "conversations.history", params)
-                if (result == null) {
+                if (fetchFailed) {
+                    // Aadha backlog nahi chalega — cursor kud kar
+                    // bache message kho dega. Poora dobara, backoff.
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
                     try {
                         Thread.sleep(backoffMs)
@@ -357,29 +416,26 @@ object SlackGateway {
                 }
                 backoffMs = 2_000L
                 lastError = ""
-                val messages = result.optJSONArray("messages")
-                if (messages != null) {
-                    val sorted = (maxOf(0, messages.length() - 20) until messages.length())
-                        .mapNotNull { messages.optJSONObject(it) }
-                        .sortedBy { it.optString("ts", "") }
-                    if (last.isBlank()) {
-                        sorted.lastOrNull()?.let {
-                            settings.slackLastTs = it.optString("ts", "")
-                        }
-                    } else {
-                        for (message in sorted) {
-                            try {
-                                handle(context, http, token, channel, message)
-                            } catch (error: Throwable) {
-                                CrashRecorder.record(
-                                    context, "SlackGateway.handle", error
-                                )
-                            } finally {
-                                // Cursor handle ke baad (Telegram
-                                // wala niyam).
-                                settings.slackLastTs =
-                                    message.optString("ts", last)
-                            }
+                val sorted = collected
+                    .distinctBy { it.optString("ts", "") }
+                    .sortedBy { it.optString("ts", "").toDoubleOrNull() ?: 0.0 }
+                if (last.isBlank()) {
+                    sorted.lastOrNull()?.let {
+                        settings.slackLastTs = it.optString("ts", "")
+                    }
+                } else {
+                    for (message in sorted) {
+                        try {
+                            handle(context, http, token, channel, message)
+                        } catch (error: Throwable) {
+                            CrashRecorder.record(
+                                context, "SlackGateway.handle", error
+                            )
+                        } finally {
+                            // Cursor handle ke baad (Telegram
+                            // wala niyam).
+                            settings.slackLastTs =
+                                message.optString("ts", last)
                         }
                     }
                 }

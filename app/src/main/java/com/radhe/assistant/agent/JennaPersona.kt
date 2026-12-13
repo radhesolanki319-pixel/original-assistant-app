@@ -98,12 +98,29 @@ object JennaPersona {
         ) {
             return "Aise shabd mat bolo na \uD83E\uDD7A Acha nahi lagta."
         }
+        // Bahut bada jawab (stream seema 8M akshar tak): poori
+        // dohraai jaanch quadratic hai — phone phans sakta hai.
+        // Kaam ka bada jawab waisa hi; casual ho toh sirf shuru
+        // ke hisse se pehle 3 vaakya.
+        if (out.length > 12_000) {
+            if (!casual) return out
+            val head = Regex("""[^.!?\u0964]+[.!?\u0964]+\s*""")
+                .findAll(out.take(4_000)).map { it.value }.toList()
+            return if (head.isEmpty()) out.take(4_000).trim()
+            else head.take(3).joinToString("").trim()
+        }
         val sentences = Regex("""[^.!?\u0964]+[.!?\u0964]+\s*|[^.!?\u0964]+$""")
             .findAll(out).map { it.value }.toList()
         if (sentences.size < 2) return out
         val kept = mutableListOf<String>()
         val keptWords = mutableListOf<Set<String>>()
-        for (sentence in sentences) {
+        for ((sentenceIndex, sentence) in sentences.withIndex()) {
+            // 300 se zyada vaakya: baaki bina jaanch judte hain
+            // (quadratic jaanch ki seema).
+            if (sentenceIndex >= 300) {
+                kept.add(sentence)
+                continue
+            }
             val words = sentence.lowercase()
                 .replace(Regex("""[^a-z0-9\u0900-\u097f ]"""), " ")
                 .split(Regex("""\s+"""))

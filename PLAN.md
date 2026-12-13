@@ -4044,3 +4044,49 @@ history me nishan (dohra side-effect rok), bade jawab par
 tidyReply seema, Slack polling me 20-se-zyada message
 kho jana, gateway mar jaye toh service se dobara uthana,
 browser_read par anumati.
+
+## 112. Gemini signature + Discord/Slack panne + tidyReply seema (v116, 2026-12-13 15:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §111 ke bache audit nishano me
+se teen band kiye:
+
+- **Gemini thoughtSignature echo** (`providers/GeminiClient.kt`,
+  `ToolCall.thoughtSignature`): Gemini 3 functionCall part ke
+  saath signature deta hai aur agle round me waisa hi wapas
+  maangta hai — na bhejo toh tool ke baad 400. Ab signature
+  pakad kar (2M akshar seema) agle round ke part me echo hota
+  hai. Dusre provider ise nahi chhute.
+- **Discord/Slack 20-se-zyada message nahi khoyenge**
+  (`gateway/ChatGateways.kt`): pehle limit=20 tha — 20 se
+  zyada naye message aayein toh cursor naye par kud jata aur
+  beech wale hamesha ke liye gayab. Ab 100 ke panne
+  (Discord before=, Slack next_cursor) peeche tak jodte hain,
+  adhiktam 10 panne = 1000 message; usse bada backlog ho toh
+  beech ka hissa chhoot sakta hai (imaandar seema). Beech ka
+  panna fail ho toh aadha backlog nahi chalta — poora dobara
+  backoff ke saath, taaki cursor kud kar kuch khoye nahi.
+- **tidyReply bade jawab par phone nahi phansayega**
+  (`agent/JennaPersona.kt`): stream seema 8M akshar tak hai
+  aur dohraai jaanch quadratic thi — bada jawab chat ko
+  phansa sakta tha. 12k se bada kaam-jawab waisa hi, casual
+  bada jawab shuru ke hisse se 3 vaakya, aur dohraai jaanch
+  pehle 300 vaakya tak seema-band.
+- versionCode 116 / 0.116.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 716 classes, sirf purani warnings.
+tidyReply alag test pass (20k vaakya wala jawab 354ms,
+casual simta, kaam-jawab pura). Saaf key grep: 0 hits.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (verified, bache hue): tool chalne ke
+baad cancel par history me nishan (dohra side-effect rok),
+gateway mar jaye toh service se dobara uthana,
+browser_read par anumati.
