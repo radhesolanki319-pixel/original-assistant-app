@@ -26,11 +26,18 @@ import javax.crypto.spec.SecretKeySpec
  *
  * Suraksha niyam (baaki darwazon wale hi):
  * - Verify token mile tabhi Meta ki jaanch (hub.challenge) pass.
- * - App secret dala ho toh X-Hub-Signature-256 jaanch lazmi;
- *   signature na mile/galat ho toh request radd.
+ * - App secret lazmi hai: bina secret ke signature jaanch
+ *   ho hi nahi sakti aur "from" number sirf body ka ek
+ *   field hai — koi bhi malik ka number likh kar nakli
+ *   message bhej sakta tha. Secret na ho toh darwaza band.
  * - Sirf malik ka number (Settings me dala hua). Baaki sab
  *   chup-chaap ignore — ajnabi ko jawab hi nahi.
- * - Message id se dohra rok (Meta dohra bhej sakta hai).
+ * - Ek webhook me aaye saare malik-message ek-ek karke
+ *   chalte hain (pehle sirf pehla uth ta tha, baaki kho
+ *   jate the; ajnabi pehle ho toh malik wala bhi kho jata).
+ * - Message id se dohra rok: chalte kaam ka daawa memory
+ *   me, pura hone par aakhri 30 id yaad me — process beech
+ *   me mare toh Meta ka dohra message phir chal sakega.
  * - Meta ko turant 200; agent turn peeche chalta hai.
  * - Khatarnak tool peeche anumati handler na hone se mana.
  * - Token sirf Authorization header me, URL me kabhi nahi.
@@ -46,6 +53,9 @@ object WhatsAppGateway {
                 "WhatsApp: malik ka number baki hai"
             settings.whatsappPhoneNumberId.isBlank() ->
                 "WhatsApp: phone number id baki hai"
+            settings.whatsappAppSecret.isBlank() ->
+                "WhatsApp: band (app secret Settings me dalo — " +
+                    "bina uske nakli message aa sakta hai)"
             else -> "WhatsApp: taiyaar (tunnel se webhook jodo)"
         }
     } catch (ignored: Throwable) {
@@ -84,29 +94,56 @@ object WhatsAppGateway {
         return try {
             val settings = AssistantApp.from(appContext).settings
             val secret = settings.whatsappAppSecret
-            if (secret.isNotBlank() &&
+            // Secret na ho toh signature jaanch mumkin nahi
+            // aur "from" sirf body ka field hai — nakli
+            // malik-message ka darwaza band rakho.
+            if (secret.isBlank() ||
                 !signatureOk(secret, body, signatureHeader)
             ) {
                 return false
             }
-            val incoming = parseIncoming(body) ?: return true
             val owner = settings.whatsappOwnerNumber
-            if (owner.isBlank() || incoming.from != owner) {
-                return true // ajnabi: chup-chaap ignore
+            if (owner.isBlank()) return true
+            val mine = parseIncoming(body)
+                .filter { it.from == owner }
+            if (mine.isEmpty()) return true // ajnabi: chup ignore
+            // Dohra rok: pura hue id yaad me hain, chalte hue
+            // ka daawa memory me. Daawa pehle (dohra webhook
+            // beech me aaye toh dusra turn nahi), pakki yaad
+            // handle ke BAAD (process beech me mare toh Meta
+            // ka dohra message khoya nahi jayega).
+            val fresh = synchronized(claimLock) {
+                val done = recentIds(settings).toSet()
+                val seen = mutableSetOf<String>()
+                val picked = mine.filter {
+                    it.id.isBlank() ||
+                        (it.id !in done && it.id !in claimedIds &&
+                            seen.add(it.id))
+                }
+                picked.forEach {
+                    if (it.id.isNotBlank()) claimedIds.add(it.id)
+                }
+                picked
             }
-            if (incoming.id.isNotBlank() &&
-                incoming.id == settings.whatsappLastMessageId
-            ) {
-                return true // dohra webhook, dohra jawab nahi
-            }
-            settings.whatsappLastMessageId = incoming.id
+            if (fresh.isEmpty()) return true
             Thread {
-                try {
-                    handleMessage(appContext, incoming.text)
-                } catch (error: Throwable) {
-                    CrashRecorder.record(
-                        appContext, "WhatsAppGateway.handle", error
-                    )
+                for (incoming in fresh) {
+                    var handled = false
+                    try {
+                        handleMessage(appContext, incoming.text)
+                        handled = true
+                    } catch (error: Throwable) {
+                        CrashRecorder.record(
+                            appContext, "WhatsAppGateway.handle", error
+                        )
+                    } finally {
+                        synchronized(claimLock) {
+                            claimedIds.remove(incoming.id)
+                            if (handled && incoming.id.isNotBlank()) {
+                                rememberId(settings, incoming.id)
+                            }
+                        }
+                    }
                 }
             }.apply { isDaemon = true; start() }
             true
@@ -115,15 +152,35 @@ object WhatsAppGateway {
         }
     }
 
+    private val claimLock = Any()
+    private val claimedIds = mutableSetOf<String>()
+
+    /** Pura hue aakhri id (purani ek-id wali value bhi chalegi). */
+    private fun recentIds(
+        settings: com.radhe.assistant.core.SettingsStore
+    ): List<String> = settings.whatsappLastMessageId
+        .split('\n').map { it.trim() }.filter { it.isNotBlank() }
+
+    private fun rememberId(
+        settings: com.radhe.assistant.core.SettingsStore,
+        id: String
+    ) {
+        val kept = (recentIds(settings) + id).distinct()
+            .takeLast(MAX_REMEMBERED_IDS)
+        settings.whatsappLastMessageId = kept.joinToString("\n")
+    }
+
     private data class Incoming(
         val id: String,
         val from: String,
         val text: String
     )
 
-    private fun parseIncoming(body: String): Incoming? {
+    /** Webhook ke saare text message (kul seema-band). */
+    private fun parseIncoming(body: String): List<Incoming> {
+        val out = mutableListOf<Incoming>()
         val root = JSONObject(body)
-        val entries = root.optJSONArray("entry") ?: return null
+        val entries = root.optJSONArray("entry") ?: return out
         for (i in 0 until minOf(entries.length(), 20)) {
             val changes = entries.optJSONObject(i)
                 ?.optJSONArray("changes") ?: continue
@@ -132,21 +189,24 @@ object WhatsAppGateway {
                     ?.optJSONObject("value") ?: continue
                 val messages = value.optJSONArray("messages") ?: continue
                 for (k in 0 until minOf(messages.length(), 20)) {
+                    if (out.size >= MAX_BATCH) return out
                     val message = messages.optJSONObject(k) ?: continue
                     if (message.optString("type") != "text") continue
                     val text = message.optJSONObject("text")
                         ?.optString("body")?.trim().orEmpty()
                     if (text.isBlank()) continue
-                    return Incoming(
-                        id = message.optString("id"),
-                        from = message.optString("from")
-                            .filter { it.isDigit() },
-                        text = text.take(32_000)
+                    out.add(
+                        Incoming(
+                            id = message.optString("id").take(256),
+                            from = message.optString("from")
+                                .filter { it.isDigit() },
+                            text = text.take(32_000)
+                        )
                     )
                 }
             }
         }
-        return null
+        return out
     }
 
     private fun handleMessage(context: Context, text: String) {
@@ -282,5 +342,7 @@ object WhatsAppGateway {
 
     private const val GRAPH_VERSION = "v21.0"
     private const val MAX_CHUNK = 4000
+    private const val MAX_BATCH = 20
+    private const val MAX_REMEMBERED_IDS = 30
     private const val TURN_TIMEOUT_MS = 10 * 60 * 1000L
 }

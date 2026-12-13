@@ -3659,3 +3659,73 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 105. Private-range SSRF + WhatsApp band-darwaza/batch + MCP token leak (v109, 2026-12-13 12:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Private pate asal me band** (`core/UrlGuard.kt`,
+  `tools/BrowserTools.kt` JS jaal): Java/Android ki
+  taiyaar jaanch IPv6 ULA (`fc00::/7`, ghar ke router ka
+  pata) aur CGNAT (`100.64/10`, Tailscale/ISP ke peeche
+  ke device) ko private nahi maanti — JDK par chala kar
+  pakka kiya, paancho jaanch false aayi. `web_fetch` par
+  anumati dabba bhi nahi hai, isliye page/prompt-injection
+  model se woh pata khulwa kar jawab padh sakta tha.
+  Ab byte-dar-byte CIDR jaanch: ULA, CGNAT, `0.0.0.0/8`,
+  `192.0.0.0/24`, TEST-NET hisse, `198.18/15`, `240/4`,
+  `2001:db8::/32`, NAT64 `64:ff9b::/96`, IPv4-mapped
+  IPv6 ke andar wala v4. Browser ke JS jaal me bhi wahi
+  v4 hisse jude (ULA wahan pehle se tha, CGNAT chhoota tha).
+- **WhatsApp darwaza fail-closed + batch poora**
+  (`gateway/WhatsAppGateway.kt`): app secret khaali ho
+  toh signature jaanch hoti hi nahi thi aur "from" sirf
+  body ka field hai — tunnel pate tak pahunchne wala koi
+  bhi malik ka number likh kar nakli message se agent
+  chala sakta tha, haal phir bhi "taiyaar" bolta tha.
+  Ab secret na ho toh webhook 403 aur haal me saaf
+  "band (app secret dalo)". Saath me ek webhook ke saare
+  malik-message ek-ek karke chalte hain (pehle sirf pehla
+  uth ta tha; ajnabi pehle ho toh malik wala bhi kho jata
+  tha, Meta ko 200 milne se dohra bhi nahi aata tha).
+  Dohra-rok: chalte kaam ka daawa memory me, pura hone
+  par aakhri 30 id yaad me (purani ek-id value bhi
+  chalegi) — process beech me mare toh dohra message
+  khoya nahi jayega, beech me aaye dohre se dusra turn
+  bhi nahi chalega.
+- **MCP dobara jodne par purana token naye pate par nahi**
+  (`mcp/Mcp.kt`): wahi naam naye URL aur khaali token se
+  dobara jodne par purana token tijori me pada rehta tha
+  aur agli tool call par naye (ajnabi) pate par Bearer
+  bankar chala jata tha; anumati dabba bhi kuch nahi
+  batata tha. Ab pata (scheme+host+port) badle aur naya
+  token na diya ho toh purana token saaf hota hai, saaf
+  na ho toh suchi wapas purani. Dabbe me teeno haal saaf
+  dikhte hain (naya token / wahi pata purana token /
+  pata badla token saaf). Wahi pata refresh par jaanch
+  me rakha token chalega (pehle token-wala server
+  refresh hi nahi hota tha); badle pate par jaanch me
+  bhi purana token kabhi nahi jayega.
+- versionCode 109 / 0.109.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 707 classes, sirf purani warnings.
+UrlGuard ka alag test chala: fd00::1/fc12::1/100.64.0.1/
+100.127.9.9/198.18.0.1/0.1.2.3/240.0.0.1/192.0.0.1/
+192.0.2.1/2001:db8::1/64:ff9b::... private, aur
+100.128.0.1/8.8.8.8/1.1.1.1/2606:4700:4700::1111 public
+— sab sahi. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (verified, bache hue): gateway start
+race (running bind ke baad set hota hai, dusra start jhoothi
+crash report + haal band dikha sakta hai), terminal kill
+sirf shell ko maarta hai bachche zinda, kharab-args tool
+call chup-chaap gayab, slow-drip server par callTimeout
+nahi, aadha session import par dohra retry.

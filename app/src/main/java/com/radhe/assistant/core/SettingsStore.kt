@@ -524,10 +524,18 @@ class SettingsStore(context: Context) {
             ).apply()
         }
 
-    /** Aakhri padha message id — Meta dohra bheje toh dohra jawab na jaye. */
+    /**
+     * Pura hue aakhri WhatsApp message id (line-dar-line,
+     * aakhri 30) — Meta dohra bheje toh dohra jawab na jaye.
+     * Purani ek-id wali value bhi waisi hi padhi jati hai.
+     */
     var whatsappLastMessageId: String
         get() = prefs.getString(KEY_WHATSAPP_LAST, "") ?: ""
-        set(value) { prefs.edit().putString(KEY_WHATSAPP_LAST, value.trim().take(128)).apply() }
+        set(value) {
+            prefs.edit()
+                .putString(KEY_WHATSAPP_LAST, value.trim().take(8192))
+                .apply()
+        }
 
     /** Webhook verify token — pehli baar banta hai, Meta dashboard me dalna hai. */
     fun whatsappVerifyToken(): String = synchronized(SHARED_LOCK) {

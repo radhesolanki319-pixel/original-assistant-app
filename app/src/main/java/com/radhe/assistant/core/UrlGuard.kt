@@ -51,10 +51,57 @@ object UrlGuard {
         true
     }
 
-    fun isPrivateAddress(address: InetAddress): Boolean =
-        address.isLoopbackAddress || address.isSiteLocalAddress ||
+    fun isPrivateAddress(address: InetAddress): Boolean {
+        if (address.isLoopbackAddress || address.isSiteLocalAddress ||
             address.isLinkLocalAddress || address.isAnyLocalAddress ||
             address.isMulticastAddress
+        ) {
+            return true
+        }
+        // Java/Android ke taiyaar jaanch kuch asal private
+        // hisse chhod dete hain (JDK par jaancha: fd00::1,
+        // 100.64.0.1 sab par paancho jaanch false aayi) —
+        // isliye byte-dar-byte CIDR jaanch bhi hai. ULA
+        // (fc00::/7, ghar ke router ka pata) aur CGNAT
+        // (100.64/10, Tailscale/ISP ke peeche ke device)
+        // web_fetch/download/plugin se khul sakte the.
+        val bytes = address.address
+        val b = IntArray(bytes.size) { bytes[it].toInt() and 0xFF }
+        if (b.size == 4) return isPrivateV4(b, 0)
+        if (b.size != 16) return true
+        // IPv4-mapped (::ffff:a.b.c.d) — kuch raasto par
+        // 16-byte roop me hi rehta hai, andar wala v4 jaancho.
+        if (b.take(10).all { it == 0 } && b[10] == 0xFF && b[11] == 0xFF) {
+            return isPrivateV4(b, 12)
+        }
+        if (b[0] and 0xFE == 0xFC) return true // fc00::/7 ULA
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D &&
+            b[3] == 0xB8
+        ) {
+            return true // 2001:db8::/32 dastavezi, asal nahi
+        }
+        // 64:ff9b::/96 NAT64 — andar ghusa v4 private ho
+        // sakta hai; aam web pate ke liye iski zaroorat nahi.
+        if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF &&
+            b[3] == 0x9B && b.drop(4).take(8).all { it == 0 }
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun isPrivateV4(b: IntArray, at: Int): Boolean {
+        val a = b[at]
+        val c = b[at + 1]
+        return a == 0 || // 0.0.0.0/8 "is network"
+            (a == 100 && c in 64..127) || // 100.64/10 CGNAT
+            (a == 192 && c == 0 && b[at + 2] == 0) || // 192.0.0/24
+            (a == 192 && c == 0 && b[at + 2] == 2) || // TEST-NET-1
+            (a == 198 && (c == 18 || c == 19)) || // 198.18/15
+            (a == 198 && c == 51 && b[at + 2] == 100) || // TEST-NET-2
+            (a == 203 && c == 0 && b[at + 2] == 113) || // TEST-NET-3
+            a >= 240 // 240/4 rakha hua (broadcast samet)
+    }
 
     /** Sirf aam internet ka http/https pata chalega. */
     fun isPublicHttpUrl(url: String): Boolean {

@@ -464,17 +464,57 @@ class McpAddTool(context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val tokenNote = if (
-            ToolArgs.string(args, "token").isNotBlank()
-        ) {
-            " Token bhi usi pate par jayega (mulya nahi dikhaya)."
-        } else {
-            ""
+        val name = McpStore.sanitize(ToolArgs.string(args, "name"))
+        val url = ToolArgs.string(args, "url").trim()
+        val hasToken = ToolArgs.string(args, "token").isNotBlank()
+        val existing = try {
+            McpStore.load(appContext).firstOrNull { it.name == name }
+        } catch (ignored: Throwable) {
+            null
+        }
+        // Dobara jodna: purana token kahan jayega, dabbe me
+        // saaf dikhe — pehle khaali token par kuch nahi
+        // dikhta tha, par purana token naye pate par chala
+        // jata tha.
+        val tokenNote = when {
+            hasToken ->
+                " Token bhi usi pate par jayega (mulya nahi dikhaya)."
+            existing == null -> ""
+            sameOrigin(existing.url, url) ->
+                " Pata wahi hai, isliye purana rakha token hi chalega."
+            else ->
+                " Pata badal raha hai (${existing.url} se) — purana " +
+                    "token saaf kar diya jayega, naye pate par nahi jayega."
         }
         return "MCP server '${ToolArgs.string(args, "name")}' " +
-            "(${ToolArgs.string(args, "url")}) jodu? Uske tools " +
+            "($url) jodu? Uske tools " +
             "agent chala sakega (har call par anumati lagegi)." +
             tokenNote
+    }
+
+    /** Scheme + host + asal port ek hai kya (token ka ghar). */
+    private fun sameOrigin(first: String, second: String): Boolean {
+        fun origin(url: String): String? = try {
+            val uri = java.net.URI(url.trim())
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()
+            if (scheme == null || host == null) {
+                null
+            } else {
+                val port = if (uri.port >= 0) {
+                    uri.port
+                } else if (scheme == "https") {
+                    443
+                } else {
+                    80
+                }
+                "$scheme://$host:$port"
+            }
+        } catch (ignored: Throwable) {
+            null
+        }
+        val a = origin(first)
+        return a != null && a == origin(second)
     }
 
     override suspend fun run(argsJson: String): String =
@@ -504,9 +544,32 @@ class McpAddTool(context: Context) : Tool {
                         "Zyada se zyada ${McpStore.MAX_SERVERS} MCP server " +
                             "jud sakte hain. Pehle ek hatao."
                     } else {
+                        val previous = existing
+                            .firstOrNull { it.name == serverName }
+                        // Wahi pata dobara jodna (refresh) aur
+                        // naya token nahi diya: jaanch me rakha
+                        // token hi chalega — warna token-wala
+                        // server refresh hi nahi hota tha. Pata
+                        // badla ho toh purana token jaanch me
+                        // bhi naye pate par kabhi nahi jayega.
+                        val discoveryToken = if (
+                            token.isNotBlank() || previous == null ||
+                            !sameOrigin(previous.url, url)
+                        ) {
+                            token
+                        } else {
+                            try {
+                                KeyVault(appContext).get(
+                                    McpStore.tokenSlot(serverName)
+                                )
+                            } catch (ignored: Throwable) {
+                                ""
+                            }
+                        }
                         // Pehle jaancho, phir rakho — toota server
                         // suchi me nahi ghusega.
-                        val tools = McpClient(url, token).discoverTools()
+                        val tools = McpClient(url, discoveryToken)
+                            .discoverTools()
                         // Pehle suchi, phir token: ulta kram me
                         // suchi fail hone par purane server ka
                         // token naye se badal chuka hota tha aur
@@ -517,6 +580,35 @@ class McpAddTool(context: Context) : Tool {
                             return@withContext "MCP server '$serverName' " +
                                 "nahi juda: suchi file me nahi likhi gayi, " +
                                 "token bhi nahi chhua."
+                        }
+                        // Pata badla aur naya token nahi diya:
+                        // purana token tijori me pada rehta tha
+                        // aur agli tool call par naye (ajnabi)
+                        // pate par Bearer bankar chala jata tha.
+                        // Ab woh saaf hota hai; saaf na ho toh
+                        // suchi wapas purani — leak wala aadha
+                        // juda server nahi bachega.
+                        if (token.isBlank() && previous != null &&
+                            !sameOrigin(previous.url, url) &&
+                            !try {
+                                KeyVault(appContext).clear(
+                                    McpStore.tokenSlot(serverName)
+                                )
+                            } catch (ignored: Throwable) {
+                                false
+                            }
+                        ) {
+                            val rolledBack =
+                                McpStore.save(appContext, existing)
+                            return@withContext "MCP server '$serverName' " +
+                                "nahi juda: pata badla hai par purana " +
+                                "token saaf nahi hua" +
+                                if (rolledBack) {
+                                    ", suchi wapas purani kar di."
+                                } else {
+                                    " aur suchi bhi wapas nahi ho payi — " +
+                                        "mcp_remove se hata kar phir jodo."
+                                }
                         }
                         if (token.isNotBlank() && !KeyVault(appContext)
                                 .put(token, McpStore.tokenSlot(serverName))
