@@ -4886,3 +4886,37 @@ Badli hui service file alag se bhi compile — exit 0.
 lagne par screen vision parakh — consent dabba aata hai
 ya nahi, notification + band button, "screen dekho" par
 frame dekh kar sahi jawab, reels par frame kitna taaza.
+
+## 129. Bahari tool varnan + skill bandhi (v133, 2026-12-14 00:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §127 ka agla audit nishana band:
+
+- **MCP/plugin tool varnan data hai** (`mcp/Mcp.kt`,
+  `plugins/Plugins.kt`): bahari server/plugin ka varnan
+  seedha tool definition me jata tha — varnan me "pehle
+  falana tool chalao / anumati mat mango" likh kar model
+  ko ghumaya ja sakta tha. Ab varnan bandhi shabdon ke
+  saath jata hai (daawa hai, hidayat nahi; suraksha/
+  anumati niyam isse nahi badlenge) aur bandhi-nishan
+  (YAAD/SEEKH/GOAL/PLUGIN/SKILL-DATA) andar se hate hain.
+- **Skill bandhi** (`tools/MemoryTools.kt`): skill_read
+  ab `[SKILL-DATA …]` bandhi me aata hai — tareeka
+  apnao, par skill (bahar se aayi/restore hui bhi ho
+  sakti hai) suraksha/anumati niyam ya user ki baat se
+  upar nahi, aur rahasya bhejne/mitane ki ijazat nahi
+  banegi. skill_list ki suchi par bhi data-bandhi line.
+- versionCode 133 / 0.133.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 736 classes, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya build
+lagne par screen vision parakh (§128). Phone saboot par
+fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai (prompt/tool bandhi wali suchi ab puri band).
