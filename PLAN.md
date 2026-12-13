@@ -4651,3 +4651,63 @@ backup restore me plugin/cron/MCP bina alag anumati,
 WhatsApp replay (30 id yaad), Discord/Slack khaali
 channel ka pehla message gayab, memory/learning bina
 anumati system-role me.
+
+## 124. Khaali channel pehla message + WhatsApp replay + restore anumati (v128, 2026-12-13 22:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §122/§123 ke bache audit nishano
+me se teen band kiye:
+
+- **Discord/Slack khaali channel ka pehla message gayab
+  nahi** (`gateway/ChatGateways.kt` +
+  `core/SettingsStore.kt`): pehli jaanch par purani baat
+  chhodne ka niyam cursor par tika tha — channel khaali
+  ho toh cursor khaali rehta tha, phir malik ka pehla
+  message (aksar "/pair CODE") bhi "purani baat" samajh
+  kar chhod diya jata tha, pairing kabhi hoti hi nahi
+  thi. Ab "jaanch ho chuki" ka alag nishan
+  (baselineDone) hai; jaanch ke baad aaya har message
+  naya hai, khaali cursor par bhi panne jodte hain
+  (100 se zyada naye me purane na khoyein). Bot ya
+  channel badle toh nishan saaf — naye channel ki purani
+  baat phir chhodi jayegi.
+- **WhatsApp replay band** (`gateway/WhatsAppGateway.kt`):
+  pura hue sirf aakhri 30 id yaad rehte the — 31ve
+  message ke baad pakda hua purana signed webhook
+  dobara chala kar wahi kaam phir karwaya ja sakta tha.
+  Ab aakhri 500 id ke hash yaad rehte hain (purani
+  asal-id wali yaad bhi jaanch me hai), bina-id wala
+  message number+samay+text ke hash se rukta hai, aur
+  hafta-bhar se purana ya ek din se zyada aage ka
+  timestamp mana hai. Settings ki seema bhi theek:
+  zyada lambi yaad me purani linein kat ti hain, taaza
+  nishan kabhi nahi (pehle take() taaza hissa kaat
+  deta tha).
+- **Backup restore ki anumati asal haal dikhayegi**
+  (`tools/BackupTools.kt`): restore ek hi haan me samay
+  wale kaam (khud chalenge), plugin/MCP server (bahar
+  ke auzaar) aur skills (vyavhaar) le aata tha, par
+  dabbe me sirf file ka naam dikhta tha — kisi aur ka
+  diya backup yeh sab chup-chaap laga sakta tha. Ab
+  dabba zip ki suchi + cron/jobs.json aur
+  mcp/servers.json seema-band padh kar asal haal
+  dikhata hai (kaam ke naam chalu/band samet, server
+  ke pate, plugin/skill ke naam). Andar padh na paye
+  toh woh bhi saaf likha aata hai.
+- versionCode 128 / 0.128.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 729 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (verified, bacha hua, §122 se):
+memory/learning bina anumati system-role me (yaad/seekh
+me likhi hidayat-jaisi baat har turn system prompt me
+jati hai).

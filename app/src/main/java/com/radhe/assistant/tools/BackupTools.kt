@@ -249,9 +249,174 @@ class BackupRestoreTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Backup wapas lana hai (maujooda data badal jayega): " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+    override fun approvalSummary(argsJson: String): String {
+        val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        val head = "Backup wapas lana hai (maujooda data " +
+            "badal jayega): $name"
+        // Restore ek hi haan me woh sab le aata hai jinke
+        // liye alag-alag anumati lagti hai — samay wale
+        // kaam (khud chalenge), plugin/MCP (bahar ke
+        // auzaar), skills (vyavhaar badalti hain). Dabbe
+        // me andar ka asal haal dikhao, warna kisi aur ka
+        // diya backup chup-chaap yeh sab laga dega.
+        val detail = try {
+            restorePeek(name)
+        } catch (ignored: Throwable) {
+            ""
+        }
+        return if (detail.isBlank()) {
+            head + "\n\nAndar kya hai, woh padh nahi paya — " +
+                "sirf apna banaya backup hi wapas lao."
+        } else {
+            head + "\n\n" + detail
+        }
+    }
+
+    /** Zip khole bina (sirf suchi + do chhoti file) andar
+     *  ke khatarnak hisse gin kar batao. Seema-band. */
+    private fun restorePeek(rawName: String): String {
+        val raw = rawName.trim()
+            .substringAfterLast('/').substringAfterLast('\\')
+        if (!raw.endsWith(".zip")) return ""
+        val zipFile = File(backupDir(context), raw)
+        if (!zipFile.isFile) return ""
+        val plugins = sortedSetOf<String>()
+        val skills = sortedSetOf<String>()
+        var cronJobs: List<String>? = null
+        var mcpServers: List<String>? = null
+        java.util.zip.ZipFile(zipFile).use { zip ->
+            var seen = 0
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                if (++seen > MAX_SEEN_ENTRIES) break
+                val entry = entries.nextElement()
+                val clean = entry.name.replace('\\', '/')
+                    .trimStart('/')
+                val parts = clean.split('/')
+                when {
+                    parts.size >= 3 && parts[0] == "plugins" &&
+                        parts[2] == "plugin.json" ->
+                        plugins.add(parts[1].take(60))
+                    parts.size >= 3 && parts[0] == "skills" &&
+                        parts[2] == "SKILL.md" ->
+                        skills.add(parts[1].take(60))
+                    clean == "cron/jobs.json" ->
+                        cronJobs = peekCronJobs(zip, entry)
+                    clean == "mcp/servers.json" ->
+                        mcpServers = peekMcpServers(zip, entry)
+                }
+            }
+        }
+        val lines = mutableListOf<String>()
+        cronJobs?.let { jobs ->
+            if (jobs.isNotEmpty()) {
+                lines.add(
+                    "Samay wale kaam: ${jobs.size} — yeh khud " +
+                        "samay par chalenge:\n" +
+                        jobs.take(5).joinToString("\n") { "- $it" } +
+                        if (jobs.size > 5) {
+                            "\n- …aur ${jobs.size - 5}"
+                        } else {
+                            ""
+                        }
+                )
+            }
+        }
+        mcpServers?.let { servers ->
+            if (servers.isNotEmpty()) {
+                lines.add(
+                    "MCP server: ${servers.size} — inke auzaar " +
+                        "agent ko milenge:\n" +
+                        servers.take(5).joinToString("\n") { "- $it" } +
+                        if (servers.size > 5) {
+                            "\n- …aur ${servers.size - 5}"
+                        } else {
+                            ""
+                        }
+                )
+            }
+        }
+        if (plugins.isNotEmpty()) {
+            lines.add(
+                "Plugin: ${plugins.size} (${plugins.take(5)
+                    .joinToString(", ")}" +
+                    if (plugins.size > 5) ", …" else "" +
+                    ") — inke auzaar bahar data bhej sakte hain."
+            )
+        }
+        if (skills.isNotEmpty()) {
+            lines.add(
+                "Skills: ${skills.size} (${skills.take(5)
+                    .joinToString(", ")}" +
+                    if (skills.size > 5) ", …" else "" +
+                    ") — yeh agent ka vyavhaar badalti hain."
+            )
+        }
+        return if (lines.isEmpty()) {
+            "Andar samay-kaam/plugin/MCP/skill nahi hai — " +
+                "sirf yaad/workspace jaisa data hai."
+        } else {
+            lines.joinToString("\n\n")
+        }
+    }
+
+    private fun peekEntryText(
+        zip: java.util.zip.ZipFile,
+        entry: java.util.zip.ZipEntry
+    ): String {
+        if (entry.size > 262_144L) return ""
+        return zip.getInputStream(entry).use { input ->
+            val buffer = ByteArray(262_144)
+            var total = 0
+            while (total < buffer.size) {
+                val read = input.read(
+                    buffer, total, buffer.size - total
+                )
+                if (read < 0) break
+                total += read
+            }
+            String(buffer, 0, total, Charsets.UTF_8)
+        }
+    }
+
+    private fun peekCronJobs(
+        zip: java.util.zip.ZipFile,
+        entry: java.util.zip.ZipEntry
+    ): List<String> = try {
+        val array = org.json.JSONArray(peekEntryText(zip, entry))
+        (0 until minOf(array.length(), 50)).mapNotNull { i ->
+            val job = array.optJSONObject(i) ?: return@mapNotNull null
+            val title = job.optString("title").trim()
+                .ifBlank { job.optString("prompt").trim().take(60) }
+            val state = if (job.optBoolean("enabled", true)) {
+                "chalu"
+            } else {
+                "band"
+            }
+            (title.ifBlank { "(bina naam)" } + " [$state]")
+                .take(120)
+        }
+    } catch (ignored: Throwable) {
+        listOf("(samay wale kaam padh nahi paye)")
+    }
+
+    private fun peekMcpServers(
+        zip: java.util.zip.ZipFile,
+        entry: java.util.zip.ZipEntry
+    ): List<String> = try {
+        val array = org.json.JSONArray(peekEntryText(zip, entry))
+        (0 until minOf(array.length(), 50)).mapNotNull { i ->
+            val server = array.optJSONObject(i)
+                ?: return@mapNotNull null
+            val name = server.optString("name").trim()
+            val url = server.optString("url").trim()
+            (name.ifBlank { "(bina naam)" } +
+                if (url.isNotBlank()) " — $url" else "")
+                .take(160)
+        }
+    } catch (ignored: Throwable) {
+        listOf("(MCP suchi padh nahi payi)")
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {

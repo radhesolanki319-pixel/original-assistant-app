@@ -40,8 +40,14 @@ import javax.crypto.spec.SecretKeySpec
  *   chalte hain (pehle sirf pehla uth ta tha, baaki kho
  *   jate the; ajnabi pehle ho toh malik wala bhi kho jata).
  * - Message id se dohra rok: chalte kaam ka daawa memory
- *   me, pura hone par aakhri 30 id yaad me — process beech
- *   me mare toh Meta ka dohra message phir chal sakega.
+ *   me, pura hone par aakhri 500 id ke hash yaad me —
+ *   process beech me mare toh Meta ka dohra message phir
+ *   chal sakega. Sirf 30 yaad rakhne par 31ve message ke
+ *   baad purana signed webhook dobara chala kar wahi
+ *   kaam phir karwaya ja sakta tha (replay). Bina-id wala
+ *   message bhi number+samay+text ke hash se rukta hai,
+ *   aur hafta-bhar purana timestamp wala message mana
+ *   hai — pakda hua purana webhook hamesha nahi chalega.
  * - Meta ko turant 200; agent turn peeche chalta hai.
  * - Khatarnak tool peeche anumati handler na hone se mana.
  * - Token sirf Authorization header me, URL me kabhi nahi.
@@ -130,14 +136,18 @@ object WhatsAppGateway {
             val fresh = synchronized(claimLock) {
                 val done = recentIds(settings).toSet()
                 val seen = mutableSetOf<String>()
+                // Nishan hash me rakha jata hai (500 tak
+                // jagah bhi kam lagti hai). Purani asal-id
+                // wali yaad bhi jaanch me hai taaki badlav
+                // ke turant baad purana message na chale.
+                // Bina-id wala message pehle har baar naya
+                // maana jata tha — ab uska bhi nishan hai.
                 val picked = mine.filter {
-                    it.id.isBlank() ||
-                        (it.id !in done && it.id !in claimedIds &&
-                            seen.add(it.id))
+                    val key = dedupeKey(it)
+                    key !in done && it.id !in done &&
+                        key !in claimedIds && seen.add(key)
                 }
-                picked.forEach {
-                    if (it.id.isNotBlank()) claimedIds.add(it.id)
-                }
+                picked.forEach { claimedIds.add(dedupeKey(it)) }
                 picked
             }
             if (fresh.isEmpty()) return true
@@ -157,9 +167,9 @@ object WhatsAppGateway {
                         )
                     } finally {
                         synchronized(claimLock) {
-                            claimedIds.remove(incoming.id)
-                            if (handled && incoming.id.isNotBlank()) {
-                                rememberId(settings, incoming.id)
+                            claimedIds.remove(dedupeKey(incoming))
+                            if (handled) {
+                                rememberId(settings, dedupeKey(incoming))
                             }
                         }
                     }
@@ -182,17 +192,34 @@ object WhatsAppGateway {
 
     private fun rememberId(
         settings: com.radhe.assistant.core.SettingsStore,
-        id: String
+        key: String
     ) {
-        val kept = (recentIds(settings) + id).distinct()
+        val kept = (recentIds(settings) + key).distinct()
             .takeLast(MAX_REMEMBERED_IDS)
         settings.whatsappLastMessageId = kept.joinToString("\n")
+    }
+
+    /** Dohra-rok ka nishan: id ka hash, id na ho toh
+     *  number+samay+text ka hash. */
+    private fun dedupeKey(incoming: Incoming): String {
+        val raw = if (incoming.id.isNotBlank()) {
+            "id:" + incoming.id
+        } else {
+            "noid:" + incoming.from + "|" +
+                incoming.timestamp + "|" + incoming.text
+        }
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(raw.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+            .take(24)
     }
 
     private data class Incoming(
         val id: String,
         val from: String,
-        val text: String
+        val text: String,
+        val timestamp: Long
     )
 
     /**
@@ -224,11 +251,27 @@ object WhatsAppGateway {
                     val text = message.optJSONObject("text")
                         ?.optString("body")?.trim().orEmpty()
                     if (text.isBlank()) continue
+                    // Purana timestamp = pakda hua purana
+                    // webhook dobara chalaya gaya (replay)
+                    // ya Meta ki hadd se zyada der wali
+                    // koshish. Hafta bhar se purana, ya ek
+                    // din se zyada aage ka, message mana.
+                    // Timestamp na ho toh nishan wala jaal
+                    // phir bhi kaam karega.
+                    val stamp = message.optString("timestamp")
+                        .toLongOrNull() ?: 0L
+                    if (stamp > 0L) {
+                        val nowSec = System.currentTimeMillis() / 1000
+                        if (nowSec - stamp > MAX_MESSAGE_AGE_SEC ||
+                            stamp - nowSec > MAX_MESSAGE_FUTURE_SEC
+                        ) continue
+                    }
                     out.add(
                         Incoming(
                             id = message.optString("id").take(256),
                             from = from,
-                            text = text.take(32_000)
+                            text = text.take(32_000),
+                            timestamp = stamp
                         )
                     )
                 }
@@ -437,6 +480,8 @@ object WhatsAppGateway {
     private const val MAX_CHUNK = 4000
     private const val MAX_BATCH = 20
     private const val MAX_SCAN = 2000
-    private const val MAX_REMEMBERED_IDS = 30
+    private const val MAX_REMEMBERED_IDS = 500
+    private const val MAX_MESSAGE_AGE_SEC = 7L * 24 * 3600
+    private const val MAX_MESSAGE_FUTURE_SEC = 24L * 3600
     private const val TURN_TIMEOUT_MS = 10 * 60 * 1000L
 }

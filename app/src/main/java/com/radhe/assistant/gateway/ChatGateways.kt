@@ -130,6 +130,11 @@ object DiscordGateway {
                 }
                 flushOutbox(context, http, token, channel)
                 val last = settings.discordLastMessageId
+                // Khaali channel par pehli jaanch ke baad
+                // cursor khaali rehta hai par jaanch ho chuki
+                // hoti hai — uske baad aaya har message naya
+                // hai, "purani baat" nahi.
+                val baselineDone = settings.discordBaselineDone
                 // limit=20 par 20-se-zyada naye message kho jate
                 // the (cursor naye par kud jata, beech wale gayab).
                 // Ab 100 ke panne before= se peeche tak jodte hain
@@ -173,7 +178,14 @@ object DiscordGateway {
                     if (freshBatch.isEmpty()) break
                     collected.addAll(freshBatch)
                     pages++
-                    if (batchList.size < 100 || last.isBlank()) break
+                    // Jaanch se pehle sirf taaza panna kaafi
+                    // hai (purani baat chhodni hai); jaanch
+                    // ke baad khaali cursor par bhi panne
+                    // jodo, warna 100 se zyada naye message
+                    // me sabse purane kho jayenge.
+                    if (batchList.size < 100 ||
+                        (last.isBlank() && !baselineDone)
+                    ) break
                     val oldest = batchList.minOfOrNull {
                         it.optString("id", "0").toLongOrNull() ?: 0L
                     } ?: 0L
@@ -200,13 +212,19 @@ object DiscordGateway {
                     val sorted = collected
                         .distinctBy { it.optString("id", "") }
                         .sortedBy { it.optString("id", "0").toLongOrNull() ?: 0L }
-                    if (last.isBlank()) {
+                    if (last.isBlank() && !baselineDone) {
                         // Pehli baar: purani baat par jawab nahi,
-                        // sirf aakhri nishan laga do.
+                        // sirf aakhri nishan laga do. Channel
+                        // khaali ho toh cursor khaali rahega,
+                        // par jaanch ka nishan lag jayega —
+                        // warna malik ka pehla message ("/pair
+                        // CODE") bhi purani baat samajh kar
+                        // chhod diya jata tha.
                         sorted.lastOrNull()?.let {
                             settings.discordLastMessageId =
                                 it.optString("id", "")
                         }
+                        settings.discordBaselineDone = true
                     } else {
                         for (message in sorted) {
                             var consumed = true
@@ -470,6 +488,9 @@ object SlackGateway {
                 }
                 flushOutbox(context, http, token, channel)
                 val last = settings.slackLastTs
+                // Discord wala hi niyam: khaali channel ki
+                // pehli jaanch ke baad aaya message naya hai.
+                val baselineDone = settings.slackBaselineDone
                 // limit=20 par 20-se-zyada naye message kho jate
                 // the. Ab 100 ke panne next_cursor se peeche tak
                 // (adhiktam 10 panne = 1000; usse bada backlog ho
@@ -498,7 +519,9 @@ object SlackGateway {
                         }
                     }
                     pages++
-                    if (last.isBlank() || !result.optBoolean("has_more", false)) {
+                    if ((last.isBlank() && !baselineDone) ||
+                        !result.optBoolean("has_more", false)
+                    ) {
                         break
                     }
                     cursor = result.optJSONObject("response_metadata")
@@ -521,10 +544,15 @@ object SlackGateway {
                 val sorted = collected
                     .distinctBy { it.optString("ts", "") }
                     .sortedBy { it.optString("ts", "").toDoubleOrNull() ?: 0.0 }
-                if (last.isBlank()) {
+                if (last.isBlank() && !baselineDone) {
+                    // Pehli baar purani baat chhodo, sirf
+                    // nishan lagao; channel khaali ho toh
+                    // jaanch ka nishan hi kaafi hai taaki
+                    // pehla "/pair CODE" gayab na ho.
                     sorted.lastOrNull()?.let {
                         settings.slackLastTs = it.optString("ts", "")
                     }
+                    settings.slackBaselineDone = true
                 } else {
                     for (message in sorted) {
                         var consumed = true

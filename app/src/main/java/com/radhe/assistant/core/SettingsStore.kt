@@ -344,6 +344,7 @@ class SettingsStore(context: Context) {
             // (Telegram wala hi niyam).
             if (saved && old.isNotBlank() && old != clean) {
                 discordLastMessageId = ""
+                discordBaselineDone = false
                 resetDiscordPairing()
             }
         }
@@ -358,6 +359,7 @@ class SettingsStore(context: Context) {
             // channel ke purane-id wale message chhod deta.
             if (old.isNotBlank() && old != clean) {
                 discordLastMessageId = ""
+                discordBaselineDone = false
             }
         }
 
@@ -373,6 +375,21 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_DISCORD_LAST, "") ?: ""
         set(value) {
             prefs.edit().putString(KEY_DISCORD_LAST, value.trim().take(128)).apply()
+        }
+
+    /**
+     * Pehli jaanch ho chuki hai ya nahi. Khaali channel par
+     * pehli jaanch me koi message nahi milta, isliye cursor
+     * khaali rehta tha — phir malik ka pehla message (aksar
+     * "/pair CODE") bhi "purani baat" samajh kar chhod diya
+     * jata tha aur pairing kabhi hoti hi nahi thi. Yeh
+     * nishan cursor se alag hai: jaanch ho gayi, ab jo aaye
+     * woh naya hai. Bot/channel badle toh nishan saaf.
+     */
+    var discordBaselineDone: Boolean
+        get() = prefs.getBoolean(KEY_DISCORD_BASELINE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DISCORD_BASELINE, value).apply()
         }
 
     @Synchronized
@@ -407,6 +424,7 @@ class SettingsStore(context: Context) {
             // (Telegram wala hi niyam).
             if (saved && old.isNotBlank() && old != clean) {
                 slackLastTs = ""
+                slackBaselineDone = false
                 resetSlackPairing()
             }
         }
@@ -421,6 +439,7 @@ class SettingsStore(context: Context) {
             // message chhod deta.
             if (old.isNotBlank() && old != clean) {
                 slackLastTs = ""
+                slackBaselineDone = false
             }
         }
 
@@ -436,6 +455,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_SLACK_LAST, "") ?: ""
         set(value) {
             prefs.edit().putString(KEY_SLACK_LAST, value.trim().take(128)).apply()
+        }
+
+    /** Discord wala hi nishan — khaali channel ka pehla
+     *  message ("/pair CODE") gayab na ho. */
+    var slackBaselineDone: Boolean
+        get() = prefs.getBoolean(KEY_SLACK_BASELINE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SLACK_BASELINE, value).apply()
         }
 
     @Synchronized
@@ -628,15 +655,23 @@ class SettingsStore(context: Context) {
         }
 
     /**
-     * Pura hue aakhri WhatsApp message id (line-dar-line,
-     * aakhri 30) — Meta dohra bheje toh dohra jawab na jaye.
-     * Purani ek-id wali value bhi waisi hi padhi jati hai.
+     * Pura hue WhatsApp message ke nishan (line-dar-line,
+     * aakhri 500 ke hash) — Meta dohra bheje ya purana
+     * signed webhook dobara chalaya jaye toh dohra jawab
+     * na jaye. Seema paar ho toh sabse purani linein
+     * kat ti hain, taaza kabhi nahi (pehle take() taaza
+     * hisse ko hi kaat deta tha). Purani asal-id wali
+     * value bhi waisi hi padhi jati hai.
      */
     var whatsappLastMessageId: String
         get() = prefs.getString(KEY_WHATSAPP_LAST, "") ?: ""
         set(value) {
+            var kept = value.trim()
+            while (kept.length > 16_384 && '\n' in kept) {
+                kept = kept.substringAfter('\n')
+            }
             prefs.edit()
-                .putString(KEY_WHATSAPP_LAST, value.trim().take(8192))
+                .putString(KEY_WHATSAPP_LAST, kept.take(16_384))
                 .apply()
         }
 
@@ -796,10 +831,12 @@ class SettingsStore(context: Context) {
         private const val KEY_DISCORD_CHANNEL = "discord_channel_id"
         private const val KEY_DISCORD_OWNER = "discord_owner_id"
         private const val KEY_DISCORD_LAST = "discord_last_message_id"
+        private const val KEY_DISCORD_BASELINE = "discord_baseline_done"
         private const val KEY_DISCORD_PAIR = "discord_pair_code"
         private const val KEY_SLACK_CHANNEL = "slack_channel_id"
         private const val KEY_SLACK_OWNER = "slack_owner_id"
         private const val KEY_SLACK_LAST = "slack_last_ts"
+        private const val KEY_SLACK_BASELINE = "slack_baseline_done"
         private const val KEY_SLACK_PAIR = "slack_pair_code"
         private const val KEY_WAKE_ENABLED = "wake_word_enabled"
         private const val KEY_WAKE_PHRASE = "wake_phrase"
