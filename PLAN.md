@@ -3937,3 +3937,56 @@ Phone saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana (bache hue): terminal me `&` wala
 bachcha shell marte hi jaal se bahar (wrapper wait/trap
 chahiye), WhatsApp HttpURLConnection slow-drip body.
+
+## 110. Terminal `&` bachcha jaal + WhatsApp slow-drip (v114, 2026-12-13 14:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §109 ke dono bache audit nishane
+band kiye:
+
+- **Terminal ka `&` wala bachcha chhup kar nahi chalega**
+  (`tools/TerminalTools.kt` `ProcessTreeKill.wrapCommand`):
+  pehle `sleep 100 &` par shell turant nikal jata tha —
+  foreground me "pura" aur background registry me bhi
+  "pura" dikhta, par bachcha bina kisi rok ke chalta
+  rehta tha (ped se rishta bhi kho jata tha). Ab command
+  lapet me chalta hai: ant me `wait` (shell tab tak
+  zinda jab tak peeche wala kaam pura na ho — samay-seema
+  / process_kill ped samet marega), EXIT trap peeche
+  wale kaam ped samet maarta hai jab command khud
+  `exit` kare, aur asal exit code waisa hi lautta hai.
+  Saath me Kotlin jaal: chalte samay bachcho ki pehchan
+  (pid + /proc starttime) yaad rakhi jati hai
+  (foreground har 100ms, background nigrani thread
+  300ms), shell nikalne ke baad bache hue yaad-wale
+  bachche roke jate hain — shuru-samay milan se wahi
+  pid kisi naye process ko mila ho toh woh nahi marta.
+  Anumati dabbe me asal command hi dikhta hai. Imaandar
+  bacha hua: command pehle pal me hi grandchild chhod
+  kar `exit` kar de aur shell ke trap par jobs suchi
+  na bache, toh woh ek pal wala raasta ab bhi khula hai
+  (phone ke mksh par trap vyavhaar parakh baki).
+- **WhatsApp jawab slow-drip par nahi atkega**
+  (`gateway/WhatsAppGateway.kt`): aakhri
+  HttpURLConnection wala raasta OkHttp par aaya —
+  kul callTimeout 45s, redirect band (token header
+  dusre host par nahi), jawab seema-band padha jata
+  hai. Pehle readTimeout har tukde par taaza hokar
+  thread ko phansa sakta tha.
+- versionCode 114 / 0.114.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar,
+.compile-jars) compile — 714 classes, sirf purani
+warnings. Lapet ka alag test (dash/bash): `sleep 1 &
+echo` pura 1s ruk kar rc 0, `false` rc 1, bash me
+exit+trap par grandchild bhi mara (marker nahi bana);
+dash me trap par jobs suchi khaali milti hai, isiliye
+Kotlin yaad-jaal saath hai. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.

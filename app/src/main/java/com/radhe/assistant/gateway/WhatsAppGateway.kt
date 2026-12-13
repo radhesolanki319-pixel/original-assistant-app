@@ -7,11 +7,14 @@ import com.radhe.assistant.core.CrashRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -262,48 +265,45 @@ object WhatsAppGateway {
         to: String,
         text: String
     ) {
-        var connection: HttpURLConnection? = null
         try {
-            val url = URL(
-                "https://graph.facebook.com/$GRAPH_VERSION/$phoneId/messages"
-            )
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                // Redirect band: token wala header ghuma
-                // kar dusre host par nahi jayega.
-                instanceFollowRedirects = false
-                requestMethod = "POST"
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Authorization", "Bearer $token")
-            }
             val payload = JSONObject()
                 .put("messaging_product", "whatsapp")
                 .put("to", to)
                 .put("type", "text")
                 .put("text", JSONObject().put("body", text))
-            connection.outputStream.use { out ->
-                out.write(payload.toString().toByteArray(StandardCharsets.UTF_8))
-            }
-            // Natija padh kar band karo; galti par chup (jawab
-            // chat history me hai hi, dohra bhejna nahi hai).
-            try {
-                connection.inputStream.use { BoundedRead.drain(it, 65_536) }
-            } catch (ignored: Throwable) {
-                try {
-                    connection.errorStream?.use { BoundedRead.drain(it, 65_536) }
-                } catch (ignoredAgain: Throwable) {
-                }
+            val request = Request.Builder()
+                .url(
+                    "https://graph.facebook.com/" +
+                        "$GRAPH_VERSION/$phoneId/messages"
+                )
+                .header("Authorization", "Bearer $token")
+                .post(
+                    payload.toString()
+                        .toRequestBody("application/json".toMediaType())
+                )
+                .build()
+            // Natija seema-band padh kar band karo; galti par
+            // chup (jawab chat history me hai hi, dohra
+            // bhejna nahi hai). Kul callTimeout hai, isliye
+            // slow-drip jawab thread ko phansa nahi sakta —
+            // pehle HttpURLConnection ka readTimeout har
+            // tukde par taaza ho jata tha.
+            http.newCall(request).execute().use { response ->
+                BoundedRead.text(response.body, 65_536)
             }
         } catch (ignored: Throwable) {
-        } finally {
-            try {
-                connection?.disconnect()
-            } catch (ignored: Throwable) {
-            }
         }
     }
+
+    // Redirect band: token wala header ghuma kar dusre
+    // host par nahi jayega.
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     /** X-Hub-Signature-256: sha256=<hex HMAC of raw body>. */
     fun signatureOk(secret: String, body: String, header: String): Boolean {

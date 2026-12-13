@@ -39,8 +39,10 @@ class TerminalRunTool(context: Context) : Tool {
             "getprop) — there is NO Python, Node, git or package " +
             "manager. The user approves every command and sees it " +
             "first. Output is capped; long commands time out. " +
-            "Prefer the file tools for reading/writing files. " +
-            "For a long job set background=true and poll " +
+            "Jobs started with & inside the command are waited " +
+            "for and stopped with it — nothing keeps running " +
+            "hidden. Prefer the file tools for reading/writing " +
+            "files. For a long job set background=true and poll " +
             "process_output; stop it with process_kill."
 
     override val parametersJson =
@@ -87,7 +89,10 @@ class TerminalRunTool(context: Context) : Tool {
         val workspace = Workspace(appContext).root
         val process = try {
             ProcessTreeKill.startShell(
-                ProcessBuilder("/system/bin/sh", "-c", command)
+                ProcessBuilder(
+                    "/system/bin/sh", "-c",
+                    ProcessTreeKill.wrapCommand(command)
+                )
                 .directory(workspace)
                 .redirectErrorStream(true)
                 .apply {
@@ -129,10 +134,20 @@ class TerminalRunTool(context: Context) : Tool {
         reader.isDaemon = true
         reader.start()
 
+        // Chalte samay bachcho ki pehchan (pid + shuru-samay)
+        // yaad rakho: shell `exit` karke nikal jaye toh
+        // bachche naye malik ke ho jate hain aur ped se
+        // kho jate hain — yaad wale phir bhi roke ja sakte
+        // hain (shuru-samay milan se pid-dohra wala begunah
+        // nahi marta).
+        val remembered = HashMap<Int, Long>()
         val deadline = System.currentTimeMillis() + timeoutSec * 1000L
         var timedOut = false
         try {
             while (process.isAlive) {
+                remembered.putAll(
+                    ProcessTreeKill.snapshotDescendants(process)
+                )
                 currentCoroutineContext().ensureActive()
                 if (System.currentTimeMillis() > deadline) {
                     timedOut = true
@@ -142,9 +157,11 @@ class TerminalRunTool(context: Context) : Tool {
             }
         } catch (cancelled: CancellationException) {
             killQuietly(process)
+            ProcessTreeKill.killRemembered(remembered)
             throw cancelled
         }
         if (timedOut) killQuietly(process)
+        ProcessTreeKill.killRemembered(remembered)
         try {
             reader.join(2000L)
         } catch (ignored: Throwable) {
@@ -224,6 +241,94 @@ internal object ProcessTreeKill {
             }
             return process
         }
+    }
+
+    /**
+     * Command ko lapeto taaki `&` wala bachcha shell ke
+     * peeche chhup kar zinda na rahe:
+     * - Ant me `wait`: aam haal me shell tab tak zinda
+     *   rehta hai jab tak peeche wala kaam pura na ho —
+     *   foreground me samay-seema use rokegi, background
+     *   me registry sach dikhayegi aur process_kill
+     *   ped samet marega. Pehle `sleep 100 &` par shell
+     *   turant nikal jata tha, "pura" dikhta tha, aur
+     *   bachcha bina kisi rok ke chalta rehta tha.
+     * - EXIT trap: command khud `exit` kare toh bhi
+     *   peeche wale kaam ped samet marte hain (jis shell
+     *   me trap par jobs suchi bachi rehti hai; na bache
+     *   toh Kotlin wala yaad-jaal hai).
+     * - Asal exit code waisa hi lautta hai.
+     * Anumati dabbe me user ko asal command hi dikhta hai;
+     * lapet sirf andar ki hai.
+     */
+    fun wrapCommand(command: String): String =
+        "__jenna_kill_one() {\n" +
+            "  local __target=\$1 __d __pid __comm __state __ppid __rest\n" +
+            "  for __d in /proc/[0-9]*; do\n" +
+            "    __ppid=\"\"\n" +
+            "    read __pid __comm __state __ppid __rest " +
+            "< \"\$__d/stat\" 2>/dev/null\n" +
+            "    if [ \"\$__ppid\" = \"\$__target\" ]; then " +
+            "__jenna_kill_one \"\$__pid\"; fi\n" +
+            "  done\n" +
+            "  kill \"\$__target\" 2>/dev/null\n" +
+            "}\n" +
+            "__jenna_cleanup() {\n" +
+            "  local __j\n" +
+            "  for __j in \$(jobs -p); do " +
+            "__jenna_kill_one \"\$__j\"; done\n" +
+            "}\n" +
+            "trap __jenna_cleanup EXIT\n" +
+            command + "\n" +
+            "__jenna_rc=\$?\n" +
+            "wait\n" +
+            "exit \$__jenna_rc"
+
+    /**
+     * Shell ke abhi ke vanshaj: pid -> shuru-samay
+     * (/proc stat ka starttime). Shell marne ke baad
+     * bhi pehchan pakki rehti hai.
+     */
+    fun snapshotDescendants(process: Process): Map<Int, Long> {
+        val rootPid = pidByProcess[process] ?: return emptyMap()
+        if (rootPid <= 1) return emptyMap()
+        val out = HashMap<Int, Long>()
+        for (pid in descendantsOf(rootPid)) {
+            val started = startTimeOf(pid)
+            if (started != null) out[pid] = started
+        }
+        return out
+    }
+
+    /**
+     * Yaad rakhe bachcho me jo abhi zinda hain (pid +
+     * shuru-samay dono milein) unhe roko. Aam pura hue
+     * kaam ke bachche pehle se mare hote hain — un par
+     * kuch nahi hota, aur wahi pid kisi naye process ko
+     * mila ho toh shuru-samay na milne se woh bachta hai.
+     */
+    fun killRemembered(remembered: Map<Int, Long>) {
+        val ownPid = android.os.Process.myPid()
+        for ((pid, started) in remembered) {
+            if (pid <= 1 || pid == ownPid) continue
+            if (startTimeOf(pid) != started) continue
+            try {
+                android.os.Process.killProcess(pid)
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** /proc/<pid>/stat ka starttime (field 22). */
+    private fun startTimeOf(pid: Int): Long? = try {
+        val stat = java.io.File("/proc/$pid/stat")
+            .readText(Charsets.UTF_8)
+        // Naam ke baad: state(3) ppid(4) ... starttime(22)
+        // — isliye tukdo me 19va.
+        stat.substringAfterLast(')').trim()
+            .split(Regex("\\s+")).getOrNull(19)?.toLongOrNull()
+    } catch (ignored: Throwable) {
+        null
     }
 
     private fun childrenOf(parentPid: Int): List<Int> {
@@ -367,7 +472,10 @@ object ProcessRegistry {
         val workspace = Workspace(context).root
         val process = try {
             ProcessTreeKill.startShell(
-                ProcessBuilder("/system/bin/sh", "-c", command)
+                ProcessBuilder(
+                    "/system/bin/sh", "-c",
+                    ProcessTreeKill.wrapCommand(command)
+                )
                 .directory(workspace)
                 .redirectErrorStream(true)
                 .apply {
@@ -416,6 +524,28 @@ object ProcessRegistry {
         }
         reader.isDaemon = true
         reader.start()
+        // Nigrani: chalte samay bachcho ki pehchan yaad
+        // rakho; shell nikal jaye (exit wala raasta) toh
+        // bache hue bachche roko — warna registry "pura"
+        // dikhati aur kaam chhup kar chalta rehta.
+        val watcher = Thread {
+            val remembered = HashMap<Int, Long>()
+            try {
+                while (process.isAlive) {
+                    remembered.putAll(
+                        ProcessTreeKill.snapshotDescendants(process)
+                    )
+                    Thread.sleep(300L)
+                }
+            } catch (ignored: Throwable) {
+            }
+            try {
+                ProcessTreeKill.killRemembered(remembered)
+            } catch (ignored: Throwable) {
+            }
+        }
+        watcher.isDaemon = true
+        watcher.start()
         return "Kaam peeche shuru ho gaya, id ${entry.id}. " +
             "Natija process_output(id=${entry.id}) se, rokna ho " +
             "toh process_kill(id=${entry.id})."
