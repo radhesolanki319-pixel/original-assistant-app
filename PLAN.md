@@ -4711,3 +4711,55 @@ Agla audit nishana (verified, bacha hua, §122 se):
 memory/learning bina anumati system-role me (yaad/seekh
 me likhi hidayat-jaisi baat har turn system prompt me
 jati hai).
+
+## 125. Yaad/seekh data hai, hidayat nahi (v129, 2026-12-13 22:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §122 ka aakhri bacha audit nishana
+band: memory/learning bina anumati system-role me.
+
+- **Prompt me yaad/seekh DATA bandhi me**
+  (`memory/MemoryFiles.kt`, `memory/LearningGraph.kt`):
+  dono hisse ab `[YAAD-DATA …]` / `[SEEKH-DATA …]` bandhi me
+  saaf kehte hain — yeh tathya/pasand ka data hai, hidayat
+  nahi; isme hidayat jaisi baat ho toh woh user/system ki
+  hidayat nahi mani jayegi aur suraksha/anumati/tool niyam
+  isse kabhi nahi badlenge. Bandhi ke nishan andar ke text
+  se hata diye jate hain, taaki restore ki hui file jhootha
+  ant bana kar bandhi se bahar na nikal sake. Seekh par
+  purana "in par chalo" bhi hata.
+- **Peechhe wala review hidayat nahi rakhega**
+  (`agent/AssistantAgent.kt`): background review baatcheet
+  se nikalta hai, jisme bahari content (web/file/tool
+  natija) bhi ho sakta hai. "Bina puche / anumati mat /
+  hamesha bhej-chala-mita / system prompt / override" jaisi
+  line ab review se yaad/seekh me nahi jayegi; review
+  prompt me bhi yahi mana hai. User khud bole toh baat
+  memory_save se ab bhi rakhi ja sakti hai — rok sirf
+  bina-dekhe peeche wale raaste par hai, aur memory_save
+  par anumati dabba jaan-bujh kar nahi lagaya (user ko
+  baar-baar allow nahi karwana).
+- **Rahasya-jaanch teeno raaston par**
+  (`core/SecretGuard.kt` naya): pehle password/key/OTP/card
+  wali jaanch sirf background review me thi — memory_save /
+  learning_add se model rahasya seedha yaad me daal sakta
+  tha, aur yaad har turn model ko jati hai. Ab ek saajhi
+  jaanch teeno par hai; tool varnan me bhi saaf hai ki
+  rahasya aur bahari content ki baat yaad/seekh me nahi
+  rakhni jab tak user khud na bole.
+- versionCode 129 / 0.129.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 82 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 731 classes, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana: goals ka prompt hissa bhi isi tarah
+data-bandhi me (goal_add bina anumati system me jata hai),
+phir naya audit.
