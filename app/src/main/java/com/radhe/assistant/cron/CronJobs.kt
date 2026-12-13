@@ -143,6 +143,30 @@ class CronStore(context: Context) {
             }
         }
 
+    /**
+     * Taaza haalat par badlav, ek hi taale me: padhna,
+     * badalna, likhna beech me koi aur nahi ghusega.
+     * Kaam hata diya gaya ho (ya transform null de, ya
+     * likhai fail ho) toh null — purani copy se hata hua
+     * kaam zinda, ya band kiya hua phir chalu, nahi hoga.
+     */
+    fun updateIfPresent(
+        id: String,
+        transform: (CronJob) -> CronJob?
+    ): CronJob? = synchronized(LOCK) {
+        val jobs = allForChangeLocked()
+            ?: return@synchronized null
+        val current = jobs.firstOrNull { it.id == id }
+            ?: return@synchronized null
+        val updated = transform(current)
+            ?: return@synchronized null
+        if (writeAll(jobs.filter { it.id != id } + updated)) {
+            updated
+        } else {
+            null
+        }
+    }
+
     fun delete(id: String): Boolean = synchronized(LOCK) {
         val jobs = allForChangeLocked() ?: return@synchronized false
         val kept = jobs.filter { it.id != id }
@@ -275,13 +299,18 @@ object CronScheduler {
                 // ko milta tha, isliye har restart/app-khulne par
                 // 30 second phir se shuru ho jate the aur purana
                 // kaam aage hi aage dhakel sakta tha.
-                val effective = if (job.nextRunAt < now) {
-                    job.copy(nextRunAt = now + 30_000L).also {
-                        store.save(it)
+                // Snapshot purana ho sakta hai: samay badalna
+                // taaza haalat par, ek hi taale me hoga. Is
+                // beech user ne kaam band/hata diya ho toh
+                // purani enabled copy use wapas nahi layegi.
+                val effective = store.updateIfPresent(job.id) { cur ->
+                    if (cur.enabled && cur.nextRunAt < now) {
+                        cur.copy(nextRunAt = now + 30_000L)
+                    } else {
+                        null
                     }
-                } else {
-                    job
-                }
+                } ?: store.find(job.id)
+                if (effective == null || !effective.enabled) continue
                 // KEEP: REPLACE chalte hue worker ko bhi cancel
                 // kar deta tha — service dobara uthne par beech-
                 // turn wala kaam mar kar 30s baad poora dobara
@@ -343,9 +372,11 @@ class CronWorker(
             // hi jeetegi: hata ho toh kuch nahi likha jayega,
             // band ho toh band hi rahega, badlav bachega —
             // sirf aakhri natija aur agla samay judta hai.
-            val current = store.find(jobId)
-            if (current != null) {
-                val updated = when {
+            // Padhna+likhna ek hi taale me: beech me hata/
+            // band kiya gaya kaam purani copy se wapas
+            // zinda ya chalu nahi hoga.
+            val updated = store.updateIfPresent(jobId) { current ->
+                when {
                     !current.enabled -> current.copy(
                         lastRunAt = now, lastResult = resultText
                     )
@@ -361,10 +392,9 @@ class CronWorker(
                         enabled = false
                     )
                 }
-                store.save(updated)
-                if (updated.enabled) {
-                    CronScheduler.schedule(applicationContext, updated)
-                }
+            }
+            if (updated != null && updated.enabled) {
+                CronScheduler.schedule(applicationContext, updated)
             }
         } catch (ignored: Throwable) {
         }

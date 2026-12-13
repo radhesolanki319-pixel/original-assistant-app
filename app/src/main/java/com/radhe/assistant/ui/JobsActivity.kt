@@ -266,20 +266,27 @@ class JobsActivity : Activity() {
                     background = Theme.rounded(Theme.agentBubble, 20f)
                     setOnClickListener {
                         try {
-                            val updated = job.copy(
-                                enabled = !job.enabled,
-                                nextRunAt = if (!job.enabled &&
-                                    job.nextRunAt < System.currentTimeMillis()
-                                ) {
-                                    System.currentTimeMillis() + 60_000L
-                                } else {
-                                    job.nextRunAt
+                            // Badlav taaza haalat par, ek hi
+                            // taale me: purani screen-copy se
+                            // hata hua kaam wapas nahi aayega,
+                            // aur likhai fail ho toh alarm bhi
+                            // nahi badlega.
+                            val updated = CronStore(this@JobsActivity)
+                                .updateIfPresent(job.id) { cur ->
+                                    cur.copy(
+                                        enabled = !cur.enabled,
+                                        nextRunAt = if (!cur.enabled &&
+                                            cur.nextRunAt <
+                                            System.currentTimeMillis()
+                                        ) {
+                                            System.currentTimeMillis() +
+                                                60_000L
+                                        } else {
+                                            cur.nextRunAt
+                                        }
+                                    )
                                 }
-                            )
-                            // Likhai fail ho toh alarm bhi nahi
-                            // badlega — screen aur asal haalat
-                            // ek dusre se ulta nahi hongi.
-                            if (!CronStore(this@JobsActivity).save(updated)) {
+                            if (updated == null) {
                                 statusView.text =
                                     "Badlav nahi likha gaya — phir koshish karo."
                                 refresh()

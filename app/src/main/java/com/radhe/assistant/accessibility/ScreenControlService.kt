@@ -88,7 +88,18 @@ class ScreenControlService : AccessibilityService() {
                 } else {
                     rawText
                 }
-                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val rawDesc =
+                    node.contentDescription?.toString()?.trim().orEmpty()
+                // Description bhi text jitna hi rahasya ho sakta
+                // hai (OTP/card wala varnan) — wahi mask lagega,
+                // warna text chhupa par varnan se rahasya bahar.
+                val desc = if (isSensitiveField(node) ||
+                    looksLikeSecretText(rawDesc)
+                ) {
+                    "[rahasya dabba — varnan chhupa hai]"
+                } else {
+                    rawDesc
+                }
                 val label = when {
                     text.isNotEmpty() -> text
                     desc.isNotEmpty() -> desc
@@ -152,7 +163,13 @@ class ScreenControlService : AccessibilityService() {
                 val text = if (isSensitiveField(node) ||
                     looksLikeSecretText(rawText)
                 ) "" else rawText
-                val desc = node.contentDescription?.toString().orEmpty()
+                val rawDesc = node.contentDescription?.toString().orEmpty()
+                // Rahasya varnan se node khojna bhi band: warna
+                // rahasya value bolkar usi dabbe par click ho
+                // sakta tha jo screen_read me chhupaya gaya tha.
+                val desc = if (isSensitiveField(node) ||
+                    looksLikeSecretText(rawDesc)
+                ) "" else rawDesc
                 if (text.contains(target, ignoreCase = true) ||
                     desc.contains(target, ignoreCase = true)
                 ) {

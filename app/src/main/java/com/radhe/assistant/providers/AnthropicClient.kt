@@ -280,9 +280,17 @@ class AnthropicClient : ModelClient {
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (hadTools && text.isNotEmpty()) {
-                val note = "\n\n[Jawab beech me kat gaya tha, " +
-                    "isliye aadha kaam nahi chalaya gaya.]"
+            if (text.isNotEmpty()) {
+                // Sirf text wala jawab kata ho toh bhi note
+                // lazmi hai — warna aadha jawab pura bankar
+                // chat aur history dono me chala jata tha.
+                val note = if (hadTools) {
+                    "\n\n[Jawab beech me kat gaya tha, " +
+                        "isliye aadha kaam nahi chalaya gaya.]"
+                } else {
+                    "\n\n[Jawab beech me kat gaya tha — " +
+                        "yeh pura jawab nahi hai.]"
+                }
                 text.append(note)
                 onDelta(note)
             }

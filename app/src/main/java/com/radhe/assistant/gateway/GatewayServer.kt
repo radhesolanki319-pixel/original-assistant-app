@@ -121,10 +121,18 @@ object GatewayServer {
     private fun handle(context: Context, client: Socket) {
         try {
             client.soTimeout = 30_000
+            // Kul seema bhi: soTimeout har tukde par taaza ho
+            // jata hai, isliye bina-token wala local app 16
+            // connection par har ~29s me 1 byte bhej kar saare
+            // slot hamesha phasa sakta tha (asal request band).
+            // Request padhne ki kul seema 60s hai; jawab
+            // (streaming samet) isse bahar hai.
+            val readDeadlineMs = System.currentTimeMillis() +
+                REQUEST_READ_DEADLINE_MS
             // Kachche byte padho: Content-Length byte me hota hai,
             // Hindi (UTF-8) body akshar gin kar padhne se atakti thi.
             val input = BufferedInputStream(client.getInputStream())
-            val requestLine = readLineBytes(input) ?: return
+            val requestLine = readLineBytes(input, client, readDeadlineMs) ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
             val method = parts[0]
@@ -139,7 +147,7 @@ object GatewayServer {
             while (true) {
                 // Header khatm hue bina connection kat jaye toh
                 // aadhi request par kaam nahi hoga.
-                val line = readLineBytes(input)
+                val line = readLineBytes(input, client, readDeadlineMs)
                     ?: throw HttpBadRequest(400, "Header adhoora hai.")
                 if (line.isEmpty()) break
                 // Header ginati seema-band: bina seema ke dheere-
@@ -195,7 +203,7 @@ object GatewayServer {
                 )
             }
             val bodyBytes = when {
-                chunked -> readChunkedBody(input)
+                chunked -> readChunkedBody(input, client, readDeadlineMs)
                 contentLength == null || contentLength == 0L ->
                     ByteArray(0)
                 contentLength > MAX_BODY_BYTES ->
@@ -207,6 +215,7 @@ object GatewayServer {
                     val buffer = ByteArray(wanted)
                     var read = 0
                     while (read < wanted) {
+                        armReadTimeout(client, readDeadlineMs)
                         val n = input.read(buffer, read, wanted - read)
                         if (n < 0) {
                             throw HttpBadRequest(
@@ -272,9 +281,25 @@ object GatewayServer {
      * ya beech me kata EOF framing bigad deta hai (bache byte
      * agla header/body ban jate) — isliye mana, kata jawab nahi.
      */
-    private fun readLineBytes(input: BufferedInputStream): String? {
+    /** Bachi kul seema ke hisaab se soTimeout ghatao; seema
+     *  nikal gayi ho toh request mana (slow-drip jaal). */
+    private fun armReadTimeout(client: Socket, deadlineMs: Long) {
+        val left = deadlineMs - System.currentTimeMillis()
+        if (left <= 0L) {
+            throw HttpBadRequest(408, "Request bahut dheere aayi.")
+        }
+        client.soTimeout = left.coerceAtMost(30_000L).toInt()
+            .coerceAtLeast(1)
+    }
+
+    private fun readLineBytes(
+        input: BufferedInputStream,
+        client: Socket,
+        deadlineMs: Long
+    ): String? {
         val bytes = java.io.ByteArrayOutputStream()
         while (true) {
+            armReadTimeout(client, deadlineMs)
             val b = input.read()
             if (b < 0) {
                 if (bytes.size() == 0) return null
@@ -297,10 +322,14 @@ object GatewayServer {
      * Har tukde ka aakar hex me, phir utne byte, phir CRLF;
      * 0 wale tukde ke baad trailer header seema-band.
      */
-    private fun readChunkedBody(input: BufferedInputStream): ByteArray {
+    private fun readChunkedBody(
+        input: BufferedInputStream,
+        client: Socket,
+        deadlineMs: Long
+    ): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         while (true) {
-            val sizeLine = readLineBytes(input)
+            val sizeLine = readLineBytes(input, client, deadlineMs)
                 ?: throw HttpBadRequest(400, "Chunked body adhoori hai.")
             val size = sizeLine.substringBefore(";").trim()
                 .toLongOrNull(16)
@@ -310,7 +339,8 @@ object GatewayServer {
             if (size == 0L) {
                 var trailers = 0
                 while (true) {
-                    val trailer = readLineBytes(input)
+                    val trailer =
+                        readLineBytes(input, client, deadlineMs)
                         ?: throw HttpBadRequest(
                             400, "Chunked body adhoori hai."
                         )
@@ -329,6 +359,7 @@ object GatewayServer {
             var left = size.toInt()
             val buffer = ByteArray(minOf(left, 8192))
             while (left > 0) {
+                armReadTimeout(client, deadlineMs)
                 val n = input.read(buffer, 0, minOf(left, buffer.size))
                 if (n < 0) {
                     throw HttpBadRequest(400, "Chunked body adhoori hai.")
@@ -337,7 +368,9 @@ object GatewayServer {
                 left -= n
             }
             // Tukde ke baad CRLF lazmi hai.
+            armReadTimeout(client, deadlineMs)
             val cr = input.read()
+            armReadTimeout(client, deadlineMs)
             val lf = input.read()
             if (cr != '\r'.code || lf != '\n'.code) {
                 throw HttpBadRequest(400, "Chunk ke baad CRLF nahi aaya.")
@@ -609,6 +642,7 @@ object GatewayServer {
     private const val MAX_LINE_BYTES = 8192
     private const val MAX_HEADER_LINES = 64
     private const val MAX_CONNECTIONS = 16
+    private const val REQUEST_READ_DEADLINE_MS = 60_000L
 
     private val connectionSlots =
         java.util.concurrent.Semaphore(MAX_CONNECTIONS)

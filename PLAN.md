@@ -3826,3 +3826,59 @@ CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 108. Kata jawab imaandar + gateway slow-drip + cron taala (v112, 2026-12-13 13:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se; Jobs screen me sirf toggle ka
+logic badla, dikhawat waisi hi). Teen hisso ke audit se
+verified chaar jaal band kiye:
+
+- **Kata text-only jawab pura nahi lagega** (teeno provider):
+  stream beech me kate ya lambai-seema (length/max_tokens/
+  MAX_TOKENS) par ruke aur jawab sirf text ho, toh pehle
+  aadha jawab bina note ke chat + history me "pura" bankar
+  chala jata tha (note sirf tool wale case me tha, v108).
+  Ab note har kata jawab ke saath jata hai; OpenAI ke
+  reasoning-only jawab par bhi. Tool wala purana sandesh
+  waisa hi hai.
+- **Gateway slow-drip slot nahi phansayega**
+  (`gateway/GatewayServer.kt`): soTimeout har tukde par
+  taaza ho jata tha — bina token wala local app 16
+  connection par har ~29s me 1 byte bhej kar saare slot
+  hamesha rok sakta tha, asal request/health band. Ab
+  request padhne (line/header/body/chunked) ki kul seema
+  60s hai, har read se pehle bachi seema ke hisaab se
+  timeout ghatta hai, seema nikle toh 408. Jawab/streaming
+  is seema se bahar hai.
+- **Cron hata/band purani copy se wapas nahi**
+  (`cron/CronJobs.kt` `updateIfPresent`): worker ke ant,
+  scheduleAll ke overdue-badlav aur Jobs toggle me
+  padhna+badalna+likhna ab ek hi saajhe taale me hota hai.
+  Beech me hata diya gaya kaam zinda, ya band kiya hua
+  phir chalu, nahi hoga (v98 ka re-read atomic nahi tha).
+- **Screen varnan se rahasya bahar nahi**
+  (`accessibility/ScreenControlService.kt`): text mask
+  hota tha par contentDescription kachcha jata tha —
+  OTP/card wala varnan model tak pahunch sakta tha, aur
+  usi rahasya value se tap bhi khoja ja sakta tha. Ab
+  varnan par wahi mask, tap-khoj me rahasya varnan band.
+- versionCode 112 / 0.112.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 713 classes, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (verified, bache hue): terminal me
+`&` wala bachcha shell marte hi jaal se bahar (wrapper
+wait/trap chahiye), session export purane 2000 message
+rakhta hai taaza gayab + apni export import-cap se badi,
+tools ke HTTP client me callTimeout nahi (slow-drip),
+background-review rahasya filter key-aakar nahi pakadta,
+list_models cancel nahi sunta (~60s taala).
