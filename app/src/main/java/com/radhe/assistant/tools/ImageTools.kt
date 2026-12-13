@@ -128,8 +128,23 @@ class ImageGenerateTool(
                     .apply { mkdirs() }
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
                     .format(Date())
-                val file = File(dir, "img-$stamp.$ext")
-                file.writeBytes(bytes)
+                // Ek hi second me dusri tasveer pehli (kharcha
+                // lagi hui) ko chup-chaap nahi mitayegi.
+                var file = File(dir, "img-$stamp.$ext")
+                var suffix = 2
+                while (!file.createNewFile()) {
+                    if (suffix > 99) {
+                        return@withContext "Tasveer ke liye " +
+                            "khaali naam nahi mila, nahi rakhi."
+                    }
+                    file = File(dir, "img-$stamp-${suffix++}.$ext")
+                }
+                try {
+                    file.writeBytes(bytes)
+                } catch (error: Throwable) {
+                    try { file.delete() } catch (ignored: Throwable) { }
+                    throw error
+                }
                 "Tasveer ban gayi: images/${file.name} " +
                     "(${bytes.size / 1024} KB). show_image se dikha do."
             } catch (error: Throwable) {

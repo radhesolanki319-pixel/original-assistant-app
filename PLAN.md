@@ -3437,3 +3437,38 @@ exit 0, 704 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 100. Saajha cache/taala + key migration surakshit + naam takraav (v104, 2026-12-13 09:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Settings cache/taala process-bhar saajha**
+  (`core/SettingsStore.kt`): pairing code / gateway token /
+  WhatsApp verify ka cache instance-wise tha, par
+  SettingsStore ke ek se zyada instance bante hain — tijori
+  likhai fail ho toh har instance alag code/token bana sakta
+  tha, Settings me dikha code darwaze wale se alag ho jata.
+  Pairing andaza-rok ki ginati bhi instance-taale me thi.
+  Ab cache + taala companion me saajha hai.
+- **Purani saadi key migration me kho nahi jayegi**: tijori
+  likhai fail ho toh bhi saadi copy mit jati thi — key
+  hamesha ke liye gayab. Ab tijori me wahi key pakki mile
+  tabhi saadi copy mit ti hai; warna agli baar phir koshish.
+- **Ek second me dusri tasveer/yojana pehli ko nahi
+  mitayegi** (`tools/ImageTools.kt`, `agent/Subagent.kt`):
+  naam sirf second tak ka tha — dusri tasveer (kharcha lagi
+  hui) ya yojana wahi naam lekar pehli par likh deti thi.
+  Ab `createNewFile` se khaali naam pakka karke -2/-3
+  suffix; likhai fail ho toh aadhi file saaf.
+- versionCode 104 / 0.104.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 79 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 704 classes, sirf purani warnings. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

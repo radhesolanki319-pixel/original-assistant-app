@@ -267,8 +267,19 @@ class MakePlanTool(
         val stamp = java.text.SimpleDateFormat(
             "yyyyMMdd-HHmmss", java.util.Locale.US
         ).format(java.util.Date())
-        val file = File(dir, "plan-$stamp.md")
-        file.writeText("# Yojana\n\nKaam: $goal\n\n$plan\n")
+        // Ek hi second me dusri yojana pehli ko nahi mitayegi.
+        var file = File(dir, "plan-$stamp.md")
+        var suffix = 2
+        while (!file.createNewFile()) {
+            if (suffix > 99) throw IllegalStateException("plan naam nahi mila")
+            file = File(dir, "plan-$stamp-${suffix++}.md")
+        }
+        try {
+            file.writeText("# Yojana\n\nKaam: $goal\n\n$plan\n")
+        } catch (error: Throwable) {
+            try { file.delete() } catch (ignored: Throwable) { }
+            throw error
+        }
         "plans/" + file.name
     } catch (ignored: Throwable) {
         null

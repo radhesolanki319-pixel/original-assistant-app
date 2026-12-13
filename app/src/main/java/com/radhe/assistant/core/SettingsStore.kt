@@ -22,13 +22,10 @@ class SettingsStore(context: Context) {
     // Lambe token yaad me bhi — har gateway request par tijori
     // kholna mehnga hai, aur tijori fail ho toh bhi ek hi token
     // is process me chale (Jobs me dikha = gateway wala).
-    @Volatile private var cachedGatewayToken = ""
-    @Volatile private var cachedWhatsappVerify = ""
 
     // Pairing code yaad me bhi: tijori likhai fail ho toh bhi
     // Settings me dikha code wahi rahe jo darwaza jaanchta hai
     // (pehle har baar naya code ban sakta tha).
-    private val cachedPairCodes = mutableMapOf<String, String>()
 
     init {
         migratePlainKeyIfAny()
@@ -68,20 +65,20 @@ class SettingsStore(context: Context) {
     private fun newPairCode(): String =
         (100000 + java.security.SecureRandom().nextInt(900000)).toString()
 
-    @Synchronized
-    private fun pairCode(slot: String, plainKey: String): String {
-        cachedPairCodes[slot]?.let { return it }
-        val code = vaultToken(slot, plainKey) { newPairCode() }
-        cachedPairCodes[slot] = code
-        return code
-    }
+    private fun pairCode(slot: String, plainKey: String): String =
+        synchronized(SHARED_LOCK) {
+            cachedPairCodes[slot]?.let { return@synchronized it }
+            val code = vaultToken(slot, plainKey) { newPairCode() }
+            cachedPairCodes[slot] = code
+            code
+        }
 
-    @Synchronized
-    private fun rotatePairCode(slot: String, plainKey: String): String {
-        val code = rotateVaultToken(slot, plainKey) { newPairCode() }
-        cachedPairCodes[slot] = code
-        return code
-    }
+    private fun rotatePairCode(slot: String, plainKey: String): String =
+        synchronized(SHARED_LOCK) {
+            val code = rotateVaultToken(slot, plainKey) { newPairCode() }
+            cachedPairCodes[slot] = code
+            code
+        }
 
     /**
      * Pairing andaza-rok: 6-ank code par ajnabi baar-baar andaza
@@ -91,8 +88,10 @@ class SettingsStore(context: Context) {
      * ginati saaf. Settings se pairing todna bhi rok hatata hai
      * (malik ke paas hamesha rasta rahe).
      */
-    @Synchronized
-    private fun tryPair(slot: String, plainKey: String, given: String): Boolean {
+    private fun tryPair(slot: String, plainKey: String, given: String): Boolean =
+        synchronized(SHARED_LOCK) { tryPairLocked(slot, plainKey, given) }
+
+    private fun tryPairLocked(slot: String, plainKey: String, given: String): Boolean {
         val now = System.currentTimeMillis()
         val lockUntil = prefs.getLong(KEY_PAIR_LOCK_PREFIX + slot, 0L)
         if (lockUntil > now && lockUntil - now <= PAIR_LOCK_MS) return false
@@ -127,12 +126,13 @@ class SettingsStore(context: Context) {
         return false
     }
 
-    @Synchronized
     private fun clearPairLock(slot: String) {
-        prefs.edit()
-            .remove(KEY_PAIR_LOCK_PREFIX + slot)
-            .remove(KEY_PAIR_FAIL_PREFIX + slot)
-            .apply()
+        synchronized(SHARED_LOCK) {
+            prefs.edit()
+                .remove(KEY_PAIR_LOCK_PREFIX + slot)
+                .remove(KEY_PAIR_FAIL_PREFIX + slot)
+                .apply()
+        }
     }
 
     @Synchronized
@@ -176,14 +176,13 @@ class SettingsStore(context: Context) {
      * rehta hai (Jobs screen me dikhta hai). Sirf phone ke andar
      * (127.0.0.1) kaam aata hai.
      */
-    @Synchronized
-    fun gatewayToken(): String {
-        if (cachedGatewayToken.isNotBlank()) return cachedGatewayToken
+    fun gatewayToken(): String = synchronized(SHARED_LOCK) {
+        if (cachedGatewayToken.isNotBlank()) return@synchronized cachedGatewayToken
         val token = vaultToken(KeyVault.SLOT_GATEWAY, KEY_GATEWAY_TOKEN) {
             java.util.UUID.randomUUID().toString()
         }
         cachedGatewayToken = token
-        return token
+        token
     }
 
     /**
@@ -531,14 +530,13 @@ class SettingsStore(context: Context) {
         set(value) { prefs.edit().putString(KEY_WHATSAPP_LAST, value.trim().take(128)).apply() }
 
     /** Webhook verify token — pehli baar banta hai, Meta dashboard me dalna hai. */
-    @Synchronized
-    fun whatsappVerifyToken(): String {
-        if (cachedWhatsappVerify.isNotBlank()) return cachedWhatsappVerify
+    fun whatsappVerifyToken(): String = synchronized(SHARED_LOCK) {
+        if (cachedWhatsappVerify.isNotBlank()) return@synchronized cachedWhatsappVerify
         val token = vaultToken(KeyVault.SLOT_WHATSAPP_VERIFY, KEY_WHATSAPP_VERIFY) {
             java.util.UUID.randomUUID().toString()
         }
         cachedWhatsappVerify = token
-        return token
+        token
     }
 
     /**
@@ -642,7 +640,12 @@ class SettingsStore(context: Context) {
                 if (!vault.hasSecret()) {
                     vault.put(plain)
                 }
-                prefs.edit().remove(KEY_API_KEY_PLAIN_OLD).apply()
+                // Tijori me wahi key pakki ho tabhi saadi copy
+                // mitao — likhai fail ho toh key kho nahi jayegi,
+                // agli baar migration phir koshish karega.
+                if (vault.get() == plain) {
+                    prefs.edit().remove(KEY_API_KEY_PLAIN_OLD).apply()
+                }
             }
         } catch (ignored: Throwable) {
             // Migration atke toh bhi app chalegi; key Settings se
@@ -651,6 +654,15 @@ class SettingsStore(context: Context) {
     }
 
     companion object {
+        // Cache + taala process-bhar saajha: SettingsStore ke
+        // ek se zyada instance bante hain, instance-cache par
+        // tijori fail hone se har instance alag pairing code /
+        // gateway token bana sakta tha — Settings me dikha
+        // code darwaze wale se alag ho jata.
+        private val SHARED_LOCK = Any()
+        @Volatile private var cachedGatewayToken = ""
+        @Volatile private var cachedWhatsappVerify = ""
+        private val cachedPairCodes = mutableMapOf<String, String>()
         private const val PREFS_NAME = "assistant_settings"
         private const val KEY_PROVIDER_URL = "provider_url"
         private const val KEY_MODEL = "model"
