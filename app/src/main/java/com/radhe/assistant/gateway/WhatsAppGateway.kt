@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -59,7 +60,14 @@ object WhatsAppGateway {
             settings.whatsappAppSecret.isBlank() ->
                 "WhatsApp: band (app secret Settings me dalo — " +
                     "bina uske nakli message aa sakta hai)"
-            else -> "WhatsApp: taiyaar (tunnel se webhook jodo)"
+            else -> {
+                val pending = ReplyOutbox.pendingCount(context, "whatsapp")
+                if (pending > 0) {
+                    "WhatsApp: taiyaar, $pending jawab bhejna baki hai"
+                } else {
+                    "WhatsApp: taiyaar (tunnel se webhook jodo)"
+                }
+            }
         }
     } catch (ignored: Throwable) {
         "WhatsApp: haal nahi mila"
@@ -105,6 +113,7 @@ object WhatsAppGateway {
             ) {
                 return false
             }
+            flushOutboxAsync(appContext)
             val owner = settings.whatsappOwnerNumber
             if (owner.isBlank()) return true
             val mine = parseIncoming(body)
@@ -133,8 +142,12 @@ object WhatsAppGateway {
                 for (incoming in fresh) {
                     var handled = false
                     try {
-                        handleMessage(appContext, incoming.text)
-                        handled = true
+                        // Id tabhi yaad hoga jab jawab gaya
+                        // ho ya outbox me pakka rakha gaya ho;
+                        // dono fail ho toh Meta ka dobara
+                        // message phir chal sakega (jawab
+                        // khoyega nahi).
+                        handled = handleMessage(appContext, incoming.text)
                     } catch (error: Throwable) {
                         CrashRecorder.record(
                             appContext, "WhatsAppGateway.handle", error
@@ -212,7 +225,8 @@ object WhatsAppGateway {
         return out
     }
 
-    private fun handleMessage(context: Context, text: String) {
+    /** true = jawab gaya ya outbox me rakha gaya. */
+    private fun handleMessage(context: Context, text: String): Boolean {
         val app = AssistantApp.from(context)
         val answer = try {
             runBlocking {
@@ -228,10 +242,15 @@ object WhatsAppGateway {
         }
         val reply = answer?.trim().takeUnless { it.isNullOrBlank() }
             ?: "Jawab nahi ban paya — app khol kar dekho."
-        sendReply(context, reply)
+        return sendReply(context, reply)
     }
 
-    private fun sendReply(context: Context, reply: String) {
+    /**
+     * Jawab bhejo; fail ho toh bacha hissa outbox me pakka
+     * rakho. true = gaya ya rakha gaya; false = dono fail
+     * (ya setting adhoori hai — tab bhi id yaad nahi hoga).
+     */
+    private fun sendReply(context: Context, reply: String): Boolean {
         val settings = AssistantApp.from(context).settings
         val token = settings.whatsappToken
         val phoneId = settings.whatsappPhoneNumberId
@@ -241,8 +260,25 @@ object WhatsAppGateway {
         // par le ja sakta tha.
         if (token.isBlank() || owner.isBlank() ||
             !phoneId.matches(Regex("[0-9]{5,20}"))
-        ) return
-        var rest = BoundedRead.gatewayText(reply)
+        ) return false
+        val clean = BoundedRead.gatewayText(reply)
+        val remaining = sendChunks(token, phoneId, owner, clean)
+            ?: return true
+        return ReplyOutbox.enqueue(
+            context, "whatsapp", owner,
+            ReplyOutbox.guardOf(token, phoneId, owner), remaining
+        )
+    }
+
+    /** Tukde kram se; pehla fail ruk jata hai.
+     *  null = sab gaya, warna bacha hua text. */
+    private fun sendChunks(
+        token: String,
+        phoneId: String,
+        owner: String,
+        clean: String
+    ): String? {
+        var rest = clean
         while (rest.isNotEmpty()) {
             val chunk = if (rest.length <= MAX_CHUNK) {
                 rest
@@ -254,9 +290,51 @@ object WhatsAppGateway {
                     ?: MAX_CHUNK
                 rest.substring(0, cut)
             }
+            if (!postMessage(token, phoneId, owner, chunk)) {
+                return rest
+            }
             rest = rest.substring(chunk.length).trimStart()
-            postMessage(token, phoneId, owner, chunk)
         }
+        return null
+    }
+
+    private val flushing = AtomicBoolean(false)
+
+    /**
+     * Outbox ke bache jawab peeche ke thread par phir
+     * bhejo. WhatsApp ka koi polling chakkar nahi hai,
+     * isliye service ka rakhwala aur har webhook ise
+     * jagata hai. Ek samay par ek hi flush.
+     */
+    fun flushOutboxAsync(context: Context) {
+        if (!flushing.compareAndSet(false, true)) return
+        val appContext = context.applicationContext
+        Thread {
+            try {
+                val settings = AssistantApp.from(appContext).settings
+                val token = settings.whatsappToken
+                val phoneId = settings.whatsappPhoneNumberId
+                val owner = settings.whatsappOwnerNumber
+                if (token.isNotBlank() && owner.isNotBlank() &&
+                    phoneId.matches(Regex("[0-9]{5,20}"))
+                ) {
+                    val guard = ReplyOutbox.guardOf(token, phoneId, owner)
+                    val due = ReplyOutbox.due(appContext, "whatsapp", guard)
+                    for (entry in due.take(3)) {
+                        val remaining =
+                            sendChunks(token, phoneId, owner, entry.text)
+                        if (remaining == null) {
+                            ReplyOutbox.remove(appContext, entry.id)
+                        } else {
+                            ReplyOutbox.defer(appContext, entry.id, remaining)
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
+            } finally {
+                flushing.set(false)
+            }
+        }.apply { isDaemon = true; name = "whatsapp-outbox"; start() }
     }
 
     private fun postMessage(
@@ -264,8 +342,8 @@ object WhatsAppGateway {
         phoneId: String,
         to: String,
         text: String
-    ) {
-        try {
+    ): Boolean {
+        return try {
             val payload = JSONObject()
                 .put("messaging_product", "whatsapp")
                 .put("to", to)
@@ -282,16 +360,19 @@ object WhatsAppGateway {
                         .toRequestBody("application/json".toMediaType())
                 )
                 .build()
-            // Natija seema-band padh kar band karo; galti par
-            // chup (jawab chat history me hai hi, dohra
-            // bhejna nahi hai). Kul callTimeout hai, isliye
-            // slow-drip jawab thread ko phansa nahi sakta —
-            // pehle HttpURLConnection ka readTimeout har
-            // tukde par taaza ho jata tha.
+            // Natija seema-band padh kar band karo. Kul
+            // callTimeout hai, isliye slow-drip jawab thread
+            // ko phansa nahi sakta — pehle
+            // HttpURLConnection ka readTimeout har tukde par
+            // taaza ho jata tha. Safalta asal me jaancho:
+            // pehle HTTP galti bhi chup-chaap nigal jati thi
+            // aur jawab kho jata tha.
             http.newCall(request).execute().use { response ->
                 BoundedRead.text(response.body, 65_536)
+                response.isSuccessful
             }
         } catch (ignored: Throwable) {
+            false
         }
     }
 

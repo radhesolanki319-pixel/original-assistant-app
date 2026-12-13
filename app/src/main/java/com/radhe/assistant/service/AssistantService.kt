@@ -16,6 +16,7 @@ import com.radhe.assistant.gateway.GatewayServer
 import com.radhe.assistant.gateway.DiscordGateway
 import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
+import com.radhe.assistant.gateway.WhatsAppGateway
 import com.radhe.assistant.ui.JennaActivity
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.voice.WakeWordEngine
@@ -178,6 +179,12 @@ class AssistantService : Service() {
                 }
                 try {
                     SlackGateway.start(appContext)
+                } catch (ignored: Throwable) {
+                }
+                // WhatsApp ka polling chakkar nahi hai; outbox
+                // me bacha jawab rakhwala hi phir bhejwayega.
+                try {
+                    WhatsAppGateway.flushOutboxAsync(appContext)
                 } catch (ignored: Throwable) {
                 }
                 waitMs = if (allUp) {

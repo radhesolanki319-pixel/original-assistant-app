@@ -4283,3 +4283,57 @@ photo. Phone saboot par fix pehle; UI badlav sirf user
 ke guide se.
 Agla audit nishana (verified, bacha hua): gateway jawab
 bhejna fail par kho jana.
+
+## 117. Darwaza jawab outbox — bhejna fail par jawab khoyega nahi (v121, 2026-12-13 18:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §116 ka bacha audit nishana band:
+
+- **ReplyOutbox** (`gateway/ReplyOutbox.kt`): chaaro darwaze
+  (Telegram/Discord/Slack/WhatsApp) pehle bhejne ki galti
+  chup-chaap nigal lete the aur cursor/message-id phir bhi
+  aage badh jata tha — agent ka jawab ban chuka, par malik
+  tak kabhi pahunchta hi nahi tha. Ab fail hua bacha hissa
+  (bheje tukde dobara nahi, tukde kram se, pehla fail rukta
+  hai) `gateway-outbox.json` me atomic rakha jata hai aur
+  darwaza agle chakkar me phir bhejta hai (badhta intezaar
+  30s→10min, adhiktam 40 koshish / 24 ghante). App band ya
+  phone restart ke baad bhi bacha jawab jayega.
+- **Guard ungli-nishan**: entry ke saath token+target ka hash
+  (asal token file me kabhi nahi). Bot token/channel badal
+  jaye toh purani entry naye bot se purane pate par nahi
+  jati, saaf ho jati hai. Outbox backup me nahi jata
+  (BACKUP_ITEMS me nahi hai) — purana jawab dusre phone
+  se nahi jayega.
+- **Cursor/id tabhi aage** jab jawab gaya ho ya outbox me
+  pakka rakha gaya ho. Dono fail (network+disk) ho toh
+  Telegram/Discord/Slack cursor wahi rukta hai aur batch
+  rukti hai; WhatsApp me message-id yaad nahi hota, Meta
+  ka dobara message phir chal sakta hai. Pairing/help note
+  isse bahar hai (pairing ho chuki hoti hai, dobara chalana
+  galat hota).
+- **Telegram safalta asal jaanch**: `sendMessage` ka result
+  array nahi hota, pehle `callApi` fail par bhi safal jaisa
+  lagta tha. Ab `callApiOk` alag hai. WhatsApp `postMessage`
+  bhi HTTP safalta asal me jaanchta hai.
+- **WhatsApp flush**: polling chakkar nahi hai, isliye
+  service ka rakhwala (har minute) aur har webhook outbox
+  jagata hai (ek samay par ek flush, alag thread).
+- **Haal dikhega**: chaaro darwazon ki status line me
+  "$pending jawab bhejna baki hai" judta hai. Outbox bhara
+  ho toh sabse purani entry hat ti hai (cursor loop me
+  agent turn dohra na chale); kharab outbox file kinare
+  rakh kar khaali se shuru hoti hai.
+- versionCode 121 / 0.121.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 723 classes, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.

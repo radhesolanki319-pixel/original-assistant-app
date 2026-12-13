@@ -1,0 +1,258 @@
+package com.radhe.assistant.gateway
+
+import android.content.Context
+import com.radhe.assistant.core.AtomicWrite
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.nio.charset.StandardCharsets
+
+/**
+ * Darwaza-jawab outbox — bhejna fail ho toh jawab khoye nahi.
+ *
+ * Pehle chaaro darwaze (Telegram/Discord/Slack/WhatsApp)
+ * bhejne ki galti chup-chaap nigal lete the aur cursor/id
+ * phir bhi aage badh jata tha: agent ka jawab ban chuka,
+ * par malik tak kabhi pahunchta hi nahi tha, dobara
+ * koshish bhi nahi hoti thi. Ab fail hua hissa (sirf bacha
+ * hua, bheje hue tukde dobara nahi) is file me pakka
+ * rakha jata hai aur darwaza apne agle chakkar me phir
+ * bhejta hai — app band/phone restart ke baad bhi.
+ *
+ * Suraksha: har entry ke saath token+target ki ungli-
+ * nishan (hash, asal token kabhi file me nahi) rehti hai.
+ * Bot token ya channel badal jaye toh purani entry naye
+ * bot se purane pate par nahi jayegi — woh saaf ho jati
+ * hai. Seema: kul 30 entry, 24 ghante se purani ya
+ * 40 koshish wali entry chhod di jati hai (imaandar
+ * seema — hamesha latki entry bhi theek nahi).
+ */
+object ReplyOutbox {
+
+    data class Entry(
+        val id: Long,
+        val kind: String,
+        val target: String,
+        val guard: String,
+        val text: String,
+        val attempts: Int,
+        val nextTryMs: Long,
+        val createdMs: Long
+    )
+
+    private val lock = Any()
+
+    /** Token/target ki ungli-nishan — asal rahasya file me nahi. */
+    fun guardOf(vararg parts: String): String {
+        val joined = parts.joinToString("\u0000")
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(joined.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    /**
+     * Bacha hua jawab pakka rakho. false = rakha nahi gaya
+     * (file fail ya outbox bhara) — bulane wala tab cursor
+     * aage nahi badhayega, taaki message dobara aaye.
+     */
+    fun enqueue(
+        context: Context,
+        kind: String,
+        target: String,
+        guard: String,
+        text: String
+    ): Boolean {
+        if (text.isBlank()) return true
+        return synchronized(lock) {
+            try {
+                val entries = load(context)
+                if (entries.size >= MAX_ENTRIES) {
+                    // Bhara outbox cursor ko loop me phasa
+                    // dega (agent turn dohra chalega). Sabse
+                    // purani entry (usi darwaze ki pehle)
+                    // hata kar jagah banao — uska jawab app
+                    // ki chat history me hai hi.
+                    val oldest = entries
+                        .filter { it.kind == kind }
+                        .minByOrNull { it.id }
+                        ?: entries.minByOrNull { it.id }
+                    if (oldest != null) entries.remove(oldest)
+                }
+                val now = System.currentTimeMillis()
+                val id = maxOf(now, (entries.maxOfOrNull { it.id } ?: 0L) + 1L)
+                entries.add(
+                    Entry(
+                        id = id,
+                        kind = kind,
+                        target = target,
+                        guard = guard,
+                        text = text.take(MAX_TEXT_CHARS),
+                        attempts = 0,
+                        nextTryMs = now + FIRST_RETRY_MS,
+                        createdMs = now
+                    )
+                )
+                save(context, entries)
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+    }
+
+    /**
+     * Is darwaze ki, samay aa gayi entryein. Guard na mile
+     * (token/channel badla) ya bahut purani entry yahi
+     * saaf ho jati hai — purana jawab galat pate par nahi.
+     */
+    fun due(context: Context, kind: String, guard: String): List<Entry> {
+        return synchronized(lock) {
+            try {
+                val now = System.currentTimeMillis()
+                val all = load(context)
+                val kept = all.filter {
+                    it.kind != kind ||
+                        (it.guard == guard &&
+                            now - it.createdMs <= MAX_AGE_MS &&
+                            it.attempts < MAX_ATTEMPTS)
+                }
+                if (kept.size != all.size) save(context, kept.toMutableList())
+                kept.filter {
+                    it.kind == kind && it.guard == guard &&
+                        it.nextTryMs <= now
+                }.sortedBy { it.id }
+            } catch (ignored: Throwable) {
+                emptyList()
+            }
+        }
+    }
+
+    fun remove(context: Context, id: Long) {
+        synchronized(lock) {
+            try {
+                val entries = load(context)
+                if (entries.removeAll { it.id == id }) {
+                    save(context, entries)
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Bachi hui entry ka text badlo (aadha bheja gaya ho
+     * toh sirf bacha hissa rahe — bheja tukda dobara nahi)
+     * aur agli koshish peeche dhakelo (badhta intezaar,
+     * adhiktam 10 minute).
+     */
+    fun defer(context: Context, id: Long, remainingText: String) {
+        synchronized(lock) {
+            try {
+                val entries = load(context)
+                val index = entries.indexOfFirst { it.id == id }
+                if (index < 0) return
+                val old = entries[index]
+                val attempts = old.attempts + 1
+                if (remainingText.isBlank() || attempts >= MAX_ATTEMPTS) {
+                    entries.removeAt(index)
+                } else {
+                    val wait = minOf(
+                        FIRST_RETRY_MS shl minOf(attempts, 4),
+                        MAX_RETRY_MS
+                    )
+                    entries[index] = old.copy(
+                        text = remainingText.take(MAX_TEXT_CHARS),
+                        attempts = attempts,
+                        nextTryMs = System.currentTimeMillis() + wait
+                    )
+                }
+                save(context, entries)
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    fun pendingCount(context: Context, kind: String): Int =
+        synchronized(lock) {
+            try {
+                load(context).count { it.kind == kind }
+            } catch (ignored: Throwable) {
+                0
+            }
+        }
+
+    private fun file(context: Context): File =
+        File(context.applicationContext.filesDir, "gateway-outbox.json")
+
+    private fun load(context: Context): MutableList<Entry> {
+        val target = file(context)
+        if (!target.exists()) return mutableListOf()
+        val raw = try {
+            target.readText(Charsets.UTF_8)
+        } catch (ignored: Throwable) {
+            return mutableListOf()
+        }
+        if (raw.isBlank()) return mutableListOf()
+        val array = try {
+            JSONArray(raw)
+        } catch (ignored: Throwable) {
+            // Kharab file hamesha ke liye outbox band na
+            // kare: kinare rakho, khaali se shuru karo.
+            try {
+                target.renameTo(
+                    File(
+                        target.parentFile,
+                        "gateway-outbox.corrupt-" +
+                            System.currentTimeMillis() + ".json"
+                    )
+                )
+            } catch (ignoredAgain: Throwable) {
+            }
+            return mutableListOf()
+        }
+        val out = mutableListOf<Entry>()
+        for (i in 0 until minOf(array.length(), MAX_ENTRIES)) {
+            val item = array.optJSONObject(i) ?: continue
+            val text = item.optString("text", "")
+            if (text.isBlank()) continue
+            out.add(
+                Entry(
+                    id = item.optLong("id", 0L),
+                    kind = item.optString("kind", ""),
+                    target = item.optString("target", ""),
+                    guard = item.optString("guard", ""),
+                    text = text.take(MAX_TEXT_CHARS),
+                    attempts = item.optInt("attempts", 0),
+                    nextTryMs = item.optLong("nextTryMs", 0L),
+                    createdMs = item.optLong("createdMs", 0L)
+                )
+            )
+        }
+        return out
+    }
+
+    private fun save(context: Context, entries: List<Entry>): Boolean {
+        val array = JSONArray()
+        for (entry in entries.take(MAX_ENTRIES)) {
+            array.put(
+                JSONObject()
+                    .put("id", entry.id)
+                    .put("kind", entry.kind)
+                    .put("target", entry.target)
+                    .put("guard", entry.guard)
+                    .put("text", entry.text)
+                    .put("attempts", entry.attempts)
+                    .put("nextTryMs", entry.nextTryMs)
+                    .put("createdMs", entry.createdMs)
+            )
+        }
+        return AtomicWrite.text(file(context), array.toString())
+    }
+
+    private const val MAX_ENTRIES = 30
+    private const val MAX_TEXT_CHARS = 20_100
+    private const val MAX_ATTEMPTS = 40
+    private const val MAX_AGE_MS = 24 * 60 * 60_000L
+    private const val FIRST_RETRY_MS = 30_000L
+    private const val MAX_RETRY_MS = 10 * 60_000L
+}

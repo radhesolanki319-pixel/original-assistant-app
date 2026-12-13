@@ -83,7 +83,14 @@ object DiscordGateway {
                 "Discord: band (Settings me token + channel id dalo)"
             settings.discordOwnerId.isBlank() ->
                 "Discord: token hai, pairing baki hai"
-            running.get() -> "Discord: chalu, malik juda hai"
+            running.get() -> {
+                val pending = ReplyOutbox.pendingCount(context, "discord")
+                if (pending > 0) {
+                    "Discord: chalu, $pending jawab bhejna baki hai"
+                } else {
+                    "Discord: chalu, malik juda hai"
+                }
+            }
             lastError.isNotBlank() -> "Discord: atka hai ($lastError)"
             else -> "Discord: shuru ho raha hai"
         }
@@ -121,6 +128,7 @@ object DiscordGateway {
                     val me = get(http, token, "users/@me")
                     botUserId = me?.optString("id", "") ?: ""
                 }
+                flushOutbox(context, http, token, channel)
                 val last = settings.discordLastMessageId
                 // limit=20 par 20-se-zyada naye message kho jate
                 // the (cursor naye par kud jata, beech wale gayab).
@@ -183,19 +191,28 @@ object DiscordGateway {
                         }
                     } else {
                         for (message in sorted) {
+                            var consumed = true
                             try {
-                                handle(context, http, token, channel, message)
+                                consumed = handle(
+                                    context, http, token, channel, message
+                                )
                             } catch (error: Throwable) {
                                 CrashRecorder.record(
                                     context, "DiscordGateway.handle", error
                                 )
-                            } finally {
-                                // Cursor handle ke baad (Telegram
-                                // wala niyam): beech me app mare
-                                // toh message dobara aayega,
-                                // khoyega nahi.
+                            }
+                            // Cursor handle ke baad (Telegram
+                            // wala niyam): beech me app mare
+                            // toh message dobara aayega,
+                            // khoyega nahi. Jawab bhejna aur
+                            // outbox me rakhna dono fail ho toh
+                            // cursor rukta hai, batch bhi.
+                            if (consumed) {
                                 settings.discordLastMessageId =
                                     message.optString("id", last)
+                            } else {
+                                lastError = "jawab bhejna/rakhna fail"
+                                break
                             }
                         }
                     }
@@ -212,20 +229,22 @@ object DiscordGateway {
         }
     }
 
+    /** true = khatam (cursor aage); false = jawab bhejna
+     *  aur outbox me rakhna dono fail, cursor ruke. */
     private fun handle(
         context: Context,
         http: OkHttpClient,
         token: String,
         channel: String,
         message: JSONObject
-    ) {
-        val author = message.optJSONObject("author") ?: return
+    ): Boolean {
+        val author = message.optJSONObject("author") ?: return true
         val authorId = author.optString("id", "")
-        if (authorId.isBlank() || authorId == botUserId) return
-        if (author.optBoolean("bot", false)) return
+        if (authorId.isBlank() || authorId == botUserId) return true
+        if (author.optBoolean("bot", false)) return true
         val text = message.optString("content", "").trim()
             .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
-        if (text.isBlank()) return
+        if (text.isBlank()) return true
 
         val settings = AssistantApp.from(context).settings
         val owner = settings.discordOwnerId
@@ -236,25 +255,53 @@ object DiscordGateway {
             ) {
                 settings.discordOwnerId = authorId
                 settings.rotateDiscordPairCode()
-                send(http, token, channel,
+                send(context, http, token, channel,
                     "Jud gaya. Ab yaha se baat kar sakte ho.")
             }
-            return
+            return true
         }
-        if (authorId != owner) return // ajnabi: chup
+        if (authorId != owner) return true // ajnabi: chup
         if (text == "/start" || text == "/help") {
-            send(http, token, channel,
+            send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
-            return
+            return true
         }
-        send(http, token, channel, agentAnswer(context, "Discord", text))
+        return send(
+            context, http, token, channel,
+            agentAnswer(context, "Discord", text)
+        )
     }
 
-    /** Discord seema 2000 akshar — lambe jawab tukdo me. */
+    /**
+     * Jawab bhejo; fail ho toh bacha hissa outbox me pakka
+     * rakho. true = gaya ya rakha gaya; false = dono fail.
+     * Discord seema 2000 akshar — lambe jawab tukdo me,
+     * pehla fail ruk jata hai (kram nahi tootega).
+     */
     private fun send(
-        http: OkHttpClient, token: String, channel: String, text: String
-    ) {
+        context: Context,
+        http: OkHttpClient,
+        token: String,
+        channel: String,
+        text: String
+    ): Boolean {
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
+        val remaining = sendChunks(http, token, channel, clean)
+            ?: return true
+        lastError = "jawab bhejna fail, dobara koshish hogi"
+        return ReplyOutbox.enqueue(
+            context, "discord", channel,
+            ReplyOutbox.guardOf(token, channel), remaining
+        )
+    }
+
+    /** null = sab gaya, warna bacha hua text. */
+    private fun sendChunks(
+        http: OkHttpClient,
+        token: String,
+        channel: String,
+        clean: String
+    ): String? {
         var start = 0
         while (start < clean.length) {
             val end = minOf(start + 1900, clean.length)
@@ -265,16 +312,45 @@ object DiscordGateway {
                 .header("Authorization", "Bot $token")
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
-            try {
+            val ok = try {
                 http.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        lastError = "HTTP ${response.code}"
+                        lastError = if (response.code == 429) {
+                            "rate limit"
+                        } else {
+                            "HTTP ${response.code}"
+                        }
                     }
+                    response.isSuccessful
                 }
             } catch (error: Throwable) {
                 lastError = error.javaClass.simpleName
+                false
             }
+            if (!ok) return clean.substring(start)
             start = end
+        }
+        return null
+    }
+
+    /** Outbox ke bache jawab phir bhejo (ek chakkar me 3). */
+    private fun flushOutbox(
+        context: Context,
+        http: OkHttpClient,
+        token: String,
+        channel: String
+    ) {
+        try {
+            val guard = ReplyOutbox.guardOf(token, channel)
+            for (entry in ReplyOutbox.due(context, "discord", guard).take(3)) {
+                val remaining = sendChunks(http, token, channel, entry.text)
+                if (remaining == null) {
+                    ReplyOutbox.remove(context, entry.id)
+                } else {
+                    ReplyOutbox.defer(context, entry.id, remaining)
+                }
+            }
+        } catch (ignored: Throwable) {
         }
     }
 
@@ -329,7 +405,14 @@ object SlackGateway {
                 "Slack: band (Settings me token + channel id dalo)"
             settings.slackOwnerId.isBlank() ->
                 "Slack: token hai, pairing baki hai"
-            running.get() -> "Slack: chalu, malik juda hai"
+            running.get() -> {
+                val pending = ReplyOutbox.pendingCount(context, "slack")
+                if (pending > 0) {
+                    "Slack: chalu, $pending jawab bhejna baki hai"
+                } else {
+                    "Slack: chalu, malik juda hai"
+                }
+            }
             lastError.isNotBlank() -> "Slack: atka hai ($lastError)"
             else -> "Slack: shuru ho raha hai"
         }
@@ -367,6 +450,7 @@ object SlackGateway {
                     val me = call(http, token, "auth.test", JSONObject())
                     botUserId = me?.optString("user_id", "") ?: ""
                 }
+                flushOutbox(context, http, token, channel)
                 val last = settings.slackLastTs
                 // limit=20 par 20-se-zyada naye message kho jate
                 // the. Ab 100 ke panne next_cursor se peeche tak
@@ -425,17 +509,26 @@ object SlackGateway {
                     }
                 } else {
                     for (message in sorted) {
+                        var consumed = true
                         try {
-                            handle(context, http, token, channel, message)
+                            consumed = handle(
+                                context, http, token, channel, message
+                            )
                         } catch (error: Throwable) {
                             CrashRecorder.record(
                                 context, "SlackGateway.handle", error
                             )
-                        } finally {
-                            // Cursor handle ke baad (Telegram
-                            // wala niyam).
+                        }
+                        // Cursor handle ke baad (Telegram
+                        // wala niyam). Jawab bhejna aur outbox
+                        // me rakhna dono fail ho toh cursor
+                        // rukta hai, batch bhi.
+                        if (consumed) {
                             settings.slackLastTs =
                                 message.optString("ts", last)
+                        } else {
+                            lastError = "jawab bhejna/rakhna fail"
+                            break
                         }
                     }
                 }
@@ -451,21 +544,23 @@ object SlackGateway {
         }
     }
 
+    /** true = khatam (cursor aage); false = jawab bhejna
+     *  aur outbox me rakhna dono fail, cursor ruke. */
     private fun handle(
         context: Context,
         http: OkHttpClient,
         token: String,
         channel: String,
         message: JSONObject
-    ) {
+    ): Boolean {
         // Bot ke apne aur system message chhodo.
-        if (message.has("bot_id")) return
-        if (message.optString("subtype", "").isNotBlank()) return
+        if (message.has("bot_id")) return true
+        if (message.optString("subtype", "").isNotBlank()) return true
         val userId = message.optString("user", "")
-        if (userId.isBlank() || userId == botUserId) return
+        if (userId.isBlank() || userId == botUserId) return true
         val text = message.optString("text", "").trim()
             .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
-        if (text.isBlank()) return
+        if (text.isBlank()) return true
 
         val settings = AssistantApp.from(context).settings
         val owner = settings.slackOwnerId
@@ -476,34 +571,90 @@ object SlackGateway {
             ) {
                 settings.slackOwnerId = userId
                 settings.rotateSlackPairCode()
-                send(http, token, channel,
+                send(context, http, token, channel,
                     "Jud gaya. Ab yaha se baat kar sakte ho.")
             }
-            return
+            return true
         }
-        if (userId != owner) return // ajnabi: chup
+        if (userId != owner) return true // ajnabi: chup
         if (text == "/start" || text == "/help") {
-            send(http, token, channel,
+            send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
-            return
+            return true
         }
-        send(http, token, channel, agentAnswer(context, "Slack", text))
+        return send(
+            context, http, token, channel,
+            agentAnswer(context, "Slack", text)
+        )
     }
 
+    /**
+     * Jawab bhejo; fail ho toh bacha hissa outbox me pakka
+     * rakho. true = gaya ya rakha gaya; false = dono fail.
+     * Tukde kram se, pehla fail ruk jata hai.
+     */
     private fun send(
-        http: OkHttpClient, token: String, channel: String, text: String
-    ) {
+        context: Context,
+        http: OkHttpClient,
+        token: String,
+        channel: String,
+        text: String
+    ): Boolean {
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
+        val remaining = sendChunks(http, token, channel, clean)
+            ?: return true
+        lastError = "jawab bhejna fail, dobara koshish hogi"
+        return ReplyOutbox.enqueue(
+            context, "slack", channel,
+            ReplyOutbox.guardOf(token, channel), remaining
+        )
+    }
+
+    /** null = sab gaya, warna bacha hua text. */
+    private fun sendChunks(
+        http: OkHttpClient,
+        token: String,
+        channel: String,
+        clean: String
+    ): String? {
         var start = 0
         while (start < clean.length) {
             val end = minOf(start + 3500, clean.length)
-            call(
-                http, token, "chat.postMessage",
-                JSONObject()
-                    .put("channel", channel)
-                    .put("text", clean.substring(start, end))
-            )
+            val ok = try {
+                call(
+                    http, token, "chat.postMessage",
+                    JSONObject()
+                        .put("channel", channel)
+                        .put("text", clean.substring(start, end))
+                ) != null
+            } catch (error: Throwable) {
+                lastError = error.javaClass.simpleName
+                false
+            }
+            if (!ok) return clean.substring(start)
             start = end
+        }
+        return null
+    }
+
+    /** Outbox ke bache jawab phir bhejo (ek chakkar me 3). */
+    private fun flushOutbox(
+        context: Context,
+        http: OkHttpClient,
+        token: String,
+        channel: String
+    ) {
+        try {
+            val guard = ReplyOutbox.guardOf(token, channel)
+            for (entry in ReplyOutbox.due(context, "slack", guard).take(3)) {
+                val remaining = sendChunks(http, token, channel, entry.text)
+                if (remaining == null) {
+                    ReplyOutbox.remove(context, entry.id)
+                } else {
+                    ReplyOutbox.defer(context, entry.id, remaining)
+                }
+            }
+        } catch (ignored: Throwable) {
         }
     }
 
