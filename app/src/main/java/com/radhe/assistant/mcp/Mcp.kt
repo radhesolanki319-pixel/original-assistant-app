@@ -3,6 +3,7 @@ package com.radhe.assistant.mcp
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.KeyVault
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
@@ -83,8 +84,28 @@ object McpStore {
         return File(dir, "servers.json")
     }
 
+    fun load(context: Context): List<McpServer> =
+        loadOrNull(context) ?: emptyList()
+
+    /**
+     * Badlav ke liye suchi. Kharab servers.json ko khaali maan
+     * kar naya server jodne se purane saare server suchi se
+     * mit jate the (token tijori me atke rehte). Ab kharab
+     * file kinare (.corrupt-) jati hai; kinare na rakhe toh
+     * null = badlav mana, file/token waisi ke waisi.
+     */
     @Synchronized
-    fun load(context: Context): List<McpServer> = try {
+    fun loadForChange(context: Context): List<McpServer>? =
+        loadOrNull(context)
+            ?: if (StoreGuard.quarantine(file(context))) {
+                emptyList()
+            } else {
+                null
+            }
+
+    /** Null = file hai par kharab/na-padh-sakne wali. */
+    @Synchronized
+    private fun loadOrNull(context: Context): List<McpServer>? = try {
         val f = file(context)
         if (!f.exists()) {
             emptyList()
@@ -130,7 +151,7 @@ object McpStore {
             }.distinctBy { it.name }
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        null
     }
 
     /** Suchi likho; likhi gayi toh true — jhoothi haan nahi. */
@@ -480,7 +501,11 @@ class McpAddTool(context: Context) : Tool {
                 token.length > 4_096 ->
                     "Token hadd se bada hai, server nahi joda."
                 else -> try {
-                    val existing = McpStore.load(appContext)
+                    val existing = McpStore.loadForChange(appContext)
+                        ?: return@withContext "MCP server nahi juda: " +
+                            "suchi ki file kharab hai aur kinare bhi " +
+                            "nahi rakhi gayi — purane server bachane " +
+                            "ke liye kuch nahi badla, token bhi nahi chhua."
                     if (existing.none { it.name == serverName } &&
                         existing.size >= McpStore.MAX_SERVERS
                     ) {
@@ -578,7 +603,10 @@ class McpRemoveTool(context: Context) : Tool {
         val serverName = McpStore.sanitize(
             ToolArgs.string(ToolArgs.parse(argsJson), "name")
         )
-        val existing = McpStore.load(appContext)
+        val existing = McpStore.loadForChange(appContext)
+            ?: return "MCP server nahi hata: suchi ki file kharab " +
+                "hai aur kinare bhi nahi rakhi gayi — purane " +
+                "server bachane ke liye kuch nahi badla."
         if (existing.none { it.name == serverName }) {
             return "'$serverName' naam ka MCP server nahi hai."
         }
@@ -639,7 +667,10 @@ class McpRefreshTool(context: Context) : Tool {
             val serverName = McpStore.sanitize(
                 ToolArgs.string(ToolArgs.parse(argsJson), "name")
             )
-            val existing = McpStore.load(appContext)
+            val existing = McpStore.loadForChange(appContext)
+                ?: return@withContext "Taaza suchi nahi laayi: suchi " +
+                    "ki file kharab hai aur kinare bhi nahi rakhi " +
+                    "gayi — purane server bachane ke liye kuch nahi badla."
             val server = existing.firstOrNull { it.name == serverName }
                 ?: return@withContext "'$serverName' naam ka MCP server nahi hai."
             try {

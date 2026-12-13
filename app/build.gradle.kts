@@ -13,8 +13,8 @@ android {
         applicationId = "com.radhe.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 101
-        versionName = "0.101.0"
+        versionCode = 102
+        versionName = "0.102.0"
     }
 
     signingConfigs {

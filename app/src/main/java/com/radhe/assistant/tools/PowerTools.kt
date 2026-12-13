@@ -1,6 +1,7 @@
 package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import java.io.File
@@ -28,12 +29,23 @@ private class TodoStore(context: Context) {
 
     // Har tool ka apna TodoStore hai — taala sabke liye ek hi,
     // warna chat + MCP ek saath likhein toh suchi bigad sakti hai.
-    fun load(): JSONArray = synchronized(LOCK) {
+    fun load(): JSONArray = loadOrNull() ?: JSONArray()
+
+    /** Null = file hai par kharab; badlav use khaali maan kar
+     *  purane kaam nahi mitayega. */
+    private fun loadOrNull(): JSONArray? = synchronized(LOCK) {
         try {
             if (file.isFile) JSONArray(BoundedRead.fileText(file, 4_000_000)) else JSONArray()
         } catch (ignored: Throwable) {
-            JSONArray()
+            null
         }
+    }
+
+    /** Badlav ke liye suchi; kharab file kinare (.corrupt-)
+     *  rakh kar khaali, kinare na rakhe toh null = badlav mana. */
+    fun loadForChange(): JSONArray? = synchronized(LOCK) {
+        loadOrNull()
+            ?: if (StoreGuard.quarantine(file)) JSONArray() else null
     }
 
     /** Atomic likhai (tmp + rename); fail ho toh sach batao, jhoothi haan nahi. */
@@ -93,8 +105,11 @@ class TodoAddTool(context: Context) : Tool {
                 "seema 300) — chhota karke do, kata hua nahi jodunga."
         }
         store.locked {
-            val items = store.load()
-            if (items.length() >= 100) {
+            val items = store.loadForChange()
+            if (items == null) {
+                "Suchi ki file kharab hai aur kinare bhi nahi rakhi " +
+                    "gayi — purane kaam bachane ke liye naya kaam nahi joda."
+            } else if (items.length() >= 100) {
                 "Suchi bhar gayi (100) — pehle kuch pura/mitao."
             } else {
                 val id = System.currentTimeMillis().toString() + "-" + (100..999).random()
@@ -146,7 +161,10 @@ class TodoDoneTool(context: Context) : Tool {
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
         store.locked {
-            val items = store.load()
+            val items = store.loadForChange()
+                ?: return@locked "Suchi ki file kharab hai aur kinare " +
+                    "bhi nahi rakhi gayi — purane kaam bachane ke " +
+                    "liye nishan nahi lagaya."
             var result: String? = null
             for (i in 0 until minOf(items.length(), 1_000)) {
                 val o = items.optJSONObject(i) ?: continue
@@ -197,10 +215,15 @@ class TodoDeleteTool(context: Context) : Tool {
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
         store.locked {
-            val items = store.load()
+            val items = store.loadForChange()
+                ?: return@locked "Suchi ki file kharab hai aur kinare " +
+                    "bhi nahi rakhi gayi — purane kaam bachane ke " +
+                    "liye kuch nahi hataya."
             val kept = JSONArray()
             var removed: String? = null
-            for (i in 0 until minOf(items.length(), 1_000)) {
+            // Poori suchi: 1000 se aage ke kaam (restore file)
+            // ek hatane par chup-chaap nahi mitenge.
+            for (i in 0 until items.length()) {
                 val o = items.optJSONObject(i) ?: continue
                 if (o.optString("id") == id) removed = o.optString("text") else kept.put(o)
             }

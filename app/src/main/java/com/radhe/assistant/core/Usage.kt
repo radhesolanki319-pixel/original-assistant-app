@@ -66,7 +66,14 @@ object UsageStore {
     @Synchronized
     fun add(context: Context, model: String, prompt: Int, completion: Int) {
         try {
-            val root = read(context)
+            // Kharab file ko khaali maan kar upar likhne se
+            // purana hisaab mit jata tha — pehle kinare rakho;
+            // kinare na rakhe toh is baar hisaab chhodo, file
+            // waisi ki waisi bachi rahegi.
+            val root = readOrNull(context) ?: run {
+                if (!StoreGuard.quarantine(file(context))) return
+                JSONObject()
+            }
             val day = today()
             val days = root.optJSONObject("days") ?: JSONObject()
             val dayObject = days.optJSONObject(day) ?: JSONObject()
@@ -92,7 +99,11 @@ object UsageStore {
         }
     }
 
-    private fun read(context: Context): JSONObject = try {
+    private fun read(context: Context): JSONObject =
+        readOrNull(context) ?: JSONObject()
+
+    /** Null = file hai par kharab/na-padh-sakne wali. */
+    private fun readOrNull(context: Context): JSONObject? = try {
         val target = file(context)
         if (target.exists()) {
             JSONObject(BoundedRead.fileText(target, 1_000_000))
@@ -100,7 +111,7 @@ object UsageStore {
             JSONObject()
         }
     } catch (ignored: Throwable) {
-        JSONObject()
+        null
     }
 
     private fun write(context: Context, root: JSONObject) {

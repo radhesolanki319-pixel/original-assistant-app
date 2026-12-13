@@ -3365,3 +3365,41 @@ exit 0, 704 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 98. Bache store bhi kharab-file surakshit: Todo/Usage/MCP (v102, 2026-12-13 08:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). v101 wala jaal teen bache store
+me bhi band kiya:
+
+- **Todo suchi** (`tools/PowerTools.kt`): kharab
+  jenna-todo.json ko khaali maan kar naya kaam jodne/nishan/
+  hatane par purane saare kaam chup-chaap mit jate the. Ab
+  badlav wala raasta kharab file `.corrupt-<samay>` kinare
+  rakhta hai; kinare na rakhe toh badlav imaandari se mana.
+  Saath me todo_delete ab poori suchi ghumta hai — pehle
+  1000 se aage ke kaam (restore file) ek hatane par bina
+  bole mit jate the.
+- **Usage hisaab** (`core/Usage.kt`): kharab usage.json par
+  agla token-hisaab purane dinon ka hisaab mita deta tha.
+  Ab kharab file kinare; kinare na rakhe toh us baar ka
+  hisaab chhod diya jata hai, file waisi ki waisi (jawab
+  kabhi nahi rukta).
+- **MCP server suchi** (`mcp/Mcp.kt`): kharab servers.json
+  par naya server jodne se purane saare server suchi se mit
+  jate the, token tijori me atke rehte the. Ab jodna/hatana/
+  taaza karna teeno `loadForChange` se — kharab file kinare,
+  kinare na rakhe toh badlav mana, token bilkul nahi chhuta.
+  Sirf padhne wale raaste (mcp_list, tool cache) pehle jaise.
+- versionCode 102 / 0.102.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 79 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, sirf purani onBackPressed warning. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
