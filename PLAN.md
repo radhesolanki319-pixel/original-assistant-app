@@ -3403,3 +3403,37 @@ exit 0, sirf purani onBackPressed warning. Saaf key grep:
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 99. Backup poora + restore imaandar (v103, 2026-12-13 09:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Backup ke teen jaal band kiye:
+
+- **Backup me bache hisse** (`tools/BackupTools.kt`):
+  jenna-todo.json, usage.json, mcp suchi aur checkpoints
+  backup me jaate hi nahi the — restore/naye phone par woh
+  data chup-chaap kho jata tha. Ab chaaro jate hain. MCP
+  token tijori me hi rehta hai (backup me nahi), restore ke
+  jawab me yeh saaf likha aata hai.
+- **Restore aakar jaanch + aadha imaandar**: "goals.json/evil"
+  jaisa entry goals.json ko folder bana kar store tod sakta
+  tha — ab file-hissa sirf wahi ek file, folder-hissa sirf
+  folder ke andar. Jo hissa na badle uska naam jawab me
+  aata hai (pehle aadha restore bhi "poora ho gaya" bolta
+  tha); file badlav tmp+rename se, beech me atke toh asal
+  file aadhi kati nahi bachegi.
+- **Ek second me dusra backup**: pehle naam takrane par
+  jhoothi "jagah jaancho" galti aati thi; ab -2/-3 suffix
+  se alag backup banta hai, pehla surakshit.
+- versionCode 103 / 0.103.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 79 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 704 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

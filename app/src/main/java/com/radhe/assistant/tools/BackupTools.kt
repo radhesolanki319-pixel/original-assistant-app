@@ -27,9 +27,22 @@ import kotlinx.coroutines.withContext
  *   seema (zip ka likha size jhootha ho sakta hai).
  * Cron wapas aane par app dobara kholne se samay phir lagta hai.
  */
+// Todo/usage/MCP-suchi/checkpoint pehle backup me jaate hi
+// nahi the — restore par woh data chup-chaap kho jata tha.
+// MCP token tijori me hai, suchi (naam+pata) me nahi; restore
+// ke baad token dobara dalna pad sakta hai.
 private val BACKUP_ITEMS = listOf(
     "memory", "skills", "workspace", "goals.json",
-    "kanban.json", "learnings.json", "cron", "plugins"
+    "kanban.json", "learnings.json", "cron", "plugins",
+    "jenna-todo.json", "usage.json", "mcp", "checkpoints"
+)
+
+// Yeh hisse ek file hain, baaki folder. Restore me aakar
+// milna lazmi hai — "goals.json/evil" jaisa entry goals.json
+// ko folder bana kar store tod sakta tha.
+private val BACKUP_FILE_ITEMS = setOf(
+    "goals.json", "kanban.json", "learnings.json",
+    "jenna-todo.json", "usage.json"
 )
 
 private const val MAX_BACKUP_BYTES = 100L * 1024 * 1024
@@ -64,8 +77,19 @@ class BackupCreateTool(private val context: Context) : Tool {
             try {
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
                     .format(Date())
-                val target = File(backupDir(context), "backup-$stamp.zip")
-                val tmp = File(backupDir(context), "backup-$stamp.zip.tmp")
+                // Ek hi second me dusra backup pehle ko na kaate
+                // aur jhoothi "jagah jaancho" galti bhi na de.
+                var suffix = ""
+                var attempt = 1
+                while (File(
+                        backupDir(context), "backup-$stamp$suffix.zip"
+                    ).exists() && attempt < 100
+                ) {
+                    attempt++
+                    suffix = "-$attempt"
+                }
+                val target = File(backupDir(context), "backup-$stamp$suffix.zip")
+                val tmp = File(backupDir(context), "backup-$stamp$suffix.zip.tmp")
                 var files = 0
                 var skipped = 0
                 var total = 0L
@@ -234,8 +258,16 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         val clean = entry.name.replace('\\', '/')
                             .trimStart('/')
                         val top = clean.substringBefore('/')
+                        // Aakar milna lazmi: file-hissa sirf wahi
+                        // ek file, folder-hissa sirf folder ke
+                        // andar ki file.
+                        val shapeOk = if (top in BACKUP_FILE_ITEMS) {
+                            clean == top
+                        } else {
+                            '/' in clean
+                        }
                         val allowed = !entry.isDirectory &&
-                            top in BACKUP_ITEMS &&
+                            top in BACKUP_ITEMS && shapeOk &&
                             !clean.startsWith("workspace/backups/") &&
                             !secretLike(clean.substringAfterLast('/'))
                         if (!allowed) {
@@ -293,42 +325,72 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 // safal ho toh purana saaf. Workspace me backups
                 // folder bacha rehta hai (staging me woh hai hi nahi,
                 // isliye workspace file-dar-file badalta hai).
-                var restored = 0
+                // Aadha restore "poora ho gaya" nahi bolega:
+                // jo hissa na badle, uska naam jawab me aayega.
+                // File badlav tmp+rename se — beech me atke toh
+                // asal file aadhi kati nahi bachegi.
+                fun atomicCopy(from: File, to: File): Boolean = try {
+                    to.parentFile?.mkdirs()
+                    val tmpFile = File(to.parentFile, to.name + ".restore-tmp")
+                    from.copyTo(tmpFile, overwrite = true)
+                    if (tmpFile.renameTo(to)) {
+                        true
+                    } else {
+                        tmpFile.delete()
+                        false
+                    }
+                } catch (ignored: Throwable) {
+                    false
+                }
+                val failed = mutableListOf<String>()
                 for (item in BACKUP_ITEMS) {
                     val fresh = File(staging, item)
                     if (!fresh.exists()) continue
                     val live = File(context.filesDir, item)
-                    if (item == "workspace" && fresh.isDirectory) {
-                        fresh.walkTopDown().filter { it.isFile }
-                            .forEach { file ->
-                                val rel = file.relativeTo(fresh).path
-                                val dest = File(live, rel)
-                                dest.parentFile?.mkdirs()
-                                file.copyTo(dest, overwrite = true)
-                                restored++
-                            }
-                    } else if (fresh.isDirectory) {
-                        val old = File(context.filesDir, "$item.old-restore")
-                        old.deleteRecursively()
-                        if (live.exists()) live.renameTo(old)
-                        if (fresh.renameTo(live)) {
+                    try {
+                        if (item == "workspace" && fresh.isDirectory) {
+                            var bad = 0
+                            fresh.walkTopDown().filter { it.isFile }
+                                .forEach { file ->
+                                    val rel = file.relativeTo(fresh).path
+                                    if (!atomicCopy(file, File(live, rel))) {
+                                        bad++
+                                    }
+                                }
+                            if (bad > 0) failed.add("workspace ($bad file)")
+                        } else if (fresh.isDirectory) {
+                            val old = File(context.filesDir, "$item.old-restore")
                             old.deleteRecursively()
-                            restored++
-                        } else {
-                            if (!live.exists() && old.exists()) {
-                                old.renameTo(live)
+                            if (live.exists() && !live.renameTo(old)) {
+                                failed.add(item)
+                            } else if (fresh.renameTo(live)) {
+                                old.deleteRecursively()
+                            } else {
+                                if (!live.exists() && old.exists()) {
+                                    old.renameTo(live)
+                                }
+                                failed.add(item)
                             }
+                        } else if (!atomicCopy(fresh, live)) {
+                            failed.add(item)
                         }
-                    } else {
-                        fresh.copyTo(live, overwrite = true)
-                        restored++
+                    } catch (ignored: Throwable) {
+                        failed.add(item)
                     }
                 }
                 staging.deleteRecursively()
-                "Backup wapas aa gaya ($entries file" +
+                val head = if (failed.isEmpty()) {
+                    "Backup wapas aa gaya ($entries file"
+                } else {
+                    "Backup aadha wapas aaya — yeh hisse nahi " +
+                        "badle: ${failed.joinToString(", ")} " +
+                        "($entries file"
+                }
+                head +
                     if (skipped > 0) ", $skipped chhodi gayi" else "" +
                     "). Cron ke samay ke liye app ek baar band karke " +
-                    "phir kholo."
+                    "phir kholo. MCP server ke token backup me nahi " +
+                    "hote — zaroorat ho toh dobara dalne padenge."
             } catch (error: Throwable) {
                 try {
                     staging.deleteRecursively()
