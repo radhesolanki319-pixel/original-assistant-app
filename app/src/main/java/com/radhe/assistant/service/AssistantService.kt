@@ -28,6 +28,9 @@ import com.radhe.assistant.voice.WakeWordEngine
  */
 class AssistantService : Service() {
 
+    @Volatile
+    private var watchdogAlive = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -127,6 +130,72 @@ class AssistantService : Service() {
             } catch (ignored: Throwable) {
             }
         }.apply { isDaemon = true; start() }
+        startWatchdog()
+    }
+
+    /**
+     * Darwaza-rakhwala: gateway ya koi chat darwaza beech
+     * me mar jaye (bind fail, thread galti) toh pehle woh
+     * app dobara khulne tak mara rehta tha — bahar se
+     * "Jenna jawab nahi de rahi" aur wajah kahin nahi.
+     * Ab service zinda rehte har minute jaanch hoti hai;
+     * sab start() idempotent hain (chalta darwaza dobara
+     * nahi khulta). Lagatar fail par intezaar badhta hai
+     * (1 -> 10 minute) taaki port bandha ho toh crash
+     * report ka dher na lage. Agent yaha bhi nahi chhuta.
+     */
+    private fun startWatchdog() {
+        watchdogAlive = true
+        val appContext = applicationContext
+        Thread {
+            var waitMs = 60_000L
+            while (watchdogAlive) {
+                try {
+                    Thread.sleep(waitMs)
+                } catch (ignored: Throwable) {
+                    break
+                }
+                if (!watchdogAlive) break
+                var allUp = true
+                try {
+                    if (!GatewayServer.running) {
+                        allUp = false
+                        GatewayServer.start(appContext)
+                    }
+                } catch (ignored: Throwable) {
+                    allUp = false
+                }
+                // Chat darwazon ka running haal bahar nahi
+                // dikhta; start() khud daawa jaanchta hai,
+                // isliye bina shart bulana surakshit hai.
+                try {
+                    TelegramGateway.start(appContext)
+                } catch (ignored: Throwable) {
+                }
+                try {
+                    DiscordGateway.start(appContext)
+                } catch (ignored: Throwable) {
+                }
+                try {
+                    SlackGateway.start(appContext)
+                } catch (ignored: Throwable) {
+                }
+                waitMs = if (allUp) {
+                    60_000L
+                } else {
+                    minOf(waitMs * 2, 600_000L)
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "gateway-watchdog"
+            start()
+        }
+    }
+
+    override fun onDestroy() {
+        watchdogAlive = false
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

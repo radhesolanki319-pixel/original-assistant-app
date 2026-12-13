@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -327,6 +329,14 @@ class AssistantAgent(
         // hain — pehla chat wahi atakta tha.
         var emptyRetryDone = false
         var roundToolSpecs = toolSpecs
+        // Is turn me shuru hue auzaar. Turn beech me ruke
+        // (naya message/cancel) ya model galti de aur koi
+        // auzaar chal chuka ho, toh history me nishan jata
+        // hai — warna agle turn par model ko pata hi nahi
+        // hota ki kaam ho chuka hai aur wohi kaam (file
+        // likhna, message bhejna) dohra chal sakta tha.
+        val attemptedTools = mutableListOf<String>()
+        try {
         while (true) {
             round++
             // Har round ka jawab apne mood tag se shuru ho sakta
@@ -464,6 +474,9 @@ class AssistantAgent(
                 // Kharab JSON args wali maang chalti nahi aur
                 // anumati bhi nahi maangti — model ko wajah
                 // milti hai, woh sahi JSON se dobara bulata hai.
+                if (toolCall.argumentsValid) {
+                    attemptedTools.add(toolCall.name)
+                }
                 val toolResult = if (!toolCall.argumentsValid) {
                     onStatus("Ek kaam ke vivaran kharab aaye, sahi tareeke se phir maang rahi hu…")
                     toolCall.invalidArgsResult()
@@ -483,6 +496,26 @@ class AssistantAgent(
                 fullText.append("\n\n")
                 onDelta("\n\n")
             }
+        }
+        } catch (error: Throwable) {
+            if (attemptedTools.isNotEmpty()) {
+                try {
+                    withContext(NonCancellable) {
+                        sessions.saveMessage(
+                            sessionId, ROLE_ASSISTANT,
+                            "[Pichla turn beech me ruk gaya tha. " +
+                                "Yeh kaam shuru hue the: " +
+                                attemptedTools.distinct()
+                                    .joinToString(", ") +
+                                ". Kuch pura ho chuka ho sakta " +
+                                "hai — wahi kaam bina jaanche " +
+                                "dohra mat chalana.]"
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+            throw error
         }
     }
 

@@ -343,6 +343,15 @@ class BrowserReadTool : Tool {
         "Khule browser page ka saaf text aur click karne layak link/button ki " +
             "ginti wali suchi padho. Click se pehle yahi chalao."
     override val parametersJson = """{"type":"object","properties":{}}"""
+    // Page ka text model tak jata hai — user khud koi
+    // login wala page khole baitha ho toh bina anumati
+    // padhna screen_read jaisa hi khatra hai. Har baar
+    // anumati, dabbe me sirf host (poora pata nahi).
+    override val needsApproval = true
+    override val rememberApproval = false
+    override fun approvalSummary(argsJson: String): String =
+        "Khule browser page ka text padhu?\n\nPage: " +
+            currentPageHost()
 
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG

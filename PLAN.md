@@ -4090,3 +4090,47 @@ Agla audit nishana (verified, bache hue): tool chalne ke
 baad cancel par history me nishan (dohra side-effect rok),
 gateway mar jaye toh service se dobara uthana,
 browser_read par anumati.
+
+## 113. Tool-ruka nishan + darwaza rakhwala + browser_read anumati (v117, 2026-12-13 16:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §112 ke teeno bache audit nishane
+band kiye:
+
+- **Tool chalne ke baad turn ruke toh history me nishan**
+  (`agent/AssistantAgent.kt`): pehle tool chal jaye (file
+  likhna, message bhejna) aur phir naya message turn cancel
+  kar de ya model galti de, toh history me sirf user ka
+  message rehta tha — agle turn par model ko pata hi nahi
+  hota ki kaam ho chuka hai, wohi kaam dohra chal sakta tha.
+  Ab shuru hue auzaaron ke naam yaad rehte hain; turn
+  cancel/galti par NonCancellable me assistant-nishan
+  history me jata hai ("yeh kaam shuru hue the, kuch pura
+  ho chuka ho sakta hai, bina jaanche dohra mat chalana").
+  Aam pura turn par koi nishan nahi.
+- **Darwaza rakhwala (watchdog)** (`service/AssistantService.kt`):
+  gateway ya Telegram/Discord/Slack darwaza beech me mar
+  jaye toh pehle app dobara khulne tak mara rehta tha. Ab
+  service zinda rehte har minute jaanch, mare darwaze phir
+  uthte hain (sab start idempotent hain). Lagatar fail par
+  intezaar 1 se 10 minute tak badhta hai taaki bandhe port
+  par crash report ka dher na lage. Service band hone par
+  rakhwala bhi rukta hai.
+- **browser_read par anumati** (`tools/BrowserTools.kt`):
+  khule page ka text model tak jata hai — user khud login
+  wala page khole ho toh bina anumati padhna screen_read
+  jaisa khatra tha. Ab har baar anumati, dabbe me sirf host
+  (poora pata/query nahi), "ek baar haan" yaad nahi chalti.
+  Peeche (cron/Telegram) handler na hone se apne aap mana.
+- versionCode 117 / 0.117.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 717 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
