@@ -32,6 +32,7 @@ class AssistantService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        var foreground = false
         try {
             createChannel()
             val notification = buildNotification()
@@ -48,21 +49,53 @@ class AssistantService : Service() {
                     }
                 } catch (ignored: Throwable) {
                 }
-                try {
-                    startForeground(NOTIFICATION_ID, notification, type)
-                } catch (ignored: Throwable) {
-                    // Mic type roka jaye toh saadi service hi sahi —
-                    // app kabhi is wajah se band nahi hogi.
-                    startForeground(
-                        NOTIFICATION_ID, notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    )
+                // Ek-ek karke saade raaste: mic+dataSync, sirf
+                // dataSync, phir bina type. Pehle dusri koshish
+                // bhi fail ho toh galti bahar jaati thi aur
+                // service bina foreground ke latki rehti thi —
+                // system use maar deta aur peeche ke darwaze
+                // chup-chaap mare rehte the.
+                val types = listOf(
+                    type,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ).distinct()
+                for (attempt in types) {
+                    try {
+                        startForeground(
+                            NOTIFICATION_ID, notification, attempt
+                        )
+                        foreground = true
+                        break
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                if (!foreground) {
+                    try {
+                        startForeground(NOTIFICATION_ID, notification)
+                        foreground = true
+                    } catch (ignored: Throwable) {
+                    }
                 }
             } else {
                 startForeground(NOTIFICATION_ID, notification)
+                foreground = true
             }
         } catch (error: Throwable) {
             CrashRecorder.record(this, "AssistantService.onCreate", error)
+        }
+        if (!foreground) {
+            // Foreground na bane toh latki service ka koi matlab
+            // nahi: band karo aur user ko tap wali khabar do —
+            // Jenna khulte hi service phir uth jayegi. Chuppi
+            // me mare darwaze sabse bura haal hai.
+            CrashRecorder.record(
+                this,
+                "AssistantService.foreground",
+                RuntimeException("startForeground har raaste par fail")
+            )
+            notifyTapToOpen(this)
+            try { stopSelf() } catch (ignored: Throwable) {}
+            return
         }
         // Phase 4: gateway server + cron phir-lagana peeche ke
         // thread par — startup halka rehta hai, agent ab bhi lazy.
@@ -146,5 +179,63 @@ class AssistantService : Service() {
                 context.startService(intent)
             }
         }
+
+        /**
+         * Service peeche se na uth paye (restart/update par
+         * Android rok de, ya foreground na bane) toh chuppi
+         * nahi — tap wali khabar. Jenna khulte hi service
+         * aam raaste se phir uth jati hai.
+         */
+        fun notifyTapToOpen(context: Context) {
+            try {
+                val ctx = context.applicationContext
+                val manager = ctx.getSystemService(
+                    NotificationManager::class.java
+                ) ?: return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(
+                            CHANNEL_ID,
+                            "Jenna",
+                            NotificationManager.IMPORTANCE_LOW
+                        )
+                    )
+                }
+                val tap = PendingIntent.getActivity(
+                    ctx, 1,
+                    Intent(ctx, JennaActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    ),
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_IMMUTABLE
+                )
+                val builder =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Notification.Builder(ctx, CHANNEL_ID)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Notification.Builder(ctx)
+                    }
+                manager.notify(
+                    TAP_NOTIFICATION_ID,
+                    builder
+                        .setContentTitle("Jenna")
+                        .setContentText(
+                            "Jenna peeche shuru nahi ho payi — " +
+                                "kholne ke liye dabao"
+                        )
+                        .setContentIntent(tap)
+                        .setSmallIcon(
+                            android.R.drawable.ic_dialog_info
+                        )
+                        .setAutoCancel(true)
+                        .build()
+                )
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        private const val TAP_NOTIFICATION_ID = 1002
     }
 }

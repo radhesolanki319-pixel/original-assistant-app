@@ -80,6 +80,26 @@ class JennaActivity : Activity() {
     // Purani baatcheet + crash note is page par ek hi baar.
     // Renderer marne par naya page = taaza DOM, phir se paint.
     @Volatile private var historyDelivered = false
+    // History paint ka kaam pura hua ya nahi. Wake/draft iske
+    // pehle page par nahi jayenge — warna wake ka naya bulbula
+    // purani baatcheet ke upar ulta kram me judta aur history
+    // paint chhod diya jata (onNewIntent wala raasta history
+    // ka intezaar hi nahi karta tha).
+    @Volatile private var historySettled = false
+    // Crash wajah padh lene ke baad bhi tab tak yahi rakhi
+    // rehti hai jab tak page "mil gaya" na keh de — beech me
+    // renderer mar jaye toh wajah kharch hokar kho jati thi,
+    // kyunki record pehle hi saaf ho chuka hota tha.
+    @Volatile private var pendingCrashNote: String? = null
+    // Wake/draft/note page ko bheje gaye par "mil gaya" jawab
+    // abhi nahi aaya — kis page par bheje, yeh pehchan hai.
+    // Pehle bhejte hi pending saaf ho jata tha: renderer
+    // beech me mare ya JS function na mile toh command/draft
+    // chup-chaap kho jata tha. Ab jawab mile tabhi saaf hota
+    // hai; naya page aaye toh dobara bheja jata hai.
+    private var wakeInFlightPage = -1L
+    private var draftInFlightPage = -1L
+    private var noteInFlightPage = -1L
     // Page ki pehchan: renderer marne/page fail hone par
     // badal jati hai. Purane page ke liye chala history kaam
     // naye page me paint nahi karega aur crash wajah
@@ -191,6 +211,7 @@ class JennaActivity : Activity() {
                 try {
                     if (request?.isForMainFrame != true) return
                     pageReady = false
+                    historySettled = false
                     pageGeneration.incrementAndGet()
                     CrashRecorder.record(
                         this@JennaActivity,
@@ -221,6 +242,7 @@ class JennaActivity : Activity() {
             ): Boolean {
                 return try {
                     pageReady = false
+                    historySettled = false
                     pageGeneration.incrementAndGet()
                     historyDelivered = false
                     turnGeneration.incrementAndGet()
@@ -405,62 +427,124 @@ class JennaActivity : Activity() {
                         }
                     }
                 }
-                val report = try {
-                    if (pageAtStart == pageGeneration.get() &&
-                        pageReady
-                    ) {
+                // Crash wajah ek hi baar padhi jati hai, par
+                // page ka "mil gaya" jawab aane tak pending
+                // rehti hai. Renderer beech me mare toh naya
+                // page wahi note phir laata hai — record saaf
+                // ho chuka hota hai, isliye note yahi bacha
+                // rehna lazmi hai.
+                if (pendingCrashNote == null &&
+                    pageAtStart == pageGeneration.get() && pageReady
+                ) {
+                    val report = try {
                         CrashRecorder.readAndClear(this@JennaActivity)
-                    } else {
+                    } catch (ignored: Throwable) {
                         null
                     }
-                } catch (ignored: Throwable) {
-                    null
-                }
-                if (!report.isNullOrBlank()) {
-                    val note = "Pichli baar app band ho gayi thi. " +
-                        "Wajah yeh likhi mili (iska screenshot " +
-                        "bhej dena):\n\n" + report.take(2_000)
-                    val quoted = JSONObject.quote(note)
-                    runOnUiThread {
-                        try {
-                            web?.evaluateJavascript(
-                                "window.__jennaNote && " +
-                                    "window.__jennaNote($quoted)",
-                                null
-                            )
-                        } catch (ignored: Throwable) {
-                        }
+                    if (!report.isNullOrBlank()) {
+                        pendingCrashNote =
+                            "Pichli baar app band ho gayi thi. " +
+                                "Wajah yeh likhi mili (iska screenshot " +
+                                "bhej dena):\n\n" + report.take(2_000)
                     }
                 }
+                deliverCrashNote()
             } catch (error: CancellationException) {
                 throw error
             } catch (ignored: Throwable) {
                 // History/crash note na mile toh khaali chat —
                 // app kabhi nahi rukegi.
             } finally {
+                // Sirf wahi page "settled" hoga jis ke liye
+                // history chala tha. Beech me renderer mar gaya
+                // ho toh naye page ki history abhi baaki hai —
+                // purana kaam use settled keh kar wake/draft
+                // aage nahi bhejega.
+                if (pageAtStart == pageGeneration.get()) {
+                    historySettled = true
+                }
                 deliverWakeCommand()
                 deliverDraft()
             }
         }
     }
 
+    /**
+     * Pending cheez page ko bhejo aur "mil gaya" (JS ka 1)
+     * jawab ka intezaar karo. Jawab na aaye (renderer mar
+     * gaya, function nahi mila) toh pending waisi hi rehti
+     * hai aur agle page par dobara jati hai — pehle bhejte
+     * hi saaf ho jane se wake command/draft chup-chaap kho
+     * sakta tha.
+     */
+    private fun deliverPending(
+        fn: String,
+        value: String,
+        page: Long,
+        onAck: (Boolean) -> Unit
+    ) {
+        val quoted = JSONObject.quote(value)
+        runOnUiThread {
+            try {
+                val view = web
+                if (view == null || !pageReady ||
+                    page != pageGeneration.get()
+                ) {
+                    onAck(false)
+                    return@runOnUiThread
+                }
+                view.evaluateJavascript(
+                    "(window.$fn && window.$fn($quoted)) ? '1' : '0'"
+                ) { result -> onAck(result == "\"1\"") }
+            } catch (ignored: Throwable) {
+                onAck(false)
+            }
+        }
+    }
+
     private fun deliverDraft() {
-        val draft = pendingDraft ?: return
-        if (!pageReady) return
-        pendingDraft = null
-        try {
-            val quoted = JSONObject.quote(draft)
-            runOnUiThread {
-                try {
-                    web?.evaluateJavascript(
-                        "window.__jennaDraft && " +
-                            "window.__jennaDraft($quoted)",
-                        null
-                    )
-                } catch (ignored: Throwable) {
+        synchronized(this) {
+            val draft = pendingDraft ?: return
+            if (!pageReady || !historySettled) return
+            val page = pageGeneration.get()
+            if (draftInFlightPage == page) return
+            draftInFlightPage = page
+            deliverPending("__jennaDraft", draft, page) { ok ->
+                var again: Boolean
+                synchronized(this@JennaActivity) {
+                    if (draftInFlightPage == page) {
+                        draftInFlightPage = -1L
+                    }
+                    if (ok && pendingDraft == draft) {
+                        pendingDraft = null
+                    }
+                    // Beech me naya draft aa gaya ho toh woh
+                    // bhi abhi jayega; fail par dobara koshish
+                    // agle page/trigger par hogi, loop nahi.
+                    again = ok && pendingDraft != null
+                }
+                if (again) deliverDraft()
+            }
+        }
+    }
+
+    private fun deliverCrashNote() {
+        synchronized(this) {
+            val note = pendingCrashNote ?: return
+            if (!pageReady) return
+            val page = pageGeneration.get()
+            if (noteInFlightPage == page) return
+            noteInFlightPage = page
+            deliverPending("__jennaNote", note, page) { ok ->
+                synchronized(this@JennaActivity) {
+                    if (noteInFlightPage == page) {
+                        noteInFlightPage = -1L
+                    }
+                    if (ok && pendingCrashNote == note) {
+                        pendingCrashNote = null
+                    }
                 }
             }
-        } catch (ignored: Throwable) {
         }
     }
 
@@ -524,21 +608,29 @@ class JennaActivity : Activity() {
     }
 
     private fun deliverWakeCommand() {
-        val command = pendingWakeCommand ?: return
-        if (!pageReady) return
-        pendingWakeCommand = null
-        try {
-            val quoted = JSONObject.quote(command)
-            runOnUiThread {
-                try {
-                    web?.evaluateJavascript(
-                        "window.__jennaWake && window.__jennaWake($quoted)",
-                        null
-                    )
-                } catch (ignored: Throwable) {
+        synchronized(this) {
+            val command = pendingWakeCommand ?: return
+            // History paint se pehle wake nahi jayega, warna
+            // naya bulbula purani baatcheet ke upar judta aur
+            // history chhod di jati. History ka finally hi
+            // ise bhejega.
+            if (!pageReady || !historySettled) return
+            val page = pageGeneration.get()
+            if (wakeInFlightPage == page) return
+            wakeInFlightPage = page
+            deliverPending("__jennaWake", command, page) { ok ->
+                var again: Boolean
+                synchronized(this@JennaActivity) {
+                    if (wakeInFlightPage == page) {
+                        wakeInFlightPage = -1L
+                    }
+                    if (ok && pendingWakeCommand == command) {
+                        pendingWakeCommand = null
+                    }
+                    again = ok && pendingWakeCommand != null
                 }
+                if (again) deliverWakeCommand()
             }
-        } catch (ignored: Throwable) {
         }
     }
 

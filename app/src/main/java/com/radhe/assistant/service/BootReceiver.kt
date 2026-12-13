@@ -31,9 +31,13 @@ class BootReceiver : BroadcastReceiver() {
             val ctx = context?.applicationContext ?: return
             AssistantService.start(ctx)
         } catch (error: Throwable) {
+            // Android peeche se service uthane se rok de toh
+            // darwaze chup-chaap mare nahi rahenge — tap wali
+            // khabar aayegi, Jenna khulte hi service uth jayegi.
             try {
                 context?.let {
                     CrashRecorder.record(it, "BootReceiver", error)
+                    AssistantService.notifyTapToOpen(it)
                 }
             } catch (ignored: Throwable) {
             }

@@ -3163,3 +3163,44 @@ node --check pass. CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 93. Pending ack + history kram + boot khabar (v97, 2026-12-13 05:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Wake/draft/crash-note "mil gaya" par hi saaf**: pehle
+  page ko bhejte hi pending saaf ho jata tha — renderer
+  beech me mare ya JS function na mile toh wake command,
+  share draft aur crash wajah chup-chaap kho sakte the
+  (crash record toh pehle hi saaf ho chuka hota tha). Ab
+  JS 1 lautata hai tabhi pending saaf hota hai; jawab na
+  aaye toh naya page wahi cheez dobara laata hai. Beech
+  me naya draft/command aa jaye toh purana jawab use
+  nahi kaatega, woh bhi turant jayega.
+- **Wake/draft history se pehle nahi**: page khulne ke
+  baad history paint chalte-chalte wake/share aa jaye
+  (onNewIntent) toh naya bulbula purani baatcheet ke
+  upar judta aur history paint chhod diya jata tha. Ab
+  history settled hone tak wake/draft rukte hain, phir
+  sahi kram me jate hain. Renderer marne par purana
+  history kaam naye page ko settled nahi keh sakta.
+- **Service na uthe toh tap khabar**: restart/update par
+  Android service uthane se rok de, ya startForeground
+  har raaste (mic+dataSync → dataSync → bina type) par
+  fail ho, toh pehle darwaze chup-chaap mare rehte the
+  aur service bina foreground latki rehti thi. Ab
+  service band hokar tap wali notification aati hai —
+  Jenna khulte hi service aam raaste se uth jati hai.
+- versionCode 97 / 0.97.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 78 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 702 classes, sirf purani warnings. HTML JS
+node --check pass. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

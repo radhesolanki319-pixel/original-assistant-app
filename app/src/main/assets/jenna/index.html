@@ -4635,7 +4635,9 @@
     /* App ki taraf se note (crash wajah aadi): chalta jawab
        kataar ko chhuye bina seedha bulbula. */
     window.__jennaNote = function (text) {
-      if (text) addJenna(text);
+      if (!text) return 0;
+      addJenna(text);
+      return 1; /* app ko "mil gaya" — warna note pending rehta hai */
     };
     /* Purani baatcheet wapas: app dobara khulne par wahi
        bulbule, wahi design — khaali chat se shuru nahi. */
@@ -6893,14 +6895,19 @@
       return pool[replyCount++ % pool.length];
     }
     /* Wake word se suna kaam: wahi aam chat raasta, design waisa hi */
-    window.__jennaWake = function (text) { sendMessage(text); };
+    window.__jennaWake = function (text) {
+      if (!text) return 0;
+      sendMessage(text);
+      return 1; /* app ko "mil gaya" — warna command pending rehta hai */
+    };
     /* Share/prefill draft: Message dabbe me taiyaar, bhejna user ke haath me */
     window.__jennaDraft = function (text) {
-      if (!msgInput || !text) return;
+      if (!msgInput || !text) return 0;
       var old = msgInput.value || '';
       msgInput.value = old.trim() ? (old.replace(/\s+$/, '') + '\n' + text) : text;
       msgInput.dispatchEvent(new Event('input', { bubbles: true }));
       msgInput.focus();
+      return 1; /* app ko "mil gaya" — warna draft pending rehta hai */
     };
     function sendMessage(text) {
       text = (text || '').trim();
