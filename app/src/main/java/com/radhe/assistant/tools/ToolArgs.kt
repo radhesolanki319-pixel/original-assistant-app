@@ -26,9 +26,22 @@ object ToolArgs {
 
     fun long(args: JsonObject, key: String, default: Long = 0L): Long =
         try {
-            args[key]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                ?: args[key]?.jsonPrimitive?.contentOrNull
-                    ?.toDoubleOrNull()?.toLong()
+            val raw = args[key]?.jsonPrimitive?.contentOrNull?.trim()
+            raw?.toLongOrNull()
+                ?: raw?.toDoubleOrNull()?.let { value ->
+                    // "1e30" / Infinity pehle Long.MAX ban jata
+                    // tha, phir .toInt() par -1 — ajeeb samay/
+                    // bindu chup-chaap lag sakta tha. Hadd se
+                    // bahar = default, andaza nahi.
+                    if (value.isFinite() &&
+                        value >= -9.223372036854776E18 &&
+                        value < 9.223372036854776E18
+                    ) {
+                        value.toLong()
+                    } else {
+                        null
+                    }
+                }
                 ?: default
         } catch (ignored: Throwable) {
             default
@@ -36,7 +49,18 @@ object ToolArgs {
 
     fun bool(args: JsonObject, key: String, default: Boolean = false): Boolean =
         try {
-            args[key]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: default
+            // Kuch model boolean ko "True" / 1 likh dete hain.
+            // Pehle woh default (aksar false) ban jata tha —
+            // append wali file upar likh sakti thi, browser
+            // submit ruk sakta tha. Ajnabi shabd par default hi.
+            when (
+                args[key]?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.lowercase()
+            ) {
+                "true", "1" -> true
+                "false", "0" -> false
+                else -> default
+            }
         } catch (ignored: Throwable) {
             default
         }

@@ -35,7 +35,11 @@ object Diagnostics {
 
         check("Provider") {
             val s = app.settings
-            val url = s.providerUrl.ifBlank { "(set nahi)" }
+            // Pata tool-natije me jata hai (model + chat tak).
+            // User ne pate me hi key/token chipkaya ho
+            // (?key=… ya user:pass@) toh woh yaha se bahar
+            // nahi jayega — sirf host + raasta dikhega.
+            val url = safeUrlForReport(s.providerUrl)
             "$url, prakar ${s.providerKind().label}"
         }
         check("Model") {
@@ -51,8 +55,11 @@ object Diagnostics {
         // Session DB suspend hai — alag se, wahi jaal.
         lines.add(
             try {
-                "✓ Baatcheet DB: ${app.sessions.listSessions(200).size} " +
-                    "baatcheet rakhi hain"
+                // 201 maango taaki "200" ka matlab "200 ya
+                // zyada" imaandari se kaha ja sake.
+                val count = app.sessions.listSessions(201).size
+                val shown = if (count > 200) "200+" else "$count"
+                "✓ Baatcheet DB: $shown baatcheet rakhi hain"
             } catch (error: Throwable) {
                 "✗ Baatcheet DB: fail — ${error.message}"
             }
@@ -95,6 +102,35 @@ object Diagnostics {
             "$freeMb MB khaali"
         }
         return lines.joinToString("\n")
+    }
+
+    /**
+     * Report ke liye surakshit pata: userinfo (user:pass@),
+     * query (?key=…) aur fragment (#…) hata kar. Pata samajh
+     * na aaye toh bhi wahi kata hua roop — kachcha kabhi nahi.
+     */
+    internal fun safeUrlForReport(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return "(set nahi)"
+        return try {
+            val uri = java.net.URI(trimmed)
+            val host = uri.host
+            if (host.isNullOrBlank()) {
+                trimmed.substringBefore('?').substringBefore('#')
+                    .substringAfterLast('@')
+            } else {
+                buildString {
+                    append(uri.scheme ?: "https")
+                    append("://")
+                    append(host)
+                    if (uri.port > 0) append(":").append(uri.port)
+                    append(uri.path.orEmpty())
+                }
+            }
+        } catch (ignored: Throwable) {
+            trimmed.substringBefore('?').substringBefore('#')
+                .substringAfterLast('@')
+        }
     }
 }
 

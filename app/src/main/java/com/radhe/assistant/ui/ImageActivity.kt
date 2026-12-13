@@ -61,42 +61,77 @@ class ImageActivity : Activity() {
         }
         root.addView(close)
         setContentView(root)
-        try {
+        val file = try {
             val dir = File(filesDir, "workspace/images").canonicalFile
-            val file = File(dir, name).canonicalFile
+            val candidate = File(dir, name).canonicalFile
             if (name.isEmpty() ||
-                !file.path.startsWith(dir.path + File.separator) ||
-                !file.isFile
+                !candidate.path.startsWith(dir.path + File.separator) ||
+                !candidate.isFile
             ) {
                 title.text = "Tasveer nahi mili: $name"
                 return
             }
-            val bounds = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            BitmapFactory.decodeFile(file.path, bounds)
-            var sample = 1
-            while (bounds.outWidth / sample > MAX_DIMENSION ||
-                bounds.outHeight / sample > MAX_DIMENSION
-            ) {
-                sample *= 2
-            }
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = sample
-            }
-            val bitmap = BitmapFactory.decodeFile(file.path, options)
-            if (bitmap == null) {
-                title.text = "Tasveer khul nahi payi: $name"
-            } else {
-                image.setImageBitmap(bitmap)
-            }
+            candidate
         } catch (error: Throwable) {
             try {
                 title.text = "Tasveer nahi khuli: " +
                     (error.message ?: error.javaClass.simpleName)
             } catch (ignored: Throwable) {
             }
+            return
         }
+        // Decode peeche ke thread me — badi/kharab tasveer
+        // pehle main thread par screen atka deti thi (ANR
+        // ka khatra). Natija sirf tab lagta hai jab screen
+        // abhi zinda ho; band ho chuki ho toh bitmap phenk
+        // diya jata hai, mare hue view par kuch nahi lagta.
+        Thread {
+            var failure: String? = null
+            val bitmap = try {
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeFile(file.path, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > MAX_DIMENSION ||
+                    bounds.outHeight / sample > MAX_DIMENSION
+                ) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(
+                    file.path,
+                    BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                    }
+                )
+            } catch (error: Throwable) {
+                failure = error.message ?: error.javaClass.simpleName
+                null
+            }
+            try {
+                runOnUiThread {
+                    try {
+                        if (isFinishing || isDestroyed) {
+                            bitmap?.recycle()
+                            return@runOnUiThread
+                        }
+                        when {
+                            bitmap != null ->
+                                image.setImageBitmap(bitmap)
+                            failure != null ->
+                                title.text = "Tasveer nahi khuli: $failure"
+                            else ->
+                                title.text = "Tasveer khul nahi payi: $name"
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+        }.also { thread ->
+            thread.isDaemon = true
+            thread.name = "image-decode"
+        }.start()
     }
 
     companion object {

@@ -5068,3 +5068,53 @@ minute baad phir bolna. Phone saboot par fix pehle;
 UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 133. Purane hisso ka audit — args/jaanch/video/tasveer (v137, 2026-12-14 02:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane, kam
+chhue hisso par (ToolArgs/VoiceTools 2026-12-10 se,
+Diagnostics/Image/Video 2026-12-11 se). Antigravity
+headless anumati par atka, kaam khud ke audit par hua.
+
+- **Model ke ajeeb args** (`tools/ToolArgs.kt`): kuch model
+  boolean ko `"True"` / `1` likh dete hain — pehle woh
+  default (aksar false) ban jata tha, append wali file
+  upar likh sakti thi. Ab True/TRUE/1 aur False/0 samjhe
+  jate hain, ajnabi shabd par default hi. `1e30` jaisi
+  hadd-bahar sankhya pehle Long.MAX (phir `.toInt()` par
+  -1) ban jati thi — ab default, andaza nahi.
+- **Jaanch me pata rahasya nahi** (`core/Diagnostics.kt`):
+  self-test provider ka poora pata tool-natije me deta
+  tha; pate me chipki key (`?key=…`, `user:pass@`) model/
+  chat tak ja sakti thi. Ab sirf host+raasta. Baatcheet
+  ginati 200 par atki thi — ab imaandari se "200+".
+- **Video peeche nahi bajega** (`ui/VideoActivity.kt`):
+  taiyaar hone se pehle screen peeche jaye toh pause
+  kuch nahi karta tha aur prepared callback peeche hi
+  video chala deta tha. Ab shuruaat sirf saamne wali
+  screen par; wapas aane par wahi se chalega jahan ruka
+  tha, user ne khud roka ho toh apne aap nahi.
+- **Tasveer main thread par nahi khulegi**
+  (`ui/ImageActivity.kt`): badi/kharab tasveer ka decode
+  screen atka deta tha. Ab peeche ke thread me, natija
+  sirf zinda screen par; band ho chuki ho toh bitmap
+  phenk diya jata hai. Look waisa hi.
+- versionCode 137 / 0.137.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** ToolArgs/URL ke alag test pass (True/1/
+FALSE/ajnabi, 42.9, 1e30→default, epoch, key/userinfo
+kata). Saari 83 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 737 classes, sirf
+purani warnings. Saaf key grep: 0 hits. CI APK push
+ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128), video
+band-karke-wapas, badi tasveer kholna. Phone saboot
+par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

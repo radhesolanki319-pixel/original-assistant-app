@@ -20,19 +20,50 @@ class VideoActivity : Activity() {
     private val approvalUi = ApprovalUi(this)
     private var videoView: VideoView? = null
 
+    // Taiyaar (prepared) hone se pehle screen peeche chali
+    // jaye toh pause() kuch nahi karta tha aur prepared
+    // callback peeche hi video chala deta tha — awaaz
+    // dusri app ke upar bajti rehti. Ab shuruaat sirf
+    // saamne wali screen par; wapas aane par wahi se
+    // chalega jahan ruka tha, par user ne khud roka ho
+    // toh apne aap nahi chalega.
+    private var resumed = false
+    private var prepared = false
+    private var resumeWhenReady = true
+
     override fun onResume() {
         super.onResume()
+        resumed = true
         approvalUi.attach()
+        try {
+            if (prepared && resumeWhenReady &&
+                videoView?.isPlaying == false
+            ) {
+                videoView?.start()
+            }
+        } catch (ignored: Throwable) { }
     }
 
     override fun onPause() {
+        resumed = false
         approvalUi.detach()
-        try { videoView?.pause() } catch (ignored: Throwable) { }
+        try {
+            // Taiyaar hi na hua ho toh shuruaat ka iraada
+            // yaad rakho; taiyaar ho toh sirf tab dobara
+            // chalao jab asal me chal raha tha.
+            resumeWhenReady = !prepared ||
+                videoView?.isPlaying == true
+            videoView?.pause()
+        } catch (ignored: Throwable) { }
         super.onPause()
     }
 
     override fun onDestroy() {
-        try { videoView?.stopPlayback() } catch (ignored: Throwable) { }
+        try {
+            videoView?.setOnPreparedListener(null)
+            videoView?.setOnErrorListener(null)
+            videoView?.stopPlayback()
+        } catch (ignored: Throwable) { }
         super.onDestroy()
     }
 
@@ -84,7 +115,14 @@ class VideoActivity : Activity() {
             controller.setAnchorView(video)
             video.setMediaController(controller)
             video.setVideoPath(file.path)
-            video.setOnPreparedListener { it.start() }
+            video.setOnPreparedListener { player ->
+                prepared = true
+                if (resumed && resumeWhenReady &&
+                    !isFinishing && !isDestroyed
+                ) {
+                    try { player.start() } catch (ignored: Throwable) { }
+                }
+            }
         } catch (error: Throwable) {
             title.text = "Video nahi khula: " +
                 (error.message ?: error.javaClass.simpleName)
