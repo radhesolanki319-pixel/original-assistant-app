@@ -263,10 +263,26 @@ object WakeWordEngine {
         val variants = variantsFor(normalize(phraseRaw))
         for (variant in variants) {
             if (variant.isBlank()) continue
-            val index = heard.indexOf(variant)
-            if (index >= 0) {
-                return heard.substring(index + variant.length)
-                    .trim().trim(',', ':', '-').trim()
+            // Shabd seema lazmi: wake shabd kisi bade shabd ke
+            // beech me mile toh woh jagna nahi hai (jaise apna
+            // shabd "ram" ho aur suna "program karo" — pehle
+            // beech wala hissa milkar galat jag jata tha).
+            // Pehla milan seema par na ho toh aage ke milan bhi
+            // dekho, asal wala baad me ho sakta hai.
+            var from = 0
+            while (true) {
+                val index = heard.indexOf(variant, from)
+                if (index < 0) break
+                val end = index + variant.length
+                val pehleSaaf = index == 0 ||
+                    !heard[index - 1].isLetterOrDigit()
+                val baadSaaf = end >= heard.length ||
+                    !heard[end].isLetterOrDigit()
+                if (pehleSaaf && baadSaaf) {
+                    return heard.substring(end)
+                        .trim().trim(',', ':', '-').trim()
+                }
+                from = index + 1
             }
         }
         return null

@@ -53,8 +53,18 @@ class AssistantApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        CrashRecorder.install(this)
-        UsageRecorder.init(this)
+        // Har kadam alag jaal me: ek atke (class load ki galti
+        // samet) toh bhi app khulegi aur baaki kadam chalenge.
+        // Pehle yeh do bulave jaal ke bahar the — startup par
+        // galti seedha app gira sakti thi.
+        try {
+            CrashRecorder.install(this)
+        } catch (ignored: Throwable) {
+        }
+        try {
+            UsageRecorder.init(this)
+        } catch (ignored: Throwable) {
+        }
         try {
             com.radhe.assistant.tools.ApprovalGate.oncePerSession =
                 settings.approvalOncePerSession

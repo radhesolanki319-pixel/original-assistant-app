@@ -109,7 +109,11 @@ object ApprovalGate {
         if (oncePerSession && toolKey != null &&
             toolKey in approvedTools
         ) {
-            return true
+            // Yaad wali haan bhi sirf tab, jab wahi screen abhi
+            // saamne ho. Beech me screen peeche chali gayi ho
+            // (handler badla/khatam) toh jawab na — bina dekhe
+            // khatarnak kaam wala niyam yaad par bhi lagega.
+            return handler === current
         }
         return try {
             gateMutex.withLock {

@@ -5328,3 +5328,45 @@ build lagne par screen vision parakh (§128). Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 139. Wake shabd seema + yaad-haan screen jaal + startup jaal (v143, 2026-12-14 05:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(AssistantApp/AgentEngine/OwnerSeed/Tool 2026-12-11 se,
+WakeWordEngine 2026-12-12 se).
+
+- **Wake shabd bade shabd ke beech me galat jagta tha**
+  (`voice/WakeWordEngine.kt`): milan sirf substring tha —
+  apna shabd "ram" ho aur suna "program karo" toh beech
+  wala hissa milkar app galat jag jati thi. Ab dono taraf
+  shabd-seema lazmi hai, aur pehla milan seema par na ho
+  toh aage ka asal milan bhi dekha jata hai.
+- **Yaad wali haan screen jaane ke baad bhi chal sakti thi**
+  (`tools/Tool.kt` ApprovalGate): "ek baar haan" mode me
+  yaad wala tool bina dabbe ke haan le leta tha, chahe
+  beech me screen peeche chali gayi ho (handler khatam).
+  Ab yaad-haan bhi sirf tab jab wahi screen abhi saamne
+  ho — bina dekhe khatarnak kaam wala niyam yaad par bhi.
+- **Startup ke pehle do kadam jaal ke bahar the**
+  (`AssistantApp.kt`): CrashRecorder/UsageRecorder ke
+  bulave par class-load jaisi galti seedha app gira sakti
+  thi aur baaki kadam (seed samet) ruk jate. Ab har kadam
+  alag Throwable jaal me.
+- versionCode 143 / 0.143.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** wake milan ka alag test pass ("program" me
+"ram" nahi jaga, asal shabd jaga, dusra asal milan mila).
+Saari 83 Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+JAVA_OPTS -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 738 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128) aur wake
+word parakh. Phone saboot par fix pehle; UI badlav
+sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.
