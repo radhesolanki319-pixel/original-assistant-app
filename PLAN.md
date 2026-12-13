@@ -5241,3 +5241,47 @@ build lagne par screen vision parakh (§128). Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 137. Badi sankhya ka jaal + dial/clipboard/gateway safai (v141, 2026-12-14 04:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(ToolArgs/ScreenTools/PhoneTools/AndroidTools/BoundedRead).
+
+- **Badi sankhya chhoti ban jati thi** (`tools/ToolArgs.kt`
+  naya `int()`): seedha `.toInt()` 4294967303 ko 7 bana deta
+  tha — anumati dabbe me ajeeb samay/bindu dikhta, asal me
+  dusra alarm/timer/screen-tap/video-second/process lag
+  sakta tha. Ab hadd se bahar = default (mana), andaza nahi.
+  ScreenTools, PhoneTools, VideoTools, TerminalTools
+  (process_output/kill + anumati dabba) sab naye jaal par.
+- **Dial dabba asal number dikhayega** (`tools/PhoneTools.kt`):
+  pehle dabbe me kachcha number dikhta tha, asal me saaf
+  kiya hua khulta tha (akshar chup-chaap hat jate the).
+  Ab dabba = wahi jo khulega; "+" sirf shuru me (desh
+  code), beech wala hat-ta hai; number 32 akshar seema
+  (dial + SMS dono).
+- **Clipboard kata ho toh imaandar note**
+  (`tools/AndroidTools.kt`): 4,000 se lamba clipboard pehle
+  chup-chaap kat jata tha, model aadhe ko poora samajhta.
+  Ab kul lambai ke saath note.
+- **Gateway jawab emoji beech me nahi katega**
+  (`core/BoundedRead.kt`): 20,000 seema par emoji jodi
+  aadhi reh sakti thi, bahar kharab akshar jata. Ab kata
+  bindu jodi se pehle rukta hai.
+- versionCode 141 / 0.141.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** ToolArgs.int + gateway kataav ka alag test
+pass (4294967303→mana, sahi 7 chala, emoji jodi nahi
+tooti). Saari 83 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 738 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128). Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

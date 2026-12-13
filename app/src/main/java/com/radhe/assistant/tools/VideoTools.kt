@@ -76,7 +76,7 @@ class VideoGenerateTool(
 
     private fun secondsOf(
         args: kotlinx.serialization.json.JsonObject
-    ): Int = ToolArgs.long(args, "seconds").toInt()
+    ): Int = ToolArgs.int(args, "seconds")
         .takeIf { it in setOf(4, 8, 12) } ?: 4
 
     override suspend fun run(argsJson: String): String =

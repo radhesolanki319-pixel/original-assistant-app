@@ -663,8 +663,7 @@ class ProcessOutputTool : Tool {
     override val parametersJson =
         """{"type":"object","properties":{"id":{"type":"integer","description":"Process id from terminal_run"}},"required":["id"]}"""
     override suspend fun run(argsJson: String): String {
-        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)
-            .toInt()
+        val id = ToolArgs.int(ToolArgs.parse(argsJson), "id", -1)
         return ProcessRegistry.output(id)
     }
 }
@@ -678,12 +677,11 @@ class ProcessKillTool : Tool {
     override val needsApproval = true
     override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
-        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)
-        return ProcessRegistry.describe(id.toInt())
+        val id = ToolArgs.int(ToolArgs.parse(argsJson), "id", -1)
+        return ProcessRegistry.describe(id)
     }
     override suspend fun run(argsJson: String): String {
-        val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", -1L)
-            .toInt()
+        val id = ToolArgs.int(ToolArgs.parse(argsJson), "id", -1)
         return ProcessRegistry.kill(id)
     }
 }

@@ -39,11 +39,16 @@ object BoundedRead {
     const val MAX_GATEWAY_OUT_CHARS = 20_000
 
     /** Gateway jawab seema-band, kata ho toh imaandar note ke saath. */
-    fun gatewayText(text: String): String =
-        if (text.length <= MAX_GATEWAY_OUT_CHARS) text
-        else text.take(MAX_GATEWAY_OUT_CHARS) +
+    fun gatewayText(text: String): String {
+        if (text.length <= MAX_GATEWAY_OUT_CHARS) return text
+        var cut = MAX_GATEWAY_OUT_CHARS
+        // Emoji jaisi jodi beech me na toote — aadha
+        // akshar bahar ke darwaze par kharab dikhta hai.
+        if (text[cut - 1].isHighSurrogate()) cut -= 1
+        return text.take(cut) +
             "\n... [Jawab bahut lamba tha, yaha kata gaya — " +
             "poora jawab app ki chat me hai.]"
+    }
 
     /**
      * Stream se ek line seema-band. EOF par null. Line seema

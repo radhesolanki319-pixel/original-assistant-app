@@ -61,8 +61,8 @@ class ScreenTapTool : Tool {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         if (text.isNotBlank()) return service.tapByText(text)
-        val x = ToolArgs.long(args, "x", -1).toInt()
-        val y = ToolArgs.long(args, "y", -1).toInt()
+        val x = ToolArgs.int(args, "x", -1)
+        val y = ToolArgs.int(args, "y", -1)
         if (x < 0 || y < 0) return "text ya x/y bindu do."
         return if (service.tapAt(x, y)) {
             "Bindu ($x,$y) par tap ho gaya."

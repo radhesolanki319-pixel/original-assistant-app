@@ -55,8 +55,8 @@ class SetAlarmTool(private val context: Context) : Tool {
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
             val args = ToolArgs.parse(argsJson)
-            val hour = ToolArgs.long(args, "hour", -1).toInt()
-            val minute = ToolArgs.long(args, "minute", -1).toInt()
+            val hour = ToolArgs.int(args, "hour", -1)
+            val minute = ToolArgs.int(args, "minute", -1)
             if (hour !in 0..23 || minute !in 0..59) {
                 return@withContext "Samay galat hai: hour 0-23, minute 0-59 chahiye."
             }
@@ -106,7 +106,7 @@ class SetTimerTool(private val context: Context) : Tool {
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
             val args = ToolArgs.parse(argsJson)
-            val seconds = ToolArgs.long(args, "seconds", 0).toInt()
+            val seconds = ToolArgs.int(args, "seconds", 0)
             if (seconds !in 1..86_400) {
                 return@withContext "Timer 1 second se 24 ghante ke beech rakho."
             }
@@ -249,8 +249,14 @@ class ShareTextTool(private val context: Context) : Tool {
         }
 }
 
-private fun cleanNumber(raw: String): String =
-    raw.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+private fun cleanNumber(raw: String): String {
+    // "+" sirf shuru me (desh code). Beech wala "+" ya
+    // akshar chup-chaap hatne se dabbe me dikha number
+    // aur asal me khula number alag ho sakta tha.
+    val trimmed = raw.trim()
+    val body = trimmed.filter { it.isDigit() || it == '*' || it == '#' }
+    return if (trimmed.startsWith("+")) "+$body" else body
+}
 
 class DialNumberTool(private val context: Context) : Tool {
     override val name = "dial_number"
@@ -267,15 +273,21 @@ class DialNumberTool(private val context: Context) : Tool {
     override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
+        // Dabbe me wahi number jo asal me khulega (saaf
+        // kiya hua) — kachcha naam/number nahi.
         "Dial screen kholni hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "number")
+            cleanNumber(
+                ToolArgs.string(ToolArgs.parse(argsJson), "number")
+            )
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
             val number = cleanNumber(
                 ToolArgs.string(ToolArgs.parse(argsJson), "number")
             )
-            if (number.count { it.isDigit() } < 3) {
+            if (number.count { it.isDigit() } < 3 ||
+                number.length > 32
+            ) {
                 return@withContext "Number sahi nahi lagta."
             }
             val intent = Intent(
@@ -313,7 +325,9 @@ class SmsComposeTool(private val context: Context) : Tool {
             val args = ToolArgs.parse(argsJson)
             val number = cleanNumber(ToolArgs.string(args, "number"))
             val text = ToolArgs.string(args, "text")
-            if (number.count { it.isDigit() } < 3) {
+            if (number.count { it.isDigit() } < 3 ||
+                number.length > 32
+            ) {
                 return@withContext "Number sahi nahi lagta."
             }
             if (text.isBlank()) return@withContext "text khaali hai."

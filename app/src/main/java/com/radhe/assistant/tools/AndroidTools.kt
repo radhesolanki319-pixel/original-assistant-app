@@ -186,8 +186,14 @@ class ClipboardTool(private val context: Context) : Tool {
                         ?.getItemAt(0)?.coerceToText(context)?.toString()
                     if (text.isNullOrEmpty()) {
                         "Clipboard khaali hai"
+                    } else if (text.length > MAX_CLIP_CHARS) {
+                        // Kata ho toh imaandar note — model
+                        // aadhe text ko poora na samjhe.
+                        "Clipboard (pehle $MAX_CLIP_CHARS akshar, " +
+                            "kul ${text.length}): " +
+                            text.take(MAX_CLIP_CHARS)
                     } else {
-                        "Clipboard: " + text.take(MAX_CLIP_CHARS)
+                        "Clipboard: " + text
                     }
                 }
                 "write" -> {

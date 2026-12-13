@@ -47,6 +47,21 @@ object ToolArgs {
             default
         }
 
+    /**
+     * Int wali sankhya — hadd se bahar ho toh default.
+     * Seedha `.toInt()` 4294967303 ko 7 bana deta tha:
+     * anumati dabbe me ajeeb samay/bindu dikhta, asal me
+     * dusra alarm/tap/process lag jata. Andaza nahi.
+     */
+    fun int(args: JsonObject, key: String, default: Int = 0): Int {
+        val value = long(args, key, Long.MIN_VALUE)
+        return if (value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
+            value.toInt()
+        } else {
+            default
+        }
+    }
+
     fun bool(args: JsonObject, key: String, default: Boolean = false): Boolean =
         try {
             // Kuch model boolean ko "True" / 1 likh dete hain.
