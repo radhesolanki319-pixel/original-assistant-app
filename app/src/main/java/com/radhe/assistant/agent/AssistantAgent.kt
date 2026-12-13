@@ -608,6 +608,21 @@ class AssistantAgent(
         var cacheValid = cachedSummary.isNotBlank() &&
             cachedSummarySession == sessionId &&
             cachedSummaryBoundaryId > 0L
+        if (cacheValid &&
+            (kept.firstOrNull()?.id ?: Long.MAX_VALUE) >
+            cachedSummaryBoundaryId
+        ) {
+            // Saar wala poora hissa gayab hai — chat saaf ki
+            // gayi thi (session wahi rehta hai, message mit
+            // jate hain). Purana saar nayi baatcheet me wapas
+            // kabhi nahi aayega; cache yahi khatam.
+            cacheValid = false
+            cachedSummary = ""
+            cachedSummarySession = null
+            cachedSummaryBoundaryId = -1L
+            cachedSummaryFirstId = -1L
+            cachedSummaryMark = ""
+        }
         if (cacheValid && kept.firstOrNull()?.id == cachedSummaryFirstId) {
             // Saar wala hissa khidki me poora hai — pehchan
             // milao. Message mita/badla ho toh cache bekaar.

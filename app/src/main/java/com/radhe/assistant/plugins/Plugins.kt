@@ -71,6 +71,7 @@ object PluginStore {
     private const val MAX_TOOLS_PER_PLUGIN = 10
     private const val MAX_PROMPT_CHARS = 500
     private const val MAX_TOTAL_PROMPT_CHARS = 2_000
+    private const val MAX_SCHEMA_CHARS = 8_000
 
     fun dir(context: Context): File =
         File(context.applicationContext.filesDir, "plugins")
@@ -119,8 +120,19 @@ object PluginStore {
             if (toolName.isBlank() || url.length > 4_000 ||
                 !urlAllowed(url)
             ) continue
-            val params = item.optJSONObject("parameters")?.toString()
-                ?: "{\"type\":\"object\",\"properties\":{}}"
+            // Schema model ko har turn jata hai aur anumati
+            // dabbe me poora nahi dikhta — seema-band rakho,
+            // warna plugin usme chhupi hidayat + har request
+            // par bada bojh daal sakta tha. Seema paar ho toh
+            // khaali schema (tool bina args ke chalega).
+            val rawParams = item.optJSONObject("parameters")?.toString()
+            val params = if (rawParams != null &&
+                rawParams.length <= MAX_SCHEMA_CHARS
+            ) {
+                rawParams
+            } else {
+                "{\"type\":\"object\",\"properties\":{}}"
+            }
             tools.add(
                 PluginToolSpec(
                     plugin = name,
@@ -369,6 +381,10 @@ class PluginInstallTool(context: Context) : Tool {
             for (tool in spec.tools) {
                 append("\n- ").append(tool.tool)
                     .append(" -> ").append(tool.url)
+                    .append("\n  ").append(tool.description)
+                    .append(" (args schema ")
+                    .append(tool.parametersJson.length)
+                    .append(" akshar, seema-band)")
             }
         }
         if (!ApprovalGate.request(

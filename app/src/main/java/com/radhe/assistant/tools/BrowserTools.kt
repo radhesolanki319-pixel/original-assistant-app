@@ -312,17 +312,7 @@ private val JS_PRIVATE_HOST = """
       return h === '::1' || h.indexOf('fe80:') === 0 ||
         /^f[cd][0-9a-f]*:/.test(h);
     }
-    function jennaBlockedDest(el){
-      var dest = '';
-      // formaction form ke action ko badal deta hai — button
-      // par likha pata hi asal manzil hai, form wala nahi.
-      // Pehle sirf form.action jaancha jata tha, isliye public
-      // page ka button formaction se router/local seva par
-      // POST kar sakta tha.
-      var fa = el.getAttribute ? el.getAttribute('formaction') : null;
-      if (fa) dest = fa;
-      else if (el.tagName === 'A' && el.href) dest = el.href;
-      else if (el.form && el.form.action) dest = el.form.action;
+    function jennaDestBlocked(dest){
       if (!dest) return false;
       try {
         var u = new URL(dest, location.href);
@@ -331,6 +321,36 @@ private val JS_PRIVATE_HOST = """
         return jennaPrivateHost(u.hostname) &&
           u.hostname.toLowerCase() !== location.hostname.toLowerCase();
       } catch (e) { return true; }
+    }
+    function jennaBlockedDest(el){
+      var dest = '';
+      // formaction form ke action ko badal deta hai — button
+      // par likha pata hi asal manzil hai, form wala nahi.
+      // Pehle sirf form.action jaancha jata tha, isliye public
+      // page ka button formaction se router/local seva par
+      // POST kar sakta tha.
+      // Pata hamesha attribute se padho, property se nahi:
+      // form me name="action" wala dabba ho toh el.form.action
+      // pata nahi, woh dabba khud ban jata hai (DOM
+      // clobbering) — jaanch public pate par pass ho jati thi
+      // aur asal POST local pate par chala jata tha.
+      var fa = el.getAttribute ? el.getAttribute('formaction') : null;
+      if (fa) dest = fa;
+      else if (el.tagName === 'A' && el.getAttribute)
+        dest = el.getAttribute('href') || '';
+      else if (el.form && el.form.getAttribute)
+        dest = el.form.getAttribute('action') || '';
+      if (jennaDestBlocked(dest)) return true;
+      // Anchor ka ping bhi click par chup-chaap POST bhejta
+      // hai — uske pate bhi wahi jaanch se guzrenge.
+      var ping = el.getAttribute ? el.getAttribute('ping') : null;
+      if (ping) {
+        var pings = ping.split(/\s+/);
+        for (var i = 0; i < pings.length; i++) {
+          if (pings[i] && jennaDestBlocked(pings[i])) return true;
+        }
+      }
+      return false;
     }
 """.trimIndent()
 

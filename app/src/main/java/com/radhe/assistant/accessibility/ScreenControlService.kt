@@ -61,10 +61,18 @@ class ScreenControlService : AccessibilityService() {
     }
 
     /** Screen par likha OTP/code jaisa rahasya model tak nahi jayega. */
-    private fun looksLikeSecretText(text: String): Boolean {
+    private fun looksLikeSecretText(
+        text: String,
+        editable: Boolean = false
+    ): Boolean {
         val clean = text.trim()
         if (SECRET_TEXT.containsMatchIn(clean)) return true
         if (DIGIT_ONLY_SECRET.matches(clean)) return true
+        // Alag-alag dabbo wala OTP (har dabbe me ek ank) aur
+        // 3-ank CVV: likhne wale dabbe me sirf ank hon toh
+        // rahasya maan kar chhupao. Rakam wala dabba bhi
+        // chhupega — suraksha ke liye woh keemat theek hai.
+        if (editable && EDITABLE_DIGITS.matches(clean)) return true
         if (CARD_LIKE.matches(clean) &&
             clean.count { it.isDigit() } in 13..19
         ) {
@@ -91,7 +99,7 @@ class ScreenControlService : AccessibilityService() {
                 seen++
                 val rawText = node.text?.toString()?.trim().orEmpty()
                 val text = if (isSensitiveField(node) ||
-                    looksLikeSecretText(rawText)
+                    looksLikeSecretText(rawText, node.isEditable)
                 ) {
                     "[rahasya dabba — text chhupa hai]"
                 } else {
@@ -170,7 +178,7 @@ class ScreenControlService : AccessibilityService() {
                 seen++
                 val rawText = node.text?.toString().orEmpty()
                 val text = if (isSensitiveField(node) ||
-                    looksLikeSecretText(rawText)
+                    looksLikeSecretText(rawText, node.isEditable)
                 ) "" else rawText
                 val rawDesc = node.contentDescription?.toString().orEmpty()
                 // Rahasya varnan se node khojna bhi band: warna
@@ -421,10 +429,16 @@ class ScreenControlService : AccessibilityService() {
                 "(^|[\\s_/-])card($|[\\s_/-])|" +
                 "(^|[\\s_/-])(pin|code)($|[\\s_/-]))"
         )
+        // Rahasya shabd ank se pehle bhi aata hai ("Your code
+        // is 482913") aur baad me bhi ("482913 is your OTP")
+        // — dono kram pakdo. Sirf "code"/"pin" bhi kaafi hai.
         private val SECRET_TEXT = Regex(
-            "(?i)(otp|one[\\s-]?time|verification code|security code)" +
-                "[^0-9]{0,40}[0-9]{4,8}"
+            "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
+                "code|pin|cvv|cvc|password)\\b[^0-9]{0,40}[0-9]{3,8}" +
+                "|[0-9]{3,8}[^0-9]{0,40}\\b(otp|one[\\s-]?time|" +
+                "verification|security|code|pin|cvv|cvc)\\b)"
         )
+        private val EDITABLE_DIGITS = Regex("^\\d{1,8}$")
         // Sirf ank wala chhota text (OTP dabbe ka "482913") aur
         // card-aakar (13-19 ank, beech me space/dash ho sakta
         // hai) — hint "Enter code"/"Card" ho tab bhi rahasya.

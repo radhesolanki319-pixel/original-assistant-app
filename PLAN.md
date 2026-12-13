@@ -4538,3 +4538,62 @@ photo. Phone saboot par fix pehle; UI badlav sirf user
 ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai (pichli suchi ke sab band ho gaye).
+
+## 122. Naya audit: DOM clobbering + OTP mask + saaf-chat saar + plugin schema (v126, 2026-12-13 21:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen-hisso ke naye audit se
+verified chaar jaal band:
+
+- **Browser DOM clobbering band** (`tools/BrowserTools.kt`):
+  form ka pata property (`el.form.action`) se padha jata
+  tha — form me `name="action"` wala dabba ho toh woh
+  property pata nahi, dabba khud ban jati hai, jaanch
+  public pate par pass ho jati thi aur asal POST local
+  pate (router/admin) par chala jata tha. Ab pata hamesha
+  attribute se (`getAttribute('action'/'href')`), aur
+  anchor ke `ping` pate bhi wahi jaanch se guzarte hain.
+  Node test pass (clobber roka, ping roka, relative chala).
+- **Screen OTP mask dono kram me**
+  (`accessibility/ScreenControlService.kt`): pehle sirf
+  "OTP ... 482913" kram pakda jata tha; "482913 is your
+  OTP" aur "Your code is 482913" model tak chale jate the.
+  Ab dono kram + sirf code/pin/cvv shabd bhi. Alag dabbo
+  wala OTP (har dabbe me ek ank) aur 3-ank CVV: likhne
+  wale dabbe me sirf 1-8 ank hon toh chhup jata hai.
+  Regex test pass.
+- **Saaf ki gayi chat ka saar wapas nahi**
+  (`agent/AssistantAgent.kt`): chat saaf karne par session
+  wahi rehta hai, message mit jate hain, par process me
+  rakha purana saar cache me bacha rehta tha — nayi lambi
+  baatcheet me woh saaf ki gayi baat system turn bankar
+  wapas aa sakti thi. Ab saar wala poora hissa history se
+  gayab ho (pehla message seema se aage) toh cache wahi
+  khatam.
+- **Plugin schema seema** (`plugins/Plugins.kt`): tool ka
+  args schema bina seema model ko har turn jata tha aur
+  anumati dabbe me dikhta bhi nahi tha — chhupi hidayat +
+  bada bojh dono mumkin the. Ab 8,000 akshar seema, paar
+  ho toh khaali schema; jodne wale dabbe me tool varnan +
+  schema aakar bhi dikhta hai.
+- versionCode 126 / 0.126.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, sirf purani onBackPressed warning.
+JS + OTP regex ke alag test pass. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (verified, bache hue): browser anumati
+host badalne par purani haan (page redirect ho jaye toh
+click/type naye host par), backup restore me plugin/cron/
+MCP bina alag anumati, WhatsApp replay (30 id yaad),
+cron bina claim dohra chal sakta hai, Discord/Slack khaali
+channel ka pehla message gayab, stream EOF bina terminal
+nishan aadha jawab pura maan lena, memory/learning bina
+anumati system-role me.
