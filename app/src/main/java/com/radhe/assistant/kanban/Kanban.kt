@@ -165,10 +165,14 @@ object KanbanStore {
         val card = KanbanCard(
             // Restore file me id Long.MAX ho toh +1 overflow
             // hokar negative/dohra id ban sakta tha.
+            // Id kabhi dobara nahi: sabse bada card mitne par
+            // maxId+1 wahi id naye card ko de deta tha, purani
+            // suchi ka id galat card move/delete kar sakta tha.
+            // Samay-adharit monotonic id (Goals wala tareeka).
             id = if (maxId >= Long.MAX_VALUE - 1L) {
                 System.currentTimeMillis()
             } else {
-                maxId + 1L
+                maxOf(System.currentTimeMillis(), maxId + 1L)
             },
             title = title.trim().take(200),
             note = note.trim().take(1000),

@@ -61,8 +61,17 @@ class ScreenControlService : AccessibilityService() {
     }
 
     /** Screen par likha OTP/code jaisa rahasya model tak nahi jayega. */
-    private fun looksLikeSecretText(text: String): Boolean =
-        SECRET_TEXT.containsMatchIn(text)
+    private fun looksLikeSecretText(text: String): Boolean {
+        val clean = text.trim()
+        if (SECRET_TEXT.containsMatchIn(clean)) return true
+        if (DIGIT_ONLY_SECRET.matches(clean)) return true
+        if (CARD_LIKE.matches(clean) &&
+            clean.count { it.isDigit() } in 13..19
+        ) {
+            return true
+        }
+        return false
+    }
 
     override fun onInterrupt() {
     }
@@ -408,12 +417,18 @@ class ScreenControlService : AccessibilityService() {
 
         private val SENSITIVE_MARK = Regex(
             "(?i)(password|passwd|one[\\s_-]?time|otp|cvv|cvc|" +
-                "credit[\\s_-]?card|card[\\s_-]?(number|no)|" +
-                "(^|[\\s_/-])pin($|[\\s_/-]))"
+                "credit[\\s_-]?card|cardnumber|cardno|verification|security|" +
+                "(^|[\\s_/-])card($|[\\s_/-])|" +
+                "(^|[\\s_/-])(pin|code)($|[\\s_/-]))"
         )
         private val SECRET_TEXT = Regex(
             "(?i)(otp|one[\\s-]?time|verification code|security code)" +
                 "[^0-9]{0,40}[0-9]{4,8}"
         )
+        // Sirf ank wala chhota text (OTP dabbe ka "482913") aur
+        // card-aakar (13-19 ank, beech me space/dash ho sakta
+        // hai) — hint "Enter code"/"Card" ho tab bhi rahasya.
+        private val DIGIT_ONLY_SECRET = Regex("^\\d{4,8}$")
+        private val CARD_LIKE = Regex("^\\d[\\d -]{11,21}\\d$")
     }
 }

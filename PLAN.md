@@ -4134,3 +4134,56 @@ Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 114. Browser pata token + download bahar-jaal + kanban id + history shuruaat + screen ank-rahasya (v118, 2026-12-13 16:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen hisso ke audit se verified
+paanch jaal band kiye:
+
+- **Browser ka pura pata model ko nahi** (`tools/BrowserTools.kt`
+  `describe()`): pehle open/click/back ke natije me query/
+  fragment samet pura URL jata tha — login/reset redirect ka
+  token model provider tak ja sakta tha. Ab sirf scheme+host+
+  raasta; query/fragment kabhi nahi.
+- **download_file workspace se bahar nahi likhega**
+  (`tools/ExtraPowerTools.kt`): `path="."`/`"/"`/`"downloads/.."`
+  workspace root/folder deta tha aur de-dupe use parent me
+  sibling (`filesDir/workspace-1`) bana kar bahar likh deta
+  tha, anumati dabba "workspace me" kehta tha. Ab folder wala
+  raasta mana, de-dupe candidate ki containment dobara jaanch.
+- **Kanban id dobara nahi milega** (`kanban/Kanban.kt`): sabse
+  bada card mitne par `maxId+1` wahi id naye card ko deta tha —
+  purani suchi ka id galat card move/delete kar sakta tha.
+  Ab samay-adharit monotonic id.
+- **History assistant se shuru ho toh turn nahi phansega**
+  (`agent/AssistantAgent.kt`): import/pehla user message mitne/
+  ruke turn ke nishan se history assistant se shuru ho toh
+  Anthropic/Gemini har turn 400 dete the. Ab shuru ke assistant
+  turn model ko nahi bhejte; DB waisa hi rehta hai.
+- **Screen par ank-wala rahasya chhupa** (`accessibility/
+  ScreenControlService.kt`): hint "Enter code"/"Card" wala
+  dabba aur sirf-ank OTP (4-8 ank) ya card-aakar (13-19 ank)
+  text pehle mask se bach jata tha aur usme type bhi ho sakta
+  tha. Ab code/card shabd (seema-band, "barcode"/"cardboard"
+  nahi) aur ank-aakar dono mask/mana. Imaandar asar: akela
+  4-ank saal jaisa text bhi chhup sakta hai — suraksha pehle.
+- versionCode 118 / 0.118.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 717 classes, sirf purani warnings.
+Rahasya-pehchan ka alag test pass (OTP/card/code/card pakda,
+barcode/cardboard nahi). CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (verified, bache hue): MCP/plugin tool
+description anumati dabbe me, backup checkpoint rahasya,
+Telegram token badalne par offset/owner reset, gateway jawab
+bhejna fail par kho jana, provider snapshot race (backup key
+purane host par), bada jawab DB seema, terminal background
+dabbe me dikhana + deadline.

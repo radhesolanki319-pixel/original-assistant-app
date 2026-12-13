@@ -535,6 +535,16 @@ class DownloadFileTool(private val context: Context) : Tool {
             var target = workspace.resolve(fileName)
                 ?: return null to "Save ka raasta workspace " +
                     "ke bahar ja raha hai — mana hai."
+            // "." / "/" / "downloads/.." workspace root ya maujooda
+            // folder deta hai; de-dupe use parent me sibling bana
+            // kar workspace se bahar likh deta tha. Folder par
+            // download mana hai — file ka naam lazmi hai.
+            if (target.isDirectory ||
+                target.canonicalPath == workspace.root.canonicalPath
+            ) {
+                return null to "Save ka raasta ek folder hai, " +
+                    "file ka naam bhi do (jaise downloads/file.zip)."
+            }
             if (target.exists()) {
                 val base = target.nameWithoutExtension
                 val ext = target.extension
@@ -548,6 +558,16 @@ class DownloadFileTool(private val context: Context) : Tool {
                     target = File(target.parentFile, candidate)
                     n++
                 } while (target.exists() && n < 100)
+                // De-dupe candidate bhi workspace ke andar hi
+                // hona chahiye — parent sibling wala raasta band.
+                val rootPath = workspace.root.canonicalPath
+                if (!target.canonicalPath.startsWith(
+                        rootPath + java.io.File.separator
+                    )
+                ) {
+                    return null to "Save ka raasta workspace " +
+                        "ke bahar ja raha hai — mana hai."
+                }
                 if (target.exists()) {
                     // 100 ek-naam file pehle se hain — maujooda
                     // file par upar kabhi nahi likhenge.

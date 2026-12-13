@@ -149,8 +149,24 @@ object BrowserBridge {
             " Thodi der baad browser_read se dekho."
     }
 
-    fun describe(): String =
-        "Browser me khula hai: ${currentTitle.ifBlank { "(bina naam)" }} — $currentUrl"
+    fun describe(): String {
+        // Query/fragment me login/reset token ho sakta hai —
+        // model ko sirf scheme+host+raasta, pura pata kabhi nahi.
+        val safeUrl = try {
+            val uri = java.net.URI(currentUrl)
+            if (uri.scheme.isNullOrBlank() || uri.host.isNullOrBlank()) {
+                "(pata chhupa hai)"
+            } else {
+                uri.scheme + "://" + uri.host +
+                    (if (uri.port > 0) ":" + uri.port else "") +
+                    (uri.path ?: "")
+            }
+        } catch (ignored: Throwable) {
+            "(pata chhupa hai)"
+        }
+        return "Browser me khula hai: " +
+            "${currentTitle.ifBlank { "(bina naam)" }} — $safeUrl"
+    }
 
     /**
      * Page me JS chalao, natija text me lo. JS ko hamesha ek

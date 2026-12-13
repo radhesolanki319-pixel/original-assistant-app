@@ -268,6 +268,12 @@ class AssistantAgent(
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
         // fail ho toh Tier 1. Taaza turns poore rehte hain.
         val turns = fitHistory(sessionId, history, baseUrl, apiKey, onStatus)
+            // Anthropic/Gemini pehla message user maangte hain.
+            // History assistant se shuru ho (import, pehla user
+            // message mita, ruke turn ka nishan akela) toh har
+            // turn 400 par phans jata tha. Shuru ke assistant
+            // turn model ko nahi bhejte; DB waisa hi rehta hai.
+            .dropWhile { it.role != ROLE_USER }
         for (turn in turns) {
             addTurn(messages, turn.role, turn.content)
         }
