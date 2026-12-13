@@ -216,9 +216,19 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Bahar se skill laani hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "url")
+    override fun approvalSummary(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val given = ToolArgs.string(args, "name").trim()
+        return "Bahar se skill laani hai: " +
+            ToolArgs.string(args, "url") +
+            if (given.isBlank()) {
+                " (naam file se banega; pehle se maujuda " +
+                    "skill par upar nahi likha jayega)"
+            } else {
+                " (naam: $given; pehle se maujuda skill par " +
+                    "upar nahi likha jayega)"
+            }
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
@@ -252,7 +262,7 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                 return@withContext "Skill ka naam file se nahi bana. " +
                     "name dekar dobara bolo."
             }
-            skills.save(skillName, text) +
+            skills.saveNew(skillName, text) +
                 " (pata: $url)"
         }
 

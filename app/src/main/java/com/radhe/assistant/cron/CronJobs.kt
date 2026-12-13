@@ -222,7 +222,11 @@ object CronScheduler {
         return job
     }
 
-    fun schedule(context: Context, job: CronJob) {
+    fun schedule(
+        context: Context,
+        job: CronJob,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE
+    ) {
         try {
             if (!job.enabled) return
             // Overflow jaal: restore file me nextRunAt bahut bada
@@ -243,7 +247,7 @@ object CronScheduler {
                 .addTag(TAG)
                 .build()
             WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(workName(job.id), ExistingWorkPolicy.REPLACE, request)
+                .enqueueUniqueWork(workName(job.id), policy, request)
         } catch (ignored: Throwable) {
             // WorkManager na uthe toh job file me hai; agli baar
             // scheduleAll use phir laga dega.
@@ -278,7 +282,12 @@ object CronScheduler {
                 } else {
                     job
                 }
-                schedule(context, effective)
+                // KEEP: REPLACE chalte hue worker ko bhi cancel
+                // kar deta tha — service dobara uthne par beech-
+                // turn wala kaam mar kar 30s baad poora dobara
+                // chalta tha, tool ke asar do baar. Naya banana/
+                // toggle/worker-antar REPLACE hi rahega.
+                schedule(context, effective, ExistingWorkPolicy.KEEP)
             }
         } catch (ignored: Throwable) {
         }

@@ -92,22 +92,34 @@ object TelegramGateway {
                         .put("timeout", 25)
                         .put("allowed_updates", JSONArray().put("message"))
                 )
+                if (updates == null) {
+                    // callApi fail (401 token band / 409 dusra
+                    // poller / 429 bheed): pehle backoff bina
+                    // jaanche reset ho jata tha aur loop bina
+                    // ruke Telegram ko thokta rehta tha, haal
+                    // phir bhi "chalu" bolta tha.
+                    if (lastError.isBlank()) lastError = "jawab nahi aaya"
+                    try {
+                        Thread.sleep(backoffMs)
+                    } catch (ignored: Throwable) {
+                    }
+                    backoffMs = minOf(backoffMs * 2, 60_000L)
+                    continue
+                }
                 backoffMs = 2_000L
                 lastError = ""
-                if (updates != null) {
-                    for (i in 0 until minOf(updates.length(), 20)) {
-                        val update = updates.optJSONObject(i) ?: continue
-                        val updateId = update.optLong("update_id", -1L)
-                        if (updateId >= 0L) {
-                            settings.telegramOffset = updateId + 1L
-                        }
-                        try {
-                            handleUpdate(context, http, token, update)
-                        } catch (error: Throwable) {
-                            CrashRecorder.record(
-                                context, "TelegramGateway.handle", error
-                            )
-                        }
+                for (i in 0 until minOf(updates.length(), 20)) {
+                    val update = updates.optJSONObject(i) ?: continue
+                    val updateId = update.optLong("update_id", -1L)
+                    if (updateId >= 0L) {
+                        settings.telegramOffset = updateId + 1L
+                    }
+                    try {
+                        handleUpdate(context, http, token, update)
+                    } catch (error: Throwable) {
+                        CrashRecorder.record(
+                            context, "TelegramGateway.handle", error
+                        )
                     }
                 }
             } catch (error: Throwable) {

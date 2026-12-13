@@ -150,6 +150,24 @@ class SkillStore(context: Context) {
      */
     fun save(name: String, body: String): String = synchronized(LOCK) { saveLocked(name, body) }
 
+    /** Bahar se aayi skill ke liye: maujuda skill kabhi upar
+     *  se nahi likhi jayegi. Anumati dabbe me sirf pata dikhta
+     *  hai, andar ka text nahi — bharose wali skill chup-chaap
+     *  ajnabi hidayaton se badalna mana hai. Jaanch+likhai ek
+     *  hi taale me, beech me koi aur nahi ghusega. */
+    fun saveNew(name: String, body: String): String = synchronized(LOCK) {
+        val clean = name.trim().lowercase()
+        if (clean.matches(Regex("[a-z0-9][a-z0-9_-]*")) &&
+            File(File(dir, clean), "SKILL.md").exists()
+        ) {
+            "Skill pehle se hai: $clean — bahar wali se upar " +
+                "nahi likha gaya. Badalna ho toh pehle " +
+                "skill_delete karo, phir dobara laao."
+        } else {
+            saveLocked(name, body)
+        }
+    }
+
     private fun saveLocked(name: String, body: String): String {
         val clean = name.trim().lowercase()
         if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) {

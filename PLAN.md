@@ -3564,3 +3564,46 @@ exit 0, sirf purani onBackPressed warning. Saaf key grep:
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 103. Cron double-run + skill overwrite + Telegram retry-storm (v107, 2026-12-13 11:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Cron chalta kaam dobara nahi chalega**
+  (`cron/CronJobs.kt`): `scheduleAll()` REPLACE policy se
+  chalte hue worker ko bhi cancel kar deta tha — service
+  dobara uthne (app khulna/sticky restart) par beech-turn
+  wala kaam mar kar 30s baad poora dobara chalta tha, tool
+  ke asar do baar. Ab `scheduleAll` KEEP policy use karta
+  hai; naya banana/toggle/worker ke agle antar par REPLACE
+  waisa hi hai.
+- **Bahar wali skill maujuda skill nahi mitayegi**
+  (`memory/SkillStore.kt` `saveNew`, `tools/MemoryTools.kt`):
+  `skill_install` ka anumati dabba sirf URL dikhata tha,
+  par naam file ke frontmatter se ban kar bharose wali
+  skill par ajnabi text upar likh sakta tha. Ab maujuda
+  naam par imaandar mana (pehle skill_delete, phir laao),
+  jaanch+likhai ek taale me, aur dabbe me naam (ya "naam
+  file se banega") saaf dikhta hai.
+- **Telegram fail par thokna band**
+  (`gateway/TelegramGateway.kt`): getUpdates fail
+  (401/409/429) par backoff bina jaanche reset ho jata tha
+  aur loop bina ruke Telegram ko maarta rehta tha, haal
+  phir bhi "chalu" bolta tha. Ab null jawab = fail:
+  backoff ke saath rukna, reset sirf asal jawab par,
+  lastError haal me dikhega.
+- versionCode 107 / 0.107.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 706 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (verified, bache hue): kata stream par
+aadha tool call, gateway cursor ack-kram, summary cache.
