@@ -44,15 +44,33 @@ object GatewayServer {
     var running: Boolean = false
         private set
 
-    @Synchronized
+    // Start ka daawa bind se pehle hota hai. Pehle running
+    // sirf bind ke baad true hota tha — do start ek saath
+    // aayein toh dusra thread bind par girta, jhoothi crash
+    // report likhta aur finally me running=false karke
+    // chalte server ko "band" dikha deta tha.
+    private var startClaimed = false
+    private var startGeneration = 0L
+
     fun start(context: Context) {
-        if (running) return
+        val generation: Long
+        synchronized(this) {
+            if (running || startClaimed) return
+            startClaimed = true
+            generation = ++startGeneration
+        }
         val appContext = context.applicationContext
         Thread {
             try {
                 val socket = ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))
-                serverSocket = socket
-                running = true
+                synchronized(this@GatewayServer) {
+                    if (generation != startGeneration) {
+                        try { socket.close() } catch (ignored: Throwable) {}
+                        return@Thread
+                    }
+                    serverSocket = socket
+                    running = true
+                }
                 while (!socket.isClosed) {
                     val client = try {
                         socket.accept()
@@ -80,7 +98,18 @@ object GatewayServer {
             } catch (error: Throwable) {
                 CrashRecorder.record(appContext, "GatewayServer.start", error)
             } finally {
-                running = false
+                // Sirf wahi thread haal saaf karega jisne
+                // daawa kiya tha — purana thread naye server
+                // ka running/daawa nahi chhuega. Bind fail
+                // ho toh daawa khul jata hai, agli koshish
+                // phir chal sakti hai.
+                synchronized(this@GatewayServer) {
+                    if (generation == startGeneration) {
+                        running = false
+                        startClaimed = false
+                        serverSocket = null
+                    }
+                }
             }
         }.apply {
             isDaemon = true

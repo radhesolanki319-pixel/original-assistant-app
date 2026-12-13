@@ -461,7 +461,15 @@ class AssistantAgent(
                 )
             )
             for (toolCall in result.toolCalls) {
-                val toolResult = runToolQuietly(toolCall.name, toolCall.argumentsJson, onStatus)
+                // Kharab JSON args wali maang chalti nahi aur
+                // anumati bhi nahi maangti — model ko wajah
+                // milti hai, woh sahi JSON se dobara bulata hai.
+                val toolResult = if (!toolCall.argumentsValid) {
+                    onStatus("Ek kaam ke vivaran kharab aaye, sahi tareeke se phir maang rahi hu…")
+                    toolCall.invalidArgsResult()
+                } else {
+                    runToolQuietly(toolCall.name, toolCall.argumentsJson, onStatus)
+                }
                 messages.add(
                     ChatMessage(
                         role = "tool",

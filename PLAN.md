@@ -3729,3 +3729,57 @@ crash report + haal band dikha sakta hai), terminal kill
 sirf shell ko maarta hai bachche zinda, kharab-args tool
 call chup-chaap gayab, slow-drip server par callTimeout
 nahi, aadha session import par dohra retry.
+
+## 106. Gateway start race + terminal bachche + kharab tool-args (v110, 2026-12-13 12:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §105 ke teen bache audit nishane
+band kiye:
+
+- **Gateway start race band** (`gateway/GatewayServer.kt`):
+  `running` sirf bind ke baad true hota tha — do start ek
+  saath aayein (service + sticky restart) toh dusra thread
+  bind par girta, jhoothi crash report likhta aur finally
+  me `running=false` karke chalte server ko "band" dikha
+  deta tha. Ab start ka daawa bind se pehle, generation ke
+  saath; haal sirf daawa karne wala thread saaf karta hai,
+  bind fail ho toh daawa khul jata hai (agli koshish chalegi).
+- **Terminal rokne par bachche bhi marte hain**
+  (`tools/TerminalTools.kt` `ProcessTreeKill`): pehle
+  `destroy()` sirf shell ko maarta tha — `sleep 100 &` ya
+  pipeline ke bachche zinda reh jate the, "rok diya" ke
+  baad bhi kaam peeche chalta/file badalta rehta tha.
+  Android Process par pid() nahi hai, isliye shell ka pid
+  shuru karte pal taale ke andar /proc ke pehle-baad antar
+  se pakda jata hai; rokne par /proc se poora ped gin kar
+  gehre bachche pehle, phir shell (do chakkar, beech me
+  khade naye bachche bhi pakde jate hain). Sirf shell ke
+  vanshaj — apni app kabhi nahi. Foreground timeout/cancel
+  aur process_kill dono isi raaste par hain.
+- **Kharab JSON args wali tool maang gayab nahi hogi**
+  (teeno provider + agent/subagent): pehle aadha/kharab
+  JSON arguments wali maang filter me chup-chaap gir jati
+  thi — saath text ho toh jawab "pura" lagta tha jabki
+  kaam hua hi nahi tha. Ab maang `argumentsValid=false`
+  nishan ke saath rehti hai (history me args "{}" jata hai
+  taaki server 400 na de; Gemini me args object na ho toh
+  bhi yahi), tool chalti nahi, anumati bhi nahi maangti,
+  model ko tool-natije me wajah milti hai aur woh sahi
+  JSON se dobara bulata hai.
+- versionCode 110 / 0.110.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 708 classes, sirf purani warnings.
+Vanshaj-ginati ka alag test chala (shell + 2 peeche wale
+sleep — dono pakde gaye, PASS). Saaf key grep: 0 hits.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (verified, bache hue): slow-drip server
+par callTimeout nahi (readTimeout har tukde par taaza ho
+jata hai), aadha session import par dohra retry.

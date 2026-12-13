@@ -155,7 +155,11 @@ class DelegateTaskTool(
                 messages.add(
                     ChatMessage(
                         role = "tool",
-                        content = runTool(tools, call.name, call.argumentsJson),
+                        content = if (!call.argumentsValid) {
+                            call.invalidArgsResult()
+                        } else {
+                            runTool(tools, call.name, call.argumentsJson)
+                        },
                         toolCallId = call.id
                     )
                 )

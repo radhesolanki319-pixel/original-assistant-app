@@ -207,12 +207,23 @@ class GeminiClient : ModelClient {
                 (part["functionCall"] as? JsonObject)?.let { callObject ->
                     val name = callObject["name"]?.jsonPrimitive?.contentOrNull
                     if (!name.isNullOrBlank()) {
-                        val args = callObject["args"]?.toString() ?: "{}"
+                        // args object na ho (suchi/shabd) toh
+                        // khaali args se tool chalana galat hai —
+                        // maang invalid nishan ke saath rehti
+                        // hai, model ko wajah milti hai.
+                        val argsElement = callObject["args"]
+                        val valid = argsElement == null ||
+                            argsElement is JsonObject
                         if (toolCalls.size < BoundedRead.MAX_TOOL_CALLS) toolCalls.add(
                             ToolCall(
                                 id = "gemini_${toolCalls.size}_$name",
                                 name = name,
-                                argumentsJson = args
+                                argumentsJson = if (valid) {
+                                    argsElement?.toString() ?: "{}"
+                                } else {
+                                    "{}"
+                                },
+                                argumentsValid = valid
                             )
                         )
                     }

@@ -46,8 +46,26 @@ data class ChatMessage(
 data class ToolCall(
     val id: String,
     val name: String,
-    val argumentsJson: String
-)
+    val argumentsJson: String,
+    /**
+     * false = model ke arguments poora JSON object nahi the.
+     * Aisi maang chalayi NAHI jati, par chup-chaap gayab bhi
+     * nahi hoti: agent model ko tool-natije me wajah deta
+     * hai taaki woh sahi JSON se dobara bulaye. Pehle aisi
+     * maang filter me gir jati thi — saath text ho toh
+     * jawab "pura" lagta tha jabki kaam hua hi nahi tha.
+     * argumentsJson aisi haal me "{}" rakha jata hai taaki
+     * history wapas bhejne par server 400 na de.
+     */
+    val argumentsValid: Boolean = true
+) {
+    /** Kharab-args maang ka tool-natija (model ke liye). */
+    fun invalidArgsResult(): String =
+        "Tool '$name' nahi chalaya gaya: uske arguments poora " +
+            "JSON object nahi the (aadha ya kharab JSON aaya). " +
+            "Wahi tool sahi, poore JSON arguments ke saath " +
+            "dobara bulao."
+}
 
 /** Model ko bataya jaane wala tool. */
 data class ToolSpec(
@@ -399,12 +417,19 @@ class OpenAiClient : ModelClient {
         return ChatResult(
             text = text.toString(),
             toolCalls = toolCalls.values.mapIndexed { index, builder ->
+                val rawArgs = builder.arguments.toString()
+                    .ifBlank { "{}" }
+                val valid = validToolArgs(rawArgs)
                 ToolCall(
                     id = builder.id.ifBlank { "call_$index" },
                     name = builder.name.toString(),
-                    argumentsJson = builder.arguments.toString().ifBlank { "{}" }
+                    // Kharab args history me wapas nahi jayenge
+                    // (server 400 de sakta hai); maang phir bhi
+                    // rehti hai taaki model ko wajah mile.
+                    argumentsJson = if (valid) rawArgs else "{}",
+                    argumentsValid = valid
                 )
-            }.filter { it.name.isNotBlank() && validToolArgs(it.argumentsJson) },
+            }.filter { it.name.isNotBlank() },
             finishReason = finishReason,
             promptTokens = promptTokens,
             completionTokens = completionTokens

@@ -86,7 +86,8 @@ class TerminalRunTool(context: Context) : Tool {
     ): String {
         val workspace = Workspace(appContext).root
         val process = try {
-            ProcessBuilder("/system/bin/sh", "-c", command)
+            ProcessTreeKill.startShell(
+                ProcessBuilder("/system/bin/sh", "-c", command)
                 .directory(workspace)
                 .redirectErrorStream(true)
                 .apply {
@@ -95,7 +96,7 @@ class TerminalRunTool(context: Context) : Tool {
                         "/system/bin:/system/xbin:/vendor/bin"
                     environment()["TERM"] = "dumb"
                 }
-                .start()
+            )
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
                 (error.message ?: error.javaClass.simpleName)
@@ -171,7 +172,102 @@ class TerminalRunTool(context: Context) : Tool {
         }
     }
 
-    private fun killQuietly(process: Process) {
+    private fun killQuietly(process: Process) =
+        ProcessTreeKill.kill(process)
+
+    private companion object {
+        const val MAX_COMMAND_CHARS = 2000
+        const val MAX_OUTPUT_CHARS = 12000
+    }
+}
+
+/**
+ * Shell ke saath uske bachche bhi maro.
+ *
+ * `process.destroy()` sirf shell ko maarta hai — command ke
+ * khade kiye bachche (`sleep 100 &`, pipeline ke hisse,
+ * peeche chhoda kaam) zinda reh jate the: user ko "rok diya"
+ * milta, par kaam peeche chalta rehta, file badalta rehta.
+ * Shell marne ke baad bachche naye malik (init) ke ho jate
+ * hain aur unka rishta kho jata hai, isliye pehle /proc se
+ * poora ped ginna padta hai, phir sabse gehre bachche pehle.
+ * Sirf shell ke vanshaj mare jate hain — apni app ya koi
+ * aur process kabhi nahi. Har kadam Throwable jaal me;
+ * /proc na padhe toh purana shell-only raasta.
+ */
+internal object ProcessTreeKill {
+
+    // Android ke Process par pid() nahi hai, isliye shell
+    // ka pid shuru karte pal /proc se pakda jata hai:
+    // apni app ke bachcho ki pehle-baad suchi ka antar hi
+    // naya shell hai. Taala isliye ki do shell ek saath
+    // shuru hon toh antar ulajh na jaye (shell shuru karne
+    // wali jagah sirf yahi do hain).
+    private val startLock = Any()
+    private val pidByProcess =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<Process, Int>()
+        )
+
+    fun startShell(builder: ProcessBuilder): Process {
+        synchronized(startLock) {
+            val ownPid = android.os.Process.myPid()
+            val before = childrenOf(ownPid).toSet()
+            val process = builder.start()
+            val fresh = childrenOf(ownPid)
+                .filter { it !in before }
+            val shellPid = fresh.firstOrNull { pid ->
+                commandLineOf(pid).startsWith("/system/bin/sh")
+            } ?: fresh.singleOrNull()
+            if (shellPid != null) {
+                pidByProcess[process] = shellPid
+            }
+            return process
+        }
+    }
+
+    private fun childrenOf(parentPid: Int): List<Int> {
+        val entries = try {
+            java.io.File("/proc").listFiles()
+        } catch (ignored: Throwable) {
+            null
+        } ?: return emptyList()
+        return entries.mapNotNull { entry ->
+            val pid = entry.name.toIntOrNull()
+                ?: return@mapNotNull null
+            if (parentPidOf(pid) == parentPid) pid else null
+        }
+    }
+
+    private fun commandLineOf(pid: Int): String = try {
+        java.io.File("/proc/$pid/cmdline")
+            .readBytes().toString(Charsets.UTF_8)
+            .substringBefore('\u0000')
+    } catch (ignored: Throwable) {
+        ""
+    }
+
+    fun kill(process: Process) {
+        val rootPid = pidByProcess[process] ?: -1
+        val ownPid = android.os.Process.myPid()
+        if (rootPid > 1 && rootPid != ownPid) {
+            // Do chakkar: pehle chakkar me mare bachcho ke
+            // beech me khade hue naye bachche dusre me pakde
+            // jate hain (shell abhi zinda hai, rishta bana hai).
+            repeat(2) {
+                val descendants = descendantsOf(rootPid)
+                    .filter { it != ownPid && it != rootPid }
+                if (descendants.isEmpty()) return@repeat
+                // Gehre pehle: list ped ke kram me hai,
+                // ulta chalao taaki malik pehle na mare.
+                for (pid in descendants.asReversed()) {
+                    try {
+                        android.os.Process.killProcess(pid)
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+        }
         try {
             process.destroyForcibly()
         } catch (ignored: Throwable) {
@@ -182,9 +278,48 @@ class TerminalRunTool(context: Context) : Tool {
         }
     }
 
-    private companion object {
-        const val MAX_COMMAND_CHARS = 2000
-        const val MAX_OUTPUT_CHARS = 12000
+    /** rootPid ke saare vanshaj, malik-se-bachche kram me. */
+    internal fun descendantsOf(rootPid: Int): List<Int> {
+        val childrenByParent = HashMap<Int, MutableList<Int>>()
+        val procDir = java.io.File("/proc")
+        val entries = try {
+            procDir.listFiles()
+        } catch (ignored: Throwable) {
+            null
+        } ?: return emptyList()
+        for (entry in entries) {
+            val pid = entry.name.toIntOrNull() ?: continue
+            val ppid = parentPidOf(pid) ?: continue
+            childrenByParent.getOrPut(ppid) { mutableListOf() }
+                .add(pid)
+        }
+        val out = mutableListOf<Int>()
+        val seen = HashSet<Int>()
+        fun walk(parent: Int) {
+            for (child in childrenByParent[parent].orEmpty()) {
+                if (seen.add(child)) {
+                    out.add(child)
+                    walk(child)
+                }
+            }
+        }
+        walk(rootPid)
+        return out
+    }
+
+    /**
+     * /proc/<pid>/stat se malik pid. Naam koshthak me hota
+     * hai aur usme jagah/koshthak aa sakte hain, isliye
+     * aakhri ')' ke baad ke hisse padhte hain:
+     * state ppid ...
+     */
+    private fun parentPidOf(pid: Int): Int? = try {
+        val stat = java.io.File("/proc/$pid/stat")
+            .readText(Charsets.UTF_8)
+        val rest = stat.substringAfterLast(')').trim()
+        rest.split(Regex("\\s+")).getOrNull(1)?.toIntOrNull()
+    } catch (ignored: Throwable) {
+        null
     }
 }
 
@@ -231,7 +366,8 @@ object ProcessRegistry {
         }
         val workspace = Workspace(context).root
         val process = try {
-            ProcessBuilder("/system/bin/sh", "-c", command)
+            ProcessTreeKill.startShell(
+                ProcessBuilder("/system/bin/sh", "-c", command)
                 .directory(workspace)
                 .redirectErrorStream(true)
                 .apply {
@@ -240,7 +376,7 @@ object ProcessRegistry {
                         "/system/bin:/system/xbin:/vendor/bin"
                     environment()["TERM"] = "dumb"
                 }
-                .start()
+            )
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
                 (error.message ?: error.javaClass.simpleName)
@@ -338,14 +474,7 @@ object ProcessRegistry {
             return "Kaam #${entry.id} pehle se pura hai " +
                 "(exit code ${entry.exitCode ?: "?"})."
         }
-        try {
-            entry.process.destroyForcibly()
-        } catch (ignored: Throwable) {
-            try {
-                entry.process.destroy()
-            } catch (ignoredAgain: Throwable) {
-            }
-        }
+        ProcessTreeKill.kill(entry.process)
         return "Kaam #${entry.id} rok diya gaya."
     }
 

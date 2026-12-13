@@ -272,12 +272,16 @@ class AnthropicClient : ModelClient {
         return ChatResult(
             text = text.toString(),
             toolCalls = toolBlocks.values.mapIndexed { index, builder ->
+                val rawArgs = builder.arguments.toString()
+                    .ifBlank { "{}" }
+                val valid = validToolArgs(rawArgs)
                 ToolCall(
                     id = builder.id.ifBlank { "toolu_$index" },
                     name = builder.name,
-                    argumentsJson = builder.arguments.toString().ifBlank { "{}" }
+                    argumentsJson = if (valid) rawArgs else "{}",
+                    argumentsValid = valid
                 )
-            }.filter { it.name.isNotBlank() && validToolArgs(it.argumentsJson) },
+            }.filter { it.name.isNotBlank() },
             finishReason = finishReason,
             promptTokens = promptTokens,
             completionTokens = completionTokens
