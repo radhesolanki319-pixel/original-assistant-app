@@ -38,16 +38,25 @@ object ModelCatalog {
             .build()
     }
 
-    /** Model naam suchi; galti par wajah wala exception. */
-    suspend fun fetch(settings: SettingsStore): List<String> =
+    /**
+     * Model naam suchi + usi pal ka chuna model; galti par
+     * wajah wala exception. Pata/key/prakar/model ek hi
+     * tasveer se — beech me Settings badle toh key galat
+     * host par nahi jayegi aur "chuna model" bhi usi
+     * provider ka hoga jiski suchi aayi hai.
+     */
+    suspend fun fetch(
+        settings: SettingsStore
+    ): Pair<List<String>, String> =
         withContext(Dispatchers.IO) {
-            val base = settings.providerUrl.trim().trimEnd('/')
+            val snap = settings.providerSnapshot()
+            val base = snap.url.trim().trimEnd('/')
             require(base.isNotBlank()) { "Provider URL set nahi hai." }
-            require(settings.providerKind() == ProviderKind.OPENAI_COMPAT) {
+            require(snap.kind == ProviderKind.OPENAI_COMPAT) {
                 "Model suchi sirf OpenAI-compatible provider par milti hai."
             }
             val builder = Request.Builder().url("$base/models").get()
-            val key = settings.apiKey.trim()
+            val key = snap.apiKey.trim()
             if (key.isNotEmpty()) {
                 builder.header("Authorization", "Bearer $key")
             }
@@ -70,7 +79,7 @@ object ModelCatalog {
                             text.take(200)
                     )
                 }
-                parse(text)
+                parse(text) to snap.model.trim()
             }
             } catch (error: java.io.IOException) {
                 // Cancel par call band hoti hai aur IOException
@@ -123,7 +132,7 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
         } catch (ignored: Throwable) {
             ""
         }
-        val models = try {
+        val (models, chosen) = try {
             ModelCatalog.fetch(settings)
         } catch (error: CancellationException) {
             // Cancel nigalna nahi: turn ruka hai, wajah-wala
@@ -134,7 +143,6 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
                 (error.message ?: error.javaClass.simpleName)
         }
         if (models.isEmpty()) return "Server ne koi model nahi bataya."
-        val chosen = settings.model.trim()
         val head = "Server par ${models.size} model hain. " +
             if (chosen.isBlank()) {
                 "Abhi koi model chuna nahi hai."

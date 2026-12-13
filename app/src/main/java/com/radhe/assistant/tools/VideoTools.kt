@@ -90,16 +90,21 @@ class VideoGenerateTool(
                     "$MAX_PROMPT_CHARS) — chhota karke bhejo, " +
                     "chup-chaap kata nahi jayega."
             }
-            val base = settings.providerUrl.trim().trimEnd('/')
+            // Ek hi tasveer poori video ke liye: banana, haal
+            // puchna, laana — teeno ek hi pata/key par. Beech
+            // me Settings badle toh poll/download naye host
+            // par purani key nahi le jayega.
+            val snap = settings.providerSnapshot()
+            val base = snap.url.trim().trimEnd('/')
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
             }
-            if (settings.providerKind() != ProviderKind.OPENAI_COMPAT) {
+            if (snap.kind != ProviderKind.OPENAI_COMPAT) {
                 return@withContext "Video sirf OpenAI-compatible " +
                     "provider par banta hai."
             }
             val model = ToolArgs.string(args, "model").trim()
-                .ifBlank { settings.videoModel.trim() }
+                .ifBlank { snap.videoModel }
             if (model.isBlank()) {
                 return@withContext "Video wala model set nahi hai. " +
                     "Settings me 'Video model' bharo, ya model ka " +
@@ -115,7 +120,7 @@ class VideoGenerateTool(
                     .put("size", size)
                     .toString()
                     .toRequestBody("application/json".toMediaType())
-                val created = call(base, "/videos", body)
+                val created = call(base, snap.apiKey, "/videos", body)
                     ?: return@withContext lastError
                 val id = created.optString("id").trim()
                 if (id.isEmpty()) {
@@ -135,7 +140,7 @@ class VideoGenerateTool(
                     delay(POLL_MS)
                     waitedMs += POLL_MS
                     currentCoroutineContext().ensureActive()
-                    val polled = call(base, "/videos/$id", null)
+                    val polled = call(base, snap.apiKey, "/videos/$id", null)
                         ?: return@withContext "Video ka haal nahi mila " +
                             "(id: $id): $lastError"
                     status = polled.optString("status").trim()
@@ -153,7 +158,7 @@ class VideoGenerateTool(
                     return@withContext "Video nahi bana (id: $id)" +
                         if (why.isNotBlank()) ": ${why.take(300)}" else "."
                 }
-                val file = download(base, id)
+                val file = download(base, snap.apiKey, id)
                     ?: return@withContext "Video taiyaar tha par " +
                         "la nahi payi (id: $id): $lastError"
                 "Video ban gaya: videos/${file.name} " +
@@ -170,10 +175,15 @@ class VideoGenerateTool(
     private var lastError: String = "Server se jawab nahi aaya."
 
     /** Provider ke apne pate par call; key sirf header me. */
-    private fun call(base: String, path: String, body: okhttp3.RequestBody?): JSONObject? {
+    private fun call(
+        base: String,
+        apiKey: String,
+        path: String,
+        body: okhttp3.RequestBody?
+    ): JSONObject? {
         val builder = Request.Builder().url(base + path)
         if (body != null) builder.post(body) else builder.get()
-        val key = settings.apiKey.trim()
+        val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
         return try {
             http.newCall(builder.build()).execute().use { response ->
@@ -193,9 +203,9 @@ class VideoGenerateTool(
     }
 
     /** Taiyaar video stream karke file me; seema-band, mp4 pehchan. */
-    private fun download(base: String, id: String): File? {
+    private fun download(base: String, apiKey: String, id: String): File? {
         val builder = Request.Builder().url("$base/videos/$id/content").get()
-        val key = settings.apiKey.trim()
+        val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
         val dir = File(context.filesDir, "workspace/videos").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())

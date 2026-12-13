@@ -79,16 +79,17 @@ class ImageGenerateTool(
                     "$MAX_PROMPT_CHARS) — chhota karke bhejo, " +
                     "chup-chaap kata nahi jayega."
             }
-            val base = settings.providerUrl.trim().trimEnd('/')
+            val snap = settings.providerSnapshot()
+            val base = snap.url.trim().trimEnd('/')
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
             }
-            if (settings.providerKind() != ProviderKind.OPENAI_COMPAT) {
+            if (snap.kind != ProviderKind.OPENAI_COMPAT) {
                 return@withContext "Tasveer sirf OpenAI-compatible " +
                     "provider par banti hai."
             }
             val model = ToolArgs.string(args, "model").trim()
-                .ifBlank { settings.imageModel.trim() }
+                .ifBlank { snap.imageModel }
             if (model.isBlank()) {
                 return@withContext "Tasveer wala model set nahi hai. " +
                     "Settings me 'Tasveer model' bharo, ya model ka " +
@@ -107,7 +108,7 @@ class ImageGenerateTool(
                 val builder = Request.Builder()
                     .url("$base/images/generations")
                     .post(body)
-                val key = settings.apiKey.trim()
+                val key = snap.apiKey.trim()
                 if (key.isNotEmpty()) {
                     builder.header("Authorization", "Bearer $key")
                 }

@@ -1,5 +1,6 @@
 package com.radhe.assistant.agent
 
+import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
@@ -27,8 +28,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * hain, isliye description me pakka niyam hai.
  */
 
-private fun moaClientFor(settings: SettingsStore): ModelClient =
-    when (settings.providerKind()) {
+private fun moaClientFor(snap: ProviderSnapshot): ModelClient =
+    when (snap.kind) {
         ProviderKind.OPENAI_COMPAT -> OpenAiClient()
         ProviderKind.ANTHROPIC -> AnthropicClient()
         ProviderKind.GEMINI -> GeminiClient()
@@ -50,17 +51,23 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
     override suspend fun run(argsJson: String): String {
         val question = ToolArgs.string(ToolArgs.parse(argsJson), "question").trim()
         if (question.isBlank()) return "Sawaal khaali tha — modelon se nahi pucha gaya."
-        if (!settings.isConfigured()) {
+        // Ek hi tasveer: model suchi, pata, key, prakar sab
+        // ek pal ke — beech me Settings badle toh purani key
+        // naye host par (ya nayi key purane par) nahi jayegi.
+        val snap = settings.providerSnapshot()
+        if (snap.url.isBlank() || snap.model.isBlank() ||
+            snap.apiKey.isBlank()
+        ) {
             return "Provider taiyaar nahi hai — modelon se nahi pucha ja sakta."
         }
-        val models = settings.moaModelList()
+        val models = snap.moaModels
         if (models.size < 2) {
             return "Kai modelon ki rai ke liye kam se kam 2 model chahiye. " +
                 "Settings me 'Kai model (MoA)' me comma se alag model naam " +
                 "dalo (usi provider ke), ya chhota model alag rakho."
         }
         val answers = try {
-            collectAnswers(models, question)
+            collectAnswers(snap, models, question)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
@@ -78,7 +85,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         val joined = good.joinToString("\n\n") { (model, text) ->
             "--- Model: $model ---\n" + text.take(MAX_ANSWER_CHARS)
         }
-        val synthesis = synthesize(question, joined)
+        val synthesis = synthesize(snap, question, joined)
         return if (synthesis.isNullOrBlank()) {
             "Modelon ke jawab (antim jod nahi ban paya, kachche jawab " +
                 "hi de rahi hu):\n\n" + joined.take(MAX_JOINED_CHARS)
@@ -89,17 +96,18 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
 
     /** Har model se ek saath jawab; ek fail ho toh baaki bachein. */
     private suspend fun collectAnswers(
+        snap: ProviderSnapshot,
         models: List<String>,
         question: String
     ): List<Pair<String, String>> = coroutineScope {
-        val client = moaClientFor(settings)
+        val client = moaClientFor(snap)
         models.map { model ->
             async {
                 val text = try {
                     withTimeoutOrNull(MODEL_TIMEOUT_MS) {
                         val builder = StringBuilder()
                         client.streamChat(
-                            settings.providerUrl, settings.apiKey, model,
+                            snap.url, snap.apiKey, model,
                             listOf(
                                 ChatMessage(
                                     role = "system",
@@ -125,12 +133,16 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
     }
 
     /** Asal model sab rai tolkar ek antim jawab banaye. */
-    private suspend fun synthesize(question: String, joined: String): String? =
+    private suspend fun synthesize(
+        snap: ProviderSnapshot,
+        question: String,
+        joined: String
+    ): String? =
         try {
             withTimeoutOrNull(SYNTH_TIMEOUT_MS) {
                 val builder = StringBuilder()
-                moaClientFor(settings).streamChat(
-                    settings.providerUrl, settings.apiKey, settings.model,
+                moaClientFor(snap).streamChat(
+                    snap.url, snap.apiKey, snap.model,
                     listOf(
                         ChatMessage(
                             role = "user",

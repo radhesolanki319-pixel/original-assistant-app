@@ -4393,3 +4393,52 @@ private host POST, MCP client me DNS guard nahi (token
 private pate par ja sakta hai), backup restore zip-bomb
 (skipped entry ginati me nahi), web_fetch regex hang,
 approvedHost purana whitelist.
+
+## 119. Provider snapshot har jagah + ruka aadha jawab history me (v123, 2026-12-13 19:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §118 ke bache audit nishano me
+se do band kiye:
+
+- **Provider ki ek tasveer har model-call par**
+  (`core/SettingsStore.kt` `ProviderSnapshot` ab MoA suchi
+  aur tasveer/awaaz-likhai/video model bhi rakhta hai;
+  unke setter bhi wahi saajha taala lete hain):
+  subagent ke saare round, make_plan, MoA (model suchi +
+  saare jawab + antim jod), model-list (suchi aur "chuna
+  model" ek hi pal ke), aur image/transcribe/video tool
+  (video ke banana/haal/laana teeno ek hi pata+key par)
+  ab alag-alag `settings.providerUrl/apiKey/model` nahi
+  padhte. Pehle beech me Settings badal jaye toh purani
+  key naye host par ya nayi key purane host par ja sakti
+  thi — §115 wala jaal asal chat me band tha, yaha baki
+  tha.
+- **Ruka hua aadha jawab history me**
+  (`agent/AssistantAgent.kt`): turn beech me ruke (naya
+  message, cancel, network galti) toh screen par dikha
+  aadha jawab pehle DB me jata hi nahi tha — app band
+  karke kholne par aadhi baat gayab, model ko bhi pata
+  nahi woh kya keh chuki hai. Ab saaf kiya aadha hissa
+  (adhura mood-tag tukda kaat kar, 100k seema) "[Jawab
+  beech me ruk gaya tha…]" note ke saath save hota hai;
+  shuru hue auzaaron wala purana note usi message me
+  judta hai.
+- versionCode 123 / 0.123.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 723 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (verified, bache hue, §118 se):
+browser_click formaction se private host POST, MCP
+client me DNS guard nahi (token private pate par ja
+sakta hai), backup restore zip-bomb (skipped entry
+ginati me nahi), web_fetch regex hang, approvedHost
+purana whitelist.

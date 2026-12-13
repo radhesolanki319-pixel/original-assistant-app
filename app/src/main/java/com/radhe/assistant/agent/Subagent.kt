@@ -1,6 +1,7 @@
 package com.radhe.assistant.agent
 
 import android.content.Context
+import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
@@ -52,8 +53,8 @@ private val SUBAGENT_BANNED = setOf(
     "record_audio", "download_file"
 )
 
-private fun clientFor(settings: SettingsStore): ModelClient =
-    when (settings.providerKind()) {
+private fun clientFor(snap: ProviderSnapshot): ModelClient =
+    when (snap.kind) {
         ProviderKind.OPENAI_COMPAT -> OpenAiClient()
         ProviderKind.ANTHROPIC -> AnthropicClient()
         ProviderKind.GEMINI -> GeminiClient()
@@ -80,14 +81,21 @@ class DelegateTaskTool(
         val args = ToolArgs.parse(argsJson)
         val task = ToolArgs.string(args, "task").trim()
         if (task.isBlank()) return "Kaam khaali tha — subagent nahi chala."
-        if (!settings.isConfigured()) {
+        // Ek hi tasveer poore subagent ke liye: beech me
+        // Settings badle toh key naye host par nahi jayegi.
+        val snap = settings.providerSnapshot()
+        if (snap.url.isBlank() || snap.model.isBlank() ||
+            snap.apiKey.isBlank()
+        ) {
             return "Provider taiyaar nahi hai — subagent nahi chal sakta."
         }
         if (!subagentDepth.compareAndSet(0, 1)) {
             return "Ek subagent pehle se chal raha hai; doosra ek saath nahi chalega."
         }
         try {
-            val result = withTimeoutOrNull(TIMEOUT_MS) { runSubagent(task, args) }
+            val result = withTimeoutOrNull(TIMEOUT_MS) {
+                runSubagent(task, args, snap)
+            }
             return result
                 ?: "Subagent samay seema (5 minute) me pura nahi hua. " +
                     "Kaam chhota karke phir do, ya khud karo."
@@ -103,7 +111,8 @@ class DelegateTaskTool(
 
     private suspend fun runSubagent(
         task: String,
-        args: kotlinx.serialization.json.JsonObject
+        args: kotlinx.serialization.json.JsonObject,
+        snap: ProviderSnapshot
     ): String {
         val context = ToolArgs.string(args, "context").trim()
         val tools = try {
@@ -127,13 +136,13 @@ class DelegateTaskTool(
                     (if (context.isBlank()) "" else "\n\nPeeche ki baat:\n$context")
             )
         )
-        val client = clientFor(settings)
+        val client = clientFor(snap)
         var round = 0
         while (true) {
             round++
             val text = StringBuilder()
             val result = client.streamChat(
-                settings.providerUrl, settings.apiKey, settings.model,
+                snap.url, snap.apiKey, snap.model,
                 messages, toolSpecs
             ) { piece -> text.append(piece) }
             if (result.toolCalls.isEmpty() || round >= MAX_ROUNDS) {
@@ -224,15 +233,17 @@ class MakePlanTool(
     override suspend fun run(argsJson: String): String {
         val goal = ToolArgs.string(ToolArgs.parse(argsJson), "goal").trim()
         if (goal.isBlank()) return "Yojana kis kaam ki hai, woh khaali tha."
-        if (!settings.isConfigured()) {
+        val snap = settings.providerSnapshot()
+        if (snap.url.isBlank() || snap.model.isBlank() ||
+            snap.apiKey.isBlank()
+        ) {
             return "Provider taiyaar nahi hai — yojana nahi ban sakti."
         }
         val plan = try {
             withTimeoutOrNull(TIMEOUT_MS) {
                 val text = StringBuilder()
-                clientFor(settings).streamChat(
-                    settings.providerUrl, settings.apiKey,
-                    settings.auxModelOrMain(),
+                clientFor(snap).streamChat(
+                    snap.url, snap.apiKey, snap.auxModel,
                     listOf(
                         ChatMessage(
                             role = "user",

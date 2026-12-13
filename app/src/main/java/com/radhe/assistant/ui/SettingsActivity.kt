@@ -336,14 +336,14 @@ class SettingsActivity : Activity() {
                     "the server may take a minute to wake)"
                 Thread {
                     val outcome = try {
-                        val list = kotlinx.coroutines.runBlocking {
-                            ModelCatalog.fetch(settings)
-                        }
+                        val (list, chosen) =
+                            kotlinx.coroutines.runBlocking {
+                                ModelCatalog.fetch(settings)
+                            }
                         if (list.isEmpty()) {
                             "The server listed no models."
                         } else {
                             fetchedModels = list
-                            val chosen = settings.model.trim()
                             "${list.size} models on the server. " +
                                 if (chosen in list) {
                                     "Chosen model '$chosen' is in the list. "

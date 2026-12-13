@@ -25,7 +25,11 @@ data class ProviderSnapshot(
     val apiKey: String,
     val kind: ProviderKind,
     val backupKeys: List<String>,
-    val auxModel: String
+    val auxModel: String,
+    val moaModels: List<String>,
+    val imageModel: String,
+    val transcriptionModel: String,
+    val videoModel: String
 )
 
 class SettingsStore(context: Context) {
@@ -198,7 +202,11 @@ class SettingsStore(context: Context) {
             apiKey = apiKey,
             kind = providerKind(),
             backupKeys = backupApiKeys(),
-            auxModel = auxModelOrMain()
+            auxModel = auxModelOrMain(),
+            moaModels = moaModelList(),
+            imageModel = imageModel.trim(),
+            transcriptionModel = transcriptionModel.trim(),
+            videoModel = videoModel.trim()
         )
     }
 
@@ -504,7 +512,9 @@ class SettingsStore(context: Context) {
     var moaModels: String
         get() = prefs.getString(KEY_MOA_MODELS, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_MOA_MODELS, value.trim().take(1024)).apply()
+            synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_MOA_MODELS, value.trim().take(1024)).apply()
+            }
         }
 
     /**
@@ -516,7 +526,9 @@ class SettingsStore(context: Context) {
     var imageModel: String
         get() = prefs.getString(KEY_IMAGE_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_IMAGE_MODEL, value.trim().take(256)).apply()
+            synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_IMAGE_MODEL, value.trim().take(256)).apply()
+            }
         }
 
     /**
@@ -528,7 +540,9 @@ class SettingsStore(context: Context) {
     var transcriptionModel: String
         get() = prefs.getString(KEY_TRANSCRIPTION_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, value.trim().take(256)).apply()
+            synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, value.trim().take(256)).apply()
+            }
         }
 
     /**
@@ -540,7 +554,9 @@ class SettingsStore(context: Context) {
     var videoModel: String
         get() = prefs.getString(KEY_VIDEO_MODEL, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_VIDEO_MODEL, value.trim().take(256)).apply()
+            synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_VIDEO_MODEL, value.trim().take(256)).apply()
+            }
         }
 
     /** MoA ke liye model suchi: di gayi, warna asal+chhota. */

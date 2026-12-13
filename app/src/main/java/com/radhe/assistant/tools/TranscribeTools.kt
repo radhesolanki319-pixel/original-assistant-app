@@ -64,16 +64,17 @@ class TranscribeFileTool(
             val args = ToolArgs.parse(argsJson)
             val path = ToolArgs.string(args, "path").trim()
             if (path.isEmpty()) return@withContext "path khaali hai."
-            val base = settings.providerUrl.trim().trimEnd('/')
+            val snap = settings.providerSnapshot()
+            val base = snap.url.trim().trimEnd('/')
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
             }
-            if (settings.providerKind() != ProviderKind.OPENAI_COMPAT) {
+            if (snap.kind != ProviderKind.OPENAI_COMPAT) {
                 return@withContext "Awaaz-likhai sirf " +
                     "OpenAI-compatible provider par hoti hai."
             }
             val model = ToolArgs.string(args, "model").trim()
-                .ifBlank { settings.transcriptionModel.trim() }
+                .ifBlank { snap.transcriptionModel }
             if (model.isBlank()) {
                 return@withContext "Awaaz-likhai wala model set " +
                     "nahi hai. Settings me 'Voice transcription " +
@@ -111,7 +112,7 @@ class TranscribeFileTool(
                 val requestBuilder = Request.Builder()
                     .url("$base/audio/transcriptions")
                     .post(builder.build())
-                val key = settings.apiKey.trim()
+                val key = snap.apiKey.trim()
                 if (key.isNotEmpty()) {
                     requestBuilder.header("Authorization", "Bearer $key")
                 }

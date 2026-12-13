@@ -516,18 +516,52 @@ class AssistantAgent(
             }
         }
         } catch (error: Throwable) {
-            if (attemptedTools.isNotEmpty()) {
+            // Ruka hua aadha jawab bhi history me: user ne woh
+            // screen par dekha tha, par pehle woh DB me jata
+            // hi nahi tha — app band karke kholne par aadhi
+            // baat gayab, aur model ko bhi pata nahi ki woh
+            // kya keh chuki hai (wahi baat dohra sakti thi).
+            // Mood tag ka adhura tukda saaf karke judta hai.
+            val pendingPiece = if (moodResolved) {
+                ""
+            } else {
+                JennaPersona.stripAllMoodTags(
+                    moodPending.toString()
+                ).trim()
+            }
+            val partial = JennaPersona.cleanForChat(
+                fullText.toString() +
+                    if (pendingPiece.isBlank()) "" else pendingPiece
+            ).trim()
+            if (partial.isNotBlank() || attemptedTools.isNotEmpty()) {
                 try {
                     withContext(NonCancellable) {
                         sessions.saveMessage(
                             sessionId, ROLE_ASSISTANT,
-                            "[Pichla turn beech me ruk gaya tha. " +
-                                "Yeh kaam shuru hue the: " +
-                                attemptedTools.distinct()
-                                    .joinToString(", ") +
-                                ". Kuch pura ho chuka ho sakta " +
-                                "hai — wahi kaam bina jaanche " +
-                                "dohra mat chalana.]"
+                            buildString {
+                                if (partial.isNotBlank()) {
+                                    append(partial.take(MAX_PARTIAL_CHARS))
+                                    append(
+                                        "\n\n[Jawab beech me ruk " +
+                                            "gaya tha — upar wala " +
+                                            "hissa adhura hai.]"
+                                    )
+                                }
+                                if (attemptedTools.isNotEmpty()) {
+                                    if (isNotEmpty()) append("\n")
+                                    append(
+                                        "[Pichla turn beech me ruk " +
+                                            "gaya tha. Yeh kaam " +
+                                            "shuru hue the: " +
+                                            attemptedTools.distinct()
+                                                .joinToString(", ") +
+                                            ". Kuch pura ho chuka " +
+                                            "ho sakta hai — wahi " +
+                                            "kaam bina jaanche " +
+                                            "dohra mat chalana.]"
+                                    )
+                                }
+                            }
                         )
                     }
                 } catch (ignored: Throwable) {
@@ -1160,6 +1194,7 @@ class AssistantAgent(
         private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8
         private const val MAX_TOOL_RESULT_CHARS = 12_000
+        private const val MAX_PARTIAL_CHARS = 100_000
         private const val SUMMARY_TIMEOUT_MS = 30_000L
         private const val TITLE_TIMEOUT_MS = 30_000L
         private const val SUMMARY_REFRESH_GROWTH = 8
