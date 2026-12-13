@@ -54,6 +54,29 @@ class Workspace(private val context: Context) {
     }
 }
 
+/** Workspace file badlav (write/patch/delete/rollback) ek
+ *  samay par ek hi — do tool ek file ko ek saath badlein toh
+ *  ek ka badlav dusre se chup-chaap nahi mitega. */
+object WorkspaceFileLock {
+    val lock = Any()
+
+    /** Usi folder me khaali tmp naam pakka karo (createNewFile):
+     *  pehle se padi file/symlink par kabhi nahi likhenge. */
+    fun uniqueTmp(parent: File?, baseName: String): File? {
+        val dir = parent ?: return null
+        for (n in 0 until 100) {
+            val suffix = if (n == 0) ".tmp" else "-$n.tmp"
+            val tmp = File(dir, baseName + suffix)
+            try {
+                if (tmp.createNewFile()) return tmp
+            } catch (ignored: Throwable) {
+                return null
+            }
+        }
+        return null
+    }
+}
+
 private const val MAX_READ_CHARS = 40_000
 private const val MAX_LIST_ENTRIES = 200
 private const val MAX_WRITE_CHARS = 20_000
@@ -179,22 +202,46 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         if (finalBytes > MAX_FILE_BYTES) {
             return@withContext "File hadd se badi ho jayegi (2 MB seema) — nayi file me likho."
         }
-        try {
-            file.parentFile?.mkdirs()
-            if (append && file.exists()) {
-                file.appendText(content, Charsets.UTF_8)
-            } else {
-                // Atomic: beech me fail ho toh purani file bachi rahe.
-                val tmp = File(file.parentFile, file.name + ".write-tmp")
-                tmp.writeText(content, Charsets.UTF_8)
-                if (!tmp.renameTo(file)) {
-                    file.writeText(content, Charsets.UTF_8)
-                    tmp.delete()
+        // Taala ke andar final aakar phir jaancho — anumati
+        // ke intezaar me file badh gayi ho toh seema nahi tootegi.
+        synchronized(WorkspaceFileLock.lock) {
+            try {
+                if (file.isDirectory) {
+                    return@withContext "Yeh folder hai, ispar nahi likh sakta: $path"
                 }
+                val nowBytes = if (append && file.isFile) {
+                    file.length() + contentBytes
+                } else {
+                    contentBytes
+                }
+                if (nowBytes > MAX_FILE_BYTES) {
+                    return@withContext "File hadd se badi ho jayegi (2 MB seema) — nayi file me likho."
+                }
+                file.parentFile?.mkdirs()
+                if (append && file.exists()) {
+                    file.appendText(content, Charsets.UTF_8)
+                } else {
+                    // Atomic + khaali tmp naam: beech me fail ho
+                    // toh purani file bachi rahe; rename fail par
+                    // purani file kaat kar dobara nahi likhenge.
+                    val tmp = WorkspaceFileLock.uniqueTmp(
+                        file.parentFile, file.name + ".write"
+                    ) ?: return@withContext "File nahi likh paya — jagah jaancho."
+                    try {
+                        tmp.writeText(content, Charsets.UTF_8)
+                        if (!tmp.renameTo(file)) {
+                            tmp.delete()
+                            return@withContext "File nahi likh paya — purani file surakshit hai."
+                        }
+                    } catch (error: Throwable) {
+                        try { tmp.delete() } catch (ignored: Throwable) { }
+                        throw error
+                    }
+                }
+                "File likh di: ${workspace.relative(file)} (${file.length()} bytes)"
+            } catch (error: Throwable) {
+                "File nahi likh paya: ${error.message ?: error.javaClass.simpleName}"
             }
-            "File likh di: ${workspace.relative(file)} (${file.length()} bytes)"
-        } catch (error: Throwable) {
-            "File nahi likh paya: ${error.message ?: error.javaClass.simpleName}"
         }
     }
 }
@@ -220,10 +267,20 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
         if (!file.exists()) return@withContext "File hai hi nahi: $path"
         if (file.isDirectory) return@withContext "Folder mitana mana hai: $path"
-        try {
-            if (file.delete()) "File mita di: $path" else "File nahi miti: $path"
-        } catch (error: Throwable) {
-            "File nahi mita paya: ${error.message ?: error.javaClass.simpleName}"
+        synchronized(WorkspaceFileLock.lock) {
+            try {
+                if (!file.exists()) {
+                    "File hai hi nahi: $path"
+                } else if (file.isDirectory) {
+                    "Folder mitana mana hai: $path"
+                } else if (file.delete()) {
+                    "File mita di: $path"
+                } else {
+                    "File nahi miti: $path"
+                }
+            } catch (error: Throwable) {
+                "File nahi mita paya: ${error.message ?: error.javaClass.simpleName}"
+            }
         }
     }
 }

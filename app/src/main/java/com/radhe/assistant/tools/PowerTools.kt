@@ -112,7 +112,19 @@ class TodoAddTool(context: Context) : Tool {
             } else if (items.length() >= 100) {
                 "Suchi bhar gayi (100) — pehle kuch pura/mitao."
             } else {
-                val id = System.currentTimeMillis().toString() + "-" + (100..999).random()
+                // Ek hi millisecond me do kaam bane toh id dohra
+                // na ho — warna done/delete galat kaam ko lagega.
+                val usedIds = HashSet<String>()
+                for (i in 0 until items.length()) {
+                    items.optJSONObject(i)?.optString("id")?.let { usedIds.add(it) }
+                }
+                var id = System.currentTimeMillis().toString() + "-" + (100..999).random()
+                var guard = 0
+                while (id in usedIds && guard < 100) {
+                    id = System.currentTimeMillis().toString() + "-" +
+                        (100..9999).random() + "-" + guard
+                    guard++
+                }
                 items.put(JSONObject().put("id", id).put("text", text).put("done", false))
                 if (!store.save(items)) {
                     "Kaam suchi me rakh nahi paya — jagah jaancho."
@@ -225,7 +237,13 @@ class TodoDeleteTool(context: Context) : Tool {
             // ek hatane par chup-chaap nahi mitenge.
             for (i in 0 until items.length()) {
                 val o = items.optJSONObject(i) ?: continue
-                if (o.optString("id") == id) removed = o.optString("text") else kept.put(o)
+                // Dohra id (purani/restore file) ho toh bhi sirf
+                // pehla mila kaam mitega, baaki surakshit.
+                if (removed == null && o.optString("id") == id) {
+                    removed = o.optString("text")
+                } else {
+                    kept.put(o)
+                }
             }
             when {
                 removed == null ->
@@ -245,20 +263,42 @@ object Checkpoints {
     private fun dir(context: Context): File =
         File(context.filesDir, "checkpoints").apply { mkdirs() }
 
-    /** Badlav se pehle file ki copy bacha lo; copy ka naam wapas. */
-    fun snapshot(context: Context, workspace: Workspace, file: File): String? = try {
+    /** Badlav se pehle file ki copy bacha lo; copy ka naam wapas.
+     *  [protectName] wali copy prune me kabhi nahi mitegi
+     *  (rollback me wahi copy wapas rakhni hoti hai). */
+    fun snapshot(
+        context: Context,
+        workspace: Workspace,
+        file: File,
+        protectName: String? = null,
+    ): String? = try {
         if (!file.isFile || file.length() > 2_000_000L) {
             null
         } else {
             val stamp = System.currentTimeMillis()
-            val safe = workspace.relative(file).replace('/', '_').replace('\\', '_')
-            val copy = File(dir(context), "$stamp-${(1000..9999).random()}-$safe")
+            // Lamba raasta naam ki seema (255) tod kar snapshot
+            // chup-chaap fail kar deta tha — peeche ka hissa rakho.
+            val safe = workspace.relative(file)
+                .replace('/', '_').replace('\\', '_').takeLast(120)
+            // Khaali naam pakka karo: takraav par purani copy
+            // par upar kabhi nahi likhenge.
+            var copy: File? = null
+            var attempt = 0
+            while (copy == null && attempt < 100) {
+                val candidate = File(
+                    dir(context),
+                    "$stamp-${(1000..9999).random()}-$attempt-$safe"
+                )
+                if (candidate.createNewFile()) copy = candidate
+                attempt++
+            }
+            val copyFile = copy ?: throw IllegalStateException("checkpoint naam nahi mila")
             // File jaanch ke baad badh gayi ho toh bhi seema-band copy;
             // hadd paar ho toh aadhi copy mita do.
             var total = 0L
             var tooBig = false
             file.inputStream().use { input ->
-                copy.outputStream().use { out ->
+                copyFile.outputStream().use { out ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
                         val read = input.read(buffer)
@@ -270,29 +310,41 @@ object Checkpoints {
                 }
             }
             if (tooBig) {
-                copy.delete()
+                copyFile.delete()
                 null
             } else {
-                prune(context)
-                copy.name
+                prune(context, protectName, copyFile.name)
+                copyFile.name
             }
         }
     } catch (ignored: Throwable) {
         null
     }
 
-    private fun prune(context: Context) {
+    private fun prune(
+        context: Context,
+        protectName: String? = null,
+        keepName: String? = null,
+    ) {
         try {
-            val files = dir(context).listFiles()?.sortedBy { it.lastModified() } ?: return
+            val files = dir(context).listFiles()
+                ?.filter { it.isFile }
+                ?.sortedBy { it.lastModified() } ?: return
             if (files.size > MAX_KEEP) {
-                files.take(files.size - MAX_KEEP).forEach { it.delete() }
+                // Taaza copy aur surakshit copy kabhi nahi —
+                // ghadi peeche ho toh taaza sabse purani lag
+                // sakti thi aur khud mit jati thi.
+                files.filter { it.name != protectName && it.name != keepName }
+                    .take(files.size - MAX_KEEP)
+                    .forEach { it.delete() }
             }
         } catch (ignored: Throwable) {
         }
     }
 
     fun list(context: Context): List<File> = try {
-        dir(context).listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+        dir(context).listFiles()?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() } ?: emptyList()
     } catch (ignored: Throwable) {
         emptyList()
     }
@@ -364,14 +416,65 @@ class CheckpointRollbackTool(
         if (copy.length() > 2_000_000L) {
             return@withContext "Checkpoint hadd se bada hai, wapas nahi rakha."
         }
-        try {
-            // Wapas rakhne se pehle maujuda halat bhi bacha lo.
-            Checkpoints.snapshot(appContext, workspace, target)
-            target.parentFile?.mkdirs()
-            copy.copyTo(target, overwrite = true)
-            "Wapas rakh diya: ${workspace.relative(target)}"
-        } catch (error: Throwable) {
-            "Wapas nahi rakh paya: ${error.message ?: error.javaClass.simpleName}"
+        synchronized(WorkspaceFileLock.lock) {
+            try {
+                if (target.isDirectory) {
+                    return@withContext "Yeh folder hai, file nahi: " +
+                        workspace.relative(target)
+                }
+                // Wapas rakhne se pehle maujuda halat bacha lo;
+                // copy na bane (badi file/jagah) toh asal file
+                // bina bachaav ke nahi mitayenge. Prune usi
+                // checkpoint ko na mitaye jo wapas rakhna hai.
+                if (target.isFile &&
+                    Checkpoints.snapshot(
+                        appContext, workspace, target, protectName = copy.name
+                    ) == null
+                ) {
+                    return@withContext "Maujuda file ki bachaav copy " +
+                        "nahi bani (file badi hai ya jagah nahi) — " +
+                        "wapas nahi rakha, asal file surakshit hai."
+                }
+                if (!copy.isFile) {
+                    return@withContext "Yeh checkpoint nahi mila — checkpoint_list dekho."
+                }
+                target.parentFile?.mkdirs()
+                // Atomic: pehle usi folder me khaali tmp me poori
+                // copy, phir rename — beech me fail ho toh asal
+                // file aadhi kati nahi bachegi.
+                val tmp = WorkspaceFileLock.uniqueTmp(
+                    target.parentFile, target.name + ".rollback"
+                ) ?: return@withContext "Wapas nahi rakh paya — jagah jaancho."
+                try {
+                    var total = 0L
+                    copy.inputStream().use { input ->
+                        tmp.outputStream().use { out ->
+                            val buffer = ByteArray(32 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                total += read
+                                if (total > 2_000_000L) {
+                                    throw IllegalStateException(
+                                        "checkpoint hadd se bada hai"
+                                    )
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    if (!tmp.renameTo(target)) {
+                        tmp.delete()
+                        return@withContext "Wapas nahi rakh paya — asal file surakshit hai."
+                    }
+                } catch (error: Throwable) {
+                    try { tmp.delete() } catch (ignored: Throwable) { }
+                    throw error
+                }
+                "Wapas rakh diya: ${workspace.relative(target)}"
+            } catch (error: Throwable) {
+                "Wapas nahi rakh paya: ${error.message ?: error.javaClass.simpleName}"
+            }
         }
     }
 }
@@ -425,6 +528,9 @@ class PatchFileTool(
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
         if (!file.isFile) return@withContext "File nahi mili: $path"
         if (file.length() > 2_000_000L) return@withContext "File bahut badi hai patch ke liye: $path"
+        // Padh-badal-likh ek taale me: dusra tool beech me
+        // file badle toh uska badlav patch se nahi mitega.
+        synchronized(WorkspaceFileLock.lock) {
         try {
             // Seema se ek byte zyada maango — file beech me
             // badh gayi ho toh bhi memory nahi phulegi.
@@ -446,18 +552,33 @@ class PatchFileTool(
                         return@withContext "Badlav ke baad file hadd se badi ho jayegi (2 MB seema)."
                     }
                     val snap = Checkpoints.snapshot(appContext, workspace, file)
-                    val tmp = File(file.parentFile, file.name + ".patch-tmp")
-                    tmp.writeText(updated, Charsets.UTF_8)
-                    if (!tmp.renameTo(file)) {
-                        file.writeText(updated, Charsets.UTF_8)
-                        tmp.delete()
+                    // Khaali tmp naam; rename fail par asal file
+                    // kaat kar dobara nahi likhenge.
+                    val tmp = WorkspaceFileLock.uniqueTmp(
+                        file.parentFile, file.name + ".patch"
+                    )
+                    if (tmp == null) {
+                        "Patch nahi ho paya — jagah jaancho, asal file surakshit hai."
+                    } else {
+                        try {
+                            tmp.writeText(updated, Charsets.UTF_8)
+                            if (!tmp.renameTo(file)) {
+                                tmp.delete()
+                                "Patch nahi ho paya — asal file surakshit hai."
+                            } else {
+                                "Badlav ho gaya: ${workspace.relative(file)}" +
+                                    (snap?.let { " (purani copy: $it)" } ?: "")
+                            }
+                        } catch (error: Throwable) {
+                            try { tmp.delete() } catch (ignored: Throwable) { }
+                            throw error
+                        }
                     }
-                    "Badlav ho gaya: ${workspace.relative(file)}" +
-                        (snap?.let { " (purani copy: $it)" } ?: "")
                 }
             }
         } catch (error: Throwable) {
             "Patch nahi ho paya: ${error.message ?: error.javaClass.simpleName}"
+        }
         }
     }
 }

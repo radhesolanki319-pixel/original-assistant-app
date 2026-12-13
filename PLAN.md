@@ -3472,3 +3472,51 @@ exit 0, 704 classes, sirf purani warnings. CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 101. Checkpoint/rollback + write/patch taala + todo id (v105, 2026-12-13 10:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Rollback asal file nahi bigadega** (`tools/PowerTools.kt`):
+  pehle `copyTo(overwrite)` asal file kaat kar likhta tha —
+  beech me fail ho toh aadhi file bachti thi, aur maujuda
+  file ki bachaav copy na bane (2 MB se badi) toh bhi
+  bina bachaav ke upar likh jata tha. Upar se bachaav copy
+  ka prune wahi purana checkpoint mita sakta tha jo wapas
+  rakhna tha. Ab bachaav copy lazmi (na bane toh imaandar
+  mana, asal file surakshit), prune me woh checkpoint +
+  taaza copy surakshit, aur wapas rakhna khaali tmp +
+  rename se atomic. Checkpoint naam takraav par purani
+  copy par upar nahi likhta (`createNewFile`), lambe
+  raaste ka naam seema-band (pehle snapshot chup-chaap
+  fail hota tha), suchi/prune sirf file ginata hai.
+- **Write/patch/delete ek taale me** (`tools/FileTools.kt`,
+  `tools/PowerTools.kt`): do tool ek file ko ek saath
+  badlein toh ek ka badlav dusre se mit sakta tha; tmp
+  naam pakka tha — pehle se padi file/symlink par likh
+  sakta tha, aur rename fail par asal file kaat kar
+  dobara likhta tha. Ab saajha `WorkspaceFileLock`,
+  khaali tmp naam, rename fail par asal file surakshit
+  aur imaandar mana; append ki 2 MB seema taale ke andar
+  phir jaanchi jati hai (anumati ke intezaar me file
+  badh gayi ho toh seema nahi tootegi).
+- **Todo id dohra nahi** (`tools/PowerTools.kt`): ek hi
+  millisecond me bane do kaam ka id takra sakta tha
+  (900 sambhavna) — done/delete galat kaam ko lagta.
+  Ab naya id maujuda suchi se takraav jaanch kar banta
+  hai, aur purani file me dohra id ho toh delete sirf
+  pehla mila kaam mitata hai.
+- versionCode 105 / 0.105.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai). Antigravity (agy) dusri
+  rai headless permission par atki, kaam khud ke audit par.
+
+**Jaanch:** saari 79 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 705 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
