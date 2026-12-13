@@ -180,7 +180,8 @@ object UsageStore {
             builder.toString().trim()
         } catch (error: Throwable) {
             "Usage hisaab padhna fail hua: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
     }
 }
@@ -198,6 +199,8 @@ class UsageReportTool(private val context: Context) : Tool {
     override suspend fun run(argsJson: String): String = try {
         UsageStore.report(context)
     } catch (error: Throwable) {
-        "Usage hisaab fail hua: ${error.message ?: error.javaClass.simpleName}"
+        "Usage hisaab fail hua: " +
+            CrashRecorder.cleanMessage(error.message)
+                .ifBlank { error.javaClass.simpleName }
     }
 }

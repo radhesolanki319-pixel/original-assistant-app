@@ -44,11 +44,14 @@ object CrashRecorder {
         s = s.replace(
             Regex("(?i)(bearer\\s+)[^\\s\"']+"), "$1***"
         )
+        // JSON roop ("api_key": "…") me mulya se pehle quote
+        // hota hai — pehle woh quote jaal tod deta tha aur
+        // rahasya jaisa tha waisa reh jata tha.
         s = s.replace(
             Regex(
                 "(?i)((?:api[_-]?key|access[_-]?token|token|secret|" +
                     "password|authorization|x-api-key|x-goog-api-key)" +
-                    "\\s*[:=]\\s*)[^\\s\"',}]+"
+                    "\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )
         s = s.replace(
@@ -109,10 +112,21 @@ object CrashRecorder {
     fun readAndClear(context: Context): String? {
         return try {
             val file = File(context.filesDir, FILE_NAME)
-            val text = if (!file.exists()) {
+            // Andar wali copy na bani ho (jagah khatam) par
+            // bahari copy ho toh wahi padho — pehle woh bina
+            // padhe mit jati thi aur wajah kho jati thi.
+            val external = try {
+                context.getExternalFilesDir(null)
+                    ?.let { File(it, FILE_NAME) }
+            } catch (ignored: Throwable) {
                 null
-            } else {
-                BoundedRead.fileText(file, 262_144)
+            }
+            val text = when {
+                file.exists() ->
+                    BoundedRead.fileText(file, 262_144)
+                external?.exists() == true ->
+                    BoundedRead.fileText(external, 262_144)
+                else -> null
             }
             try {
                 file.delete()

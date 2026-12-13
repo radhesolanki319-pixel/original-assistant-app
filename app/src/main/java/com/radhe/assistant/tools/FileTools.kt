@@ -1,6 +1,7 @@
 package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 
 import android.content.Context
 import java.io.File
@@ -102,7 +103,7 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
                 compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }
             ) ?: emptyList()
         } catch (error: Throwable) {
-            return@withContext "Suchi nahi mili: ${error.message}"
+            return@withContext "Suchi nahi mili: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
         }
         if (entries.isEmpty()) return@withContext "Folder khaali hai: ${path.ifBlank { "." }}"
         buildString {
@@ -148,7 +149,7 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
                 text.ifEmpty { "[file khaali hai]" }
             }
         } catch (error: Throwable) {
-            "File nahi padh paya: ${error.message ?: error.javaClass.simpleName}"
+            "File nahi padh paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
         }
     }
 }
@@ -182,7 +183,18 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
             "File likhna hai (purani ho toh mit jayegi): " +
                 "$path (${content.length} akshar)"
         }
-        return head + "\n\n" + content
+        // Seema se bada content run me mana hota hai — dabbe
+        // me poora (lakhon akshar) dikhana screen atka sakta
+        // tha. Saaf likho ki haan ke baad bhi nahi chalega,
+        // shuruaat ka hissa pehchan ke liye.
+        return if (content.length > MAX_WRITE_CHARS) {
+            head + "\n\nYeh seema ($MAX_WRITE_CHARS akshar) se " +
+                "bada hai — haan dabane par bhi nahi likha " +
+                "jayega, tukdo me bhejna hoga. Shuruaat:\n" +
+                content.take(2_000)
+        } else {
+            head + "\n\n" + content
+        }
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
@@ -240,7 +252,7 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
                 }
                 "File likh di: ${workspace.relative(file)} (${file.length()} bytes)"
             } catch (error: Throwable) {
-                "File nahi likh paya: ${error.message ?: error.javaClass.simpleName}"
+                "File nahi likh paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
             }
         }
     }
@@ -279,7 +291,7 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
                     "File nahi miti: $path"
                 }
             } catch (error: Throwable) {
-                "File nahi mita paya: ${error.message ?: error.javaClass.simpleName}"
+                "File nahi mita paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
             }
         }
     }

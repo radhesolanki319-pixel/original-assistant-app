@@ -5285,3 +5285,46 @@ build lagne par screen vision parakh (§128). Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 138. Crash report/rahasya jaal + anumati dabba seema (v142, 2026-12-14 04:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(CrashRecorder/BootReceiver/StoreGuard/AtomicWrite/CronTools/
+FileTools/Usage).
+
+- **JSON rahasya saaf nahi hota tha**
+  (`core/CrashRecorder.kt`): `"api_key": "…"` roop me key ke
+  baad aur mulya se pehle quote jaal tod deta tha — rahasya
+  crash report/chat bulbule me jaisa tha waisa ja sakta tha.
+  Ab dono quote sambhale jate hain.
+- **Bahari crash copy bina padhe mit-ti thi**: andar wali
+  copy na bani ho (jagah khatam) par bahari ho toh pehle
+  woh padhe bina saaf ho jati thi, wajah kho jati thi. Ab
+  bahari copy padh kar hi saaf hoti hai.
+- **Anumati dabba seema** (`tools/FileTools.kt`,
+  `tools/CronTools.kt`): seema se bada file content (20k+)
+  ya cron prompt/title dabbe me poora dikhta tha — lakhon
+  akshar screen atka sakte the, aur run me woh mana hi
+  hota tha. Ab dabba saaf kehta hai haan ke baad bhi nahi
+  chalega, sirf shuruaat dikhti hai. Seema ke andar wala
+  poora content/prompt waisa hi dikhta hai.
+- **File/usage galti sandesh rahasya-saaf**: kachcha
+  `error.message` seedha natije me jata tha; ab wahi
+  cleanMessage jaal.
+- versionCode 142 / 0.142.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** rahasya pattern ka alag test pass (JSON
+api_key/x-api-key, password quote, token=, aam baat
+achhuti). Saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 738 classes, sirf purani
+warnings. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128). Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

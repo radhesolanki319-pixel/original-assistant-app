@@ -57,8 +57,19 @@ class CronCreateTool(context: Context) : Tool {
         } else {
             "$delay minute baad ek baar chalega."
         }
-        return "Samay wala kaam '$title' lagau? $whenText" +
-            "\n\nSamay par yeh kaam hoga:\n" + prompt
+        // Seema se bada prompt/title run me mana hota hai —
+        // dabbe me poora dikhana screen atka sakta tha.
+        // Saaf likho ki haan ke baad bhi nahi lagega.
+        val shownTitle = title.take(120)
+        return if (prompt.length > 4_000 || title.length > 120) {
+            "Samay wala kaam '$shownTitle' seema se bada hai " +
+                "(prompt 4,000, title 120 akshar) — haan " +
+                "dabane par bhi nahi lagega. $whenText" +
+                "\n\nPrompt ki shuruaat:\n" + prompt.take(2_000)
+        } else {
+            "Samay wala kaam '$title' lagau? $whenText" +
+                "\n\nSamay par yeh kaam hoga:\n" + prompt
+        }
     }
 
     override suspend fun run(argsJson: String): String =
