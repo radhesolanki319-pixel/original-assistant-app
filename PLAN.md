@@ -4234,3 +4234,52 @@ Agla audit nishana (verified, bache hue): MCP/plugin tool
 description anumati dabbe me, backup checkpoint rahasya,
 gateway jawab bhejna fail par kho jana, terminal
 background dabbe me dikhana + deadline.
+
+## 116. Terminal background seema + bahari tool varnan + checkpoint rahasya (v120, 2026-12-13 17:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §115 ke bache audit nishano me
+se teen band kiye:
+
+- **Terminal background dabbe me dikhega + pakki deadline**
+  (`tools/TerminalTools.kt`): anumati dabba pehle sirf
+  command dikhata tha — `background=true` wala kaam aam
+  command jaisa lagta tha, par bina samay-seema peeche
+  chalta rehta tha (battery + 5 jagah band). Ab dabbe me
+  roop saaf hai (peeche/saamne + samay-seema), aur peeche
+  wala kaam adhiktam 30 minute chalega, phir ped samet
+  khud rukega; suchi me "samay-seema par roka gaya" dikhta
+  hai.
+- **MCP/plugin tool ka varnan anumati dabbe me**
+  (`mcp/Mcp.kt`, `plugins/Plugins.kt`): pehle sirf tool
+  naam + args dikhte the, user andhere me haan karta tha.
+  Ab server/plugin ke anusaar tool kya karta hai (500
+  akshar seema, daawa hai pakki baat nahi — shabdon me
+  saaf) dabbe me aata hai.
+- **Checkpoint rahasya backup me nahi**
+  (`tools/BackupTools.kt` `secretLike`): checkpoint copy
+  ke naam me asal raasta chipa hota hai
+  ("123-4567-0-.env") aur purani jaanch sirf naam ke
+  shuru/aakhir dekhti thi — rahasya file ki checkpoint
+  copy backup zip me chali jati thi. Ab seema-band shabd
+  (env/token/password/key/secret/credential/id_rsa aadi)
+  naam me kahin bhi mile toh roko; "tokenizer"/
+  "keyboard"/"environment" jaise naam nahi rukte.
+  Restore par bhi wahi jaanch.
+- versionCode 120 / 0.120.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 718 classes, sirf purani warnings.
+secretLike ka alag test pass (.env/checkpoint-token
+pakda, tokenizer/keyboard/environment nahi). CI APK
+push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (verified, bacha hua): gateway jawab
+bhejna fail par kho jana.

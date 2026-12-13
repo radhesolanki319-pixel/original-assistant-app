@@ -53,13 +53,26 @@ class TerminalRunTool(context: Context) : Tool {
     override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
-        val command = ToolArgs.string(ToolArgs.parse(argsJson), "command")
-            .trim()
+        val args = ToolArgs.parse(argsJson)
+        val command = ToolArgs.string(args, "command").trim()
         if (command.length > MAX_COMMAND_CHARS) {
             return "Command hadd se lamba hai (${command.length} akshar, " +
                 "seema $MAX_COMMAND_CHARS) — yeh chalega hi nahi."
         }
-        return "Run this command in the workspace?\n\n" + command
+        // Peeche wala roop dabbe me saaf dikhe — pehle user ko
+        // aam command lagta tha, par kaam bina samay-seema
+        // peeche chalta rehta tha.
+        val mode = if (ToolArgs.bool(args, "background")) {
+            "PEECHE chalega (background), adhiktam " +
+                "${ProcessRegistry.MAX_BACKGROUND_MINUTES} minute, " +
+                "phir khud ruk jayega. process_kill se pehle bhi " +
+                "rok sakte ho."
+        } else {
+            val timeoutSec = ToolArgs.long(args, "timeout_sec", 30L)
+                .coerceIn(5L, 120L)
+            "Saamne chalega, samay-seema $timeoutSec second."
+        }
+        return "Run this command in the workspace?\n$mode\n\n" + command
     }
 
     override suspend fun run(argsJson: String): String {
@@ -452,10 +465,12 @@ object ProcessRegistry {
     ) {
         val output = StringBuilder()
         @Volatile var exitCode: Int? = null
+        @Volatile var timedOut: Boolean = false
     }
 
     private val entries = LinkedHashMap<Int, Entry>()
     private var nextId = 1
+    const val MAX_BACKGROUND_MINUTES = 30
     private const val MAX_RUNNING = 5
     private const val MAX_KEPT = 10
     private const val MAX_OUTPUT_CHARS = 12_000
@@ -530,11 +545,21 @@ object ProcessRegistry {
         // dikhati aur kaam chhup kar chalta rehta.
         val watcher = Thread {
             val remembered = HashMap<Int, Long>()
+            // Pakki deadline: peeche wala kaam hamesha ke liye
+            // nahi chalega (battery + 5 jagah band). Samay pura
+            // ho toh ped samet rukta hai.
+            val deadline = entry.startedAt +
+                MAX_BACKGROUND_MINUTES * 60_000L
             try {
                 while (process.isAlive) {
                     remembered.putAll(
                         ProcessTreeKill.snapshotDescendants(process)
                     )
+                    if (System.currentTimeMillis() > deadline) {
+                        entry.timedOut = true
+                        ProcessTreeKill.kill(process)
+                        break
+                    }
                     Thread.sleep(300L)
                 }
             } catch (ignored: Throwable) {
@@ -546,7 +571,8 @@ object ProcessRegistry {
         }
         watcher.isDaemon = true
         watcher.start()
-        return "Kaam peeche shuru ho gaya, id ${entry.id}. " +
+        return "Kaam peeche shuru ho gaya, id ${entry.id} " +
+            "(adhiktam $MAX_BACKGROUND_MINUTES minute). " +
             "Natija process_output(id=${entry.id}) se, rokna ho " +
             "toh process_kill(id=${entry.id})."
     }
@@ -559,6 +585,9 @@ object ProcessRegistry {
         return entries.values.joinToString("\n") { entry ->
             val state = if (entry.process.isAlive) {
                 "chal raha hai, ${(now - entry.startedAt) / 1000}s se"
+            } else if (entry.timedOut) {
+                "samay-seema par roka gaya " +
+                    "($MAX_BACKGROUND_MINUTES minute)"
             } else {
                 "pura, exit code ${entry.exitCode ?: "?"}"
             }

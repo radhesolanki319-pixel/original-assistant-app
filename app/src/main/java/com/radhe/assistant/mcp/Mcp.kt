@@ -415,9 +415,14 @@ class McpRemoteTool(
     override val rememberApproval: Boolean = false
 
     override fun approvalSummary(argsJson: String): String =
+        // Tool ka apna varnan bhi dabbe me — user sirf naam
+        // dekh kar haan na kare; varnan server ka daawa hai,
+        // pakki baat nahi, isliye shabdon me saaf hai.
         "Bahari server '${server.name}' (${server.url}) ka tool " +
-            "'${spec.originalName}' chalau? Args bahar jayenge:\n\n" +
-            argsJson
+            "'${spec.originalName}' chalau?\n" +
+            "Server ke anusaar yeh tool: " +
+            spec.description.take(500).ifBlank { "(varnan nahi diya)" } +
+            "\n\nArgs bahar jayenge:\n\n" + argsJson
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {

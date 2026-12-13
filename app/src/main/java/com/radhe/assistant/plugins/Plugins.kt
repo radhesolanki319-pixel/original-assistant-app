@@ -213,7 +213,9 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
 
     override fun approvalSummary(argsJson: String): String =
         "Plugin '${spec.plugin}' ka '${spec.tool}' chalau? " +
-            "(${spec.url}) Args bahar jayenge:\n\n" + argsJson
+            "(${spec.url})\nPlugin ke anusaar yeh tool: " +
+            spec.description.take(500) +
+            "\n\nArgs bahar jayenge:\n\n" + argsJson
 
     override suspend fun run(argsJson: String): String {
         if (argsJson.length > 8_000) {

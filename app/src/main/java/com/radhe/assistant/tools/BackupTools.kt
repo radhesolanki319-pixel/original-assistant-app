@@ -52,11 +52,19 @@ private const val MAX_VISITED = 20_000
 
 private fun secretLike(name: String): Boolean {
     val lower = name.lowercase()
-    return lower == ".env" || lower.startsWith(".env.") ||
-        "secret" in lower || "credential" in lower ||
+    // Checkpoint copy ke naam me asal raasta chipa hota hai
+    // ("123-4567-0-.env", "...-token.txt") — sirf shuru/aakhir
+    // dekhne se woh rahasya backup me chala jata tha. Ab
+    // seema-band shabd kahin bhi mile toh roko ("tokenizer"
+    // jaisa naam nahi rukega, "my-token.txt" rukega).
+    val word = Regex(
+        "(^|[-_.])(env|secret|secrets|credential|credentials|" +
+            "password|passwd|token|apikey|api_key|private_key|" +
+            "id_rsa|key)([-_.]|$)"
+    )
+    return word.containsMatchIn(lower) ||
         lower.endsWith(".key") || lower.endsWith(".pem") ||
-        "_key" in lower || "-key" in lower || "_token" in lower ||
-        "-token" in lower || "apikey" in lower || "api_key" in lower
+        lower.endsWith(".p12") || lower.endsWith(".keystore")
 }
 
 private fun backupDir(context: Context): File =
