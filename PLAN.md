@@ -3204,3 +3204,41 @@ node --check pass. Saaf key grep: 0 hits. CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 94. Cron taala + chalte kaam ka samman + mic pending (v98, 2026-12-13 06:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Cron file ka saajha taala**: har jagah `CronStore` ka naya
+  instance banta hai, isliye instance wala `@Synchronized`
+  kisi ko rokta hi nahi tha — do likhai ek saath hon (worker
+  natija likhe + user naya kaam lagaye) toh ek hi tmp file
+  par takraav aur ek kaam chup-chaap kho sakta tha. Taala
+  ab saajha hai.
+- **Chalta kaam hata/band karo toh wahi jeetega**: cron turn
+  chalte-chalte (10 minute tak) user kaam hata ya band kar
+  de toh worker purani copy wapas likh deta tha — hata hua
+  kaam zinda, band kiya hua phir chalu. Ab khatam hone par
+  taaza haalat dekhi jati hai; sirf natija/agla samay judta
+  hai, badlav bachta hai. Purana (overdue) kaam ka naya
+  samay file me bhi likha jata hai — pehle har restart par
+  30 second phir se shuru hokar kaam aage dhakel sakta tha.
+- **Mic/crash-wajah pending kho nahi jayegi**: awaaz wala
+  raasta der (600ms) ke beech screen peeche jane par pending
+  pehle hi saaf ho chuka hota tha, mic kabhi khulta hi nahi
+  tha — ab pending rehta hai, wapas aane par phir koshish.
+  Crash wajah ka "mil gaya" jawab na aaya ho toh page taiyaar
+  hone aur screen wapas aane par phir bheji jati hai.
+- versionCode 98 / 0.98.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 78 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+703 classes, sirf purani warnings. Saaf key grep: 0 hits.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

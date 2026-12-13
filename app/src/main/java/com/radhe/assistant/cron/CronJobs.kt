@@ -60,8 +60,14 @@ class CronStore(context: Context) {
         "jobs.json"
     )
 
-    @Synchronized
-    fun all(): List<CronJob> = try {
+    // Har jagah CronStore ka NAYA instance banta hai (tool, worker,
+    // Jobs screen) — instance wala @Synchronized taala kisi ko
+    // rokta hi nahi tha. Do likhai ek saath hon toh ek hi tmp
+    // file par takraav aur ek kaam chup-chaap kho sakta tha.
+    // Taala ab saajha hai, saare instance ek hi kataar me.
+    fun all(): List<CronJob> = synchronized(LOCK) { allLocked() }
+
+    private fun allLocked(): List<CronJob> = try {
         if (!file.exists()) {
             emptyList()
         } else {
@@ -92,22 +98,30 @@ class CronStore(context: Context) {
         emptyList()
     }
 
-    @Synchronized
     fun save(job: CronJob) {
-        val jobs = all().filter { it.id != job.id } + job
-        writeAll(jobs)
+        synchronized(LOCK) {
+            val jobs = allLocked().filter { it.id != job.id } + job
+            writeAll(jobs)
+        }
     }
 
-    @Synchronized
-    fun delete(id: String): Boolean {
-        val jobs = all()
+    fun delete(id: String): Boolean = synchronized(LOCK) {
+        val jobs = allLocked()
         val kept = jobs.filter { it.id != id }
-        if (kept.size == jobs.size) return false
-        writeAll(kept)
-        return true
+        if (kept.size == jobs.size) {
+            false
+        } else {
+            writeAll(kept)
+            true
+        }
     }
 
-    fun find(id: String): CronJob? = all().firstOrNull { it.id == id }
+    fun find(id: String): CronJob? =
+        all().firstOrNull { it.id == id }
+
+    companion object {
+        private val LOCK = Any()
+    }
 
     private fun writeAll(jobs: List<CronJob>) {
         try {
@@ -211,12 +225,19 @@ object CronScheduler {
     fun scheduleAll(context: Context) {
         try {
             val now = System.currentTimeMillis()
-            for (job in CronStore(context).all()) {
+            val store = CronStore(context)
+            for (job in store.all()) {
                 if (!job.enabled) continue
                 // Samay nikal gaya ho (phone band tha) toh jald chalao,
                 // par ek saath bheed na lage isliye thoda saans.
+                // Naya samay file me bhi likho: pehle sirf WorkManager
+                // ko milta tha, isliye har restart/app-khulne par
+                // 30 second phir se shuru ho jate the aur purana
+                // kaam aage hi aage dhakel sakta tha.
                 val effective = if (job.nextRunAt < now) {
-                    job.copy(nextRunAt = now + 30_000L)
+                    job.copy(nextRunAt = now + 30_000L).also {
+                        store.save(it)
+                    }
                 } else {
                     job
                 }
@@ -268,18 +289,37 @@ class CronWorker(
         }
 
         val now = System.currentTimeMillis()
-        val updated = if (job.intervalMinutes > 0L) {
-            job.copy(
-                lastRunAt = now,
-                lastResult = resultText,
-                nextRunAt = now + job.intervalMinutes * 60_000L
-            )
-        } else {
-            job.copy(lastRunAt = now, lastResult = resultText, enabled = false)
-        }
         try {
-            store.save(updated)
-            if (updated.enabled) CronScheduler.schedule(applicationContext, updated)
+            // Kaam chalte-chalte (10 minute tak) user use hata
+            // ya band kar sakta hai, ya badal sakta hai. Purani
+            // copy wapas likhne se hata hua kaam zinda ho jata
+            // tha aur band kiya hua phir chalu. Taaza haalat
+            // hi jeetegi: hata ho toh kuch nahi likha jayega,
+            // band ho toh band hi rahega, badlav bachega —
+            // sirf aakhri natija aur agla samay judta hai.
+            val current = store.find(jobId)
+            if (current != null) {
+                val updated = when {
+                    !current.enabled -> current.copy(
+                        lastRunAt = now, lastResult = resultText
+                    )
+                    current.intervalMinutes > 0L -> current.copy(
+                        lastRunAt = now,
+                        lastResult = resultText,
+                        nextRunAt = now +
+                            current.intervalMinutes * 60_000L
+                    )
+                    else -> current.copy(
+                        lastRunAt = now,
+                        lastResult = resultText,
+                        enabled = false
+                    )
+                }
+                store.save(updated)
+                if (updated.enabled) {
+                    CronScheduler.schedule(applicationContext, updated)
+                }
+            }
         } catch (ignored: Throwable) {
         }
         notifyResult(job.id, job.title, resultText)

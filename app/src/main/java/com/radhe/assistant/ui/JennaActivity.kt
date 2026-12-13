@@ -186,6 +186,11 @@ class JennaActivity : Activity() {
                 } else {
                     deliverWakeCommand()
                     deliverDraft()
+                    // Crash wajah ka "mil gaya" jawab pehle na
+                    // aaya ho toh yaha phir koshish — pehle woh
+                    // sirf history wale raaste se jati thi, ek
+                    // baar atki toh hamesha pending reh jati.
+                    deliverCrashNote()
                 }
                 if (rendererGoneNote) {
                     rendererGoneNote = false
@@ -551,13 +556,21 @@ class JennaActivity : Activity() {
     /** Widget/shortcut/wake awaaz: phone ka asal mic. */
     private fun maybeStartListening() {
         if (!pendingListen || !resumed) return
-        pendingListen = false
         try {
             window.decorView.postDelayed({
                 try {
-                    if (isFinishing || isDestroyed || !resumed) {
+                    if (isFinishing || isDestroyed) {
+                        pendingListen = false
                         return@postDelayed
                     }
+                    // Der ke beech screen peeche chali gayi toh
+                    // sunna kho nahi jayega — pending waisa hi
+                    // rahega, wapas aane par onResume phir
+                    // koshish karega. Pehle pending pehle hi
+                    // saaf ho jata tha aur mic kabhi khulta hi
+                    // nahi tha.
+                    if (!resumed) return@postDelayed
+                    pendingListen = false
                     WakeWordEngine.pauseFor(30_000L)
                     VoiceEngine.stop()
                     val intent = Intent(
@@ -639,6 +652,12 @@ class JennaActivity : Activity() {
         resumed = true
         try { approvalUi.attach() } catch (ignored: Throwable) {}
         try { web?.onResume() } catch (ignored: Throwable) {}
+        // Atki hui pending cheezein (wake/draft/crash wajah)
+        // screen wapas aane par phir koshish — ack na mila ho
+        // toh woh chup-chaap pending hi reh jati thi.
+        deliverWakeCommand()
+        deliverDraft()
+        deliverCrashNote()
         maybeStartListening()
     }
 
