@@ -285,6 +285,43 @@ private fun currentPageHost(): String =
     UrlGuard.parseHttp(BrowserBridge.currentUrl)?.host ?: "khula page"
 
 /**
+ * Anumati usi host ke liye hai jo dabbe me dikha tha.
+ * Dabba khula rehne ke beech page redirect hokar dusre
+ * host par chala jaye toh purani haan wahan nahi chalegi
+ * — pehle click/type naye host par bina nayi anumati ho
+ * jata tha, jabki user ne haan purane page ko di thi.
+ * Summary ke samay host bandh liya jata hai; run() me
+ * host badla ho (ya summary hua hi na ho) toh kaam rukta
+ * hai aur nayi anumati lagti hai. Ek baar istemal ke
+ * baad bandhan khatam — agli haan taaza bandhegi.
+ */
+private class HostPin {
+    @Volatile
+    private var pinned: Pair<String, Int>? = null
+
+    // Args ka nishan bhi bandha hai: do anumati ek saath
+    // chal rahi hon toh ek ki haan dusre kaam par nahi
+    // lagegi.
+    fun capture(argsJson: String): String {
+        val host = currentPageHost()
+        pinned = host to argsJson.hashCode()
+        return host
+    }
+
+    fun consumeMatchesCurrent(argsJson: String): Boolean {
+        val pin = pinned
+        pinned = null
+        return pin != null && pin.first == currentPageHost() &&
+            pin.second == argsJson.hashCode()
+    }
+}
+
+private const val HOST_CHANGED_MSG =
+    "NAHI: anumati ke beech page dusre pate par chala gaya, " +
+        "isliye purani haan yahan nahi chalegi. " +
+        "browser_read se naya page dekho, phir nayi anumati lagegi."
+
+/**
  * Page ke andar local/ghar ka host pehchanne wala JS tukda.
  * Link/form ki manzil click/bhejne se pehle jaanchi jati hai,
  * taaki public page agent ke haath se router/local seva par
@@ -401,6 +438,7 @@ class BrowserOpenTool(private val context: Context) : Tool {
 }
 
 class BrowserReadTool : Tool {
+    private val hostPin = HostPin()
     override val name = "browser_read"
     override val description =
         "Khule browser page ka saaf text aur click karne layak link/button ki " +
@@ -414,10 +452,11 @@ class BrowserReadTool : Tool {
     override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String =
         "Khule browser page ka text padhu?\n\nPage: " +
-            currentPageHost()
+            hostPin.capture(argsJson)
 
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        if (!hostPin.consumeMatchesCurrent(argsJson)) return HOST_CHANGED_MSG
         val js = """
             (function(){
               var text = (document.body ? document.body.innerText : '') || '';
@@ -450,6 +489,7 @@ class BrowserReadTool : Tool {
 }
 
 class BrowserClickTool : Tool {
+    private val hostPin = HostPin()
     override val name = "browser_click"
     override val description =
         "Khule page par dikhne wale text wala link/button click karo. " +
@@ -461,7 +501,7 @@ class BrowserClickTool : Tool {
     override fun approvalSummary(argsJson: String): String {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
         return "Browser me \"${text.take(200)}\" par click karu?" +
-            "\n\nPage: " + currentPageHost()
+            "\n\nPage: " + hostPin.capture(argsJson)
     }
 
     override suspend fun run(argsJson: String): String {
@@ -469,6 +509,7 @@ class BrowserClickTool : Tool {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text").trim()
         if (text.isEmpty()) return "Click karne wala text nahi mila."
         if (text.length > 200) return "Click wala text hadd se bada hai (200 akshar seema)."
+        if (!hostPin.consumeMatchesCurrent(argsJson)) return HOST_CHANGED_MSG
         val js = """
             (function(){
               $JS_PRIVATE_HOST
@@ -504,6 +545,7 @@ class BrowserClickTool : Tool {
 }
 
 class BrowserTypeTool : Tool {
+    private val hostPin = HostPin()
     override val name = "browser_type"
     override val description =
         "Khule page ke form dabbe me text bharo (khoj dabba, naam aadi). " +
@@ -528,7 +570,7 @@ class BrowserTypeTool : Tool {
         }
         return "Browser form ke $where me yeh bharu" +
             (if (submit) " aur bhej du?" else "?") +
-            "\n\nPage: " + currentPageHost() + "\n\n" + value
+            "\n\nPage: " + hostPin.capture(argsJson) + "\n\n" + value
     }
 
     override suspend fun run(argsJson: String): String {
@@ -545,6 +587,7 @@ class BrowserTypeTool : Tool {
         if (value.length > 4_000) {
             return "Bharne wala text hadd se bada hai (4000 akshar seema)."
         }
+        if (!hostPin.consumeMatchesCurrent(argsJson)) return HOST_CHANGED_MSG
         val js = """
             (function(){
               $JS_PRIVATE_HOST

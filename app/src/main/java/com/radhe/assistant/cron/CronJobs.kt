@@ -341,8 +341,50 @@ class CronWorker(
     override suspend fun doWork(): Result {
         val jobId = inputData.getString(KEY_JOB_ID) ?: return Result.success()
         val store = CronStore(applicationContext)
-        val job = store.find(jobId) ?: return Result.success()
-        if (!job.enabled) return Result.success()
+        // Pehle daawa (claim), phir kaam: chalne se pehle hi
+        // agla samay aage badha do (dohrane wala) ya band kar
+        // do (ek-baar wala), ek hi taale me. Pehle daawa nahi
+        // tha — kaam 10 minute tak chalta tha aur nextRunAt
+        // purana rehta tha, isliye process marne par
+        // WorkManager ki dobara koshish, ya service uthne par
+        // scheduleAll, wahi kaam dusri baar chala sakta tha
+        // (tool ke asar do baar). Ab dusri koshish ko kaam
+        // ya toh band milega ya samay aage ka — woh ruk
+        // jayegi. Keemat imaandar hai: beech me process mare
+        // toh woh baari chhoot sakti hai, dohari nahi chalegi.
+        val claimNow = System.currentTimeMillis()
+        val job = store.updateIfPresent(jobId) { current ->
+            when {
+                !current.enabled -> null
+                // Samay abhi aaya nahi (ya pehli koshish daawa
+                // kar chuki hai) — yeh koshish nahi chalegi.
+                // 1 minute ki chhoot: WorkManager ghadi ke
+                // hisaab se zara pehle bhi utha sakta hai.
+                current.nextRunAt > claimNow + CLAIM_GRACE_MS -> null
+                current.intervalMinutes > 0L -> current.copy(
+                    nextRunAt = claimNow +
+                        current.intervalMinutes * 60_000L
+                )
+                else -> current.copy(enabled = false)
+            }
+        }
+        if (job == null) {
+            // Band/hata hua kaam: kuch nahi. Samay aage ka
+            // hai toh us samay ke liye alarm pakka kar do
+            // (APPEND: chalti koshish ke baad lagega, use
+            // kaatega nahi) — warna daawa karne wali koshish
+            // mar gayi ho toh dohrane wala kaam ruk jata.
+            val current = store.find(jobId)
+            if (current != null && current.enabled &&
+                current.nextRunAt > claimNow + CLAIM_GRACE_MS
+            ) {
+                CronScheduler.schedule(
+                    applicationContext, current,
+                    ExistingWorkPolicy.APPEND_OR_REPLACE
+                )
+            }
+            return Result.success()
+        }
 
         var resultText: String
         try {
@@ -460,5 +502,6 @@ class CronWorker(
         const val KEY_JOB_ID = "job_id"
         private const val CHANNEL_ID = "assistant_cron"
         private const val TURN_TIMEOUT_MS = 10 * 60_000L
+        private const val CLAIM_GRACE_MS = 60_000L
     }
 }

@@ -136,6 +136,9 @@ class GeminiClient : ModelClient {
         // Stream kata / error aaya toh aage ke tool call
         // chhoote ho sakte hain — aadhi yojana nahi chalegi.
         var streamCut = false
+        // Antim nishan: finishReason (ya [DONE]). Dono ke
+        // bina EOF ho toh jawab aadha hai, pura nahi.
+        var sawDone = false
         // Slow-drip jaal: tukde aate rahein par jawab na badhe
         // toh stream kata maana jayega (tool nahi chalega).
         val stallGuard = StreamStallGuard()
@@ -171,7 +174,8 @@ class GeminiClient : ModelClient {
             val trimmed = line.trim()
             if (!trimmed.startsWith("data:")) continue
             val data = trimmed.removePrefix("data:").trim()
-            if (data.isEmpty() || data == "[DONE]") continue
+            if (data.isEmpty()) continue
+            if (data == "[DONE]") { sawDone = true; break }
             sawAnyData = true
 
             val root = try {
@@ -256,6 +260,10 @@ class GeminiClient : ModelClient {
                     }
                 }
             }
+        }
+
+        if (sawAnyData && !sawDone && finishReason == null) {
+            streamCut = true
         }
 
         if (streamTruncated) {

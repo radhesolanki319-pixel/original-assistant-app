@@ -209,6 +209,11 @@ class OpenAiClient : ModelClient {
         // Stream beech me kata / server error aaya toh tool
         // maang aadhi ho sakti hai — woh kabhi nahi chalegi.
         var streamCut = false
+        // Antim nishan: [DONE] ya finish_reason. Dono ke
+        // bina stream band ho (EOF) toh jawab aadha hai —
+        // pehle woh pura maan liya jata tha, aadhi tool
+        // maang bhi chal sakti thi.
+        var sawDone = false
         // Slow-drip jaal: keepalive aata rahe par jawab na
         // badhe toh stream kata maana jayega (tool nahi chalega).
         val stallGuard = StreamStallGuard()
@@ -254,7 +259,7 @@ class OpenAiClient : ModelClient {
             }
             val data = trimmed.removePrefix("data:").trim()
             if (data.isEmpty()) continue
-            if (data == "[DONE]") break
+            if (data == "[DONE]") { sawDone = true; break }
             sawAnyData = true
 
             val root = try {
@@ -338,6 +343,10 @@ class OpenAiClient : ModelClient {
                     builder.arguments.append(it)
                 }
             }
+        }
+
+        if (sawAnyData && !sawDone && finishReason == null) {
+            streamCut = true
         }
 
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty() &&

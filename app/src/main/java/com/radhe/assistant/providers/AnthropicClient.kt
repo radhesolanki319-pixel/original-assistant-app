@@ -130,6 +130,9 @@ class AnthropicClient : ModelClient {
         // Stream kata / error aaya toh tool block aadha ho
         // sakta hai — woh kabhi nahi chalega.
         var streamCut = false
+        // Antim nishan: message_stop ya stop_reason. Dono
+        // ke bina EOF ho toh jawab aadha hai, pura nahi.
+        var sawStop = false
         // Slow-drip jaal: ping aata rahe par jawab na badhe
         // toh stream kata maana jayega (tool nahi chalega).
         val stallGuard = StreamStallGuard()
@@ -241,6 +244,7 @@ class AnthropicClient : ModelClient {
                         finishReason = it
                     }
                 }
+                "message_stop" -> sawStop = true
                 "error" -> {
                     val message = (root["error"] as? JsonObject)
                         ?.get("message")?.jsonPrimitive?.contentOrNull
@@ -252,6 +256,10 @@ class AnthropicClient : ModelClient {
                 }
             }
             if (streamCut) break
+        }
+
+        if (sawAnyData && !sawStop && finishReason == null) {
+            streamCut = true
         }
 
         if (streamTruncated) {

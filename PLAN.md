@@ -4597,3 +4597,57 @@ cron bina claim dohra chal sakta hai, Discord/Slack khaali
 channel ka pehla message gayab, stream EOF bina terminal
 nishan aadha jawab pura maan lena, memory/learning bina
 anumati system-role me.
+
+## 123. Browser anumati host-bandhi + cron daawa + stream antim nishan (v127, 2026-12-13 21:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §122 ke bache audit nishano me
+se teen band kiye:
+
+- **Browser anumati usi host ke liye jo dabbe me dikha**
+  (`tools/BrowserTools.kt` `HostPin`): browser_read/click/
+  type ki anumati summary ke samay host + args ka nishan
+  bandh liya jata hai. Dabba khula rehne ke beech page
+  redirect hokar dusre host par chala jaye toh purani
+  haan wahan nahi chalti — kaam rukta hai, nayi anumati
+  lagti hai. Pehle click/type naye host par bina nayi
+  anumati ho jata tha. Ek istemal ke baad bandhan khatam.
+- **Cron daawa (claim) pehle, kaam baad me**
+  (`cron/CronJobs.kt`): worker chalne se pehle ek hi
+  taale me agla samay aage badha deta hai (dohrane wala)
+  ya kaam band kar deta hai (ek-baar wala). Pehle daawa
+  nahi tha — 10 minute ke turn ke beech process mare toh
+  WorkManager ki dobara koshish ya scheduleAll wahi kaam
+  dusri baar chala sakta tha, tool ke asar do baar. Ab
+  dusri koshish rukti hai aur dohrane wale ka agla alarm
+  pakka kar deti hai. Imaandar keemat: beech me process
+  mare toh ek-baar wali baari chhoot sakti hai, dohari
+  kabhi nahi chalegi.
+- **Stream ka antim nishan lazmi** (teeno provider
+  client): OpenAI-compatible par [DONE]/finish_reason,
+  Anthropic par message_stop/stop_reason, Gemini par
+  finishReason/[DONE] — inke bina EOF ho toh jawab kata
+  maana jata hai. Pehle bina antim nishan band hua
+  stream pura maan liya jata tha: aadha jawab pura bankar
+  history me jata tha aur aadhi tool maang bhi chal
+  sakti thi. Ab kata note lagta hai, tool chhod diye
+  jate hain, sirf-tool wala kata jawab retry layak
+  galti deta hai.
+- versionCode 127 / 0.127.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 726 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (verified, bache hue, §122 se):
+backup restore me plugin/cron/MCP bina alag anumati,
+WhatsApp replay (30 id yaad), Discord/Slack khaali
+channel ka pehla message gayab, memory/learning bina
+anumati system-role me.
