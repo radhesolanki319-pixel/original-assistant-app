@@ -55,7 +55,11 @@ class MemoryFiles(context: Context) {
             return "Baat bahut lambi hai (${clean.length} akshar); " +
                 "chhoti karke phir rakho."
         }
-        return try {
+        // Saajha taala: background review aur memory_save ek
+        // saath chal sakte hain, aur MemoryFiles ke kai instance
+        // bante hain — instance wala taala kisi ko rokta nahi.
+        // Bina taale do likhai me ek baat chup-chaap kho sakti thi.
+        return synchronized(LOCK) { try {
             val file = fileFor(kind)
             val existing = if (file.exists()) {
                 // Aakhri hissa hi bachta hai (64k seema) —
@@ -65,7 +69,7 @@ class MemoryFiles(context: Context) {
                 ""
             }
             if (existing.lineSequence().any { it.trim() == "- $clean" }) {
-                return "Yeh baat pehle se yaad me hai."
+                return@synchronized "Yeh baat pehle se yaad me hai."
             }
             var updated = existing.trimEnd() +
                 (if (existing.isBlank()) "" else "\n") + "- $clean\n"
@@ -73,11 +77,21 @@ class MemoryFiles(context: Context) {
                 updated = updated.takeLast(MAX_FILE_CHARS)
                     .substringAfter("\n", updated.takeLast(MAX_FILE_CHARS))
             }
-            file.writeText(updated, Charsets.UTF_8)
+            // Atomic likhai: seedha writeText pehle purani file
+            // khaali karta tha — beech me app mare toh poori
+            // yaad ja sakti thi. Ab tmp + rename; fail ho toh
+            // purani yaad waisi ki waisi, imaandar khabar.
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(updated, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                return@synchronized "Yaad me nahi rakh paya: " +
+                    "file nahi likhi gayi, purani yaad surakshit hai."
+            }
             "Yaad me rakh liya."
         } catch (error: Throwable) {
             "Yaad me nahi rakh paya: ${error.message ?: error.javaClass.simpleName}"
-        }
+        } }
     }
 
     /** Dono files me shabdon ki khoj — milti lines wapas. */
@@ -116,6 +130,7 @@ class MemoryFiles(context: Context) {
     }
 
     companion object {
+        private val LOCK = Any()
         const val KIND_MEMORY = "memory"
         const val KIND_USER = "user"
         private const val MAX_PROMPT_CHARS = 4_000

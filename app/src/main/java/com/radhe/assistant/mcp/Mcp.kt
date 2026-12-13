@@ -133,9 +133,10 @@ object McpStore {
         emptyList()
     }
 
+    /** Suchi likho; likhi gayi toh true — jhoothi haan nahi. */
     @Synchronized
-    fun save(context: Context, servers: List<McpServer>) {
-        try {
+    fun save(context: Context, servers: List<McpServer>): Boolean {
+        return try {
             val arr = buildJsonArray {
                 for (s in servers.take(MAX_SERVERS)) {
                     add(buildJsonObject {
@@ -164,11 +165,16 @@ object McpStore {
             val tmp = File(f.parentFile, "servers.json.tmp")
             tmp.writeText(arr.toString())
             if (!tmp.renameTo(f)) {
-                f.writeText(arr.toString())
                 tmp.delete()
+                // Seedha likhkar purani suchi khaali karne se
+                // behtar hai fail sach bolna — purani suchi
+                // aur uske token waisi ke waisi bache rahenge.
+                false
+            } else {
+                true
             }
         } catch (ignored: Throwable) {
-            // Cache na likhe toh server agle baar phir jud sakta hai.
+            false
         }
     }
 
@@ -490,7 +496,10 @@ class McpAddTool(context: Context) : Tool {
                         }
                         val updated = existing.filter { it.name != serverName } +
                             McpServer(serverName, url, tools)
-                        McpStore.save(appContext, updated)
+                        if (!McpStore.save(appContext, updated)) {
+                            return@withContext "MCP server '$serverName' " +
+                                "nahi juda: suchi file me nahi likhi gayi."
+                        }
                         "MCP server '$serverName' jud gaya — " +
                             "${tools.size} tools mile: " +
                             tools.joinToString(", ") { it.originalName }
@@ -556,12 +565,28 @@ class McpRemoveTool(context: Context) : Tool {
         if (existing.none { it.name == serverName }) {
             return "'$serverName' naam ka MCP server nahi hai."
         }
-        McpStore.save(appContext, existing.filter { it.name != serverName })
-        try {
-            KeyVault(appContext).put("", McpStore.tokenSlot(serverName))
-        } catch (ignored: Throwable) {
+        // Pehle suchi se hatao; woh likha jaye tabhi token
+        // saaf karo. Ulta kram server ko bina token chhod
+        // deta, aur put("") toh khaali-value niyam se token
+        // mitata hi nahi tha — dabbe ka vaada jhootha tha.
+        if (!McpStore.save(
+                appContext, existing.filter { it.name != serverName }
+            )
+        ) {
+            return "MCP server '$serverName' nahi hata: " +
+                "suchi file me nahi likhi gayi, token bhi waisa hi hai."
         }
-        return "MCP server '$serverName' hat gaya."
+        val tokenCleared = try {
+            KeyVault(appContext).clear(McpStore.tokenSlot(serverName))
+        } catch (ignored: Throwable) {
+            false
+        }
+        return if (tokenCleared) {
+            "MCP server '$serverName' hat gaya, token bhi saaf."
+        } else {
+            "MCP server '$serverName' suchi se hat gaya, par " +
+                "token tijori se saaf nahi ho paya."
+        }
     }
 }
 
@@ -607,12 +632,20 @@ class McpRefreshTool(context: Context) : Tool {
                     ""
                 }
                 val tools = McpClient(server.url, token).discoverTools()
-                McpStore.save(
-                    appContext,
-                    existing.map {
-                        if (it.name == serverName) it.copy(tools = tools) else it
-                    }
-                )
+                if (!McpStore.save(
+                        appContext,
+                        existing.map {
+                            if (it.name == serverName) {
+                                it.copy(tools = tools)
+                            } else {
+                                it
+                            }
+                        }
+                    )
+                ) {
+                    return@withContext "Taaza suchi mili par file me " +
+                        "nahi likhi gayi — purani suchi hi chalegi."
+                }
                 "'$serverName' ke ${tools.size} tools taaza ho gaye: " +
                     tools.joinToString(", ") { it.originalName }.take(400)
             } catch (error: Throwable) {

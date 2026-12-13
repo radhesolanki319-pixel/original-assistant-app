@@ -74,6 +74,23 @@ class KeyVault(context: Context) {
         }
     }
 
+    /**
+     * Ek slot ka rahasya asal me mitao. put("") se yeh nahi
+     * hota — khaali value purani key bachane ke liye jaan-bujh
+     * kar chhod di jati hai (MCP server hatane par token isi
+     * wajah se tijori me bacha reh jata tha). Natija sach:
+     * mita toh true.
+     */
+    fun clear(slot: String): Boolean = try {
+        prefs.edit()
+            .remove(cipherKey(slot))
+            .remove(ivKey(slot))
+            .commit() &&
+            prefs.getString(cipherKey(slot), null).isNullOrEmpty()
+    } catch (ignored: Throwable) {
+        false
+    }
+
     fun hasSecret(slot: String = SLOT_MAIN): Boolean =
         !prefs.getString(cipherKey(slot), null).isNullOrEmpty()
 

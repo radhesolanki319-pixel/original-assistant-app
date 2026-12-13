@@ -3242,3 +3242,46 @@ CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 95. Yaad atomic + MCP token asal saaf + plugin seema (v99, 2026-12-13 06:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Yaad file race + aadhi likhai** (`memory/MemoryFiles.kt`):
+  background review aur `memory_save` ek saath chal sakte
+  the, koi taala nahi tha — do likhai me ek pakki baat
+  chup-chaap kho sakti thi. Upar se seedha `writeText`
+  pehle purani file khaali karta tha; beech me app mare toh
+  poori yaad ja sakti thi. Ab saajha taala (kai instance
+  bante hain) + tmp/rename atomic likhai; fail ho toh
+  purani yaad surakshit aur khabar imaandar.
+- **MCP token hatane par asal me saaf** (`core/KeyVault.kt`,
+  `mcp/Mcp.kt`): server hatane par token `put("")` se saaf
+  kiya jata tha, par khaali value purani key bachane ke
+  niyam se chhod di jati hai — token tijori me bacha reh
+  jata tha, dabbe ka "token bhi saaf" vaada jhootha tha.
+  Ab `KeyVault.clear()` asal me mitata hai. Saath me
+  `McpStore.save()` ab sach batata hai (likha ya nahi):
+  jodna/hatana/taaza karna fail ho toh jhoothi haan nahi,
+  aur suchi na likhe toh token bhi nahi chhuta.
+- **Plugin seema imaandar** (`plugins/Plugins.kt`): seema
+  folderon par thi — toote/khaali folder pehli 10 jagah
+  kha jate the aur sahi plugin load hi nahi hota tha; ab
+  seema sahi pluginon par hai (scan 100 folder tak, dohra
+  naam ek hi). 11va plugin likhkar "jud gaya" bolna bhi
+  jhooth tha — ab seema par saaf mana, wahi naam sudharna
+  chalega. Hatana fail ho toh "hat gaya" nahi bolenge,
+  aur jodna/hatana ek taale ke andar hai.
+- versionCode 99 / 0.99.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 78 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+703 classes, sirf purani warnings. Saaf key grep: 0 hits.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

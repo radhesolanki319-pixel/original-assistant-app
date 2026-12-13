@@ -61,7 +61,11 @@ data class PluginSpec(
 
 object PluginStore {
 
-    private const val MAX_PLUGINS = 10
+    /** Jodna/hatana/padhna ek saath na takraye. */
+    val LOCK = Any()
+
+    const val MAX_PLUGINS = 10
+    private const val MAX_SCAN_FOLDERS = 100
     private const val MAX_TOOLS_PER_PLUGIN = 10
     private const val MAX_PROMPT_CHARS = 500
     private const val MAX_TOTAL_PROMPT_CHARS = 2_000
@@ -75,7 +79,11 @@ object PluginStore {
         val folders = root.listFiles { file -> file.isDirectory }
             ?.sortedBy { it.name }
             .orEmpty()
-        folders.take(MAX_PLUGINS).mapNotNull { folder ->
+        // Seema sahi pluginon par hai, folderon par nahi:
+        // pehle toote/khaali folder pehli 10 jagah kha jate
+        // the aur sahi plugin kabhi load hi nahi hota tha.
+        // Scan seema-band (100) taaki bheed thread na phasaye.
+        folders.take(MAX_SCAN_FOLDERS).mapNotNull { folder ->
             try {
                 val specFile = File(folder, "plugin.json")
                 // Badi file memory me laane se pehle hi mana —
@@ -85,7 +93,7 @@ object PluginStore {
             } catch (ignored: Throwable) {
                 null
             }
-        }
+        }.distinctBy { it.name }.take(MAX_PLUGINS)
     } catch (ignored: Throwable) {
         emptyList()
     }
@@ -335,19 +343,35 @@ class PluginInstallTool(context: Context) : Tool {
         val spec = PluginStore.parse(raw)
             ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
         return try {
-            val folder = File(PluginStore.dir(appContext), spec.name)
-            folder.mkdirs()
-            // Atomic likhai: pehle asthayi file, phir naam badlo.
-            val temp = File(folder, "plugin.json.tmp")
-            temp.writeText(raw)
-            val target = File(folder, "plugin.json")
-            if (!temp.renameTo(target)) {
-                target.writeText(raw)
-                temp.delete()
+            synchronized(PluginStore.LOCK) {
+                // Seema se zyada plugin likhkar "jud gaya"
+                // bolna jhooth tha — woh load hi nahi hota.
+                // Wahi naam dobara jodna (sudhar) chalega.
+                val existing = PluginStore.list(appContext)
+                if (existing.none { it.name == spec.name } &&
+                    existing.size >= PluginStore.MAX_PLUGINS
+                ) {
+                    return@synchronized "Zyada se zyada " +
+                        "${PluginStore.MAX_PLUGINS} plugin jud " +
+                        "sakte hain. Pehle ek hatao."
+                }
+                val folder = File(PluginStore.dir(appContext), spec.name)
+                folder.mkdirs()
+                // Atomic likhai: pehle asthayi file, phir naam
+                // badlo. Fail ho toh purana plugin bacha rahe,
+                // seedha likhkar use khaali nahi karenge.
+                val temp = File(folder, "plugin.json.tmp")
+                temp.writeText(raw)
+                val target = File(folder, "plugin.json")
+                if (!temp.renameTo(target)) {
+                    temp.delete()
+                    return@synchronized "Plugin '${spec.name}' " +
+                        "nahi juda: file nahi likhi gayi."
+                }
+                "Plugin '${spec.name}' jud gaya " +
+                    "(${spec.tools.size} tools). Agle message se " +
+                    "uske tools uplabdh honge."
             }
-            "Plugin '${spec.name}' jud gaya " +
-                "(${spec.tools.size} tools). Agle message se " +
-                "uske tools uplabdh honge."
         } catch (error: Throwable) {
             "Plugin rakhne me galti: " +
                 (error.message ?: error.javaClass.simpleName)
@@ -376,12 +400,18 @@ class PluginRemoveTool(context: Context) : Tool {
         val name = PluginStore.cleanName(ToolArgs.string(ToolArgs.parse(argsJson), "name"))
         if (name.isBlank()) return "Plugin ka naam batao."
         return try {
-            val folder = File(PluginStore.dir(appContext), name)
-            if (!folder.exists()) {
-                "Is naam ka plugin nahi hai."
-            } else {
-                folder.deleteRecursively()
-                "Plugin '$name' hat gaya."
+            synchronized(PluginStore.LOCK) {
+                val folder = File(PluginStore.dir(appContext), name)
+                if (!folder.exists()) {
+                    "Is naam ka plugin nahi hai."
+                } else if (folder.deleteRecursively() &&
+                    !folder.exists()
+                ) {
+                    "Plugin '$name' hat gaya."
+                } else {
+                    // Mitna fail ho toh "hat gaya" jhooth hoga.
+                    "Plugin '$name' poori tarah nahi hata."
+                }
             }
         } catch (error: Throwable) {
             "Plugin hatane me galti: " +
