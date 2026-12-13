@@ -136,7 +136,9 @@ class MemoryFiles(context: Context) {
         // jhootha ant na ban sake (restore ki hui file se).
         fun data(text: String): String = text.lineSequence()
             .filterNot {
-                it.contains("YAAD-DATA") || it.contains("SEEKH-DATA")
+                it.contains("YAAD-DATA") || it.contains("SEEKH-DATA") ||
+                    it.contains("GOAL-DATA") ||
+                    it.contains("PLUGIN-DATA")
             }
             .joinToString("\n")
         val block = StringBuilder()

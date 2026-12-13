@@ -302,6 +302,8 @@ object LearningStore {
                 "toh learning_add karo; zyada khoj " +
                 "learning_search se):\n" +
                 lines.replace("SEEKH-DATA", "").replace("YAAD-DATA", "")
+                    .replace("GOAL-DATA", "")
+                    .replace("PLUGIN-DATA", "")
                     .take(1_800) +
                 "\n[SEEKH-DATA KHATAM]"
         }

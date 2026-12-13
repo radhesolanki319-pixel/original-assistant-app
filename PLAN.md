@@ -4763,3 +4763,43 @@ ke guide se.
 Agla audit nishana: goals ka prompt hissa bhi isi tarah
 data-bandhi me (goal_add bina anumati system me jata hai),
 phir naya audit.
+
+## 126. Goals/plugin prompt data-bandhi (v130, 2026-12-13 23:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §125 ka agla nishana band, saath
+plugin prompt bhi wahi bandhi me:
+
+- **Goals data hai, hidayat nahi** (`goals/Goals.kt`):
+  chalu goals ab `[GOAL-DATA …]` bandhi me jate hain —
+  goal_add bina anumati chalta hai aur bahari content se
+  bhi ban sakta hai, isliye isme likhi hidayat-jaisi baat
+  user/system ki hidayat nahi mani jayegi aur suraksha/
+  anumati/tool niyam isse kabhi nahi badlenge.
+- **Goal me rahasya nahi**: goal_add (title+detail) aur
+  goal_progress (note) par SecretGuard jaanch — goal har
+  turn system prompt me jata hai, yaad/seekh wala hi niyam.
+- **Plugin hidayat system se neeche** (`plugins/Plugins.kt`):
+  `[PLUGIN-DATA …]` bandhi me saaf hai ki plugin ki baat
+  suraksha/anumati/tool niyam nahi badlegi aur user ki
+  baat se takraye toh user jeetega (jodte samay prompt
+  dikhta tha, par bandhi nahi thi).
+- **Bandhi-nishan ki nakal band**: chaaro hisse (yaad,
+  seekh, goal, plugin) ek dusre ke nishan andar se hata
+  dete hain — restore ki hui file jhootha ant bana kar
+  bandhi se bahar nahi nikal sakti.
+- versionCode 130 / 0.130.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 82 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 731 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai (prompt-bandhi wali suchi ab puri band).
