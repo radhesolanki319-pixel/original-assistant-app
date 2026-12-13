@@ -130,6 +130,9 @@ class AnthropicClient : ModelClient {
         // Stream kata / error aaya toh tool block aadha ho
         // sakta hai — woh kabhi nahi chalega.
         var streamCut = false
+        // Slow-drip jaal: ping aata rahe par jawab na badhe
+        // toh stream kata maana jayega (tool nahi chalega).
+        val stallGuard = StreamStallGuard()
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
@@ -145,6 +148,15 @@ class AnthropicClient : ModelClient {
                 )
             } ?: break
 
+            if (stallGuard.stalled()) {
+                if (text.isNotEmpty() || toolBlocks.isNotEmpty()) {
+                    streamCut = true
+                    break
+                }
+                throw ModelCallException(
+                    "Server jawab nahi de raha — stream rok diya gaya"
+                )
+            }
             streamChars += line.length
             if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
                 streamTruncated = true
@@ -192,12 +204,23 @@ class AnthropicClient : ModelClient {
                         "text_delta" -> {
                             val piece = delta["text"]?.jsonPrimitive?.contentOrNull
                             if (!piece.isNullOrEmpty()) {
+                                stallGuard.progressed()
                                 text.append(piece)
                                 onDelta(piece)
                             }
                         }
+                        "thinking_delta" -> {
+                            val piece = delta["thinking"]
+                                ?.jsonPrimitive?.contentOrNull
+                            if (!piece.isNullOrEmpty()) {
+                                stallGuard.progressed()
+                            }
+                        }
                         "input_json_delta" -> {
                             val piece = delta["partial_json"]?.jsonPrimitive?.contentOrNull
+                            if (!piece.isNullOrEmpty()) {
+                                stallGuard.progressed()
+                            }
                             if (!piece.isNullOrEmpty() &&
                                 (index in toolBlocks ||
                                     toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)

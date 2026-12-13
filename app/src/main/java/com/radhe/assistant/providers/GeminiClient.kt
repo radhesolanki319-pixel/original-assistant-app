@@ -136,6 +136,9 @@ class GeminiClient : ModelClient {
         // Stream kata / error aaya toh aage ke tool call
         // chhoote ho sakte hain — aadhi yojana nahi chalegi.
         var streamCut = false
+        // Slow-drip jaal: tukde aate rahein par jawab na badhe
+        // toh stream kata maana jayega (tool nahi chalega).
+        val stallGuard = StreamStallGuard()
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
@@ -151,6 +154,15 @@ class GeminiClient : ModelClient {
                 )
             } ?: break
 
+            if (stallGuard.stalled()) {
+                if (text.isNotEmpty() || toolCalls.isNotEmpty()) {
+                    streamCut = true
+                    break
+                }
+                throw ModelCallException(
+                    "Server jawab nahi de raha — stream rok diya gaya"
+                )
+            }
             streamChars += line.length
             if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
                 streamTruncated = true
@@ -196,10 +208,19 @@ class GeminiClient : ModelClient {
                 ?.get("parts") as? JsonArray) ?: continue
             for (element in parts) {
                 val part = element as? JsonObject ?: continue
-                // Soch wala hissa chat me nahi dikhana.
-                if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) continue
+                // Soch wala hissa chat me nahi dikhana, par
+                // soch chal rahi hai — pragati maano.
+                if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
+                    val thought = part["text"]
+                        ?.jsonPrimitive?.contentOrNull
+                    if (!thought.isNullOrEmpty()) {
+                        stallGuard.progressed()
+                    }
+                    continue
+                }
                 part["text"]?.jsonPrimitive?.contentOrNull?.let { piece ->
                     if (piece.isNotEmpty()) {
+                        stallGuard.progressed()
                         text.append(piece)
                         onDelta(piece)
                     }
@@ -207,6 +228,7 @@ class GeminiClient : ModelClient {
                 (part["functionCall"] as? JsonObject)?.let { callObject ->
                     val name = callObject["name"]?.jsonPrimitive?.contentOrNull
                     if (!name.isNullOrBlank()) {
+                        stallGuard.progressed()
                         // args object na ho (suchi/shabd) toh
                         // khaali args se tool chalana galat hai —
                         // maang invalid nishan ke saath rehti

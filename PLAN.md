@@ -3783,3 +3783,46 @@ Phone saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana (verified, bache hue): slow-drip server
 par callTimeout nahi (readTimeout har tukde par taaza ho
 jata hai), aadha session import par dohra retry.
+
+## 107. Slow-drip stream jaal + aadha import rollback (v111, 2026-12-13 13:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §106 ke dono bache audit nishane
+band kiye:
+
+- **Slow-drip server stream nahi phansayega**
+  (`providers/ModelClient.kt` `StreamStallGuard`, teeno
+  client): readTimeout har tukde par taaza ho jata hai,
+  isliye server sirf keepalive/ping bhejta rahe toh stream
+  kabhi nahi rukti thi aur turn agent-taale samet phansa
+  rehta tha (chat me 20 minute tak). Ab asal pragati
+  (jawab/tool/soch ka tukda) ginati hai: 5 minute koi
+  pragati na ho toh stream kata maana jata hai — text aa
+  chuka ho toh wohi jawab + kata-note, aadha tool kabhi
+  nahi chalega, kuch na aaya ho toh imaandar galti (retry/
+  backup raasta khula). Seema khaamoshi wale readTimeout
+  jitni hi hai, isliye asal lambi soch (reasoning/thought/
+  thinking tukde pragati gine jate hain) par naya nuksan
+  nahi.
+- **Aadha session import dohra nahi banega**
+  (`memory/SessionStore.kt`): pehle beech wala session fail
+  ho toh pehle bane session reh jate the aur galti chhup
+  kar "import nahi hua" banti thi — dobara chalane par wahi
+  baatcheet dohari ban jati thi. Cancel par bhi yahi hota
+  tha. Ab is baar bane saare session galti/cancel par
+  NonCancellable safai me mit jate hain; import ya toh
+  poora, ya bilkul nahi.
+- versionCode 111 / 0.111.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 710 classes, sirf purani warnings.
+Stall guard ka alag test pass (taaza=nahi atka, seema
+baad=atka, pragati par reset). Saaf key grep: 0 hits.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

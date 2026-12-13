@@ -203,6 +203,9 @@ class OpenAiClient : ModelClient {
         // Stream beech me kata / server error aaya toh tool
         // maang aadhi ho sakti hai — woh kabhi nahi chalegi.
         var streamCut = false
+        // Slow-drip jaal: keepalive aata rahe par jawab na
+        // badhe toh stream kata maana jayega (tool nahi chalega).
+        val stallGuard = StreamStallGuard()
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
@@ -220,6 +223,17 @@ class OpenAiClient : ModelClient {
                 )
             } ?: break
 
+            if (stallGuard.stalled()) {
+                if (text.isNotEmpty() || toolCalls.isNotEmpty() ||
+                    reasoning.isNotBlank()
+                ) {
+                    streamCut = true
+                    break
+                }
+                throw ModelCallException(
+                    "Server jawab nahi de raha — stream rok diya gaya"
+                )
+            }
             streamChars += line.length
             if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
                 streamTruncated = true
@@ -274,6 +288,7 @@ class OpenAiClient : ModelClient {
 
             contentText(delta["content"])?.let { piece ->
                 if (piece.isNotEmpty()) {
+                    stallGuard.progressed()
                     text.append(piece)
                     onDelta(piece)
                 }
@@ -282,15 +297,22 @@ class OpenAiClient : ModelClient {
             if (delta["content"] == null) {
                 contentText(delta["text"])?.let { piece ->
                     if (piece.isNotEmpty()) {
+                        stallGuard.progressed()
                         text.append(piece)
                         onDelta(piece)
                     }
                 }
             }
             contentText(delta["reasoning_content"])
-                ?.let { reasoning.append(it) }
+                ?.let {
+                    if (it.isNotEmpty()) stallGuard.progressed()
+                    reasoning.append(it)
+                }
             contentText(delta["reasoning"])
-                ?.let { reasoning.append(it) }
+                ?.let {
+                    if (it.isNotEmpty()) stallGuard.progressed()
+                    reasoning.append(it)
+                }
 
             (delta["tool_calls"] as? JsonArray)?.forEach { element ->
                 val callObject = element as? JsonObject ?: return@forEach
@@ -302,9 +324,11 @@ class OpenAiClient : ModelClient {
                 callObject["id"]?.jsonPrimitive?.contentOrNull?.let { builder.id = it }
                 val function = callObject["function"] as? JsonObject
                 function?.get("name")?.jsonPrimitive?.contentOrNull?.let {
+                    if (it.isNotEmpty()) stallGuard.progressed()
                     builder.name.append(it)
                 }
                 function?.get("arguments")?.jsonPrimitive?.contentOrNull?.let {
+                    if (it.isNotEmpty()) stallGuard.progressed()
                     builder.arguments.append(it)
                 }
             }

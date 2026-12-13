@@ -320,6 +320,12 @@ class SessionStore(context: Context) {
         var sessionCount = 0
         var messageCount = 0
         val sessionLimit = minOf(sessions.length(), MAX_EXPORT_SESSIONS)
+        // Aadha import = dohra import ka jaal: beech me galti
+        // ya cancel ho toh is baar bane saare session saaf
+        // honge, warna "import nahi hua" sunkar dobara chalane
+        // par pehle wale session dohre ban jayenge.
+        val importedIds = mutableListOf<Long>()
+        try {
         for (index in 0 until sessionLimit) {
             if (messageCount >= MAX_IMPORT_MESSAGES) break
             val session = sessions.optJSONObject(index) ?: continue
@@ -366,22 +372,27 @@ class SessionStore(context: Context) {
                     updatedAt = updatedAt
                 )
             )
-            try {
-                for (message in clean) {
-                    dao.insertMessage(message.copy(sessionId = newId))
-                }
-            } catch (error: Throwable) {
-                try {
-                    withContext(NonCancellable) {
-                        dao.deleteMessages(newId)
-                        dao.deleteSession(newId)
-                    }
-                } catch (ignored: Throwable) {
-                }
-                throw error
+            importedIds.add(newId)
+            for (message in clean) {
+                dao.insertMessage(message.copy(sessionId = newId))
             }
             sessionCount++
             messageCount += clean.size
+        }
+        } catch (error: Throwable) {
+            try {
+                withContext(NonCancellable) {
+                    for (id in importedIds) {
+                        try {
+                            dao.deleteMessages(id)
+                            dao.deleteSession(id)
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+            throw error
         }
         sessionCount to messageCount
     }

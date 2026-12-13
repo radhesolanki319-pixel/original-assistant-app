@@ -16,6 +16,32 @@ interface ModelClient {
     ): ChatResult
 }
 
+/**
+ * Slow-drip jaal: readTimeout har tukde par taaza ho jata hai,
+ * isliye server sirf keepalive/ping bhejta rahe toh stream
+ * kabhi nahi rukti aur turn (agent taala samet) phansa rehta
+ * hai. Yeh jaal asal pragati (jawab/tool/soch ka tukda) ginata
+ * hai — seema tak koi pragati na ho toh stream kata maana
+ * jayega. Seema wahi hai jo khaamoshi par readTimeout deta
+ * hai, isliye asal lambi soch par naya nuksan nahi.
+ */
+class StreamStallGuard(
+    private val stallLimitMs: Long = STALL_LIMIT_MS
+) {
+    private var lastProgressMs = System.currentTimeMillis()
+
+    fun progressed() {
+        lastProgressMs = System.currentTimeMillis()
+    }
+
+    fun stalled(): Boolean =
+        System.currentTimeMillis() - lastProgressMs > stallLimitMs
+
+    companion object {
+        const val STALL_LIMIT_MS = 300_000L
+    }
+}
+
 /** Provider ka prakar — taar (wire) ka andaaz tay karta hai. */
 enum class ProviderKind(val id: String, val label: String) {
     OPENAI_COMPAT("openai", "OpenAI-compatible"),
