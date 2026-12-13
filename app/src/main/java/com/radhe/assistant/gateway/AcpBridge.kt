@@ -4,6 +4,8 @@ import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -36,6 +38,11 @@ object AcpBridge {
 
     private val sessions = ConcurrentHashMap.newKeySet<String>()
 
+    /** Sirf ACP se chale turn — cancel inhi ko rokega, user ki
+     *  chat ya cron ka turn kabhi nahi (pehle global cancel
+     *  dusro ka chalta turn bhi maar sakta tha). */
+    private val activeJobs = ConcurrentHashMap.newKeySet<Job>()
+
     /** JSON-RPC request ka jawab JSON text me. Kabhi exception nahi. */
     fun handle(context: Context, body: String): String {
         val request = try {
@@ -52,13 +59,17 @@ object AcpBridge {
         val params = request.optJSONObject("params") ?: JSONObject()
         return try {
             when (method) {
-                "initialize" -> result(id, initializeResult())
+                "initialize" -> result(id, initializeResult(context))
                 "session/new" -> result(id, newSession())
                 "session/prompt" -> prompt(context, id, params)
                 "session/cancel" -> {
-                    try {
-                        AssistantApp.from(context).agent.cancelCurrent()
-                    } catch (ignored: Throwable) {
+                    // Sirf ACP ke apne turn rukein — chat/cron ka
+                    // chalta turn isse kabhi nahi marega.
+                    for (job in activeJobs) {
+                        try {
+                            job.cancel()
+                        } catch (ignored: Throwable) {
+                        }
                     }
                     result(id, JSONObject())
                 }
@@ -71,7 +82,7 @@ object AcpBridge {
         }
     }
 
-    private fun initializeResult(): JSONObject = JSONObject()
+    private fun initializeResult(context: Context): JSONObject = JSONObject()
         .put("protocolVersion", 1)
         .put(
             "agentCapabilities", JSONObject()
@@ -85,14 +96,29 @@ object AcpBridge {
         )
         .put(
             "agentInfo", JSONObject()
-                .put("name", "assistant")
-                .put("title", "Assistant (original native agent)")
-                .put("version", "0.14.0")
+                .put("name", "jenna")
+                .put("title", "Jenna (original native agent)")
+                // Asal version — pehle purana "0.14.0" atka tha.
+                .put(
+                    "version",
+                    try {
+                        context.packageManager
+                            .getPackageInfo(context.packageName, 0)
+                            .versionName ?: "anjaan"
+                    } catch (ignored: Throwable) {
+                        "anjaan"
+                    }
+                )
         )
         .put("authMethods", JSONArray())
 
     private fun newSession(): JSONObject {
-        if (sessions.size >= MAX_SESSIONS) sessions.clear()
+        // Seema par ek purana session hate, saare nahi — pehle
+        // clear() chalte clients ke session bhi tod deta tha.
+        while (sessions.size >= MAX_SESSIONS) {
+            val oldest = sessions.firstOrNull() ?: break
+            sessions.remove(oldest)
+        }
         val sessionId = UUID.randomUUID().toString()
         sessions.add(sessionId)
         return JSONObject().put("sessionId", sessionId)
@@ -104,7 +130,9 @@ object AcpBridge {
         params: JSONObject
     ): String {
         val sessionId = params.optString("sessionId")
-        if (sessionId.isNotBlank() && sessionId !in sessions) {
+        // Session lazmi hai — khaali sessionId pehle bina
+        // session/new ke bhi turn chala deta tha.
+        if (sessionId.isBlank() || sessionId !in sessions) {
             return error(
                 id, -32602,
                 "Session nahi mila — pehle session/new karo."
@@ -118,7 +146,15 @@ object AcpBridge {
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    app.agent.reply(text) { }
+                    // Apna job darj karo taaki session/cancel
+                    // sirf isi turn ko roke.
+                    val job = currentCoroutineContext()[Job]
+                    if (job != null) activeJobs.add(job)
+                    try {
+                        app.agent.reply(text) { }
+                    } finally {
+                        if (job != null) activeJobs.remove(job)
+                    }
                 }
             }
         } catch (error: CancellationException) {
@@ -137,14 +173,19 @@ object AcpBridge {
 
     /** ACP prompt tukdo ki suchi hoti hai; saada string bhi chalega. */
     private fun promptText(params: JSONObject): String {
-        val asString = params.optString("prompt")
-        if (asString.isNotBlank()) return asString.take(MAX_PROMPT_CHARS)
-        val blocks = params.optJSONArray("prompt") ?: return ""
+        // optString() JSONArray ko bhi uske JSON text me badal
+        // deta hai — pehle tukdo wali prompt model ko kachcha
+        // JSON bankar jati thi. Kism pehle jaancho.
+        val raw = params.opt("prompt")
+        if (raw is String && raw.isNotBlank()) {
+            return raw.take(MAX_PROMPT_CHARS)
+        }
+        val blocks = raw as? JSONArray ?: return ""
         val parts = mutableListOf<String>()
         for (i in 0 until minOf(blocks.length(), 100)) {
             val block = blocks.optJSONObject(i) ?: continue
             if (block.optString("type") == "text") {
-                val text = block.optString("text")
+                val text = block.opt("text") as? String ?: continue
                 if (text.isNotBlank()) parts.add(text)
             }
         }

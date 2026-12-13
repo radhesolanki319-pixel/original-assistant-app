@@ -5200,3 +5200,44 @@ build lagne par screen vision parakh (§128). Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 136. ACP darwaze ke jaal (v140, 2026-12-14 03:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(AcpBridge 2026-12-12 se waisa hi tha; Kanban screen/store
+bhi dekhe — unme pakki galti nahi mili).
+
+- **Prompt tukde kachcha JSON bante the**
+  (`gateway/AcpBridge.kt`): `optString("prompt")` JSONArray
+  ko bhi uske JSON text me badal deta hai, isliye ACP ki
+  asal tukdo-wali prompt kabhi padhi hi nahi jati thi —
+  model ko `[{"type":"text",...}]` kachcha JSON jata tha.
+  Ab kism pehle jaanchi jati hai; text tukda bhi sirf asal
+  string ho tabhi liya jata hai.
+- **Cancel dusro ka turn maar sakta tha**: session/cancel
+  global `cancelCurrent()` bulata tha — user ki chat ya
+  cron ka chalta turn bhi mar sakta tha. Ab ACP apne turn
+  ka job darj rakhta hai, cancel sirf wahi rokta hai.
+- **Session lazmi**: khaali sessionId par bhi turn chal
+  jata tha (session/new bina). Ab saaf mana.
+- **Seema par saare session nahi tootte**: 64 session par
+  `clear()` chalte clients ke session bhi tod deta tha —
+  ab ek purana hat-ta hai.
+- **Pehchan asal**: initialize me naam "assistant" aur
+  purana version "0.14.0" atka tha — ab Jenna + app ka
+  asal version.
+- versionCode 140 / 0.140.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 738 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128). Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.
