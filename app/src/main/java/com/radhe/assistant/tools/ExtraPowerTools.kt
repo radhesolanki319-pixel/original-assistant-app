@@ -560,7 +560,13 @@ class DownloadFileTool(private val context: Context) : Tool {
                 target.parentFile?.mkdirs()
             } catch (ignored: Throwable) {
             }
-            val part = File(target.parentFile, target.name + ".part")
+            // Pakka .part naam pehle se padi usi naam ki file ko
+            // chup-chaap mita deta tha — khaali tmp naam pakdo
+            // (write_file wala hi jaal).
+            val part = WorkspaceFileLock.uniqueTmp(
+                target.parentFile, target.name + ".part"
+            ) ?: return null to "Asthayi file nahi bani — " +
+                "download nahi hua."
             var total = 0L
             var tooBig = false
             body.byteStream().use { input ->

@@ -359,16 +359,37 @@ class AnthropicClient : ModelClient {
                 }
             }
             putJsonArray("messages") {
-                for (message in messages) {
+                var index = 0
+                while (index < messages.size) {
+                    val message = messages[index]
+                    index++
                     when (message.role) {
                         "system" -> Unit
-                        "tool" -> addJsonObject {
-                            put("role", "user")
-                            putJsonArray("content") {
-                                addJsonObject {
-                                    put("type", "tool_result")
-                                    put("tool_use_id", message.toolCallId ?: "")
-                                    put("content", message.content)
+                        "tool" -> {
+                            // Anthropic niyam: ek assistant turn ke
+                            // SAARE tool_result ek hi agle user
+                            // message me — alag-alag bhejne par
+                            // parallel tool call par 400 aata tha.
+                            val results = mutableListOf(message)
+                            while (index < messages.size &&
+                                messages[index].role == "tool"
+                            ) {
+                                results.add(messages[index])
+                                index++
+                            }
+                            addJsonObject {
+                                put("role", "user")
+                                putJsonArray("content") {
+                                    for (result in results) {
+                                        addJsonObject {
+                                            put("type", "tool_result")
+                                            put(
+                                                "tool_use_id",
+                                                result.toolCallId ?: ""
+                                            )
+                                            put("content", result.content)
+                                        }
+                                    }
                                 }
                             }
                         }

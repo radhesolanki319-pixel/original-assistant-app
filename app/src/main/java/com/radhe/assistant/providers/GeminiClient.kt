@@ -329,20 +329,38 @@ class GeminiClient : ModelClient {
                 }
             }
             putJsonArray("contents") {
-                for (message in messages) {
+                var index = 0
+                while (index < messages.size) {
+                    val message = messages[index]
+                    index++
                     when (message.role) {
                         "system" -> Unit
-                        "tool" -> addJsonObject {
-                            put("role", "user")
-                            putJsonArray("parts") {
-                                addJsonObject {
-                                    putJsonObject("functionResponse") {
-                                        put(
-                                            "name",
-                                            toolNamesById[message.toolCallId] ?: "tool"
-                                        )
-                                        putJsonObject("response") {
-                                            put("result", message.content)
+                        "tool" -> {
+                            // Ek turn ke saare functionResponse ek
+                            // hi user content me (Anthropic wala
+                            // hi niyam; parallel call surakshit).
+                            val results = mutableListOf(message)
+                            while (index < messages.size &&
+                                messages[index].role == "tool"
+                            ) {
+                                results.add(messages[index])
+                                index++
+                            }
+                            addJsonObject {
+                                put("role", "user")
+                                putJsonArray("parts") {
+                                    for (result in results) {
+                                        addJsonObject {
+                                            putJsonObject("functionResponse") {
+                                                put(
+                                                    "name",
+                                                    toolNamesById[result.toolCallId]
+                                                        ?: "tool"
+                                                )
+                                                putJsonObject("response") {
+                                                    put("result", result.content)
+                                                }
+                                            }
                                         }
                                     }
                                 }

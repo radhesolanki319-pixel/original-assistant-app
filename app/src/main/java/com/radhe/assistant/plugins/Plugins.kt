@@ -4,6 +4,7 @@ import android.content.Context
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.UrlGuard
+import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import okhttp3.MediaType.Companion.toMediaType
@@ -349,6 +350,32 @@ class PluginInstallTool(context: Context) : Tool {
         }
         val spec = PluginStore.parse(raw)
             ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
+        // Dusri anumati asal roop par: pehle dabbe me sirf URL
+        // dikhta tha — plugin ka prompt har turn system prompt
+        // me ghusta hai aur tool pate bhi chhupe rehte the.
+        // Ab pura prompt + har tool ka pata dikha kar haan lo;
+        // toolKey null = "ek baar haan" yaad bhi nahi chalegi.
+        val detail = buildString {
+            append("Plugin: ").append(spec.name)
+            if (spec.description.isNotBlank()) {
+                append("\n").append(spec.description)
+            }
+            append("\n\nHar baat-cheet me ghusne wali hidayat:\n")
+            append(spec.prompt.ifBlank { "(koi nahi)" })
+            append("\n\nTools:")
+            if (spec.tools.isEmpty()) append(" (koi nahi)")
+            for (tool in spec.tools) {
+                append("\n- ").append(tool.tool)
+                    .append(" -> ").append(tool.url)
+            }
+        }
+        if (!ApprovalGate.request(
+                "Plugin ka asal roop — jodu?", detail
+            )
+        ) {
+            return "Plugin nahi joda — asal roop par anumati " +
+                "nahi mili."
+        }
         return try {
             synchronized(PluginStore.LOCK) {
                 // Seema se zyada plugin likhkar "jud gaya"

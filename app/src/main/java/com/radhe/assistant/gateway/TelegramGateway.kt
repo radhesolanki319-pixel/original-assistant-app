@@ -151,12 +151,22 @@ object TelegramGateway {
         update: JSONObject
     ) {
         val message = update.optJSONObject("message") ?: return
-        val chatId = message.optJSONObject("chat")?.optLong("id", 0L) ?: 0L
+        val chat = message.optJSONObject("chat")
+        val chatId = chat?.optLong("id", 0L) ?: 0L
+        // Sirf private chat: group me pairing ho jaye toh poora
+        // group malik ban jata tha (har sadasya agent chala
+        // sakta tha). Group/channel se kuch nahi chalega.
+        if (chat?.optString("type", "") != "private") return
         val text = message.optString("text", "").trim()
             .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
         if (chatId == 0L || text.isBlank()) return
 
         val settings = AssistantApp.from(context).settings
+        // Purani group-pairing (negative id) khud saaf — warna
+        // private me dobara pair hi nahi hoga.
+        if (settings.telegramAllowedChatId < 0L) {
+            settings.telegramAllowedChatId = 0L
+        }
         val allowed = settings.telegramAllowedChatId
 
         if (allowed == 0L) {

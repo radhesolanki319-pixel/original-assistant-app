@@ -40,7 +40,11 @@ class KeyVault(context: Context) {
         // kahin chhote hote hain. Kata hua rahasya rakhna
         // galat hota, isliye pura mana.
         if (secret.trim().length > MAX_SECRET_CHARS) return false
-        return try {
+        // Ek saajha taala: alag-alag KeyVault instance ek saath
+        // pehli chaabi banayein toh dusri pehli ko badal kar
+        // pehle slot ka rahasya hamesha ke liye band kar deti
+        // thi; clear ke baad put rahasya zinda bhi kar sakta tha.
+        return synchronized(LOCK) { try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey())
             val encrypted = cipher.doFinal(secret.trim().toByteArray(Charsets.UTF_8))
@@ -52,11 +56,14 @@ class KeyVault(context: Context) {
             // Tijori band na ho toh bhi app chalti rahegi; key save
             // nahi hogi aur Settings me khaali dikhegi — imaandar halat.
             false
-        }
+        } }
     }
 
     /** Key padho (decrypt karke). Na mile ya galti ho toh khaali. */
-    fun get(slot: String = SLOT_MAIN): String {
+    fun get(slot: String = SLOT_MAIN): String =
+        synchronized(LOCK) { getLocked(slot) }
+
+    private fun getLocked(slot: String): String {
         return try {
             val cipherText = prefs.getString(cipherKey(slot), null) ?: return ""
             val iv = prefs.getString(ivKey(slot), null) ?: return ""
@@ -87,7 +94,7 @@ class KeyVault(context: Context) {
      * wajah se tijori me bacha reh jata tha). Natija sach:
      * mita toh true.
      */
-    fun clear(slot: String): Boolean = try {
+    fun clear(slot: String): Boolean = synchronized(LOCK) { try {
         prefs.edit()
             .remove(cipherKey(slot))
             .remove(ivKey(slot))
@@ -95,7 +102,7 @@ class KeyVault(context: Context) {
             prefs.getString(cipherKey(slot), null).isNullOrEmpty()
     } catch (ignored: Throwable) {
         false
-    }
+    } }
 
     fun hasSecret(slot: String = SLOT_MAIN): Boolean =
         !prefs.getString(cipherKey(slot), null).isNullOrEmpty()
@@ -128,6 +135,7 @@ class KeyVault(context: Context) {
     }
 
     companion object {
+        private val LOCK = Any()
         const val SLOT_MAIN = "main"
         const val SLOT_BACKUP = "backup"
         const val SLOT_TELEGRAM = "telegram"

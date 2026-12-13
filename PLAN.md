@@ -3990,3 +3990,57 @@ Kotlin yaad-jaal saath hai. CI APK push ke baad.
 jawab dohra/card wala masla theek hua ya nahi, purani
 photo. Phone saboot par fix pehle; UI badlav sirf user
 ke guide se.
+
+## 111. Parallel tool natija + plugin asal-roop anumati + Telegram private-only (v115, 2026-12-13 15:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen hisso ke audit se verified
+jaal band kiye:
+
+- **Parallel tool call Anthropic/Gemini par nahi tootega**
+  (`providers/AnthropicClient.kt`, `providers/GeminiClient.kt`):
+  ek turn ke saare tool natije pehle alag-alag user message
+  me jate the — Anthropic niyam hai saare `tool_result` ek
+  hi agle message me, warna 400. Model ek saath 2+ tool
+  bulaye toh tool chalne ke BAAD turn fail hota tha. Ab
+  lagatar tool natije ek message me judte hain, kram waisa hi.
+- **Plugin asal roop dikha kar judta hai**
+  (`plugins/Plugins.kt`): pehle anumati dabbe me sirf URL
+  dikhta tha, par plugin ka prompt har turn system prompt me
+  ghusta hai aur tool pate chhupe rehte the. Ab laane ke baad
+  dusra dabba pura prompt + har tool ka pata dikhata hai;
+  "ek baar haan" yaad is par nahi chalti, na mile toh nahi judta.
+- **Telegram sirf private chat** (`gateway/TelegramGateway.kt`):
+  group me pairing ho jaye toh poora group malik ban jata tha
+  (har sadasya agent chala sakta tha). Ab group/channel se
+  pairing ya command nahi chalega; purani group-pairing
+  (negative id) khud saaf hokar private me dobara pair hogi.
+- **Tijori par ek saajha taala** (`core/KeyVault.kt`): alag
+  instance ek saath pehli chaabi banayein toh dusri pehli ko
+  badal kar pehle slot ka rahasya hamesha band kar sakti thi;
+  clear ke baad put rahasya zinda bhi kar sakta tha. Ab
+  put/get/clear ek hi companion taale me hain.
+- **Chhote jaal**: `browser_type` ki 200/4000 seema ab run()
+  me bhi (pehle sirf anumati-saransh me thi — hadd se bada
+  text bina dikhe bhar jata tha); `browser_read` ke PATA me
+  query/fragment nahi (token ho sakta hai); `download_file`
+  pakka `.part` naam nahi leta (usi naam ki purani file
+  chup-chaap mit jati thi) — khaali tmp naam pakadta hai.
+- versionCode 115 / 0.115.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 715 classes, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (verified, bache hue): Gemini
+thoughtSignature echo, tool chalne ke baad cancel par
+history me nishan (dohra side-effect rok), bade jawab par
+tidyReply seema, Slack polling me 20-se-zyada message
+kho jana, gateway mar jaye toh service se dobara uthana,
+browser_read par anumati.

@@ -368,7 +368,7 @@ class BrowserReadTool : Tool {
                 }
                 items.push((items.length+1)+'. '+label.slice(0,80)+dest);
               }
-              return 'PAGE: '+(document.title||'')+'\nPATA: '+location.href+
+              return 'PAGE: '+(document.title||'')+'\nPATA: '+(location.origin+location.pathname)+
                      '\n\n'+text+'\n\nCLICK KARNE LAYAK:\n'+items.join('\n');
             })()
         """.trimIndent()
@@ -465,6 +465,14 @@ class BrowserTypeTool : Tool {
         val field = ToolArgs.string(args, "field").trim()
         val value = ToolArgs.string(args, "value")
         val submit = ToolArgs.bool(args, "submit")
+        // Seema run() me bhi: pehle sirf anumati-saransh me thi,
+        // hadd se bada text dabbe me bina dikhe bhar jata tha.
+        if (field.length > 200) {
+            return "Dabbe ki pehchan hadd se badi hai (200 akshar seema)."
+        }
+        if (value.length > 4_000) {
+            return "Bharne wala text hadd se bada hai (4000 akshar seema)."
+        }
         val js = """
             (function(){
               $JS_PRIVATE_HOST
