@@ -5019,3 +5019,52 @@ band-chalu dobara. Phone saboot par fix pehle; UI
 badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai (screen-vision wali suchi ab band).
+
+## 132. Lambi baatcheet seema asal me + awaaz fail se wapsi (v136, 2026-12-14 01:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit — purane, kam chhue
+hisse (ContextCompressor 2026-12-10 se, VoiceEngine
+2026-12-11 se waisa hi tha). Antigravity headless me anumati
+par atka, kaam khud ke audit par hua.
+
+- **48k seema asal me lagti hi nahi thi**
+  (`memory/ContextCompressor.kt`): taaza hissa hamesha
+  ginati se 16 turn rehta tha, har turn 8k tak kata —
+  akele taaza hisse hi 128k akshar tak model ko ja sakte
+  the. Aur 16 ya kam par bahut lambe message hon toh
+  saar banta hi nahi tha (size wali shart). Ab taaza
+  hissa akshar-budget se bandhta hai (saar ki jagah
+  chhod kar), kam se kam aakhri 4 turn hamesha, aur
+  taaza hissa assistant se shuru ho toh woh turn saar
+  me jata hai (pehle woh aage kat kar chup-chaap gayab
+  ho jata tha). Tier 1 saar bhi apni 6k seema ke andar
+  rehta hai (pehle ek line aage nikal jata tha).
+- **Awaaz fail hamesha ke liye thi**
+  (`voice/VoiceEngine.kt`): TTS engine ek baar fail ho
+  jaye toh app band kiye bina awaaz kabhi wapas nahi
+  aati thi — user setting theek kar le tab bhi nahi.
+  Ab 60 second baad ek koshish phir hoti hai. Engine
+  bante-bante gire toh pending saaf (isSpeaking hamesha
+  sach nahi dikhayega). Mara hua engine bolne se mana
+  kare toh "bol rahi hu" ka jhooth nahi — wajah saaf.
+- versionCode 136 / 0.136.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** compressor ka alag test pass (10x9k aur
+40x9k dono 48k seema ke andar, chhoti baat poori,
+40x2k par taaza 16 user se shuru, Tier 1 saar 6k ke
+andar). Saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar,
+.compile-jars) compile — 0 error, 737 classes, sirf
+purani warnings. Saaf key grep: 0 hits. CI APK push
+ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128) aur
+awaaz: TTS band karke bolna, phir chalu karke ek
+minute baad phir bolna. Phone saboot par fix pehle;
+UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

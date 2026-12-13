@@ -32,8 +32,46 @@ object ContextCompressor {
         if (turns.isEmpty()) return null
         val capped = cap(turns)
         val total = capped.sumOf { it.content.length }
-        if (total <= maxChars || capped.size <= keepRecent) return null
-        return Split(capped.dropLast(keepRecent), capped.takeLast(keepRecent))
+        if (total <= maxChars) return null
+        // Taaza hissa ginati se nahi, akshar-seema se bandho:
+        // pehle hamesha 16 taaza turn poore jate the — har turn
+        // 8k tak kata hota hai, isliye akele taaza hisse hi
+        // 128k akshar tak ja sakte the aur 48k ki seema asal me
+        // lagti hi nahi thi. Kam par bahut lambe message
+        // (16 ya usse kam turn) par toh saar banta hi nahi tha.
+        // Saar ke liye jagah chhod kar peeche se utne hi turn
+        // rakho jitne seema me aayein; kam se kam aakhri kuch
+        // turn hamesha rahenge (woh bhi seema ke andar hain —
+        // 4 x 8k = 32k < 48k).
+        val budget = (maxChars - MAX_SUMMARY_CHARS)
+            .coerceAtLeast(MAX_SINGLE_CHARS)
+        val minKeep = minOf(MIN_KEEP_RECENT, keepRecent, capped.size)
+        var keep = 0
+        var keptChars = 0
+        for (index in capped.indices.reversed()) {
+            if (keep >= keepRecent) break
+            val length = capped[index].content.length
+            if (keep >= minKeep && keptChars + length > budget) break
+            keptChars += length
+            keep++
+        }
+        // Saar wala hissa khaali na rahe — seema se zyada hai
+        // toh kuch purana saar me jana hi chahiye.
+        if (keep >= capped.size && capped.size > 1) {
+            keep = capped.size - 1
+        }
+        var recent = capped.takeLast(keep)
+        // Taaza hissa assistant se shuru ho toh woh turn aage
+        // jaakar waise bhi kat jata tha (pehla message user
+        // chahiye) — use saar wale hisse me daal do taaki
+        // uski baat saar me bachi rahe, chup-chaap gayab na ho.
+        if (recent.size > minKeep &&
+            recent.first().role != "user" &&
+            recent.any { it.role == "user" }
+        ) {
+            recent = recent.dropWhile { it.role != "user" }
+        }
+        return Split(capped.dropLast(recent.size), recent)
     }
 
     /** Tier 1 saar — har purane turn ki pehli saaf line. */
@@ -44,12 +82,16 @@ object ContextCompressor {
                 "zaroorat pade toh memory_search se khojo):"
         )
         for (turn in older) {
-            if (summary.length >= MAX_SUMMARY_CHARS) break
             val who = if (turn.role == "user") "User" else "Assistant"
             val line = turn.content.replace(Regex("\\s+"), " ")
                 .trim().take(SUMMARY_LINE_CHARS)
-            if (line.isNotBlank()) summary.append("\n- ").append(who)
-                .append(": ").append(line)
+            if (line.isBlank()) continue
+            // Seema asal me bandho — pehle jaanch append se
+            // pehle hoti thi, isliye saar seema se ek line
+            // aage nikal jata tha.
+            val entry = "\n- $who: $line"
+            if (summary.length + entry.length > MAX_SUMMARY_CHARS) break
+            summary.append(entry)
         }
         return summary.toString()
     }
@@ -80,4 +122,5 @@ object ContextCompressor {
     private const val MAX_SUMMARY_CHARS = 6_000
     private const val SUMMARY_LINE_CHARS = 160
     private const val KEEP_RECENT = 16
+    private const val MIN_KEEP_RECENT = 4
 }

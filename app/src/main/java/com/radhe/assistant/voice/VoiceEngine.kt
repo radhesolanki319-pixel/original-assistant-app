@@ -24,23 +24,38 @@ object VoiceEngine {
     private var pending: String? = null
 
     /** Engine ek baar fail ho jaye toh wajah imaandari se batao,
-     *  hamesha "taiyaar ho rahi hai" nahi. */
+     *  hamesha "taiyaar ho rahi hai" nahi. Par fail hamesha ke
+     *  liye bhi nahi: user TTS setting theek kar le ya engine
+     *  pal bhar atka ho, toh thodi der baad ek koshish phir
+     *  hogi — pehle app band kiye bina awaaz kabhi wapas
+     *  aati hi nahi thi. */
     @Volatile
-    private var failed = false
+    private var failedAtMs = 0L
 
     /** Jawab bolo. Engine taiyaar na ho toh peeche banega, phir bolega. */
     fun speak(context: Context, rawText: String): String {
         return try {
             val text = cleanForSpeech(rawText)
             if (text.isBlank()) return "Bolne ke liye kuch nahi hai."
-            if (failed) {
+            if (failedAtMs > 0L &&
+                System.currentTimeMillis() - failedAtMs <
+                RETRY_AFTER_MS
+            ) {
                 return "Awaaz nahi chali — phone ki TTS setting " +
                     "jaancho (Settings > Text-to-speech)."
             }
+            failedAtMs = 0L
             val engine = tts
             if (engine != null && ready.get()) {
-                enqueue(engine, text)
-                "Bol rahi hu."
+                if (enqueue(engine, text)) {
+                    "Bol rahi hu."
+                } else {
+                    // Engine mara hua hai par ready jhanda
+                    // purana tha — "bol rahi hu" jhooth hota.
+                    markFailed(engine)
+                    "Awaaz nahi chali — phone ki TTS setting " +
+                        "jaancho (Settings > Text-to-speech)."
+                }
             } else {
                 pending = text
                 startEngine(context.applicationContext)
@@ -73,17 +88,20 @@ object VoiceEngine {
             tts = TextToSpeech(appContext) { status ->
                 try {
                     if (status != TextToSpeech.SUCCESS) {
-                        failed = true
                         pending = null
-                        try { tts?.shutdown() } catch (ignored: Throwable) {}
-                        tts = null
+                        markFailed(tts)
                     } else {
                         pickLanguage()
                         ready.set(true)
                         val queued = pending
                         pending = null
                         if (!queued.isNullOrBlank()) {
-                            tts?.let { enqueue(it, queued) }
+                            val engine = tts
+                            if (engine == null ||
+                                !enqueue(engine, queued)
+                            ) {
+                                markFailed(engine)
+                            }
                         }
                     }
                 } catch (ignored: Throwable) {
@@ -92,8 +110,21 @@ object VoiceEngine {
                 }
             }
         } catch (ignored: Throwable) {
+            // Engine bante-bante gira: pending saaf karo,
+            // warna isSpeaking hamesha sach dikhata aur
+            // wake-word apni hi awaaz samajh kar atka rehta.
+            pending = null
+            markFailed(tts)
             starting.set(false)
         }
+    }
+
+    /** Fail ka nishan + purana engine saaf; retry samay ke baad. */
+    private fun markFailed(engine: TextToSpeech?) {
+        failedAtMs = System.currentTimeMillis()
+        ready.set(false)
+        if (tts === engine) tts = null
+        try { engine?.shutdown() } catch (ignored: Throwable) {}
     }
 
     /**
@@ -142,8 +173,12 @@ object VoiceEngine {
         }
     }
 
-    /** Lambe jawab tukdo me — TTS ki seema se chhote. */
-    private fun enqueue(engine: TextToSpeech, text: String) {
+    /**
+     * Lambe jawab tukdo me — TTS ki seema se chhote.
+     * Pehla tukda hi mana ho jaye (engine mara hua) toh
+     * false — upar wala "bol rahi hu" nahi kahega.
+     */
+    private fun enqueue(engine: TextToSpeech, text: String): Boolean {
         var rest = text
         var first = true
         while (rest.isNotEmpty()) {
@@ -155,14 +190,16 @@ object VoiceEngine {
                 rest.substring(0, cut)
             }
             rest = rest.substring(chunk.length).trimStart()
-            engine.speak(
+            val result = engine.speak(
                 chunk,
                 if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
                 null,
                 "assistant-voice"
             )
+            if (first && result == TextToSpeech.ERROR) return false
             first = false
         }
+        return true
     }
 
     /** Chat ke nishan awaaz me nahi: code block, link, markdown saaf. */
@@ -180,4 +217,5 @@ object VoiceEngine {
 
     private const val MAX_CHUNK = 1200
     private const val MAX_SPEAK_CHARS = 6000
+    private const val RETRY_AFTER_MS = 60_000L
 }
