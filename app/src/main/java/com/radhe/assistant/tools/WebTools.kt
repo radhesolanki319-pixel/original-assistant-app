@@ -196,15 +196,22 @@ class WebTools {
 
     private fun parseSearchResults(html: String): List<SearchResult> {
         val results = mutableListOf<SearchResult>()
+        // Har tukda seema-band: bina-band (.*?) wala pattern
+        // band-na-hone wale hazaaron <a par chaukor samay
+        // leta tha — bura page khoj ko phansa sakta tha.
         val linkPattern = Regex(
-            "<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>",
+            "<a[^>]{0,1000}class=\"result__a\"[^>]{0,1000}" +
+                "href=\"([^\"]{1,2048})\"[^>]{0,1000}>" +
+                "(.{0,500}?)</a>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         val snippetPattern = Regex(
-            "<a[^>]*class=\"result__snippet\"[^>]*>(.*?)</a>",
+            "<a[^>]{0,1000}class=\"result__snippet\"[^>]{0,1000}>" +
+                "(.{0,1000}?)</a>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         val snippets = snippetPattern.findAll(html)
+            .take(MAX_RESULTS * 2)
             .map { cleanInline(it.groupValues[1]) }.toList()
         for ((index, match) in linkPattern.findAll(html).withIndex()) {
             val rawUrl = decodeEntities(match.groupValues[1])
@@ -212,6 +219,7 @@ class WebTools {
             val title = cleanInline(match.groupValues[2])
             if (title.isBlank() || url.isBlank()) continue
             results.add(SearchResult(title, url, snippets.getOrElse(index) { "" }))
+            if (results.size >= MAX_RESULTS) break
         }
         return results
     }
@@ -220,14 +228,16 @@ class WebTools {
     /** Bing natije: <a href><h2>title</h2></a> + b_lineclamp snippet. */
     private fun parseBingResults(html: String): List<SearchResult> {
         val linkPattern = Regex(
-            "<a[^>]*href=\"(https?://[^\"]+)\"[^>]*>\\s*<h2[^>]*>(.*?)</h2>",
+            "<a[^>]{0,1000}href=\"(https?://[^\"]{1,2048})\"" +
+                "[^>]{0,1000}>\\s*<h2[^>]{0,500}>(.{0,500}?)</h2>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         val snippetPattern = Regex(
-            "class=\"b_lineclamp\\d\"[^>]*>(.*?)</p>",
+            "class=\"b_lineclamp\\d\"[^>]{0,1000}>(.{0,1000}?)</p>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         val snippets = snippetPattern.findAll(html)
+            .take(MAX_RESULTS * 2)
             .map { cleanInline(it.groupValues[1]) }.toList()
         val results = mutableListOf<SearchResult>()
         for (match in linkPattern.findAll(html)) {
@@ -255,23 +265,87 @@ class WebTools {
         }
     }
 
+    /**
+     * Page ka saaf text — seedha ek-pass scan, regex nahi.
+     * Pehle wala "<script[\\s\\S]*?</script>" pattern band-na-
+     * hone wale hazaaron script tag par chaukor samay leta
+     * tha (2 MB bura page tool ko minuteon phansa sakta
+     * tha). Scan har akshar ek baar dekhta hai, aur jitna
+     * text dikhana hai utna milte hi ruk jata hai.
+     */
     private fun htmlToText(html: String): String {
-        var text = html
-        text = Regex(
-            "<(script|style|noscript|svg|head)[\\s\\S]*?</\\1>",
-            RegexOption.IGNORE_CASE
-        ).replace(text, " ")
-        text = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE).replace(text, "\n")
-        text = Regex(
-            "</(p|div|li|h[1-6]|tr|section|article)>",
-            RegexOption.IGNORE_CASE
-        ).replace(text, "\n")
-        text = Regex("<[^>]+>").replace(text, " ")
-        text = decodeEntities(text)
+        val skipTags = setOf("script", "style", "noscript", "svg", "head")
+        val blockTags = setOf(
+            "p", "div", "li", "tr", "section", "article",
+            "h1", "h2", "h3", "h4", "h5", "h6"
+        )
+        val out = StringBuilder()
+        val limit = 200_000
+        var i = 0
+        val n = html.length
+        while (i < n && out.length < limit) {
+            val lt = html.indexOf('<', i)
+            if (lt < 0) {
+                out.append(html, i, n)
+                break
+            }
+            if (lt > i) out.append(html, i, lt)
+            if (html.startsWith("<!--", lt)) {
+                val endComment = html.indexOf("-->", lt + 4)
+                i = if (endComment < 0) n else endComment + 3
+                continue
+            }
+            val gt = html.indexOf('>', lt)
+            if (gt < 0) break
+            var j = lt + 1
+            var closing = false
+            if (j < n && html[j] == '/') {
+                closing = true
+                j++
+            }
+            val nameStart = j
+            while (j < n && html[j].isLetterOrDigit()) j++
+            val name = html.substring(nameStart, j).lowercase()
+            val selfClosing = gt > lt && html[gt - 1] == '/'
+            if (!closing && !selfClosing && name in skipTags) {
+                val closeAt = findCloseTag(html, name, gt + 1)
+                if (closeAt < 0) break
+                val closeGt = html.indexOf('>', closeAt)
+                i = if (closeGt < 0) n else closeGt + 1
+                out.append(' ')
+                continue
+            }
+            if (name == "br" || (closing && name in blockTags)) {
+                out.append('\n')
+            } else {
+                out.append(' ')
+            }
+            i = gt + 1
+        }
+        val text = decodeEntities(out.toString())
         return text.lines()
             .map { it.replace(Regex("\\s+"), " ").trim() }
             .filter { it.isNotEmpty() }
             .joinToString("\n")
+    }
+
+    /** "</name" ki jagah, bade-chhote akshar dono — seedha scan. */
+    private fun findCloseTag(html: String, name: String, from: Int): Int {
+        var pos = from
+        while (true) {
+            val at = html.indexOf("</", pos)
+            if (at < 0) return -1
+            val nameAt = at + 2
+            if (html.regionMatches(nameAt, name, 0, name.length, true)) {
+                val after = nameAt + name.length
+                if (after >= html.length ||
+                    !html[after].isLetterOrDigit()
+                ) {
+                    return at
+                }
+            }
+            pos = at + 2
+        }
     }
 
     private fun cleanInline(html: String): String =

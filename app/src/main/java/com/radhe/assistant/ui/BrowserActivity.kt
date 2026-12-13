@@ -156,6 +156,19 @@ class BrowserActivity : Activity() {
                                 BrowserBridge.onNavigationBlocked()
                                 return
                             }
+                            // Page asal me kisi aur host par
+                            // gaya toh purani local anumati
+                            // khatam — woh whitelist bankar
+                            // peeche nahi rahegi. http/https
+                            // ke alawa wala page (data: aadi)
+                            // bhi anumati saaf karta hai.
+                            if (parsed != null) {
+                                BrowserBridge.notePageHost(host)
+                            } else if (!url.isNullOrBlank() &&
+                                url != "about:blank"
+                            ) {
+                                BrowserBridge.clearApprovedHost()
+                            }
                             addressView.text = url ?: ""
                             BrowserBridge.onPageStarted(url ?: "")
                         } catch (ignored: Throwable) {

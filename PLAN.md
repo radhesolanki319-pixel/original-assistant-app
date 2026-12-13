@@ -4442,3 +4442,60 @@ client me DNS guard nahi (token private pate par ja
 sakta hai), backup restore zip-bomb (skipped entry
 ginati me nahi), web_fetch regex hang, approvedHost
 purana whitelist.
+
+## 120. Formaction + purani anumati + MCP DNS jaal + web regex hang band (v124, 2026-12-13 19:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §118/§119 ke bache audit nishano
+me se chaar band kiye:
+
+- **browser_click formaction se local POST nahi**
+  (`tools/BrowserTools.kt`): click jaanch sirf
+  `form.action` dekhti thi, par button ka `formaction`
+  asal manzil badal deta hai — public page ka button
+  formaction se router/local seva par POST kar sakta tha.
+  Ab formaction pehle jaancha jata hai (relative pata
+  page ke pate se judkar), aur `input[type=image]`
+  (tasveer submit button) bhi click suchi me hai.
+  Node test: private formaction roka, public/relative
+  chala, javascript: roka.
+- **approvedHost purana whitelist nahi banege**
+  (`tools/BrowserTools.kt` + `ui/BrowserActivity.kt`):
+  ek baar local host kholne ki haan browser band hone
+  tak rehti thi — baad me koi public page ghuma kar
+  wapas usi local pate par bina nayi anumati ja sakta
+  tha. Ab asal page kisi aur host par jate hi anumati
+  khatam; data: jaisa gair-http page bhi saaf karta hai.
+  Local page par wapas jaane ke liye browser_open ki
+  nayi anumati lagegi.
+- **MCP client me DNS jaal** (`core/UrlGuard.kt`
+  `dnsForApprovedUrl` + `mcp/Mcp.kt`): public lagne
+  wala server-naam judte samay private pate par ghum
+  jaye (DNS rebinding) toh token/args ghar ke network
+  ki seva tak ja sakte the. Ab woh band hai; dabbe me
+  dikhai dene wala asal local pata (192.168.x.x,
+  router.local, localhost) user ka chuna server hai,
+  woh chalega.
+- **web_fetch/khoj regex hang band**
+  (`tools/WebTools.kt`): bina-band `(.*?)` pattern
+  band-na-hone wale hazaaron tag par chaukor samay
+  lete the. Page text ab seedha ek-pass scan se banta
+  hai (script/style/head chhodkar, 200k seema);
+  DuckDuckGo/Bing pattern ke har tukde seema-band aur
+  natija ginati par rukte hain.
+- versionCode 124 / 0.124.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 724 classes, sirf purani warnings.
+Formaction JS ka alag node test pass. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (bache hue): backup restore
+zip-bomb (skipped entry ginati me nahi).

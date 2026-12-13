@@ -222,6 +222,10 @@ class McpClient(
             // token/args wahi jayenge, ghuma kar kahin aur nahi.
             .followRedirects(false)
             .followSslRedirects(false)
+            // DNS jaal: public lagne wala naam private pate
+            // par ghum jaye toh token wahan nahi jayega;
+            // dabbe me dikha asal local pata chalega.
+            .dns(UrlGuard.dnsForApprovedUrl(url))
             .build()
     }
 

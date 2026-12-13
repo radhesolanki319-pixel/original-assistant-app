@@ -185,6 +185,34 @@ object UrlGuard {
     }
 
     /**
+     * MCP server ke liye DNS jaal. User ne anumati dabbe me
+     * jo pata dekha, wahi chalega: pata khud dikhai dene
+     * wala local ho (192.168.x.x, router.local, localhost)
+     * toh woh user ka chuna ghar ka server hai, chalega.
+     * Par public lagne wala naam judte samay private pate
+     * par ghum jaye (DNS rebinding) toh token/args ghar ke
+     * network ki kisi seva tak nahi jayenge.
+     */
+    fun dnsForApprovedUrl(url: String): Dns {
+        val approvedHost = parseHttp(url)?.host
+            ?.lowercase(Locale.US)?.trimEnd('.').orEmpty()
+        val visiblyLocal = approvedHost.isNotEmpty() &&
+            isLiteralPrivateHost(approvedHost)
+        return object : Dns {
+            override fun lookup(
+                hostname: String
+            ): List<InetAddress> {
+                val lower = hostname.lowercase(Locale.US)
+                    .trimEnd('.')
+                if (visiblyLocal && lower == approvedHost) {
+                    return Dns.SYSTEM.lookup(hostname)
+                }
+                return publicOnlyDns.lookup(hostname)
+            }
+        }
+    }
+
+    /**
      * OkHttp ke liye DNS jaal: naam pehle public nikle aur
      * judte samay private ho jaye (DNS rebinding) toh bhi
      * connection nahi banega — jaanch asal judav par hoti hai.

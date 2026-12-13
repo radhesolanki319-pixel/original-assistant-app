@@ -56,6 +56,26 @@ object BrowserBridge {
         approvedHost = host.lowercase().trimEnd('.')
     }
 
+    /**
+     * Asal page kisi aur host par chala gaya toh purani
+     * anumati khatam. Pehle approvedHost browser band hone
+     * tak rehta tha: ek baar router kholne ki haan ke baad
+     * koi public page ghuma kar wapas usi local pate par
+     * bina nayi anumati ja sakta tha.
+     */
+    fun notePageHost(host: String) {
+        val h = host.lowercase().trimEnd('.')
+        if (h.isNotEmpty() && approvedHost.isNotEmpty() &&
+            h != approvedHost
+        ) {
+            approvedHost = ""
+        }
+    }
+
+    fun clearApprovedHost() {
+        approvedHost = ""
+    }
+
     @Volatile
     private var loadWaiter: CompletableDeferred<Boolean>? = null
 
@@ -294,11 +314,18 @@ private val JS_PRIVATE_HOST = """
     }
     function jennaBlockedDest(el){
       var dest = '';
-      if (el.tagName === 'A' && el.href) dest = el.href;
+      // formaction form ke action ko badal deta hai — button
+      // par likha pata hi asal manzil hai, form wala nahi.
+      // Pehle sirf form.action jaancha jata tha, isliye public
+      // page ka button formaction se router/local seva par
+      // POST kar sakta tha.
+      var fa = el.getAttribute ? el.getAttribute('formaction') : null;
+      if (fa) dest = fa;
+      else if (el.tagName === 'A' && el.href) dest = el.href;
       else if (el.form && el.form.action) dest = el.form.action;
       if (!dest) return false;
       try {
-        var u = new URL(dest);
+        var u = new URL(dest, location.href);
         if (u.protocol !== 'http:' && u.protocol !== 'https:')
           return true;
         return jennaPrivateHost(u.hostname) &&
@@ -376,7 +403,7 @@ class BrowserReadTool : Tool {
               var text = (document.body ? document.body.innerText : '') || '';
               text = text.replace(/\n{3,}/g,'\n\n').slice(0,9000);
               var items = [];
-              var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],[role=button]');
+              var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],input[type=image],[role=button]');
               for (var i=0;i<els.length && items.length<60;i++){
                 var el = els[i];
                 var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g,' ');
@@ -426,7 +453,7 @@ class BrowserClickTool : Tool {
             (function(){
               $JS_PRIVATE_HOST
               var want = ${jsQuote(text.lowercase())};
-              var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],[role=button]');
+              var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],input[type=image],[role=button]');
               var partial = null;
               for (var i=0;i<els.length;i++){
                 var el = els[i];
