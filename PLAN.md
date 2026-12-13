@@ -4841,3 +4841,48 @@ ke guide se.
 Agla audit nishana: MCP tool varnan (bahari server ka
 description model ko ghuma sakta hai) + skill_read
 content bandhi.
+
+## 128. Asal screen vision — MediaProjection frame (v132, 2026-12-14 raat)
+
+User order (2026-12-13 23:56 IST, voice call): "Live screen
+vision tum lelo na ya bana lo" + "Abhi bana lo"; phir zor:
+puri live, bina delay, lagatar frame, purana frame atke nahi.
+
+- **Service** (`service/ScreenVisionService.kt`): Android ka
+  apna MediaProjection rasta. User system consent dabbe me
+  haan dabata hai (bypass kabhi nahi), phir foreground
+  service (mediaProjection type) notification ke saath
+  chalti hai, notification me "Band karo" button hamesha
+  saamne. Frame lagatar banta hai — har ~250ms me naya
+  640-chauda JPEG, purana turant hat jata hai (memory me
+  sirf sabse taaza, disk par kabhi nahi). 15 second se
+  purana frame agent ko nahi jata.
+- **Chat rasta**: "screen dekho / meri screen / kya dikh
+  raha / reel dekh" bolne par HTML namuna card waisa hi
+  dikhta hai (look nahi badla, andar ki haalat asal hai),
+  consent khulta hai, aur sawaal taaza frame photo ki
+  tarah agent ko jata hai (maujuda imageBase64 rasta).
+  Permission na mile toh saaf mana, app band nahi.
+  Card ka Stop button asal service band karta hai.
+- **Persona**: screen photo aaye toh wahi asal screen hai,
+  screenshot dobara mat mango; frame-frame hai, live
+  video ka jhootha daawa mat karo.
+- versionCode 132 / 0.132.0. Naya APK alag se NAHI bheja
+  (ek-baar-me-sab niyam; agle bade build me jayega).
+
+**Sachi seema (delay):** frame lene me delay na ke barabar
+hai (taaza frame 250ms ke andar ka), par photo model tak
+jaane aur jawab aane me kuch second lagte hi hain — zero
+delay mumkin nahi. Tez reels/game me beech ka pal dikhega,
+har pal nahi. Screen ghumne (rotation) par frame ka aakar
+purana reh sakta hai — service band-chalu karne se theek.
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34 jar, .compile-jars) compile —
+exit 0, 736 classes, sirf purani/deprecation warnings.
+Badli hui service file alag se bhi compile — exit 0.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya build
+lagne par screen vision parakh — consent dabba aata hai
+ya nahi, notification + band button, "screen dekho" par
+frame dekh kar sahi jawab, reels par frame kitna taaza.

@@ -16,6 +16,8 @@ import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
+import com.radhe.assistant.service.ScreenVision
+import com.radhe.assistant.service.ScreenVisionService
 import com.radhe.assistant.voice.VoiceEngine
 import com.radhe.assistant.voice.WakeWordEngine
 import android.content.Intent
@@ -106,6 +108,10 @@ class JennaActivity : Activity() {
     // (readAndClear) kharch nahi karega — warna wajah us
     // page me jaati jo mar chuka hai aur kabhi dikhti nahi.
     private val pageGeneration = AtomicLong(0)
+    // Screen vision: consent ke intezaar me rakha sawaal.
+    // Haan mile toh frame ke saath jayega, na mile toh
+    // imaandar mana chat me.
+    @Volatile private var pendingScreenText: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -604,6 +610,10 @@ class JennaActivity : Activity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
         try {
+            if (requestCode == REQUEST_SCREEN) {
+                handleScreenConsent(resultCode, data)
+                return
+            }
             if (requestCode != REQUEST_SPEECH ||
                 resultCode != RESULT_OK
             ) return
@@ -617,6 +627,97 @@ class JennaActivity : Activity() {
                 deliverWakeCommand()
             }
         } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Screen vision ka consent dabba (Android ka apna).
+     * User haan dabaye tabhi service chalegi — bypass kabhi
+     * nahi. Sawaal pending rakha hai; frame aate hi wahi
+     * sawaal photo ke saath dimag ko jayega.
+     */
+    private fun requestScreenVision(text: String?) {
+        try {
+            if (!text.isNullOrBlank()) {
+                pendingScreenText = text.trim().take(8_000)
+            }
+            if (ScreenVision.running) {
+                sendWithScreenFrame()
+                return
+            }
+            val manager = getSystemService(
+                android.content.Context.MEDIA_PROJECTION_SERVICE
+            ) as android.media.projection.MediaProjectionManager
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                manager.createScreenCaptureIntent(), REQUEST_SCREEN
+            )
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "ScreenVision.request", error)
+            pendingScreenText = null
+            jsCall(
+                "__jennaDone",
+                "Screen dekhne ki permission wala dabba khul " +
+                    "nahi paya. Dobara bolo, phir try karti hu.",
+                turnGeneration.get()
+            )
+        }
+    }
+
+    private fun handleScreenConsent(resultCode: Int, data: Intent?) {
+        try {
+            if (resultCode != RESULT_OK || data == null) {
+                pendingScreenText = null
+                jsCall(
+                    "__jennaDone",
+                    "Theek hai, screen nahi dekhungi. Jab mann " +
+                        "ho toh \"screen dekho\" bolna, permission " +
+                        "de dena.",
+                    turnGeneration.get()
+                )
+                return
+            }
+            ScreenVisionService.start(this, resultCode, data)
+            // Pehla frame aane me ek pal lagta hai.
+            window.decorView.postDelayed({
+                try { sendWithScreenFrame() }
+                catch (ignored: Throwable) {}
+            }, 1200L)
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "ScreenVision.consent", error)
+            pendingScreenText = null
+            jsCall(
+                "__jennaDone",
+                "Screen dekhna shuru nahi ho paya. Dobara " +
+                    "bolo, phir try karti hu.",
+                turnGeneration.get()
+            )
+        }
+    }
+
+    /** Pending sawaal taaza frame ke saath dimag ko. */
+    private fun sendWithScreenFrame() {
+        val text = pendingScreenText
+            ?: "Meri screen dekho, kya dikh raha hai?"
+        pendingScreenText = null
+        val frame = ScreenVision.latestFrame()
+        synchronized(this) {
+            sendLockedInternal(
+                text + "\n\n(Saath me meri abhi ki screen ki " +
+                    "photo hai — wahi dekh kar jawab do.)",
+                frame
+            )
+        }
+        if (frame == null) {
+            // Frame abhi nahi aaya — sawaal gaya hai, par
+            // imaandari se keh do photo nahi gayi.
+            jsCall(
+                "__jennaNote",
+                "Screen ka frame abhi nahi aaya, isliye is " +
+                    "baar photo nahi gayi. Ek pal ruk kar " +
+                    "phir \"screen dekho\" bolo.",
+                turnGeneration.get()
+            )
         }
     }
 
@@ -789,10 +890,35 @@ class JennaActivity : Activity() {
             // ek saath aayein toh pehchan/cancel/launch ek hi
             // taale me — warna purana turn naye ko kaat sakta
             // tha ya do turn ek saath khade ho sakte the.
-            synchronized(this@JennaActivity) { sendLocked(text) }
+            synchronized(this@JennaActivity) {
+                sendLockedInternal(text, null)
+            }
         }
 
-        private fun sendLocked(text: String?) {
+        /**
+         * "Screen dekho" wala sawaal: vision chalu ho toh
+         * taaza frame photo ki tarah saath jayega; band ho
+         * toh pehle Android ka consent dabba khulega.
+         */
+        @JavascriptInterface
+        fun sendScreen(text: String?) {
+            runOnUiThread {
+                try { requestScreenVision(text) }
+                catch (ignored: Throwable) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun screenWatchRunning(): Boolean = ScreenVision.running
+
+        @JavascriptInterface
+        fun stopScreenWatch() {
+            try { ScreenVision.stop() } catch (ignored: Throwable) {}
+        }
+    }
+
+    private fun sendLockedInternal(text: String?, imageBase64: String?) {
+        run {
             val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return
             val generation = turnGeneration.incrementAndGet()
@@ -821,6 +947,7 @@ class JennaActivity : Activity() {
                         withContext(Dispatchers.IO) {
                             app.agent.reply(
                                 clean,
+                                imageBase64 = imageBase64,
                                 onStatus = { status ->
                                     jsCall("__jennaStatus", status, generation)
                                 }
@@ -896,6 +1023,7 @@ class JennaActivity : Activity() {
         // rukte hain; saamne baithe user ke liye 20 minute.
         private const val TURN_TIMEOUT_MS = 20 * 60_000L
         private const val REQUEST_SPEECH = 93
+        private const val REQUEST_SCREEN = 94
 
         // Peeche wala kadam: "1" = kuch band hua ya lock khula
         // hai (app saamne rahe), "0" = kuch khula nahi tha.

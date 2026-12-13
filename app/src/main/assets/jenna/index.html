@@ -5846,11 +5846,25 @@
       var t = text.toLowerCase();
       return t.indexOf('screen dekh') > -1 || t.indexOf('meri screen') > -1 ||
              t.indexOf('screen watch') > -1 || t.indexOf('kahan dabau') > -1 ||
-             t.indexOf('kahan dabana') > -1 || t.indexOf('kahan dabao') > -1;
+             t.indexOf('kahan dabana') > -1 || t.indexOf('kahan dabao') > -1 ||
+             t.indexOf('kya dikh raha') > -1 || t.indexOf('reel dekh') > -1 ||
+             t.indexOf('screen par kya') > -1;
     }
     function makeScreenWatch() {
       var isD5 = phone.classList.contains('d5');
-      var data = isD5
+      var asal = !!(window.JennaBridge && JennaBridge.sendScreen);
+      var chalRaha = asal && JennaBridge.screenWatchRunning &&
+        JennaBridge.screenWatchRunning();
+      var data = asal
+        ? { bar: 'Screen watch',
+            rows: [['Haalat', chalRaha ? 'Chal raha hai' : 'Permission chahiye'],
+                   ['Frame', 'Har pal ki photo'],
+                   ['Band karna', 'Neeche wala button']],
+            btn: chalRaha ? 'Screen dikh rahi hai' : 'Permission do',
+            line: chalRaha
+              ? 'Main screen dekh rahi hu \u{1F440} Jo poochhna hai bolo, frame dekh kar bataungi'
+              : 'Phone permission maangega, haan dabaa do \u{1F440} Phir main screen dekh paungi' }
+        : isD5
         ? { bar: 'BGMI \u00B7 Lobby',
             rows: [['Mode', 'Classic'], ['Map', 'Erangel'], ['Team', 'Solo']],
             btn: 'Start match',
@@ -5925,6 +5939,11 @@
       });
       stop.addEventListener('click', function (e) {
         e.stopPropagation();
+        /* Asal vision band/chalu app se hi hoga. */
+        if (window.JennaBridge && JennaBridge.stopScreenWatch &&
+            !wrap.classList.contains('stopped')) {
+          try { JennaBridge.stopScreenWatch(); } catch (err) {}
+        }
         var stopped = wrap.classList.toggle('stopped');
         if (stopped) {
           subText.textContent = 'Stopped \u00B7 screen band hai';
@@ -6969,7 +6988,14 @@
         } else if (isShizuku(text)) {
           addJenna(shizukuReply(text));
         } else if (isScreenWatch(text)) {
-          addJenna('Screen dekh li \u{1F440} Sahi button par ghara laga diya hai:', makeScreenWatch());
+          /* Asal screen vision: app ke andar ho toh consent +
+             frame photo dimag ko; sirf HTML namuna ho toh card. */
+          if (window.JennaBridge && JennaBridge.sendScreen) {
+            addJenna('Ek pal, screen dekh rahi hu \u{1F440}', makeScreenWatch());
+            try { JennaBridge.sendScreen(text); } catch (e) {}
+          } else {
+            addJenna('Screen dekh li \u{1F440} Sahi button par ghara laga diya hai:', makeScreenWatch());
+          }
         } else if (jobKind) {
           var jobWidget = makePhoneJobs(jobKind, text);
           var jobLine = 'Ho gaya \u{1F60A}';

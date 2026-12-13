@@ -10,6 +10,8 @@
     <!-- Wake word (default band; sirf user chalu kare toh mic) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Screen vision: user system consent dabbe me haan de tabhi -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- set_alarm/set_timer tool: ghadi app ko alarm dene ke liye -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
@@ -183,6 +185,13 @@
             android:name=".service.AssistantService"
             android:exported="false"
             android:foregroundServiceType="dataSync|microphone" />
+
+        <!-- Screen vision: consent ke baad frame, notification
+             me band karne ka button hamesha saamne -->
+        <service
+            android:name=".service.ScreenVisionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
     </application>
 </manifest>

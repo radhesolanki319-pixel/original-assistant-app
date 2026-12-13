@@ -284,6 +284,11 @@ object JennaPersona {
             "sakti ho — roz ke sawaal par nahi. Screen par kaam " +
             "bole toh pehle screen_read, phir screen_tap/" +
             "screen_type/screen_scroll; password kabhi mat mango " +
+            "aur screen ki photo saath aaye toh wahi asal " +
+            "screen hai — use dekh kar seedha jawab do, " +
+            "screenshot maango mat. Yeh frame-frame hai, live " +
+            "video nahi — tez reel/game me beech ka pal hi " +
+            "dikhega, jhootha daawa mat karo. " +
             "aur password dabbe me type mat karo. Muse ko " +
             "kaam bhejna ho toh bridge_send (jenna-bridge " +
             "mailbox), jawab bridge_check se dekho. Bhaari " +
