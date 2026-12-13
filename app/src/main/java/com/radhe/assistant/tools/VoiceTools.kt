@@ -22,7 +22,23 @@ class SpeakTool(context: Context) : Tool {
     override suspend fun run(argsJson: String): String {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text").trim()
         if (text.isBlank()) return "Bolne ke liye text nahi mila."
-        return VoiceEngine.speak(appContext, text)
+        // Seema: model lamba text bhej de toh awaaz ghanto
+        // chalti rehti thi (engine tukdo me sab bolta hai).
+        // Chhota bolna hi is tool ka kaam hai; kata ho toh
+        // imaandari se batao taaki model baaki chat me de.
+        val cut = text.length > MAX_SPEAK_CHARS
+        val spoken = if (cut) text.take(MAX_SPEAK_CHARS) else text
+        val result = VoiceEngine.speak(appContext, spoken)
+        return if (cut) {
+            "$result (Text lamba tha, pehle $MAX_SPEAK_CHARS " +
+                "akshar bole; baaki chat me likh do.)"
+        } else {
+            result
+        }
+    }
+
+    companion object {
+        private const val MAX_SPEAK_CHARS = 1500
     }
 }
 

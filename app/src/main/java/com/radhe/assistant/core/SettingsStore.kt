@@ -712,11 +712,24 @@ class SettingsStore(context: Context) {
      * tools agent ko milte hi nahi (BuiltinToolRegistry jaanchta
      * hai). Default sab chalu — purana bartav waisa hi.
      */
-    fun isPowerEnabled(powerId: String): Boolean =
+    fun isPowerEnabled(powerId: String): Boolean = try {
         prefs.getBoolean(KEY_POWER_PREFIX + powerId, true)
+    } catch (ignored: Throwable) {
+        // Prefs me usi naam par dusri kism ki value ho
+        // (purana version/restore) toh getBoolean
+        // ClassCastException deta hai — pehle isse poori
+        // tool suchi khaali ho jati thi, agent ke saare
+        // auzaar chup-chaap gayab. Default chalu hai,
+        // galti par bhi wahi.
+        true
+    }
 
     fun setPowerEnabled(powerId: String, enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_POWER_PREFIX + powerId, enabled).apply()
+        try {
+            prefs.edit().putBoolean(KEY_POWER_PREFIX + powerId, enabled)
+                .apply()
+        } catch (ignored: Throwable) {
+        }
     }
 
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */

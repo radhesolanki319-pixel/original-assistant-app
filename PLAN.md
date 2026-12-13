@@ -5118,3 +5118,47 @@ band-karke-wapas, badi tasveer kholna. Phone saboot
 par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 134. Auzaar suchi ek galti se khaali nahi + ask_user/speak jaal (v138, 2026-12-14 02:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane, kam
+chhue hisso par (VoiceTools 2026-12-10 se, BuiltinTools/
+ClarifyTools/SettingsStore power switch 2026-12-11 se).
+
+- **Ek galti par saare auzaar gayab** (`tools/BuiltinTools.kt`
+  + `core/SettingsStore.kt`): power switch ki prefs value
+  dusri kism ki ho (purana version/restore) toh getBoolean
+  ClassCastException deta tha, aur `all()` ka ek hi jaal
+  poori suchi khaali kar deta tha — agent bina kisi auzaar
+  ke reh jata, wajah kahin nahi. Ab har hissa alag jaal me
+  (apne auzaar / MCP / plugin / har power jaanch), aur
+  power jaanch galti par default chalu.
+- **ask_user ke ajeeb args** (`tools/ClarifyTools.kt`):
+  `multi` ab ToolArgs.bool se ("True"/1 bhi chalta hai,
+  v137 wala niyam). Options JSON-text bana array
+  ("[\"a\",\"b\"]") bhi samjha jata hai, aur ek ajnabi
+  hissa (object) poori suchi nahi girayega — pehle
+  jsonPrimitive ki galti par saare options khaali ho
+  jate the aur sawaal dabba khulta hi nahi tha.
+- **speak lambai seema** (`tools/VoiceTools.kt`): model
+  lamba text bhej de toh awaaz tukdo me ghanto chalti
+  rehti thi. Ab 1500 akshar seema, kata ho toh natije me
+  imaandari se likha jata hai taaki model baaki chat me
+  de. Jawab auto-bolna (Settings toggle) waisa hi hai.
+- versionCode 138 / 0.138.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 738 classes, sirf
+purani warnings. Saaf key grep: 0 hits (sirf
+SecretGuard ka pehchan-pattern). CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128) aur
+ask_user dabba + lamba speak. Phone saboot par fix
+pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

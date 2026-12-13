@@ -1,8 +1,10 @@
 package com.radhe.assistant.tools
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * ask_user (Hermes clarify ka roop): agent atke toh andaza
@@ -39,36 +41,52 @@ class AskUserTool : Tool {
         val args = ToolArgs.parse(argsJson)
         val question = ToolArgs.string(args, "question").trim()
             .take(MAX_QUESTION_CHARS)
-        val options = try {
-            (args["options"] as? JsonArray)
-                ?.mapNotNull {
-                    it.jsonPrimitive.contentOrNull?.trim()
-                        ?.take(MAX_OPTION_CHARS)
-                }
-                ?.filter { it.isNotBlank() }
-                ?.distinct()
-                ?.take(MAX_OPTIONS)
-                ?: emptyList()
-        } catch (ignored: Throwable) {
-            emptyList()
-        }
+        val options = parseOptions(args["options"])
         if (question.isBlank() || options.size < 2) {
             return "Sawaal adhoora hai — sawaal aur kam se kam " +
                 "2 jawab chahiye. Andaza lagane ke bajaye chat " +
                 "me saaf puch lo."
         }
-        val multi = try {
-            args["multi"]?.jsonPrimitive?.contentOrNull
-                ?.equals("true", ignoreCase = true) == true
-        } catch (ignored: Throwable) {
-            false
-        }
+        // ToolArgs.bool "True"/1 bhi samajhta hai (v137 wala
+        // niyam) — pehle sirf "true" par multi chalta tha.
+        val multi = ToolArgs.bool(args, "multi")
         val chosen = AskUserGate.request(question, options, multi)
             ?: return "User ne jawab nahi diya (dabba band hua, " +
                 "samay khatam, ya user screen ke saamne nahi " +
                 "hai). Andaza mat lagao — chat me batao kya " +
                 "atka hai aur ruk jao."
         return "User ne chuna: $chosen"
+    }
+
+    /**
+     * Options ke ajeeb roop: asal array, ya kuch modelon ka
+     * JSON-text bana array ("[\"a\",\"b\"]"). Har hissa alag
+     * jaal me — ek ajnabi hissa (object aadi) poori suchi
+     * nahi girayega, pehle jsonPrimitive ki galti par saare
+     * options khaali ho jate the.
+     */
+    private fun parseOptions(raw: JsonElement?): List<String> {
+        val array = try {
+            when (raw) {
+                is JsonArray -> raw
+                is JsonPrimitive -> raw.contentOrNull?.trim()
+                    ?.takeIf { it.startsWith("[") }
+                    ?.let { Json.parseToJsonElement(it) as? JsonArray }
+                else -> null
+            }
+        } catch (ignored: Throwable) {
+            null
+        } ?: return emptyList()
+        return array.mapNotNull { element ->
+            try {
+                (element as? JsonPrimitive)?.contentOrNull?.trim()
+                    ?.take(MAX_OPTION_CHARS)
+            } catch (ignored: Throwable) {
+                null
+            }
+        }.filter { it.isNotBlank() }
+            .distinct()
+            .take(MAX_OPTIONS)
     }
 
     companion object {

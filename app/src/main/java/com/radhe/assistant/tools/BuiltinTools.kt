@@ -211,15 +211,35 @@ class BuiltinToolRegistry(
         else -> null
     }
 
-    override fun all(): List<Tool> = try {
+    override fun all(): List<Tool> {
+        // Har hissa alag jaal me: ek hissa gire (bahari
+        // suchi, ek power jaanch) toh baaki auzaar bache
+        // rahein — pehle ek galti par poori suchi khaali
+        // ho jati thi aur agent bina auzaar ke reh jata tha.
+        val base = try {
+            tools
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        val external = try {
+            mcpRemoteTools(appContext)
+        } catch (ignored: Throwable) {
+            emptyList()
+        } + try {
+            pluginTools(appContext)
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
         val store = settings
-        (tools + mcpRemoteTools(appContext) + pluginTools(appContext))
-            .filter { tool ->
+        return (base + external).filter { tool ->
+            try {
                 val power = powerOf(tool.name)
-                power == null || store == null || store.isPowerEnabled(power)
+                power == null || store == null ||
+                    store.isPowerEnabled(power)
+            } catch (ignored: Throwable) {
+                true
             }
-    } catch (ignored: Throwable) {
-        emptyList()
+        }
     }
 
     override fun find(name: String): Tool? = try {
