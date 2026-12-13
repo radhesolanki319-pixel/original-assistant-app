@@ -1,6 +1,7 @@
 package com.radhe.assistant.memory
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import com.radhe.assistant.tools.Tool
@@ -50,8 +51,13 @@ object LearningStore {
     private fun file(context: Context): File =
         File(context.filesDir, "learnings.json")
 
+    fun load(context: Context): List<Learning> =
+        loadOrNull(context) ?: emptyList()
+
+    /** Null = file hai par kharab; badlav use khaali maan kar
+     *  purani seekh nahi mitayega. Dohre/khaali id yahi theek. */
     @Synchronized
-    fun load(context: Context): List<Learning> = try {
+    private fun loadOrNull(context: Context): List<Learning>? = try {
         val f = file(context)
         if (!f.exists()) {
             emptyList()
@@ -59,8 +65,9 @@ object LearningStore {
             // Seema-band scan + field (restore/haath se bani badi
             // file ke liye); seema wahi jo add() lagata hai.
             // Aakhri seekhein taaza hoti hain, isliye takeLast.
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
-                .jsonArray.takeLast(MAX_LEARNINGS).mapNotNull { el ->
+            val parsed = json.parseToJsonElement(
+                BoundedRead.fileText(f, 4_000_000)
+            ).jsonArray.takeLast(MAX_LEARNINGS).mapNotNull { el ->
                 val obj = el.jsonObject
                 val topic = (obj["topic"]?.jsonPrimitive?.contentOrNull ?: "")
                     .take(MAX_TOPIC_CHARS)
@@ -91,10 +98,35 @@ object LearningStore {
                     )
                 }
             }
+            var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
+            val seen = mutableSetOf<Long>()
+            parsed.map { item ->
+                if (item.id > 0L && seen.add(item.id)) {
+                    item
+                } else {
+                    nextId =
+                        if (nextId >= Long.MAX_VALUE - 1L) {
+                            System.currentTimeMillis()
+                        } else {
+                            nextId + 1L
+                        }
+                    seen.add(nextId)
+                    item.copy(id = nextId)
+                }
+            }
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        null
     }
+
+    @Synchronized
+    private fun loadForChange(context: Context): List<Learning>? =
+        loadOrNull(context)
+            ?: if (StoreGuard.quarantine(file(context))) {
+                emptyList()
+            } else {
+                null
+            }
 
     @Synchronized
     private fun save(context: Context, items: List<Learning>): Boolean = try {
@@ -147,7 +179,7 @@ object LearningStore {
             .filter { it.isNotBlank() && !it.equals(cleanTopic, true) }
             .distinctBy { it.lowercase() }
             .take(MAX_RELATED)
-        val items = load(context).toMutableList()
+        val items = (loadForChange(context) ?: return null).toMutableList()
         val existingIndex = items.indexOfFirst {
             it.topic.equals(cleanTopic, true) &&
                 it.lesson.equals(cleanLesson, true)
@@ -162,8 +194,12 @@ object LearningStore {
             )
             items[existingIndex] = result
         } else {
+            val maxId = items.maxOfOrNull { it.id } ?: 0L
             result = Learning(
-                id = System.currentTimeMillis(),
+                id = maxOf(
+                    System.currentTimeMillis(),
+                    if (maxId >= Long.MAX_VALUE - 1L) 0L else maxId + 1L
+                ),
                 topic = cleanTopic,
                 lesson = cleanLesson,
                 related = cleanRelated,
@@ -187,7 +223,7 @@ object LearningStore {
             .filter { it.length >= 3 }
             .distinct()
         if (words.isEmpty()) return emptyList()
-        val items = load(context)
+        val items = loadOrNull(context) ?: return emptyList()
         val scored = items.map { item ->
             var score = 0
             for (word in words) {
@@ -225,7 +261,7 @@ object LearningStore {
 
     @Synchronized
     fun delete(context: Context, query: String): Learning? {
-        val items = load(context)
+        val items = loadForChange(context) ?: return null
         val target = findIn(items, query) ?: return null
         return if (save(context, items.filter { it.id != target.id })) {
             target

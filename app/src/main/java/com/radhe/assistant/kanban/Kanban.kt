@@ -1,6 +1,7 @@
 package com.radhe.assistant.kanban
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import com.radhe.assistant.tools.Tool
@@ -51,16 +52,23 @@ object KanbanStore {
     private fun file(context: Context): File =
         File(context.filesDir, "kanban.json")
 
+    fun load(context: Context): List<KanbanCard> =
+        loadOrNull(context) ?: emptyList()
+
+    /** Null = file hai par kharab; badlav use khaali maan kar
+     *  purane card nahi mitayega. Dohre/khaali id yahi theek,
+     *  warna ek card badalna/hatana kai cardon ko lagta tha. */
     @Synchronized
-    fun load(context: Context): List<KanbanCard> = try {
+    private fun loadOrNull(context: Context): List<KanbanCard>? = try {
         val f = file(context)
         if (!f.exists()) {
             emptyList()
         } else {
             // Seema-band scan + field (restore/haath se bani badi
             // file ke liye); seema wahi jo add()/save() lagate hain.
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
-                .jsonArray.take(MAX_CARDS).mapNotNull { el ->
+            val parsed = json.parseToJsonElement(
+                BoundedRead.fileText(f, 4_000_000)
+            ).jsonArray.take(MAX_CARDS).mapNotNull { el ->
                 val obj = el.jsonObject
                 val title = (obj["title"]?.jsonPrimitive?.contentOrNull ?: "")
                     .take(200)
@@ -81,10 +89,35 @@ object KanbanStore {
                     )
                 }
             }
+            var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
+            val seen = mutableSetOf<Long>()
+            parsed.map { card ->
+                if (card.id > 0L && seen.add(card.id)) {
+                    card
+                } else {
+                    nextId =
+                        if (nextId >= Long.MAX_VALUE - 1L) {
+                            System.currentTimeMillis()
+                        } else {
+                            nextId + 1L
+                        }
+                    seen.add(nextId)
+                    card.copy(id = nextId)
+                }
+            }
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        null
     }
+
+    @Synchronized
+    private fun loadForChange(context: Context): List<KanbanCard>? =
+        loadOrNull(context)
+            ?: if (StoreGuard.quarantine(file(context))) {
+                emptyList()
+            } else {
+                null
+            }
 
     // Likhai fail ho toh sach batao — pehle galti chup-chaap
     // nigal jati thi aur tool jhootha "lag gaya/hat gaya" bolta tha.
@@ -128,7 +161,7 @@ object KanbanStore {
         note: String,
         column: String
     ): KanbanCard? {
-        val cards = load(context).toMutableList()
+        val cards = (loadForChange(context) ?: return null).toMutableList()
         if (cards.size >= MAX_CARDS) {
             val oldestDone = cards.firstOrNull { it.column == "done" }
                 ?: return null
@@ -154,7 +187,7 @@ object KanbanStore {
     /** Card dusre khane me. Mila toh card, warna null. */
     @Synchronized
     fun move(context: Context, id: Long, column: String): KanbanCard? {
-        val cards = load(context)
+        val cards = loadForChange(context) ?: return null
         val target = cards.firstOrNull { it.id == id } ?: return null
         val moved = target.copy(column = normalizeColumn(column))
         return if (save(context, cards.map { if (it.id == id) moved else it })) {
@@ -166,7 +199,7 @@ object KanbanStore {
 
     @Synchronized
     fun delete(context: Context, id: Long): Boolean {
-        val cards = load(context)
+        val cards = loadForChange(context) ?: return false
         if (cards.none { it.id == id }) return false
         return save(context, cards.filter { it.id != id })
     }

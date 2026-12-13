@@ -3326,3 +3326,42 @@ exit 0, 703 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 97. Kharab store file par purana data surakshit (v101, 2026-12-13 08:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Kharab file = khaali, yeh jhooth band** (`core/StoreGuard.kt`
+  naya; Goals/Learning/Kanban/Cron): store file kharab ya
+  na-padh-sakne wali ho toh pehle load khaali suchi deta tha
+  aur agla add/save wahi khaali suchi likh deta tha — purane
+  saare goal/seekh/card/samaya-wale kaam chup-chaap mit
+  jate the. Ab badlav wala raasta kharab file ko pehle
+  `.corrupt-<samay>` naam se kinare rakhta hai (kabhi mitata
+  nahi), tabhi nayi suchi shuru hoti hai; kinare rakhna fail
+  ho toh badlav imaandari se mana, data waisa ka waisa.
+  Sirf padhne wale raaste pehle jaise khaali dikhate hain.
+- **Dohre/khaali id theek** (restore/haath se bani file):
+  Goals/Learning/Kanban me dohre ya 0 id wale hisse ko load
+  par naya alag id milta hai — pehle ek goal par pragati/
+  pura/hatana ya ek card badalna dohre id wale sab ko ek
+  saath lagta tha. Cron me dohre/khaali id ka pehla kaam
+  bachta hai, baaki chhod diye jate hain (alarm pehchan
+  takraav band). Naya goal/seekh id ab ek hi millisecond me
+  do baar bane toh bhi dohra nahi hota.
+- **Learning khoj kharab file nahi chhuyegi**: hits badhane
+  wali likhai ab sirf sahi padhi suchi par hoti hai; kharab
+  file par khoj khaali natija deti hai, file waisi ki waisi.
+- versionCode 101 / 0.101.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 79 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 704 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

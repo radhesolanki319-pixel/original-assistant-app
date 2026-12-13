@@ -1,6 +1,7 @@
 package com.radhe.assistant.cron
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.StoreGuard
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -65,9 +66,20 @@ class CronStore(context: Context) {
     // rokta hi nahi tha. Do likhai ek saath hon toh ek hi tmp
     // file par takraav aur ek kaam chup-chaap kho sakta tha.
     // Taala ab saajha hai, saare instance ek hi kataar me.
-    fun all(): List<CronJob> = synchronized(LOCK) { allLocked() }
+    fun all(): List<CronJob> =
+        synchronized(LOCK) { allLocked() ?: emptyList() }
 
-    private fun allLocked(): List<CronJob> = try {
+    /**
+     * Null matlab file hai par kharab/na-padh-sakne wali.
+     * Badlav wala raasta use "khaali" maan kar saare samay
+     * wale kaam nahi mitayega — kharab file kinare rakh kar
+     * hi nayi suchi shuru hogi (StoreGuard), warna mana.
+     * Dohri/khaali id (restore file) me pehla kaam bachta
+     * hai, baaki chhod diye jate hain — warna ek kaam
+     * hatana/band karna dohre kaam ko bhi lagta tha aur
+     * alarm ki pehchan takrati thi.
+     */
+    private fun allLocked(): List<CronJob>? = try {
         if (!file.exists()) {
             emptyList()
         } else {
@@ -92,16 +104,25 @@ class CronStore(context: Context) {
                 } catch (ignored: Throwable) {
                     null
                 }
-            }.sortedBy { it.nextRunAt }
+            }.filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
+                .sortedBy { it.nextRunAt }
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        null
     }
+
+    /** Badlav ke liye suchi; kharab file kinare rakh kar khaali,
+     *  kinare na rakhe toh null (badlav mana, kaam surakshit).
+     *  Sirf LOCK ke andar bulana hai. */
+    private fun allForChangeLocked(): List<CronJob>? =
+        allLocked()
+            ?: if (StoreGuard.quarantine(file)) emptyList() else null
 
     /** Likhai fail ho toh false — jhoothi haan kabhi nahi. */
     fun save(job: CronJob): Boolean = synchronized(LOCK) {
-        val jobs = allLocked().filter { it.id != job.id } + job
-        writeAll(jobs)
+        val loaded = allForChangeLocked() ?: return@synchronized false
+        writeAll(loaded.filter { it.id != job.id } + job)
     }
 
     /**
@@ -112,7 +133,8 @@ class CronStore(context: Context) {
      */
     fun saveNew(job: CronJob, maxJobs: Int): Boolean =
         synchronized(LOCK) {
-            val jobs = allLocked()
+            val jobs = allForChangeLocked()
+                ?: return@synchronized false
             if (jobs.none { it.id == job.id } && jobs.size >= maxJobs) {
                 false
             } else {
@@ -121,7 +143,7 @@ class CronStore(context: Context) {
         }
 
     fun delete(id: String): Boolean = synchronized(LOCK) {
-        val jobs = allLocked()
+        val jobs = allForChangeLocked() ?: return@synchronized false
         val kept = jobs.filter { it.id != id }
         if (kept.size == jobs.size) {
             false

@@ -1,6 +1,7 @@
 package com.radhe.assistant.goals
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import com.radhe.assistant.tools.Tool
@@ -44,8 +45,18 @@ object GoalStore {
     private fun file(context: Context): File =
         File(context.filesDir, "goals.json")
 
+    fun load(context: Context): List<Goal> =
+        loadOrNull(context) ?: emptyList()
+
+    /**
+     * Null matlab file hai par kharab/na-padh-sakne wali —
+     * badlav wala raasta use "khaali" maan kar purane goals
+     * nahi mitayega (StoreGuard se kinare rakhega).
+     * Dohre/khaali id (restore file) yahi theek ho jate hain,
+     * warna note/pura/hata ek saath kai goalon ko lagta tha.
+     */
     @Synchronized
-    fun load(context: Context): List<Goal> = try {
+    private fun loadOrNull(context: Context): List<Goal>? = try {
         val f = file(context)
         if (!f.exists()) {
             emptyList()
@@ -53,8 +64,9 @@ object GoalStore {
             // Seema-band scan + field: restore/haath se bani badi
             // file hazaaron goal ya MB-lamba title memory/prompt
             // me nahi ghusayegi. Seema wahi jo add() lagata hai.
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
-                .jsonArray.take(MAX_GOALS).mapNotNull { el ->
+            val parsed = json.parseToJsonElement(
+                BoundedRead.fileText(f, 4_000_000)
+            ).jsonArray.take(MAX_GOALS).mapNotNull { el ->
                 val obj = el.jsonObject
                 val title = (obj["title"]?.jsonPrimitive?.contentOrNull ?: "")
                     .take(200)
@@ -84,10 +96,37 @@ object GoalStore {
                     )
                 }
             }
+            var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
+            val seen = mutableSetOf<Long>()
+            parsed.map { goal ->
+                if (goal.id > 0L && seen.add(goal.id)) {
+                    goal
+                } else {
+                    nextId =
+                        if (nextId >= Long.MAX_VALUE - 1L) {
+                            System.currentTimeMillis()
+                        } else {
+                            nextId + 1L
+                        }
+                    seen.add(nextId)
+                    goal.copy(id = nextId)
+                }
+            }
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        null
     }
+
+    /** Badlav ke liye suchi; kharab file kinare rakh kar khaali,
+     *  kinare na rakhe toh null (badlav mana, data surakshit). */
+    @Synchronized
+    private fun loadForChange(context: Context): List<Goal>? =
+        loadOrNull(context)
+            ?: if (StoreGuard.quarantine(file(context))) {
+                emptyList()
+            } else {
+                null
+            }
 
     @Synchronized
     private fun save(context: Context, goals: List<Goal>): Boolean = try {
@@ -123,7 +162,7 @@ object GoalStore {
     fun add(context: Context, title: String, detail: String): Goal? {
         val cleanTitle = title.trim().take(200)
         if (cleanTitle.isBlank()) return null
-        val goals = load(context).toMutableList()
+        val goals = (loadForChange(context) ?: return null).toMutableList()
         if (goals.any { !it.done && it.title.equals(cleanTitle, true) }) {
             return goals.first { !it.done && it.title.equals(cleanTitle, true) }
         }
@@ -135,8 +174,12 @@ object GoalStore {
                 ?: return null
             goals.remove(oldestDone)
         }
+        val maxId = goals.maxOfOrNull { it.id } ?: 0L
         val goal = Goal(
-            id = System.currentTimeMillis(),
+            id = maxOf(
+                System.currentTimeMillis(),
+                if (maxId >= Long.MAX_VALUE - 1L) 0L else maxId + 1L
+            ),
             title = cleanTitle,
             detail = detail.trim().take(1000),
             done = false,
@@ -148,10 +191,12 @@ object GoalStore {
     }
 
     /** Naam ke hisse se goal dhoondo (chalu pehle). */
-    fun find(context: Context, query: String): Goal? {
+    fun find(context: Context, query: String): Goal? =
+        findIn(load(context), query)
+
+    private fun findIn(goals: List<Goal>, query: String): Goal? {
         val q = query.trim().lowercase()
         if (q.isBlank()) return null
-        val goals = load(context)
         return goals.firstOrNull { !it.done && it.title.lowercase() == q }
             ?: goals.firstOrNull { !it.done && q in it.title.lowercase() }
             ?: goals.firstOrNull { q in it.title.lowercase() }
@@ -161,8 +206,9 @@ object GoalStore {
     fun addNote(context: Context, query: String, note: String): Goal? {
         val clean = note.trim().take(MAX_NOTE_CHARS)
         if (clean.isBlank()) return null
-        val target = find(context, query) ?: return null
-        val goals = load(context).map { goal ->
+        val loaded = loadForChange(context) ?: return null
+        val target = findIn(loaded, query) ?: return null
+        val goals = loaded.map { goal ->
             if (goal.id == target.id) {
                 goal.copy(notes = (goal.notes + clean).takeLast(MAX_NOTES))
             } else {
@@ -178,8 +224,9 @@ object GoalStore {
 
     @Synchronized
     fun complete(context: Context, query: String): Goal? {
-        val target = find(context, query) ?: return null
-        val goals = load(context).map { goal ->
+        val loaded = loadForChange(context) ?: return null
+        val target = findIn(loaded, query) ?: return null
+        val goals = loaded.map { goal ->
             if (goal.id == target.id) goal.copy(done = true) else goal
         }
         return if (save(context, goals)) {
@@ -191,8 +238,9 @@ object GoalStore {
 
     @Synchronized
     fun delete(context: Context, query: String): Goal? {
-        val target = find(context, query) ?: return null
-        val goals = load(context).filter { it.id != target.id }
+        val loaded = loadForChange(context) ?: return null
+        val target = findIn(loaded, query) ?: return null
+        val goals = loaded.filter { it.id != target.id }
         return if (save(context, goals)) target else null
     }
 
