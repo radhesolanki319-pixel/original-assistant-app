@@ -490,15 +490,32 @@ class McpAddTool(context: Context) : Tool {
                         // Pehle jaancho, phir rakho — toota server
                         // suchi me nahi ghusega.
                         val tools = McpClient(url, token).discoverTools()
-                        if (token.isNotBlank()) {
-                            KeyVault(appContext)
-                                .put(token, McpStore.tokenSlot(serverName))
-                        }
+                        // Pehle suchi, phir token: ulta kram me
+                        // suchi fail hone par purane server ka
+                        // token naye se badal chuka hota tha aur
+                        // purana token wapas milta hi nahi tha.
                         val updated = existing.filter { it.name != serverName } +
                             McpServer(serverName, url, tools)
                         if (!McpStore.save(appContext, updated)) {
                             return@withContext "MCP server '$serverName' " +
-                                "nahi juda: suchi file me nahi likhi gayi."
+                                "nahi juda: suchi file me nahi likhi gayi, " +
+                                "token bhi nahi chhua."
+                        }
+                        if (token.isNotBlank() && !KeyVault(appContext)
+                                .put(token, McpStore.tokenSlot(serverName))
+                        ) {
+                            // Token nahi rakha gaya toh suchi bhi
+                            // wapas purani — aadha juda server
+                            // jhoothi haan ke saath nahi bachega.
+                            val rolledBack = McpStore.save(appContext, existing)
+                            return@withContext "MCP server '$serverName' " +
+                                "nahi juda: token tijori me nahi rakha gaya" +
+                                if (rolledBack) {
+                                    ", suchi wapas purani kar di."
+                                } else {
+                                    " aur suchi bhi wapas nahi ho payi — " +
+                                        "mcp_remove se hata kar phir jodo."
+                                }
                         }
                         "MCP server '$serverName' jud gaya — " +
                             "${tools.size} tools mile: " +

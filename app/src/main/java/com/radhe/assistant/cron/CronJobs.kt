@@ -98,12 +98,27 @@ class CronStore(context: Context) {
         emptyList()
     }
 
-    fun save(job: CronJob) {
-        synchronized(LOCK) {
-            val jobs = allLocked().filter { it.id != job.id } + job
-            writeAll(jobs)
-        }
+    /** Likhai fail ho toh false — jhoothi haan kabhi nahi. */
+    fun save(job: CronJob): Boolean = synchronized(LOCK) {
+        val jobs = allLocked().filter { it.id != job.id } + job
+        writeAll(jobs)
     }
+
+    /**
+     * Naya kaam seema ke saath, ginati+likhai ek hi taale me.
+     * Seema pehle sirf ek tool me thi, taale ke bahar — Jobs
+     * screen se bina seema kaam lag jate the aur chat+MCP ek
+     * saath 49 par dono nikal sakte the.
+     */
+    fun saveNew(job: CronJob, maxJobs: Int): Boolean =
+        synchronized(LOCK) {
+            val jobs = allLocked()
+            if (jobs.none { it.id == job.id } && jobs.size >= maxJobs) {
+                false
+            } else {
+                writeAll(jobs.filter { it.id != job.id } + job)
+            }
+        }
 
     fun delete(id: String): Boolean = synchronized(LOCK) {
         val jobs = allLocked()
@@ -112,7 +127,6 @@ class CronStore(context: Context) {
             false
         } else {
             writeAll(kept)
-            true
         }
     }
 
@@ -123,8 +137,8 @@ class CronStore(context: Context) {
         private val LOCK = Any()
     }
 
-    private fun writeAll(jobs: List<CronJob>) {
-        try {
+    private fun writeAll(jobs: List<CronJob>): Boolean {
+        return try {
             val array = JSONArray()
             for (job in jobs) {
                 array.put(
@@ -146,8 +160,11 @@ class CronStore(context: Context) {
                 file.writeText(array.toString())
                 tmp.delete()
             }
+            true
         } catch (ignored: Throwable) {
-            // File na likhe toh bhi app chalegi; job agli baar nahi milega.
+            // File na likhe toh bhi app chalegi, par bulane
+            // wala jhootha "lag gaya/hat gaya" nahi bolega.
+            false
         }
     }
 }
@@ -161,7 +178,7 @@ object CronScheduler {
         prompt: String,
         delayMinutes: Long,
         intervalMinutes: Long
-    ): CronJob {
+    ): CronJob? {
         // Seema-band: bahut bada delay guna karne par overflow
         // hokar samay peeche ja sakta tha (kaam turant chal
         // padta). Ek saal se zyada ka kaam yaha nahi lagta.
@@ -180,7 +197,10 @@ object CronScheduler {
             intervalMinutes = safeInterval,
             nextRunAt = System.currentTimeMillis() + safeDelay * 60_000L
         )
-        CronStore(context).save(job)
+        // Suchi me likha jaye tabhi alarm lagega — warna
+        // WorkManager aise kaam ko jagata jo file me hai hi
+        // nahi, aur user ko jhoothi haan milti thi.
+        if (!CronStore(context).saveNew(job, MAX_JOBS)) return null
         schedule(context, job)
         return job
     }

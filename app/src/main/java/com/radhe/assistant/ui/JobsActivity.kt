@@ -115,6 +115,12 @@ class JobsActivity : Activity() {
                         delayMinutes = delay,
                         intervalMinutes = interval
                     )
+                    if (job == null) {
+                        statusView.text = "Kaam nahi laga — seema " +
+                            "(${CronScheduler.MAX_JOBS}) bhar gayi ya " +
+                            "likhai fail hui."
+                        return@setOnClickListener
+                    }
                     statusView.text = "Lag gaya: '${job.title}' — " +
                         formatTime(job.nextRunAt)
                     titleInput.setText("")
@@ -270,7 +276,15 @@ class JobsActivity : Activity() {
                                     job.nextRunAt
                                 }
                             )
-                            CronStore(this@JobsActivity).save(updated)
+                            // Likhai fail ho toh alarm bhi nahi
+                            // badlega — screen aur asal haalat
+                            // ek dusre se ulta nahi hongi.
+                            if (!CronStore(this@JobsActivity).save(updated)) {
+                                statusView.text =
+                                    "Badlav nahi likha gaya — phir koshish karo."
+                                refresh()
+                                return@setOnClickListener
+                            }
                             if (updated.enabled) {
                                 CronScheduler.schedule(this@JobsActivity, updated)
                             } else {
@@ -287,7 +301,12 @@ class JobsActivity : Activity() {
                     background = Theme.rounded(Theme.agentBubble, 20f)
                     setOnClickListener {
                         try {
-                            CronStore(this@JobsActivity).delete(job.id)
+                            if (!CronStore(this@JobsActivity).delete(job.id)) {
+                                statusView.text =
+                                    "Kaam nahi hata — likhai fail hui."
+                                refresh()
+                                return@setOnClickListener
+                            }
                             CronScheduler.cancel(this@JobsActivity, job.id)
                             refresh()
                         } catch (ignored: Throwable) {

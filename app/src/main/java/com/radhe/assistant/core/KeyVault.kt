@@ -27,25 +27,31 @@ class KeyVault(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Key rakho (encrypt karke). Khaali value purani key nahi mitati. */
-    fun put(secret: String, slot: String = SLOT_MAIN) {
-        if (secret.isBlank()) return
+    /**
+     * Key rakho (encrypt karke). Khaali value purani key nahi
+     * mitati. Natija sach: likha aur wapas padhkar milan ho
+     * tabhi true — pehle galti chup-chaap nigal jati thi aur
+     * bulane wala jhootha "rakha gaya" bol deta tha.
+     */
+    fun put(secret: String, slot: String = SLOT_MAIN): Boolean {
+        if (secret.isBlank()) return false
         // Hadd se bada rahasya (galti se chipkaya poora page)
         // tijori/prefs nahi phulayega; asal key/token isse
         // kahin chhote hote hain. Kata hua rahasya rakhna
         // galat hota, isliye pura mana.
-        if (secret.trim().length > MAX_SECRET_CHARS) return
-        try {
+        if (secret.trim().length > MAX_SECRET_CHARS) return false
+        return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey())
             val encrypted = cipher.doFinal(secret.trim().toByteArray(Charsets.UTF_8))
             prefs.edit()
                 .putString(cipherKey(slot), Base64.encodeToString(encrypted, Base64.NO_WRAP))
                 .putString(ivKey(slot), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .apply()
+                .commit() && get(slot) == secret.trim()
         } catch (ignored: Throwable) {
             // Tijori band na ho toh bhi app chalti rahegi; key save
             // nahi hogi aur Settings me khaali dikhegi — imaandar halat.
+            false
         }
     }
 

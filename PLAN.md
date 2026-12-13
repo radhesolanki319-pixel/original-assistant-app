@@ -3285,3 +3285,44 @@ CI APK push ke baad.
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 96. Jhoothi haan band: Kanban/Cron/MCP + skill seed taala (v100, 2026-12-13 07:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Chaar peeche ke jaal band kiye:
+
+- **Kanban likhai sach bolegi** (`kanban/Kanban.kt`): save()
+  galti chup-chaap nigal jata tha — card lagana/badlana/
+  hatana fail ho toh bhi tool "lag gaya/hat gaya" bolta tha.
+  Ab save() sach batata hai; fail par imaandar mana.
+- **Cron likhai + seema** (`cron/CronJobs.kt`): writeAll()
+  fail ho toh bhi "kaam lag gaya" aata tha, hata hua kaam
+  restart par zinda ho sakta tha, aur 50 ki seema sirf ek
+  tool me taale ke bahar thi — Jobs screen se bina seema
+  kaam lag jate the. Ab ginati+likhai ek taale me
+  (`saveNew`), suchi likhe tabhi alarm, toggle/delete fail
+  ho toh alarm nahi badalta aur screen sach bolti hai.
+- **MCP token kram + tijori jaanch** (`mcp/Mcp.kt`,
+  `core/KeyVault.kt`): server jodne par token pehle badal
+  jata tha — suchi fail ho toh purane server ka token
+  kho jata tha. Ab pehle suchi, phir token; `KeyVault.put()`
+  ab commit + wapas padhkar milan par hi haan bolta hai,
+  token fail ho toh suchi wapas purani.
+- **Skill seed saajha taala** (`memory/SkillStore.kt`):
+  kai instance ke seed thread ek saath daud sakte the aur
+  user ki abhi likhi skill par seed ka purana body upar
+  likh sakta tha; seed likhai seedhi (aadhi skill marker
+  ke saath bach sakti thi). Ab saajha taala + atomic seed,
+  save/delete bhi usi taale me.
+- versionCode 100 / 0.100.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 78 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, 703 classes, sirf purani warnings. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

@@ -28,13 +28,16 @@ class SkillStore(context: Context) {
         }
     }
 
-    @Volatile
-    private var seedingStarted = false
-
     /** Pehli baar background me buniyadi skills rakho. */
     fun seedInBackground() {
-        if (seedingStarted) return
-        seedingStarted = true
+        // Kai instance bante hain (tools, diagnostics) — nishan
+        // aur taala saajha hai, warna do seed thread ek saath
+        // daudte aur user ki abhi likhi skill par seed ka purana
+        // body upar likh sakta tha.
+        synchronized(LOCK) {
+            if (seedingStarted) return
+            seedingStarted = true
+        }
         try {
             Thread {
                 try {
@@ -50,7 +53,7 @@ class SkillStore(context: Context) {
         }
     }
 
-    private fun seedOnce() {
+    private fun seedOnce() = synchronized(LOCK) {
         val marker = File(dir, ".seeded-v1")
         if (!marker.exists()) {
             for ((name, body) in BUILTIN_SKILLS) {
@@ -58,7 +61,11 @@ class SkillStore(context: Context) {
                 val file = File(folder, "SKILL.md")
                 if (!file.exists()) {
                     folder.mkdirs()
-                    file.writeText(body, Charsets.UTF_8)
+                    // Atomic: beech me app mare toh aadhi skill
+                    // marker ke saath hamesha ke liye nahi bachegi.
+                    val tmp = File(folder, "SKILL.md.seed-tmp")
+                    tmp.writeText(body, Charsets.UTF_8)
+                    if (!tmp.renameTo(file)) tmp.delete()
                 }
             }
             marker.writeText("v1", Charsets.UTF_8)
@@ -72,7 +79,11 @@ class SkillStore(context: Context) {
                 val file = File(folder, "SKILL.md")
                 if (!file.exists()) {
                     folder.mkdirs()
-                    file.writeText(body, Charsets.UTF_8)
+                    // Atomic: beech me app mare toh aadhi skill
+                    // marker ke saath hamesha ke liye nahi bachegi.
+                    val tmp = File(folder, "SKILL.md.seed-tmp")
+                    tmp.writeText(body, Charsets.UTF_8)
+                    if (!tmp.renameTo(file)) tmp.delete()
                 }
             }
             jennaMarker.writeText("jenna", Charsets.UTF_8)
@@ -130,7 +141,9 @@ class SkillStore(context: Context) {
      * hai: pehle asthaayi file, phir naam badal — aadhi skill
      * kabhi nahi bachegi.
      */
-    fun save(name: String, body: String): String {
+    fun save(name: String, body: String): String = synchronized(LOCK) { saveLocked(name, body) }
+
+    private fun saveLocked(name: String, body: String): String {
         val clean = name.trim().lowercase()
         if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) {
             return "Skill ka naam theek nahi hai. Sirf chhote " +
@@ -160,7 +173,9 @@ class SkillStore(context: Context) {
     }
 
     /** Skill mitao — sirf anumati-gate wale tool se aata hai. */
-    fun delete(name: String): String {
+    fun delete(name: String): String = synchronized(LOCK) { deleteLocked(name) }
+
+    private fun deleteLocked(name: String): String {
         val clean = name.trim().lowercase()
         if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) {
             return "Skill ka naam theek nahi hai."
@@ -179,6 +194,11 @@ class SkillStore(context: Context) {
     }
 
     companion object {
+        private val LOCK = Any()
+
+        @Volatile
+        private var seedingStarted = false
+
         private const val MAX_SKILL_CHARS = 12_000
         private const val MAX_LIST_SKILLS = 200
 

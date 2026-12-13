@@ -86,9 +86,11 @@ object KanbanStore {
         emptyList()
     }
 
+    // Likhai fail ho toh sach batao — pehle galti chup-chaap
+    // nigal jati thi aur tool jhootha "lag gaya/hat gaya" bolta tha.
     @Synchronized
-    private fun save(context: Context, cards: List<KanbanCard>) {
-        try {
+    private fun save(context: Context, cards: List<KanbanCard>): Boolean {
+        return try {
             val arr = buildJsonArray {
                 for (c in cards.take(MAX_CARDS)) {
                     add(buildJsonObject {
@@ -107,7 +109,9 @@ object KanbanStore {
                 f.writeText(arr.toString())
                 tmp.delete()
             }
+            true
         } catch (ignored: Throwable) {
+            false
         }
     }
 
@@ -144,8 +148,7 @@ object KanbanStore {
             column = normalizeColumn(column),
             createdAt = System.currentTimeMillis()
         )
-        save(context, cards + card)
-        return card
+        return if (save(context, cards + card)) card else null
     }
 
     /** Card dusre khane me. Mila toh card, warna null. */
@@ -154,16 +157,18 @@ object KanbanStore {
         val cards = load(context)
         val target = cards.firstOrNull { it.id == id } ?: return null
         val moved = target.copy(column = normalizeColumn(column))
-        save(context, cards.map { if (it.id == id) moved else it })
-        return moved
+        return if (save(context, cards.map { if (it.id == id) moved else it })) {
+            moved
+        } else {
+            null
+        }
     }
 
     @Synchronized
     fun delete(context: Context, id: Long): Boolean {
         val cards = load(context)
         if (cards.none { it.id == id }) return false
-        save(context, cards.filter { it.id != id })
-        return true
+        return save(context, cards.filter { it.id != id })
     }
 
     private const val MAX_CARDS = 500
@@ -190,8 +195,9 @@ class KanbanAddTool(context: Context) : Tool {
             appContext, title,
             ToolArgs.string(args, "note"),
             ToolArgs.string(args, "column")
-        ) ?: return "Board bhar gaya hai (500 card, koi pura " +
-            "card bhi nahi) — kuch card hata kar phir lagao."
+        ) ?: return "Card nahi laga — board bhar gaya hai (500 card, " +
+            "koi pura card bhi nahi) ya likhai fail hui; " +
+            "kuch card hata kar phir lagao."
         return "Card lag gaya (id ${card.id}): '${card.title}' — " +
             KanbanStore.columnLabel(card.column) + "."
     }
@@ -237,7 +243,8 @@ class KanbanMoveTool(context: Context) : Tool {
         val id = ToolArgs.long(args, "id", 0L)
         val moved = KanbanStore.move(
             appContext, id, ToolArgs.string(args, "column")
-        ) ?: return "Id $id wala card nahi mila."
+        ) ?: return "Card nahi badla — id $id wala card nahi mila " +
+            "ya likhai fail hui."
         return "'${moved.title}' ab " +
             KanbanStore.columnLabel(moved.column) + " me hai."
     }
@@ -271,7 +278,8 @@ class KanbanDeleteTool(context: Context) : Tool {
         return if (KanbanStore.delete(appContext, id)) {
             "Card id $id hat gaya."
         } else {
-            "Id $id wala card nahi mila."
+            "Card nahi hata — id $id wala card nahi mila " +
+                "ya likhai fail hui."
         }
     }
 }

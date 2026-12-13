@@ -87,7 +87,9 @@ class CronCreateTool(context: Context) : Tool {
                     prompt = prompt,
                     delayMinutes = ToolArgs.long(args, "delay_minutes", 1L),
                     intervalMinutes = ToolArgs.long(args, "interval_minutes", 0L)
-                )
+                ) ?: return@withContext "Kaam nahi laga — seema " +
+                    "(${CronScheduler.MAX_JOBS}) bhar gayi ya likhai " +
+                    "fail hui; kuch hata kar phir lagao."
                 "Kaam lag gaya (id ${job.id}): '${job.title}' — pehli baar " +
                     formatTime(job.nextRunAt) +
                     if (job.intervalMinutes > 0L) {
@@ -166,7 +168,8 @@ class CronDeleteTool(context: Context) : Tool {
                 CronScheduler.cancel(appContext, id)
                 "Kaam hat gaya: $id"
             } else {
-                "Is id ka koi kaam nahi mila: $id"
+                "Kaam nahi hata — is id ka koi kaam nahi mila " +
+                    "ya likhai fail hui: $id"
             }
         }
 }
