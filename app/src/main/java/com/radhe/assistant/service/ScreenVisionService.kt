@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -25,6 +26,7 @@ import android.view.WindowManager
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.ui.JennaActivity
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Screen vision ki haalat — chat/agent yahi se taaza frame
@@ -55,12 +57,25 @@ object ScreenVision {
         stopper = null
     }
 
-    /** Taaza frame (15 second se purana ho toh null). */
+    /**
+     * Sabse taaza frame. Umar par mana nahi: screen ruki ho
+     * (pause reel, padhna) toh naya frame aata hi nahi, par
+     * rakha frame wahi asal screen hai — pehle 15 second
+     * baad woh bekaar maan liya jata tha aur photo jati hi
+     * nahi thi. Screen badle toh naya frame 250ms ke andar
+     * upar likh jata hai (throttle wala aakhri frame bhi
+     * pending bankar encode hota hai). Service band hote
+     * hi frame saaf ho jata hai.
+     */
     fun latestFrame(): String? {
         if (!running) return null
-        if (System.currentTimeMillis() - frameAtMs > 15_000L) return null
         return frameBase64
     }
+
+    /** Frame kitna purana hai (ms), na ho toh -1. */
+    fun frameAgeMs(): Long =
+        if (frameBase64 == null) -1L
+        else System.currentTimeMillis() - frameAtMs
 
     fun stop() {
         try { stopper?.invoke() } catch (ignored: Throwable) {}
@@ -95,6 +110,15 @@ class ScreenVisionService : Service() {
     private var thread: HandlerThread? = null
     @Volatile private var lastEncodeAt = 0L
     @Volatile private var stopping = false
+    // Har nayi shuruaat ki pehchan: purani projection ka
+    // onStop nayi shuruaat ko band na kar de.
+    @Volatile private var generation = 0
+    private var handler: Handler? = null
+    // Throttle me atka aakhri frame: screen ruk jaye toh
+    // yahi encode hoga, warna aakhri badlav kabhi dikhta
+    // hi nahi tha (purana frame taaza bankar jata tha).
+    private var pendingImage: Image? = null
+    private val pendingScheduled = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,6 +138,15 @@ class ScreenVisionService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            // Dobara shuruaat (dohra consent / band ke turant
+            // baad chalu): purane sansadhan pehle saaf, aur
+            // stopping jhanda wapas false — warna nayi
+            // service band hi nahi hoti thi (stopVision
+            // pehle se true dekh kar laut jata tha) aur
+            // purani projection/virtual display leak hoti thi.
+            generation++
+            stopping = false
+            releaseResources()
             // Android 14 niyam: pehle mediaProjection type ke
             // saath foreground, phir projection maango.
             createChannel()
@@ -143,10 +176,13 @@ class ScreenVisionService : Service() {
         projection = proj
         // Android 14: callback pehle darj, warna virtual
         // display bante hi SecurityException.
+        val myGeneration = generation
         proj.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 // User ne system se band kiya — saaf band karo.
-                stopVision()
+                // Purani projection ka onStop nayi shuruaat
+                // ko na mare.
+                if (myGeneration == generation) stopVision()
             }
         }, null)
 
@@ -165,9 +201,11 @@ class ScreenVisionService : Service() {
         val handlerThread = HandlerThread("screen-vision")
         handlerThread.start()
         thread = handlerThread
+        val h = Handler(handlerThread.looper)
+        handler = h
         reader.setOnImageAvailableListener({ r ->
             try { onFrame(r) } catch (ignored: Throwable) {}
-        }, Handler(handlerThread.looper))
+        }, h)
 
         virtualDisplay = proj.createVirtualDisplay(
             "JennaScreenVision",
@@ -184,15 +222,43 @@ class ScreenVisionService : Service() {
         } catch (ignored: Throwable) {
             null
         } ?: return
+        val now = System.currentTimeMillis()
+        // Lagatar taaza frame: 250ms se tez encode phone
+        // garam karega. Par throttle me aaya frame phenkna
+        // galat tha: screen wahi ruk jaye toh aakhri badlav
+        // kabhi encode hi nahi hota tha. Ab woh pending
+        // rehta hai aur samay pura hote hi encode hota hai;
+        // usse naya aaye toh purana pending band.
+        if (now - lastEncodeAt < 250L) {
+            synchronized(this) {
+                try { pendingImage?.close() } catch (ignored: Throwable) {}
+                pendingImage = image
+            }
+            if (pendingScheduled.compareAndSet(false, true)) {
+                val delay = 250L - (now - lastEncodeAt) + 10L
+                val posted = handler?.postDelayed({
+                    pendingScheduled.set(false)
+                    val pending = synchronized(this) {
+                        val taken = pendingImage
+                        pendingImage = null
+                        taken
+                    }
+                    if (pending != null && !stopping) {
+                        encodeFrame(pending)
+                    } else if (pending != null) {
+                        try { pending.close() } catch (ignored: Throwable) {}
+                    }
+                }, delay) ?: false
+                if (!posted) pendingScheduled.set(false)
+            }
+            return
+        }
+        encodeFrame(image)
+    }
+
+    private fun encodeFrame(image: Image) {
         try {
-            val now = System.currentTimeMillis()
-            // Lagatar taaza frame: 250ms se zyada gap nahi,
-            // naya aate hi purana hat jata hai (putFrame
-            // upar likh deta hai). Isse tez encode phone
-            // garam karega aur frame waise bhi model tak
-            // jaane me second leta hai.
-            if (now - lastEncodeAt < 250L) return
-            lastEncodeAt = now
+            lastEncodeAt = System.currentTimeMillis()
             val plane = image.planes.firstOrNull() ?: return
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
@@ -234,18 +300,30 @@ class ScreenVisionService : Service() {
         }
     }
 
-    private fun stopVision() {
-        if (stopping) return
-        stopping = true
+    /** Sansadhan saaf (band karne par bhi, dobara shuruaat par bhi). */
+    private fun releaseResources() {
         ScreenVision.stopped()
+        synchronized(this) {
+            try { pendingImage?.close() } catch (ignored: Throwable) {}
+            pendingImage = null
+        }
+        pendingScheduled.set(false)
         try { virtualDisplay?.release() } catch (ignored: Throwable) {}
         virtualDisplay = null
         try { imageReader?.close() } catch (ignored: Throwable) {}
         imageReader = null
         try { projection?.stop() } catch (ignored: Throwable) {}
         projection = null
+        handler = null
         try { thread?.quitSafely() } catch (ignored: Throwable) {}
         thread = null
+    }
+
+    private fun stopVision() {
+        if (stopping) return
+        stopping = true
+        generation++
+        releaseResources()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)

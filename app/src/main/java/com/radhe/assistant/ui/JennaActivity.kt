@@ -642,7 +642,9 @@ class JennaActivity : Activity() {
                 pendingScreenText = text.trim().take(8_000)
             }
             if (ScreenVision.running) {
-                sendWithScreenFrame()
+                sendWithScreenFrame(
+                    System.currentTimeMillis() + 3_000L
+                )
                 return
             }
             val manager = getSystemService(
@@ -678,11 +680,13 @@ class JennaActivity : Activity() {
                 return
             }
             ScreenVisionService.start(this, resultCode, data)
-            // Pehla frame aane me ek pal lagta hai.
-            window.decorView.postDelayed({
-                try { sendWithScreenFrame() }
-                catch (ignored: Throwable) {}
-            }, 1200L)
+            // Pehla frame aane me ek pal lagta hai — pakki
+            // 1.2 second ki ghadi par nahi, frame aate hi
+            // bhejo (5 second tak intezaar). Pehle dheemi
+            // shuruaat par sawaal bina photo chala jata tha.
+            sendWithScreenFrame(
+                System.currentTimeMillis() + 5_000L
+            )
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ScreenVision.consent", error)
             pendingScreenText = null
@@ -695,16 +699,37 @@ class JennaActivity : Activity() {
         }
     }
 
-    /** Pending sawaal taaza frame ke saath dimag ko. */
-    private fun sendWithScreenFrame() {
+    /**
+     * Pending sawaal taaza frame ke saath dimag ko. Frame
+     * abhi na aaya ho toh deadline tak ruk-ruk kar dekho;
+     * photo na jaye toh model ko bhi saaf batao — pehle
+     * photo na hone par bhi "photo hai" likha jata tha,
+     * model andaze se screen bata sakta tha.
+     */
+    private fun sendWithScreenFrame(deadlineMs: Long = 0L) {
+        val frame = ScreenVision.latestFrame()
+        if (frame == null &&
+            System.currentTimeMillis() < deadlineMs
+        ) {
+            window.decorView.postDelayed({
+                try { sendWithScreenFrame(deadlineMs) }
+                catch (ignored: Throwable) {}
+            }, 400L)
+            return
+        }
         val text = pendingScreenText
             ?: "Meri screen dekho, kya dikh raha hai?"
         pendingScreenText = null
-        val frame = ScreenVision.latestFrame()
         synchronized(this) {
             sendLockedInternal(
-                text + "\n\n(Saath me meri abhi ki screen ki " +
-                    "photo hai — wahi dekh kar jawab do.)",
+                if (frame != null) {
+                    text + "\n\n(Saath me meri abhi ki screen ki " +
+                        "photo hai — wahi dekh kar jawab do.)"
+                } else {
+                    text + "\n\n(Screen ki photo is baar nahi " +
+                        "aa payi — screen dekhe bina andaza mat " +
+                        "lagao, saaf batao ki photo nahi aayi.)"
+                },
                 frame
             )
         }

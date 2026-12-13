@@ -4920,3 +4920,52 @@ lagne par screen vision parakh (§128). Phone saboot par
 fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai (prompt/tool bandhi wali suchi ab puri band).
+
+## 130. Screen vision mazbooti — ruki screen + aakhri frame (v134, 2026-12-14 00:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §128 ke naye screen-vision code
+ka audit — teen asal gadbad mili aur band ki:
+
+- **Ruki screen ka frame bekaar nahi** (`ScreenVision`):
+  screen ruke (pause reel, padhna) toh naya frame aata hi
+  nahi, par 15 second baad rakha frame "purana" maan kar
+  photo jati hi nahi thi — jabki wahi asal screen thi.
+  Ab umar par mana nahi; screen badle toh naya frame
+  upar likh jata hai, service band hote hi frame saaf.
+- **Throttle wala aakhri frame** (`ScreenVisionService`):
+  250ms throttle me aaya frame phenk diya jata tha —
+  screen wahi ruk jaye toh aakhri badlav kabhi encode
+  nahi hota tha aur purana frame taaza bankar jata tha.
+  Ab woh pending rehta hai, samay pura hote hi encode;
+  usse naya aaye toh purana pending band.
+- **Dobara shuruaat par band hona pakka**: band ke turant
+  baad / dohre consent par `stopping` jhanda true reh
+  jata tha — nayi service band hi nahi hoti thi, purani
+  projection/virtual display leak hoti thi. Ab shuruaat
+  par purane sansadhan saaf + jhanda reset, aur purani
+  projection ka onStop pehchan (generation) se nayi
+  shuruaat ko nahi marega.
+- **Pehla frame pakki ghadi par nahi** (`JennaActivity`):
+  consent ke baad pakke 1.2 second par sawaal bina photo
+  chala jata tha agar shuruaat dheemi ho. Ab frame aate
+  hi bhejte hain (5 second tak intezaar), aur photo na
+  jaye toh model ko bhi saaf likha jata hai — pehle photo
+  na hone par bhi "photo hai" likha jata tha, model
+  andaze se screen bata sakta tha.
+- versionCode 134 / 0.134.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 0 error, sirf purani deprecation
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya build
+lagne par screen vision parakh (§128) — khaas taur par
+ruki screen par "screen dekho" aur band-chalu dobara.
+Phone saboot par fix pehle; UI badlav sirf user ke
+guide se.
+Agla audit nishana: screen ghumne (rotation) par frame
+aakar, phir naya audit.
