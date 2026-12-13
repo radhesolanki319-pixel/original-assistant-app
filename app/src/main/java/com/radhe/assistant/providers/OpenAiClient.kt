@@ -182,14 +182,21 @@ class OpenAiClient : ModelClient {
         val source = body.byteStream().buffered()
         var streamChars = 0L
         var streamTruncated = false
+        // Stream beech me kata / server error aaya toh tool
+        // maang aadhi ho sakti hai — woh kabhi nahi chalegi.
+        var streamCut = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
                 BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                // Beech me kata stream: jo text aa chuka hai wohi natija.
-                if (text.isNotEmpty() || toolCalls.isNotEmpty()) break
+                // Beech me kata stream: jo text aa chuka hai wohi
+                // natija; aadhi tool maang neeche chhod di jayegi.
+                if (text.isNotEmpty() || toolCalls.isNotEmpty()) {
+                    streamCut = true
+                    break
+                }
                 throw ModelCallException(
                     "Stream beech me kat gaya: ${error.message ?: "network"}"
                 )
@@ -226,7 +233,11 @@ class OpenAiClient : ModelClient {
                 if (text.isEmpty() && toolCalls.isEmpty()) {
                     throw ModelCallException("Server galti: $message")
                 }
+                // Error ke baad aayi tool maang poori maanna
+                // surakshit nahi — text rakho, tool chhodo.
+                streamCut = true
             }
+            if (streamCut) break
 
             (root["usage"] as? JsonObject)?.let { usage ->
                 usage["prompt_tokens"]?.jsonPrimitive?.intOrNull?.let {
@@ -351,6 +362,28 @@ class OpenAiClient : ModelClient {
             }
         }
 
+        // Kata stream ya seema par ruka jawab (finish_reason
+        // length): tool arguments aadhe ho sakte hain, chahe
+        // JSON galti se sahi aakar ka lage. Tool chhodo; sirf
+        // tool hi aaya tha toh imaandar galti — bulane wala
+        // (koi text stream nahi hua) dobara koshish kar sakta hai.
+        if (streamCut || finishReason == "length") {
+            val hadTools = toolCalls.isNotEmpty()
+            toolCalls.clear()
+            if (hadTools && text.isEmpty() && reasoning.isBlank()) {
+                throw ModelCallException(
+                    "Network galti: stream beech me kat gaya, " +
+                        "aadha tool kaam nahi chalaya gaya"
+                )
+            }
+            if (hadTools && text.isNotEmpty()) {
+                val note = "\n\n[Jawab beech me kat gaya tha, " +
+                    "isliye aadha kaam nahi chalaya gaya.]"
+                text.append(note)
+                onDelta(note)
+            }
+        }
+
         if (text.isEmpty() && toolCalls.isEmpty() &&
             reasoning.isNotBlank()
         ) {
@@ -371,12 +404,27 @@ class OpenAiClient : ModelClient {
                     name = builder.name.toString(),
                     argumentsJson = builder.arguments.toString().ifBlank { "{}" }
                 )
-            }.filter { it.name.isNotBlank() },
+            }.filter { it.name.isNotBlank() && validToolArgs(it.argumentsJson) },
             finishReason = finishReason,
             promptTokens = promptTokens,
             completionTokens = completionTokens
         ).also {
             UsageRecorder.record(model, it.promptTokens, it.completionTokens)
+        }
+    }
+
+    /**
+     * Tool arguments poora JSON object hona chahiye. Kata
+     * stream aadha JSON de sakta hai ({"path":"/x) — woh
+     * chalana surakshit nahi. Khaali arguments = bina-arg
+     * tool, woh theek hai.
+     */
+    private fun validToolArgs(args: String): Boolean {
+        if (args.isBlank()) return true
+        return try {
+            json.parseToJsonElement(args) is JsonObject
+        } catch (ignored: Throwable) {
+            false
         }
     }
 

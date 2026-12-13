@@ -133,13 +133,19 @@ class GeminiClient : ModelClient {
         val source = body.byteStream().buffered()
         var streamChars = 0L
         var streamTruncated = false
+        // Stream kata / error aaya toh aage ke tool call
+        // chhoote ho sakte hain — aadhi yojana nahi chalegi.
+        var streamCut = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
                 BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (text.isNotEmpty() || toolCalls.isNotEmpty()) break
+                if (text.isNotEmpty() || toolCalls.isNotEmpty()) {
+                    streamCut = true
+                    break
+                }
                 throw ModelCallException(
                     "Stream beech me kat gaya: ${error.message ?: "network"}"
                 )
@@ -169,7 +175,9 @@ class GeminiClient : ModelClient {
                 if (text.isEmpty() && toolCalls.isEmpty()) {
                     throw ModelCallException("Server galti: $message")
                 }
+                streamCut = true
             }
+            if (streamCut) break
 
             (root["usageMetadata"] as? JsonObject)?.let { usage ->
                 usage["promptTokenCount"]?.jsonPrimitive?.intOrNull?.let {
@@ -222,6 +230,26 @@ class GeminiClient : ModelClient {
                 throw ModelCallException(
                     "Server ka jawab seema se bada tha, rok diya gaya"
                 )
+            }
+        }
+
+        // Kata stream ya MAX_TOKENS par ruka jawab: tool
+        // suchi aadhi ho sakti hai. Tool chhodo; sirf tool
+        // hi aaya tha toh imaandar galti.
+        if (streamCut || finishReason == "MAX_TOKENS") {
+            val hadTools = toolCalls.isNotEmpty()
+            toolCalls.clear()
+            if (hadTools && text.isEmpty()) {
+                throw ModelCallException(
+                    "Network galti: stream beech me kat gaya, " +
+                        "aadha tool kaam nahi chalaya gaya"
+                )
+            }
+            if (hadTools && text.isNotEmpty()) {
+                val note = "\n\n[Jawab beech me kat gaya tha, " +
+                    "isliye aadha kaam nahi chalaya gaya.]"
+                text.append(note)
+                onDelta(note)
             }
         }
 

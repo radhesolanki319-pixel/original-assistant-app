@@ -122,9 +122,20 @@ object DiscordGateway {
                 val path = "channels/$channel/messages?limit=20" +
                     if (last.isNotBlank()) "&after=$last" else ""
                 val raw = getRaw(http, token, path)
+                if (raw == null) {
+                    // Fail (401/429/network): backoff reset nahi,
+                    // haal me wajah dikhegi — Telegram wala niyam.
+                    if (lastError.isBlank()) lastError = "jawab nahi aaya"
+                    try {
+                        Thread.sleep(backoffMs)
+                    } catch (ignored: Throwable) {
+                    }
+                    backoffMs = minOf(backoffMs * 2, 60_000L)
+                    continue
+                }
                 backoffMs = 2_000L
                 lastError = ""
-                if (raw != null) {
+                run {
                     val messages = JSONArray(raw)
                     // Discord naye-se-purana deta hai; purane se
                     // naye ki taraf chalo taaki kram sahi rahe.
@@ -140,14 +151,19 @@ object DiscordGateway {
                         }
                     } else {
                         for (message in sorted) {
-                            settings.discordLastMessageId =
-                                message.optString("id", last)
                             try {
                                 handle(context, http, token, channel, message)
                             } catch (error: Throwable) {
                                 CrashRecorder.record(
                                     context, "DiscordGateway.handle", error
                                 )
+                            } finally {
+                                // Cursor handle ke baad (Telegram
+                                // wala niyam): beech me app mare
+                                // toh message dobara aayega,
+                                // khoyega nahi.
+                                settings.discordLastMessageId =
+                                    message.optString("id", last)
                             }
                         }
                     }
@@ -327,9 +343,18 @@ object SlackGateway {
                     params.put("oldest", last).put("inclusive", false)
                 }
                 val result = call(http, token, "conversations.history", params)
+                if (result == null) {
+                    if (lastError.isBlank()) lastError = "jawab nahi aaya"
+                    try {
+                        Thread.sleep(backoffMs)
+                    } catch (ignored: Throwable) {
+                    }
+                    backoffMs = minOf(backoffMs * 2, 60_000L)
+                    continue
+                }
                 backoffMs = 2_000L
                 lastError = ""
-                val messages = result?.optJSONArray("messages")
+                val messages = result.optJSONArray("messages")
                 if (messages != null) {
                     val sorted = (maxOf(0, messages.length() - 20) until messages.length())
                         .mapNotNull { messages.optJSONObject(it) }
@@ -340,14 +365,17 @@ object SlackGateway {
                         }
                     } else {
                         for (message in sorted) {
-                            settings.slackLastTs =
-                                message.optString("ts", last)
                             try {
                                 handle(context, http, token, channel, message)
                             } catch (error: Throwable) {
                                 CrashRecorder.record(
                                     context, "SlackGateway.handle", error
                                 )
+                            } finally {
+                                // Cursor handle ke baad (Telegram
+                                // wala niyam).
+                                settings.slackLastTs =
+                                    message.optString("ts", last)
                             }
                         }
                     }

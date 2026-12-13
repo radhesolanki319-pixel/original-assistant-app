@@ -87,11 +87,23 @@ class AssistantAgent(
      */
     @Volatile private var cachedSummary: String = ""
     @Volatile private var cachedSummarySession: Long? = null
-    @Volatile private var cachedSummaryOlderCount: Int = 0
-    /** Cache wale purane hisse ki pehchan (pehla/aakhri id +
-     *  kul akshar). Message mit jaye toh pehchan badal jati
-     *  hai aur saar taaza banta hai — miti baat saar me
-     *  zinda nahi rehti. */
+    /** Saar me shamil aakhri message ka id (seema). History
+     *  sirf aakhri 40 message ki khidki hai — ginati/position
+     *  par cache rakhne se khidki sarakte hi cache har turn
+     *  bekaar ho jata tha aur chhota model har baar saar
+     *  banata tha. Seema-id se cache khidki ke sarakne par
+     *  bhi chalta hai; seema ke baad ke naye purane turns
+     *  Tier 1 lineon me judte hain, 8 se zyada hon toh saar
+     *  purane saar + nayi baat milakar taaza banta hai. */
+    @Volatile private var cachedSummaryBoundaryId: Long = -1L
+    /** Saar wale hisse ka pehla message id + us hisse ki
+     *  pehchan (id + content hash). Woh hissa khidki me poora
+     *  maujood ho toh pehchan milayi jati hai — beech ka
+     *  message mita/badla ho toh saar taaza banta hai. Hissa
+     *  khidki se bahar ja chuka ho toh jaanch mumkin nahi,
+     *  saar waisa hi rehta hai (session mitne par cache
+     *  session-id se apne aap bekaar ho jata hai). */
+    @Volatile private var cachedSummaryFirstId: Long = -1L
     @Volatile private var cachedSummaryMark: String = ""
 
     override fun cancelCurrent() {
@@ -487,48 +499,80 @@ class AssistantAgent(
             ?: return ContextCompressor.fit(all)
         val older = parts.older
 
-        // Pehchan sirf unhi purane turns ki jinpar cache bana
-        // tha; beech me koi message mita ho toh pehchan nahi
-        // milegi aur saar dobara banega.
         val kept = history.filter {
             it.role == ROLE_USER || it.role == ROLE_ASSISTANT
         }
-        fun mark(count: Int): String {
-            val head = kept.take(count)
-            return count.toString() + ":" +
-                (head.firstOrNull()?.id ?: 0L) + ":" +
-                (head.lastOrNull()?.id ?: 0L) + ":" +
-                head.sumOf { it.content.length }
+        // parts.older ke saamne wale asal message (id ke saath).
+        val olderMessages = kept.dropLast(parts.recent.size)
+        fun mark(segment: List<com.radhe.assistant.memory.MessageEntity>): String {
+            var hash = segment.size.toLong()
+            for (message in segment) {
+                hash = hash * 31L + message.id
+                hash = hash * 31L + message.content.hashCode()
+            }
+            return hash.toString()
         }
-        val cacheUsable = cachedSummary.isNotBlank() &&
+
+        var cacheValid = cachedSummary.isNotBlank() &&
             cachedSummarySession == sessionId &&
-            older.size >= cachedSummaryOlderCount &&
-            older.size - cachedSummaryOlderCount < SUMMARY_REFRESH_GROWTH &&
-            cachedSummaryMark == mark(cachedSummaryOlderCount)
-        if (cacheUsable) {
-            val gap = older.drop(cachedSummaryOlderCount)
-            val summary = if (gap.isEmpty()) {
+            cachedSummaryBoundaryId > 0L
+        if (cacheValid && kept.firstOrNull()?.id == cachedSummaryFirstId) {
+            // Saar wala hissa khidki me poora hai — pehchan
+            // milao. Message mita/badla ho toh cache bekaar.
+            val segment = kept.takeWhile { it.id <= cachedSummaryBoundaryId }
+            if (segment.lastOrNull()?.id != cachedSummaryBoundaryId ||
+                mark(segment) != cachedSummaryMark
+            ) {
+                cacheValid = false
+            }
+        }
+        // Seema ke baad ke purane turns jo saar me abhi nahi hain.
+        val gapMessages = if (cacheValid) {
+            olderMessages.filter { it.id > cachedSummaryBoundaryId }
+        } else {
+            emptyList()
+        }
+        if (cacheValid && gapMessages.size < SUMMARY_REFRESH_GROWTH) {
+            val summary = if (gapMessages.isEmpty()) {
                 cachedSummary
             } else {
-                cachedSummary + "\n" + ContextCompressor.tier1Summary(gap)
+                cachedSummary + "\n" + ContextCompressor.tier1Summary(
+                    gapMessages.map { ContextCompressor.Turn(it.role, it.content) }
+                )
             }
             return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
         }
 
         onStatus("Purani baat ka saar bana rahi hu…")
+        // Taaza saar: cache sahi ho toh purana saar + seema ke
+        // baad ki baat (khidki se bahar gayi baat saar se
+        // gayab nahi hogi); warna poora purana hissa.
+        val incremental = cacheValid && gapMessages.isNotEmpty()
+        val summaryInput = if (incremental) {
+            "Neeche purani baatcheet ka saar aur uske baad ki " +
+                "baatcheet hai. Dono milakar ek taaza saaf saar " +
+                "banao (adhiktam 250 shabd): kaunsi baatein, " +
+                "faisle, naam, kaam aur adhure kaam yaad rakhne " +
+                "layak hain. Sirf saar likho, koi bhoomika " +
+                "nahi.\n\nPurana saar:\n" +
+                cachedSummary.take(3_000) +
+                "\n\nUske baad ki baat:\n" +
+                gapMessages.joinToString("\n") { message ->
+                    val who = if (message.role == ROLE_USER) "User" else "Assistant"
+                    "$who: " + message.content.take(SUMMARY_INPUT_TURN_CHARS)
+                }.take(SUMMARY_INPUT_CHARS - 3_500)
+        } else {
+            "Neeche purani baatcheet hai. Uska saaf saar banao " +
+                "(adhiktam 250 shabd): kaunsi baatein, faisle, naam, " +
+                "kaam aur adhure kaam yaad rakhne layak hain. Sirf " +
+                "saar likho, koi bhoomika nahi.\n\n" +
+                older.joinToString("\n") { turn ->
+                    val who = if (turn.role == ROLE_USER) "User" else "Assistant"
+                    "$who: " + turn.content.take(SUMMARY_INPUT_TURN_CHARS)
+                }.take(SUMMARY_INPUT_CHARS)
+        }
         val modelSummary = try {
-            auxCall(
-                baseUrl, apiKey,
-                "Neeche purani baatcheet hai. Uska saaf saar banao " +
-                    "(adhiktam 250 shabd): kaunsi baatein, faisle, naam, " +
-                    "kaam aur adhure kaam yaad rakhne layak hain. Sirf " +
-                    "saar likho, koi bhoomika nahi.\n\n" +
-                    older.joinToString("\n") { turn ->
-                        val who = if (turn.role == ROLE_USER) "User" else "Assistant"
-                        "$who: " + turn.content.take(SUMMARY_INPUT_TURN_CHARS)
-                    }.take(SUMMARY_INPUT_CHARS),
-                SUMMARY_TIMEOUT_MS
-            )
+            auxCall(baseUrl, apiKey, summaryInput, SUMMARY_TIMEOUT_MS)
         } finally {
             try {
                 onStatus("")
@@ -536,19 +580,46 @@ class AssistantAgent(
             }
         }
         if (modelSummary.isNullOrBlank()) {
+            // Saar na bane toh purana cache + Tier 1 gap —
+            // khidki se bahar ki baat phir bhi yaad rahegi.
+            val fallback = if (cacheValid) {
+                if (gapMessages.isEmpty()) {
+                    cachedSummary
+                } else {
+                    cachedSummary + "\n" + ContextCompressor.tier1Summary(
+                        gapMessages.map {
+                            ContextCompressor.Turn(it.role, it.content)
+                        }
+                    )
+                }
+            } else {
+                ContextCompressor.tier1Summary(older)
+            }
             return listOf(
-                ContextCompressor.Turn(
-                    "system", ContextCompressor.tier1Summary(older)
-                )
+                ContextCompressor.Turn("system", fallback)
             ) + parts.recent
         }
         val summary = "Purani baatcheet ka saar (poori baat yaad-db me " +
             "hai, zaroorat pade toh memory_search se khojo):\n" +
             modelSummary.trim().take(MAX_MODEL_SUMMARY_CHARS)
-        cachedSummary = summary
-        cachedSummarySession = sessionId
-        cachedSummaryOlderCount = older.size
-        cachedSummaryMark = mark(older.size)
+        val newBoundaryId = olderMessages.lastOrNull()?.id ?: -1L
+        if (newBoundaryId > 0L) {
+            cachedSummarySession = sessionId
+            cachedSummaryBoundaryId = newBoundaryId
+            if (incremental) {
+                // Pehla id wahi purana; pehchan tabhi taaza
+                // jab saar wala hissa khidki me poora ho.
+                if (kept.firstOrNull()?.id == cachedSummaryFirstId) {
+                    cachedSummaryMark = mark(
+                        kept.takeWhile { it.id <= newBoundaryId }
+                    )
+                }
+            } else {
+                cachedSummaryFirstId = kept.firstOrNull()?.id ?: -1L
+                cachedSummaryMark = mark(olderMessages)
+            }
+            cachedSummary = summary
+        }
         return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
     }
 

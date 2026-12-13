@@ -111,15 +111,23 @@ object TelegramGateway {
                 for (i in 0 until minOf(updates.length(), 20)) {
                     val update = updates.optJSONObject(i) ?: continue
                     val updateId = update.optLong("update_id", -1L)
-                    if (updateId >= 0L) {
-                        settings.telegramOffset = updateId + 1L
-                    }
                     try {
                         handleUpdate(context, http, token, update)
                     } catch (error: Throwable) {
                         CrashRecorder.record(
                             context, "TelegramGateway.handle", error
                         )
+                    } finally {
+                        // Cursor handle ke BAAD: pehle lagane par
+                        // beech me app mar jaye toh message hamesha
+                        // ke liye kho jata tha. Ab marne par wahi
+                        // update dobara aayega (dohra jawab mumkin,
+                        // khoya message nahi). Aam galti par bhi
+                        // cursor aage badhta hai — zehreela update
+                        // loop nahi banega.
+                        if (updateId >= 0L) {
+                            settings.telegramOffset = updateId + 1L
+                        }
                     }
                 }
             } catch (error: Throwable) {

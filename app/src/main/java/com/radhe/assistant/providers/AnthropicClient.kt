@@ -127,13 +127,19 @@ class AnthropicClient : ModelClient {
         val source = body.byteStream().buffered()
         var streamChars = 0L
         var streamTruncated = false
+        // Stream kata / error aaya toh tool block aadha ho
+        // sakta hai — woh kabhi nahi chalega.
+        var streamCut = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
                 BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (text.isNotEmpty() || toolBlocks.isNotEmpty()) break
+                if (text.isNotEmpty() || toolBlocks.isNotEmpty()) {
+                    streamCut = true
+                    break
+                }
                 throw ModelCallException(
                     "Stream beech me kat gaya: ${error.message ?: "network"}"
                 )
@@ -219,8 +225,10 @@ class AnthropicClient : ModelClient {
                     if (text.isEmpty() && toolBlocks.isEmpty()) {
                         throw ModelCallException("Server galti: $message")
                     }
+                    streamCut = true
                 }
             }
+            if (streamCut) break
         }
 
         if (streamTruncated) {
@@ -236,6 +244,27 @@ class AnthropicClient : ModelClient {
             }
         }
 
+        // Kata stream ya max_tokens par ruka jawab: tool
+        // input aadha ho sakta hai. Tool chhodo; sirf tool hi
+        // aaya tha toh imaandar galti (koi text stream nahi
+        // hua, bulane wala dobara koshish kar sakta hai).
+        if (streamCut || finishReason == "max_tokens") {
+            val hadTools = toolBlocks.isNotEmpty()
+            toolBlocks.clear()
+            if (hadTools && text.isEmpty()) {
+                throw ModelCallException(
+                    "Network galti: stream beech me kat gaya, " +
+                        "aadha tool kaam nahi chalaya gaya"
+                )
+            }
+            if (hadTools && text.isNotEmpty()) {
+                val note = "\n\n[Jawab beech me kat gaya tha, " +
+                    "isliye aadha kaam nahi chalaya gaya.]"
+                text.append(note)
+                onDelta(note)
+            }
+        }
+
         if (!sawAnyData && text.isEmpty() && toolBlocks.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }
@@ -248,12 +277,23 @@ class AnthropicClient : ModelClient {
                     name = builder.name,
                     argumentsJson = builder.arguments.toString().ifBlank { "{}" }
                 )
-            }.filter { it.name.isNotBlank() },
+            }.filter { it.name.isNotBlank() && validToolArgs(it.argumentsJson) },
             finishReason = finishReason,
             promptTokens = promptTokens,
             completionTokens = completionTokens
         ).also {
             UsageRecorder.record(model, it.promptTokens, it.completionTokens)
+        }
+    }
+
+    /** Tool input poora JSON object hona chahiye; aadha
+     *  partial_json kabhi nahi chalega. Khaali = bina-arg. */
+    private fun validToolArgs(args: String): Boolean {
+        if (args.isBlank()) return true
+        return try {
+            json.parseToJsonElement(args) is JsonObject
+        } catch (ignored: Throwable) {
+            false
         }
     }
 

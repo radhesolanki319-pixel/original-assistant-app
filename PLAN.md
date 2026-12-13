@@ -3607,3 +3607,55 @@ jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana (verified, bache hue): kata stream par
 aadha tool call, gateway cursor ack-kram, summary cache.
+
+## 104. Kata stream tool + gateway cursor + summary cache (v108, 2026-12-13 11:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §103 ke teeno bache audit nishane
+band kiye:
+
+- **Kata stream par aadha tool call nahi chalega**
+  (teeno provider client): stream beech me kate (network),
+  server beech me error bheje, ya jawab seema par ruke
+  (length/max_tokens/MAX_TOKENS) toh tool maang chhod di
+  jati hai — aadhe arguments par file/tool kaam chal sakta
+  tha. Text aa chuka ho toh wohi jawab + saaf note; sirf
+  tool hi aaya tha toh imaandar "Network galti" (koi text
+  stream nahi hua, retry/backup raasta khula). Upar se
+  OpenAI/Anthropic me tool arguments poora JSON object hona
+  lazmi — aadha JSON chup-chaap chhod diya jata hai.
+- **Gateway cursor handle ke baad** (Telegram/Discord/Slack):
+  pehle offset/last-id handle se PEHLE save hota tha — beech
+  me app mar jaye toh message hamesha ke liye kho jata tha.
+  Ab handle ke baad (finally me) cursor badhta hai: marne
+  par wahi message dobara aayega (dohra jawab mumkin, khoya
+  message nahi), aam galti par zehreela loop bhi nahi.
+  Saath me Discord/Slack ka fail par backoff-reset wala
+  jaal band (v107 me Telegram theek hua tha, yeh bache the)
+  — fail par backoff + haal me wajah.
+- **Summary cache khidki-sarakne par bhi chalega**
+  (`agent/AssistantAgent.kt`): history aakhri 40 message ki
+  khidki hai, par cache ginati/position par tha — khidki
+  sarakte hi pehchan nahi milti thi aur chhota model HAR
+  turn saar banata tha (der + kharcha). Ab cache seema-id
+  (saar me shamil aakhri message) par hai: seema ke baad ke
+  naye purane turns Tier 1 lineon me judte hain, 8 se zyada
+  hon toh purana saar + nayi baat milakar taaza saar banta
+  hai (khidki se bahar gayi baat gayab nahi hoti). Saar
+  wala hissa khidki me poora ho toh id+content-hash pehchan
+  milti hai — message mita/badla ho toh saar taaza banta
+  hai; hissa khidki se bahar ja chuka ho toh woh jaanch
+  mumkin nahi (imaandar seema, code me likhi hai).
+- versionCode 108 / 0.108.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai). Antigravity (agy) dusri
+  rai headless permission par atki, kaam khud ke audit par.
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 707 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
