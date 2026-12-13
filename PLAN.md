@@ -4499,3 +4499,42 @@ photo. Phone saboot par fix pehle; UI badlav sirf user
 ke guide se.
 Agla audit nishana (bache hue): backup restore
 zip-bomb (skipped entry ginati me nahi).
+
+## 121. Backup restore zip-bomb band (v125, 2026-12-13 20:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §120 ka bacha audit nishana band:
+
+- **Chhodi entry bhi ginati me** (`tools/BackupTools.kt`):
+  restore me jo entry chhodi jati thi (allowlist ke bahar,
+  rahasya-naam, seema paar) woh `closeEntry()` se bina
+  ginati ke poori khulti thi — chhota zip andar GB khol
+  kar phone ko phasa sakta tha aur 100 MB seema ginati
+  me aati hi nahi thi. Ab har khula byte (likha gaya aur
+  chhoda gaya dono) ek hi kul ginati me hai; seema toote
+  toh restore wahi rukta hai, staging saaf, asal data
+  aadha nahi badalta, wajah jawab me saaf.
+- **Badi file ka baaki hissa** bhi gin kar khaali hota hai,
+  bina ginati ke nahi. Kul dekhi entry (chhodi samet)
+  10,000 seema-band — laakhon chhoti entry CPU nahi
+  khayengi. Ek hi raasta do baar aaye toh dusri copy
+  pehli ko chup-chaap nahi badlegi.
+- **Backup banate samay** 50 MB se badi ek file pehle hi
+  chhodi jati hai (ginati ke saath) — pehle woh backup
+  me jaati thi aur restore use chhod deta tha, matlab
+  backup me hone ka jhootha bharosa.
+- versionCode 125 / 0.125.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; v93 phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 724 classes, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai (pichli suchi ke sab band ho gaye).

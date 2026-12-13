@@ -50,6 +50,10 @@ private const val MAX_ENTRY_BYTES = 50L * 1024 * 1024
 private const val MAX_ENTRIES = 5_000
 private const val MAX_VISITED = 20_000
 
+// Restore me kul dekhi gayi entry (chhodi gayi samet) ki
+// seema — laakhon chhoti entry wala zip bhi CPU nahi khayega.
+private const val MAX_SEEN_ENTRIES = 10_000
+
 private fun secretLike(name: String): Boolean {
     val lower = name.lowercase()
     // Checkpoint copy ke naam me asal raasta chipa hota hai
@@ -147,7 +151,12 @@ class BackupCreateTool(private val context: Context) : Tool {
                                 continue
                             }
                             val declared = canonical.length()
+                            // Ek file restore-seema se badi ho toh
+                            // backup me daalna bekaar hai — restore
+                            // use chhod dega. Pehle hi chhodo,
+                            // ginati me batao.
                             if (files >= MAX_ENTRIES ||
+                                declared > MAX_ENTRY_BYTES ||
                                 total + declared > MAX_BACKUP_BYTES
                             ) {
                                 skipped++
@@ -259,10 +268,43 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 staging.mkdirs()
                 var entries = 0
                 var skipped = 0
-                var total = 0L
+                var seen = 0
+                // Khule hue kul byte — likhe gaye aur chhodi
+                // gayi entry ke bhi. Pehle chhodi entry
+                // closeEntry() se bina ginati ke poori khulti
+                // thi: chhota zip andar GB khol kar phone ko
+                // ghanto phasa sakta tha (zip-bomb), aur
+                // seema ginati me aati hi nahi thi.
+                var decompressed = 0L
+                val seenPaths = HashSet<String>()
                 ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+                    val buffer = ByteArray(64 * 1024)
+                    // Chhodi entry ko gin kar khaali karo;
+                    // kul seema toote toh restore wahi roko
+                    // (staging saaf ho jayega, aadha data
+                    // asal jagah nahi jayega).
+                    fun drainSkipped() {
+                        while (true) {
+                            val read = zip.read(buffer)
+                            if (read < 0) break
+                            decompressed += read
+                            if (decompressed > MAX_BACKUP_BYTES) {
+                                throw IllegalStateException(
+                                    "backup khulne par seema " +
+                                        "(${MAX_BACKUP_BYTES / 1024 / 1024} MB) " +
+                                        "se bada hai — restore roka gaya"
+                                )
+                            }
+                        }
+                    }
                     while (true) {
                         val entry = zip.nextEntry ?: break
+                        if (++seen > MAX_SEEN_ENTRIES) {
+                            throw IllegalStateException(
+                                "backup me hadd se zyada file hain " +
+                                    "— restore roka gaya"
+                            )
+                        }
                         val clean = entry.name.replace('\\', '/')
                             .trimStart('/')
                         val top = clean.substringBefore('/')
@@ -274,17 +316,16 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         } else {
                             '/' in clean
                         }
+                        // Ek hi raasta do baar aaye toh dusri
+                        // copy pehli ko chup-chaap nahi badlegi.
                         val allowed = !entry.isDirectory &&
                             top in BACKUP_ITEMS && shapeOk &&
                             !clean.startsWith("workspace/backups/") &&
-                            !secretLike(clean.substringAfterLast('/'))
-                        if (!allowed) {
+                            !secretLike(clean.substringAfterLast('/')) &&
+                            seenPaths.add(clean)
+                        if (!allowed || entries >= MAX_ENTRIES) {
                             skipped++
-                            zip.closeEntry()
-                            continue
-                        }
-                        if (entries >= MAX_ENTRIES) {
-                            skipped++
+                            drainSkipped()
                             zip.closeEntry()
                             continue
                         }
@@ -294,6 +335,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             )
                         ) {
                             skipped++
+                            drainSkipped()
                             zip.closeEntry()
                             continue
                         }
@@ -301,17 +343,24 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         var entryBytes = 0L
                         var tooBig = false
                         target.outputStream().buffered().use { out ->
-                            val buffer = ByteArray(64 * 1024)
                             while (true) {
                                 val read = zip.read(buffer)
                                 if (read < 0) break
                                 entryBytes += read
-                                total += read
-                                if (entryBytes > MAX_ENTRY_BYTES ||
-                                    total > MAX_BACKUP_BYTES
-                                ) {
+                                decompressed += read
+                                if (decompressed > MAX_BACKUP_BYTES) {
+                                    throw IllegalStateException(
+                                        "backup khulne par seema " +
+                                            "(${MAX_BACKUP_BYTES / 1024 / 1024} MB) " +
+                                            "se bada hai — restore roka gaya"
+                                    )
+                                }
+                                if (entryBytes > MAX_ENTRY_BYTES) {
+                                    // Badi file likhna band, par
+                                    // baaki hissa gin kar khaali
+                                    // hoga — bina ginati ke nahi.
                                     tooBig = true
-                                    break
+                                    continue
                                 }
                                 out.write(buffer, 0, read)
                             }
