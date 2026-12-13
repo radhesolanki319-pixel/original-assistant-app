@@ -1,5 +1,6 @@
 package com.radhe.assistant.cron
 
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.StoreGuard
 
@@ -176,13 +177,7 @@ class CronStore(context: Context) {
                         .put("createdAt", job.createdAt)
                 )
             }
-            val tmp = File(file.parentFile, "jobs.json.tmp")
-            tmp.writeText(array.toString())
-            if (!tmp.renameTo(file)) {
-                file.writeText(array.toString())
-                tmp.delete()
-            }
-            true
+            AtomicWrite.text(file, array.toString())
         } catch (ignored: Throwable) {
             // File na likhe toh bhi app chalegi, par bulane
             // wala jhootha "lag gaya/hat gaya" nahi bolega.

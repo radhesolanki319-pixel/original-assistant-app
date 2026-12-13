@@ -115,16 +115,9 @@ object UsageStore {
     }
 
     private fun write(context: Context, root: JSONObject) {
-        val target = file(context)
-        val tmp = File(context.filesDir, "usage.json.tmp")
-        tmp.writeText(root.toString(), Charsets.UTF_8)
-        if (!tmp.renameTo(target)) {
-            target.writeText(root.toString(), Charsets.UTF_8)
-            try {
-                tmp.delete()
-            } catch (ignored: Throwable) {
-            }
-        }
+        // Rename fail ho toh purana hisaab surakshit; is baar
+        // ka hisaab chhod diya jata hai, jawab nahi rukta.
+        AtomicWrite.text(file(context), root.toString())
     }
 
     /** Saaf hisaab text — aaj + pichhle 7 din + kul. */

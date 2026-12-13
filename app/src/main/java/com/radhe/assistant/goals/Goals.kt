@@ -1,5 +1,6 @@
 package com.radhe.assistant.goals
 
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.StoreGuard
 
@@ -146,14 +147,7 @@ object GoalStore {
                 })
             }
         }
-        val target = file(context)
-        val tmp = File(context.filesDir, "goals.json.tmp")
-        tmp.writeText(arr.toString())
-        if (!tmp.renameTo(target)) {
-            target.writeText(arr.toString())
-            tmp.delete()
-        }
-        true
+        AtomicWrite.text(file(context), arr.toString())
     } catch (ignored: Throwable) {
         false
     }

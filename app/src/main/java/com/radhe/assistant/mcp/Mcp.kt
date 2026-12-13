@@ -1,6 +1,7 @@
 package com.radhe.assistant.mcp
 
 import android.content.Context
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.KeyVault
 import com.radhe.assistant.core.StoreGuard
@@ -182,18 +183,9 @@ object McpStore {
                     })
                 }
             }
-            val f = file(context)
-            val tmp = File(f.parentFile, "servers.json.tmp")
-            tmp.writeText(arr.toString())
-            if (!tmp.renameTo(f)) {
-                tmp.delete()
-                // Seedha likhkar purani suchi khaali karne se
-                // behtar hai fail sach bolna — purani suchi
-                // aur uske token waisi ke waisi bache rahenge.
-                false
-            } else {
-                true
-            }
+            // Fail ho toh purani suchi aur uske token waisi
+            // ke waisi bache rahenge — sach bolna hai.
+            AtomicWrite.text(file(context), arr.toString())
         } catch (ignored: Throwable) {
             false
         }

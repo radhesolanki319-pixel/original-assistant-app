@@ -1,6 +1,7 @@
 package com.radhe.assistant.plugins
 
 import android.content.Context
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.Tool
@@ -360,11 +361,7 @@ class PluginInstallTool(context: Context) : Tool {
                 // Atomic likhai: pehle asthayi file, phir naam
                 // badlo. Fail ho toh purana plugin bacha rahe,
                 // seedha likhkar use khaali nahi karenge.
-                val temp = File(folder, "plugin.json.tmp")
-                temp.writeText(raw)
-                val target = File(folder, "plugin.json")
-                if (!temp.renameTo(target)) {
-                    temp.delete()
+                if (!AtomicWrite.text(File(folder, "plugin.json"), raw)) {
                     return@synchronized "Plugin '${spec.name}' " +
                         "nahi juda: file nahi likhi gayi."
                 }

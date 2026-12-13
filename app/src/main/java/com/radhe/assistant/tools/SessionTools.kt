@@ -1,5 +1,6 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 
 import com.radhe.assistant.memory.SessionStore
@@ -51,31 +52,65 @@ class SessionExportTool(
     override suspend fun run(argsJson: String): String {
         val requested = ToolArgs.string(ToolArgs.parse(argsJson), "path")
             .trim()
-        val path = requested.ifBlank {
-            "exports/baatcheet-" + System.currentTimeMillis() + ".json"
-        }
-        if (!path.endsWith(".json", ignoreCase = true)) {
+        if (requested.isNotBlank() &&
+            !requested.endsWith(".json", ignoreCase = true)
+        ) {
             return "Export file ka naam .json par khatam hona chahiye."
         }
-        val file = workspace.resolve(path)
-            ?: return "Raasta workspace ke bahar hai, mana hai: $path"
-        if (file.isDirectory) return "Yeh folder hai, file nahi: $path"
         val json = sessions.exportJson()
             ?: return "Baatcheet ki copy nahi bani — database se nahi padhi gayi."
         return withContext(Dispatchers.IO) {
-            try {
-                file.parentFile?.mkdirs()
-                val temp = File(file.parentFile, file.name + ".tmp")
-                temp.writeText(json, Charsets.UTF_8)
-                if (!temp.renameTo(file)) {
-                    temp.delete()
-                    return@withContext "Copy file nahi likhi gayi."
+            // File badlav wale saajhe taale me — file_write
+            // ek saath wahi file na badal de.
+            synchronized(WorkspaceFileLock.lock) {
+                try {
+                    val file = if (requested.isNotBlank()) {
+                        workspace.resolve(requested)
+                            ?: return@synchronized "Raasta workspace ke " +
+                                "bahar hai, mana hai: $requested"
+                    } else {
+                        // Samay-naam takraye toh purani copy par
+                        // upar nahi likhenge — -2/-3 se nayi file
+                        // naam pehle createNewFile se pakka karke.
+                        val stamp = System.currentTimeMillis()
+                        var picked: File? = null
+                        for (n in 0 until 100) {
+                            val suffix = if (n == 0) "" else "-${n + 1}"
+                            val candidate = workspace.resolve(
+                                "exports/baatcheet-$stamp$suffix.json"
+                            ) ?: break
+                            candidate.parentFile?.mkdirs()
+                            if (candidate.createNewFile()) {
+                                picked = candidate
+                                break
+                            }
+                        }
+                        picked ?: return@synchronized "Copy file ke liye " +
+                            "khaali naam nahi mila."
+                    }
+                    if (file.isDirectory) {
+                        return@synchronized "Yeh folder hai, file nahi: " +
+                            workspace.relative(file)
+                    }
+                    file.parentFile?.mkdirs()
+                    if (!AtomicWrite.text(file, json)) {
+                        // Naam pakka karne wali khaali file chhod
+                        // dena jhoothi copy lagega — saaf karo.
+                        if (requested.isBlank() && file.length() == 0L) {
+                            try {
+                                file.delete()
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                        return@synchronized "Copy file nahi likhi gayi."
+                    }
+                    "Baatcheet ki copy rakh di: " +
+                        "${workspace.relative(file)} " +
+                        "(${file.length()} bytes). Isme key/setting nahi hai."
+                } catch (error: Throwable) {
+                    "Copy nahi bani: " +
+                        (error.message ?: error.javaClass.simpleName)
                 }
-                "Baatcheet ki copy rakh di: ${workspace.relative(file)} " +
-                    "(${file.length()} bytes). Isme key/setting nahi hai."
-            } catch (error: Throwable) {
-                "Copy nahi bani: " +
-                    (error.message ?: error.javaClass.simpleName)
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 
 import android.content.Context
@@ -54,39 +55,45 @@ class SkillStore(context: Context) {
     }
 
     private fun seedOnce() = synchronized(LOCK) {
-        val marker = File(dir, ".seeded-v1")
-        if (!marker.exists()) {
-            for ((name, body) in BUILTIN_SKILLS) {
-                val folder = File(dir, name)
-                val file = File(folder, "SKILL.md")
-                if (!file.exists()) {
-                    folder.mkdirs()
-                    // Atomic: beech me app mare toh aadhi skill
-                    // marker ke saath hamesha ke liye nahi bachegi.
-                    val tmp = File(folder, "SKILL.md.seed-tmp")
-                    tmp.writeText(body, Charsets.UTF_8)
-                    if (!tmp.renameTo(file)) tmp.delete()
-                }
-            }
-            marker.writeText("v1", Charsets.UTF_8)
-        }
+        seedSet(File(dir, ".seeded-v1"), BUILTIN_SKILLS, "v1")
         // Jenna ki skills alag nishani se — purane install par
         // bhi aayengi, user ki badli skill kabhi nahi mitegi.
-        val jennaMarker = File(dir, ".seeded-jenna")
-        if (!jennaMarker.exists()) {
-            for ((name, body) in JENNA_SKILLS) {
-                val folder = File(dir, name)
-                val file = File(folder, "SKILL.md")
-                if (!file.exists()) {
-                    folder.mkdirs()
-                    // Atomic: beech me app mare toh aadhi skill
-                    // marker ke saath hamesha ke liye nahi bachegi.
-                    val tmp = File(folder, "SKILL.md.seed-tmp")
-                    tmp.writeText(body, Charsets.UTF_8)
-                    if (!tmp.renameTo(file)) tmp.delete()
-                }
+        seedSet(File(dir, ".seeded-jenna"), JENNA_SKILLS, "jenna")
+    }
+
+    /**
+     * Ek skill-set seed karo. Marker tabhi likhta hai jab har
+     * skill file asal me ban gayi ho — pehle likhai fail ho
+     * tab bhi marker lag jata tha aur woh skill hamesha ke
+     * liye gayab rehti thi. Marker lagne ke baad dobara
+     * jaanch nahi hoti, taaki user ki mitayi skill wapas
+     * na aaye.
+     */
+    private fun seedSet(
+        marker: File,
+        skills: Map<String, String>,
+        markerText: String
+    ) {
+        if (marker.exists()) return
+        var allReady = true
+        for ((name, body) in skills) {
+            val folder = File(dir, name)
+            val file = File(folder, "SKILL.md")
+            if (file.isFile) continue
+            // Folder ki jagah file padi ho ya likhai fail ho
+            // toh marker nahi lagega — agli baar phir koshish.
+            if (!folder.exists()) folder.mkdirs()
+            if (!folder.isDirectory ||
+                !AtomicWrite.text(file, body) || !file.isFile
+            ) {
+                allReady = false
             }
-            jennaMarker.writeText("jenna", Charsets.UTF_8)
+        }
+        if (allReady) {
+            try {
+                AtomicWrite.text(marker, markerText)
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -159,10 +166,7 @@ class SkillStore(context: Context) {
             if (!folder.exists()) folder.mkdirs()
             val target = File(folder, "SKILL.md")
             val existed = target.exists()
-            val temp = File(folder, "SKILL.md.tmp")
-            temp.writeText(text + "\n", Charsets.UTF_8)
-            if (!temp.renameTo(target)) {
-                temp.delete()
+            if (!AtomicWrite.text(target, text + "\n")) {
                 return "Skill nahi likhi gayi."
             }
             if (existed) "Skill sudhar di: $clean" else "Skill bana di: $clean"

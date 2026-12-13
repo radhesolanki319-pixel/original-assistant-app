@@ -3520,3 +3520,47 @@ exit 0, 705 classes, sirf purani warnings. Saaf key grep:
 **WAITING_USER:** v93 phone parakh — install, Jenna ka
 jawab dohra/card wala masla theek hua ya nahi, purani photo.
 Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+
+## 102. Atomic likhai ek jagah + seed marker pakka + export takraav (v106, 2026-12-13 10:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Teen peeche ke jaal band kiye:
+
+- **Saajha AtomicWrite** (`core/AtomicWrite.kt` naya): kai
+  store (Goals/Kanban/Cron/Learning/Usage/Todo) me rename
+  fail hone par seedha `target.writeText()` fallback tha —
+  woh purani file pehle khaali karta hai, beech me app mare
+  ya jagah khatam ho toh purana data bhi gaya, naya bhi
+  aadha. Tmp naam bhi pakka tha (pehle se padi file/symlink
+  par likh sakta tha). Ab ek hi tareeka: usi folder me
+  `createNewFile` se khaali tmp, fsync, rename; fail ho toh
+  tmp saaf, imaandar false, purani file waisi ki waisi.
+  Memory/MCP/plugin/skill-save bhi isi par aa gaye.
+- **Skill seed marker pakka** (`memory/SkillStore.kt`):
+  seed likhai fail ho tab bhi `.seeded` marker lag jata tha
+  aur woh skill hamesha ke liye gayab rehti thi. Ab marker
+  tabhi lagta hai jab har skill file asal me ban gayi ho;
+  fail ho toh agli baar phir koshish. Marker lagne ke baad
+  dobara jaanch nahi — user ki mitayi skill wapas nahi
+  aayegi.
+- **Session export takraav band** (`tools/SessionTools.kt`):
+  samay-naam (millisecond) takrane par purani copy par upar
+  likh jata tha; ab -2/-3 se nayi file, naam pehle
+  `createNewFile` se pakka. Export ab file-badlav wale
+  saajhe taale me hai, aur likhai fail ho toh naam-pakki
+  khaali file saaf ho jati hai (jhoothi copy nahi bachegi).
+- versionCode 106 / 0.106.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai). Antigravity (agy) se
+  dusri rai li gayi — teeno jaal asal maane, usi ke
+  sujhaav (fsync, marker ke baad jaanch nahi, naam pakka
+  karke) lage.
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars) compile —
+exit 0, sirf purani onBackPressed warning. Saaf key grep:
+0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.

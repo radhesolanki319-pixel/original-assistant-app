@@ -1,5 +1,6 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 
 import android.content.Context
@@ -81,10 +82,7 @@ class MemoryFiles(context: Context) {
             // khaali karta tha — beech me app mare toh poori
             // yaad ja sakti thi. Ab tmp + rename; fail ho toh
             // purani yaad waisi ki waisi, imaandar khabar.
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(updated, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                tmp.delete()
+            if (!AtomicWrite.text(file, updated)) {
                 return@synchronized "Yaad me nahi rakh paya: " +
                     "file nahi likhi gayi, purani yaad surakshit hai."
             }

@@ -1,5 +1,6 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.StoreGuard
 
@@ -51,13 +52,7 @@ private class TodoStore(context: Context) {
     /** Atomic likhai (tmp + rename); fail ho toh sach batao, jhoothi haan nahi. */
     fun save(items: JSONArray): Boolean = synchronized(LOCK) {
         try {
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(items.toString())
-            if (!tmp.renameTo(file)) {
-                file.writeText(items.toString())
-                tmp.delete()
-            }
-            true
+            AtomicWrite.text(file, items.toString())
         } catch (ignored: Throwable) {
             false
         }

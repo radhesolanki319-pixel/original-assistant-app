@@ -1,5 +1,6 @@
 package com.radhe.assistant.kanban
 
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.StoreGuard
 
@@ -135,14 +136,7 @@ object KanbanStore {
                     })
                 }
             }
-            val f = file(context)
-            val tmp = File(f.parentFile, "kanban.json.tmp")
-            tmp.writeText(arr.toString())
-            if (!tmp.renameTo(f)) {
-                f.writeText(arr.toString())
-                tmp.delete()
-            }
-            true
+            AtomicWrite.text(file(context), arr.toString())
         } catch (ignored: Throwable) {
             false
         }
