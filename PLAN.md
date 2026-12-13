@@ -5162,3 +5162,41 @@ ask_user dabba + lamba speak. Phone saboot par fix
 pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 135. MCP darwaze ke bache jaal (v139, 2026-12-14 03:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(McpServerEndpoint 2026-12-11 se waisa hi tha, Tool.kt/
+AssistantApp bhi dekhe — unme pakki galti nahi mili).
+
+- **Bina-anumati auzaar bahar khule the**
+  (`mcp/McpServerEndpoint.kt`): hidden suchi purani thi —
+  baad me bane `bridge_send`/`bridge_check` (bahar sandesh),
+  `cloud_run`, `memory_save` (yaad me pakki baat ghusana) aur
+  `browser_scroll`/`browser_back`/`browser_close` MCP se
+  bina anumati chal sakte the. Ab sab hidden.
+- **Ajeeb arguments par khaali args se tool nahi chalega**:
+  arguments text/suchi me aaye toh pehle khaali object ban
+  jata tha aur anumati dabba bhi khaali baat par khulta tha.
+  Ab saaf mana, tool nahi chalta.
+- **Anumati ka samay tool ke samay se alag**: anumati dabbe
+  ko 3 minute milte hain par MCP call ki seema 2 minute thi —
+  dabba beech me kat jata tha. Ab pehle anumati (apni seema),
+  phir tool apni 2-minute seema me.
+- **Server version asal**: initialize me purana "0.20.0"
+  atka tha — ab app ka asal version jata hai.
+- versionCode 139 / 0.139.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 738 classes, sirf purani
+warnings. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision parakh (§128). Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

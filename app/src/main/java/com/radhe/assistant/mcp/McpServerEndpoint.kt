@@ -38,7 +38,14 @@ object McpServerEndpoint {
         "backup_create", "backup_restore", "ask_user", "terminal_run",
     "process_list", "process_output", "process_kill", "transcribe_file",
         "video_generate", "play_video", "javascript_run",
-    "record_audio", "download_file"
+    "record_audio", "download_file",
+        // Baad me bane bina-anumati wale hisse: bahar bhejna
+        // (bridge/cloud), yaad me pakki baat ghusana, aur
+        // khule browser ko hilana/band karna — bahar wale
+        // ke liye nahi.
+        "bridge_send", "bridge_check", "cloud_run",
+        "memory_save", "browser_scroll", "browser_back",
+        "browser_close"
     )
 
     private fun exposed(context: Context): List<Tool> = try {
@@ -75,7 +82,7 @@ object McpServerEndpoint {
                         .put(
                             "serverInfo", JSONObject()
                                 .put("name", "original-assistant")
-                                .put("version", "0.20.0")
+                                .put("version", appVersion(context))
                         )
                 )
                 "ping" -> result(id, JSONObject())
@@ -89,6 +96,14 @@ object McpServerEndpoint {
             CrashRecorder.record(context, "McpServerEndpoint.handle", error)
             error(id, -32603, "Andar galti: ${error.message}")
         }
+    }
+
+    private fun appVersion(context: Context): String = try {
+        context.packageManager
+            .getPackageInfo(context.packageName, 0).versionName
+            ?: "?"
+    } catch (ignored: Throwable) {
+        "?"
     }
 
     private fun toolsList(context: Context): JSONObject {
@@ -115,26 +130,41 @@ object McpServerEndpoint {
         val name = params?.optString("name").orEmpty()
         val tool = exposed(context).firstOrNull { it.name == name }
             ?: return callResult("Tool nahi mila: $name", isError = true)
+        // Arguments diye gaye hon par object na hon (text/
+        // suchi) toh khaali args se tool chalana galat hai —
+        // anumati dabba bhi khaali baat par khulta. Saaf mana.
+        if (params != null && params.has("arguments") &&
+            !params.isNull("arguments") &&
+            params.optJSONObject("arguments") == null
+        ) {
+            return callResult(
+                "Arguments object hone chahiye.", isError = true
+            )
+        }
         val argsJson =
             (params?.optJSONObject("arguments") ?: JSONObject()).toString()
         val text = try {
             runBlocking {
-                withTimeoutOrNull(CALL_TIMEOUT_MS) {
-                    if (tool.needsApproval) {
-                        val summary = try {
-                            tool.approvalSummary(argsJson)
-                        } catch (ignored: Throwable) {
-                            name
-                        }
-                        val allowed = ApprovalGate.request(
-                            "Bahar se anumati chahiye", summary,
-                            toolKey = if (tool.rememberApproval) name else null
-                        )
-                        if (!allowed) {
-                            return@withTimeoutOrNull "User ne anumati " +
-                                "nahi di, kaam nahi hua: $summary"
-                        }
+                // Anumati ka apna 3-minute samay hai; woh tool
+                // ke 2-minute samay ko kha jaye toh dabba beech
+                // me kat jata tha. Pehle anumati, phir tool
+                // apni seema me.
+                if (tool.needsApproval) {
+                    val summary = try {
+                        tool.approvalSummary(argsJson)
+                    } catch (ignored: Throwable) {
+                        name
                     }
+                    val allowed = ApprovalGate.request(
+                        "Bahar se anumati chahiye", summary,
+                        toolKey = if (tool.rememberApproval) name else null
+                    )
+                    if (!allowed) {
+                        return@runBlocking "User ne anumati " +
+                            "nahi di, kaam nahi hua: $summary"
+                    }
+                }
+                withTimeoutOrNull(CALL_TIMEOUT_MS) {
                     tool.run(argsJson)
                 }
             }
