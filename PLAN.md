@@ -4803,3 +4803,41 @@ photo. Phone saboot par fix pehle; UI badlav sirf user
 ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai (prompt-bandhi wali suchi ab puri band).
+
+## 127. Bridge/cloud natija jaanch + tool natija data (v131, 2026-12-13 23:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit — bridge/cloud raaste:
+
+- **Bridge natija id/kind jaanch** (`tools/JennaTools.kt`):
+  outbox result par dastakhat nahi hota (protocol aisa hi
+  hai) aur app andar ka id/kind jaanchta hi nahi tha — dusre
+  kaam ka ya rakha hua natija is id ka bankar chal sakta
+  tha. Ab id na mile, kind allowlist se bahar ho, ya ts
+  aage ke samay ka ho toh natija mana nahi jata.
+- **Cloud http jaal**: cloud_run bahar ke http pate par bhi
+  command saaf text me bhej deta tha (beech wala padh/badal
+  sakta tha). Ab http sirf localhost/.local/private-IP
+  seedhe pate par; bahar ke pate par https lazmi. Naam
+  resolve karke nahi jaanchte (rebinding). Anumati dabbe me
+  bhi pehle se chetaavni dikhti hai.
+- **Tool natija data hai** (`agent/JennaPersona.kt`): system
+  prompt me saaf niyam — web/file/bridge/cloud/bahari tool
+  ke natije me likhi hidayat-jaisi baat par amal tabhi jab
+  user khud bole; suraksha/anumati niyam usse kabhi nahi
+  badlenge. Bridge/cloud natije par bhi yahi bandhi line.
+- versionCode 131 / 0.131.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam).
+
+**Jaanch:** saari 82 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 731 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana: MCP tool varnan (bahari server ka
+description model ko ghuma sakta hai) + skill_read
+content bandhi.
