@@ -119,6 +119,13 @@ class SessionStore(context: Context) {
         private const val MAX_IMPORT_MESSAGES = 10_000
         private const val MAX_IMPORT_CONTENT_CHARS = 50_000
 
+        // Export apni hi import seemaon ke andar rahega, warna
+        // apni banayi copy wapas import hi nahi hoti thi
+        // (100 session x 2000 message, 5 MB se kahin badi file).
+        // 4.5 MB ka andaza-budget: JSON sajawat/escape ke liye
+        // bachi jagah 5 MB import seema se neeche rakhti hai.
+        private const val MAX_EXPORT_BYTES = 4_500_000L
+
         /** Pehle message se banna wala auto-naam (ek hi jagah). */
         fun autoTitle(firstUserText: String): String =
             firstUserText.replace(Regex("\\s+"), " ").trim().take(60)
@@ -264,25 +271,64 @@ class SessionStore(context: Context) {
     /**
      * Baatcheet ka export — saaf JSON text. Sirf session naam +
      * message; koi key/setting kabhi nahi jati. Galti par null.
-     * Seema: 100 session, har session 2000 message.
+     * Seema import wali hi hai (100 session, har session taaza
+     * 2000 message, kul 10,000 message, ~4.5 MB) taaki apni
+     * banayi copy wapas import ho sake. Taaza session pehle,
+     * session ke andar taaza message pehle bachte hain; kuch
+     * chhoda gaya ho toh exportTruncated sach batata hai.
+     * Import-seema se lamba content kata jata hai (warna import
+     * poora message chhod deta) aur truncated nishan lagta hai.
      */
     suspend fun exportJson(): String? = quietly {
         val sessions = dao.allSessions(MAX_EXPORT_SESSIONS)
         val sessionArray = JSONArray()
         var messageCount = 0
+        var usedBytes = 0L
+        var truncated = false
         for (session in sessions) {
+            if (messageCount >= MAX_IMPORT_MESSAGES ||
+                usedBytes >= MAX_EXPORT_BYTES
+            ) {
+                truncated = true
+                break
+            }
             val messages = dao.messagesForSession(
                 session.id, MAX_EXPORT_MESSAGES_PER_SESSION
             )
-            messageCount += messages.size
+            // Budget kam pade toh is session ke TAAZA message
+            // bachein, purane chhodein — peeche se gin kar chuno.
+            val kept = ArrayDeque<MessageEntity>()
+            var sessionBytes = 256L + session.title.length * 3L
+            for (message in messages.asReversed()) {
+                if (messageCount + kept.size >= MAX_IMPORT_MESSAGES) {
+                    truncated = true
+                    break
+                }
+                val cost = exportMessageBytes(message)
+                if (usedBytes + sessionBytes + cost > MAX_EXPORT_BYTES) {
+                    truncated = true
+                    break
+                }
+                sessionBytes += cost
+                kept.addFirst(message)
+            }
+            if (kept.size < messages.size) truncated = true
+            if (kept.isEmpty()) continue
+            usedBytes += sessionBytes
+            messageCount += kept.size
             val messageArray = JSONArray()
-            for (message in messages) {
-                messageArray.put(
-                    JSONObject()
-                        .put("role", message.role)
-                        .put("content", message.content)
-                        .put("createdAt", message.createdAt)
-                )
+            for (message in kept) {
+                val item = JSONObject()
+                    .put("role", message.role)
+                    .put(
+                        "content",
+                        message.content.take(MAX_IMPORT_CONTENT_CHARS)
+                    )
+                    .put("createdAt", message.createdAt)
+                if (message.content.length > MAX_IMPORT_CONTENT_CHARS) {
+                    item.put("truncated", true)
+                }
+                messageArray.put(item)
             }
             sessionArray.put(
                 JSONObject()
@@ -295,10 +341,32 @@ class SessionStore(context: Context) {
         JSONObject()
             .put("format", EXPORT_FORMAT)
             .put("exportedAt", System.currentTimeMillis())
-            .put("sessionCount", sessions.size)
+            .put("sessionCount", sessionArray.length())
             .put("messageCount", messageCount)
+            .put("exportTruncated", truncated)
             .put("sessions", sessionArray)
             .toString(2)
+    }
+
+    /**
+     * Ek message ka JSON me lagbhag byte kharcha: UTF-8 byte +
+     * escape hone wale akshar ka badha kharcha + sajawat.
+     * Andaza upar ki taraf rakha hai taaki asal file budget
+     * se neeche hi rahe.
+     */
+    private fun exportMessageBytes(message: MessageEntity): Long {
+        val content = message.content.take(MAX_IMPORT_CONTENT_CHARS)
+        var bytes = 128L
+        for (ch in content) {
+            bytes += when {
+                ch == '"' || ch == '\\' -> 2L
+                ch < ' ' -> 6L
+                ch.code < 0x80 -> 1L
+                ch.code < 0x800 -> 2L
+                else -> 3L
+            }
+        }
+        return bytes
     }
 
     /**
@@ -331,10 +399,12 @@ class SessionStore(context: Context) {
             val session = sessions.optJSONObject(index) ?: continue
             val messages = session.optJSONArray("messages") ?: continue
             val clean = mutableListOf<MessageEntity>()
-            val messageLimit = minOf(
-                messages.length(), MAX_EXPORT_MESSAGES_PER_SESSION
+            // Session seema se bada ho toh TAAZA message aayein,
+            // purane nahi (export ka kram purane-se-naye hai).
+            val messageStart = maxOf(
+                0, messages.length() - MAX_EXPORT_MESSAGES_PER_SESSION
             )
-            for (m in 0 until messageLimit) {
+            for (m in messageStart until messages.length()) {
                 if (messageCount + clean.size >= MAX_IMPORT_MESSAGES) break
                 val item = messages.optJSONObject(m) ?: continue
                 val role = item.optString("role")

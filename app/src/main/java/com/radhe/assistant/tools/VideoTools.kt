@@ -261,6 +261,9 @@ class VideoGenerateTool(
             OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(180, TimeUnit.SECONDS)
+                // Kul seema: slow-drip server har tukde par
+                // readTimeout taaza karke call phansa nahi sakta.
+                .callTimeout(300, TimeUnit.SECONDS)
                 // Redirect band: key + prompt ghuma kar
                 // dusre host par nahi jayenge.
                 .followRedirects(false)

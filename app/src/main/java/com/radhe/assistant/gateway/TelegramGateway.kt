@@ -70,6 +70,9 @@ object TelegramGateway {
         val http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
+            // Kul seema: slow-drip server har tukde par
+            // readTimeout taaza karke call phansa nahi sakta.
+            .callTimeout(55, TimeUnit.SECONDS)
             // Redirect band: bot token pate me hai, jawab
             // ghuma kar kahin aur nahi jayega.
             .followRedirects(false)

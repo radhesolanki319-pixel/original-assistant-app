@@ -106,7 +106,15 @@ class SessionExportTool(
                     }
                     "Baatcheet ki copy rakh di: " +
                         "${workspace.relative(file)} " +
-                        "(${file.length()} bytes). Isme key/setting nahi hai."
+                        "(${file.length()} bytes). Isme key/setting nahi hai." +
+                        // Seema par kuch purani baat chhodi gayi ho
+                        // toh imaandari se batao, chup nahi.
+                        if (json.contains("\"exportTruncated\": true")) {
+                            " Seema ke kaaran kuch purani baat is copy" +
+                                " me nahi aayi — taaza baat poori hai."
+                        } else {
+                            ""
+                        }
                 } catch (error: Throwable) {
                     "Copy nahi bani: " +
                         (error.message ?: error.javaClass.simpleName)

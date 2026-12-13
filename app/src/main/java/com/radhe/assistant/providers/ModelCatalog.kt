@@ -3,7 +3,11 @@ package com.radhe.assistant.providers
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.tools.Tool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,6 +28,9 @@ object ModelCatalog {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // Kul seema: slow-drip server har tukde par
+            // readTimeout taaza karke call phansa nahi sakta.
+            .callTimeout(75, TimeUnit.SECONDS)
             // Redirect band: key wala header ghuma kar
             // dusre host par nahi jayega.
             .followRedirects(false)
@@ -44,7 +51,18 @@ object ModelCatalog {
             if (key.isNotEmpty()) {
                 builder.header("Authorization", "Bearer $key")
             }
-            http.newCall(builder.build()).execute().use { response ->
+            val call = http.newCall(builder.build())
+            // Cancel asal me call band kare: blocking execute()
+            // coroutine cancel ko khud nahi sunta tha, isliye
+            // naya message bhi ~60s taale ke peeche phansa rehta.
+            val cancelHook = currentCoroutineContext()[Job]
+                ?.invokeOnCompletion { cause ->
+                    if (cause != null) {
+                        try { call.cancel() } catch (ignored: Throwable) {}
+                    }
+                }
+            try {
+            call.execute().use { response ->
                 val text = BoundedRead.text(response.body, 2_000_000)
                 if (!response.isSuccessful) {
                     throw IllegalStateException(
@@ -53,6 +71,14 @@ object ModelCatalog {
                     )
                 }
                 parse(text)
+            }
+            } catch (error: java.io.IOException) {
+                // Cancel par call band hoti hai aur IOException
+                // aata hai — woh network galti nahi, rukna hai.
+                currentCoroutineContext().ensureActive()
+                throw error
+            } finally {
+                try { cancelHook?.dispose() } catch (ignored: Throwable) {}
             }
         }
 
@@ -99,6 +125,10 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
         }
         val models = try {
             ModelCatalog.fetch(settings)
+        } catch (error: CancellationException) {
+            // Cancel nigalna nahi: turn ruka hai, wajah-wala
+            // jawab bankar aage nahi badhna chahiye.
+            throw error
         } catch (error: Throwable) {
             return "Model suchi nahi aayi: " +
                 (error.message ?: error.javaClass.simpleName)

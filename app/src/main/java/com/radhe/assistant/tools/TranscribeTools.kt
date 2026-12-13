@@ -162,6 +162,9 @@ class TranscribeFileTool(
         val http: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
+            // Kul seema: slow-drip server har tukde par
+            // readTimeout taaza karke call phansa nahi sakta.
+            .callTimeout(420, TimeUnit.SECONDS)
             .writeTimeout(300, TimeUnit.SECONDS)
             // Redirect band: 307/308 par audio file + key
             // dusre host par dobara bheje ja sakte the.

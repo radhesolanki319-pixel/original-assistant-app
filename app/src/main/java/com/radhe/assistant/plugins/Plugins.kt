@@ -226,6 +226,9 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
             val http = OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
+                // Kul seema: slow-drip server har tukde par
+                // readTimeout taaza karke call phansa nahi sakta.
+                .callTimeout(90, TimeUnit.SECONDS)
                 // Redirect band: anumati jis pate par mili,
                 // args wahi jayenge, ghuma kar kahin aur nahi.
                 .followRedirects(false)
@@ -324,6 +327,9 @@ class PluginInstallTool(context: Context) : Tool {
             val http = OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
+                // Kul seema: slow-drip server har tukde par
+                // readTimeout taaza karke call phansa nahi sakta.
+                .callTimeout(45, TimeUnit.SECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .dns(UrlGuard.pluginDns)

@@ -48,6 +48,9 @@ class JennaTools(context: Context) {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // Kul seema: slow-drip server har tukde par
+            // readTimeout taaza karke call phansa nahi sakta.
+            .callTimeout(90, TimeUnit.SECONDS)
             // Redirect band: bridge token / cloud command
             // ghuma kar dusre host par nahi jayenge.
             .followRedirects(false)

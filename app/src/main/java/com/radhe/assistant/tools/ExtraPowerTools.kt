@@ -411,6 +411,9 @@ class DownloadFileTool(private val context: Context) : Tool {
             val client = OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
+                // Kul seema: slow-drip server har tukde par
+                // readTimeout taaza karke call phansa nahi sakta.
+                .callTimeout(90, TimeUnit.SECONDS)
                 // DNS rebinding jaal: naam judte samay
                 // private nikle toh connection nahi banega.
                 .dns(UrlGuard.publicOnlyDns)

@@ -110,10 +110,16 @@ interface SessionDao {
     @Query("SELECT * FROM sessions ORDER BY updatedAt DESC LIMIT :limit")
     suspend fun allSessions(limit: Int): List<SessionEntity>
 
-    /** Export ke liye: ek session ke message purane-se-naye kram me. */
+    /**
+     * Export ke liye: ek session ke TAAZA message, purane-se-naye
+     * kram me. Seedha ASC LIMIT purane 2000 rakhta tha aur taaza
+     * baat gayab ho jati thi — pehle DESC se taaza chuno, phir
+     * kram seedha karo.
+     */
     @Query(
-        "SELECT * FROM messages WHERE sessionId = :sessionId " +
-            "ORDER BY id ASC LIMIT :limit"
+        "SELECT * FROM (SELECT * FROM messages " +
+            "WHERE sessionId = :sessionId " +
+            "ORDER BY id DESC LIMIT :limit) ORDER BY id ASC"
     )
     suspend fun messagesForSession(
         sessionId: Long,

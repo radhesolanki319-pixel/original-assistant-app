@@ -28,6 +28,9 @@ class WebTools {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
+            // Kul seema: slow-drip server har tukde par
+            // readTimeout taaza karke call phansa nahi sakta.
+            .callTimeout(75, TimeUnit.SECONDS)
             // Redirect haath se: har naye pate par wahi
             // public-host jaanch, taaki bahari page ghuma kar
             // phone/ghar ke network tak na le jaye. DNS jaal

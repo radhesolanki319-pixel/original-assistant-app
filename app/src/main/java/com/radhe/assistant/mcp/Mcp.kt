@@ -214,6 +214,9 @@ class McpClient(
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
+            // Kul seema: slow-drip server har tukde par
+            // readTimeout taaza karke call phansa nahi sakta.
+            .callTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             // Redirect band: anumati jis pate par mili,
             // token/args wahi jayenge, ghuma kar kahin aur nahi.

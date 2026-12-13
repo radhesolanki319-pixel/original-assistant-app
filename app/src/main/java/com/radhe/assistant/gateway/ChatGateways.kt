@@ -43,6 +43,9 @@ private const val TURN_TIMEOUT_MS = 10 * 60_000L
 private fun newHttp(): OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
+    // Kul seema: slow-drip server har tukde par
+    // readTimeout taaza karke call phansa nahi sakta.
+    .callTimeout(45, TimeUnit.SECONDS)
     // Redirect band: Discord/Slack bot token ghuma kar
     // dusre host par nahi jayega.
     .followRedirects(false)

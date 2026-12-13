@@ -277,6 +277,9 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
         val http = okhttp3.OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            // Kul seema: slow-drip server har tukde par
+            // readTimeout taaza karke call phansa nahi sakta.
+            .callTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
             .dns(UrlGuard.publicOnlyDns)
             .followRedirects(false)
             .followSslRedirects(false)

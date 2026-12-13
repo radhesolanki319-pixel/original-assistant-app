@@ -3882,3 +3882,58 @@ rakhta hai taaza gayab + apni export import-cap se badi,
 tools ke HTTP client me callTimeout nahi (slow-drip),
 background-review rahasya filter key-aakar nahi pakadta,
 list_models cancel nahi sunta (~60s taala).
+
+## 109. Export taaza+import-layak + tool HTTP kul seema + list_models cancel (v113, 2026-12-13 14:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). §108 ke bache audit nishano me
+se chaar band kiye:
+
+- **Export taaza baat rakhta hai, apni copy wapas import
+  hoti hai** (`memory/SessionDb.kt`, `memory/SessionStore.kt`,
+  `tools/SessionTools.kt`): pehle har session ke PURANE 2000
+  message export hote the (ASC LIMIT) — taaza baat gayab.
+  Ab taaza 2000, kram purane-se-naye. Saath me export apni
+  hi import seemaon ke andar hai (kul 10,000 message,
+  ~4.5 MB andaza-budget, 50k se lamba content kata +
+  truncated nishan) — pehle 100x2000 message ki file 5 MB
+  import seema se kahin badi banti thi aur apni copy wapas
+  aati hi nahi thi. Budget kam pade toh taaza session/message
+  bachte hain, exportTruncated sach batata hai aur tool
+  jawab me bhi kehta hai. Import bhi bade session ke taaza
+  2000 leta hai, purane nahi.
+- **Tool/gateway HTTP par kul samay-seema** (14 client:
+  web/memory/image/Jenna/transcribe/video/extra-power tools,
+  model suchi, Telegram/Discord/Slack, MCP, plugins):
+  readTimeout har tukde par taaza ho jata tha, isliye
+  slow-drip server call ko hamesha phansa sakta tha. Ab har
+  non-streaming client par callTimeout hai (kaam ke hisaab
+  se 45-420s). Provider streaming client par nahi — waha
+  stall guard pehle se hai aur lambi soch asal ho sakti hai.
+- **list_models cancel sunta hai** (`providers/ModelCatalog.kt`):
+  blocking execute() coroutine cancel nahi sunta tha — naya
+  message ~60s taale ke peeche phansa rehta tha. Ab cancel
+  par call band, cancel se aayi IOException network galti
+  nahi banti, aur tool CancellationException nigalta nahi.
+- **Background-review rahasya filter key-aakar pakadta hai**
+  (`agent/AssistantAgent.kt`): pehle sirf "key/token/password"
+  shabd ya lambi ank-shrinkhala rokti thi — bina shabd wali
+  asal key (sk-/ghp_/AKIA/xox/AIza/JWT/Bearer/lambi mili-juli
+  shrinkhala) yaad me ja sakti thi. Ab woh bhi rukti hai;
+  repo/file raasta ('/' wala) nahi roka jata.
+- versionCode 113 / 0.113.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 80 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 714 classes, sirf purani warnings.
+Rahasya-filter ka alag test pass (key-aakar rukta hai,
+repo raasta/model naam nahi rukta). CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani photo.
+Phone saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana (bache hue): terminal me `&` wala
+bachcha shell marte hi jaal se bahar (wrapper wait/trap
+chahiye), WhatsApp HttpURLConnection slow-drip body.
