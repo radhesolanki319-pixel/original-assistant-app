@@ -272,7 +272,14 @@ class AssistantAgent(
         )
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
         // fail ho toh Tier 1. Taaza turns poore rehte hain.
-        val turns = fitHistory(sessionId, history, snap, onStatus)
+        val fitted = fitHistory(sessionId, history, snap, onStatus)
+        // Saar (summary) shuru ka system turn hota hai — use
+        // bachao, warna neeche wala dropWhile use bhi kha
+        // jata tha aur lambi chat ka purana hissa har turn
+        // chup-chaap gayab ho jata tha (saar banta tha, model
+        // tak kabhi pahunchta hi nahi tha).
+        val summaryTurns = fitted.takeWhile { it.role == "system" }
+        val turns = summaryTurns + fitted.drop(summaryTurns.size)
             // Anthropic/Gemini pehla message user maangte hain.
             // History assistant se shuru ho (import, pehla user
             // message mita, ruke turn ka nishan akela) toh har

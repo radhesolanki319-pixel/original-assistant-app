@@ -141,9 +141,17 @@ object DiscordGateway {
                 var fetchFailed = false
                 var pages = 0
                 while (pages < 10) {
+                    // Discord me after/before ek saath mana hai
+                    // (mutually exclusive) — pehla panna after=
+                    // se, uske baad ke sirf before= se. Dono
+                    // saath bhejne par dusra panna invalid tha
+                    // aur 100+ backlog par darwaza atak jata tha.
                     val path = "channels/$channel/messages?limit=100" +
-                        (if (last.isNotBlank()) "&after=$last" else "") +
-                        (if (beforeId != null) "&before=$beforeId" else "")
+                        when {
+                            beforeId != null -> "&before=$beforeId"
+                            last.isNotBlank() -> "&after=$last"
+                            else -> ""
+                        }
                     val raw = getRaw(http, token, path)
                     if (raw == null) {
                         fetchFailed = true
@@ -153,7 +161,17 @@ object DiscordGateway {
                     val batchList = (0 until batch.length())
                         .mapNotNull { batch.optJSONObject(it) }
                     if (batchList.isEmpty()) break
-                    collected.addAll(batchList)
+                    // before= wala panna purane nishan se peeche
+                    // ke message bhi la sakta hai — woh dohra
+                    // turn nahi chalenge, yahi chhod do. Poora
+                    // panna purana ho toh aage panne bekaar hain.
+                    val lastId = last.toLongOrNull() ?: 0L
+                    val freshBatch = if (last.isBlank()) batchList
+                    else batchList.filter {
+                        (it.optString("id", "0").toLongOrNull() ?: 0L) > lastId
+                    }
+                    if (freshBatch.isEmpty()) break
+                    collected.addAll(freshBatch)
                     pages++
                     if (batchList.size < 100 || last.isBlank()) break
                     val oldest = batchList.minOfOrNull {

@@ -277,8 +277,12 @@ class SettingsStore(context: Context) {
             val clean = value.trim()
             if (clean.isBlank()) return
             val old = vault.get(KeyVault.SLOT_TELEGRAM)
-            vault.put(clean, KeyVault.SLOT_TELEGRAM)
-            if (old.isNotBlank() && old != clean) {
+            // Tijori likhai fail ho (bada chipkaya text /
+            // Keystore galti) toh purana token hi bacha hai —
+            // pairing/cursor tab mat mitao, warna malik bina
+            // wajah dobara pair karega aur wajah dikhegi nahi.
+            val saved = vault.put(clean, KeyVault.SLOT_TELEGRAM)
+            if (saved && old.isNotBlank() && old != clean) {
                 telegramOffset = 0L
                 resetTelegramPairing()
             }
@@ -323,10 +327,14 @@ class SettingsStore(context: Context) {
             val clean = value.trim()
             if (clean.isBlank()) return
             val old = vault.get(KeyVault.SLOT_DISCORD)
-            vault.put(clean, KeyVault.SLOT_DISCORD)
+            // Tijori likhai fail ho (bada chipkaya text /
+            // Keystore galti) toh purana token hi bacha hai —
+            // pairing/cursor tab mat mitao, warna malik bina
+            // wajah dobara pair karega aur wajah dikhegi nahi.
+            val saved = vault.put(clean, KeyVault.SLOT_DISCORD)
             // Naya bot = nayi pairing, purana cursor bhi saaf
             // (Telegram wala hi niyam).
-            if (old.isNotBlank() && old != clean) {
+            if (saved && old.isNotBlank() && old != clean) {
                 discordLastMessageId = ""
                 resetDiscordPairing()
             }
@@ -382,10 +390,14 @@ class SettingsStore(context: Context) {
             val clean = value.trim()
             if (clean.isBlank()) return
             val old = vault.get(KeyVault.SLOT_SLACK)
-            vault.put(clean, KeyVault.SLOT_SLACK)
+            // Tijori likhai fail ho (bada chipkaya text /
+            // Keystore galti) toh purana token hi bacha hai —
+            // pairing/cursor tab mat mitao, warna malik bina
+            // wajah dobara pair karega aur wajah dikhegi nahi.
+            val saved = vault.put(clean, KeyVault.SLOT_SLACK)
             // Naya bot = nayi pairing, purana cursor bhi saaf
             // (Telegram wala hi niyam).
-            if (old.isNotBlank() && old != clean) {
+            if (saved && old.isNotBlank() && old != clean) {
                 slackLastTs = ""
                 resetSlackPairing()
             }

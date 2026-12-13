@@ -116,8 +116,11 @@ object WhatsAppGateway {
             flushOutboxAsync(appContext)
             val owner = settings.whatsappOwnerNumber
             if (owner.isBlank()) return true
-            val mine = parseIncoming(body)
-                .filter { it.from == owner }
+            // Malik ka filter scan ke andar hi: pehle kul 20
+            // (ajnabi samet) uthakar baad me filter karne se
+            // 21va malik-message chup-chaap kho jata tha aur
+            // Meta ko 200 milne se dobara bhi nahi aata tha.
+            val mine = parseIncoming(body, owner)
             if (mine.isEmpty()) return true // ajnabi: chup ignore
             // Dohra rok: pura hue id yaad me hain, chalte hue
             // ka daawa memory me. Daawa pehle (dohra webhook
@@ -192,30 +195,39 @@ object WhatsAppGateway {
         val text: String
     )
 
-    /** Webhook ke saare text message (kul seema-band). */
-    private fun parseIncoming(body: String): List<Incoming> {
+    /**
+     * Webhook me malik ke text message (seema-band). Cap sirf
+     * malik ke message par hai; ajnabi scan me chhod diye
+     * jate hain taaki unki bheed malik ka message na khaye.
+     * Kul scan bhi seema-band hai (body pehle hi 200KB band).
+     */
+    private fun parseIncoming(body: String, owner: String): List<Incoming> {
         val out = mutableListOf<Incoming>()
         val root = JSONObject(body)
         val entries = root.optJSONArray("entry") ?: return out
-        for (i in 0 until minOf(entries.length(), 20)) {
+        var scanned = 0
+        for (i in 0 until entries.length()) {
             val changes = entries.optJSONObject(i)
                 ?.optJSONArray("changes") ?: continue
-            for (j in 0 until minOf(changes.length(), 20)) {
+            for (j in 0 until changes.length()) {
                 val value = changes.optJSONObject(j)
                     ?.optJSONObject("value") ?: continue
                 val messages = value.optJSONArray("messages") ?: continue
-                for (k in 0 until minOf(messages.length(), 20)) {
+                for (k in 0 until messages.length()) {
                     if (out.size >= MAX_BATCH) return out
+                    if (++scanned > MAX_SCAN) return out
                     val message = messages.optJSONObject(k) ?: continue
                     if (message.optString("type") != "text") continue
+                    val from = message.optString("from")
+                        .filter { it.isDigit() }
+                    if (from != owner) continue
                     val text = message.optJSONObject("text")
                         ?.optString("body")?.trim().orEmpty()
                     if (text.isBlank()) continue
                     out.add(
                         Incoming(
                             id = message.optString("id").take(256),
-                            from = message.optString("from")
-                                .filter { it.isDigit() },
+                            from = from,
                             text = text.take(32_000)
                         )
                     )
@@ -424,6 +436,7 @@ object WhatsAppGateway {
     private const val GRAPH_VERSION = "v21.0"
     private const val MAX_CHUNK = 4000
     private const val MAX_BATCH = 20
+    private const val MAX_SCAN = 2000
     private const val MAX_REMEMBERED_IDS = 30
     private const val TURN_TIMEOUT_MS = 10 * 60 * 1000L
 }

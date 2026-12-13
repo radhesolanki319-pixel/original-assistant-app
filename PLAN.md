@@ -4337,3 +4337,59 @@ CI APK push ke baad.
 jawab dohra/card wala masla theek hua ya nahi, purani
 photo. Phone saboot par fix pehle; UI badlav sirf user
 ke guide se.
+
+## 118. Discord panne + WhatsApp malik pehle + token fail par pairing surakshit + saar model tak (v122, 2026-12-13 18:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Audit se verified chaar jaal band:
+
+- **Discord backlog panne asal me chalenge**
+  (`gateway/ChatGateways.kt`): dusre panne se `after=` +
+  `before=` dono ja rahe the — Discord me dono ek saath mana
+  hai, isliye 100+ backlog par dusra panna invalid tha aur
+  darwaza wahi galat request dohra kar atak sakta tha. Ab
+  pehla panna `after=` se, baaki sirf `before=` se; purane
+  nishan se peeche ke message panne me aayein toh chhod diye
+  jate hain (dohra turn nahi), poora panna purana ho toh
+  panne band.
+- **WhatsApp malik ka message ajnabi bheed me nahi khoyega**
+  (`gateway/WhatsAppGateway.kt`): pehle kul 20 text (ajnabi
+  samet) uthte the, malik filter baad me lagta tha — 21va
+  malik-message chup-chaap gayab, Meta ko 200 milne se
+  dobara bhi nahi aata tha. Ab filter scan ke andar hai, cap
+  sirf malik ke 20 message par, kul scan 2000 seema-band.
+- **Token tijori me na likha jaye toh pairing nahi mitegi**
+  (`core/SettingsStore.kt`): Telegram/Discord/Slack token
+  setter `vault.put` ka natija jaanche bina nayi-pairing
+  reset chala dete the — bada chipkaya text ya Keystore
+  galti par purana token bacha rehta, par pairing/cursor
+  mit jata tha. Ab reset sirf likhai safal hone par.
+- **Lambi chat ka saar model tak pahunchega**
+  (`agent/AssistantAgent.kt`): §114 ka shuru-assistant
+  dropWhile saar wale system turn ko bhi kha jata tha —
+  saar banta tha (kharcha + samay), model ko sirf taaza
+  16 turn milte the, purani baat har turn gayab. Ab saar
+  bachakar system message me judta hai, dropWhile sirf
+  uske baad ke assistant turn par lagta hai.
+- versionCode 122 / 0.122.0 — purane ke upar install hoga.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab niyam; v93
+  phone parakh ke liye gaya hai).
+
+**Jaanch:** saari 81 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 723 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh — install, Jenna ka
+jawab dohra/card wala masla theek hua ya nahi, purani
+photo. Phone saboot par fix pehle; UI badlav sirf user
+ke guide se.
+Agla audit nishana (verified, bache hue): subagent/MoA/
+plan/model-list me provider snapshot (§115 wala jaal wahan
+baki — beech me provider badle toh key galat host par ja
+sakti hai), ruka hua aadha jawab history me save nahi hota.
+Tools audit ke aur nishane: browser_click formaction se
+private host POST, MCP client me DNS guard nahi (token
+private pate par ja sakta hai), backup restore zip-bomb
+(skipped entry ginati me nahi), web_fetch regex hang,
+approvedHost purana whitelist.
