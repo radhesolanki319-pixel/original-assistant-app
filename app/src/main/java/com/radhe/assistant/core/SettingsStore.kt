@@ -827,8 +827,9 @@ class SettingsStore(context: Context) {
         providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
 
     /**
-     * Kuch bhi pehle se stored hai kya. Owner seed sirf tab lagega
-     * jab yeh jhooth ho — ek bhi cheez stored ho toh haath nahi lagega.
+     * Kuch bhi pehle se stored hai kya. Koi seed/default nahi hai —
+     * provider/model/key sirf user Settings se chunta hai, aur
+     * stored chunav kabhi apne aap nahi badalta.
      */
     fun hasAnyStored(): Boolean =
         providerUrl.isNotBlank() || model.isNotBlank() || vault.hasSecret()

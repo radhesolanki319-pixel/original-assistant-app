@@ -298,7 +298,7 @@ class SettingsActivity : Activity() {
         column.addView(advancedBox)
         mainBox.addView(label("Provider URL"))
         val urlField = field(
-            "https://freellmapi-backup.onrender.com/v1",
+            "https://generativelanguage.googleapis.com/v1beta",
             settings.providerUrl,
             secret = false
         )
@@ -454,8 +454,8 @@ class SettingsActivity : Activity() {
                 text = kindLabel()
             }
         }
-        advancedBox.addView(label("Provider type (tap to change)"))
-        advancedBox.addView(kindButton)
+        mainBox.addView(label("Provider type (tap to change)"))
+        mainBox.addView(kindButton)
 
         // Taiyaar profile: tap karte hi URL/model/prakar bhar jayenge,
         // key tumhari waisi ki waisi — save tumhare haath me hai.
@@ -475,8 +475,51 @@ class SettingsActivity : Activity() {
                 text = "Profile: ${profile.name} (tap = next)"
             }
         }
-        advancedBox.addView(label("Ready provider profiles"))
-        advancedBox.addView(profileButton)
+        mainBox.addView(label("Ready provider profiles"))
+        mainBox.addView(profileButton)
+
+        // Google Gemini saaf upar (Advanced ke peeche nahi):
+        // dabate hi URL/model/prakar Gemini ke ho jate hain,
+        // key user khud upar wale dabbe me paste karke SAVE kare.
+        // Stored key ko yeh button haath nahi lagata.
+        val geminiButton = Button(this).apply {
+            text = "Use Google Gemini"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                try {
+                    val profile = ProviderProfiles.all.firstOrNull {
+                        it.kind == ProviderKind.GEMINI
+                    }
+                    if (profile != null) {
+                        urlField.setText(profile.baseUrl)
+                        if (!modelField.text.toString()
+                                .startsWith("gemini", ignoreCase = true)
+                        ) {
+                            modelField.setText(profile.exampleModel)
+                        }
+                        chosenKindId = profile.kind.id
+                        kindButton.text = kindLabel()
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Google Gemini chuna gaya — apni key " +
+                                "paste karke SAVE dabao",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        keyField.requestFocus()
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        mainBox.addView(geminiButton)
 
 
         // Telegram darwaza (Phase 6): BotFather se bot banao, token

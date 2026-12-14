@@ -93,10 +93,6 @@ data class ProviderProfile(
 object ProviderProfiles {
     val all: List<ProviderProfile> = listOf(
         ProviderProfile(
-            "FreeLLMAPI (apna)", ProviderKind.OPENAI_COMPAT,
-            "https://freellmapi-backup.onrender.com/v1", "claude-sonnet-5.5"
-        ),
-        ProviderProfile(
             "OpenRouter", ProviderKind.OPENAI_COMPAT,
             "https://openrouter.ai/api/v1", "openrouter/auto"
         ),

@@ -8,13 +8,11 @@ import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.core.UsageRecorder
 import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
-import com.radhe.assistant.providers.OwnerSeed
 import com.radhe.assistant.tools.BuiltinToolRegistry
 import com.radhe.assistant.ui.Theme
 
 /**
- * App ki neev. onCreate halka hai: crash recorder + fresh install
- * par owner seed (sirf prefs aur ek Keystore encrypt). Agent,
+ * App ki neev. onCreate halka hai: sirf crash recorder. Agent,
  * database, model client — sab lazy, pehle message par bante hain.
  * App khulte hi kuch bhaari nahi banta, warna wahi purana
  * startup crash.
@@ -73,11 +71,6 @@ class AssistantApp : Application() {
         try {
             Theme.apply(settings.skinId)
         } catch (ignored: Throwable) {
-        }
-        try {
-            OwnerSeed.seedIfFresh(settings)
-        } catch (ignored: Throwable) {
-            // Seed atke toh bhi app chalegi.
         }
         try {
             // Full automation: sambhal, naya build jaanch aur

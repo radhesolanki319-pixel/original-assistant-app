@@ -1054,6 +1054,65 @@ class JennaActivity : Activity() {
         }
 
         /**
+         * Settings wala "Google Gemini" row: asal haalat
+         * (provider ka naam + key hai ya nahi). Key ki
+         * value page ko kabhi wapas nahi jati.
+         */
+        @JavascriptInterface
+        fun geminiState(): String = try {
+            val settings = AssistantApp.from(this@JennaActivity).settings
+            val kind = settings.providerKind()
+            JSONObject()
+                .put("provider", kind.label)
+                .put(
+                    "isGemini",
+                    kind == com.radhe.assistant.providers
+                        .ProviderKind.GEMINI
+                )
+                .put("keySet", settings.apiKey.isNotBlank())
+                .put("model", settings.model)
+                .toString()
+        } catch (ignored: Throwable) {
+            "{\"provider\":\"\",\"isGemini\":false," +
+                "\"keySet\":false,\"model\":\"\"}"
+        }
+
+        /**
+         * User khud Settings me apni Gemini key paste karke
+         * Save dabaye tabhi yeh chalta hai — wahi uska
+         * provider chunav hai. Khaali key par kuch nahi
+         * badalta (purani stored setting surakshit).
+         * Key seedha Keystore tijori me jati hai; yahan
+         * kahin likhi/log nahi hoti.
+         */
+        @JavascriptInterface
+        fun saveGeminiKey(key: String?): Boolean {
+            return try {
+                val clean = key?.trim().orEmpty()
+                if (clean.isBlank()) return false
+                val settings =
+                    AssistantApp.from(this@JennaActivity).settings
+                val profile = com.radhe.assistant.providers
+                    .ProviderProfiles.all.firstOrNull {
+                        it.kind == com.radhe.assistant.providers
+                            .ProviderKind.GEMINI
+                    } ?: return false
+                settings.providerUrl = profile.baseUrl
+                if (!settings.model.startsWith(
+                        "gemini", ignoreCase = true
+                    )
+                ) {
+                    settings.model = profile.exampleModel
+                }
+                settings.providerKindId = profile.kind.id
+                settings.apiKey = clean
+                settings.apiKey.isNotBlank()
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
          * Feed/Ideas ka asal data (cache se turant).
          * Khabar AI/Android/BGMI/Hermes ki asal khabar hai,
          * ideas goal/khabar/roz ke sujhav se bante hain.

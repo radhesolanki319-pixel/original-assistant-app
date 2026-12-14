@@ -6616,3 +6616,44 @@ classes, sirf purani warnings. Saaf key grep: 0 hits.
 aaye, jawab chhota natural lage; Gemini key Settings
 me daalna bhi pending. Yeh jaal agle bade build me
 jayenge.
+
+## 169. Google Gemini key option saaf upar + FreeLLMAPI seed/default hata (2026-12-14 20:20 user order)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf local commit, agle bade build
+ke saath jayega. Version 159 hi hai.
+
+- **Google Gemini option pakka:** asal HTML Settings
+  me sabse upar "Google Gemini" row (Add key / Key set
+  haalat ke saath) — tap par key paste dabba + Save.
+  Save par key seedha Keystore tijori me, provider
+  Google Gemini (gemini-2.5-flash, pehle se Gemini
+  model ho toh wahi) pakka hota hai; dabba turant
+  khaali, key page ko wapas kabhi nahi milti, kahin
+  likhi/log nahi hoti. Khaali Save par kuch nahi
+  badalta. Native Settings me bhi "Use Google Gemini"
+  button + provider type/profiles Advanced ke peeche
+  se nikal kar saaf upar (API Key ke saath).
+- **FreeLLMAPI hata:** fresh-install seed (OwnerSeed)
+  poora hata, taiyaar profiles se FreeLLMAPI profile
+  hata, Settings URL hint bhi badla. Ab koi default/
+  seed provider nahi — fresh install par user khud
+  Settings se provider/key chunta hai.
+- **Stored choice surakshit:** jo provider/model/key
+  pehle se phone me stored hai use bilkul haath nahi
+  lagaya gaya — badlav sirf tab hoga jab user khud
+  Gemini row se key Save kare.
+- **Baad ke liye note (key value yahan NAHI):**
+  FreeLLMAPI URL `https://freellmapi-backup.onrender.com/v1`,
+  model `claude-sonnet-5.5`, prakar OpenAI-compatible.
+  User bole toh profile/seed wapas lagaya ja sakta hai;
+  key user khud Settings me dalega.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile —
+exit 0, 789 classes, sirf purani warnings. HTML script
+node --check pass. App code me FreeLLMAPI grep: 0.
+
+**WAITING_USER:** v159 phone test; naye build me
+Settings > Google Gemini row se apni key paste karke
+Save, phir chat jawab jaanchna.
