@@ -6943,3 +6943,45 @@ na aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 176. Hashtag/bade-akshar leak + Devanagari fallback jaal (2026-12-14 23:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Hashtag leak:** "#cute #jenna" wala social-media
+  andaaz chat me kachcha dikh sakta tha — ab kata.
+  "#1" wala ank-roop aur "C#" surakshit (namune se
+  pakka).
+- **Bade akshar chillana:** poora vaakya BADE
+  AKSHARON me aaye toh naram hota hai ("TUM BAHUT
+  ACHHE HO" -> "Tum bahut achhe ho"). Chhota roop
+  (BGMI) aur pata (http) wala vaakya surakshit —
+  kam se kam 3 shabd aur zyadatar akshar bade hon
+  tabhi niyam lagta hai.
+- **Lecture bache roop:** "kya bakwaas / pareshan
+  mat karo / tang mat karo / chup karo / bola tha
+  na / dimag mat kha" bhi jaal me — chhoti baat par
+  pura natural jawab, lambe sawal par sirf woh
+  vaakya kat-ta hai, sahi jawab bacha.
+- **Devanagari fallback bache roop:** खाना खाया /
+  कहाँ हो / भूख / नींद / थक गया / याद / प्यार /
+  गुस्सा / बोर / तबीयत — in par fikar/pyaar wala
+  jawab, thanda "हम्म, बताओ" nahi.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(hashtag + "#1" suraksha, bade akshar + BGMI/pata
+suraksha, lecture chhoti/lambi baat dono,
+Devanagari naye fallback, purane namune). Saari 87
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+-J-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 814 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture
+na aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.

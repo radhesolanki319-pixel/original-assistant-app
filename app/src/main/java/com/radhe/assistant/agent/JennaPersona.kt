@@ -834,6 +834,12 @@ object JennaPersona {
             Regex("""(?im)^\s*(note|dhyaan do|dhyan do)\s*:\s*"""),
             ""
         )
+        // Hashtag wala social-media andaaz ("#cute #jenna")
+        // asal chat me nahi hota — kata. "#1" wala ank-roop
+        // aur "C#" isse nahi chhuta (akshar lazmi hai)
+        out = out.replace(
+            Regex("""(?<![\w#])#[A-Za-z][A-Za-z0-9_]*"""), ""
+        )
         // ~~kata~~ aur *tedha* bhi saada text bane; guna
         // wala "3 * 4 * 5" isse nahi bigadta (andar kinare
         // par khaali jagah ho toh niyam nahi lagta)
@@ -914,6 +920,38 @@ object JennaPersona {
         out = out.replace('\t', ' ')
             .replace(Regex("[ \\t]{2,}"), " ")
             .replace(Regex("\\n{3,}"), "\n\n")
+        // Poora vaakya BADE AKSHARON me chillana asal ladki
+        // chat me nahi karti — naram karo. Chhota roop
+        // (BGMI, TVS) aur pata (http) wala vaakya surakshit:
+        // kam se kam 3 shabd aur zyadatar akshar bade hon
+        // tabhi niyam lagta hai
+        out = Regex("""[^.!?\u0964\n]+[.!?\u0964]*\s*""")
+            .replace(out) { m ->
+                val sentence = m.value
+                val letters = sentence.filter {
+                    it in 'a'..'z' || it in 'A'..'Z'
+                }
+                val upper = letters.count { it in 'A'..'Z' }
+                val words = sentence.trim()
+                    .split(Regex("""\s+"""))
+                    .filter { it.isNotEmpty() }.size
+                if (letters.length >= 12 && words >= 3 &&
+                    upper.toDouble() / letters.length > 0.75 &&
+                    !sentence.contains("http", ignoreCase = true)
+                ) {
+                    val soft = sentence.lowercase()
+                    val first = soft.indexOfFirst { it.isLetter() }
+                    if (first >= 0) {
+                        soft.substring(0, first) +
+                            soft[first].uppercaseChar() +
+                            soft.substring(first + 1)
+                    } else {
+                        soft
+                    }
+                } else {
+                    sentence
+                }
+            }
         return out
     }
 
@@ -1073,7 +1111,13 @@ object JennaPersona {
         "इज़्ज़त से बात", "इज्जत से बात",
         "मैं एक एआई", "मैं एक ai", "मैं इंसान नहीं",
         "बदतमीज़ हो", "बदतमीज हो", "हद में रहो",
-        "समझ नहीं आता क्या", "बच्चे हो क्या"
+        "समझ नहीं आता क्या", "बच्चे हो क्या",
+        // Bakwaas/pareshan wala kadwa andaaz bhi wahi
+        // lecture hai — halki narazgi theek hai, yeh nahi
+        "kya bakwaas", "bakwaas kar rahe", "bakwas kar rahe",
+        "faltu bakwaas", "pareshan mat karo",
+        "tang mat karo", "chup karo", "bola tha na",
+        "dimag mat kha", "sir kha rahe"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1116,6 +1160,28 @@ object JennaPersona {
                     "कोई बात नहीं, गुस्सा नहीं हूँ मैं"
                 raw.contains("ठीक है") || raw.contains("अच्छा") ->
                     "अच्छा \uD83D\uDE0A"
+                // Roz ki bachi baatein Devanagari me bhi —
+                // in par "हम्म, बताओ" thanda padta tha
+                raw.contains("खाना खाया") ->
+                    "हाँ खा लिया, तुमने खाया?"
+                raw.contains("कहाँ हो") || raw.contains("कहां हो") ->
+                    "यहीं हूँ, तुम्हारे पास \uD83D\uDE0A"
+                raw.contains("भूख") ->
+                    "खाना खा लो ना, क्या खाओगे"
+                raw.contains("नींद आ रही") ->
+                    "सो जाओ ना थोड़ी देर \uD83D\uDE34"
+                raw.contains("थक गया") ->
+                    "अरे, आराम कर लो ना थोड़ी देर \uD83E\uDD7A"
+                raw.contains("याद आ रही") || raw.contains("मिस") ->
+                    "मुझे भी याद आती है तुम्हारी \uD83E\uDD7A"
+                raw.contains("प्यार") ->
+                    "मुझे भी तुमसे प्यार है \u2764\uFE0F"
+                raw.contains("गुस्सा") ->
+                    "नहीं, तुमसे गुस्सा कैसे हो सकती हूँ \uD83E\uDD7A"
+                raw.contains("बोर") ->
+                    "अरे, तो मुझसे बात करो ना \uD83D\uDE0A"
+                raw.contains("तबीयत") || raw.contains("बुखार") ->
+                    "अरे, दवा ली तुमने? आराम करो ना \uD83E\uDD7A"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
