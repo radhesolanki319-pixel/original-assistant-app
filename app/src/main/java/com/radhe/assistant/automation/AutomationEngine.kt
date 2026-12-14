@@ -1,0 +1,484 @@
+package com.radhe.assistant.automation
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.UrlGuard
+import com.radhe.assistant.cron.CronScheduler
+import com.radhe.assistant.cron.CronStore
+import com.radhe.assistant.feed.FeedEngine
+import com.radhe.assistant.goals.GoalStore
+import com.radhe.assistant.tools.BackupCreateTool
+import com.radhe.assistant.ui.JennaActivity
+import kotlinx.coroutines.CancellationException
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+
+/**
+ * Full automation (2026-12-14 user order: "Jenna ko full max
+ * automation automatically karna").
+ *
+ * User ko kuch nahi karna: app khulte hi ya phone restart par
+ * saare peeche wale kaam khud lag jate hain (AssistantApp +
+ * BootReceiver se schedule()). Kaam teen hain:
+ *
+ * 1. Sambhal (12 ghante): samay wale kaam phir lagana, feed
+ *    wala kaam pakka karna, roz ka backup (24 ghante se purana
+ *    ho toh naya, sirf 7 rakhe jate hain), purani cache/tmp
+ *    saaf. Battery kam ho toh kaam ruk jata hai (WorkManager
+ *    shart) — phone garam ya battery khatam nahi hogi.
+ * 2. Naya build jaanch (24 ghante, net + battery shart):
+ *    GitHub par naya build aaya ho (install ke baad ka) toh
+ *    Jenna natural boli me khabar deti hai, dabane par build
+ *    wala page khulta hai. Ek build ki khabar ek hi baar.
+ *    Install user ke haath me rehta hai (Android ka niyam),
+ *    data/key purane ke upar install se bacha rehta hai.
+ * 3. Subah ka haal (roz subah 8 baje): aaj ka agla kaam,
+ *    chalu goal aur taaza khabar — chhoti si natural khabar,
+ *    koi model kharcha nahi.
+ *
+ * Har kadam Throwable jaal me; fail ho toh WorkManager badhte
+ * intezaar ke saath khud dobara koshish karta hai. User ko
+ * technical boli ya error code kabhi nahi dikhta.
+ */
+object AutomationEngine {
+
+    private const val WORK_MAINTENANCE = "jenna-auto-maintenance"
+    private const val WORK_UPDATE = "jenna-auto-update-check"
+    private const val WORK_MORNING = "jenna-auto-morning"
+    private const val PREFS = "automation_prefs"
+    private const val KEY_NOTIFIED_BUILD = "notified_build_tag"
+    private const val CHANNEL_ID = "jenna_automation"
+
+    /** Saare automatic kaam lagao. Halka hai, baar-baar bulana surakshit. */
+    fun schedule(context: Context) {
+        val ctx = context.applicationContext
+        try {
+            val maintenance =
+                PeriodicWorkRequestBuilder<MaintenanceWorker>(
+                    12, TimeUnit.HOURS
+                )
+                    .setConstraints(
+                        Constraints.Builder()
+                            .setRequiresBatteryNotLow(true)
+                            .build()
+                    )
+                    .setBackoffCriteria(
+                        BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES
+                    )
+                    .build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+                WORK_MAINTENANCE,
+                ExistingPeriodicWorkPolicy.KEEP,
+                maintenance
+            )
+        } catch (ignored: Throwable) {
+        }
+        try {
+            val update =
+                PeriodicWorkRequestBuilder<UpdateCheckWorker>(
+                    24, TimeUnit.HOURS
+                )
+                    .setConstraints(
+                        Constraints.Builder()
+                            .setRequiredNetworkType(NetworkType.CONNECTED)
+                            .setRequiresBatteryNotLow(true)
+                            .build()
+                    )
+                    .setBackoffCriteria(
+                        BackoffPolicy.EXPONENTIAL, 1, TimeUnit.HOURS
+                    )
+                    .build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+                WORK_UPDATE,
+                ExistingPeriodicWorkPolicy.KEEP,
+                update
+            )
+        } catch (ignored: Throwable) {
+        }
+        scheduleMorning(ctx, ExistingWorkPolicy.KEEP)
+    }
+
+    /** Agli subah 8 baje ka haal lagao. */
+    fun scheduleMorning(
+        context: Context,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE
+    ) {
+        try {
+            val ctx = context.applicationContext
+            val now = System.currentTimeMillis()
+            val next = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 8)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= now) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+            val request = OneTimeWorkRequestBuilder<MorningWorker>()
+                .setInitialDelay(
+                    (next.timeInMillis - now).coerceAtLeast(60_000L),
+                    TimeUnit.MILLISECONDS
+                )
+                .setBackoffCriteria(
+                    BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES
+                )
+                .build()
+            WorkManager.getInstance(ctx)
+                .enqueueUniqueWork(WORK_MORNING, policy, request)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Jenna ki boli me chhoti khabar; lock-screen par niji baat nahi. */
+    fun notifyJenna(
+        context: Context,
+        id: Int,
+        title: String,
+        text: String,
+        openUrl: String? = null
+    ) {
+        try {
+            val ctx = context.applicationContext
+            val manager = ctx.getSystemService(
+                NotificationManager::class.java
+            ) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID, "Jenna",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            }
+            val intent = if (openUrl.isNullOrBlank()) {
+                Intent(ctx, JennaActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(openUrl))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val tap = PendingIntent.getActivity(
+                ctx, id, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE
+            )
+            fun builder(): Notification.Builder =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(ctx, CHANNEL_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(ctx)
+                }
+            val publicVersion = builder()
+                .setContentTitle("Jenna")
+                .setContentText("Jenna ne kuch kaha hai")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .build()
+            manager.notify(
+                id,
+                builder()
+                    .setContentTitle(title.take(80))
+                    .setContentText(text.take(160))
+                    .setStyle(
+                        Notification.BigTextStyle().bigText(text.take(600))
+                    )
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentIntent(tap)
+                    .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicVersion)
+                    .build()
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    fun notifiedBuild(context: Context): String = try {
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_NOTIFIED_BUILD, "") ?: ""
+    } catch (ignored: Throwable) {
+        ""
+    }
+
+    fun markBuildNotified(context: Context, tag: String) {
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_NOTIFIED_BUILD, tag.take(64))
+                .apply()
+        } catch (ignored: Throwable) {
+        }
+    }
+}
+
+/** 12 ghante wala sambhal: kaam phir lagana, backup, saaf-safai. */
+class MaintenanceWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        var failed = false
+        try {
+            CronScheduler.scheduleAll(ctx)
+        } catch (ignored: Throwable) {
+            failed = true
+        }
+        try {
+            FeedEngine.schedule(ctx)
+        } catch (ignored: Throwable) {
+        }
+        try {
+            autoBackup(ctx)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            failed = true
+        }
+        try {
+            cleanup(ctx)
+        } catch (ignored: Throwable) {
+        }
+        // Agli subah wala kaal bhi pakka rakho.
+        AutomationEngine.scheduleMorning(
+            ctx, ExistingWorkPolicy.KEEP
+        )
+        return if (failed) Result.retry() else Result.success()
+    }
+
+    /**
+     * Roz ka backup khud: aakhri backup 24 ghante se purana ho
+     * (ya hai hi nahi) toh naya banao, sirf 7 naye rakho.
+     * Backup me key/settings kabhi nahi jati (BackupTools).
+     */
+    private suspend fun autoBackup(ctx: Context) {
+        val dir = File(ctx.filesDir, "workspace/backups")
+        val backups = dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".zip") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+        val newest = backups.firstOrNull()?.lastModified() ?: 0L
+        if (System.currentTimeMillis() - newest > 24 * 60 * 60_000L) {
+            BackupCreateTool(ctx).run("{}")
+        }
+        val after = dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".zip") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+        after.drop(7).forEach { old ->
+            try {
+                old.delete()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** Purani cache (7 din) aur tmp (1 din) saaf, seema ke saath. */
+    private fun cleanup(ctx: Context) {
+        val now = System.currentTimeMillis()
+        var visited = 0
+        fun walk(root: File, maxAgeMs: Long) {
+            val stack = ArrayDeque<File>()
+            stack.add(root)
+            while (stack.isNotEmpty() && visited < 2_000) {
+                val file = stack.removeLast()
+                visited++
+                try {
+                    if (file.isDirectory) {
+                        file.listFiles()?.forEach { stack.add(it) }
+                    } else if (now - file.lastModified() > maxAgeMs) {
+                        file.delete()
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        walk(ctx.cacheDir, 7 * 24 * 60 * 60_000L)
+        // Sirf .tmp wali purani aadhi likhai; asal data nahi.
+        ctx.filesDir.walkTopDown()
+            .maxDepth(3)
+            .take(2_000)
+            .filter {
+                it.isFile && it.name.endsWith(".tmp") &&
+                    now - it.lastModified() > 24 * 60 * 60_000L
+            }
+            .forEach { old ->
+                try {
+                    old.delete()
+                } catch (ignored: Throwable) {
+                }
+            }
+    }
+}
+
+/** Roz naya build jaancho; mile toh natural boli me khabar do. */
+class UpdateCheckWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        return try {
+            val url = "https://api.github.com/repos/" +
+                "radhesolanki319-pixel/original-assistant-app/" +
+                "releases/latest"
+            if (!UrlGuard.isPublicHttpUrl(url)) return Result.success()
+            val http = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .dns(UrlGuard.publicOnlyDns)
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "JennaAutomation/1.0")
+                .build()
+            val body = http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return Result.retry()
+                response.body?.string()?.take(200_000) ?: ""
+            }
+            val json = JSONObject(body)
+            val tag = json.optString("tag_name").trim()
+            val page = json.optString("html_url").trim()
+            val published = parseTime(json.optString("published_at"))
+            if (tag.isBlank() || published <= 0L) return Result.success()
+            val installedAt = try {
+                ctx.packageManager
+                    .getPackageInfo(ctx.packageName, 0)
+                    .lastUpdateTime
+            } catch (ignored: Throwable) {
+                0L
+            }
+            // Install ke baad ka build hi naya hai; ek build ki
+            // khabar ek hi baar, baar-baar tang nahi.
+            if (published > installedAt &&
+                tag != AutomationEngine.notifiedBuild(ctx)
+            ) {
+                AutomationEngine.notifyJenna(
+                    ctx,
+                    NOTIFICATION_ID,
+                    "Jenna",
+                    "Mera naya roop taiyaar hai 😊 Dabakar le lo, " +
+                        "purane ke upar hi lagega — tumhari baatein " +
+                        "aur sab kuch waisa hi bacha rahega.",
+                    page.ifBlank { null }
+                )
+                AutomationEngine.markBuildNotified(ctx, tag)
+            }
+            Result.success()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            CrashRecorder.record(ctx, "UpdateCheckWorker", error)
+            Result.retry()
+        }
+    }
+
+    private fun parseTime(raw: String): Long = try {
+        val format = SimpleDateFormat(
+            "yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US
+        )
+        format.timeZone = TimeZone.getTimeZone("UTC")
+        format.parse(raw.trim())?.time ?: 0L
+    } catch (ignored: Throwable) {
+        0L
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 1003
+    }
+}
+
+/** Roz subah 8 baje ka chhota haal, bina model kharche ke. */
+class MorningWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        try {
+            val lines = mutableListOf<String>()
+            try {
+                val nextJob = CronStore(ctx).all()
+                    .filter { it.enabled }
+                    .minByOrNull { it.nextRunAt }
+                if (nextJob != null) {
+                    lines += "Aaj ka kaam yaad hai: ${nextJob.title}"
+                }
+            } catch (ignored: Throwable) {
+            }
+            try {
+                val goal = GoalStore.load(ctx)
+                    .firstOrNull { !it.done }
+                if (goal != null) {
+                    lines += "Aur haan, ${goal.title} wala kaam " +
+                        "bhi chal raha hai."
+                }
+            } catch (ignored: Throwable) {
+            }
+            try {
+                val feed = JSONObject(FeedEngine.cachedJson(ctx))
+                val headline = feed.optJSONArray("items")
+                    ?.optJSONObject(0)
+                    ?.optString("title")
+                    ?.trim()
+                    .orEmpty()
+                if (headline.isNotBlank()) {
+                    lines += "Ek khabar bhi hai: ${headline.take(120)}"
+                }
+            } catch (ignored: Throwable) {
+            }
+            val text = if (lines.isEmpty()) {
+                "Subah ho gayi ☀️ Aaj kya karna hai, batao na."
+            } else {
+                "Subah ho gayi ☀️ " + lines.joinToString(" ")
+            }
+            AutomationEngine.notifyJenna(
+                ctx, NOTIFICATION_ID, "Jenna", text
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+        } finally {
+            // Kal subah ke liye phir laga do, chahe aaj fail ho.
+            AutomationEngine.scheduleMorning(ctx)
+        }
+        return Result.success()
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 1004
+    }
+}

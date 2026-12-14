@@ -79,6 +79,14 @@ class AssistantApp : Application() {
         } catch (ignored: Throwable) {
             // Seed atke toh bhi app chalegi.
         }
+        try {
+            // Full automation: sambhal, naya build jaanch aur
+            // subah ka haal khud lag jate hain. Sirf WorkManager
+            // me kaam dalna hai, startup halka rehta hai.
+            com.radhe.assistant.automation.AutomationEngine
+                .schedule(this)
+        } catch (ignored: Throwable) {
+        }
     }
 
     companion object {

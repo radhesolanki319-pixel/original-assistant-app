@@ -29,6 +29,13 @@ class BootReceiver : BroadcastReceiver() {
                 return
             }
             val ctx = context?.applicationContext ?: return
+            try {
+                // Restart/update ke baad automation bhi khud
+                // wapas: sambhal, build jaanch, subah ka haal.
+                com.radhe.assistant.automation.AutomationEngine
+                    .schedule(ctx)
+            } catch (ignored: Throwable) {
+            }
             AssistantService.start(ctx)
         } catch (error: Throwable) {
             // Android peeche se service uthane se rok de toh

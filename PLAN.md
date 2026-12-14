@@ -5953,3 +5953,51 @@ chat me khabar samjhai jati hai ya nahi, Ideas dabane
 par kaam shuru hota hai ya nahi, brief me asal
 reminder/goal dikhta hai ya nahi.
 
+## 154. Full max automation (2026-12-14, user order)
+
+User: "Jenna ko full max automation automatically karna."
+Design/UI bilkul nahi badla. User ko kuch nahi karna —
+app khulte hi aur phone restart/update ke baad saare
+peeche wale kaam khud lag jate hain
+(`automation/AutomationEngine.kt`, AssistantApp +
+BootReceiver se schedule).
+
+- **Sambhal (12 ghante, battery-kam par rukta hai):**
+  samay wale kaam phir lagana, feed wala kaam pakka,
+  roz ka backup khud (24 ghante se purana ho toh naya,
+  sirf 7 rakhe jate hain, key/settings kabhi nahi),
+  purani cache (7 din) aur tmp (1 din) saaf, seema ke
+  saath. Fail ho toh badhte intezaar se khud dobara try.
+- **Naya build jaanch (24 ghante, net + battery shart):**
+  GitHub par install ke baad ka naya build aaye toh
+  Jenna natural boli me khabar deti hai, dabane par
+  build page khulta hai. Ek build ki khabar ek hi baar.
+  Install Android ke niyam se user ke haath me hai;
+  purane ke upar install se data/key bacha rehta hai.
+- **Subah ka haal (roz 8 baje):** agla samay wala kaam,
+  chalu goal aur taaza khabar ki chhoti natural khabar,
+  bina model kharche ke. Kal ke liye khud phir lag jata
+  hai, chahe aaj fail ho.
+- **Pehle se automatic tha, waisa hi hai:** fresh install
+  seed (stored provider/model/key kabhi override/reset
+  nahi), boot par service, cron WorkManager, feed 6
+  ghante, gateway rakhwala, backup key par dobara try.
+- **Battery/net seema:** saare peeche wale kaam battery
+  kam hone par rukte hain, net wala kaam sirf net hone
+  par, fail par badhta intezaar — phone garam ya battery
+  khatam nahi hogi. User ko technical boli/error code
+  kabhi nahi, khabar Jenna ki boli me, lock-screen par
+  niji baat nahi dikhti.
+- Version is commit me nahi badha (v156 Shizuku wala
+  chal raha hai); automation agle bade build me jayega.
+  Naya APK alag se NAHI bheja (ek-baar-me-sab).
+
+**Jaanch:** saari 86 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile
+pass — 765 classes, sirf purani warnings.
+
+**WAITING_USER:** naye bade build par phone parakh —
+subah 8 baje haal aata hai ya nahi, roz ka backup
+khud banta hai ya nahi (Library/backups me), naya
+build aane par khabar aati hai ya nahi, phone restart
+ke baad sab khud chalu rehta hai ya nahi.
