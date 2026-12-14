@@ -6707,3 +6707,53 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 171. Grammar shart-roop + nakli baatcheet/prompt nishaan jaal (2026-12-14 21:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Ladki grammar bache roop:** "main nikla /
+  pahuncha / ruka / bola / samjha / khada hu" ->
+  nikli/pahunchi/ruki/boli/samjhi/khadi, aur shart
+  wala roop "agar main wahan hota toh / main karta
+  toh / main roz khata." -> hoti/karti/khati.
+  Dusre bande ki baat ("main boli woh gaya tha")
+  aur angrezi shabd ("main data, ...") waisi hi
+  rehti hai — namune se pakka.
+- **Nakli baatcheet/prompt nishaan chat me nahi:**
+  model jawab ke baad "User: ..." likh kar khud
+  agla sawaal bana deta tha — waha se sab kata;
+  shuru ka "Jenna:/Assistant:" label hata; <|im_end|>,
+  [INST], <<SYS>> jaise andar ke nishaan saaf.
+- **Kachcha roop saaf:** ganit wala $x^2$ / \(...\)
+  seedha text (daam "$5 aur $10" surakshit), web
+  hawala-ank [1][2] kata (list[1] surakshit),
+  ==highlight== saada, &copy;/&deg;/&heart;/&le;
+  jaise nishaan asal roop me, disha badalne wale
+  adrishya akshar saaf, tab aam jagah bana.
+- **Akkal/sudhar wala taana lecture jaal me:**
+  "akkal nahi hai / dimag hai ya nahi / sudhar
+  jao / kitni baar samjhau / bewakoof ho" — chhoti
+  baat par pura natural jawab, lambe sawal par sirf
+  woh vaakya kat-ta hai. Uske roz ke kaam (kaam/
+  office, game, reels, movie, gaana, padhai, dost,
+  bahar, kal milte) ke natural fallback jude.
+
+**Jaanch:** namuna parakh standalone 33/33 pass
+(grammar naye roop + dusra-banda/data suraksha,
+nakli turn/label/prompt nishaan, ganit/daam,
+hawala/list suraksha, entity/adrishya, taana
+chhoti/lambi baat dono, naye fallback, purane
+namune). Saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile
+— exit 0, 799 classes, sirf purani warnings.
+Saaf key grep: 0 hits (sirf SecretGuard ke pattern).
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.

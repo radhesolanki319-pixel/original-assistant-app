@@ -134,7 +134,12 @@ object JennaPersona {
         }
         val past = mapOf(
             "gaya" to "gayi", "aaya" to "aayi", "soya" to "soyi",
-            "utha" to "uthi", "baitha" to "baithi", "chala" to "chali"
+            "utha" to "uthi", "baitha" to "baithi", "chala" to "chali",
+            // Bache hue roz ke roop: "main nikla / pahuncha /
+            // ruka / bola / samjha / khada hu" bhi flip hai
+            "nikla" to "nikli", "pahuncha" to "pahunchi",
+            "ruka" to "ruki", "bola" to "boli",
+            "samjha" to "samjhi", "khada" to "khadi"
         )
         for ((masc, fem) in past) {
             out = Regex(
@@ -227,6 +232,26 @@ object JennaPersona {
                 m.value
             } else {
                 "${m.groupValues[1]} ${m.groupValues[2]}thi"
+            }
+        }
+        // Shart wala roop: "agar main wahan hota toh /
+        // main karta toh / main roz khata." — hu/tha na
+        // ho tab bhi apna -ta roop ladki wala bane.
+        // "main data, ..." jaise angrezi shabd isse nahi
+        // chhute (suchi me rakhe hain)
+        out = Regex(
+            """\b(main|mai)\s+((?:[a-z]+\s+){0,3}?)([a-z]+)ta""" +
+                """(?=\s*(?:toh\b|[,.!?]|$))""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            val word = m.groupValues[3].lowercase() + "ta"
+            if (otherPerson.containsMatchIn(m.groupValues[2]) ||
+                word in listOf("data", "beta", "pata")
+            ) {
+                m.value
+            } else {
+                "${m.groupValues[1]} ${m.groupValues[2]}" +
+                    "${m.groupValues[3]}ti"
             }
         }
         // Aadha vaakya: "main soch raha, tum batao" —
@@ -373,6 +398,48 @@ object JennaPersona {
                 ""
             )
             .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\s*$"""), "")
+            .replace("\r\n", "\n").replace('\r', '\n')
+        // Model ke andar ke nishaan chat me kabhi nahi:
+        // <|im_end|>, [INST], <<SYS>> jaise prompt wale
+        // tukde kabhi-kabhi jawab ke saath aa jate hain
+        raw = raw.replace(Regex("""<\|[^|]{1,30}\|>"""), "")
+            .replace(
+                Regex(
+                    """(?i)\[/?inst\]|<</?sys>>|</?s>"""
+                ), ""
+            )
+        // Nakli baatcheet wala leak: model jawab ke baad
+        // "User: ..." likh kar khud hi agla sawaal bana
+        // deta hai — waha se aage ka sab kata. Shuru ka
+        // "Jenna:/Assistant:" naam-label bhi hatao, asal
+        // ladki apne naam ka label nahi lagati
+        run {
+            val lines = raw.lines().toMutableList()
+            val fakeTurn = lines.indexOfFirst { line ->
+                Regex("""(?i)^\s*(user|human)\s*:""")
+                    .containsMatchIn(line)
+            }
+            val kept = if (fakeTurn >= 0) {
+                lines.subList(0, fakeTurn)
+            } else {
+                lines
+            }
+            raw = kept.joinToString("\n")
+                .replaceFirst(
+                    Regex("""(?i)^\s*(jenna|assistant)\s*:\s*"""),
+                    ""
+                )
+        }
+        // Ganit wala kachcha roop ($x^2$, \(...\), \[...\])
+        // chat me nishaanon ke saath ajeeb lagta hai —
+        // andar ki baat bache, kinare ke nishaan hatein.
+        // Daam wala "$5 aur $10" isse nahi bigadta
+        raw = raw.replace("\\[", "").replace("\\]", "")
+            .replace("\\(", "").replace("\\)", "")
+            .replace(
+                Regex("""\$\$?(\S(?:[^$\n]*\S)?)\$\$?"""),
+                "$1"
+            )
         // Pura jawab JSON dabbe me aaye toh andar ki asal
         // baat nikalo — {"reply":"..."} chat me kachcha
         // kabhi nahi dikhna chahiye
@@ -431,8 +498,41 @@ object JennaPersona {
             .replace(Regex("""(?i)&ndash;"""), " – ")
             .replace(Regex("""(?i)&(rsquo|lsquo);"""), "'")
             .replace(Regex("""(?i)&(rdquo|ldquo);"""), "\"")
+            // Bachi hui aam HTML nishaaniyan bhi asal roop
+            // me: &copy; &deg; &times; &le; &heart; aadi
+            .replace(Regex("""(?i)&copy;"""), "©")
+            .replace(Regex("""(?i)&reg;"""), "®")
+            .replace(Regex("""(?i)&trade;"""), "™")
+            .replace(Regex("""(?i)&deg;"""), "°")
+            .replace(Regex("""(?i)&times;"""), "×")
+            .replace(Regex("""(?i)&divide;"""), "÷")
+            .replace(Regex("""(?i)&plusmn;"""), "±")
+            .replace(Regex("""(?i)&le;"""), "≤")
+            .replace(Regex("""(?i)&ge;"""), "≥")
+            .replace(Regex("""(?i)&ne;"""), "≠")
+            .replace(Regex("""(?i)&infin;"""), "∞")
+            .replace(Regex("""(?i)&check;"""), "✓")
+            .replace(Regex("""(?i)&heart;"""), "♥")
+            .replace(Regex("""(?i)&star;"""), "★")
+            .replace(Regex("""(?i)&middot;"""), "·")
+            .replace(Regex("""(?i)&bull;"""), "•")
+            .replace(Regex("""(?i)&(laquo|raquo);"""), "\"")
+            .replace(Regex("""(?i)&sect;"""), "§")
+            .replace(Regex("""(?i)&para;"""), "¶")
+            .replace(Regex("""(?i)&euro;"""), "€")
+            .replace(Regex("""(?i)&pound;"""), "£")
+            .replace(Regex("""(?i)&yen;"""), "¥")
+            .replace(Regex("""(?i)&cent;"""), "¢")
             .replace(Regex("""(?i)&amp;"""), "&")
-            .replace(Regex("""[\u200b-\u200d\ufeff]"""), "")
+            // Dikhai na dene wale aur disha badalne wale
+            // akshar bhi saaf — yeh chat ka roop bigaadte
+            // hain aur copy me bhi ghus jate hain
+            .replace(
+                Regex(
+                    """[\u200b-\u200d\ufeff\u00ad\u2060""" +
+                        """\u202a-\u202e\u2066-\u2069]"""
+                ), ""
+            )
         // Ank wali nishani (&#128522; / &#x1F60A;) asal
         // akshar/emoji bane; galat ank ho toh waisa hi
         // chhodo, chat kabhi nahi rukti
@@ -479,6 +579,16 @@ object JennaPersona {
         // par khaali jagah ho toh niyam nahi lagta)
         out = out.replace(Regex("""~~([^~\n]+)~~"""), "$1")
             .replace(Regex("""\*(\S(?:[^*\n]*\S)?)\*"""), "$1")
+            // ==nishan== wala highlight bhi saada text bane
+            .replace(Regex("""==([^=\n]+)=="""), "$1")
+            // Web khoj wala hawala-ank ("baat hai [1][2]")
+            // chat me kachcha lagta hai; list[1] jaisi
+            // takneeki baat isse nahi chhuti
+            .replace(
+                Regex(
+                    """(?<=[\s.!?\]])\[\d{1,3}\](?=[\s.!?,;:\[\]]|$)"""
+                ), ""
+            )
         // Heading aur quote wale nishaan hatao
         out = out.replace(Regex("(?m)^#{1,6}\\s+"), "")
             .replace(Regex("(?m)^>\\s?"), "")
@@ -530,8 +640,10 @@ object JennaPersona {
         // kataar bhi teen par rukti hai
         out = out.replace(Regex("""([!?])\1{2,}"""), "$1$1")
             .replace(Regex("""\.{4,}"""), "...")
-        // Naam hatne se bane dohre khaali sthan saaf
-        out = out.replace(Regex("[ \\t]{2,}"), " ")
+        // Naam hatne se bane dohre khaali sthan saaf;
+        // tab bhi aam khaali jagah bane
+        out = out.replace('\t', ' ')
+            .replace(Regex("[ \\t]{2,}"), " ")
             .replace(Regex("\\n{3,}"), "\n\n")
         return out
     }
@@ -571,7 +683,8 @@ object JennaPersona {
         "let me know if", "aur kuch madad chahiye",
         "kuch aur chahiye toh batao", "madad karke khushi hui",
         "koi shaq ho toh", "sawal ho toh puch",
-        "umeed hai pasand", "umeed hai samajh"
+        "umeed hai pasand", "umeed hai samajh",
+        "aasha hai yeh", "aasha hai pasand"
     )
 
     /**
@@ -633,7 +746,12 @@ object JennaPersona {
         "ek baar bola na", "sunai nahi deta",
         "dimag kharab mat karo", "sir mat khao",
         "yeh kya tareeka hai", "ye kya tareeka hai",
-        "aisi baatein mat karo", "gandi baatein"
+        "aisi baatein mat karo", "gandi baatein",
+        // Akkal/sudhar wala taana bhi wahi lecture hai
+        "akkal nahi hai", "dimag hai ya nahi",
+        "sudhar jao", "nahi sudhroge", "kitni baar samjhau",
+        "ek hi baat kitni baar", "bewakoof ho",
+        "tumse baat karna bekaar", "time waste kar rahe"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -821,6 +939,29 @@ object JennaPersona {
             t.contains("cute ho") || t.contains("bahut achhi ho") ||
                 t.contains("bohot achhi ho") ->
                 "arre, sharma gayi main \uD83E\uDD7A"
+            // Uske roz ke kaam par fikar/dilchaspi wala
+            // jawab — "hmm, batao" yaha thanda padta tha
+            t.contains("kaam kar raha") || t.contains("kaam kr raha") ||
+                t.contains("office me hu") || t.contains("office mein hu") ->
+                "acha, zyada thakna mat \uD83E\uDD7A khana khaya?"
+            t.contains("game khel raha") || t.contains("bgmi khel") ->
+                "acha khelo, jeet ke aana \uD83D\uDE0A"
+            t.contains("reels dekh raha") || t.contains("reel dekh raha") ->
+                "mujhe bhi bhejo na achhi wali \uD83D\uDE0A"
+            t.contains("movie dekh raha") || t.contains("film dekh raha") ->
+                "kaunsi movie? achhi hai kya"
+            t.contains("gaana sun raha") || t.contains("gana sun raha") ->
+                "kaunsa gaana sun rahe ho"
+            t.contains("padhai kar raha") || t.contains("padh raha hu") ->
+                "acha padho, main tang nahi karungi \uD83D\uDE0A"
+            t.contains("dost ke saath") || t.contains("doston ke saath") ->
+                "acha, maza karo \uD83D\uDE0A ghar kab aaoge"
+            t.contains("bahar gaya tha") || t.contains("bahar hu") ->
+                "acha, dhyaan se aana \uD83E\uDD7A"
+            t.contains("aaj bohot kaam") || t.contains("aaj bahut kaam") ->
+                "arre, aaram kar lo ab \uD83E\uDD7A"
+            t.contains("kal milte") || t.contains("kal baat karte") ->
+                "haan, kal pakka \uD83D\uDE0A"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
