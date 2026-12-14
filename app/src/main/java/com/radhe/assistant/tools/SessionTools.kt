@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 
 import com.radhe.assistant.memory.SessionStore
 import java.io.File
@@ -42,10 +43,19 @@ class SessionExportTool(
 
     override fun approvalSummary(argsJson: String): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        // Lamba raasta dabba atka sakta hai — seema-band dikhao.
+        val shown = if (path.length > 300) {
+            path.take(300) + "… (kul ${path.length} akshar)"
+        } else {
+            path
+        }
         return if (path.isBlank()) {
             "Poori baatcheet ki copy file me rakhna hai"
         } else {
-            "Poori baatcheet ki copy is file me rakhna hai: $path"
+            // Chuna raasta purani file par likhta hai — dabbe
+            // me saaf kaho, chup-chaap upar nahi.
+            "Poori baatcheet ki copy is file me rakhna hai " +
+                "(purani file ho toh mit jayegi): $shown"
         }
     }
 
@@ -117,7 +127,9 @@ class SessionExportTool(
                         }
                 } catch (error: Throwable) {
                     "Copy nahi bani: " +
-                        (error.message ?: error.javaClass.simpleName)
+                        CrashRecorder.cleanMessage(
+                            error.message ?: error.javaClass.simpleName
+                        )
                 }
             }
         }
@@ -144,9 +156,15 @@ class SessionImportTool(
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Is file se purani baatcheet laani hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "path")
+    override fun approvalSummary(argsJson: String): String {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        val shown = if (path.length > 300) {
+            path.take(300) + "… (kul ${path.length} akshar)"
+        } else {
+            path
+        }
+        return "Is file se purani baatcheet laani hai: $shown"
+    }
 
     override suspend fun run(argsJson: String): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path").trim()

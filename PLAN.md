@@ -5458,3 +5458,45 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 142. FTS purani baat + key migration + export dabba (v146, 2026-12-14 06:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(BootReceiver/StoreGuard/AtomicWrite/KeyVault/SessionDb/
+SessionTools — pehle teen me pakki galti nahi mili).
+
+- **FTS khoj purani baat chhod deti thi**
+  (`memory/SessionDb.kt`): external-content FTS table maujooda
+  DB par bane toh purane message khud index nahi hote —
+  sirf naye message khoj me aate the. Ab table nayi bani ho
+  toh ek baar 'rebuild' chalta hai; pehle se ho toh nahi
+  (har khulne par mehnga kaam nahi).
+- **Plain key migration atki reh sakti thi**
+  (`core/SettingsStore.kt`): tijori me sirf cipher pada ho
+  par IV gayab/kharab ho toh `hasSecret` sach bolta tha,
+  plain key kabhi tijori me ja hi nahi pati thi — apiKey
+  khaali aur saadi copy hamesha padi rehti. Ab asal jaanch
+  padhkar hoti hai: tijori se kuch na mile tabhi plain
+  rakhi jati hai; sahi alag key ko haath nahi lagta.
+- **Export/import dabba seema + overwrite khabar**
+  (`tools/SessionTools.kt`): lamba raasta dabbe me poora
+  (lakhon akshar) dikhta tha — ab 300 akshar seema kul
+  ginati ke saath. Chune raaste par purani file mitne ki
+  baat dabbe me saaf kahi jati hai. Export galti sandesh
+  ab rahasya-saaf (cleanMessage) hai.
+- versionCode 146 / 0.146.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** FTS ka alag test pass (rebuild se pehle purani
+baat khoj me nahi, baad me mili). Saari 83 Kotlin files
+standalone kotlinc 1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m,
+android-34 jar, .compile-jars) compile — 738 classes, sirf
+purani warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

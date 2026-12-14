@@ -796,7 +796,13 @@ class SettingsStore(context: Context) {
         try {
             val plain = prefs.getString(KEY_API_KEY_PLAIN_OLD, null)
             if (!plain.isNullOrBlank()) {
-                if (!vault.hasSecret()) {
+                // Sirf cipher pada ho par IV gayab/kharab ho toh
+                // hasSecret sach bolta tha aur plain key kabhi
+                // tijori me ja hi nahi pati thi (apiKey khaali,
+                // saadi copy hamesha padi). Asal jaanch padhkar:
+                // tijori se kuch na mile tabhi plain rakho — sahi
+                // alag key ho toh use haath nahi lagta.
+                if (vault.get().isBlank()) {
                     vault.put(plain)
                 }
                 // Tijori me wahi key pakki ho tabhi saadi copy

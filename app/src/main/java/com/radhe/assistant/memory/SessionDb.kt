@@ -181,6 +181,14 @@ abstract class SessionDb : RoomDatabase() {
          */
         private fun installFts(db: SupportSQLiteDatabase) {
             try {
+                // Table pehle se tha ya abhi bana — yeh jaanna
+                // zaroori hai: external-content FTS nayi table
+                // ke saath purane message khud index nahi karta,
+                // khoj purani baat chup-chaap chhod deti thi.
+                val existed = db.query(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' " +
+                        "AND name='messages_fts'"
+                ).use { it.moveToFirst() }
                 db.execSQL(
                     "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts " +
                         "USING fts5(content, content='messages', content_rowid='id')"
@@ -205,6 +213,13 @@ abstract class SessionDb : RoomDatabase() {
                         "INSERT INTO messages_fts(rowid, content) " +
                         "VALUES (new.id, new.content); END"
                 )
+                if (!existed) {
+                    // Purane message bhi khoj me aayein.
+                    db.execSQL(
+                        "INSERT INTO messages_fts(messages_fts) " +
+                            "VALUES ('rebuild')"
+                    )
+                }
                 ftsAvailable = true
             } catch (ignored: Throwable) {
                 // Is phone ke SQLite me fts5 nahi hai — LIKE khoj chalegi.
