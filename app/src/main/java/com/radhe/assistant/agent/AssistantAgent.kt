@@ -1,5 +1,7 @@
 package com.radhe.assistant.agent
 
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.memory.ContextCompressor
 import com.radhe.assistant.memory.MemoryFiles
@@ -1078,13 +1080,14 @@ class AssistantAgent(
                         "Permission needed", summary, toolKey = if (tool.rememberApproval) name else null
                     )
                 if (!allowed) {
-                    return "User ne anumati nahi di, isliye yeh kaam nahi hua: $summary"
+                    return "User ne anumati nahi di, isliye yeh kaam nahi hua: " +
+                        BoundedRead.takeSafe(summary, 500)
                 }
             }
             onStatus(statusLine(name))
             val result = tool.run(argsJson)
             return if (result.length > MAX_TOOL_RESULT_CHARS) {
-                result.take(MAX_TOOL_RESULT_CHARS) +
+                BoundedRead.takeSafe(result, MAX_TOOL_RESULT_CHARS) +
                     "\n... [natija lamba tha, kata gaya]"
             } else {
                 result
@@ -1092,7 +1095,9 @@ class AssistantAgent(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            return "Tool '$name' fail hua: ${error.message ?: error.javaClass.simpleName}"
+            return "Tool '$name' fail hua: " +
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         } finally {
             try {
                 onStatus("")

@@ -5743,3 +5743,39 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 149. Tool natija/galti jaal — asal agent + MCP + clarify (v153, 2026-12-14 12:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(AgentEngine/ApprovalUi/JennaWidget — inme pakki galti nahi
+mili; ApprovalGate/AskUserGate ke bulane walo me mili).
+
+- **Tool galti kachchi bahar jati thi**
+  (`agent/AssistantAgent.kt`, `mcp/McpServerEndpoint.kt`):
+  tool fail ka `error.message` seedha model/bahari MCP
+  bulane wale ko jata tha — usme pata/token aa sakta tha
+  (subagent me yeh jaal pehle se tha, asal agent me nahi).
+  Ab wahi cleanMessage jaal, khaali ho toh class naam.
+- **Kataav par emoji jodi tootti thi**: asal agent ka 12k
+  tool-natija kataav aur ask_user ke sawaal (300) / jawab
+  (80) kataav seedha `take()` tha — ab takeSafe.
+- **Anumati-na sandesh seema-band**: mana karne par summary
+  poori model/bahari bulane wale ko wapas jati thi (asal
+  agent, subagent, MCP teeno) — ab 500 akshar seema.
+  Dabbe me dikhne wala summary waisa hi hai (user ko poora
+  dikhna chahiye, kata hua nahi).
+- versionCode 153 / 0.153.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, zero error, sirf purani warnings.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

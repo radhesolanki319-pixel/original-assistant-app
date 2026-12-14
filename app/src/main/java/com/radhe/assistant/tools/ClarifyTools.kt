@@ -1,5 +1,7 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.BoundedRead
+
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -39,8 +41,10 @@ class AskUserTool : Tool {
 
     override suspend fun run(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val question = ToolArgs.string(args, "question").trim()
-            .take(MAX_QUESTION_CHARS)
+        val question = BoundedRead.takeSafe(
+            ToolArgs.string(args, "question").trim(),
+            MAX_QUESTION_CHARS
+        )
         val options = parseOptions(args["options"])
         if (question.isBlank() || options.size < 2) {
             return "Sawaal adhoora hai — sawaal aur kam se kam " +
@@ -80,7 +84,7 @@ class AskUserTool : Tool {
         return array.mapNotNull { element ->
             try {
                 (element as? JsonPrimitive)?.contentOrNull?.trim()
-                    ?.take(MAX_OPTION_CHARS)
+                    ?.let { BoundedRead.takeSafe(it, MAX_OPTION_CHARS) }
             } catch (ignored: Throwable) {
                 null
             }

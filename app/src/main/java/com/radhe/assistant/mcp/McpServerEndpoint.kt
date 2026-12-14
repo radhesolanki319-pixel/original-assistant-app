@@ -2,6 +2,7 @@ package com.radhe.assistant.mcp
 
 import android.content.Context
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
@@ -161,7 +162,8 @@ object McpServerEndpoint {
                     )
                     if (!allowed) {
                         return@runBlocking "User ne anumati " +
-                            "nahi di, kaam nahi hua: $summary"
+                            "nahi di, kaam nahi hua: " +
+                            BoundedRead.takeSafe(summary, 500)
                     }
                 }
                 withTimeoutOrNull(CALL_TIMEOUT_MS) {
@@ -171,7 +173,9 @@ object McpServerEndpoint {
         } catch (error: CancellationException) {
             null
         } catch (error: Throwable) {
-            "Tool fail hua: ${error.message ?: error.javaClass.simpleName}"
+            "Tool fail hua: " +
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
         return if (text == null) {
             callResult("Tool samay par pura nahi hua.", isError = true)

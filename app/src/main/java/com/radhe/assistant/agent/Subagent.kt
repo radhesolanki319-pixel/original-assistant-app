@@ -212,7 +212,8 @@ class DelegateTaskTool(
                         toolKey = if (tool.rememberApproval) name else null
                     )
                 ) {
-                    return "User ne anumati nahi di: $summary"
+                    return "User ne anumati nahi di: " +
+                        BoundedRead.takeSafe(summary, 500)
                 }
             }
             val out = tool.run(argsJson)
