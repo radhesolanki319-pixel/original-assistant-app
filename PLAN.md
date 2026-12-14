@@ -7126,3 +7126,56 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 180. Hawala/unicode leak + kabhi-nahi-samjhoge jaal (2026-12-15 01:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Hawala dabbe leak nahi:** `<ref>...</ref>` ke
+  andar ka hawala, `<sup>[1]</sup>` wala ank aur
+  beech wala footnote dabba `^[hawala]` chat me aa
+  sakte the — ab kata. Ganit wala `<sup>2</sup>`
+  surakshit, bracket-ank lazmi hai.
+- **JSON dabbe ke bache roop:** `{"response":...}` /
+  `answer` / `output` / `result` wali chaabi aur
+  array me lapeta `[{"answer":...}]` roop bhi ab
+  andar ki asal baat deta hai, kachcha dabba nahi.
+- **Kachcha unicode/newline saaf:** literal
+  unicode-escape roop asal akshar banta hai,
+  kachcha newline-nishaan asal line. Path wala
+  roop surakshit — peeche akshar-ank lazmi hai.
+- **"Final answer:" label** bhi hata, baat bachi.
+- **Kabhi-nahi-samjhoge lecture jaal me:** "tum
+  kabhi nahi samjhoge / mere time ki kadar nahi /
+  hamesha aise hi karte ho / yeh tumhari galti hai"
+  aur angrezi "you never listen / grow up / use
+  your brain" + Devanagari roop — chhoti baat par
+  pura natural jawab, lambe sawal par sirf woh
+  vaakya kat-ta hai, sahi jawab bacha.
+- **Baat/mood/khate hue fallback:** baat karke
+  acha laga, mood off/kharab, tumhare baare me
+  soch raha, has rahi ho, khana kha raha, chai
+  bana raha, online ho + Devanagari roop — in par
+  garam jawab, thanda "hmm, batao" nahi.
+  Devanagari "बात करके अच्छा लगा" aam "अच्छा"
+  wale jawab se pehle rakha, warna wahi pakad
+  leta tha (namuna parakh me pakda gaya).
+
+**Jaanch:** namuna parakh standalone 16/16 pass
+(ref/sup/footnote leak + ganit suraksha, JSON
+response/array, unicode/newline + path suraksha,
+final-answer label, lecture chhoti/lambi/
+Devanagari, naye fallback, purana aam jawab).
+Saari 87 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 815 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
