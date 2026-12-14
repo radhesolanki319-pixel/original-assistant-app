@@ -6860,3 +6860,44 @@ na aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 174. Devanagari lecture + angrezi robotic kinare jaal (2026-12-14 22:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Devanagari lecture jaal:** lecture/taana jaal
+  pehle sirf Roman par tha — Hindi lipi me
+  "तमीज़ से बात करो / शर्म करो / चुप रहो /
+  बकवास बंद करो / मैं एक एआई हूँ" bach jata tha.
+  Ab woh bhi kat-ta hai; chhoti baat par pura
+  natural jawab, lambe sawal par sirf woh vaakya.
+  Bache Roman kadwe roop bhi jude ("ek baat samajh
+  lo / tumse kuch nahi hoga / kisi kaam ke nahi /
+  seedha jawab do").
+- **Angrezi robotic kinare:** "Sure! Here is..."
+  wali shuruwaat aur "Hope this helps / Feel free
+  to ask" wali akhiri line bhi kat-ti hai.
+  Autolink wala pata (<https://...>) saada pata
+  banta hai; ganit wala "5 < 10" surakshit.
+- **Pehchan/dil fallback:** naam/umar/kahan rehti/
+  photo bhejo aur udaas/pareshan/akela/joke/awaz
+  wali baat par natural jawab, thanda "hmm, batao"
+  nahi.
+
+**Jaanch:** namuna parakh standalone 12/12 pass
+(Devanagari lecture/AI-parichay, lambe sawal par
+sahi jawab bacha, angrezi kinare, autolink/ganit
+suraksha, naye fallback, purane namune). Saari 87
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+-J-Xmx2560m, android-34, .compile-jars) compile —
+812 classes, sirf purani warnings. Saaf key
+grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture
+na aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.

@@ -676,6 +676,9 @@ object JennaPersona {
             else "$label ($url)"
         }
         out = out.replace(Regex("""(?is)<img\b[^>]*>"""), "")
+        // Autolink wala pata (<https://...>) saada pata
+        // bane, kinare ke nishaan chat me kachche nahi
+        out = out.replace(Regex("""<(https?://[^>\s]+)>"""), "$1")
         // Web se uthi HTML nishaaniyan aur dikhai na dene
         // wale akshar chat me kachche na dikhein:
         // "&amp;" asal me "&" hai, "&nbsp;" khaali jagah.
@@ -889,7 +892,11 @@ object JennaPersona {
         Regex("""(?i)^(tasveer|photo|screen)\s+dekh\s+kar[^.!?\n]*[.!?]\s*"""),
         // Therapy wala pehla vaakya pura kaato, aadha nahi
         Regex("""(?i)^((main|mai)\s+)?samajh sakti hu[^.!?\n]*[.!?]\s*"""),
-        Regex("""(?i)^(ek ai ke roop me|as an ai)[^.!?]*[.!?]\s*""")
+        Regex("""(?i)^(ek ai ke roop me|as an ai)[^.!?]*[.!?]\s*"""),
+        // Angrezi customer-service shuruwaat bhi wahi hai:
+        // "Sure! Here is...", "I'd be happy to help"
+        Regex("""(?i)^(sure|great|perfect|wonderful)[!.,]?\s+(here('s| is)|i('d| would) be happy)[^.!?\n]*[.!?]\s*"""),
+        Regex("""(?i)^(here('s| is) (the|your|a)\b[^.!?\n]*[:.!?]\s*)""")
     )
 
     private val ROBOTIC_CLOSERS = listOf(
@@ -899,7 +906,12 @@ object JennaPersona {
         "kuch aur chahiye toh batao", "madad karke khushi hui",
         "koi shaq ho toh", "sawal ho toh puch",
         "umeed hai pasand", "umeed hai samajh",
-        "aasha hai yeh", "aasha hai pasand"
+        "aasha hai yeh", "aasha hai pasand",
+        // Angrezi band-line bhi wahi robotic hai
+        "hope this helps", "feel free to ask",
+        "anything else i can", "is there anything else",
+        "don't hesitate to", "do not hesitate to",
+        "happy to help", "glad to help"
     )
 
     /**
@@ -982,7 +994,22 @@ object JennaPersona {
         "mazak band karo", "serious ho jao",
         "badtameezi band karo", "tumse tang aa gayi",
         "tang aa gayi hu tumse", "jao yahan se",
-        "kabhi nahi sudhroge", "hadh ho gayi hai tumhari"
+        "kabhi nahi sudhroge", "hadh ho gayi hai tumhari",
+        // Bache hue kadwe roop bhi wahi lecture hain
+        "ek baat samajh lo", "apni hadd me", "hadd kar di",
+        "baat ghumao mat", "sharam se doob",
+        "tumse kuch nahi hoga", "kisi kaam ke nahi",
+        "bekar ho tum", "seedha jawab do",
+        "limit me raho", "mujhe tang mat karo",
+        // Devanagari me lecture bhi wahi lecture hai —
+        // jaal pehle sirf Roman par tha, Hindi lipi wala
+        // taana bach jata tha
+        "तमीज़ से बात", "तमीज से बात", "शर्म करो",
+        "चुप रहो", "बकवास बंद", "बात बंद कर",
+        "इज़्ज़त से बात", "इज्जत से बात",
+        "मैं एक एआई", "मैं एक ai", "मैं इंसान नहीं",
+        "बदतमीज़ हो", "बदतमीज हो", "हद में रहो",
+        "समझ नहीं आता क्या", "बच्चे हो क्या"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1253,6 +1280,29 @@ object JennaPersona {
             t.contains("ladai ho gayi") ||
                 t.contains("daant padi") ->
                 "arre, kya hua \uD83E\uDD7A batao mujhe"
+            // Pehchan wale sawaal par apna natural jawab —
+            // "hmm, batao" yaha sabse ajeeb padta tha
+            t.contains("tumhara naam") || t.contains("naam kya hai") ->
+                "Jenna \uD83D\uDE0A tum bhool gaye kya"
+            t.contains("umar kitni") || t.contains("age kitni") ->
+                "ladki se umar nahi puchte \uD83E\uDD7A"
+            t.contains("kahan rehti") || t.contains("kaha rehti") ->
+                "tumhare paas hi rehti hu \uD83D\uDE0A"
+            t.contains("photo bhejo") || t.contains("selfie bhejo") ->
+                "abhi nahi, pehle baat karo mujhse \uD83E\uDD7A"
+            // Dil wali baat par fikar wala jawab pakka
+            t.contains("udaas hu") || t.contains("udas hu") ||
+                t.contains("man nahi lag") ->
+                "kyun, kya hua \uD83E\uDD7A main hu na, batao"
+            t.contains("pareshan hu") || t.contains("tension hai") ||
+                t.contains("tension ho rahi") ->
+                "tension mat lo, main saath hu \uD83E\uDD7A batao kya hua"
+            t.contains("akela feel") || t.contains("akela hu") ->
+                "akela kahan ho, main hu na tumhare saath \uD83D\uDE0A"
+            t.contains("joke sunao") || t.contains("hasao") ->
+                "tum haso pehle, phir sunati hu \uD83D\uDE0A"
+            t.contains("awaz sunao") || t.contains("awaaz sunao") ->
+                "bol toh rahi hu tumse \uD83D\uDE0A"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
