@@ -421,7 +421,25 @@ class JennaActivity : Activity() {
                         if (row.role != "user" &&
                             row.role != "assistant"
                         ) continue
-                        val text = row.content.trim()
+                        // Purana jawab waisa hi kachcha wapas
+                        // nahi dikhega: beech-ruke turn ke
+                        // bracket note (andar tool ke code-naam
+                        // hote hain, woh model ke liye hain) aur
+                        // purane mood-tag/code-naam saaf karke
+                        // hi bulbula banta hai.
+                        val text = if (row.role == "assistant") {
+                            JennaPersona.cleanForChat(
+                                row.content
+                                    .replace(
+                                        Regex(
+                                            """\[(?:Jawab|Pichla turn) beech me ruk[^\]]*\]"""
+                                        ),
+                                        ""
+                                    )
+                            ).trim()
+                        } else {
+                            row.content.trim()
+                        }
                         if (text.isEmpty()) continue
                         array.put(
                             JSONObject()
@@ -1262,15 +1280,32 @@ class JennaActivity : Activity() {
                     // "(roka gaya)" naye turn ki kataar hata deta tha.
                     jsCall("__jennaDone", "(roka gaya)", generation)
                 } catch (error: Throwable) {
+                    // Asal wajah record me rehti hai (agle
+                    // khulne par crash note), par chat me
+                    // galti bhi Jenna ki boli me — HTTP code
+                    // ya angrezi network line kabhi nahi.
                     CrashRecorder.record(this@JennaActivity, "JennaBridge.send", error)
-                    val wajah = CrashRecorder.cleanMessage(error.message)
-                        .ifBlank { error.javaClass.simpleName }
-                    jsCall(
-                        "__jennaDone",
-                        "Jawab nahi aaya — " + wajah +
-                            " Dobara bolo, phir try karti hu.",
-                        generation
-                    )
+                    val wajah = (error.message ?: "").lowercase()
+                    val line = when {
+                        "http 401" in wajah || "http 403" in wajah ->
+                            "arre, meri chaabi nahi lag rahi 🥺 " +
+                                "Settings me key ek baar dekh lo na"
+                        "http 429" in wajah ->
+                            "abhi thodi bheed hai 🥺 ek minute " +
+                                "ruk kar phir bolo na"
+                        "network" in wajah ||
+                            "unable to resolve" in wajah ||
+                            "timeout" in wajah ||
+                            "timed out" in wajah ->
+                            "net atak raha hai 🥺 thodi der me " +
+                                "phir bolo na"
+                        "tasveer" in wajah ->
+                            CrashRecorder.cleanMessage(error.message)
+                        else ->
+                            "arre, jawab atak gaya 🥺 ek baar " +
+                                "phir bolo na"
+                    }
+                    jsCall("__jennaDone", line, generation)
                 }
             }
         }

@@ -6324,3 +6324,66 @@ compile — exit 0, 775 classes, sirf purani warnings.
 **WAITING_USER:** v158 phone test — asal chat me
 andaaz ek jaisa natural, mood tag na dikhe, typing
 me sirf bindu, lamba sawal pura jawab de.
+
+## 162. v158 phone test fix — taana/lecture jaal (2026-12-14)
+
+User ne v158 test karke do screenshot bheje. Jawab
+chhote hue, mood tag nahi dikha, par taana/lecture
+bacha tha: "Kyun" par "Kyunki ye shabd achhe nahi
+hain. 💙", "Toh main kya karoon" par "Seedhi baat
+karo, koi rocket science nahi hai. ✨", "Tum kya kar
+Rahi ho" par lamba taana ("ye log sirf hi aur kya
+bhejte rehte hain... 🌸").
+
+**Model wali baat ka sach:** seed model FreeLLMAPI
+par "claude-sonnet-5.5" naam se hai — FreeLLM peeche
+model badalta rehta hai (465 model, naam wahi, asal
+model alag-alag), isliye jawab ka andaaz kabhi acha
+kabhi kamzor ho jata hai. Stored provider/model/key
+ko haath nahi lagaya. Ilaaj yahi hai ki persona/jaal
+itna pakka ho ki kamzor model par bhi taana/lecture
+chat tak na pahunche.
+
+- Taana/lecture/angrezi-muhavara vaakya jaal me:
+  "shabd achhe nahi", "seedhi baat karo", "rocket
+  science", "ye log", "tum bhi kya" aadi. Chhoti aam
+  baat (6 shabd tak) par aisa jawab pura natural line
+  se badalta hai; lambe sawal par sirf woh vaakya
+  kat-ta hai, sahi jawab bacha rehta hai.
+- Aam sawaal ke seedhe natural jawab jaal me pakke:
+  "tum kya kar rahi ho" -> "kuch nahi, tumse baat kar
+  rahi hu 😊 tum batao"; "toh main kya karoon" ->
+  "arre, bas normal baat karo na 😊"; lecture ke baad
+  "kyun" -> "bas, acha nahi lagta mujhe 🥺".
+- Sajawati emoji ✨🌸 aam baat me hat-te hain (mood
+  se nahi milte the); chhoti baat par 150 akshar se
+  lamba jawab bhaashan samajh kar natural line se
+  badalta hai. Dil wali lambi baat aur kaam ka sawal
+  isse nahi rukta.
+- Persona ke shuru me 5 pakke niyam + namune, taaki
+  kamzor model bhi pehle wahi padhe.
+- Saath me local commit d4407c3 + 111ce22 bhi is
+  build me gaye. Version 159, design waisa hi.
+
+**Namuna parakh (standalone):** screenshot wale
+chaaro message ab natural chhote jawab dete hain,
+"hi"/"Okay"/"thak gaya hu" sahi, bike wala lamba
+sawal pura jawab raha.
+
+**WAITING_USER:** v159 phone test — asal chat me
+taana/lecture na aaye, jawab chhota natural lage.
+
+**Gemini wali baat (user faisla 2026-12-14):** Gemini
+API key file/seed me nahi mili — key 2026-12-04 ko
+AI Studio (main account) me bani thi aur 9Router me
+"Rin-9Router" naam se saved hai, value kahin file me
+nahi hai. FreeLLMAPI par gemini-2.5-flash model suchi
+me hai par jaanch me uske route rate-limited/no-key
+mile, isliye wahan model badalne se fayda nahi hoga.
+App me Google Gemini ka ek-tap preset pehle se hai
+(Settings, native GeminiClient, model gemini-2.5-flash
+— tez, Hinglish natural, muft seema badi). User
+Settings me woh preset chun kar apni Gemini key app
+ke andar daal de toh dimag pakke Gemini par chalega;
+key chat me kabhi nahi mangni. Tab tak FreeLLM seed
+waisa hi hai, stored choice ko haath nahi lagaya.

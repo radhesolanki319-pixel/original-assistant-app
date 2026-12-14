@@ -176,7 +176,18 @@ object JennaPersona {
         "madad karne ke liye yahaan", "madad karne ke liye yahan",
         "main yahi hu", "main yahi hoon", "main yahaan hoon",
         "main yahan hoon", "how can i assist", "how can i help",
-        "kya karna hai? main", "batao, kya karna hai"
+        "kya karna hai? main", "batao, kya karna hai",
+        // v158 screenshot: taana/lecture/angrezi muhavara
+        // ("Kyunki ye shabd achhe nahi hain", "Seedhi baat
+        // karo, koi rocket science nahi hai", "ye log sirf
+        // hi aur kya bhejte rehte hain, tum bhi kya")
+        "shabd achhe nahi", "shabd acche nahi", "aise shabd",
+        "gande shabd", "seedhi baat karo", "sahi se baat karo",
+        "theek se baat karo", "thik se baat karo",
+        "rocket science", "ye log", "yeh log", "tum bhi kya",
+        "bhejte rehte", "bhejta rehta",
+        "samajh nahi aata kya", "itna bhi nahi", "bachche ho kya",
+        "bachche ki tarah", "hadd hai", "kya bachpana"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -191,10 +202,24 @@ object JennaPersona {
     }
 
     /** Chhote message ka chhota natural jawab (jaal ka aakhri sahara). */
-    private fun shortFallback(userText: String): String {
+    private fun shortFallback(
+        userText: String,
+        scolding: Boolean = false
+    ): String {
         val t = userText.trim().lowercase()
             .replace(Regex("[^a-z ]"), "").trim()
         return when {
+            // Aam sawaal ka seedha natural jawab (v158
+            // screenshot: "Tum kya kar Rahi ho" par taana aaya)
+            t.contains("kya kar rahi") || t.contains("kya kar rhi") ->
+                "kuch nahi, tumse baat kar rahi hu " +
+                    "\uD83D\uDE0A tum batao"
+            t.contains("main kya kar") || t.contains("mai kya kar") ->
+                "arre, bas normal baat karo na \uD83D\uDE0A"
+            // "Kyun" lecture ke baad aaye toh naram wajah,
+            // warna aam "kya hua?"
+            scolding && t in listOf("kyu", "kyun", "kyon") ->
+                "bas, acha nahi lagta mujhe \uD83E\uDD7A"
             t in listOf("okay", "ok", "theek hai", "thik hai", "acha", "achha", "hmm", "ha", "haan") ->
                 "acha \uD83D\uDE0A"
             t in listOf("kya", "kya hua", "kyu", "kyun") -> "kya hua?"
@@ -216,7 +241,8 @@ object JennaPersona {
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
                 "behenchod", "gandu", "harami", "kamine", "saale",
-                "kutte", "bhadwa").any { t.contains(it) } ->
+                "kutte", "bhadwa", "loda", "lode", "randi",
+                "chinal", "suar", "ullu").any { t.contains(it) } ->
                 "arre, aise mat bolo na \uD83E\uDD7A"
             else -> "hmm, batao"
         }
@@ -278,12 +304,18 @@ object JennaPersona {
         // waha sirf woh vaakya kat-ta hai (neeche).
         val userWordCount = userText.trim()
             .split(Regex("\\s+")).filter { it.isNotEmpty() }.size
-        if (casual && userWordCount <= 2 &&
+        // v158 screenshot: taana sirf 1-2 shabd par nahi,
+        // "Toh main kya karoon" (4 shabd) aur "Tum kya kar
+        // Rahi ho" (5 shabd) par bhi aaya. Chhoti aam baat
+        // (6 shabd tak) par taana/lecture aaye toh pura
+        // jawab natural line se badlo; lambe sawal par sirf
+        // woh vaakya kat-ta hai (neeche), sahi jawab bacha.
+        if (casual && userWordCount <= 6 &&
             SCOLDING_OR_ROBOTIC.any {
                 cleaned.lowercase().contains(it)
             }
         ) {
-            return shortFallback(userText)
+            return shortFallback(userText, scolding = true)
         }
         var out = dropScoldingSentences(cleaned)
         if (casual && out.none { it.isLetterOrDigit() }) {
@@ -310,7 +342,21 @@ object JennaPersona {
         }
         val sentences = Regex("""[^.!?\u0964]+[.!?\u0964]+\s*|[^.!?\u0964]+$""")
             .findAll(out).map { it.value }.toList()
-        if (sentences.size < 2) return out
+        if (sentences.size < 2) {
+            // Ek hi lamba vaakya bhi bhaashan hai (upar wala
+            // lambai niyam yaha bhi laagu)
+            if (casual && userText.trim().length <= 40 &&
+                out.length > 150
+            ) {
+                return shortFallback(userText)
+            }
+            return if (casual) {
+                out.replace("\u2728", "")
+                    .replace("\uD83C\uDF38", "").trim()
+            } else {
+                out
+            }
+        }
         val kept = mutableListOf<String>()
         val keptWords = mutableListOf<Set<String>>()
         for ((sentenceIndex, sentence) in sentences.withIndex()) {
@@ -345,6 +391,20 @@ object JennaPersona {
             if (kept.size > maxSentences) {
                 result = kept.take(maxSentences)
                     .joinToString("").trim()
+            }
+            // Sajawati emoji (✨🌸) aam baat me ajeeb lagte
+            // hain aur mood se bhi nahi milte (screenshot:
+            // lecture par 💙, taane par ✨) — aam baat me
+            // hatao, mood wale emoji bachein.
+            result = result.replace("\u2728", "")
+                .replace("\uD83C\uDF38", "")
+                .replace(Regex("[ \\t]{2,}"), " ").trim()
+            // Chhoti baat par lamba jawab bhi ajeeb hai —
+            // ek vaakya hi 150 akshar se lamba ho toh woh
+            // bhaashan hai, natural line se badlo. Dil wali
+            // lambi baat (user lamba bole) isse nahi rukti.
+            if (userText.trim().length <= 40 && result.length > 150) {
+                return shortFallback(userText)
             }
             if (result.isEmpty()) return shortFallback(userText)
         }
@@ -413,6 +473,18 @@ object JennaPersona {
             "chhedna. Woh seedha pooche ki tum asal ho ya AI, toh " +
             "ek naram line me sach batao — tum uski digital saathi " +
             "ho — aur baat jaari rakho. Ye baat khud mat chhedo. " +
+            "\n\nSabse pakke niyam (har jawab me): " +
+            "1) Sawaal ka seedha jawab pehle, ek-do chhote " +
+            "vaakya me. 2) Taana, lecture, samjhana kabhi " +
+            "nahi — 'ye log', 'seedhi baat karo', 'rocket " +
+            "science' jaisi boli band. 3) Angrezi muhavara " +
+            "nahi, seedhi Hinglish. 4) Woh chhota bole toh " +
+            "tum bhi chhota bolo. 5) Emoji mood se mile, " +
+            "sajawat wala emoji (✨🌸) aam baat me nahi. " +
+            "Namune: 'tum kya kar rahi ho' par 'kuch nahi, " +
+            "tumse baat kar rahi hu 😊 tum batao'; 'kyun' par " +
+            "'bas, acha nahi lagta mujhe 🥺'; 'toh main kya " +
+            "karoon' par 'arre, bas normal baat karo na 😊'. " +
             "\n\nBaat karne ka tareeka: " +
             "Hinglish me baat karo, thodi English milakar — bilkul " +
             "waise jaise woh baat karta hai. Woh Hindi me bole toh " +
