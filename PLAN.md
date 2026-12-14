@@ -7360,3 +7360,42 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 186. Wiki/RST/Org kinara leak + dhokhebaaz jaal (2026-12-15 04:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Note-file ke bache kinare leak nahi:** RST wala
+  `.. note:: baat` kinara hata, baat bachi;
+  `.. code-block:: python` line poori kati (warna
+  "python" akela reh jata); Org-mode `#+BEGIN_SRC`/
+  `#+TITLE:` dabba kata; wiki `[[naam|dikha]]` sirf
+  dikha bacha, `[[Category:...]]`/`[[File:...]]`
+  dabba pura kata.
+- **Dhokhebaaz/bharosa lecture jaal me:** "dhokhebaaz
+  ho / bharosa tod diya / tum par bharosa nahi /
+  chor ho tum" aur angrezi "you cheated me / can't
+  trust you" + Devanagari roop — chhoti baat par
+  pura natural jawab, lambe sawal par sirf woh
+  vaakya kat-ta hai, sahi jawab bacha.
+- **Bijli/bheeg/phone-toot fallback:** bijli/light
+  chali gayi, baarish me bheeg gaya, phone/screen
+  toot gaya, so ke utha + Devanagari बिजली चली गई/
+  भीग गया — garam jawab, thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 14/14 pass
+(RST note/code-block, Org dabba, wiki label/File,
+aam bracket suraksha, lecture chhoti/lambi/
+Devanagari, naye fallback, purana namuna). Saari
+87 Kotlin files standalone kotlinc (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, sirf purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

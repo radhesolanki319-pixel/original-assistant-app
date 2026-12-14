@@ -580,6 +580,37 @@ object JennaPersona {
         raw = raw.replace(
             Regex("""(?im)^\s*:::[a-z]*\s*$"""), ""
         )
+        // Note-file ke bache kinare bhi kachche na
+        // dikhein: RST wala ".. note:: baat" (baat bache,
+        // kinara hate; code-block wali line poori kati,
+        // warna "python" akela reh jata), Org-mode wala
+        // "#+BEGIN_SRC"/"#+TITLE:" dabba, aur wiki wala
+        // "[[naam|dikha]]" (dikha bache) — Category/File
+        // wala dabba pura kata, woh chat ki baat nahi
+        raw = raw.replace(
+            Regex(
+                """(?im)^\s*\.\.\s+(?:code-block|sourcecode|""" +
+                    """literalinclude|image|figure)::.*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^\s*\.\.\s+(?:note|warning|tip|""" +
+                    """important|caution|seealso|admonition|""" +
+                    """deprecated|versionadded)::[ \t]*"""
+            ), ""
+        ).replace(
+            Regex("""(?im)^\s*#\+(?:begin|end)_[a-z]+\s*$"""), ""
+        ).replace(
+            Regex("""(?im)^\s*#\+[a-z_]+:.*$"""), ""
+        ).replace(
+            Regex(
+                """(?i)\[\[(?:category|file|image):[^\]]*\]\]"""
+            ), ""
+        ).replace(
+            Regex("""\[\[[^\]|]{1,80}\|([^\]]{1,80})\]\]"""), "$1"
+        ).replace(
+            Regex("""\[\[([^\]|]{1,80})\]\]"""), "$1"
+        )
         // Gemma wala nakli turn: jawab ke baad
         // "<start_of_turn>user ..." likh kar model khud
         // agla sawaal bana deta tha — waha se sab kata.
@@ -1488,7 +1519,16 @@ object JennaPersona {
         "dhokha diya tumne", "tumne dhokha diya",
         "you are lying", "you're lying",
         "you lied to me", "stop lying",
-        "झूठ बोलते हो", "धोखा दिया तुमने"
+        "झूठ बोलते हो", "धोखा दिया तुमने",
+        // Dhokhebaaz/bharosa-todne wala ilzaam bhi wahi
+        // kadwa lecture hai — halki narazgi theek hai,
+        // yeh kabhi nahi
+        "dhokhebaaz ho", "farebi ho tum",
+        "bharosa tod diya", "tum par bharosa nahi",
+        "chor ho tum",
+        "you cheated me", "can't trust you",
+        "cannot trust you",
+        "धोखेबाज़ हो", "भरोसा तोड़ दिया"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1588,6 +1628,11 @@ object JennaPersona {
                     "अच्छा, मेरे लिए कुछ लाना मत भूलना 😊 ध्यान से जाना"
                 raw.contains("पेट भर गया") ->
                     "अच्छा, अब आराम करो थोड़ी देर 😊"
+                raw.contains("बिजली चली गई") ||
+                    raw.contains("लाइट चली गई") ->
+                    "अरे, अंधेरे में बैठे हो? फोन की लाइट जला लो 🥺"
+                raw.contains("भीग गया") ->
+                    "अरे, कपड़े बदल लो जल्दी, सर्दी लग जाएगी 🥺"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -1975,6 +2020,20 @@ object JennaPersona {
             t.contains("neend khul gayi") ||
                 t.contains("aankh khul gayi") ->
                 "acha, chai pee lo, neend bhaag jayegi 😊"
+            // Bijli-jaane/bheegne wali roz ki baat par
+            // bhi garam jawab, thanda "hmm, batao" nahi
+            t.contains("bijli chali gayi") ||
+                t.contains("light chali gayi") ->
+                "arre, andhere me baithe ho? phone ki light jala lo 🥺"
+            t.contains("bheeg gaya") ||
+                t.contains("bheeg gya") ->
+                "arre, kapde badal lo jaldi, sardi lag jayegi 🥺"
+            t.contains("phone toot gaya") ||
+                t.contains("screen toot gayi") ->
+                "arre 🥺 zyada toota kya, chal raha hai na"
+            t.contains("so ke utha") ||
+                t.contains("so kar utha") ->
+                "acha, chai pee lo, fresh ho jaoge 😊"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
