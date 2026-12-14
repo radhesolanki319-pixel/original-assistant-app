@@ -2,9 +2,11 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -51,10 +53,13 @@ class TranscribeFileTool(
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
+        // Dabba seema-band: lakhon akshar ka path/model
+        // anumati dabbe me poora nahi dikhega.
         val model = ToolArgs.string(args, "model").trim()
             .ifBlank { settings.transcriptionModel.trim() }
             .ifBlank { "(model set nahi)" }
-        val path = ToolArgs.string(args, "path").trim()
+            .take(200)
+        val path = ToolArgs.string(args, "path").trim().take(300)
         return "Transcribe this audio file (model: $model) — " +
             "kharcha lag sakta hai: $path"
     }
@@ -64,6 +69,9 @@ class TranscribeFileTool(
             val args = ToolArgs.parse(argsJson)
             val path = ToolArgs.string(args, "path").trim()
             if (path.isEmpty()) return@withContext "path khaali hai."
+            if (path.length > 1000) {
+                return@withContext "path hadd se lamba hai (1000 akshar seema)."
+            }
             val snap = settings.providerSnapshot()
             val base = snap.url.trim().trimEnd('/')
             if (base.isBlank()) {
@@ -75,6 +83,9 @@ class TranscribeFileTool(
             }
             val model = ToolArgs.string(args, "model").trim()
                 .ifBlank { snap.transcriptionModel }
+            if (model.length > 200) {
+                return@withContext "Model ka naam hadd se lamba hai (200 akshar seema)."
+            }
             if (model.isBlank()) {
                 return@withContext "Awaaz-likhai wala model set " +
                     "nahi hai. Settings me 'Voice transcription " +
@@ -106,7 +117,11 @@ class TranscribeFileTool(
                     )
                     .addFormDataPart("model", model)
                 val language = ToolArgs.string(args, "language").trim()
-                if (language.isNotEmpty() && language.length <= 8) {
+                if (language.length > 8) {
+                    return@withContext "language code galat hai " +
+                        "(jaise hi ya en) — lamba code nahi chalega."
+                }
+                if (language.isNotEmpty()) {
                     builder.addFormDataPart("language", language)
                 }
                 val requestBuilder = Request.Builder()
@@ -122,7 +137,7 @@ class TranscribeFileTool(
                         if (!response.isSuccessful) {
                             return@withContext "Server ne " +
                                 "${response.code} diya: " +
-                                text.take(300)
+                                CrashRecorder.cleanMessage(text.take(300))
                         }
                         val transcript = try {
                             JSONObject(text).optString("text").trim()
@@ -135,15 +150,30 @@ class TranscribeFileTool(
                             if (plain.isEmpty() || plain.startsWith("{")) {
                                 "Server ke jawab me likhai nahi mili."
                             } else {
-                                plain.take(MAX_TRANSCRIPT_CHARS)
+                                plain.substring(
+                                    0,
+                                    BoundedRead.chunkEnd(
+                                        plain, 0, MAX_TRANSCRIPT_CHARS
+                                    )
+                                )
                             }
                         } else {
-                            transcript.take(MAX_TRANSCRIPT_CHARS)
+                            transcript.substring(
+                                0,
+                                BoundedRead.chunkEnd(
+                                    transcript, 0, MAX_TRANSCRIPT_CHARS
+                                )
+                            )
                         }
                     }
+            } catch (error: CancellationException) {
+                // Rukna asal me rukna hai — cancel ko galti
+                // bana kar nigalna band.
+                throw error
             } catch (error: Throwable) {
                 "Awaaz-likhai fail hui: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
             }
         }
 

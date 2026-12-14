@@ -1,5 +1,7 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.UrlGuard
 import java.io.ByteArrayOutputStream
 import java.net.URI
@@ -48,7 +50,7 @@ class WebTools {
             if (!UrlGuard.isPublicHttpUrl(url)) {
                 throw IllegalArgumentException(
                     "Yeh pata ghar/local network ka lagta hai — " +
-                        "web se woh nahi khulega: $url"
+                        "web se woh nahi khulega."
                 )
             }
             val request = Request.Builder()
@@ -89,12 +91,21 @@ class WebTools {
                             out.write(buffer, 0, take)
                         }
                     }
-                    return response.code to
-                        out.toString(Charsets.UTF_8.name())
+                    // Server ki batayi encoding use karo —
+                    // hamesha UTF-8 maan lene se dusri
+                    // encoding wale page ke akshar bigad
+                    // jate the. Na bataye toh UTF-8.
+                    val charset = try {
+                        body.contentType()?.charset(Charsets.UTF_8)
+                            ?: Charsets.UTF_8
+                    } catch (ignored: Throwable) {
+                        Charsets.UTF_8
+                    }
+                    return response.code to out.toString(charset.name())
                 }
             if (++hops > MAX_REDIRECTS) {
                 throw IllegalStateException(
-                    "Bahut zyada redirect — page rok diya: $startUrl"
+                    "Bahut zyada redirect — page rok diya."
                 )
             }
             url = redirect
@@ -114,6 +125,10 @@ class WebTools {
         override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
             val query = ToolArgs.string(ToolArgs.parse(argsJson), "query").trim()
             if (query.isBlank()) return@withContext "query khaali hai — kya khoju?"
+            if (query.length > MAX_QUERY_CHARS) {
+                return@withContext "query hadd se lambi hai " +
+                    "($MAX_QUERY_CHARS akshar seema) — chhoti karke khojo."
+            }
             try {
                 val encoded = URLEncoder.encode(query, "UTF-8")
                 var results = try {
@@ -148,7 +163,8 @@ class WebTools {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                "Khoj fail hui: ${error.message ?: error.javaClass.simpleName}"
+                "Khoj fail hui: " + CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
             }
         }
     }
@@ -163,23 +179,32 @@ class WebTools {
 
         override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
             val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
+            if (url.length > MAX_URL_CHARS) {
+                return@withContext "Link hadd se lamba hai " +
+                    "($MAX_URL_CHARS akshar seema)."
+            }
+            // Pata jaisa hai waisa wapas nahi — query me
+            // token/key ho sakta hai.
+            val shownUrl = CrashRecorder.cleanMessage(url)
             if (UrlGuard.parseHttp(url) == null) {
-                return@withContext "Sirf sahi http/https link chalega: $url"
+                return@withContext "Sirf sahi http/https link chalega: $shownUrl"
             }
             if (!UrlGuard.isPublicHttpUrl(url)) {
                 return@withContext "Yeh pata ghar/local network ka " +
-                    "lagta hai — web se woh nahi khulega: $url"
+                    "lagta hai — web se woh nahi khulega: $shownUrl"
             }
             try {
                 val (code, html) = get(url)
                 if (code !in 200..299) {
-                    return@withContext "Page nahi khula (HTTP $code): $url"
+                    return@withContext "Page nahi khula (HTTP $code): $shownUrl"
                 }
                 val text = htmlToText(html)
                 if (text.isBlank()) {
-                    "Page khula par padhne layak text nahi mila: $url"
+                    "Page khula par padhne layak text nahi mila: $shownUrl"
                 } else if (text.length > MAX_FETCH_CHARS) {
-                    text.take(MAX_FETCH_CHARS) +
+                    text.substring(
+                        0, BoundedRead.chunkEnd(text, 0, MAX_FETCH_CHARS)
+                    ) +
                         "\n... [page lamba hai, pehle $MAX_FETCH_CHARS akshar dikhaye]"
                 } else {
                     text
@@ -187,7 +212,9 @@ class WebTools {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                "Page nahi padh paya: ${error.message ?: error.javaClass.simpleName}"
+                "Page nahi padh paya: " +
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
             }
         }
     }
@@ -352,17 +379,45 @@ class WebTools {
         decodeEntities(Regex("<[^>]+>").replace(html, " "))
             .replace(Regex("\\s+"), " ").trim()
 
-    private fun decodeEntities(text: String): String = text
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
+    private fun decodeEntities(text: String): String {
+        // &amp; sabse aakhir me: pehle badalne se
+        // "&amp;lt;" do baar khul kar "<" ban jata tha,
+        // jabki page par woh "&lt;" likha dikhna chahiye.
+        var out = text
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+        // Ank wale entity (&#233; / &#xE9;) bhi kholo —
+        // pehle woh kachche dikhte the.
+        out = Regex("&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});")
+            .replace(out) { match ->
+                val raw = match.groupValues[1]
+                val code = try {
+                    if (raw.startsWith("x")) {
+                        raw.drop(1).toInt(16)
+                    } else {
+                        raw.toInt()
+                    }
+                } catch (ignored: Throwable) {
+                    -1
+                }
+                if (code in 32..0x10FFFF &&
+                    code !in 0xD800..0xDFFF
+                ) {
+                    String(Character.toChars(code))
+                } else {
+                    " "
+                }
+            }
+        return out.replace("&amp;", "&")
+    }
 
     companion object {
         private const val MAX_RESULTS = 8
+        private const val MAX_QUERY_CHARS = 500
+        private const val MAX_URL_CHARS = 2048
         private const val MAX_FETCH_CHARS = 20_000
         private const val MAX_BODY_BYTES = 2_000_000
         private const val MAX_REDIRECTS = 5

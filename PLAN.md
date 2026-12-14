@@ -5622,3 +5622,48 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 146. Web charset/entity + transcribe cancel jaal (v150, 2026-12-14 08:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(WebTools/TranscribeTools/UrlGuard/Theme — UrlGuard/Theme me
+pakki galti nahi mili). Antigravity (agy) dusri rai ke liye
+chala par headless permission par atka, kaam khud ke audit par
+hua.
+
+- **Page encoding galat padhi jati thi**
+  (`tools/WebTools.kt`): jawab hamesha UTF-8 maana jata tha —
+  dusri encoding wale page ke akshar bigad jate the. Ab server
+  ki batayi charset, na bataye toh UTF-8.
+- **Entity dohra khulta tha** (wahi file): "&amp;lt;" pehle
+  "&lt;" phir "<" ban jata tha; ab &amp; sabse aakhir me.
+  Ank wale entity (&#233; / &#xE9;) bhi ab khulte hain,
+  pehle kachche dikhte the.
+- **Input seema + rahasya-saaf galti** (wahi file): khoj query
+  500 / link 2048 seema (lakhon akshar seedha server ko jata
+  tha); galti sandesh aur wapas dikhaya pata cleanMessage
+  jaal se — query me token ho toh woh wapas nahi aata.
+  Lamba page kata par emoji jodi nahi tootti (chunkEnd).
+- **Transcribe cancel nigalta tha**
+  (`tools/TranscribeTools.kt`): CancellationException aam
+  galti ban kar nigal jati thi — rukna asal me rukta nahi
+  tha. Ab wapas phenki jati hai. Server/galti sandesh
+  cleanMessage se, anumati dabba path/model seema-band,
+  path/model/language input seema saaf mana ke saath
+  (language pehle chup-chaap gir jata tha), likhai kata par
+  emoji jaal.
+- versionCode 150 / 0.150.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 739 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.
