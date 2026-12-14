@@ -6067,3 +6067,48 @@ hata. Saari 84 Kotlin files standalone kotlinc 1.9.20
 **Phone parakh bacha:** agle bade build me Library
 khol kar asal file/photo dikhna, document/photo/
 video/awaaz dabane par khulna, khaali haalat.
+## 154. Jenna khud pehle message + photo/reel/BGMI natural boli (2026-12-14, user order)
+
+**Kya bana:**
+- `service/ProactiveMessages.kt`: Jenna khud pehle
+  message karti hai — subah namaste (06:30-10:30, aaj
+  baat na hui ho), der tak chuppi par yaad (5 ghante+),
+  raat ko sone se pehle (20:30-21:30). Ghante-ghante
+  WorkManager jaanch, AssistantService se schedule.
+- Seema pakki: din me zyada se zyada 3, har tarah ka
+  ek baar, beech me kam se kam 3 ghante, raat
+  21:30-06:30 bilkul chup, abhi baat hui ho toh nahi.
+  Settings me "Jenna messages first" dabana (wahi purana
+  switch design) — band karte hi sab band, stored
+  chunav reset nahi hota. Bridge:
+  `proactiveEnabled()` / `setProactiveEnabled()`.
+- Boli har baar ek jaisi nahi: din + mood se line
+  chunti hai, har tarah ki 5 line. Message chat me bhi
+  judta hai (session me assistant message) aur
+  notification bhi aata hai. Model/net par nirbhar
+  nahi.
+- `lastUserChatAt` chat bhejte hi pakka hota hai, taaki
+  baat ke turant baad pehle-message na jaye.
+- Photo/reel/BGMI boli persona me pakki: photo par
+  pehle pratikriya, report wali boli ("tasveer me dikh
+  raha hai...") jaal se bhi kat-ti hai; reel saath
+  dekhne par hasna/pasand-napasand, bayan nahi, live
+  ka jhootha daawa nahi; BGMI par seedhi chhoti madad,
+  sensi saaf, cheat/mod/zero-recoil waada kabhi nahi.
+  Screen sawaal me reel/BGMI shabd mile toh model ko
+  saath-baithe wala ishara frame ke saath jata hai.
+- Design bilkul nahi badla. Alag branch
+  `jenna-proactive-natural` (saath chalte kaam se
+  takraav nahi), version nahi badha, APK nahi bheja —
+  agle bade build me jayega.
+
+**WAITING_USER:** naye bade build par phone parakh —
+subah/yaad/raat message samay par aata hai ya nahi,
+raat ko pareshan toh nahi karta, Settings se band
+hota hai ya nahi, photo par pratikriya natural hai ya
+nahi, reel/BGMI par boli saath wali lagti hai ya nahi.
+
+**Jaanch:** saari 85 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34) compile pass, 753 classes,
+0 error, sirf purani warnings. HTML script node --check
+pass.

@@ -734,6 +734,45 @@ class SettingsStore(context: Context) {
             false
         }
 
+    /**
+     * Jenna khud pehle message kare (subah/yaad/raat).
+     * Default chalu (user order 2026-12-14); Settings se
+     * band ho sakta hai, stored chunav kabhi reset nahi.
+     */
+    var proactiveMessagesEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PROACTIVE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PROACTIVE_ENABLED, value).apply()
+        }
+
+    /** Aakhri baar user ne kab message bheja (pehle-message jaanch). */
+    var lastUserChatAt: Long
+        get() = prefs.getLong(KEY_LAST_USER_CHAT_AT, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_USER_CHAT_AT, value).apply()
+        }
+
+    /** Pehle-message ki haalat: din, aaj ke tarah, aakhri samay. */
+    var proactiveDay: Int
+        get() = prefs.getInt(KEY_PROACTIVE_DAY, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_PROACTIVE_DAY, value).apply()
+        }
+
+    var proactiveKindsToday: String
+        get() = prefs.getString(KEY_PROACTIVE_KINDS, "") ?: ""
+        set(value) {
+            prefs.edit().putString(
+                KEY_PROACTIVE_KINDS, value.take(64)
+            ).apply()
+        }
+
+    var proactiveLastAt: Long
+        get() = prefs.getLong(KEY_PROACTIVE_LAST_AT, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_PROACTIVE_LAST_AT, value).apply()
+        }
+
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
     var jennaMood: String
         get() = prefs.getString(KEY_JENNA_MOOD, "normal") ?: "normal"
@@ -866,6 +905,11 @@ class SettingsStore(context: Context) {
         private const val KEY_WHATSAPP_LAST = "whatsapp_last_message_id"
         private const val KEY_WHATSAPP_VERIFY = "whatsapp_verify_token"
         private const val KEY_JENNA_MOOD = "jenna_mood"
+        private const val KEY_PROACTIVE_ENABLED = "proactive_messages_enabled"
+        private const val KEY_LAST_USER_CHAT_AT = "last_user_chat_at"
+        private const val KEY_PROACTIVE_DAY = "proactive_day"
+        private const val KEY_PROACTIVE_KINDS = "proactive_kinds_today"
+        private const val KEY_PROACTIVE_LAST_AT = "proactive_last_at"
         private const val KEY_POWER_PREFIX = "power_on_"
         private const val KEY_BRIDGE_REPO = "bridge_repo"
         private const val KEY_CLOUD_WORKER_URL = "cloud_worker_url"

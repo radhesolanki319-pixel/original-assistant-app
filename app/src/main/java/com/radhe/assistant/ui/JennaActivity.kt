@@ -18,6 +18,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.core.LibraryFiles
 import com.radhe.assistant.service.AssistantService
+import com.radhe.assistant.service.ProactiveMessages
 import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.service.ScreenVisionService
 import com.radhe.assistant.service.ShizukuControl
@@ -723,11 +724,28 @@ class JennaActivity : Activity() {
         val text = pendingScreenText
             ?: "Meri screen dekho, kya dikh raha hai?"
         pendingScreenText = null
+        // Reel/BGMI par boli saath-baithe wali ho, report
+        // wali nahi — model ko saaf ishara yahi se jata hai.
+        val lower = text.lowercase()
+        val saathHint = when {
+            listOf("reel", "video", "insta").any {
+                lower.contains(it)
+            } -> " Reel saath dekh rahe hain: pehle " +
+                "pratikriya do, hasna/pasand-napasand " +
+                "natural boli me, screen ka bayan mat karo."
+            listOf("bgmi", "game", "sensi", "khel").any {
+                lower.contains(it)
+            } -> " BGMI khel chal raha hai: screen dekh " +
+                "kar seedhi madad do, sensi ki baat saaf " +
+                "aur chhoti, cheat/mod kabhi nahi."
+            else -> ""
+        }
         synchronized(this) {
             sendLockedInternal(
                 if (frame != null) {
                     text + "\n\n(Saath me meri abhi ki screen ki " +
-                        "photo hai — wahi dekh kar jawab do.)"
+                        "photo hai — wahi dekh kar jawab do." +
+                        saathHint + ")"
                 } else {
                     text + "\n\n(Screen ki photo is baar nahi " +
                         "aa payi — screen dekhe bina andaza mat " +
@@ -982,6 +1000,31 @@ class JennaActivity : Activity() {
         }
 
         /**
+         * Jenna khud pehle message kare ya nahi — Settings
+         * wala dabana. Band karte hi pehle-message band,
+         * chalu karte hi ghante wali jaanch pakki.
+         */
+        @JavascriptInterface
+        fun proactiveEnabled(): Boolean = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.proactiveMessagesEnabled
+        } catch (ignored: Throwable) {
+            true
+        }
+
+        @JavascriptInterface
+        fun setProactiveEnabled(enabled: Boolean) {
+            try {
+                AssistantApp.from(this@JennaActivity)
+                    .settings.proactiveMessagesEnabled = enabled
+                if (enabled) {
+                    ProactiveMessages.schedule(this@JennaActivity)
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        /**
          * Feed/Ideas ka asal data (cache se turant).
          * Khabar AI/Android/BGMI/Hermes ki asal khabar hai,
          * ideas goal/khabar/roz ke sujhav se bante hain.
@@ -1101,6 +1144,14 @@ class JennaActivity : Activity() {
         run {
             val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return
+            // User ne abhi baat ki — Jenna ka pehle-message
+            // iske turant baad nahi jayega.
+            try {
+                AssistantApp.from(this@JennaActivity)
+                    .settings.lastUserChatAt =
+                    System.currentTimeMillis()
+            } catch (ignored: Throwable) {
+            }
             val generation = turnGeneration.incrementAndGet()
             turnJob?.cancel()
             // Naya message = purani awaaz band, baat kat-ti nahi.

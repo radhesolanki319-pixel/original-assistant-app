@@ -130,6 +130,12 @@ class AssistantService : Service() {
             } catch (ignored: Throwable) {
             }
             try {
+                // Jenna khud pehle message kare: ghante-ghante
+                // jaanch, seema ProactiveMessages me pakki.
+                ProactiveMessages.schedule(this)
+            } catch (ignored: Throwable) {
+            }
+            try {
                 // Wake word default band hai; chalu+anumati ho
                 // tabhi sunna shuru hoga (main thread par).
                 WakeWordEngine.refresh(this)
