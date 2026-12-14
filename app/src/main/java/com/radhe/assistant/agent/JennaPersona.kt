@@ -67,29 +67,55 @@ object JennaPersona {
      * me bhi saaf dikhe. Sirf dikhai saaf hoti hai, asal text
      * history me waisa hi rehta hai.
      */
+    // Saare asal tool naam (audit 2026-12-14: pehle sirf
+    // ~36 the, baaki ~50 chat me dikh sakte the)
     private val TOOL_NAMES = listOf(
         "web_search", "web_fetch", "read_file", "write_file",
         "list_files", "search_files", "delete_file", "patch_file",
         "memory_save", "memory_search", "cron_create", "cron_list",
         "cron_delete", "skill_list", "skill_read", "skill_save",
-        "skill_install", "tool_search", "terminal_run",
-        "javascript_run", "browser_open", "browser_read",
-        "browser_click", "screen_read", "screen_tap",
-        "image_generate", "video_generate", "transcribe_file",
-        "open_app", "set_alarm", "download_file", "delegate_task",
-        "ask_user", "goal_add", "cloud_run", "bridge_send"
+        "skill_delete", "skill_install", "tool_search",
+        "terminal_run", "process_list", "process_output",
+        "process_kill", "javascript_run", "browser_open",
+        "browser_read", "browser_click", "browser_type",
+        "browser_scroll", "browser_back", "browser_close",
+        "screen_read", "screen_tap", "screen_type",
+        "screen_scroll", "screen_global", "image_generate",
+        "show_image", "video_generate", "play_video",
+        "transcribe_file", "record_audio", "open_app", "open_url",
+        "device_info", "set_alarm", "set_timer", "calendar_event",
+        "share_text", "dial_number", "sms_compose",
+        "shizuku_status", "download_file", "delegate_task",
+        "make_plan", "ask_models", "ask_user", "goal_add",
+        "goal_list", "goal_progress", "goal_complete",
+        "goal_delete", "kanban_add", "kanban_list", "kanban_move",
+        "kanban_delete", "todo_add", "todo_list", "todo_done",
+        "todo_delete", "checkpoint_list", "checkpoint_rollback",
+        "learning_add", "learning_search", "learning_list",
+        "learning_delete", "session_export", "session_import",
+        "backup_create", "backup_list", "backup_restore",
+        "mcp_add", "mcp_list", "mcp_remove", "mcp_refresh",
+        "plugin_list", "plugin_install", "plugin_remove",
+        "list_models", "self_test", "usage_report",
+        "stop_speaking", "cloud_run", "bridge_send", "bridge_check"
     )
 
     fun cleanForChat(text: String): String {
-        var out = stripAllMoodTags(text)
-            .replace("**", "")
+        // Bahari tool code-naam pehle kaato — "__" safai
+        // pehle ho jaye toh mcp__x__tool pehchana nahi jata
+        var out = stripAllMoodTags(text).replace(
+            Regex("""\b(?:mcp|plugin)__[a-z0-9_]+""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        out = out.replace("**", "")
             .replace("__", "")
             .replace("`", "")
         // Heading wale # nishaan hatao
         out = out.replace(Regex("(?m)^#{1,6}\\s+"), "")
-        // Tool code-naam chat me kabhi nahi
+        // Tool code-naam chat me kabhi nahi (shabd-seema ke
+        // saath, taaki bade shabd ke andar ka hissa na kate)
         for (name in TOOL_NAMES) {
-            out = out.replace(name, "")
+            out = out.replace(Regex("""\b""" + Regex.escape(name) + """\b"""), "")
         }
         // Naam hatne se bane dohre khaali sthan saaf
         out = out.replace(Regex("[ \\t]{2,}"), " ")
@@ -176,7 +202,23 @@ object JennaPersona {
                 "hi \uD83D\uDE0A kya kar rahe ho"
             t in listOf("kaise ho", "kaisi ho", "kya haal hai") ->
                 "main theek hu, tum batao"
-            else -> "arre, aise mat bolo na \uD83E\uDD7A"
+            // "bye"/"thanks" par "aise mat bolo" wala jawab
+            // galat padta tha (audit 2026-12-14)
+            t in listOf("bye", "good night", "gn", "so raha hu",
+                "sone ja raha hu") -> "good night \uD83D\uDE34 kal baat karte hain"
+            t in listOf("thanks", "thank you", "shukriya", "dhanyavaad") ->
+                "arre, isme thanks kaisa \uD83D\uDE0A"
+            t in listOf("sorry", "maaf karo", "galti ho gayi") ->
+                "koi baat nahi, gussa nahi hu main"
+            t in listOf("good morning", "gm", "subah ho gayi") ->
+                "good morning \uD83D\uDE0A uth gaye?"
+            // Ganda shabd ho tabhi woh wala jawab; ajnabi
+            // chhote message par ilzaam wala andaaz nahi
+            listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
+                "behenchod", "gandu", "harami", "kamine", "saale",
+                "kutte", "bhadwa").any { t.contains(it) } ->
+                "arre, aise mat bolo na \uD83E\uDD7A"
+            else -> "hmm, batao"
         }
     }
 

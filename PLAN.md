@@ -6288,3 +6288,39 @@ exit 0, 775 classes, sirf purani warnings.
 **WAITING_USER:** v158 phone test — asal chat me
 andaaz ek jaisa natural, mood tag na dikhe, typing
 me sirf bindu, aur lamba sawal pura jawab de.
+
+## 161. Code-naam jaal pura + chhota fallback theek (2026-12-14 17:03 run, v158 test pending)
+
+v158 phone test ka intezaar hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 158 hi hai,
+design bilkul nahi badla.
+
+- **Tool code-naam jaal pura:** chat safai ki suchi me
+  sirf ~36 naam the — kanban/goal/learning/backup/
+  mcp/plugin/session/todo/checkpoint jaise ~50 tool
+  naam chat me dikh sakte the. Ab saare asal naam
+  suchi me hain, shabd-seema ke saath (bade shabd ke
+  andar ka hissa nahi kat-ta), aur bahari
+  mcp__server__tool / plugin__naam__tool bhi kat-te
+  hain ("__" safai se pehle, warna pehchan nahi hoti).
+- **Chhota fallback theek:** "bye"/"thanks"/"sorry"/
+  "good morning" par lecture-jaal lagta toh jawab
+  "arre, aise mat bolo na" padta tha — galat. Ab inke
+  apne natural jawab hain; woh wala jawab sirf asal
+  gande shabd par, ajnabi chhote message par
+  "hmm, batao".
+- **Awaaz mood tag:** VoiceEngine ka tag niyam bade
+  akshar ([Mood:Khush]) pehchanta nahi tha — awaaz
+  me tag padha ja sakta tha. Ab dono jagah
+  case-insensitive.
+
+**Jaanch:** namuna parakh standalone pass (bye/thanks/
+gaali/ajnabi alag-alag sahi, tool naam saaf, bade
+shabd bache). Saari 88 Kotlin files standalone
+kotlinc 1.9.20 (JDK 21, android-34, .compile-jars)
+compile — exit 0, 775 classes, sirf purani warnings.
+
+**WAITING_USER:** v158 phone test — asal chat me
+andaaz ek jaisa natural, mood tag na dikhe, typing
+me sirf bindu, lamba sawal pura jawab de.
