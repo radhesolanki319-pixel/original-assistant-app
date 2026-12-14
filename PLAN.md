@@ -6208,3 +6208,45 @@ exit 0, 774 classes, sirf purani warnings.
 bataunga). Yeh fix agle bade build me jayega; phone
 parakh me khabar/subah/raat message ka vyavhaar bhi
 dekhna hai.
+
+## 159. v157 phone test fix (2026-12-14, user screenshot)
+
+User ne v157 test karke teen dikkat batayi, teeno
+gehri jaanch se theek ki (guess-fix nahi). Version
+158, design ka dhacha waisa hi.
+
+- **Mood tag leak:** model ne [mood:chidh chidh]
+  (do shabd) likha, purana ek-shabd wala niyam use
+  pehchan nahi paya, tag chat me dikh gaya. Ab tag
+  ka niyam do-shabd/synonym (chidh/naraz -> gussa)
+  samet har jagah pakka: chat, streaming, yaad,
+  awaaz (VoiceEngine) aur HTML ka aakhri jaal.
+  Persona ko bhi bola: tag sirf ek shabd, pakke
+  naam se.
+- **Chhota shabd, lamba lecture:** "Kya" par lecture
+  aur "Okay" par "Main tumhari saathi hoon, madad
+  karne ke liye yahaan hoon" wali AI line aayi thi.
+  Ab jaal: lecture/dhamki/parichay wala andaaz aam
+  baat me aaye toh pura jawab chhoti natural line
+  se badal jata hai ("kya hua?", "acha 😊"); ek-do
+  shabd wale message par ek hi vaakya, aam baat par
+  zyada se zyada do. Gande shabd par ginti/dhamki/
+  izzat-lecture band, sirf halki narazgi ki ek line.
+  Persona me bhi yahi pakka likha, ek hi andaaz,
+  mood dheere badle, mixture nahi.
+- **"Soch rahi hai" dikhawa band:** jawab aane tak
+  bubble me sirf typing wale bindu, shabd nahi.
+  "Jenna is typing"/"Photo dekh rahi hu" wali line
+  bhi sirf bindu ho gayi.
+- Saath me pichla local commit 091fd7c (khabar
+  takraav jaal) bhi is build me gaya.
+
+**Namuna parakh (standalone chalaya):** "Kya" ->
+"kya hua?", ganda shabd -> "arre, aise mat bolo
+na 🥺", "Okay" -> "acha 😊", "hi" -> "hi 😊 kya
+kar rahe ho", lamba kaam-sawal pura jawab raha.
+Mood tag kahin nahi dikha.
+
+**WAITING_USER:** v158 phone test — asal chat me
+andaaz ek jaisa natural lage, mood tag na dikhe,
+typing me sirf bindu aayein.

@@ -348,8 +348,9 @@ object VoiceEngine {
     /** Mood tag, emoji aur shabdon se mood pehchano —
      *  awaaz usi rang me bolegi. */
     fun detectMood(raw: String): String {
-        val tag = Regex("""\[mood:\s*([a-zA-Z]+)\s*]""")
-            .find(raw)?.groupValues?.get(1)?.lowercase()
+        val tag = Regex("""\[mood:\s*([^\]]{1,40})\]""")
+            .find(raw)?.groupValues?.get(1)?.trim()?.lowercase()
+            ?.split(Regex("[^a-z]+"))?.firstOrNull { it.isNotEmpty() }
         if (tag in MOODS) return tag!!
         val t = raw.lowercase()
         return when {
@@ -370,7 +371,7 @@ object VoiceEngine {
     fun cleanForSpeech(raw: String): String {
         var text = raw
         // Mood tag awaaz me kabhi nahi padha jayega.
-        text = text.replace(Regex("""\[mood:\s*[a-zA-Z]+\s*\]"""), " ")
+        text = text.replace(Regex("""\[mood:[^\]]{0,40}\]"""), " ")
         text = text.replace(Regex("```[\\s\\S]*?```"), " ")
         text = text.replace(Regex("`[^`]*`"), " ")
         text = text.replace(Regex("https?://\\S+"), " ")

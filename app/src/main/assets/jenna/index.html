@@ -4891,8 +4891,17 @@
        halki narazgi me badlo — asal ladki jaisa chhota reply. */
     function tidyJennaText(text) {
       if (!text) return text;
-      if (/baat karna band kar dungi|baat band kar dungi/.test(text))
+      /* Mood tag chat me kabhi nahi (do shabd wala bhi) */
+      text = text.replace(/\[mood:[^\]]{0,40}\]\s*/gi, '').trim();
+      if (!text) return text;
+      if (/baat karna band kar dungi|baat band kar dungi|chup ho jaungi|izzat se baat/i.test(text))
         return 'Aise shabd mat bolo na \u{1F97A} Acha nahi lagta.';
+      /* Lecture/apna-parichay wale vaakya kaato */
+      var vaakya = text.match(/[^.!?\u0964]+[.!?\u0964]+\s*|[^.!?\u0964]+$/g) || [text];
+      text = vaakya.filter(function (v) {
+        return !/kripya|poora sawal|pura sawal|kya kya laga rakha|tumhari saathi hoon|madad karne ke liye yah/i.test(v);
+      }).join('').trim();
+      if (!text) return 'acha \u{1F60A}';
       var parts = text.match(/[^.!?\u0964]+[.!?\u0964]+\s*|[^.!?\u0964]+$/g);
       if (!parts || parts.length < 2) return text;
       var kept = [], keptWords = [];
@@ -4953,7 +4962,7 @@
     window.__jennaDelta = function (text) {
       if (!__pendingRow) return;
       var b = __pendingRow.querySelector('.msgbubble');
-      if (b) { b.dataset.streamed='1'; b.textContent = text; scrollChat(); }
+      if (b) { b.dataset.streamed='1'; b.textContent = String(text || '').replace(/\[mood:[^\]]{0,40}\]\s*/gi, ''); scrollChat(); }
     };
     /* Jawab ke emoji/shabdon se avatar ka bhaav — chehra
        boli ke saath badle, murda photo na lage. */
@@ -5051,9 +5060,12 @@
       } catch (e) {}
     };
     window.__jennaStatus = function (text) {
+      /* Jawab aane tak sirf typing wale bindu — "soch rahi
+         hai" jaisa shabd wala dikhawa nahi (user order). */
       if (!__pendingRow) return;
       var b = __pendingRow.querySelector('.msgbubble');
-      if (b && !b.dataset.streamed) b.textContent = text;
+      if (b && !b.dataset.streamed)
+        b.innerHTML = '<span class="typingdots"><i></i><i></i><i></i></span>';
     };
     /* ===== Feed + Ideas asal data (app bridge) =====
        Design wahi hai: wahi post card, wahi idea kataar.
@@ -5311,7 +5323,7 @@
       var timg = document.createElement('img'); timg.className = 'msgface';
       timg.alt = 'Jenna'; if (av) timg.src = av.src;
       var tline = document.createElement('div'); tline.className = 'typingline';
-      tline.innerHTML = 'Jenna is typing <span class="typingdots"><i></i><i></i><i></i></span>';
+      tline.innerHTML = '<span class="typingdots"><i></i><i></i><i></i></span>';
       trow.appendChild(timg); trow.appendChild(tline); chatBox.appendChild(trow);
       scrollChat();
       setTimeout(function () { trow.remove(); done(); }, 1050);
@@ -7498,7 +7510,7 @@
       var timg = document.createElement('img'); timg.className = 'msgface';
       timg.alt = 'Jenna'; if (av) timg.src = av.src;
       var tline = document.createElement('div'); tline.className = 'typingline';
-      tline.innerHTML = 'Jenna is typing <span class="typingdots"><i></i><i></i><i></i></span>';
+      tline.innerHTML = '<span class="typingdots"><i></i><i></i><i></i></span>';
       trow.appendChild(timg); trow.appendChild(tline); chatBox.appendChild(trow);
       scrollChat();
       setTimeout(function () {
@@ -7625,7 +7637,7 @@
             var pcol = document.createElement('div'); pcol.className = 'msgcol';
             var pnm = document.createElement('div'); pnm.className = 'msgname'; pnm.textContent = 'Jenna';
             var pb = document.createElement('div'); pb.className = 'msgbubble';
-            pb.textContent = 'Soch rahi hu...';
+            pb.innerHTML = '<span class="typingdots"><i></i><i></i><i></i></span>';
             pcol.appendChild(pnm); pcol.appendChild(pb);
             prow.appendChild(pimg); prow.appendChild(pcol); chatBox.appendChild(prow);
             /* Do message jaldi-jaldi jayein toh purani "Soch rahi
@@ -7997,7 +8009,7 @@
       var timg = document.createElement('img'); timg.className = 'msgface';
       timg.alt = 'Jenna'; if (av) timg.src = av.src;
       var tline = document.createElement('div'); tline.className = 'typingline';
-      tline.innerHTML = 'Photo dekh rahi hu... <span class="typingdots"><i></i><i></i><i></i></span>';
+      tline.innerHTML = '<span class="typingdots"><i></i><i></i><i></i></span>';
       trow.appendChild(timg); trow.appendChild(tline); chatBox.appendChild(trow); scrollChat();
       setTimeout(function () { trow.remove(); addJenna(photo.reply); }, 1600);
     }

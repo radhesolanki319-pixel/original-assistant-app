@@ -21,12 +21,29 @@ object JennaPersona {
     /** Mood tag ke pakke naam (Rin se). */
     val MOODS = listOf("khush", "gussa", "sharma", "udaas", "pyaar", "normal")
 
-    private val MOOD_TAG = Regex("""^\s*\[mood:\s*([a-zA-Z]+)\s*\]\s*""", RegexOption.IGNORE_CASE)
+    // Tag me do shabd bhi aa sakte hain ([mood:chidh chidh],
+    // phone screenshot 2026-12-14) — purana ek-shabd wala
+    // niyam use pehchan hi nahi paya aur tag chat me dikh gaya.
+    private val MOOD_TAG = Regex(
+        """^\s*\[mood:\s*([^\]]{1,40})\]\s*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val MOOD_SYNONYMS = mapOf(
+        "chidh" to "gussa", "chidchidh" to "gussa",
+        "naraz" to "gussa", "naraaz" to "gussa",
+        "happy" to "khush", "calm" to "normal",
+        "sad" to "udaas", "shy" to "sharma",
+        "love" to "pyaar", "thakaan" to "udaas"
+    )
 
     /** Jawab ke shuru ka mood tag nikalo; na mile toh null. */
     fun extractMood(text: String): String? {
         val match = MOOD_TAG.find(text) ?: return null
-        val mood = match.groupValues[1].lowercase()
+        val first = match.groupValues[1].trim().lowercase()
+            .split(Regex("[^a-z]+")).firstOrNull { it.isNotEmpty() }
+            ?: return null
+        val mood = MOOD_SYNONYMS[first] ?: first
         return if (mood in MOODS) mood else null
     }
 
@@ -35,7 +52,7 @@ object JennaPersona {
         text.replaceFirst(MOOD_TAG, "")
 
     private val MOOD_TAG_ANYWHERE =
-        Regex("""\[mood:\s*[a-zA-Z]+\s*\]\s*""", RegexOption.IGNORE_CASE)
+        Regex("""\[mood:[^\]]{0,40}\]\s*""", RegexOption.IGNORE_CASE)
 
     /**
      * Beech me ghusa mood tag bhi hatao (tool round ke baad model
@@ -116,6 +133,53 @@ object JennaPersona {
         "kuch aur chahiye toh batao", "madad karke khushi hui"
     )
 
+    /**
+     * Lecture/dhamki aur apna-parichay wale vaakya (phone
+     * screenshot 2026-12-14): "Kya" par lamba lecture,
+     * gande shabd par "teesri baar... chup ho jaungi,
+     * kripya izzat se baat karo", aur "Okay" par "Main
+     * tumhari saathi hoon, madad karne ke liye yahaan
+     * hoon" — yeh vaakya chat me kabhi nahi jayenge.
+     */
+    private val SCOLDING_OR_ROBOTIC = listOf(
+        "izzat se baat", "chup ho jaungi", "baat band kar",
+        "baat karna band", "teesri baar", "dusri baar ho toh",
+        "kripya", "poora sawal", "pura sawal",
+        "kya kya laga rakha", "yeh kya kya", "ye kya kya",
+        "tumhari saathi hoon", "tumhari saathi hu",
+        "madad karne ke liye yahaan", "madad karne ke liye yahan",
+        "main yahi hu", "main yahi hoon", "main yahaan hoon",
+        "main yahan hoon", "how can i assist", "how can i help",
+        "kya karna hai? main", "batao, kya karna hai"
+    )
+
+    private fun dropScoldingSentences(text: String): String {
+        val sentences = Regex("""[^.!?\u0964]+[.!?\u0964]+\s*|[^.!?\u0964]+$""")
+            .findAll(text).map { it.value }.toList()
+        if (sentences.isEmpty()) return text
+        val kept = sentences.filter { sentence ->
+            val low = sentence.lowercase()
+            SCOLDING_OR_ROBOTIC.none { low.contains(it) }
+        }
+        return kept.joinToString("").trim()
+    }
+
+    /** Chhote message ka chhota natural jawab (jaal ka aakhri sahara). */
+    private fun shortFallback(userText: String): String {
+        val t = userText.trim().lowercase()
+            .replace(Regex("[^a-z ]"), "").trim()
+        return when {
+            t in listOf("okay", "ok", "theek hai", "thik hai", "acha", "achha", "hmm", "ha", "haan") ->
+                "acha \uD83D\uDE0A"
+            t in listOf("kya", "kya hua", "kyu", "kyun") -> "kya hua?"
+            t in listOf("hi", "hello", "hey", "namaste") ->
+                "hi \uD83D\uDE0A kya kar rahe ho"
+            t in listOf("kaise ho", "kaisi ho", "kya haal hai") ->
+                "main theek hu, tum batao"
+            else -> "arre, aise mat bolo na \uD83E\uDD7A"
+        }
+    }
+
     private fun stripRoboticEdges(text: String): String {
         var out = text.trim()
         for (opener in ROBOTIC_OPENERS) {
@@ -155,8 +219,26 @@ object JennaPersona {
         return out.ifEmpty { text.trim() }
     }
 
-    fun tidyReply(text: String, casual: Boolean): String {
-        var out = stripRoboticEdges(cleanForChat(text).trim())
+    fun tidyReply(
+        text: String,
+        casual: Boolean,
+        userText: String = ""
+    ): String {
+        val cleaned = stripRoboticEdges(cleanForChat(text).trim())
+        // Lecture/dhamki/parichay wala andaaz aam baat me
+        // aaye toh pura jawab hi chhoti natural line se
+        // badal do — aadha lecture bachana bhi ajeeb lagta
+        // hai (screenshot: pehli line bhi lecture thi).
+        if (casual && SCOLDING_OR_ROBOTIC.any {
+                cleaned.lowercase().contains(it)
+            }
+        ) {
+            return shortFallback(userText)
+        }
+        var out = dropScoldingSentences(cleaned)
+        if (casual && out.none { it.isLetterOrDigit() }) {
+            return shortFallback(userText)
+        }
         if (out.isEmpty()) return out
         // Aam baat par number wali list robotic lagti hai —
         // number hata kar seedhi line bana do
@@ -164,11 +246,7 @@ object JennaPersona {
             out = out.replace(Regex("""(?m)^\s*\d+[.)]\s+"""), "")
                 .replace(Regex("""(?m)^\s*[-•]\s+"""), "")
         }
-        if (out.contains("baat karna band kar dungi") ||
-            out.contains("baat band kar dungi")
-        ) {
-            return "Aise shabd mat bolo na \uD83E\uDD7A Acha nahi lagta."
-        }
+        // (Dhamki/lecture wale vaakya upar hi kat gaye.)
         // Bahut bada jawab (stream seema 8M akshar tak): poori
         // dohraai jaanch quadratic hai — phone phans sakta hai.
         // Kaam ka bada jawab waisa hi; casual ho toh sirf shuru
@@ -206,8 +284,19 @@ object JennaPersona {
             }
         }
         var result = kept.joinToString("").trim()
-        if (casual && kept.size > 3) {
-            result = kept.take(3).joinToString("").trim()
+        if (casual) {
+            // Chhota message = chhota jawab (screenshot:
+            // "Kya"/"Okay" par 3 vaakya ka lecture aaya tha).
+            // Ek-do shabd wale message par ek hi chhoti line;
+            // aam baat par zyada se zyada 2 vaakya.
+            val userWords = userText.trim()
+                .split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+            val maxSentences = if (userWords <= 2) 1 else 2
+            if (kept.size > maxSentences) {
+                result = kept.take(maxSentences)
+                    .joinToString("").trim()
+            }
+            if (result.isEmpty()) return shortFallback(userText)
         }
         return result.ifEmpty { out }
     }
@@ -243,7 +332,9 @@ object JennaPersona {
             "rang se badalta rahe — khushi par khush, chedne par " +
             "sharma ya halka gussa, dukh par udaas, pyaar par pyaar. " +
             "Mood jawab par haavi na ho, asal baat pehle. Har jawab " +
-            "ki SABSE PEHLI cheez mood tag likho, jaise [mood:khush] " +
+            "ki SABSE PEHLI cheez mood tag likho, sirf ek shabd " +
+            "inme se — khush, gussa, sharma, udaas, pyaar, normal " +
+            "— jaise [mood:khush] " +
             "— ye tag use dikhega nahi, tag ke baad asal jawab. " +
             "Tag ke baad formula wala jawab mat rakho, mood sirf " +
             "rang de, har baar ek jaisa andaaz nahi."

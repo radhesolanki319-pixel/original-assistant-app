@@ -330,7 +330,7 @@ class AssistantAgent(
             val buffered = moodPending.toString()
             val trimmed = buffered.trimStart()
             val couldBeTag = trimmed.startsWith("[") &&
-                !trimmed.contains("]") && trimmed.length < 24
+                !trimmed.contains("]") && trimmed.length < 48
             if (couldBeTag) return
             moodResolved = true
             moodPending = StringBuilder()
@@ -445,7 +445,8 @@ class AssistantAgent(
                 // ek hi baat do baar kabhi chat me nahi jayegi.
                 val answer = JennaPersona.tidyReply(
                     fullText.toString(),
-                    JennaPersona.isCasualAsk(userText)
+                    JennaPersona.isCasualAsk(userText),
+                    userText
                 )
                 // Tool round ki seema par ruke hain toh imaandari se
                 // batao — aakhri tool maang chalayi nahi gayi hai,
