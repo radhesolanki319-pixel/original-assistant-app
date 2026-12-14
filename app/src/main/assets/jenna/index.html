@@ -4659,6 +4659,170 @@
       var b = __pendingRow.querySelector('.msgbubble');
       if (b && !b.dataset.streamed) b.textContent = text;
     };
+    /* ===== Feed + Ideas asal data (app bridge) =====
+       Design wahi hai: wahi post card, wahi idea kataar.
+       Sirf namuna data ki jagah asal khabar/sujhav aata
+       hai. Bahari khabar ka text hamesha textContent se
+       lagta hai — code ki tarah kabhi nahi chalta. */
+    function feedTimeLabel(ts) {
+      if (!ts) return '';
+      var diff = Date.now() - ts;
+      if (diff < 3600000) return 'now';
+      if (diff < 86400000) return Math.floor(diff / 3600000) + 'h';
+      return Math.floor(diff / 86400000) + 'd';
+    }
+    function makeFeedPost(item) {
+      var post = document.createElement('div');
+      post.className = 'post';
+      var icon = document.createElement('div');
+      icon.className = 'posticon';
+      icon.textContent = item.icon || '📰';
+      var body = document.createElement('div');
+      body.className = 'postbody';
+      var head = document.createElement('div');
+      head.className = 'posthead';
+      var h3 = document.createElement('h3');
+      h3.textContent = item.title || '';
+      var meta = document.createElement('span');
+      meta.className = 'postmeta';
+      meta.textContent = feedTimeLabel(item.ts);
+      head.appendChild(h3); head.appendChild(meta);
+      var p = document.createElement('p');
+      p.textContent = item.body || '';
+      var foot = document.createElement('div');
+      foot.className = 'postfoot';
+      var discuss = document.createElement('button');
+      discuss.className = 'discusspill';
+      discuss.type = 'button';
+      discuss.textContent = 'Discuss';
+      discuss.addEventListener('click', function (e) {
+        e.stopPropagation();
+        showPage('main');
+        sendMessage('Is khabar ko aasan shabdon me samjhao, ' +
+          'aur batao mere kaam ki baat kya hai: ' +
+          (item.title || '') +
+          (item.source ? ' (' + item.source + ')' : ''));
+      });
+      foot.appendChild(discuss);
+      body.appendChild(head); body.appendChild(p);
+      body.appendChild(foot);
+      post.appendChild(icon); post.appendChild(body);
+      return post;
+    }
+    window.__jennaFeed = function (json) {
+      try {
+        var data = JSON.parse(json || '{}');
+        /* Subah wali brief: asal tareekh, asal reminder,
+           asal goal, taaza khabar — namuna nahi. */
+        var brief = data.brief || {};
+        var now = new Date();
+        var hour = now.getHours();
+        var greet = hour < 12 ? 'Good morning'
+          : (hour < 17 ? 'Good afternoon' : 'Good evening');
+        var briefBox = phone.querySelector('.morningbrief');
+        if (briefBox) {
+          var gh = briefBox.querySelector('.morninghead h3');
+          if (gh) gh.textContent = greet;
+          var gd = briefBox.querySelector('.morningdate');
+          if (gd) gd.textContent = now.toLocaleDateString(
+            'en-IN',
+            { weekday: 'long', day: 'numeric', month: 'long' });
+          var gt = briefBox.querySelector('.morningtime');
+          if (gt) gt.textContent = now.toLocaleTimeString(
+            'en-IN', { hour: 'numeric', minute: '2-digit' });
+          var rows = briefBox.querySelectorAll('.morningrow p');
+          if (rows[0] && brief.reminder) {
+            rows[0].textContent = brief.reminder;
+          }
+          if (rows[1] && brief.goal) {
+            rows[1].textContent = brief.goal;
+          }
+          if (rows[2] && brief.news) {
+            rows[2].textContent = brief.news;
+          }
+          var bar = briefBox.querySelector('.morningbar');
+          if (bar) bar.style.display = 'none';
+        }
+        /* Khabar ke card: namuna post hatao, asal lagao.
+           Surprise aur feedask wale hisse waisi hi rahenge. */
+        var scroll = phone.querySelector('.feedscroll');
+        if (scroll && Array.isArray(data.items)) {
+          scroll.querySelectorAll('.post:not(.feedsurprise)')
+            .forEach(function (post) { post.remove(); });
+          if (data.items.length) {
+            data.items.forEach(function (item) {
+              if (item && item.title) {
+                scroll.appendChild(makeFeedPost(item));
+              }
+            });
+          } else {
+            scroll.appendChild(makeFeedPost({
+              icon: '📰',
+              title: 'Today\u2019s news is loading',
+              body: 'Jenna is bringing fresh AI, Android, ' +
+                'BGMI and Hermes news. Open Feed again ' +
+                'in a moment.',
+              ts: Date.now()
+            }));
+          }
+        }
+        /* Ideas: namuna kataar hatao, asal sujhav lagao.
+           Ek dabane par wahi kaam chat me shuru. */
+        var ideasScroll = phone.querySelector(
+          '[data-page="ideas"] .ideasscroll');
+        if (ideasScroll && Array.isArray(data.ideas) &&
+            data.ideas.length) {
+          ideasScroll.querySelectorAll(
+            '.ideasection, .idearow')
+            .forEach(function (el) { el.remove(); });
+          var lastSection = '';
+          data.ideas.forEach(function (idea) {
+            if (!idea || !idea.title) return;
+            if (idea.section && idea.section !== lastSection) {
+              lastSection = idea.section;
+              var sec = document.createElement('div');
+              sec.className = 'ideasection';
+              sec.textContent = idea.section;
+              ideasScroll.appendChild(sec);
+            }
+            var row = document.createElement('button');
+            row.className = 'idearow';
+            row.type = 'button';
+            var ic = document.createElement('span');
+            ic.className = 'idearowicon';
+            ic.textContent = idea.icon || '💡';
+            var bd = document.createElement('span');
+            bd.className = 'idearowbody';
+            var ih = document.createElement('h3');
+            ih.textContent = idea.title;
+            var ip = document.createElement('p');
+            ip.textContent = idea.body || '';
+            bd.appendChild(ih); bd.appendChild(ip);
+            var dots = document.createElement('span');
+            dots.className = 'postdots';
+            dots.textContent = '•••';
+            row.appendChild(ic); row.appendChild(bd);
+            row.appendChild(dots);
+            row.addEventListener('click', function (e) {
+              e.stopPropagation();
+              showPage('main');
+              sendMessage(idea.prompt || idea.title);
+            });
+            ideasScroll.appendChild(row);
+          });
+        }
+        return 1;
+      } catch (e) { return 0; }
+    };
+    /* Page khulte hi cache wala asal data, phir peeche
+       taaza khabar (app __jennaFeed se wapas bhejega). */
+    if (window.JennaBridge && JennaBridge.feedData) {
+      try { window.__jennaFeed(JennaBridge.feedData()); }
+      catch (e) {}
+      try {
+        if (JennaBridge.refreshFeed) JennaBridge.refreshFeed();
+      } catch (e) {}
+    }
     function isShortAsk(text) {
       var t = text.toLowerCase();
       return t.indexOf('chhota karo') > -1 || t.indexOf('chhota kar do') > -1 ||

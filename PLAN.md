@@ -5863,3 +5863,47 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 153. Feed + Ideas asal data (2026-12-14, user: "sab khud kar lo")
+
+Design bilkul nahi badla — wahi post card, wahi idea
+kataar, sirf namuna data ki jagah asal data.
+
+- **Feed asal khabar** (`feed/FeedEngine.kt` naya):
+  AI agents, Android, BGMI & gaming, Hermes & Jenna —
+  chaar topic ki asal khabar Google News RSS se (koi
+  key nahi), har topic 3, kul 12, samay ke hisaab se.
+  Cache `feed.json` me atomic; Feed khulte hi cache
+  turant, 6 ghante se purana ho toh peeche taaza hokar
+  page par aa jata hai. Peeche WorkManager 6 ghante
+  wala kaam (net shart ke saath) AssistantService se
+  lagta hai. Net fail ho toh purani asal khabar hi
+  dikhegi, namuna/jhoothi khabar kabhi nahi; cache
+  khaali ho toh imaandar "news is loading" card.
+  Bahari title/source HTML me textContent se lagta hai.
+- **Brief asal:** tareekh/samay/greeting asal, reminder
+  agle chalu cron kaam se, goal chalu goal se, khabar
+  taaza feed ki pehli khabar. Namuna 65% bar hata.
+- **Ideas asal sujhav:** chalu goal se (sabse upar),
+  taaza khabar se, aur roz ghumne wale 14 sujhav pool
+  se kul 8 tak. Ek dabane par wahi kaam chat me shuru
+  (prompt saath jata hai). Feed card par Discuss dabane
+  se khabar chat me aasan shabdon me samjhai jati hai.
+- **Bridge:** `feedData()` cache JSON, `refreshFeed()`
+  stale ho toh taaza karke `__jennaFeed` se page ko.
+  Page khulte hi HTML dono bulata hai.
+- Version is commit me nahi badha (saath chalta v156
+  Shizuku kaam version le raha hai; feed usi/agla bade
+  build me jayega). Naya APK alag se NAHI bheja.
+
+**Jaanch:** saari 85 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile —
+753 classes, sirf purani warnings. HTML script
+node --check pass. RSS chaaro topic par asal khabar
+de raha hai (VM se jaanch, 2026-12-14).
+
+**WAITING_USER:** naye bade build par phone parakh —
+Feed me asal khabar dikhti hai ya nahi, Discuss par
+chat me khabar samjhai jati hai ya nahi, Ideas dabane
+par kaam shuru hota hai ya nahi, brief me asal
+reminder/goal dikhta hai ya nahi.

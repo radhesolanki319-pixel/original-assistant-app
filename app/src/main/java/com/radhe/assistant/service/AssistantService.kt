@@ -125,6 +125,11 @@ class AssistantService : Service() {
             } catch (ignored: Throwable) {
             }
             try {
+                // Feed ki khabar 6 ghante par peeche taaza.
+                com.radhe.assistant.feed.FeedEngine.schedule(this)
+            } catch (ignored: Throwable) {
+            }
+            try {
                 // Wake word default band hai; chalu+anumati ho
                 // tabhi sunna shuru hoga (main thread par).
                 WakeWordEngine.refresh(this)

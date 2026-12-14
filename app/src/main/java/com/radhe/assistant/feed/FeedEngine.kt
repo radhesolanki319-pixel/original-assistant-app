@@ -1,0 +1,582 @@
+package com.radhe.assistant.feed
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.radhe.assistant.core.AtomicWrite
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.UrlGuard
+import com.radhe.assistant.cron.CronStore
+import com.radhe.assistant.goals.GoalStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * Feed + Ideas asal data (2026-12-14 user order: "sab khud
+ * kar lo, mujhse mat pucho").
+ *
+ * Feed: user ke kaam ki asal khabar — AI/agent duniya,
+ * Android, BGMI/gaming aur Hermes/Jenna se judi baatein.
+ * Khabar Google News RSS se aati hai (koi key nahi, personal
+ * feed reader wala istemal), 6 ghante par peeche WorkManager
+ * se taaza hoti hai, file me cache rehti hai taaki Feed
+ * khulte hi turant dikhe, net na ho toh purani asal khabar
+ * hi dikhegi — namuna kabhi wapas nahi aayega. Khabar ka
+ * title/source bahari data hai: HTML use textContent se
+ * lagata hai, code ki tarah kabhi nahi chalta.
+ *
+ * Ideas: Jenna ke naye kaam ke sujhav — user ke chalu
+ * goal se, taaza khabar se, aur roz badalne wale sujhav
+ * pool se. Ek dabane par wahi kaam chat me shuru hota hai
+ * (prompt saath jata hai).
+ *
+ * Design bilkul nahi badla: wahi post card, wahi idea
+ * kataar, sirf namuna data ki jagah asal data.
+ */
+object FeedEngine {
+
+    private data class Topic(
+        val icon: String,
+        val label: String,
+        val query: String
+    )
+
+    private val TOPICS = listOf(
+        Topic("🤖", "AI agents", "AI agent news"),
+        Topic("📱", "Android", "Android update news"),
+        Topic("🎮", "BGMI & gaming", "BGMI update"),
+        Topic("✨", "Hermes & Jenna", "Hermes AI agent")
+    )
+
+    private const val MAX_PER_TOPIC = 3
+    private const val MAX_ITEMS = 12
+    private const val STALE_MS = 6 * 60 * 60_000L
+    private const val MAX_RSS_BYTES = 1_500_000
+
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(40, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(UrlGuard.publicOnlyDns)
+            .build()
+    }
+
+    private fun file(context: Context): File =
+        File(context.applicationContext.filesDir, "feed.json")
+
+    /**
+     * Cache wala asal data JSON me (Feed/Ideas/brief).
+     * Cache khaali ho toh ideas/brief phir bhi asal
+     * (goal/pool se) jayenge, khabar khaali suchi — HTML
+     * namuna hata kar imaandar khaali haalat dikhayega.
+     */
+    fun cachedJson(context: Context): String = try {
+        val cached = load(context)
+        buildJson(context, cached.first, cached.second)
+    } catch (ignored: Throwable) {
+        "{\"items\":[],\"ideas\":[],\"brief\":{}}"
+    }
+
+    fun isStale(context: Context): Boolean = try {
+        val updatedAt = load(context).second
+        updatedAt <= 0L ||
+            System.currentTimeMillis() - updatedAt > STALE_MS
+    } catch (ignored: Throwable) {
+        true
+    }
+
+    /**
+     * Taaza khabar lao (stale ho tabhi, force par hamesha).
+     * Ek topic fail ho toh baaki aayenge; sab fail hon toh
+     * purana cache waisa hi rahega. Natija: taaza JSON.
+     */
+    suspend fun refresh(
+        context: Context,
+        force: Boolean = false
+    ): String = withContext(Dispatchers.IO) {
+        val ctx = context.applicationContext
+        val (oldItems, updatedAt) = load(ctx)
+        if (!force && updatedAt > 0L &&
+            System.currentTimeMillis() - updatedAt <= STALE_MS &&
+            oldItems.isNotEmpty()
+        ) {
+            return@withContext buildJson(ctx, oldItems, updatedAt)
+        }
+        val fresh = mutableListOf<JSONObject>()
+        for (topic in TOPICS) {
+            try {
+                fresh += fetchTopic(topic)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+                // Ek topic band ho toh baaki khabar aayegi.
+            }
+        }
+        if (fresh.isEmpty()) {
+            // Net/khabar fail: purani asal khabar hi sahi,
+            // namuna ya jhoothi khabar kabhi nahi.
+            return@withContext buildJson(ctx, oldItems, updatedAt)
+        }
+        val seen = mutableSetOf<String>()
+        val items = fresh
+            .sortedByDescending { it.optLong("ts") }
+            .filter { seen.add(it.optString("title").lowercase()) }
+            .take(MAX_ITEMS)
+        val now = System.currentTimeMillis()
+        save(ctx, items, now)
+        buildJson(ctx, items, now)
+    }
+
+    /** Peeche 6 ghante wala taaza-karna kaam (WorkManager). */
+    fun schedule(context: Context) {
+        try {
+            val request =
+                PeriodicWorkRequestBuilder<FeedWorker>(
+                    6, TimeUnit.HOURS
+                )
+                    .setConstraints(
+                        Constraints.Builder()
+                            .setRequiredNetworkType(
+                                NetworkType.CONNECTED
+                            )
+                            .build()
+                    )
+                    .build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniquePeriodicWork(
+                    "jenna-feed-refresh",
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+        } catch (ignored: Throwable) {
+            // WorkManager na uthe toh Feed khulne par
+            // stale-jaanch se taaza ho jayega.
+        }
+    }
+
+    // ---------- khabar laana ----------
+
+    private fun fetchTopic(topic: Topic): List<JSONObject> {
+        val encoded = URLEncoder.encode(topic.query, "UTF-8")
+        val url = "https://news.google.com/rss/search?q=" +
+            "$encoded&hl=en-IN&gl=IN&ceid=IN:en"
+        if (!UrlGuard.isPublicHttpUrl(url)) return emptyList()
+        val request = Request.Builder()
+            .url(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android) JennaFeed/1.0"
+            )
+            .header("Accept", "application/rss+xml,text/xml")
+            .get()
+            .build()
+        val xml = http.newCall(request).execute().use { response ->
+            if (response.code !in 200..299) return emptyList()
+            val body = response.body ?: return emptyList()
+            val out = ByteArrayOutputStream()
+            body.byteStream().use { input ->
+                val buffer = ByteArray(32 * 1024)
+                while (out.size() < MAX_RSS_BYTES) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    val take = minOf(
+                        read, MAX_RSS_BYTES - out.size()
+                    )
+                    out.write(buffer, 0, take)
+                }
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+        return parseRss(xml, topic)
+    }
+
+    private fun parseRss(
+        xml: String,
+        topic: Topic
+    ): List<JSONObject> {
+        val items = mutableListOf<JSONObject>()
+        val itemPattern = Regex(
+            "<item>(.*?)</item>",
+            setOf(RegexOption.DOT_MATCHES_ALL)
+        )
+        for (match in itemPattern.findAll(xml)) {
+            if (items.size >= MAX_PER_TOPIC) break
+            val block = match.groupValues[1]
+            val source = clean(tagText(block, "source"))
+                .take(60)
+            var title = clean(tagText(block, "title"))
+            // Title ke peeche " - Source" dohra hota hai.
+            if (source.isNotBlank() &&
+                title.endsWith(" - $source")
+            ) {
+                title = title.removeSuffix(" - $source").trim()
+            }
+            title = title.take(180)
+            if (title.isBlank()) continue
+            val link = clean(tagText(block, "link")).take(600)
+            val ts = parseDate(tagText(block, "pubDate"))
+            items += JSONObject()
+                .put("icon", topic.icon)
+                .put("topic", topic.label)
+                .put("title", title)
+                .put("source", source)
+                .put(
+                    "body",
+                    (if (source.isNotBlank()) {
+                        "From $source · ${topic.label}. "
+                    } else {
+                        "${topic.label}. "
+                    }) +
+                        "Tap Discuss and Jenna will explain " +
+                        "it in simple words."
+                )
+                .put("url", link)
+                .put("ts", ts)
+        }
+        return items
+    }
+
+    private fun tagText(block: String, tag: String): String {
+        val match = Regex(
+            "<$tag(?:\\s[^>]*)?>(.*?)</$tag>",
+            setOf(RegexOption.DOT_MATCHES_ALL)
+        ).find(block) ?: return ""
+        return match.groupValues[1]
+            .replace(Regex("<!\\[CDATA\\[(.*?)]]>",
+                RegexOption.DOT_MATCHES_ALL), "$1")
+    }
+
+    private fun clean(raw: String): String = raw
+        .replace(Regex("<[^>]+>"), " ")
+        .replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'")
+        .replace("&apos;", "'").replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    private fun parseDate(raw: String): Long = try {
+        SimpleDateFormat(
+            "EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US
+        ).parse(raw.trim())?.time ?: 0L
+    } catch (ignored: Throwable) {
+        0L
+    }
+
+    // ---------- cache ----------
+
+    private fun load(
+        context: Context
+    ): Pair<List<JSONObject>, Long> = try {
+        val f = file(context)
+        if (!f.exists()) {
+            emptyList<JSONObject>() to 0L
+        } else {
+            val root = JSONObject(
+                BoundedRead.fileText(f, 1_000_000)
+            )
+            val array = root.optJSONArray("items")
+                ?: JSONArray()
+            val items = (0 until array.length())
+                .mapNotNull { array.optJSONObject(it) }
+                .filter { it.optString("title").isNotBlank() }
+                .take(MAX_ITEMS)
+            items to root.optLong("updatedAt")
+        }
+    } catch (ignored: Throwable) {
+        emptyList<JSONObject>() to 0L
+    }
+
+    @Synchronized
+    private fun save(
+        context: Context,
+        items: List<JSONObject>,
+        updatedAt: Long
+    ) {
+        try {
+            val root = JSONObject()
+                .put("updatedAt", updatedAt)
+                .put("items", JSONArray(items))
+            AtomicWrite.text(file(context), root.toString())
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    // ---------- JSON banana (feed + ideas + brief) ----------
+
+    private fun buildJson(
+        context: Context,
+        items: List<JSONObject>,
+        updatedAt: Long
+    ): String {
+        val root = JSONObject()
+            .put("updatedAt", updatedAt)
+            .put("items", JSONArray(items))
+            .put("ideas", JSONArray(ideas(context, items)))
+            .put("brief", brief(context, items))
+        return root.toString()
+    }
+
+    private fun brief(
+        context: Context,
+        items: List<JSONObject>
+    ): JSONObject {
+        val brief = JSONObject()
+        try {
+            val nextJob = CronStore(context).all()
+                .filter { it.enabled }
+                .minByOrNull { it.nextRunAt }
+            brief.put(
+                "reminder",
+                if (nextJob != null) {
+                    nextJob.title + " · " +
+                        timeLabel(nextJob.nextRunAt)
+                } else {
+                    "No reminder set. Tell Jenna in chat " +
+                        "and it will show up here."
+                }
+            )
+        } catch (ignored: Throwable) {
+            brief.put("reminder", "")
+        }
+        try {
+            val goal = GoalStore.load(context)
+                .firstOrNull { !it.done }
+            brief.put(
+                "goal",
+                if (goal != null) {
+                    goal.title +
+                        " — one small step today?"
+                } else {
+                    "No goal yet. Tell Jenna your goal " +
+                        "and she will track it with you."
+                }
+            )
+        } catch (ignored: Throwable) {
+            brief.put("goal", "")
+        }
+        brief.put(
+            "news",
+            items.firstOrNull()?.optString("title")
+                ?.takeIf { it.isNotBlank() }
+                ?: "Today's news is loading. Open Feed " +
+                    "again in a moment."
+        )
+        return brief
+    }
+
+    private fun timeLabel(ts: Long): String = try {
+        SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH)
+            .format(java.util.Date(ts))
+    } catch (ignored: Throwable) {
+        ""
+    }
+
+    // ---------- Ideas ----------
+
+    private data class Idea(
+        val section: String,
+        val icon: String,
+        val title: String,
+        val body: String,
+        val prompt: String
+    )
+
+    private fun ideas(
+        context: Context,
+        items: List<JSONObject>
+    ): List<JSONObject> {
+        val out = mutableListOf<Idea>()
+        // User ke chalu goal se asal sujhav sabse upar.
+        try {
+            GoalStore.load(context)
+                .filter { !it.done }
+                .take(2)
+                .forEach { goal ->
+                    out += Idea(
+                        "Your goals", "🎯",
+                        "One step: " + goal.title.take(70),
+                        "Jenna will pick today's smallest " +
+                            "step and start it with you.",
+                        "Mere goal \"" + goal.title.take(120) +
+                            "\" par aaj ka ek chhota kadam " +
+                            "batao aur wahi shuru karo."
+                    )
+                }
+        } catch (ignored: Throwable) {
+        }
+        // Taaza khabar se sujhav.
+        items.firstOrNull()?.let { top ->
+            val title = top.optString("title")
+            if (title.isNotBlank()) {
+                out += Idea(
+                    "From your feed", "📰",
+                    "Understand today's top news",
+                    title.take(110),
+                    "Is khabar ko aasan shabdon me " +
+                        "samjhao, aur batao mere kaam ki " +
+                        "baat kya hai: " + title.take(180)
+                )
+            }
+        }
+        // Roz badalne wala pool (din ke hisaab se ghumta hai,
+        // taaki roz naye sujhav dikhein, wahi purane nahi).
+        val day = Calendar.getInstance()
+            .get(Calendar.DAY_OF_YEAR)
+        val pool = IDEA_POOL
+        val start = if (pool.isEmpty()) 0 else day % pool.size
+        val rotated = pool.drop(start) + pool.take(start)
+        out += rotated.take(7 - minOf(out.size, 3))
+        return out.take(8).map { idea ->
+            JSONObject()
+                .put("section", idea.section)
+                .put("icon", idea.icon)
+                .put("title", idea.title)
+                .put("body", idea.body)
+                .put("prompt", idea.prompt)
+        }
+    }
+
+    private val IDEA_POOL = listOf(
+        Idea(
+            "Jenna", "🧠", "Teach Jenna something new",
+            "Tell her one thing about you and she will " +
+                "remember it forever.",
+            "Meri ek baat yaad kar lo, main abhi batata hu. " +
+                "Pehle poochho kya yaad karna hai."
+        ),
+        Idea(
+            "Jenna", "📸", "Make a photo from your words",
+            "Describe any picture and Jenna creates it, " +
+                "ready to save and share.",
+            "Mere liye ek photo banao. Pehle poochho kaisi " +
+                "photo chahiye."
+        ),
+        Idea(
+            "Jenna", "🎙️", "Talk to Jenna by voice",
+            "Tap the mic in chat and just speak — no " +
+                "typing needed.",
+            "Awaaz me baat karte hain. Tum pehle kuch bolo, " +
+                "main sun raha hu."
+        ),
+        Idea(
+            "Productivity", "🌅", "Plan your whole day in one minute",
+            "Jenna checks your reminders and plans, then " +
+                "makes one simple list for today.",
+            "Aaj ka pura din plan kar do, ek saaf list me."
+        ),
+        Idea(
+            "Productivity", "🔔", "Never forget anything again",
+            "Tell Jenna once — service dates, birthdays, " +
+                "anything — and get reminded on time.",
+            "Mujhe ek reminder lagana hai. Pehle poochho " +
+                "kis cheez ka aur kab ka."
+        ),
+        Idea(
+            "Productivity", "📝", "Make a note in seconds",
+            "Speak or type, Jenna writes it clean and " +
+                "saves it in Library.",
+            "Ek note banao. Pehle poochho kya likhna hai."
+        ),
+        Idea(
+            "BGMI & gaming", "🎮", "Tune your BGMI settings",
+            "Sensitivity and layout help made from your " +
+                "own gameplay.",
+            "Meri BGMI setting theek kar do. Batao pehle " +
+                "kya jaanna hai."
+        ),
+        Idea(
+            "BGMI & gaming", "🏆", "Today's BGMI news, in short",
+            "The newest update and events, explained in " +
+                "simple words.",
+            "Aaj ki BGMI khabar short me batao, kya naya " +
+                "aaya hai."
+        ),
+        Idea(
+            "AI & Android", "🤖", "What is new in AI today",
+            "The biggest AI agent news, and what it means " +
+                "for Jenna.",
+            "Aaj AI duniya me kya naya hua, short me batao " +
+                "aur batao Jenna ke kaam ka kya hai."
+        ),
+        Idea(
+            "AI & Android", "📱", "New Android tricks for your phone",
+            "Useful settings and features you may not " +
+                "know about.",
+            "Mere phone ke liye kuch naye Android tricks " +
+                "batao jo sach me kaam ke hon."
+        ),
+        Idea(
+            "Health & money", "🏃", "Build a simple daily workout",
+            "A short routine that fits your day, with " +
+                "Jenna keeping track.",
+            "Mere liye ek aasan roz ka workout banao. " +
+                "Pehle poochho kitna samay de sakta hu."
+        ),
+        Idea(
+            "Health & money", "💰", "Track today's kharcha",
+            "Tell Jenna what you spent, she keeps the " +
+                "hisaab clean.",
+            "Aaj ka kharcha likhna hai. Pehle poochho kahan " +
+                "kitna kharcha hua."
+        ),
+        Idea(
+            "More ideas", "🎵", "Make a playlist for your mood",
+            "Tell Jenna how you feel and get songs that " +
+                "match, in seconds.",
+            "Mere mood ke hisaab se gaane batao. Pehle " +
+                "poochho mood kaisa hai."
+        ),
+        Idea(
+            "More ideas", "🛒", "Make a shopping list together",
+            "Say the items, Jenna makes a tick list you " +
+                "can carry to the shop.",
+            "Shopping list banao. Pehle poochho kya-kya " +
+                "lena hai."
+        )
+    )
+}
+
+/** Peeche Feed taaza karne wala worker (6 ghante). */
+class FeedWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        return try {
+            FeedEngine.refresh(applicationContext)
+            Result.success()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            CrashRecorder.record(
+                applicationContext, "FeedWorker", error
+            )
+            // Agli baari phir koshish hogi; purani khabar
+            // cache me hai, user ko kuch nahi dikhega.
+            Result.success()
+        }
+    }
+}

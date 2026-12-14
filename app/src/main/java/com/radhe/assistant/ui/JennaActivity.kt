@@ -15,6 +15,7 @@ import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.service.ScreenVisionService
@@ -939,6 +940,55 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun stopScreenWatch() {
             try { ScreenVision.stop() } catch (ignored: Throwable) {}
+        }
+
+        /**
+         * Feed/Ideas ka asal data (cache se turant).
+         * Khabar AI/Android/BGMI/Hermes ki asal khabar hai,
+         * ideas goal/khabar/roz ke sujhav se bante hain.
+         */
+        @JavascriptInterface
+        fun feedData(): String = try {
+            FeedEngine.cachedJson(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            "{\"items\":[],\"ideas\":[],\"brief\":{}}"
+        }
+
+        /**
+         * Feed taaza karo: purana (6 ghante se zyada) ho
+         * toh peeche nayi khabar laakar page ko bhej do.
+         * Saath me 6 ghante wala peeche ka kaam bhi pakka.
+         */
+        @JavascriptInterface
+        fun refreshFeed() {
+            try {
+                FeedEngine.schedule(this@JennaActivity)
+                if (!FeedEngine.isStale(this@JennaActivity)) {
+                    return
+                }
+                scope.launch {
+                    try {
+                        val json = FeedEngine.refresh(
+                            this@JennaActivity
+                        )
+                        val quoted = JSONObject.quote(json)
+                        runOnUiThread {
+                            try {
+                                web?.evaluateJavascript(
+                                    "window.__jennaFeed && " +
+                                        "window.__jennaFeed($quoted)",
+                                    null
+                                )
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                        // Khabar na aaye toh cache wali asal
+                        // khabar page par pehle se hai.
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
