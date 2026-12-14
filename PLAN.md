@@ -6757,3 +6757,54 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 172. Grammar laga/ladka/ega roop + tool-call leak jaal (2026-12-14 21:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Ladki grammar bache roop:** "main karne laga /
+  rone laga tha" -> lagi/thi, "main ek ladka hu" ->
+  ladki, "main tumhara dost hu" -> tumhari dost,
+  bhavishya wala "main kal karega / aaega / dega"
+  -> karegi/aaegi/degi, aur "main khana kha raha
+  abhi" (hu/tha bina bhi) -> rahi. Dusre bande ki
+  baat ("main boli woh karega/rone laga", "woh kar
+  raha hai") waisi hi rehti hai — namune se pakka.
+- **Tool bulave wala leak chat me nahi:** model
+  kabhi <tool_call>{...}</tool_call> ya
+  <function_calls><invoke ...> jawab ke saath likh
+  deta tha — band ho ya na ho, pura kata. ReAct
+  wali "Thought:/Action:/Observation:" line bhi.
+- **Hawala wala roop saaf:** "baat[^1]" ka ank
+  kata, "[naam][1]" me naam bacha, neeche wali
+  "[1]: pata" line aur === heading line gayab
+  (yeh jaal hawala-ank wale aam niyam se pehle
+  chalta hai, warna "[naam]" akela reh jata tha —
+  namune me pakda gaya). &sol;/&percnt;/&commat;
+  jaise nishaan asal roop me, pata wala %20 khaali
+  jagah bana, daam "$5 aur $10" surakshit.
+- **Bhagaane wala kadwa andaaz lecture jaal me:**
+  "pagal ho kya / bhaad me jao / dafa ho jao /
+  mujhse baat mat karo / sharam naam ki cheez" —
+  chhoti baat par pura natural jawab, lambe sawal
+  par sirf woh vaakya kat-ta hai. Mausam/phone/
+  bike/salary/pahunchne wali roz ki baaton ke
+  natural fallback jude.
+
+**Jaanch:** namuna parakh standalone 34/34 pass
+(grammar naye roop + dusra-banda suraksha, tool-call/
+invoke/ReAct leak, hawala/reference/setext, entity/
+percent/daam suraksha, lecture chhoti/lambi baat
+dono, naye fallback, purane namune). Saari 87 Kotlin
+files standalone kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars) compile — exit 0, 804 classes, sirf
+purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
