@@ -5953,6 +5953,27 @@ chat me khabar samjhai jati hai ya nahi, Ideas dabane
 par kaam shuru hota hai ya nahi, brief me asal
 reminder/goal dikhta hai ya nahi.
 
+## Natural reply sudhar (2026-12-14, user order)
+- Jenna ke reply se AI/robotic andaaz hataya: persona me asal
+  chat ke namune, WhatsApp/Insta emoji aadat (mood ke hisaab se,
+  kabhi sirf emoji, har message me zabardasti nahi), feeling/
+  din/attitude/nakhre/mood badlav max natural, 'main ek AI hu'
+  type line band, samay ka ehsaas, kaam/galti ki boli bhi
+  natural ('ruk, dekh rahi hu', 'ho gaya').
+- Reply jaal (model jo bhi ho): robotic shuruwaat ('Bilkul!',
+  'Main samajh sakti hu...' wala therapy vaakya) aur akhiri
+  line ('Agar aur kuch chahiye toh batao') kat-ti hai, aam
+  baat par number list hat-ti hai, emoji bharmaar (4 se zyada)
+  aur dohra emoji kat-ta hai. Dil wali lambi baat bhi casual
+  hai — jawab chhota natural rahega.
+- Status/galti message natural: 'ruk, dekh rahi hu…',
+  'arre, jawab atak gaya 🥺' — error code/technical wajah
+  user ko nahi dikhti.
+- Jaanch: JennaPersona standalone kotlinc compile pass,
+  namuna baatcheet par jaal parakha (hi/thakaan/gussa/kaam/
+  lamba sawal). Phone test agle bade build par bacha hai.
+  APK alag se nahi bheja (ek-baar-me-sab).
+
 ## 154. Full max automation (2026-12-14, user order)
 
 User: "Jenna ko full max automation automatically karna."
