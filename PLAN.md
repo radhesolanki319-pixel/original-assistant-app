@@ -5863,3 +5863,49 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 152. Library asal suchi (branch jenna-library, 2026-12-14)
+
+User order: "Yeh sab tum khud kar lo mujhse mat pucho."
+Faisla: Library me sirf Jenna ki banayi/save ki hui
+file (app workspace), phone ki saari file nahi.
+Design bilkul nahi badla — wahi card/tile/row/viewer,
+sirf andar ki suchi asal hai. Kaam alag branch
+`jenna-library` par hai taaki chal rahe bade build se
+takraav na ho; master me milate samay version badhega
+(is branch par versionCode 155 hi hai).
+
+- **Naya `core/LibraryFiles.kt`:** workspace ki asal
+  suchi (naam, tarah photo/video/awaaz/document, size,
+  tareekh, document preview), sabse nayi pehle, seema
+  200 file. Har raasta workspace ke andar band.
+  backups folder suchi me kabhi nahi (poora backup
+  Library me khulna nahi chahiye). Chhupi/tmp file
+  nahi. Preview/text seema-band, rahasya jaisi line
+  hata kar. Photo chhoti karke data URI (tile 320,
+  viewer 1200). Awaaz data URI seema 12 MB.
+- **Bridge (JennaActivity):** `libraryFiles`,
+  `libraryFileText`, `libraryImage`, `libraryAudio`,
+  `openLibraryVideo` (asal VideoActivity, sirf
+  workspace/videos ki file).
+- **HTML:** bridge ho toh Documents/Images/Videos/
+  Podcasts namuna hata kar asal suchi; khaali ho toh
+  saaf "No documents yet..." note. Document dabane
+  par asal text viewer me, photo dabane par asal
+  photo, video dabane par asal player, awaaz dabane
+  par page ke andar bajti hai. Na khule toh imaandar
+  line, nakli nahi. Suchi Library khulne/view badalne
+  par taaza hoti hai (2 second jaal). Bridge na ho
+  (preview) toh namuna waisa hi. Spaces/System files
+  abhi jaise the waise hain.
+
+**Jaanch:** JS syntax node --check pass. Headless
+Chromium me nakli bridge ke saath asal render: bike.md/
+cat.jpg/clip.mp4/note.mp3 dikhe, namuna jenna-plan
+hata. Saari 84 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34) compile pass — 743 classes,
+0 error, sirf purani warnings.
+
+**Phone parakh bacha:** agle bade build me Library
+khol kar asal file/photo dikhna, document/photo/
+video/awaaz dabane par khulna, khaali haalat.
