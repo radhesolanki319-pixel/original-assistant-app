@@ -346,3 +346,24 @@ class SmsComposeTool(private val context: Context) : Tool {
             else "SMS screen khol di, sab bhara hai — bhejna tumhare haath me."
         }
 }
+
+/**
+ * Shizuku haalat — asal binder se, sirf padhna. Taiyaar ho
+ * toh uid/version aata hai; na ho toh wajah saaf aati hai
+ * (app nahi / service band / anumati nahi). Phone me kuch
+ * badalta nahi, isliye anumati dabba nahi.
+ */
+class ShizukuStatusTool(private val context: Context) : Tool {
+    override val name = "shizuku_status"
+    override val description =
+        "Shizuku ki asal haalat dekho — app hai ya nahi, " +
+            "service chalu hai ya nahi, anumati mili hai ya " +
+            "nahi, aur taiyaar ho toh uid/version. Sirf " +
+            "padhna hai, kuch badalta nahi."
+    override val parametersJson =
+        """{"type":"object","properties":{}}"""
+    override val needsApproval = false
+
+    override suspend fun run(argsJson: String): String =
+        com.radhe.assistant.service.ShizukuControl.info(context)
+}

@@ -3426,6 +3426,20 @@
       var shizukuMaster = shizukuBox.querySelector('.shizukumaster');
       var shizukuStatus = shizukuBox.querySelector('.shizukustatustext');
       shizukuHead.addEventListener('click', function () {
+        /* Asal app me dabana asal kaam karega: service band
+           ho toh Shizuku app khulega, anumati bachi ho toh
+           Shizuku ka dabba aayega. Preview me purana namuna. */
+        if (window.JennaBridge && JennaBridge.shizukuState) {
+          var st = 'not_running';
+          try { st = JennaBridge.shizukuState(); } catch (e) {}
+          if (st === 'not_running') {
+            try { JennaBridge.openShizuku(); } catch (e) {}
+          } else if (st === 'no_permission') {
+            try { JennaBridge.requestShizukuPermission(); } catch (e) {}
+          }
+          if (window.__jennaShizukuState) window.__jennaShizukuState(st);
+          return;
+        }
         var willOn = !shizukuMaster.classList.contains('on');
         shizukuBox.classList.toggle('off', !willOn);
         shizukuMaster.setAttribute('aria-checked', willOn ? 'true' : 'false');
@@ -4623,14 +4637,35 @@
       if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
       addJenna(text || 'Kuch gadbad ho gayi, dobara bolo.');
     };
-    if (window.JennaBridge && JennaBridge.shizukuInstalled &&
-        !JennaBridge.shizukuInstalled()) {
+    /* Shizuku asal haalat: app status line isi se rangta
+       hai, anumati ka natija bhi yahi aata hai. */
+    window.__jennaShizukuState = function (st) {
+      var line = 'Not running \u00B7 Start dabao', short = 'Not running', on = false;
+      if (st === 'ready') { line = 'Connected \u00B7 full control'; short = 'Connected'; on = true; }
+      else if (st === 'no_permission') { line = 'Permission bachi hai \u00B7 yaha dabao'; short = 'Permission'; }
+      else if (st === 'not_installed') { line = 'Not installed \u00B7 Shizuku app lagao'; short = 'Not installed'; }
       phone.querySelectorAll('.shizukustatustext').forEach(function (el) {
-        el.textContent = 'Not installed · Shizuku app lagao';
+        el.textContent = line;
       });
       phone.querySelectorAll('.shizukusetval,.shizukuconnaction').forEach(function (el) {
-        el.textContent = 'Not installed';
+        el.textContent = short;
+        el.classList.toggle('off', !on);
       });
+      phone.querySelectorAll('.shizuku').forEach(function (box) {
+        box.classList.toggle('off', !on);
+        var m = box.querySelector('.shizukumaster');
+        if (m) {
+          m.classList.toggle('on', on);
+          m.setAttribute('aria-checked', on ? 'true' : 'false');
+        }
+      });
+      phone._shizukuOn = on;
+    };
+    if (window.JennaBridge && JennaBridge.shizukuState) {
+      try { window.__jennaShizukuState(JennaBridge.shizukuState()); } catch (e) {}
+    } else if (window.JennaBridge && JennaBridge.shizukuInstalled &&
+        !JennaBridge.shizukuInstalled()) {
+      window.__jennaShizukuState('not_installed');
     }
     /* App ki taraf se note (crash wajah aadi): chalta jawab
        kataar ko chhuye bina seedha bulbula. */

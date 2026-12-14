@@ -19,6 +19,7 @@ import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.service.ScreenVisionService
+import com.radhe.assistant.service.ShizukuControl
 import com.radhe.assistant.voice.VoiceEngine
 import com.radhe.assistant.voice.WakeWordEngine
 import android.content.Intent
@@ -887,11 +888,48 @@ class JennaActivity : Activity() {
     inner class Bridge {
         /** Shizuku app phone me hai ya nahi — asal haalat. */
         @JavascriptInterface
-        fun shizukuInstalled(): Boolean = try {
-            packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
-            true
-        } catch (ignored: Throwable) {
-            false
+        fun shizukuInstalled(): Boolean =
+            ShizukuControl.installed(this@JennaActivity)
+
+        /**
+         * Asal haalat ka chhota naam: not_installed,
+         * not_running, no_permission ya ready. HTML isi se
+         * status line rangta hai — jhoothi "Connected" nahi.
+         */
+        @JavascriptInterface
+        fun shizukuState(): String =
+            ShizukuControl.stateName(this@JennaActivity)
+
+        /** Shizuku binder se phone haalat (sirf padhna). */
+        @JavascriptInterface
+        fun shizukuInfo(): String =
+            ShizukuControl.info(this@JennaActivity)
+
+        /**
+         * Anumati maango — Shizuku ka apna dabba khulega,
+         * haan/na user ke haath me. Natija HTML ko
+         * __jennaShizukuState se wapas jata hai.
+         */
+        @JavascriptInterface
+        fun requestShizukuPermission(): Boolean {
+            val started = ShizukuControl.requestPermission {
+                runOnUiThread {
+                    try {
+                        web?.evaluateJavascript(
+                            "window.__jennaShizukuState && " +
+                                "window.__jennaShizukuState(" +
+                                JSONObject.quote(
+                                    ShizukuControl.stateName(
+                                        this@JennaActivity
+                                    )
+                                ) + ")",
+                            null
+                        )
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            return started
         }
 
         /** Shizuku app kholo (chalu karne ke liye). */
@@ -899,7 +937,7 @@ class JennaActivity : Activity() {
         fun openShizuku(): Boolean {
             return try {
             val intent = packageManager.getLaunchIntentForPackage(
-                "moe.shizuku.privileged.api"
+                ShizukuControl.PACKAGE
             ) ?: return false
             intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)

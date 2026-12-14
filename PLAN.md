@@ -5864,6 +5864,51 @@ saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
 
+## 152. Shizuku wiring + asal control ki neev (v156, 2026-12-14)
+
+User order: "Yeh sab tum khud kar lo mujhse mat pucho."
+UI design bilkul nahi badla — sirf button ka kaam asal
+hua aur status line asal haalat dikhati hai.
+
+- **openShizuku wiring fix:** Shizuku page ka head dabane
+  par ab asal kaam hota hai — service band ho toh Shizuku
+  app khulta hai (openShizuku), anumati bachi ho toh
+  Shizuku ka anumati dabba aata hai, taiyaar ho toh haalat
+  taaza hoti hai. Pehle dabana sirf namuna toggle tha,
+  bridge kabhi bulta hi nahi tha. Preview (bina bridge)
+  me purana namuna waisa hi hai.
+- **Asal haalat, jhoothi Connected nahi:** naya
+  `service/ShizukuControl.kt` — not_installed /
+  not_running / no_permission / ready, asal binder
+  (pingBinder + checkSelfPermission) se. Page khulte hi
+  aur anumati ke natije par status line, Settings aur
+  Connectors wali kataar teeno taaza hoti hain
+  (`__jennaShizukuState`). Har kadam Throwable me band —
+  Shizuku na ho/purana ho/binder mare, app band nahi hoga.
+- **Library + manifest:** dev.rikka.shizuku api+provider
+  13.1.5, ShizukuProvider darj, Shizuku package ki
+  visibility queries me. Anumati user khud Shizuku dabbe
+  me deta hai, bypass kabhi nahi.
+- **Pehla asal kaam (sirf padhna):** binder se uid
+  (0=root, 2000=shell), service version, SELinux —
+  bridge `shizukuInfo()` aur agent tool `shizuku_status`
+  dono se. Phone me kuch badalta nahi. Agla kadam
+  UserService (AIDL) se asal phone kaam — phone test ke
+  baad, anumati dabbe wale niyam ke saath.
+- **Python faisla:** abhi JavaScript hi rahega. Python
+  runtime (Chaquopy jaisa) APK bohot bada karega aur
+  peeche kaam/skill ke liye JavaScript sandbox pehle se
+  hai. Zarurat pakki ho tabhi Python lagega.
+- versionCode 156 / 0.156.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab).
+
+**WAITING_USER:** naye bade build par Shizuku phone
+parakh — Shizuku app khulta hai ya nahi, Start ke baad
+anumati dabba aata hai ya nahi, haan ke baad status
+Connected hota hai ya nahi, chat me "Shizuku haalat"
+par asal uid/version aata hai ya nahi. v93 + screen
+vision parakh bhi wahi bachi hai.
+
 ## 153. Feed + Ideas asal data (2026-12-14, user: "sab khud kar lo")
 
 Design bilkul nahi badla — wahi post card, wahi idea
@@ -5907,3 +5952,4 @@ Feed me asal khabar dikhti hai ya nahi, Discuss par
 chat me khabar samjhai jati hai ya nahi, Ideas dabane
 par kaam shuru hota hai ya nahi, brief me asal
 reminder/goal dikhta hai ya nahi.
+

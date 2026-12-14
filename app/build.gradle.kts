@@ -13,8 +13,8 @@ android {
         applicationId = "com.radhe.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 155
-        versionName = "0.155.0"
+        versionCode = 156
+        versionName = "0.156.0"
     }
 
     signingConfigs {
@@ -61,4 +61,9 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+    // Shizuku asal control ki neev (v156): binder haalat,
+    // anumati, uid/version. Shizuku na ho toh app aaram se
+    // chalega, sirf haalat "not installed" dikhegi.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

@@ -17,6 +17,8 @@
 
     <!-- open_app tool: launcher apps ki suchi dekhne ke liye -->
     <queries>
+        <!-- Shizuku app hai ya nahi, asal haalat dekhne ke liye -->
+        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -193,5 +195,14 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- Shizuku binder yahi se milta hai; Shizuku na ho
+             toh yeh chup-chaap pada rehta hai, app nahi rukta. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>
