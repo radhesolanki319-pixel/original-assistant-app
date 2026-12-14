@@ -48,6 +48,14 @@ object KanbanStore {
         else -> "todo"
     }
 
+    /** Tool se aaya khana asal hai ya nahi — galat likha khana
+     *  ("dnoe") chup-chaap todo me nahi jayega. */
+    fun isKnownColumn(raw: String): Boolean =
+        raw.trim().lowercase() in setOf(
+            "todo", "doing", "chal", "progress", "in_progress",
+            "done", "ho gaya", "complete", "completed"
+        )
+
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun file(context: Context): File =
@@ -70,6 +78,10 @@ object KanbanStore {
             val parsed = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
             ).jsonArray.take(MAX_CARDS).mapNotNull { el ->
+              // Ek kharab card (object nahi, ya title object/array)
+              // poore board ko kharab nahi karega — sirf wohi
+              // chhodega, baaki card bache rahenge.
+              try {
                 val obj = el.jsonObject
                 val title = (obj["title"]?.jsonPrimitive?.contentOrNull ?: "")
                     .take(200)
@@ -89,6 +101,9 @@ object KanbanStore {
                             ?.contentOrNull?.toLongOrNull() ?: 0L
                     )
                 }
+              } catch (ignored: Throwable) {
+                null
+              }
             }
             var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()
@@ -222,6 +237,13 @@ class KanbanAddTool(context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val title = ToolArgs.string(args, "title").trim()
         if (title.isBlank()) return "Card ka title khaali hai."
+        val columnArg = ToolArgs.string(args, "column")
+        if (columnArg.isNotBlank() &&
+            !KanbanStore.isKnownColumn(columnArg)
+        ) {
+            return "Khana samajh nahi aaya: '${columnArg.take(40)}' — " +
+                "todo, doing ya done likho."
+        }
         val card = KanbanStore.add(
             appContext, title,
             ToolArgs.string(args, "note"),
@@ -272,8 +294,13 @@ class KanbanMoveTool(context: Context) : Tool {
     override suspend fun run(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val id = ToolArgs.long(args, "id", 0L)
+        val columnArg = ToolArgs.string(args, "column")
+        if (!KanbanStore.isKnownColumn(columnArg)) {
+            return "Khana samajh nahi aaya: '${columnArg.take(40)}' — " +
+                "todo, doing ya done likho; card wahi raha."
+        }
         val moved = KanbanStore.move(
-            appContext, id, ToolArgs.string(args, "column")
+            appContext, id, columnArg
         ) ?: return "Card nahi badla — id $id wala card nahi mila " +
             "ya likhai fail hui."
         return "'${moved.title}' ab " +

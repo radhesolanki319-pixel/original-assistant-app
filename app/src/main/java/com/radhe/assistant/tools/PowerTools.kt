@@ -266,7 +266,12 @@ object Checkpoints {
         workspace: Workspace,
         file: File,
         protectName: String? = null,
-    ): String? = try {
+    ): String? {
+        // Aadhi bani copy peeche nahi chhodenge — woh suchi me
+        // asal checkpoint lagti aur rollback use asal file
+        // par rakh deta.
+        var partial: File? = null
+        return try {
         if (!file.isFile || file.length() > 2_000_000L) {
             null
         } else {
@@ -288,6 +293,7 @@ object Checkpoints {
                 attempt++
             }
             val copyFile = copy ?: throw IllegalStateException("checkpoint naam nahi mila")
+            partial = copyFile
             // File jaanch ke baad badh gayi ho toh bhi seema-band copy;
             // hadd paar ho toh aadhi copy mita do.
             var total = 0L
@@ -308,12 +314,15 @@ object Checkpoints {
                 copyFile.delete()
                 null
             } else {
+                partial = null
                 prune(context, protectName, copyFile.name)
                 copyFile.name
             }
         }
-    } catch (ignored: Throwable) {
-        null
+        } catch (ignored: Throwable) {
+            try { partial?.delete() } catch (ignored2: Throwable) { }
+            null
+        }
     }
 
     private fun prune(
@@ -499,12 +508,26 @@ class PatchFileTool(
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
+        val oldText = ToolArgs.string(args, "old_text")
+        val newText = ToolArgs.string(args, "new_text")
+        // Seema se bada hissa run() mana karta hai — dabbe me
+        // lakhon akshar dikha kar screen nahi atkayenge, aur
+        // saaf likhenge ki haan ke baad bhi nahi chalega.
+        // Seema ke andar wala poora hissa waisa hi dikhta hai.
+        fun shown(text: String, limit: Int): String =
+            if (text.length <= limit) {
+                text
+            } else {
+                text.take(limit) +
+                    "\n... (kul ${text.length} akshar, seema $limit — " +
+                    "haan ke baad bhi yeh badlav nahi chalega)"
+            }
         return "File ka hissa badalna hai: " +
-            ToolArgs.string(args, "path") +
+            ToolArgs.string(args, "path").take(300) +
             "\n\n--- Purana hissa (mit jayega) ---\n" +
-            ToolArgs.string(args, "old_text") +
+            shown(oldText, 10_000) +
             "\n\n--- Naya hissa ---\n" +
-            ToolArgs.string(args, "new_text")
+            shown(newText, 20_000)
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
@@ -591,13 +614,22 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query").trim()
         if (query.isBlank()) return@withContext "query khaali hai — kya khoju?"
+        if (query.length > 200) {
+            return@withContext "query hadd se lambi hai (${query.length} " +
+                "akshar, seema 200) — chhota shabd do."
+        }
         val hits = mutableListOf<String>()
         try {
             val base = workspace.root.canonicalFile
             var scanned = 0
+            var visited = 0
             for (file in workspace.root.walkTopDown()
                 .onEnter { dir -> dir.name !in setOf("checkpoints", "backups", "images") }) {
-                if (hits.size >= 50 || scanned >= 2000) break
+                // Sirf padhi file ginne se hazaaron khaali/badi
+                // file wala folder khoj ko phansa sakta tha.
+                if (hits.size >= 50 || scanned >= 2000 ||
+                    ++visited > 10_000
+                ) break
                 if (!file.isFile || file.length() !in 1..500_000L) continue
                 // Symlink se workspace ke bahar ki file nahi padhenge.
                 val canonical = try { file.canonicalFile } catch (ignored: Throwable) { continue }

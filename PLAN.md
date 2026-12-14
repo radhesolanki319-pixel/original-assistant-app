@@ -5416,3 +5416,45 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 141. Kanban kharab card + checkpoint aadhi copy + patch dabba (v145, 2026-12-14 06:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(PowerTools/Kanban/ExtraPowerTools — ExtraPowerTools me
+pakki galti nahi mili).
+
+- **Ek kharab card poora board gira deta tha**
+  (`kanban/Kanban.kt`): restore/haath se bani file me ek
+  card object na ho ya title object/array ho toh poora
+  load fail hota, file kinare chali jati aur saare card
+  gayab lagte. Ab sirf wohi kharab card chhodta hai.
+- **Galat khana chup-chaap todo** (wahi file): "dnoe"
+  jaisa galat khana add/move me bina bole todo ban jata
+  tha. Ab saaf mana, card wahi rehta hai.
+- **Checkpoint ki aadhi copy bachi reh jati thi**
+  (`tools/PowerTools.kt`): copy beech me fail ho toh
+  aadhi file suchi me asal checkpoint lagti aur rollback
+  use asal file par rakh sakta tha. Ab fail par aadhi
+  copy mit jati hai.
+- **Patch anumati dabba seema-band** (wahi file): seema
+  se bada old/new hissa dabbe me poora (lakhon akshar)
+  dikhta tha, jabki run use mana hi karta tha. Ab dabba
+  saaf kehta hai haan ke baad bhi nahi chalega; seema ke
+  andar wala poora hissa waisa hi dikhta hai. Search
+  query 200 seema aur folder ghumna 10,000 entry seema
+  bhi lagi.
+- versionCode 145 / 0.145.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 738 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.
