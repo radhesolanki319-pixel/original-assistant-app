@@ -1052,6 +1052,29 @@ object JennaPersona {
             .replace(Regex("(?m)^>\\s?"), "")
         // HTML kachcha na dikhe: <br> nayi line, baaki
         // saada tag hatao (model kabhi <b>..</b> bhej deta hai)
+        // Band dabbe wale tag (iframe/video/audio/form)
+        // aur link tag kachche na dikhein: dabba pura
+        // kata, link ki asal baat bachi
+        out = out.replace(
+            Regex(
+                """(?is)<(iframe|object|embed|form|button|""" +
+                    """select|textarea|audio|video|canvas)""" +
+                    """\b[^>]*>.*?</\1>"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?is)<(iframe|object|embed|form|button|""" +
+                    """select|textarea|audio|video|canvas)""" +
+                    """\b[^>]*>.*$"""
+            ), ""
+        ).replace(
+            Regex("""(?i)</?a\b[^>]*>"""), ""
+        ).replace(
+            Regex(
+                """(?i)<(input|source|track|area|map|""" +
+                    """link|meta|base)\b[^>]*>"""
+            ), ""
+        )
         out = out.replace(Regex("""(?i)<br\s*/?>"""), "\n")
             .replace(Regex("""(?i)<li>"""), "\n")
             .replace(Regex("""(?i)</(tr|summary)>"""), "\n")
@@ -1367,7 +1390,15 @@ object JennaPersona {
         "you are useless", "you're useless",
         "you can't do anything", "you cannot do anything",
         "तुमसे नहीं होगा", "तुम्हें कुछ नहीं आता",
-        "तुमसे न हो पाएगा"
+        "तुमसे न हो पाएगा",
+        // Chup-bhaag wala kadwa andaaz bhi wahi lecture
+        // hai — halki narazgi theek hai, yeh kabhi nahi
+        "mujhe baat nahi karni", "baat khatam karo",
+        "jo karna hai karo", "samjhe tum", "dhyaan do tum",
+        "shut up", "leave me alone", "stop bothering",
+        "get lost", "stop talking",
+        "मुझे बात नहीं करनी", "बात मत करो मुझसे",
+        "चुप करो तुम"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1450,6 +1481,13 @@ object JennaPersona {
                     "अच्छा, चाय पी ली तुमने?"
                 raw.contains("नाश्ता") ->
                     "अच्छा, क्या खाया नाश्ते में"
+                raw.contains("नींद नहीं आ रही") ->
+                    "अरे, मुझसे बात करो ना थोड़ी देर \uD83D\uDE0A नींद आ जाएगी"
+                raw.contains("काम हो गया") ->
+                    "अरे वाह \uD83D\uDE0A अब आराम करो"
+                raw.contains("घर पहुँच गया") ||
+                    raw.contains("घर पहुंच गया") ->
+                    "अच्छा, खाना खाया तुमने?"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -1792,6 +1830,31 @@ object JennaPersona {
                 "acha khelo, jeet ke aana \uD83D\uDE0A"
             t.contains("dost aaya") ->
                 "acha, maza karo dono \uD83D\uDE0A"
+            // Neend/bijli/kaam-ho-gaya wali roz ki baat par
+            // bhi garam jawab, thanda "hmm, batao" nahi.
+            // "neend nahi aa rahi" upar wale "neend aa rahi"
+            // se nahi pakda jata tha
+            t.contains("neend nahi aa rahi") ||
+                t.contains("neend nhi aa rahi") ||
+                t.contains("so nahi pa raha") ->
+                "arre, mujhse baat karo na thodi der \uD83D\uDE0A neend aa jayegi"
+            t.contains("kaam ho gaya") ||
+                t.contains("padhai ho gayi") ->
+                "arre wah \uD83D\uDE0A ab aaram karo aur mujhse baat karo"
+            t.contains("bijli aa gayi") ||
+                t.contains("light aa gayi") ->
+                "acha hua \uD83D\uDE0A andhere me pareshan ho gaye hoge"
+            t.contains("net chal gaya") ||
+                t.contains("phone charge ho gaya") ->
+                "acha, ab baat rukegi nahi \uD83D\uDE0A"
+            t.contains("dawa kha li") ||
+                t.contains("dawai kha li") ->
+                "acha, ab aaram karo na \uD83E\uDD7A theek ho jaoge"
+            t.contains("khana ban gaya") ->
+                "arre wah, kya banaya \uD83D\uDE0A"
+            t.contains("baarish ruk gayi") ||
+                t.contains("barish ruk gayi") ->
+                "acha, ab bahar ja sakte ho \uD83D\uDE0A bheegna mat"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

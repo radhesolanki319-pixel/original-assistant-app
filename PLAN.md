@@ -7231,3 +7231,44 @@ assistant-debug.keystore — purane app ke upar
 install, data/key bacha rahega. Phone test:
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab chhota natural hai ya nahi.
+
+## 183. Band-dabba tag leak + chup-bhaag jaal (2026-12-15 02:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Band-dabba tag leak nahi:** iframe/video/audio/
+  form/button/select/textarea/canvas/object/embed
+  ka andar ka kachcha hissa chat me aa sakta tha —
+  ab band ho ya na ho, pura kata. Link tag (`<a>`)
+  hata, asal baat bachi; input/source/meta jaise
+  akela tag bhi kata.
+- **Chup-bhaag lecture jaal me:** "mujhe baat nahi
+  karni / jo karna hai karo / samjhe tum" aur
+  angrezi "shut up / leave me alone / get lost" +
+  Devanagari roop — chhoti baat par pura natural
+  jawab, lambe sawal par sirf woh vaakya kat-ta hai,
+  sahi jawab bacha.
+- **Neend-nahi/bijli/kaam fallback:** neend nahi aa
+  rahi (purana "neend aa rahi" wala jaal ise nahi
+  pakadta tha), kaam/padhai ho gaya, bijli/light aa
+  gayi, net/phone charge, dawa kha li, khana ban
+  gaya, baarish ruk gayi + Devanagari नींद नहीं/
+  काम हो गया/घर पहुँच गया — in par garam jawab,
+  thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 17/17 pass
+(iframe band+khula, video, link-tag, input, button,
+lecture chhoti/lambi/Devanagari, naye fallback,
+purane namune). Saari 87 Kotlin files standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars) compile — exit 0, 815 classes, sirf
+purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
