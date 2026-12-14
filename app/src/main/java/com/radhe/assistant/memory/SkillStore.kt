@@ -2,6 +2,7 @@ package com.radhe.assistant.memory
 
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 
 import android.content.Context
 import java.io.File
@@ -125,7 +126,7 @@ class SkillStore(context: Context) {
                     } catch (ignored: Throwable) {
                         ""
                     }
-                    folder.name to first.take(160)
+                    folder.name to BoundedRead.takeSafe(first, 160)
                 }
         } catch (ignored: Throwable) {
             emptyList()
@@ -141,7 +142,10 @@ class SkillStore(context: Context) {
             if (!file.exists()) {
                 null
             } else {
-                BoundedRead.fileText(file, 65_536).take(MAX_SKILL_CHARS)
+                BoundedRead.takeSafe(
+                    BoundedRead.fileText(file, 65_536),
+                    MAX_SKILL_CHARS
+                )
             }
         } catch (ignored: Throwable) {
             null
@@ -197,7 +201,8 @@ class SkillStore(context: Context) {
             if (existed) "Skill sudhar di: $clean" else "Skill bana di: $clean"
         } catch (error: Throwable) {
             "Skill nahi likhi gayi: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
     }
 
@@ -218,7 +223,8 @@ class SkillStore(context: Context) {
             "Skill mita di: $clean"
         } catch (error: Throwable) {
             "Skill nahi miti: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
     }
 

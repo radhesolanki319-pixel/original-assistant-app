@@ -402,7 +402,9 @@ class CronWorker(
             throw error
         } catch (error: Throwable) {
             CrashRecorder.record(applicationContext, "CronWorker", error)
-            resultText = "Kaam fail hua: ${error.message ?: error.javaClass.simpleName}"
+            resultText = "Kaam fail hua: " +
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
 
         val now = System.currentTimeMillis()

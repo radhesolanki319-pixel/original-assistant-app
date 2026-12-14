@@ -5667,3 +5667,41 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 147. Kataav emoji jaal har jagah + galti sandesh rahasya-saaf (v151, 2026-12-14 09:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(CronTools/ContextCompressor/MemoryFiles/SkillStore —
+CronTools me pakki galti nahi mili).
+
+- **Kataav par emoji jodi tootti thi**
+  (`core/BoundedRead.kt` naye `takeSafe`/`takeLastSafe`):
+  chunkEnd jaal tukdo par tha, par seedha `take()`/
+  `takeLast()` kai jagah bacha tha — compression ka 8k
+  kataav aur 160-akshar saar line, yaad ka 4k prompt hissa
+  aur 64k file kataav (shuru me aadha akshar), yaad khoj
+  ki 300 line, skill suchi ki 160 line aur 12k skill
+  kataav. Aadha akshar model/JSON me "?" ban jata tha.
+  Ab sab wahi jaal use karte hain.
+- **Galti sandesh kachcha bahar jata tha**: yaad likhai,
+  skill banana/mitana aur cron fail ka `error.message`
+  seedha chat/notification me jata tha — usme pata/token
+  aa sakta tha. Ab wahi cleanMessage jaal, khaali ho toh
+  class naam.
+- versionCode 151 / 0.151.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** takeSafe/takeLastSafe ka alag test pass
+(seema par emoji poora ek taraf, aam/short haal sahi).
+Saari 83 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 739 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

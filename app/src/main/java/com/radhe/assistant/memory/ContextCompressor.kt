@@ -1,5 +1,7 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.core.BoundedRead
+
 /**
  * Lambi baatcheet ka bojh halka karna.
  *
@@ -84,7 +86,7 @@ object ContextCompressor {
         for (turn in older) {
             val who = if (turn.role == "user") "User" else "Assistant"
             val line = turn.content.replace(Regex("\\s+"), " ")
-                .trim().take(SUMMARY_LINE_CHARS)
+                .trim().let { BoundedRead.takeSafe(it, SUMMARY_LINE_CHARS) }
             if (line.isBlank()) continue
             // Seema asal me bandho — pehle jaanch append se
             // pehle hoti thi, isliye saar seema se ek line
@@ -109,7 +111,7 @@ object ContextCompressor {
     private fun cap(turns: List<Turn>): List<Turn> = turns.map { turn ->
         if (turn.content.length > MAX_SINGLE_CHARS) {
             turn.copy(
-                content = turn.content.take(MAX_SINGLE_CHARS) +
+                content = BoundedRead.takeSafe(turn.content, MAX_SINGLE_CHARS) +
                     "\n... [lamba tha, kata gaya]"
             )
         } else {

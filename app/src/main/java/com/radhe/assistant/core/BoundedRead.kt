@@ -67,6 +67,22 @@ object BoundedRead {
         return if (end > start) end else minOf(start + 1, text.length)
     }
 
+    /** Seema par kata text emoji jodi beech me na tode. */
+    fun takeSafe(text: String, maxChars: Int): String {
+        if (text.length <= maxChars) return text
+        return text.substring(0, chunkEnd(text, 0, maxChars))
+    }
+
+    /** Aakhri hissa lete samay aadha akshar shuru me na aaye. */
+    fun takeLastSafe(text: String, maxChars: Int): String {
+        if (text.length <= maxChars) return text
+        var start = text.length - maxChars
+        if (start < text.length && text[start].isLowSurrogate()) {
+            start += 1
+        }
+        return text.substring(start)
+    }
+
     /**
      * Stream se ek line seema-band. EOF par null. Line seema
      * se badi ho toh IOException — caller kata stream sambhalta

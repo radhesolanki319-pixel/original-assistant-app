@@ -2,6 +2,7 @@ package com.radhe.assistant.memory
 
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SecretGuard
 
 import android.content.Context
@@ -38,7 +39,7 @@ class MemoryFiles(context: Context) {
             ""
         } else {
             val text = BoundedRead.fileTailText(file, 262_144).trim()
-            if (text.length <= maxChars) text else text.takeLast(maxChars)
+            BoundedRead.takeLastSafe(text, maxChars)
         }
     } catch (ignored: Throwable) {
         ""
@@ -83,8 +84,10 @@ class MemoryFiles(context: Context) {
             var updated = existing.trimEnd() +
                 (if (existing.isBlank()) "" else "\n") + "- $clean\n"
             if (updated.length > MAX_FILE_CHARS) {
-                updated = updated.takeLast(MAX_FILE_CHARS)
-                    .substringAfter("\n", updated.takeLast(MAX_FILE_CHARS))
+                val tail = BoundedRead.takeLastSafe(
+                    updated, MAX_FILE_CHARS
+                )
+                updated = tail.substringAfter("\n", tail)
             }
             // Atomic likhai: seedha writeText pehle purani file
             // khaali karta tha — beech me app mare toh poori
@@ -96,7 +99,9 @@ class MemoryFiles(context: Context) {
             }
             "Yaad me rakh liya."
         } catch (error: Throwable) {
-            "Yaad me nahi rakh paya: ${error.message ?: error.javaClass.simpleName}"
+            "Yaad me nahi rakh paya: " +
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
         } }
     }
 
@@ -114,7 +119,7 @@ class MemoryFiles(context: Context) {
                     if (hits.size < limit &&
                         line.lowercase().contains(needle)
                     ) {
-                        hits.add(line.trim().take(300))
+                        hits.add(BoundedRead.takeSafe(line.trim(), 300))
                     }
                 }
             } catch (ignored: Throwable) {
