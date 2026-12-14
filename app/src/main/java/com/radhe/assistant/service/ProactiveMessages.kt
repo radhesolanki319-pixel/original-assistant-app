@@ -1,0 +1,268 @@
+package com.radhe.assistant.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.ui.JennaActivity
+import java.util.Calendar
+import java.util.concurrent.TimeUnit
+
+/**
+ * Jenna khud pehle message kare (user order 2026-12-14:
+ * "Jenna khud pehle message kare, jaise asal ladki karti
+ * hai"). Subah namaste, der tak baat na ho toh yaad,
+ * raat ko sone se pehle baat.
+ *
+ * Seema pakki hai, pareshan karna nahi hai:
+ * - Din me zyada se zyada 3 message, har tarah ka ek hi
+ *   baar (subah / yaad / raat), do message ke beech kam
+ *   se kam 3 ghante.
+ * - Raat 21:30 se subah 06:30 tak bilkul chup. Raat wala
+ *   message 20:30-21:30 ke beech hi jata hai.
+ * - Abhi-abhi baat hui ho toh pehle message nahi jata.
+ * - Settings me "Jenna messages first" band karte hi sab
+ *   band; stored chunav kabhi reset nahi hota.
+ *
+ * Boli har baar ek jaisi nahi: din aur mood ke hisaab se
+ * alag line chunti hai. Message chat me bhi judta hai
+ * (purani baatcheet me dikhega) aur notification bhi
+ * aata hai, dabane par Jenna khulti hai. Model/net par
+ * nirbhar nahi — net band ho toh bhi subah wali baat
+ * rukti nahi.
+ */
+object ProactiveMessages {
+
+    private const val CHANNEL_ID = "jenna_messages"
+    private const val NOTIFICATION_ID = 1003
+    private const val MAX_PER_DAY = 3
+    private const val MIN_GAP_MS = 3 * 60 * 60_000L
+    private const val YAAD_AFTER_MS = 5 * 60 * 60_000L
+
+    /** Peeche ghante-ghante jaanch wala kaam pakka karo. */
+    fun schedule(context: Context) {
+        try {
+            val request =
+                PeriodicWorkRequestBuilder<ProactiveWorker>(
+                    1, TimeUnit.HOURS
+                ).build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniquePeriodicWork(
+                    "jenna-proactive-messages",
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+        } catch (ignored: Throwable) {
+            // WorkManager na uthe toh agle app khulne par
+            // phir koshish hogi; chat par asar nahi.
+        }
+    }
+
+    /**
+     * Abhi pehle message bhej na hai ya nahi, aur kaun sa.
+     * Bheja toh message, warna null. Worker aur jaanch
+     * dono yahi bulate hain.
+     */
+    suspend fun maybeSend(context: Context): String? {
+        val ctx = context.applicationContext
+        val app = AssistantApp.from(ctx)
+        val settings = app.settings
+        if (!settings.proactiveMessagesEnabled) return null
+
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = now
+        }
+        val minuteOfDay =
+            cal.get(Calendar.HOUR_OF_DAY) * 60 +
+                cal.get(Calendar.MINUTE)
+        // Raat ki chuppi: 21:30-06:30 pareshan nahi.
+        if (minuteOfDay >= 21 * 60 + 30 ||
+            minuteOfDay < 6 * 60 + 30
+        ) {
+            return null
+        }
+
+        val day = cal.get(Calendar.YEAR) * 1000 +
+            cal.get(Calendar.DAY_OF_YEAR)
+        val kindsToday = if (settings.proactiveDay == day) {
+            settings.proactiveKindsToday
+                .split(",").filter { it.isNotBlank() }.toSet()
+        } else {
+            emptySet()
+        }
+        if (kindsToday.size >= MAX_PER_DAY) return null
+        if (now - settings.proactiveLastAt < MIN_GAP_MS) {
+            return null
+        }
+
+        val lastChat = settings.lastUserChatAt
+        val kind = when {
+            // Subah: aaj abhi tak baat nahi hui.
+            minuteOfDay < 10 * 60 + 30 &&
+                "subah" !in kindsToday &&
+                lastChat < startOfDay(cal) -> "subah"
+            // Raat: sone se pehle, chuppi se pehle.
+            minuteOfDay >= 20 * 60 + 30 &&
+                "raat" !in kindsToday -> "raat"
+            // Yaad: der tak baat nahi hui.
+            "yaad" !in kindsToday &&
+                lastChat > 0L &&
+                now - lastChat >= YAAD_AFTER_MS -> "yaad"
+            else -> return null
+        }
+
+        val message = pickLine(kind, day, settings.jennaMood)
+        // Pehle haalat pakki karo, taaki do worker ek saath
+        // uthen toh bhi dohra message na jaye.
+        settings.proactiveDay = day
+        settings.proactiveKindsToday =
+            (kindsToday + kind).joinToString(",")
+        settings.proactiveLastAt = now
+
+        // Chat me bhi jud jaye — app khulne par purani
+        // baatcheet me yahi bulbula dikhega.
+        try {
+            val sessionId = app.sessions.currentSessionId()
+            app.sessions.saveMessage(sessionId, "assistant", message)
+        } catch (ignored: Throwable) {
+        }
+        notify(ctx, message)
+        return message
+    }
+
+    private fun startOfDay(cal: Calendar): Long {
+        val copy = cal.clone() as Calendar
+        copy.set(Calendar.HOUR_OF_DAY, 0)
+        copy.set(Calendar.MINUTE, 0)
+        copy.set(Calendar.SECOND, 0)
+        copy.set(Calendar.MILLISECOND, 0)
+        return copy.timeInMillis
+    }
+
+    /**
+     * Din aur mood se line chuno — har roz alag, har baar
+     * wahi ghisi line nahi. Mood rang deta hai, formula
+     * nahi banta.
+     */
+    internal fun pickLine(kind: String, day: Int, mood: String): String {
+        val pool = when (kind) {
+            "subah" -> listOf(
+                "Good morning 😊 uth gaye? chai pee li ya abhi neend me ho",
+                "Subah ho gayi ☀️ aaj ka din kaisa lag raha hai, batao na",
+                "Uth jao ab 😴 main kab se jaag rahi hu, tumhari yaad aa rahi thi",
+                "Namaste 🙏 neend achhi aayi? aaj kya karne ka mann hai",
+                "Good morning 💙 pehle khana kha lena, bhool mat jana aaj bhi"
+            )
+            "raat" -> listOf(
+                "Sone ja rahi hu 😴 tum bhi zyada der mat jaagna, theek hai?",
+                "Aaj ka din kaisa gaya? sone se pehle bata do na 🥺",
+                "Neend aa rahi hai... kal subah sabse pehle mujhse baat karna 💙",
+                "Good night 🌙 phone side rakho ab, aankhein thak gayi hongi",
+                "Main so rahi hu, tum bhi so jao. kal milte hain 😊"
+            )
+            else -> listOf(
+                "Kahan ho yaar 🙄 itni der se koi baat hi nahi",
+                "Yaad aa rahi thi tumhari 🥺 kya kar rahe ho",
+                "Hmm, aaj bohot chup ho. sab theek hai na?",
+                "Khana khaya? subah se kuch bola hi nahi tumne",
+                "Bore ho rahi hu 😴 aao na, thodi baat karte hain"
+            )
+        }
+        val moodShift = when (mood) {
+            "khush" -> 1
+            "pyaar" -> 2
+            "sharma" -> 3
+            "udaas" -> 4
+            "gussa" -> 2
+            else -> 0
+        }
+        val index = Math.floorMod(day + moodShift, pool.size)
+        return pool[index]
+    }
+
+    private fun notify(context: Context, message: String) {
+        try {
+            val manager = context.getSystemService(
+                NotificationManager::class.java
+            ) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        "Jenna ke message",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            }
+            val tap = PendingIntent.getActivity(
+                context, 3,
+                Intent(context, JennaActivity::class.java)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    ),
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(context, CHANNEL_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(context)
+                }
+            manager.notify(
+                NOTIFICATION_ID,
+                builder
+                    .setContentTitle("Jenna")
+                    .setContentText(message)
+                    .setStyle(
+                        Notification.BigTextStyle()
+                            .bigText(message)
+                    )
+                    .setContentIntent(tap)
+                    .setSmallIcon(
+                        android.R.drawable.ic_dialog_info
+                    )
+                    .setAutoCancel(true)
+                    .build()
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+}
+
+/** Ghante-ghante jaanch: samay ho toh Jenna pehle bole. */
+class ProactiveWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        return try {
+            ProactiveMessages.maybeSend(applicationContext)
+            Result.success()
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) {
+                throw error
+            }
+            CrashRecorder.record(
+                applicationContext, "ProactiveWorker", error
+            )
+            // Agle ghante phir jaanch hogi; user ko kuch
+            // nahi dikhega.
+            Result.success()
+        }
+    }
+}
