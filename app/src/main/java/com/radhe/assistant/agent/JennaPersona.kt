@@ -562,6 +562,24 @@ object JennaPersona {
             )
             .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\s*$"""), "")
             .replace("\r\n", "\n").replace('\r', '\n')
+        // Note-file wala upari dabba (YAML front matter)
+        // chat me kabhi nahi: jawab "---\ntitle: ...\n---"
+        // se shuru ho toh woh dabba pura kata, asal baat
+        // bachi. Beech wali "---" alag-karne wali line
+        // isse nahi chhuti — dabba sirf bilkul shuru me
+        // aur andar chaabi:mulya wali linein lazmi hain
+        raw = raw.replace(
+            Regex(
+                """(?s)^---[ \t]*\n""" +
+                    """(?:[A-Za-z0-9_-]+[ \t]*:.*\n)+""" +
+                    """---[ \t]*\n?"""
+            ), ""
+        )
+        // :::note wala dabba kinara bhi kachcha na dikhe:
+        // kinare wali line hati, andar ki baat bachi
+        raw = raw.replace(
+            Regex("""(?im)^\s*:::[a-z]*\s*$"""), ""
+        )
         // Gemma wala nakli turn: jawab ke baad
         // "<start_of_turn>user ..." likh kar model khud
         // agla sawaal bana deta tha — waha se sab kata.
@@ -1096,6 +1114,15 @@ object JennaPersona {
         // Heading aur quote wale nishaan hatao
         out = out.replace(Regex("(?m)^#{1,6}\\s+"), "")
             .replace(Regex("(?m)^>\\s?"), "")
+            // GitHub wala chetaavni label ("> [!NOTE]")
+            // quote hatne ke baad akela reh jata tha —
+            // label hata, baat bachi
+            .replace(
+                Regex(
+                    """(?im)^\s*\[!(note|tip|important|""" +
+                        """warning|caution)\]\s*"""
+                ), ""
+            )
         // HTML kachcha na dikhe: <br> nayi line, baaki
         // saada tag hatao (model kabhi <b>..</b> bhej deta hai)
         // Band dabbe wale tag (iframe/video/audio/form)
@@ -1453,7 +1480,15 @@ object JennaPersona {
         "pakaa diya tumne", "bore kar diya tumne",
         "you are so annoying", "you're so annoying",
         "stop annoying me", "you are annoying",
-        "दिमाग मत खाओ", "जान मत खाओ", "पका दिया तुमने"
+        "दिमाग मत खाओ", "जान मत खाओ", "पका दिया तुमने",
+        // Jhooth/dhokha wala ilzaam bhi wahi kadwa
+        // lecture hai — halki narazgi theek hai, yeh
+        // kabhi nahi
+        "jhooth bolte ho", "jhoothe ho tum",
+        "dhokha diya tumne", "tumne dhokha diya",
+        "you are lying", "you're lying",
+        "you lied to me", "stop lying",
+        "झूठ बोलते हो", "धोखा दिया तुमने"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1548,6 +1583,11 @@ object JennaPersona {
                 raw.contains("घर पहुँच गया") ||
                     raw.contains("घर पहुंच गया") ->
                     "अच्छा, खाना खाया तुमने?"
+                raw.contains("बाज़ार जा रहा") ||
+                    raw.contains("बाजार जा रहा") ->
+                    "अच्छा, मेरे लिए कुछ लाना मत भूलना 😊 ध्यान से जाना"
+                raw.contains("पेट भर गया") ->
+                    "अच्छा, अब आराम करो थोड़ी देर 😊"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -1923,6 +1963,18 @@ object JennaPersona {
                 t.contains("school ja raha") ||
                 t.contains("college ja raha") ->
                 "acha jao 😊 dhyaan se jaana, pahuch ke bata dena"
+            // Bazaar/pet-bhar/neend-khul wali roz ki baat
+            // par bhi garam jawab, thanda "hmm, batao" nahi
+            t.contains("bazaar ja raha") ||
+                t.contains("market ja raha") ||
+                t.contains("bazar ja raha") ->
+                "acha, mere liye kuch laana mat bhoolna 😊 dhyaan se jaana"
+            t.contains("pet bhar gaya") ||
+                t.contains("pet bhar gya") ->
+                "acha, ab aaram karo thodi der 😊"
+            t.contains("neend khul gayi") ||
+                t.contains("aankh khul gayi") ->
+                "acha, chai pee lo, neend bhaag jayegi 😊"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

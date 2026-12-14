@@ -7317,3 +7317,46 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 185. YAML/::: dabba + [!NOTE] leak, jhooth-dhokha jaal (2026-12-15 03:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Note-file wala upari dabba leak nahi:** jawab
+  `--- title: ... ---` (YAML front matter) se shuru
+  ho toh dabba pura kata, asal baat bachi. Beech
+  wali `---` line aur bina-chaabi wala dabba
+  surakshit — dabba sirf bilkul shuru me, andar
+  chaabi:mulya linein lazmi.
+- **:::note dabba kinara saaf:** kinare wali line
+  hati, andar ki baat bachi.
+- **GitHub chetaavni label leak nahi:** `> [!NOTE]`
+  quote hatne ke baad akela reh jata tha — label
+  hata, baat bachi (NOTE/TIP/WARNING aadi).
+- **Jhooth/dhokha lecture jaal me:** "jhooth bolte
+  ho / dhokha diya tumne" aur angrezi "you are
+  lying / stop lying" + Devanagari roop — chhoti
+  baat par pura natural jawab, lambe sawal par
+  sirf woh vaakya kat-ta hai, sahi jawab bacha.
+- **Bazaar/pet-bhar/neend-khul fallback:** bazaar
+  ja raha, pet bhar gaya, neend/aankh khul gayi
+  + Devanagari बाज़ार/पेट भर गया — garam jawab,
+  thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 19/19 pass
+(YAML dabba + beech-separator/bina-chaabi suraksha,
+::: dabba, [!NOTE]/[!WARNING] label, lecture
+chhoti/lambi/angrezi/Devanagari, naye fallback,
+purane namune). Saari 87 Kotlin files standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars) compile — exit 0, 815 classes,
+sirf purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
