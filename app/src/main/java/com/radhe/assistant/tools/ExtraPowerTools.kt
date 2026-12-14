@@ -14,6 +14,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.ByteArrayInputStream
 import java.io.File
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.UrlGuard
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,7 +70,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
         // ke peeche ka hissa bina dekhe chal sakta tha.
         // Seema se bada code run() mana karta hai.
         return "Run this JavaScript (no network/files)?\n\n" +
-            code.take(MAX_CODE_CHARS)
+            BoundedRead.takeSafe(code, MAX_CODE_CHARS)
     }
 
     override suspend fun run(argsJson: String): String {
@@ -125,12 +127,13 @@ class JavascriptRunTool(private val context: Context) : Tool {
         """.trimIndent()
         return try {
             val result = runInWebView(wrapped, timeoutSec * 1000)
-            result.take(12_000)
+            BoundedRead.takeSafe(result, 12_000)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
             "JavaScript nahi chala: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
     }
 
@@ -140,6 +143,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
     ): String = suspendCancellableCoroutine { cont ->
         val mainHandler = Handler(Looper.getMainLooper())
         val finished = AtomicBoolean(false)
+        val evaluated = AtomicBoolean(false)
         var webView: WebView? = null
 
         fun finish(text: String) {
@@ -209,14 +213,20 @@ class JavascriptRunTool(private val context: Context) : Tool {
                         view: WebView?,
                         url: String?
                     ) {
+                        // onPageFinished do baar aaye toh code
+                        // do baar nahi chalega.
+                        if (!evaluated.compareAndSet(false, true)) return
                         try {
                             view?.evaluateJavascript(script, null)
                         } catch (error: Throwable) {
                             mainHandler.removeCallbacks(timeout)
                             finish(
                                 "JavaScript nahi chala: " +
-                                    (error.message
-                                        ?: error.javaClass.simpleName)
+                                    CrashRecorder.cleanMessage(
+                                        error.message
+                                    ).ifBlank {
+                                        error.javaClass.simpleName
+                                    }
                             )
                         }
                     }
@@ -229,7 +239,8 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 mainHandler.removeCallbacks(timeout)
                 finish(
                     "JavaScript sandbox nahi khula: " +
-                        (error.message ?: error.javaClass.simpleName)
+                        CrashRecorder.cleanMessage(error.message)
+                            .ifBlank { error.javaClass.simpleName }
                 )
             }
         }
@@ -350,7 +361,8 @@ class RecordAudioTool(private val context: Context) : Tool {
             }
             part.delete()
             "Recording nahi hui: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
     }
 }
@@ -385,10 +397,10 @@ class DownloadFileTool(private val context: Context) : Tool {
         // run() imaandari se mana karta hai.
         return "Download this file into the workspace" +
             (if (path.isNotBlank()) {
-                " as " + path.take(MAX_PATH_CHARS)
+                " as " + BoundedRead.takeSafe(path, MAX_PATH_CHARS)
             } else {
                 ""
-            }) + ":\n" + url.take(MAX_URL_CHARS)
+            }) + ":\n" + BoundedRead.takeSafe(url, MAX_URL_CHARS)
     }
 
     override suspend fun run(argsJson: String): String =
@@ -405,7 +417,9 @@ class DownloadFileTool(private val context: Context) : Tool {
             if (!url.startsWith("https://", ignoreCase = true)) {
                 return@withContext "Sirf https pata chalega — " +
                     "yeh pata surakshit nahi hai: " +
-                    url.take(200)
+                    BoundedRead.takeSafe(
+                        CrashRecorder.cleanMessage(url), 200
+                    )
             }
             val workspace = Workspace(context)
             val client = OkHttpClient.Builder()
@@ -431,7 +445,10 @@ class DownloadFileTool(private val context: Context) : Tool {
                     // thi, aur redirect par bhi yahi chalti hai.
                     if (!UrlGuard.isPublicHttpUrl(url)) {
                         finalText = "Yeh pata ghar/local network " +
-                            "ka lagta hai — download mana hai: $url"
+                            "ka lagta hai — download mana hai: " +
+                            BoundedRead.takeSafe(
+                                CrashRecorder.cleanMessage(url), 200
+                            )
                         break
                     }
                     // Ek koshish: ya redirect ka naya pata,
@@ -467,7 +484,8 @@ class DownloadFileTool(private val context: Context) : Tool {
                 throw error
             } catch (error: Throwable) {
                 "Download nahi hua: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
             }
         }
 
@@ -614,7 +632,9 @@ class DownloadFileTool(private val context: Context) : Tool {
                 return null to "File save nahi hui — dobara " +
                     "koshish karo."
             }
-            val type = body.contentType()?.toString() ?: "unknown"
+            val type = BoundedRead.takeSafe(
+                body.contentType()?.toString() ?: "unknown", 100
+            )
             return null to "Download ho gaya: " +
                 "${workspace.relative(target)} " +
                 "(${total / 1024} KB, $type)."

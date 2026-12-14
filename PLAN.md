@@ -5705,3 +5705,41 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 148. Tasveer/download/recording/JS jaal (v152, 2026-12-14 12:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(ExtraPowerTools/ImageTools).
+
+- **Galti sandesh rahasya-saaf**: tasveer server ki galti,
+  download ka pata (query me token ho sakta tha), JS/
+  recording/download ki `error.message` seedha chat me
+  jati thi — ab wahi cleanMessage jaal, khaali ho toh
+  class naam. Download ke content-type par bhi seema.
+- **Anumati dabba seema-band**: tasveer prompt seema (4k)
+  se bada ho toh dabbe me lakhon akshar bharte the, jabki
+  run() use mana karta tha — ab kata hua + kul ginati +
+  "chalega nahi" saaf. Model naam 200 seema (dabba +
+  run dono, saaf mana), show_image naam 300 seema.
+- **Cancel jaal**: tasveer/show_image me
+  CancellationException aam galti ban kar nigal jati thi —
+  ab wapas phenki jati hai.
+- **JS code do baar**: onPageFinished do baar aaye toh
+  sandbox code dobara chal sakta tha — ab ek hi baar
+  (evaluated jaal). Kataav par emoji jodi nahi tootti
+  (takeSafe) — JS natija/code, download pata/raasta.
+- versionCode 152 / 0.152.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 739 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

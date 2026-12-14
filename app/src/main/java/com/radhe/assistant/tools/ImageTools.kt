@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.providers.ProviderKind
@@ -13,6 +14,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -58,14 +60,27 @@ class ImageGenerateTool(
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val model = ToolArgs.string(args, "model").trim()
-            .ifBlank { settings.imageModel.trim() }
-            .ifBlank { "(model set nahi)" }
+        val model = BoundedRead.takeSafe(
+            ToolArgs.string(args, "model").trim()
+                .ifBlank { settings.imageModel.trim() }
+                .ifBlank { "(model set nahi)" },
+            MAX_MODEL_CHARS
+        )
         val size = ToolArgs.string(args, "size").trim()
             .takeIf { it in SIZES } ?: "1024x1024"
+        val prompt = ToolArgs.string(args, "prompt").trim()
+        // Seema se bada prompt run() mana karta hai — dabbe
+        // me lakhon akshar bharne ka koi matlab nahi; kul
+        // ginati saaf dikhti hai taaki chhupa kuch na rahe.
+        val shown = BoundedRead.takeSafe(prompt, MAX_PROMPT_CHARS) +
+            if (prompt.length > MAX_PROMPT_CHARS) {
+                "\n… (kul ${prompt.length} akshar, seema " +
+                    "$MAX_PROMPT_CHARS — itna lamba chalega nahi)"
+            } else {
+                ""
+            }
         return "Tasveer banani hai (model: $model, size: $size) — " +
-            "kharcha lag sakta hai:\n\n" +
-            ToolArgs.string(args, "prompt").trim()
+            "kharcha lag sakta hai:\n\n" + shown
     }
 
     override suspend fun run(argsJson: String): String =
@@ -89,7 +104,12 @@ class ImageGenerateTool(
                     "provider par banti hai."
             }
             val model = ToolArgs.string(args, "model").trim()
-                .ifBlank { snap.imageModel }
+                .ifBlank { snap.imageModel.trim() }
+            if (model.length > MAX_MODEL_CHARS) {
+                return@withContext "Model ka naam hadd se lamba " +
+                    "hai (${model.length} akshar, seema " +
+                    "$MAX_MODEL_CHARS) — sahi naam batao."
+            }
             if (model.isBlank()) {
                 return@withContext "Tasveer wala model set nahi hai. " +
                     "Settings me 'Tasveer model' bharo, ya model ka " +
@@ -115,8 +135,12 @@ class ImageGenerateTool(
                 val bytes = http.newCall(builder.build()).execute().use { response ->
                     val text = BoundedRead.text(response.body, 24_000_000)
                     if (!response.isSuccessful) {
+                        // Server galti me key/token ghuma kar
+                        // aa sakta hai — rahasya-saaf jaal.
                         return@withContext "Server ne ${response.code} diya: " +
-                            text.take(300)
+                            BoundedRead.takeSafe(
+                                CrashRecorder.cleanMessage(text), 300
+                            )
                     }
                     extractImageBytes(text)
                 } ?: return@withContext "Server ke jawab me tasveer nahi mili."
@@ -148,9 +172,12 @@ class ImageGenerateTool(
                 }
                 "Tasveer ban gayi: images/${file.name} " +
                     "(${bytes.size / 1024} KB). show_image se dikha do."
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 "Tasveer nahi bani: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
             }
         }
 
@@ -229,6 +256,7 @@ class ImageGenerateTool(
     companion object {
         private val SIZES = setOf("1024x1024", "1792x1024", "1024x1792")
         private const val MAX_PROMPT_CHARS = 4_000
+        private const val MAX_MODEL_CHARS = 200
         private const val MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
         private val http: OkHttpClient by lazy {
@@ -279,14 +307,18 @@ class ShowImageTool(private val context: Context) : Tool {
     override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
-        "Tasveer dikhani hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        "Tasveer dikhani hai: " + BoundedRead.takeSafe(
+            ToolArgs.string(ToolArgs.parse(argsJson), "name").trim(),
+            300
+        )
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
             val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
                 .trim().substringAfterLast('/').substringAfterLast('\\')
-            if (raw.isEmpty()) return@withContext "name khaali hai."
+            if (raw.isEmpty() || raw.length > 300) {
+                return@withContext "Tasveer nahi mili."
+            }
             val dir = File(context.filesDir, "workspace/images")
             val file = try {
                 File(dir, raw).canonicalFile
@@ -304,9 +336,12 @@ class ShowImageTool(private val context: Context) : Tool {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
                 "Tasveer screen par dikha di: ${file.name}"
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 "Tasveer nahi khuli: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
             }
         }
 }
