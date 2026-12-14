@@ -8,6 +8,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.kanban.KanbanStore
 
@@ -94,10 +95,31 @@ class KanbanActivity : Activity() {
             setOnClickListener {
                 try {
                     val title = titleInput.text.toString().trim()
-                    if (title.isNotBlank()) {
-                        KanbanStore.add(this@KanbanActivity, title, "", "todo")
-                        titleInput.setText("")
-                        refresh()
+                    if (title.length > 200) {
+                        // Store 200 par kaat deta hai — chup-chaap
+                        // kata card nahi; likha waisa hi rahega.
+                        Toast.makeText(
+                            this@KanbanActivity,
+                            "Card ka naam 200 akshar se chhota rakho",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else if (title.isNotBlank()) {
+                        val added = KanbanStore.add(
+                            this@KanbanActivity, title, "", "todo"
+                        )
+                        if (added != null) {
+                            titleInput.setText("")
+                            refresh()
+                        } else {
+                            // Board bhara/likhai fail: likha hua
+                            // mitana nahi, wajah saaf bolo.
+                            Toast.makeText(
+                                this@KanbanActivity,
+                                "Card nahi laga — board bhara hai " +
+                                    "ya likhai fail hui",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 } catch (error: Throwable) {
                     CrashRecorder.record(this@KanbanActivity, "kanban add", error)
@@ -153,7 +175,16 @@ class KanbanActivity : Activity() {
                                 "doing" -> "done"
                                 else -> "todo"
                             }
-                            KanbanStore.move(this@KanbanActivity, card.id, next)
+                            val moved = KanbanStore.move(
+                                this@KanbanActivity, card.id, next
+                            )
+                            if (moved == null) {
+                                Toast.makeText(
+                                    this@KanbanActivity,
+                                    "Card nahi hila — likhai fail hui",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                             refresh()
                         } catch (error: Throwable) {
                             CrashRecorder.record(

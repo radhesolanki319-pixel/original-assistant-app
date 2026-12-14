@@ -542,7 +542,10 @@ class ChatActivity : Activity() {
             intent.removeExtra(EXTRA_PREFILL)
             intent.removeExtra(EXTRA_INTERNAL_TOKEN)
             if (!prefill.isNullOrBlank() && command.isNullOrBlank()) {
-                appendToInput(prefill)
+                // Prefill bahar ki app se bhi aa sakta hai —
+                // command wali hi 8,000 seema, dabba lakhon
+                // akshar se atke nahi.
+                appendToInput(prefill.take(8000))
                 input.requestFocus()
                 return
             }

@@ -5500,3 +5500,44 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 143. Board/Powers jhoothi khabar band + prefill seema (v147, 2026-12-14 07:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(AgentEngine/KanbanActivity/NavBar/JennaWidget/ApprovalUi/
+HomeActivity/PowersActivity — baakiyon me pakki galti nahi mili).
+
+- **Board card fail par likha mit jata tha**
+  (`ui/KanbanActivity.kt`): `add()` ka null natija dekha hi
+  nahi jata tha — board bhara (500, koi "Ho gaya" nahi) ya
+  likhai fail ho toh bhi dabba khaali ho jata, user ka likha
+  kho jata aur khabar bhi nahi. Ab safal ho tabhi dabba
+  khaali, fail par likha waisa hi + wajah. 200 akshar se
+  lamba naam chup-chaap katne ke bajaye saaf mana. Card
+  hilna fail ho toh bhi khabar.
+- **Powers switch jhootha ON/OFF bolta tha**
+  (`ui/PowersActivity.kt`, `core/SettingsStore.kt`):
+  `setPowerEnabled` galti nigal leta tha aur screen bina
+  jaanche "ON/OFF" toast dikhati thi. Ab likhai ka asal
+  natija (commit) jaancha jata hai; fail ho toh switch
+  purani haalat par wapas (reverting jaal — listener loop
+  nahi) aur "save nahi hua" khabar.
+- **Bahari prefill bina seema** (`ui/ChatActivity.kt`):
+  wake command 8,000 par kata tha, par prefill extra (bahar
+  ki app bhi bhej sakti hai) lakhon akshar dabbe me bhar
+  sakta tha. Ab wahi 8,000 seema.
+- versionCode 147 / 0.147.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — exit 0, 738 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

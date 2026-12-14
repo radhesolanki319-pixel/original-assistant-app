@@ -724,13 +724,15 @@ class SettingsStore(context: Context) {
         true
     }
 
-    fun setPowerEnabled(powerId: String, enabled: Boolean) {
+    /** Sach = likh gaya. Switch jhootha ON/OFF na bole,
+     *  isliye caller natija jaanch sakta hai. */
+    fun setPowerEnabled(powerId: String, enabled: Boolean): Boolean =
         try {
             prefs.edit().putBoolean(KEY_POWER_PREFIX + powerId, enabled)
-                .apply()
+                .commit()
         } catch (ignored: Throwable) {
+            false
         }
-    }
 
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
     var jennaMood: String

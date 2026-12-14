@@ -161,18 +161,40 @@ class PowersActivity : Activity() {
                     settings.isPowerEnabled(power.id)
                 isEnabled = power.available
                 contentDescription = power.title
-                setOnCheckedChangeListener { _, checked ->
+                var reverting = false
+                setOnCheckedChangeListener { toggle, checked ->
+                    if (reverting) return@setOnCheckedChangeListener
                     try {
-                        settings.setPowerEnabled(power.id, checked)
-                        Toast.makeText(
-                            this@PowersActivity,
-                            if (checked) {
-                                "${power.title}: ON"
-                            } else {
-                                "${power.title}: OFF"
-                            },
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        val saved = settings.setPowerEnabled(
+                            power.id, checked
+                        ) && settings.isPowerEnabled(power.id) == checked
+                        if (saved) {
+                            Toast.makeText(
+                                this@PowersActivity,
+                                if (checked) {
+                                    "${power.title}: ON"
+                                } else {
+                                    "${power.title}: OFF"
+                                },
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            // Likhai fail: switch wapas purani
+                            // haalat par; reverting jaal listener
+                            // ko dobara save karne se rokta hai
+                            // (warna fail par ulta-seedha loop).
+                            reverting = true
+                            try {
+                                toggle.isChecked = !checked
+                            } finally {
+                                reverting = false
+                            }
+                            Toast.makeText(
+                                this@PowersActivity,
+                                "${power.title}: badlav save nahi hua",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     } catch (ignored: Throwable) {
                     }
                 }
