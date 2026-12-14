@@ -385,18 +385,16 @@ class AssistantAgent(
                         fullText.isBlank()
                     ) {
                         throw ModelCallException(
-                            "Yeh model tasveer nahi dekh paya " +
-                                "(server ne mana kiya). Settings me " +
-                                "tasveer dekhne wala model chuno, " +
-                                "phir tasveer phir bhejo. Asal " +
-                                "wajah: " + message.take(200)
+                            "arre, yeh tasveer mujhse khul nahi rahi 🥺 " +
+                                "Settings me tasveer dekhne wala " +
+                                "model chuno na, fir phir bhejo"
                         )
                     }
                     throw error
                 }
                 roundToolSpecs = emptyList()
                 emptyRetryDone = true
-                onStatus("Tool suchi par server atka, saada tareeke se phir koshish karti hu…")
+                onStatus("ruk, ek baar aur try karti hu…")
                 try {
                     streamWithBackupKey(
                         snap, messages, roundToolSpecs, onStatus
@@ -408,11 +406,9 @@ class AssistantAgent(
                             "HTTP 422" in retryMessage)
                     ) {
                         throw ModelCallException(
-                            "Yeh model tasveer nahi dekh paya " +
-                                "(server ne mana kiya). Settings me " +
-                                "tasveer dekhne wala model chuno, " +
-                                "phir tasveer phir bhejo. Asal " +
-                                "wajah: " + retryMessage.take(200)
+                            "arre, yeh tasveer mujhse khul nahi rahi 🥺 " +
+                                "Settings me tasveer dekhne wala " +
+                                "model chuno na, fir phir bhejo"
                         )
                     }
                     throw retryError
@@ -439,7 +435,7 @@ class AssistantAgent(
             ) {
                 emptyRetryDone = true
                 roundToolSpecs = emptyList()
-                onStatus("Khaali jawab aaya, saada tareeke se phir koshish karti hu…")
+                onStatus("hmm, ruk ek second…")
                 continue
             }
 
@@ -465,8 +461,7 @@ class AssistantAgent(
                             "ruk gayi — aakhri kadam abhi pura nahi " +
                             "hua. \"Aage badho\" bolo toh jaari karungi.)"
                     answer.isEmpty() ->
-                        "Model ne khaali jawab diya. Ek baar phir koshish karo, " +
-                            "ya Settings me model jaancho."
+                        "arre, jawab atak gaya 🥺 ek baar phir bolo na"
                     else -> answer
                 }
                 sessions.saveMessage(sessionId, ROLE_ASSISTANT, finalText)
@@ -498,7 +493,7 @@ class AssistantAgent(
                     attemptedTools.add(toolCall.name)
                 }
                 val toolResult = if (!toolCall.argumentsValid) {
-                    onStatus("Ek kaam ke vivaran kharab aaye, sahi tareeke se phir maang rahi hu…")
+                    onStatus("ruk, dekh rahi hu…")
                     toolCall.invalidArgsResult()
                 } else {
                     runToolQuietly(toolCall.name, toolCall.argumentsJson, onStatus)
@@ -652,7 +647,7 @@ class AssistantAgent(
             return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
         }
 
-        onStatus("Purani baat ka saar bana rahi hu…")
+        onStatus("purani baat yaad kar rahi hu…")
         // Taaza saar: cache sahi ho toh purana saar + seema ke
         // baad ki baat (khidki se bahar gayi baat saar se
         // gayab nahi hogi); warna poora purana hissa.
@@ -1051,7 +1046,7 @@ class AssistantAgent(
                         listOf("HTTP 500", "HTTP 502",
                             "HTTP 503", "HTTP 504").any { it in message })
                 if (!retryable) throw error
-                onStatus("Server atka hai, thodi der me phir koshish karti hu…")
+                onStatus("thoda atak gaya hai, ruk…")
                 delay(if (attempt == 1) 2_000L else 5_000L)
             }
         }
@@ -1075,7 +1070,7 @@ class AssistantAgent(
                 } catch (ignored: Throwable) {
                     name
                 }
-                onStatus("Anumati ka intezaar hai…")
+                onStatus("tumhari haan ka intezaar hai…")
                 val allowed = ApprovalGate.request(
                         "Permission needed", summary, toolKey = if (tool.rememberApproval) name else null
                     )
