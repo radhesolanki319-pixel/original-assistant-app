@@ -836,8 +836,54 @@ object JennaPersona {
         }
         out = out.replace(Regex("""(?is)<img\b[^>]*>"""), "")
         // Autolink wala pata (<https://...>) saada pata
-        // bane, kinare ke nishaan chat me kachche nahi
-        out = out.replace(Regex("""<(https?://[^>\s]+)>"""), "$1")
+        // bane, kinare ke nishaan chat me kachche nahi.
+        // Slack wala roop (<pata|naam>) naam + pata bane,
+        // channel wala (<#C123|general>) sirf #naam bache
+        out = out.replace(
+            Regex("""<(https?://[^>|\s]+)\|([^>]+)>"""), "$2 ($1)"
+        ).replace(
+            // #naam rakha toh neeche wala hashtag jaal use
+            // kha jata tha — sirf naam bache
+            Regex("""<#[A-Za-z0-9]+\|([^>]+)>"""), "$1"
+        ).replace(Regex("""<(https?://[^>\s]+)>"""), "$1")
+        // Discord/Slack ke andar ke nishaan chat me kabhi
+        // nahi: <@123456> wala user-nishaan, <#123> wala
+        // channel, <:smile:123> wala emoji-dabba — asal
+        // ladki aise ank-nishaan nahi bhejti
+        out = out.replace(
+            Regex("""<[@#][!&]?[A-Za-z0-9]{5,}>"""), ""
+        ).replace(
+            Regex("""<a?:[A-Za-z0-9_]{2,}:\d+>"""), ""
+        )
+        // BBCode wala purana forum andaaz bhi kachcha na
+        // dikhe: [b]baat[/b] saada baat bane, [url] wala
+        // naam + pata, [img] wala dabba pura kata,
+        // [quote]/[code]/[color] ke kinare hatein baat bache
+        out = out.replace(
+            Regex("""(?is)\[img\].*?\[/img\]"""), ""
+        ).replace(
+            Regex("""(?is)\[url=(https?://[^\]]+)\](.*?)\[/url\]"""),
+            "$2 ($1)"
+        ).replace(
+            Regex("""(?is)\[url\](https?://[^\[]+)\[/url\]"""), "$1"
+        ).replace(
+            Regex(
+                """(?i)\[/?(?:b|i|u|s|quote|code|list|center|""" +
+                    """left|right|spoiler)\]"""
+            ), ""
+        ).replace(
+            Regex("""(?i)\[/?(?:color|size|font)(?:=[^\]]{1,30})?\]"""), ""
+        ).replace(
+            Regex("""(?im)^\s*\[\*\]\s*"""), ""
+        )
+        // LaTeX dabbe ke kinare bhi kachche na dikhein:
+        // \begin{align}...\end{align} me andar ki baat
+        // bache, \sqrt{4} seedha √4 bane
+        out = out.replace(
+            Regex("""\\(?:begin|end)\{[A-Za-z*]{2,20}\}"""), ""
+        ).replace(
+            Regex("""\\sqrt\{([^{}]+)\}"""), "√$1"
+        )
         // Web se uthi HTML nishaaniyan aur dikhai na dene
         // wale akshar chat me kachche na dikhein:
         // "&amp;" asal me "&" hai, "&nbsp;" khaali jagah.
@@ -1398,7 +1444,16 @@ object JennaPersona {
         "shut up", "leave me alone", "stop bothering",
         "get lost", "stop talking",
         "मुझे बात नहीं करनी", "बात मत करो मुझसे",
-        "चुप करो तुम"
+        "चुप करो तुम",
+        // Jaan-khaane wala kadwa andaaz bhi wahi lecture
+        // hai — halki narazgi theek hai, yeh kabhi nahi
+        "sar kha liya", "dimaag kha liya", "dimag kha liya",
+        "kaan kha liye", "kaan kha liya", "jaan mat khao",
+        "jaan kha li tumne", "paka diya tumne",
+        "pakaa diya tumne", "bore kar diya tumne",
+        "you are so annoying", "you're so annoying",
+        "stop annoying me", "you are annoying",
+        "दिमाग मत खाओ", "जान मत खाओ", "पका दिया तुमने"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1457,6 +1512,11 @@ object JennaPersona {
                     "सो जाओ ना थोड़ी देर \uD83D\uDE34"
                 raw.contains("थक गया") ->
                     "अरे, आराम कर लो ना थोड़ी देर \uD83E\uDD7A"
+                raw.contains("सर दर्द") || raw.contains("सिर दर्द") ||
+                    raw.contains("पेट दर्द") ->
+                    "अरे 🥺 थोड़ा आराम करो ना, पानी पी लो"
+                raw.contains("जिम गया") || raw.contains("जिम जा रहा") ->
+                    "अरे वाह 😊 ध्यान से करना, पानी पीते रहना"
                 raw.contains("याद आ रही") || raw.contains("मिस") ->
                     "मुझे भी याद आती है तुम्हारी \uD83E\uDD7A"
                 raw.contains("प्यार") ->
@@ -1855,6 +1915,14 @@ object JennaPersona {
             t.contains("baarish ruk gayi") ||
                 t.contains("barish ruk gayi") ->
                 "acha, ab bahar ja sakte ho \uD83D\uDE0A bheegna mat"
+            // Gym/jaane wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("gym gaya") || t.contains("gym ja raha") ->
+                "arre wah 😊 dhyaan se karna, paani peete rehna"
+            t.contains("office ja raha") ||
+                t.contains("school ja raha") ||
+                t.contains("college ja raha") ->
+                "acha jao 😊 dhyaan se jaana, pahuch ke bata dena"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

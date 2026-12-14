@@ -7272,3 +7272,48 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 184. BBCode/Discord-nishaan leak + jaan-khaao jaal (2026-12-15 03:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **BBCode leak nahi:** [b]/[i]/[quote]/[code] ke
+  kinare hate, baat bachi; [url=...]naam[/url] naam +
+  pata bana; [img] dabba pura kata; [color]/[size]
+  band wala kinara bhi kata (namuna parakh me pakda).
+- **Discord/Slack nishaan leak nahi:** <@123456>
+  user-nishaan, <#123> channel, <:smile:123>
+  emoji-dabba kata; Slack <#C123|general> sirf naam
+  bacha (#naam rakha toh hashtag jaal kha jata tha —
+  parakh me pakda), <pata|naam> naam + pata bana.
+- **LaTeX dabba kinara saaf:** \begin{align}...
+  \end{align} me baat bachi, \sqrt{4} seedha √4.
+- **Jaan-khaao lecture jaal me:** "sar/dimaag kha
+  liya, kaan kha liye, jaan mat khao, paka diya
+  tumne" aur angrezi "you are so annoying / stop
+  annoying me" + Devanagari roop — chhoti baat par
+  pura natural jawab, lambe sawal par sirf woh
+  vaakya kat-ta hai, sahi jawab bacha.
+- **Gym/jaane fallback:** gym gaya/ja raha, office/
+  school/college ja raha + Devanagari सर दर्द/पेट
+  दर्द/जिम — garam jawab, thanda "hmm, batao" nahi.
+  (Sir dard/thak gaya/pahuch gaya wale pehle se the,
+  dohre nahi jode.)
+
+**Jaanch:** namuna parakh standalone 28/28 pass
+(BBCode band+khula, Discord/Slack nishaan, LaTeX,
+lecture chhoti/lambi/angrezi, naye fallback, purane
+namune, aam bracket/ank suraksha). Saari 87 Kotlin
+files standalone kotlinc (JDK 21, -Xmx2560m,
+android-34, .compile-jars) compile — exit 0,
+815 classes, sirf purani warnings. Saaf key grep:
+0 hits (2 hits SecretGuard ke pakad-niyam hain).
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
