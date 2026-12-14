@@ -561,6 +561,9 @@ object JennaPersona {
                 ), ""
             )
             .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\s*$"""), "")
+            // ~~~ wala fence bhi wahi hai, warna "~~~python"
+            // akela chat me reh jata tha
+            .replace(Regex("""(?m)^~~~[a-zA-Z0-9_-]*\s*$"""), "")
             .replace("\r\n", "\n").replace('\r', '\n')
         // Note-file wala upari dabba (YAML front matter)
         // chat me kabhi nahi: jawab "---\ntitle: ...\n---"
@@ -610,6 +613,42 @@ object JennaPersona {
             Regex("""\[\[[^\]|]{1,80}\|([^\]]{1,80})\]\]"""), "$1"
         ).replace(
             Regex("""\[\[([^\]|]{1,80})\]\]"""), "$1"
+        )
+        // AsciiDoc/Textile/DokuWiki ke kinare bhi kachche
+        // na dikhein: include/image wali line poori kati,
+        // link wala naam + pata bacha, "== Heading" aur
+        // "h1. Heading" ka kinara hata baat bachi,
+        // "====== baat ======" sirf baat, //tedha// saada
+        // baat. Aam pata (https://) isse nahi chhuta —
+        // tedhe wale niyam ke peeche colon/slash mana hai
+        raw = raw.replace(
+            Regex(
+                """(?im)^\s*(?:include|image|video|audio)::.*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)\blink:(https?://[^\s\[]+)\[([^\]]{1,80})\]"""
+            ), "$2 ($1)"
+        ).replace(
+            Regex(
+                """(?<!\()(https?://[^\s\[]+)\[([^\]]{1,80})\]"""
+            ), "$2 ($1)"
+        ).replace(
+            Regex("""(?i)"([^"\n]{1,80})":(https?://\S+)"""),
+            "$1 ($2)"
+        ).replace(
+            Regex("""(?m)^[ \t]*={2,6}[ \t]*(.+?)[ \t]*={2,6}[ \t]*$"""),
+            "$1"
+        ).replace(
+            Regex("""(?m)^={2,6}[ \t]+"""), ""
+        ).replace(
+            Regex("""(?im)^\s*(?:h[1-6]|p|bq)\.[ \t]+"""), ""
+        ).replace(
+            Regex("""(?m)^\s*(?:_{4,}|\.{4,}|-{4,})\s*$"""), ""
+        ).replace(
+            Regex(
+                """(?<![\w:/])//(\S(?:[^/\n]*\S)?)//(?![\w/])"""
+            ), "$1"
         )
         // Gemma wala nakli turn: jawab ke baad
         // "<start_of_turn>user ..." likh kar model khud
@@ -1144,7 +1183,9 @@ object JennaPersona {
             )
         // Heading aur quote wale nishaan hatao
         out = out.replace(Regex("(?m)^#{1,6}\\s+"), "")
-            .replace(Regex("(?m)^>\\s?"), "")
+            // Ghusaa hua quote ("> > baat") me dusra nishaan
+            // reh jata tha — saare kinare ek saath hatein
+            .replace(Regex("(?m)^(?:>\\s?)+"), "")
             // GitHub wala chetaavni label ("> [!NOTE]")
             // quote hatne ke baad akela reh jata tha —
             // label hata, baat bachi
@@ -1528,7 +1569,19 @@ object JennaPersona {
         "chor ho tum",
         "you cheated me", "can't trust you",
         "cannot trust you",
-        "धोखेबाज़ हो", "भरोसा तोड़ दिया"
+        "धोखेबाज़ हो", "भरोसा तोड़ दिया",
+        // Mazaak-udaane/bewakoof-banaane wala ilzaam bhi
+        // wahi kadwa lecture hai — halki narazgi theek
+        // hai, yeh kabhi nahi
+        "mazaak uda rahe", "mazak uda rahe",
+        "has rahe ho mujh par", "mujh par has rahe",
+        "bewakoof bana rahe", "bewakoof mat banao",
+        "chalaki mat karo", "hoshiyaari mat dikhao",
+        "hoshiyari mat dikhao",
+        "don't mock me", "stop laughing at me",
+        "don't fool me", "stop making fun of me",
+        "मज़ाक उड़ा रहे", "मजाक उड़ा रहे",
+        "बेवकूफ़ बना रहे", "बेवकूफ बना रहे"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1633,6 +1686,12 @@ object JennaPersona {
                     "अरे, अंधेरे में बैठे हो? फोन की लाइट जला लो 🥺"
                 raw.contains("भीग गया") ->
                     "अरे, कपड़े बदल लो जल्दी, सर्दी लग जाएगी 🥺"
+                raw.contains("कपड़े धो") ||
+                    raw.contains("बर्तन धो") ->
+                    "अरे वाह 😊 अब थोड़ा आराम कर लो"
+                raw.contains("खाना ऑर्डर") ||
+                    raw.contains("ऑर्डर किया") ->
+                    "अच्छा, क्या मंगाया? 😊"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2034,6 +2093,20 @@ object JennaPersona {
             t.contains("so ke utha") ||
                 t.contains("so kar utha") ->
                 "acha, chai pee lo, fresh ho jaoge 😊"
+            // Ghar-kaam/order wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("kapde dho") ||
+                t.contains("bartan dho") ->
+                "arre wah 😊 ab thoda aaram kar lo"
+            t.contains("ghar saaf kar") ||
+                t.contains("kamra saaf kar") ->
+                "arre wah 😊 ab aaram se baitho"
+            t.contains("khana order") ||
+                t.contains("order kiya") ->
+                "acha, kya mangaya? 😊"
+            t.contains("recharge kar liya") ||
+                t.contains("recharge ho gaya") ->
+                "acha, ab net chalega sahi se 😊"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
