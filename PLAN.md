@@ -6418,3 +6418,43 @@ exit 0, 775 classes, sirf purani warnings.
 aaye, jawab chhota natural lage; saath me galti par
 natural line aur app dobara kholne par purani
 baatcheet saaf dikhe.
+
+## 164. Ladki grammar jaal + markdown safai + Devanagari fallback (2026-12-14 18:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Ladki grammar jaal:** kamzor model kabhi "main kar
+  raha hu / main thak gaya / kar dunga / main chahta
+  hu" bol deta tha — persona me niyam tha par jaal
+  nahi. Ab cleanForChat me fixOwnGender: sirf apne
+  (main/mai) wale roop badalte hain ("raha hu" ->
+  "rahi hu", gaya -> gayi, -unga -> -ungi, main
+  chahta -> chahti). Dusre bande ki baat ("woh thak
+  gaya", "woh chahta hai") aur "tum kya kar rahe ho"
+  waisi hi rehti hai — namune se pakka.
+- **Markdown kachcha nahi dikhega:** link
+  [naam](pata) ab "naam (pata)" banta hai (pata bacha,
+  bracket gaya), ~~kata~~ aur *tedha* saada text,
+  quote wala > nishaan hata. Guna wala "3 * 4 * 5"
+  nahi bigadta.
+- **Devanagari chhota message:** "नमस्ते" / "तुम क्या
+  कर रही हो" / "ठीक है" par fallback angrezi-akshar
+  jaal me khaali ho kar "hmm, batao" padta tha. Ab
+  Devanagari pehchan kar usi lipi me chhota natural
+  jawab (हाय 😊 क्या कर रहे हो / कुछ नहीं, तुमसे
+  बात कर रही हूँ 😊 तुम बताओ / अच्छा 😊).
+
+**Jaanch:** namuna parakh standalone 16/16 pass
+(gender ke 5, dusra-banda suraksha 2, link/italic/
+guna/strike, Devanagari 3, purana hi, lamba sawal
+pura). Saari 88 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile —
+exit 0, 779 classes, sirf purani warnings.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; Gemini key Settings
+me daalna bhi pending. Yeh jaal agle bade build me
+jayenge.

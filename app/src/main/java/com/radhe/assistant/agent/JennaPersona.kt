@@ -100,6 +100,62 @@ object JennaPersona {
         "stop_speaking", "cloud_run", "bridge_send", "bridge_check"
     )
 
+    /**
+     * Ladki grammar jaal (audit 2026-12-14): kamzor model
+     * kabhi "main kar raha hu / main gaya / karunga" bol
+     * deta hai — user ko yeh flip turant dikhta hai. Sirf
+     * apne (main/mai) wale roop badalte hain; uske ya kisi
+     * aur ke baare me kahi baat waisi hi rehti hai.
+     */
+    private fun fixOwnGender(text: String): String {
+        var out = text
+        val raha = Regex(
+            """\b(main|mai)\s+([a-z]+(?:\s+[a-z]+){0,3}?)\s+raha\s+(hu|hoon|hun)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        out = raha.replace(out) { m ->
+            val main = m.groupValues[1]
+            val verb = m.groupValues[2]
+            // "main chal raha hai" jaisi cheezon wali baat
+            // yaha nahi aati (hu/hoon lazmi hai), isliye
+            // har verb par rahi sahi hai
+            "$main $verb rahi ${m.groupValues[3]}"
+        }
+        val past = mapOf(
+            "gaya" to "gayi", "aaya" to "aayi", "soya" to "soyi",
+            "utha" to "uthi", "baitha" to "baithi", "chala" to "chali"
+        )
+        for ((masc, fem) in past) {
+            out = Regex(
+                """\b(main|mai)\s+((?:[a-z]+\s+){0,2}?)$masc\b""",
+                RegexOption.IGNORE_CASE
+            ).replace(out) { m ->
+                "${m.groupValues[1]} ${m.groupValues[2]}$fem"
+            }
+        }
+        // Bhavishya ke -unga roop sirf bolne wale ke hote
+        // hain, isliye bina "main" ke bhi surakshit hain
+        val future = mapOf(
+            "karunga" to "karungi", "dunga" to "dungi",
+            "bolunga" to "bolungi", "jaunga" to "jaungi",
+            "aaunga" to "aaungi", "bhejunga" to "bhejungi",
+            "banaunga" to "banaungi", "dekhunga" to "dekhungi",
+            "sununga" to "sunungi", "likhunga" to "likhungi",
+            "sochunga" to "sochungi", "rahunga" to "rahungi"
+        )
+        for ((masc, fem) in future) {
+            out = out.replace(
+                Regex("""\b$masc\b""", RegexOption.IGNORE_CASE), fem
+            )
+        }
+        // "chahta" kisi aur ke liye bhi aata hai, isliye
+        // sirf "main chahta" badlo
+        out = Regex(
+            """\b(main|mai)\s+chahta\b""", RegexOption.IGNORE_CASE
+        ).replace(out) { m -> "${m.groupValues[1]} chahti" }
+        return out
+    }
+
     fun cleanForChat(text: String): String {
         // Bahari tool code-naam pehle kaato — "__" safai
         // pehle ho jaye toh mcp__x__tool pehchana nahi jata
@@ -107,11 +163,26 @@ object JennaPersona {
             Regex("""\b(?:mcp|plugin)__[a-z0-9_]+""", RegexOption.IGNORE_CASE),
             ""
         )
+        // Markdown link/tasveer kachcha na dikhe: naam ke
+        // saath asal pata bacha rehta hai, bracket nahi
+        out = Regex("""!?\[([^\]]+)\]\((https?://[^)\s]+)\)""")
+            .replace(out) { m ->
+                val label = m.groupValues[1].trim()
+                val url = m.groupValues[2]
+                if (label == url) url else "$label ($url)"
+            }
         out = out.replace("**", "")
             .replace("__", "")
             .replace("`", "")
-        // Heading wale # nishaan hatao
+        // ~~kata~~ aur *tedha* bhi saada text bane; guna
+        // wala "3 * 4 * 5" isse nahi bigadta (andar kinare
+        // par khaali jagah ho toh niyam nahi lagta)
+        out = out.replace(Regex("""~~([^~\n]+)~~"""), "$1")
+            .replace(Regex("""\*(\S(?:[^*\n]*\S)?)\*"""), "$1")
+        // Heading aur quote wale nishaan hatao
         out = out.replace(Regex("(?m)^#{1,6}\\s+"), "")
+            .replace(Regex("(?m)^>\\s?"), "")
+        out = fixOwnGender(out)
         // Tool code-naam chat me kabhi nahi (shabd-seema ke
         // saath, taaki bade shabd ke andar ka hissa na kate)
         for (name in TOOL_NAMES) {
@@ -206,6 +277,37 @@ object JennaPersona {
         userText: String,
         scolding: Boolean = false
     ): String {
+        // Devanagari me likha chhota message: neeche wala
+        // angrezi-akshar jaal use khaali kar deta tha aur
+        // har baat par "hmm, batao" padta tha. Jawab bhi
+        // usi lipi me, natural chhota.
+        val raw = userText.trim()
+        if (raw.any { it in '\u0900'..'\u097f' }) {
+            return when {
+                raw.contains("क्या कर रही") ->
+                    "कुछ नहीं, तुमसे बात कर रही हूँ " +
+                        "\uD83D\uDE0A तुम बताओ"
+                raw.contains("नमस्ते") || raw.contains("हैलो") ||
+                    raw.contains("हाय") ->
+                    "हाय \uD83D\uDE0A क्या कर रहे हो"
+                raw.contains("कैसी हो") || raw.contains("कैसे हो") ->
+                    "मैं ठीक हूँ, तुम बताओ"
+                raw.contains("धन्यवाद") || raw.contains("शुक्रिया") ->
+                    "अरे, इसमें धन्यवाद कैसा \uD83D\uDE0A"
+                raw.contains("शुभ रात्रि") || raw.contains("अलविदा") ||
+                    raw.contains("सो रहा") ->
+                    "शुभ रात्रि \uD83D\uDE34 कल बात करते हैं"
+                raw.contains("माफ") || raw.contains("सॉरी") ->
+                    "कोई बात नहीं, गुस्सा नहीं हूँ मैं"
+                raw.contains("ठीक है") || raw.contains("अच्छा") ->
+                    "अच्छा \uD83D\uDE0A"
+                scolding && raw.contains("क्यों") ->
+                    "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
+                raw.contains("क्या") || raw.contains("क्यों") ->
+                    "क्या हुआ?"
+                else -> "हम्म, बताओ"
+            }
+        }
         val t = userText.trim().lowercase()
             .replace(Regex("[^a-z ]"), "").trim()
         return when {
