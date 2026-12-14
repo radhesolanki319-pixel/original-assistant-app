@@ -66,7 +66,8 @@ private fun agentAnswer(context: Context, source: String, text: String): String 
         } ?: "Jawab me der ho gayi (10 minute seema). Phir koshish karo."
     } catch (error: Throwable) {
         CrashRecorder.record(context, "$source.reply", error)
-        "Galti hui: ${error.message ?: error.javaClass.simpleName}"
+        "Galti hui: " + CrashRecorder.cleanMessage(error.message)
+            .ifBlank { error.javaClass.simpleName }
     }
 
 object DiscordGateway {
@@ -340,7 +341,7 @@ object DiscordGateway {
     ): String? {
         var start = 0
         while (start < clean.length) {
-            val end = minOf(start + 1900, clean.length)
+            val end = BoundedRead.chunkEnd(clean, start, 1900)
             val body = JSONObject()
                 .put("content", clean.substring(start, end))
             val request = Request.Builder()
@@ -665,7 +666,7 @@ object SlackGateway {
     ): String? {
         var start = 0
         while (start < clean.length) {
-            val end = minOf(start + 3500, clean.length)
+            val end = BoundedRead.chunkEnd(clean, start, 3500)
             val ok = try {
                 call(
                     http, token, "chat.postMessage",

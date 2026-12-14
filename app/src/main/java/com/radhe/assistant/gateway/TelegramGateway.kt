@@ -231,7 +231,8 @@ object TelegramGateway {
             } ?: "Jawab me der ho gayi (10 minute seema). Phir koshish karo."
         } catch (error: Throwable) {
             CrashRecorder.record(context, "TelegramGateway.reply", error)
-            "Galti hui: ${error.message ?: error.javaClass.simpleName}"
+            "Galti hui: " + CrashRecorder.cleanMessage(error.message)
+                .ifBlank { error.javaClass.simpleName }
         }
         return send(context, http, token, chatId, answer)
     }
@@ -267,7 +268,7 @@ object TelegramGateway {
     ): String? {
         var start = 0
         while (start < clean.length) {
-            val end = minOf(start + 4000, clean.length)
+            val end = BoundedRead.chunkEnd(clean, start, 4000)
             val ok = try {
                 callApiOk(http, token, "sendMessage",
                     JSONObject().put("chat_id", chatId)

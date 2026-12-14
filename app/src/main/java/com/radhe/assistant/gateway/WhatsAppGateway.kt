@@ -342,7 +342,7 @@ object WhatsAppGateway {
                     .takeIf { it > MAX_CHUNK / 2 }
                     ?: rest.lastIndexOf(' ', MAX_CHUNK)
                         .takeIf { it > MAX_CHUNK / 2 }
-                    ?: MAX_CHUNK
+                    ?: BoundedRead.chunkEnd(rest, 0, MAX_CHUNK)
                 rest.substring(0, cut)
             }
             if (!postMessage(token, phoneId, owner, chunk)) {

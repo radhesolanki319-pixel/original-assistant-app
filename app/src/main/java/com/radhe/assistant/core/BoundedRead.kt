@@ -51,6 +51,23 @@ object BoundedRead {
     }
 
     /**
+     * Tukda kahan khatm ho: seema par kata hua tukda emoji
+     * jaisi surrogate jodi beech me na tode — aadha akshar
+     * JSON/UTF-8 me "?" ban jata tha aur jawab kharab
+     * dikhta tha (gatewayText ka jaal sirf 20k kata par tha,
+     * 1900/3500/4000 wale tukdo par nahi).
+     */
+    fun chunkEnd(text: String, start: Int, maxChars: Int): Int {
+        var end = minOf(start + maxChars, text.length)
+        if (end < text.length && end > start &&
+            text[end - 1].isHighSurrogate()
+        ) {
+            end -= 1
+        }
+        return if (end > start) end else minOf(start + 1, text.length)
+    }
+
+    /**
      * Stream se ek line seema-band. EOF par null. Line seema
      * se badi ho toh IOException — caller kata stream sambhalta
      * hai (jo text aa chuka woh bachta hai, app nahi girti).

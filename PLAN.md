@@ -5541,3 +5541,44 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 144. Tukda emoji jaal + galti sandesh rahasya-saaf + dohra header (v148, 2026-12-14 07:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(GatewayServer/ReplyOutbox/SessionStore/TelegramGateway/
+AssistantService — ReplyOutbox/SessionStore/AssistantService
+me pakki galti nahi mili).
+
+- **Tukda emoji beech me tod deta tha**
+  (`core/BoundedRead.kt` naya `chunkEnd`): gatewayText ka
+  surrogate jaal sirf 20k kata par tha; Telegram 4000 /
+  Discord 1900 / Slack 3500 / WhatsApp 4000 wale tukde
+  seema par emoji jodi tod dete the — aadha akshar
+  JSON/UTF-8 me "?" ban kar jawab kharab dikhta tha.
+  Ab chaaro darwaze wahi jaal use karte hain.
+- **Galti sandesh kachcha bahar jata tha**
+  (Telegram/Discord/Slack jawab + ACP error): `error.message`
+  seedha bhej diya jata tha — usme pata/token/key aa sakta
+  tha. Ab wahi cleanMessage jaal, khaali ho toh class naam.
+- **Dohra Authorization/Signature header**
+  (`gateway/GatewayServer.kt`): dusra header pehle ko
+  chup-chaap badal deta tha (Content-Length par jaal pehle
+  se tha, in par nahi) — ab saaf 400 mana. Saath me 408
+  jawab ka reason "OK" ki jagah "Request Timeout".
+- versionCode 148 / 0.148.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** chunkEnd ka alag test pass (seema par emoji
+agla tukda me poora, aam/short/exact haal sahi). Saari
+83 Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+JAVA_OPTS -Xmx2560m, android-34 jar, .compile-jars)
+compile — exit 0, 738 classes, sirf purani warnings.
+Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

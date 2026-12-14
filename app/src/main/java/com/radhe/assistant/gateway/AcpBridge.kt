@@ -78,7 +78,9 @@ object AcpBridge {
             }
         } catch (error: Throwable) {
             CrashRecorder.record(context, "AcpBridge.handle", error)
-            error(id, -32603, "Andar galti: ${error.message ?: "anjaan"}")
+            error(id, -32603, "Andar galti: " +
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { "anjaan" })
         }
     }
 

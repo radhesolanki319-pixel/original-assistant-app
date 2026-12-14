@@ -143,6 +143,8 @@ object GatewayServer {
             var chunked = false
             var authorization = ""
             var signature = ""
+            var authorizationSeen = false
+            var signatureSeen = false
             var headerLines = 0
             while (true) {
                 // Header khatm hue bina connection kat jaye toh
@@ -189,10 +191,27 @@ object GatewayServer {
                             )
                         }
                     }
-                    lower.startsWith("authorization:") ->
+                    lower.startsWith("authorization:") -> {
+                        // Do Authorization header: dusra pehle ko
+                        // chup-chaap badal deta tha (tunnel/proxy
+                        // ke peeche smuggling jaal) — mana.
+                        if (authorizationSeen) {
+                            throw HttpBadRequest(
+                                400, "Authorization do baar aaya."
+                            )
+                        }
+                        authorizationSeen = true
                         authorization = line.substringAfter(":").trim()
-                    lower.startsWith("x-hub-signature-256:") ->
+                    }
+                    lower.startsWith("x-hub-signature-256:") -> {
+                        if (signatureSeen) {
+                            throw HttpBadRequest(
+                                400, "Signature do baar aaya."
+                            )
+                        }
+                        signatureSeen = true
                         signature = line.substringAfter(":").trim()
+                    }
                 }
             }
             // Chunked + Content-Length ek saath = framing uljhan
@@ -612,6 +631,7 @@ object GatewayServer {
                 401 -> "Unauthorized"
                 403 -> "Forbidden"
                 404 -> "Not Found"
+                408 -> "Request Timeout"
                 413 -> "Payload Too Large"
                 504 -> "Gateway Timeout"
                 else -> "OK"
