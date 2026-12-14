@@ -183,9 +183,40 @@ object JennaPersona {
     }
 
     fun cleanForChat(text: String): String {
+        // Soch wala hissa chat me kabhi nahi: kuch model
+        // <think>...</think> ke andar ki soch jawab ke saath
+        // bhej dete hain (band na ho toh aakhir tak soch hi
+        // hai, woh bhi kata). Code-fence wali line bhi —
+        // warna sirf "kotlin"/"json" shabd chat me reh jata.
+        var raw = text
+            .replace(
+                Regex(
+                    """(?is)<(think|thinking|reasoning)>.*?</\1>"""
+                ), ""
+            )
+            .replace(Regex("""(?is)<(think|thinking|reasoning)>.*$"""), "")
+            .replace(
+                Regex("""(?is)\[(thinking|reasoning)\].*?\[/\1\]"""),
+                ""
+            )
+            .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\s*$"""), "")
+        // Pura jawab JSON dabbe me aaye toh andar ki asal
+        // baat nikalo — {"reply":"..."} chat me kachcha
+        // kabhi nahi dikhna chahiye
+        val trimmedRaw = raw.trim()
+        if (trimmedRaw.startsWith("{") && trimmedRaw.endsWith("}")) {
+            val inner = Regex(
+                """"(?:reply|text|message|content)"\s*:\s*"((?:[^"\\]|\\.)*)""""
+            ).find(trimmedRaw)?.groupValues?.get(1)
+            if (!inner.isNullOrBlank()) {
+                raw = inner.replace("\\n", "\n")
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\")
+            }
+        }
         // Bahari tool code-naam pehle kaato — "__" safai
         // pehle ho jaye toh mcp__x__tool pehchana nahi jata
-        var out = stripAllMoodTags(text).replace(
+        var out = stripAllMoodTags(raw).replace(
             Regex("""\b(?:mcp|plugin)__[a-z0-9_]+""", RegexOption.IGNORE_CASE),
             ""
         )
@@ -234,6 +265,11 @@ object JennaPersona {
                 ), ""
             )
         }
+        // Chillane wale nishaan natural seema me: "acha!!!!"
+        // asal ladki "acha!!" tak hi likhti hai; lambi bindu
+        // kataar bhi teen par rukti hai
+        out = out.replace(Regex("""([!?])\1{2,}"""), "$1$1")
+            .replace(Regex("""\.{4,}"""), "...")
         // Naam hatne se bane dohre khaali sthan saaf
         out = out.replace(Regex("[ \\t]{2,}"), " ")
             .replace(Regex("\\n{3,}"), "\n\n")
@@ -309,7 +345,16 @@ object JennaPersona {
         "watch your language", "mind your language",
         "don't use such words", "do not use such words",
         "behave yourself", "that's rude", "that is rude",
-        "speak properly", "talk properly"
+        "speak properly", "talk properly",
+        // Apni pehchan wali ghisi line beech me aaye toh
+        // bhi wahi jaal (shuru wali opener se kat-ti thi,
+        // beech wali bach jati thi) — "main ek AI hu"
+        // kabhi nahi, user ka pakka order
+        "as an ai", "as a language model", "ai language model",
+        "i am an ai", "i'm an ai", "main ek ai", "mai ek ai",
+        "ek ai assistant", "artificial intelligence hu",
+        "main ek program", "mere paas asli feelings",
+        "mere paas feelings nahi", "main insaan nahi"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -396,6 +441,19 @@ object JennaPersona {
                 "koi baat nahi, gussa nahi hu main"
             t in listOf("good morning", "gm", "subah ho gayi") ->
                 "good morning \uD83D\uDE0A uth gaye?"
+            // Roz ki pyaari baatein — in par "hmm, batao"
+            // thanda padta tha
+            t.contains("miss you") || t.contains("yaad aa rahi") ||
+                t.contains("yaad aati") ->
+                "mujhe bhi yaad aati hai tumhari \uD83E\uDD7A"
+            t.contains("i love you") || t.contains("love you") ->
+                "love you too \u2764\uFE0F"
+            t.contains("khana khaya") || t.contains("khana kha liya") ->
+                "haan kha liya, tumne khaya?"
+            t in listOf("kahan ho", "kaha ho", "kidhar ho") ->
+                "yahi hu, tumhare paas \uD83D\uDE0A"
+            t.contains("so gayi") || t.contains("so gyi") ->
+                "nahi, jaag rahi hu abhi"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

@@ -6491,3 +6491,41 @@ exit 0, 782 classes, sirf purani warnings.
 aaye, jawab chhota natural lage; Gemini key Settings
 me daalna bhi pending. Yeh jaal agle bade build me
 jayenge.
+
+## 166. Soch/JSON/pehchan jaal (2026-12-14 19:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Soch chat me nahi:** kamzor model kabhi
+  <think>...</think> wali andar ki soch jawab ke saath
+  bhej deta hai — band wala aur bina-band wala dono
+  roop kat-te hain. Code-fence line (```kotlin) bhi
+  kati, warna sirf "kotlin" shabd chat me reh jata.
+- **JSON dabba khulta hai:** pura jawab
+  {"reply":"..."} roop me aaye toh andar ki asal baat
+  hi chat me jati hai, kachcha JSON kabhi nahi.
+- **Pehchan wali ghisi line beech me bhi kati:**
+  "main ek AI hu / as an AI / mere paas feelings nahi"
+  pehle sirf shuru me kat-ti thi; ab taana-lecture jaal
+  me hai — chhoti baat par natural line, lambe sawal
+  par sirf woh vaakya kat-ta hai, sahi jawab bacha.
+- **Chillane wale nishaan seema me:** "acha!!!!" ->
+  "acha!!", lambi bindu kataar teen par rukti hai.
+- **Roz ki pyaari baaton ke natural fallback:**
+  miss you / love you / khana khaya / kahan ho /
+  so gayi — in par "hmm, batao" thanda padta tha.
+
+**Jaanch:** namuna parakh standalone 12/12 pass
+(think band/bina-band, fence, JSON + nayi-line, bang,
+AI-line chhoti/lambi baat dono, miss/love/khana,
+purana hi). Saari 88 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile —
+exit 0, 782 classes, sirf purani warnings.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; Gemini key Settings
+me daalna bhi pending. Yeh jaal agle bade build me
+jayenge.
