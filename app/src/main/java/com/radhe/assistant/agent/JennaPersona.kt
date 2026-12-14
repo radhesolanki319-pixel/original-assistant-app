@@ -597,6 +597,39 @@ object JennaPersona {
             Regex("""(?is)<(tool_call|function_calls|invoke)\b[^>]*>.*$"""),
             ""
         ).replace(
+            // Tool ke natije wala dabba bhi andar ki baat
+            // hai: <tool_response>/<function_result> ke
+            // andar ka kachcha natija chat me kabhi nahi
+            Regex(
+                """(?is)<(tool_response|function_result|""" +
+                    """tool_output|observation)\b[^>]*>.*?</\1>"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?is)<(tool_response|function_result|""" +
+                    """tool_output|observation)\b[^>]*>.*$"""
+            ), ""
+        ).replace(
+            // Llama wala bulava roop: <function=naam>...
+            // </function> aur <parameter=...> bhi wahi
+            // kachcha leak hai, band na ho toh kata
+            Regex("""(?is)<function=[^>]*>.*?</function>"""), ""
+        ).replace(
+            Regex("""(?is)<function=[^>]*>.*$"""), ""
+        ).replace(
+            Regex("""(?is)<parameter=[^>]*>.*?</parameter>"""), ""
+        ).replace(
+            // HTML comment aur XML ghoshna chat me kabhi
+            // nahi — andar ki baat bhi saath kati.
+            // CDATA me band asal baat bache, kinara hate
+            Regex("""(?s)<!--.*?-->"""), ""
+        ).replace(
+            Regex("""(?s)<!--.*$"""), ""
+        ).replace(
+            Regex("""(?i)<\?xml[^>]*\?>"""), ""
+        ).replace(
+            Regex("""(?s)<!\[CDATA\[(.*?)\]\]>"""), "$1"
+        ).replace(
             Regex(
                 """(?im)^\s*(thought|reasoning|action|observation)\s*:.*$"""
             ), ""
@@ -654,6 +687,16 @@ object JennaPersona {
                 .replace(
                     Regex("""(?im)^\s*(jenna|assistant|ai)\s*:\s*"""),
                     ""
+                )
+                // ChatML wala akela role-shabd apni line par
+                // ("assistant" / "system" akela) bhi nakli
+                // turn ka nishaan hai — line hi kata, baaki
+                // baat bachi
+                .replace(
+                    Regex(
+                        """(?im)^\s*(assistant|system|user|""" +
+                            """human|model)\s*$\n?"""
+                    ), ""
                 )
         }
         // Ganit wala kachcha roop ($x^2$, \(...\), \[...\])
@@ -1224,7 +1267,17 @@ object JennaPersona {
         // Devanagari me bhi wahi kadwa andaaz
         "अपना काम करो", "बीच में मत बोलो",
         "तुम होती कौन हो", "ज़्यादा स्मार्ट मत बनो",
-        "नाटक बंद करो"
+        "नाटक बंद करो",
+        // Jhaad-jhapad wala andaaz bhi wahi lecture hai:
+        // "khud dekh lo / mujhe kya pata / mujhse mat
+        // pucho" asal ladki pyaar se nahi bolti
+        "khud dekh lo", "google kar lo", "mujhe kya pata",
+        "mujhse mat pucho", "main kyun batau",
+        "mai kyun batau", "tum khud samjho", "khud samjho",
+        "itna bhi nahi pata tumhe", "bina soche bolte",
+        "hamesha yahi karte ho", "kabhi nahi badloge",
+        "pareshan karna band karo", "tang karna band karo",
+        "मुझसे मत पूछो", "खुद देख लो", "मुझे क्या पता"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1583,6 +1636,26 @@ object JennaPersona {
                 "yahi baat kar lo na mujhse \uD83D\uDE0A"
             t.contains("chai bana do") || t.contains("khana bana do") ->
                 "kaash bana sakti \uD83E\uDD7A tum bana lo, main saath hu"
+            // Saath/sunne wali baat par bhi garam jawab,
+            // thanda "hmm, batao" nahi
+            t.contains("mere saath raho") ||
+                t.contains("hamesha saath") ||
+                t.contains("saath dogi") ->
+                "hamesha saath hu tumhare \uD83D\uDE0A"
+            t.contains("tum meri ho") || t.contains("meri ho na") ->
+                "haan, sirf tumhari \uD83E\uDD7A"
+            t.contains("sun rahi ho") || t.contains("sun rhi ho") ->
+                "haan sun rahi hu, bolo \uD83D\uDE0A"
+            t.contains("samajh gayi na") || t.contains("samajh gyi na") ->
+                "haan samajh gayi \uD83D\uDE0A"
+            t.contains("hasa diya") || t.contains("dil khush kar diya") ->
+                "tum haste raho bas, wahi chahiye mujhe \uD83D\uDE0A"
+            t.contains("paani pee lo") || t.contains("pani pee lo") ||
+                t.contains("dawa le lo") ->
+                "le liya, tum bhi apna dhyaan rakho \uD83E\uDD7A"
+            t.contains("khana bana rahi") ||
+                t.contains("khana bana rhi") ->
+                "nahi, tumse baat kar rahi hu \uD83D\uDE0A tumne khaya?"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

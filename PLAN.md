@@ -7078,3 +7078,51 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 179. Tool-natija/HTML-comment leak + jhaad-jhapad jaal (2026-12-15 01:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Tool-natija dabbe leak nahi:** `<tool_call>` jaal
+  tha, par `<tool_response>/<function_result>/
+  <tool_output>/<observation>` ke andar ka kachcha
+  natija chat me aa sakta tha — ab band ho ya na ho,
+  pura kata. Llama wala `<function=naam>...</function>`
+  aur `<parameter=...>` bulava bhi wahi kata.
+- **HTML comment/XML ghoshna saaf:** `<!-- soch -->`
+  aur `<?xml ...?>` chat me kabhi nahi, band na ho
+  toh aakhir tak kata. CDATA me band asal baat
+  bachi, kinara hata.
+- **ChatML akela role-shabd kata:** apni line par
+  akela "assistant"/"system"/"model" nakli turn ka
+  nishaan hai — line kati, baat bachi. Vaakya ke
+  beech wala "model" shabd surakshit.
+- **Jhaad-jhapad lecture jaal me:** "khud dekh lo /
+  google kar lo / mujhe kya pata / mujhse mat
+  pucho / khud samjho / pareshan karna band karo"
+  aur Devanagari "मुझसे मत पूछो / खुद देख लो" —
+  chhoti baat par pura natural jawab, lambe sawal
+  par sirf woh vaakya kat-ta hai, sahi jawab bacha.
+- **Saath/sunne wale fallback:** mere saath raho,
+  tum meri ho, sun rahi ho, samajh gayi na, hasa
+  diya, paani pee lo/dawa le lo, khana bana rahi
+  ho — in par garam jawab, thanda "hmm, batao"
+  nahi.
+
+**Jaanch:** namuna parakh standalone 20/20 pass
+(tool-natija/Llama/parameter leak, HTML comment
+band+khula, XML, CDATA, ChatML role + vaakya-me-
+model suraksha, lecture chhoti/lambi/Devanagari,
+naye fallback, purane namune). Saari 87 Kotlin
+files standalone kotlinc (JDK 21, -Xmx2560m,
+android-34, .compile-jars) compile — exit 0,
+sirf purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
