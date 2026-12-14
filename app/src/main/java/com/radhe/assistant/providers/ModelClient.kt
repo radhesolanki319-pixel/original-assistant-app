@@ -57,12 +57,27 @@ enum class ProviderKind(val id: String, val label: String) {
          * prakar na chuna ho. Stored chunav hamesha jeetega.
          */
         fun detect(baseUrl: String): ProviderKind {
-            val url = baseUrl.lowercase()
+            // Sirf asal host dekho — raaste/query me "anthropic.com"
+            // likha hone se (proxy pata, nakli sub-domain jaise
+            // anthropic.com.evil.com) galat wire chun liya jata tha
+            // aur chat bina wajah toot-ti thi.
+            val host = hostOf(baseUrl)
             return when {
-                "anthropic.com" in url -> ANTHROPIC
-                "generativelanguage.googleapis.com" in url -> GEMINI
+                host == "anthropic.com" ||
+                    host.endsWith(".anthropic.com") -> ANTHROPIC
+                host == "generativelanguage.googleapis.com" -> GEMINI
                 else -> OPENAI_COMPAT
             }
+        }
+
+        private fun hostOf(baseUrl: String): String {
+            val trimmed = baseUrl.trim().lowercase()
+            val afterScheme = trimmed.substringAfter("://", trimmed)
+            // userinfo (naam@) aur port/raasta/query hatao.
+            val authority = afterScheme
+                .substringBefore('/').substringBefore('?')
+                .substringBefore('#').substringAfterLast('@')
+            return authority.substringBefore(':').trimEnd('.')
         }
     }
 }

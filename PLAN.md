@@ -5370,3 +5370,49 @@ word parakh. Phone saboot par fix pehle; UI badlav
 sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 140. Provider pehchan host se + seed marammat + skill seeding (v144, 2026-12-14 05:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(OwnerSeed/AgentEngine/BootReceiver/StoreGuard/AtomicWrite/
+ModelClient/SkillStore — baakiyon me pakki galti nahi mili).
+
+- **Provider pehchan raaste se galat hoti thi**
+  (`providers/ModelClient.kt`): pehchan poore pate me
+  "anthropic.com" dhoondhti thi — proxy pate ke raaste me
+  woh naam ho ya nakli sub-domain (anthropic.com.evil.com)
+  ho toh galat wire chun liya jata tha aur chat bina wajah
+  toot-ti thi. Ab sirf asal host dekha jata hai (userinfo/
+  port/raasta/query hata kar); user ka chuna prakar pehle
+  ki tarah hamesha jeetega.
+- **Seed marammat slash par atakti thi**
+  (`providers/OwnerSeed.kt`): backup restore ke baad pata
+  aakhir me "/" ke saath ya bade aksharon me stored ho toh
+  seed wala pata hote hue bhi milan fail hota tha aur key
+  dobara seed nahi hoti thi. Ab milan slash/akshar-bhed
+  bina hota hai; stored choice ko ab bhi haath nahi lagta.
+- **Skill seeding ek baar fail = hamesha band**
+  (`memory/SkillStore.kt`): seed thread hi na uthe toh
+  "shuru ho gaya" nishan laga reh jata tha aur is process
+  me dobara koshish kabhi nahi hoti thi. Ab nishan wapas
+  khul jata hai. Saath me khaali folder (mitayi skill ka
+  bacha hua) suchi ki 200-seema ki jagah nahi khayega —
+  asal skill suchi se gayab nahi hogi.
+- versionCode 144 / 0.144.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** provider pehchan ka alag test pass (10 haal:
+asal Anthropic/Gemini, proxy raasta, nakli sub-domain,
+query jaal, userinfo+port, bina-scheme). Saari 83 Kotlin
+files standalone kotlinc 1.9.20 (JDK 21, JAVA_OPTS
+-Xmx2560m, android-34 jar, .compile-jars) compile —
+738 classes, sirf purani warnings. Saaf key grep: 0 hits.
+CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

@@ -51,6 +51,10 @@ class SkillStore(context: Context) {
                 start()
             }
         } catch (ignored: Throwable) {
+            // Thread hi na utha ho toh nishan wapas kholo, warna
+            // is process me seeding kabhi dobara koshish hi nahi
+            // karti thi aur buniyadi skills gayab rehti thi.
+            synchronized(LOCK) { seedingStarted = false }
         }
     }
 
@@ -102,7 +106,10 @@ class SkillStore(context: Context) {
         seedInBackground()
         return try {
             (dir.listFiles() ?: emptyArray())
-                .filter { it.isDirectory }
+                // Khaali folder (mitayi skill ka bacha hua) seema
+                // ki jagah na khaye — pehle woh 200 me gin liye
+                // jate the aur asal skill suchi se gayab ho sakti thi.
+                .filter { it.isDirectory && File(it, "SKILL.md").isFile }
                 .sortedBy { it.name }
                 // Hazaaron folder hon toh har ek ki file padhna
                 // suchi ko phasa dega — pehli seema-band suchi.

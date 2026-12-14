@@ -34,7 +34,12 @@ object OwnerSeed {
                 // nahi lagta tha. URL+model seed wale hi hon aur key
                 // hai hi nahi, toh sirf key dobara rakho — stored
                 // choice ko haath nahi lagta.
-                if (settings.providerUrl == SEED_URL &&
+                // Pata aakhir me "/" ke saath ya bade aksharon me
+                // stored ho toh bhi wahi seed pata hai — pehle
+                // seedha milan fail hota tha aur marammat kabhi
+                // lagti hi nahi thi, chat key bina atki rehti thi.
+                if (settings.providerUrl.trim().trimEnd('/')
+                        .equals(SEED_URL, ignoreCase = true) &&
                     settings.model == SEED_MODEL &&
                     settings.apiKey.isBlank()
                 ) {
