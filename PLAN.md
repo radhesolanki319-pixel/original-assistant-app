@@ -6985,3 +6985,50 @@ na aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 177. Scratchpad/WhatsApp-nakli leak + inline number-list jaal (2026-12-15 00:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Soch ke bache dabbe leak nahi:** `<think>` jaal
+  tha, par `<scratchpad>/<analysis>/<internal>/
+  <system>` ke andar ki soch/niyam chat me aa sakte
+  the — ab band ho ya na ho, pura kata.
+- **WhatsApp-nakli roop saaf:** "[12:03 am] Jenna: hi"
+  ya "[15/12/26, 12:03] hi" wala samay-dabba aur
+  beech wali "Jenna:/Assistant:/AI:" label line hat-ti
+  hai, baat bachi. Aam "[1]" hawala surakshit —
+  samay wala aakar lazmi hai. Hawala tasveer
+  "![photo][1]" ka akela "!" bhi ab nahi rehta.
+- **Inline number-list robotic nahi:** aam baat me
+  ek hi line wali "pehle ye. 2. phir woh" list ka
+  ank-nishaan kata; daam/saal wala ank (500./2026.)
+  surakshit, ek-ank lazmi hai.
+- **Itni-si-baat lecture jaal me:** "bache nahi ho /
+  itni si baat / faltu sawal / time barbaad / dimag
+  lagao / soch ke bolo" — chhoti baat par pura
+  natural jawab, lambe sawal par sirf woh vaakya
+  kat-ta hai, sahi jawab bacha.
+- **Khushi wale fallback:** birthday/badhai/all the
+  best/take care/intezaar/sapna/match jeet aur
+  Devanagari जन्मदिन/बधाई par garam jawab, thanda
+  "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 21/21 pass
+(scratchpad/analysis/system leak, WhatsApp samay +
+hawala suraksha, beech-label, hawala tasveer,
+lecture chhoti/lambi baat dono, inline list + daam
+suraksha, naye fallback, purane namune). Saari 87
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+-J-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 814 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.

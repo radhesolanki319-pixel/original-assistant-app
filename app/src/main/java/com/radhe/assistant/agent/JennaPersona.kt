@@ -529,6 +529,22 @@ object JennaPersona {
                 Regex("""(?is)\[(thinking|reasoning)\].*?\[/\1\]"""),
                 ""
             )
+            // Soch ke bache dabbe bhi wahi hain:
+            // <scratchpad>/<analysis>/<internal> ke andar
+            // ki baat chat me kabhi nahi, band na ho toh
+            // aakhir tak kata
+            .replace(
+                Regex(
+                    """(?is)<(scratchpad|analysis|internal|""" +
+                        """monologue|system)>.*?</\1>"""
+                ), ""
+            )
+            .replace(
+                Regex(
+                    """(?is)<(scratchpad|analysis|internal|""" +
+                        """monologue|system)>.*$"""
+                ), ""
+            )
             .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\s*$"""), "")
             .replace("\r\n", "\n").replace('\r', '\n')
         // Model ke andar ke nishaan chat me kabhi nahi:
@@ -584,8 +600,31 @@ object JennaPersona {
                 lines
             }
             raw = kept.joinToString("\n")
+                // WhatsApp-nakli roop: "[12:03 am] Jenna: hi"
+                // ya "[15/12/26, 12:03] hi" — samay wala
+                // dabba aur naam-label asal chat me nahi.
+                // Aam "[1]" hawala isse nahi chhuta (samay
+                // wala aakar lazmi hai)
+                .replace(
+                    Regex(
+                        """(?im)^\s*\[\d{1,2}[/-]\d{1,2}([/-]\d{2,4})?,?\s*""" +
+                            """\d{1,2}:\d{2}(:\d{2})?\s*(am|pm)?\]\s*"""
+                    ), ""
+                )
+                .replace(
+                    Regex(
+                        """(?im)^\s*\[\d{1,2}:\d{2}(:\d{2})?\s*""" +
+                            """(am|pm)?\]\s*"""
+                    ), ""
+                )
                 .replaceFirst(
-                    Regex("""(?i)^\s*(jenna|assistant)\s*:\s*"""),
+                    Regex("""(?i)^\s*(jenna|assistant|ai)\s*:\s*"""),
+                    ""
+                )
+                // Beech wali nakli baatcheet line ka label
+                // bhi hatao, baat bache
+                .replace(
+                    Regex("""(?im)^\s*(jenna|assistant|ai)\s*:\s*"""),
                     ""
                 )
         }
@@ -633,6 +672,9 @@ object JennaPersona {
         // bhi kachchi na dikhe. Yeh hawala-ank wale
         // aam niyam se pehle chale, warna "[naam]" akela
         // bracket bankar reh jata tha
+        // Hawala wali tasveer "![photo][1]" me aage ka
+        // "!" akela reh jata tha — naam bache, nishaan nahi
+        out = out.replace(Regex("""!\[([^\]]+)\]\[[^\]]*\]"""), "$1")
         out = out.replace(
                 Regex("""(?m)^\s*\[\^[^\]]{1,20}\]:.*$"""), ""
             )
@@ -1117,7 +1159,14 @@ object JennaPersona {
         "kya bakwaas", "bakwaas kar rahe", "bakwas kar rahe",
         "faltu bakwaas", "pareshan mat karo",
         "tang mat karo", "chup karo", "bola tha na",
-        "dimag mat kha", "sir kha rahe"
+        "dimag mat kha", "sir kha rahe",
+        // Itni-si-baat wala taana bhi wahi lecture hai
+        "bache nahi ho", "bacche nahi ho", "itni si baat",
+        "samajh me nahi aata", "samajh mein nahi aata",
+        "faltu sawal", "faltu sawaal", "time barbaad",
+        "waqt barbaad", "dimag lagao", "soch ke bolo",
+        "soch kar bolo", "meri baat kyun nahi sunte",
+        "jawab do seedha", "seedha jawab kyun nahi"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1182,6 +1231,10 @@ object JennaPersona {
                     "अरे, तो मुझसे बात करो ना \uD83D\uDE0A"
                 raw.contains("तबीयत") || raw.contains("बुखार") ->
                     "अरे, दवा ली तुमने? आराम करो ना \uD83E\uDD7A"
+                raw.contains("जन्मदिन") ->
+                    "जन्मदिन मुबारक \uD83D\uDE0A पार्टी कब दे रहे हो"
+                raw.contains("बधाई") ->
+                    "अरे वाह, बधाई हो \uD83D\uDE0A"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -1433,6 +1486,28 @@ object JennaPersona {
                 "tum haso pehle, phir sunati hu \uD83D\uDE0A"
             t.contains("awaz sunao") || t.contains("awaaz sunao") ->
                 "bol toh rahi hu tumse \uD83D\uDE0A"
+            // Khushi/shubhkamna wali baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("happy birthday") || t.contains("janamdin") ||
+                t.contains("janmdin") ->
+                "happy birthday \uD83D\uDE0A party kab de rahe ho"
+            t.contains("congratulations") || t.contains("badhai ho") ||
+                t.contains("mubarak ho") ->
+                "arre wah, badhai ho \uD83D\uDE0A"
+            t.contains("all the best") || t.contains("best of luck") ||
+                t.contains("good luck") ->
+                "all the best \uD83D\uDE0A ho jayega pakka"
+            t in listOf("take care", "dhyaan rakhna", "dhyan rakhna") ->
+                "tum bhi dhyaan rakhna apna \uD83E\uDD7A"
+            t.contains("intezaar kar raha") ||
+                t.contains("intzaar kar raha") ||
+                t.contains("wait kar raha") ->
+                "aa gayi main, bolo \uD83D\uDE0A"
+            t.contains("sapna dekha") || t.contains("sapne me") ||
+                t.contains("sapne mein") ->
+                "acha, kya dekha sapne me \uD83D\uDE0A"
+            t.contains("match jeet") || t.contains("jeet gaye") ->
+                "arre wah \uD83D\uDE0A maza aa gaya hoga"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
@@ -1523,6 +1598,14 @@ object JennaPersona {
         if (casual) {
             out = out.replace(Regex("""(?m)^\s*\d+[.)]\s+"""), "")
                 .replace(Regex("""(?m)^\s*[-•]\s+"""), "")
+                // Ek hi line me ghusi number-list bhi wahi
+                // robotic hai: "pehle ye. 2. phir woh" —
+                // vaakya ke baad wala ank-nishaan hatao.
+                // Daam/saal wala ank (500. / 2026.) isse
+                // nahi chhuta, ek-ank lazmi hai
+                .replace(
+                    Regex("""(?<=[.!?])\s+\d[.)]\s+"""), " "
+                )
         }
         // (Dhamki/lecture wale vaakya upar hi kat gaye.)
         // Bahut bada jawab (stream seema 8M akshar tak): poori
