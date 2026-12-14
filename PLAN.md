@@ -5779,3 +5779,46 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 150. Jobs chup-chaap badlav + browser aadha load (v154, 2026-12-14 13:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(JobsActivity/BrowserActivity/BrowserTools).
+
+- **Jobs form chup-chaap badal deta tha**
+  (`ui/JobsActivity.kt`): galat dohrana ("abc") ek-baar ban
+  jata tha, 1–14 minute 15 ban jata tha, ek saal se bada
+  delay ek saal par kat jata tha, lamba naam/prompt bina
+  bole kat kar dabba khaali ho jata tha. Ab seema se bahar
+  saaf mana, likha hua waisa hi rehta hai.
+- **Jobs suchi taaza nahi hoti thi**: peeche chala kaam ya
+  chat se laga kaam screen par wapas aane par nahi dikhta
+  tha — ab onResume par refresh. Band/chalu/hatane ki galti
+  chup-chaap nigal jati thi, ab wajah dikhti hai. JAANCH
+  baar-baar dabane se kai thread nahi chalenge. Galti
+  sandesh cleanMessage jaal se, aakhri natija kataav par
+  emoji jodi nahi tootti (takeSafe).
+- **Browser aadhe page par "load pura" bol deta tha**
+  (`ui/BrowserActivity.kt`, `tools/BrowserTools.kt`): page
+  ka naam (onReceivedTitle) load pura hone se pehle aa jata
+  hai aur wahi load-waiter pura kar deta tha — browser_open
+  aadhe page par laut aata tha. Ab naam sirf naam rakhta
+  hai, load pura sirf onPageFinished se. Screen peeche
+  jaye toh WebView onPause (JS/timer rukein), wapas aane
+  par onResume; band hone par parent se hata kar destroy.
+  Browser na khulne ki galti cleanMessage jaal se.
+- versionCode 154 / 0.154.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — 739 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

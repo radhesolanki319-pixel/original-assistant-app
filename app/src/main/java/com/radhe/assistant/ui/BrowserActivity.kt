@@ -52,10 +52,20 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
+        try {
+            webView?.onResume()
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onPause() {
         approvalUi.detach()
+        // Screen peeche jaye toh page ke JS/timer bhi rukein —
+        // dikhai dene wala browser peeche chup-chaap nahi chalega.
+        try {
+            webView?.onPause()
+        } catch (ignored: Throwable) {
+        }
         super.onPause()
     }
 
@@ -129,7 +139,11 @@ class BrowserActivity : Activity() {
                             val url = view?.url ?: ""
                             addressView.text = listOf(title ?: "", url)
                                 .filter { it.isNotBlank() }.joinToString(" — ")
-                            BrowserBridge.onPageFinished(url, title ?: "")
+                            // Naam load pura hone se pehle bhi aa
+                            // jata hai — use load-pura manne se
+                            // browser_open aadhe page par laut
+                            // aata tha. Sirf naam rakho.
+                            BrowserBridge.noteTitle(title ?: "")
                         } catch (ignored: Throwable) {
                         }
                     }
@@ -292,6 +306,7 @@ class BrowserActivity : Activity() {
             webView?.let { view ->
                 BrowserBridge.detach(view)
                 view.stopLoading()
+                (view.parent as? ViewGroup)?.removeView(view)
                 view.destroy()
             }
         } catch (ignored: Throwable) {

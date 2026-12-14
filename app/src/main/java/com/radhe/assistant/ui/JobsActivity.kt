@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
@@ -33,10 +34,14 @@ class JobsActivity : Activity() {
 
     private lateinit var listBox: LinearLayout
     private lateinit var statusView: TextView
+    private var jaanchChalRahi = false
 
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
+        // Peeche chala kaam / chat se laga kaam wapas aane par
+        // dikhe — pehle suchi sirf screen banne par banti thi.
+        if (::listBox.isInitialized) refresh()
     }
 
     override fun onPause() {
@@ -100,17 +105,31 @@ class JobsActivity : Activity() {
             background = Theme.rounded(Theme.accent, 28f)
             setOnClickListener {
                 try {
+                    val title = titleInput.text.toString().trim()
                     val prompt = promptInput.text.toString().trim()
                     val delay = delayInput.text.toString().trim().toLongOrNull()
-                    if (prompt.isBlank() || delay == null || delay < 1L) {
-                        statusView.text = "Prompt aur minute (1 ya zyada) dono chahiye."
+                    // Galat dohrana pehle chup-chaap 0 (ek baar)
+                    // ban jata tha, chhota interval 15 aur bada
+                    // delay ek saal — user ko khabar hi nahi.
+                    // Seemayein CronScheduler wali hi hain; yaha
+                    // saaf mana, likha hua waisa hi rehta hai.
+                    val intervalText = intervalInput.text.toString().trim()
+                    val interval = if (intervalText.isEmpty()) 0L
+                        else intervalText.toLongOrNull()
+                    if (prompt.isBlank() || delay == null ||
+                        delay < 1L || delay > 525_600L ||
+                        interval == null || interval < 0L ||
+                        (interval in 1L..14L) || interval > 525_600L ||
+                        title.length > 120 || prompt.length > 4_000
+                    ) {
+                        statusView.text = "Prompt (adhiktam 4000 akshar), " +
+                            "naam (adhiktam 120) aur minute sahi bharo: " +
+                            "delay 1–525600, dohrana 0 ya 15–525600."
                         return@setOnClickListener
                     }
-                    val interval = intervalInput.text.toString().trim()
-                        .toLongOrNull() ?: 0L
                     val job = CronScheduler.create(
                         this@JobsActivity,
-                        title = titleInput.text.toString().trim(),
+                        title = title,
                         prompt = prompt,
                         delayMinutes = delay,
                         intervalMinutes = interval
@@ -129,7 +148,9 @@ class JobsActivity : Activity() {
                     intervalInput.setText("")
                     refresh()
                 } catch (error: Throwable) {
-                    statusView.text = "Kaam nahi laga: ${error.message}"
+                    statusView.text = "Kaam nahi laga: " +
+                            CrashRecorder.cleanMessage(error.message)
+                                .ifBlank { error.javaClass.simpleName }
                 }
             }
         })
@@ -146,6 +167,10 @@ class JobsActivity : Activity() {
             setTextColor(Theme.textPrimary)
             background = Theme.rounded(Theme.surface, 20f)
             setOnClickListener {
+                // Baar-baar dabane se kai jaanch thread ek saath
+                // nahi chalenge.
+                if (jaanchChalRahi) return@setOnClickListener
+                jaanchChalRahi = true
                 jaanchView.text = "Jaanch chal rahi hai…"
                 Thread {
                     val report = try {
@@ -154,9 +179,12 @@ class JobsActivity : Activity() {
                                 .run(this@JobsActivity)
                         }
                     } catch (error: Throwable) {
-                        "Jaanch fail: ${error.message}"
+                        "Jaanch fail: " +
+                            CrashRecorder.cleanMessage(error.message)
+                                .ifBlank { error.javaClass.simpleName }
                     }
                     runOnUiThread {
+                        jaanchChalRahi = false
                         try {
                             jaanchView.text = report
                         } catch (ignored: Throwable) {
@@ -250,7 +278,7 @@ class JobsActivity : Activity() {
                 })
                 card.addView(TextView(this).apply {
                     text = haal + if (job.lastResult.isNotBlank()) {
-                        "\nAakhri natija: ${job.lastResult.take(200)}"
+                        "\nAakhri natija: ${BoundedRead.takeSafe(job.lastResult, 200)}"
                     } else {
                         ""
                     }
@@ -298,7 +326,10 @@ class JobsActivity : Activity() {
                                 CronScheduler.cancel(this@JobsActivity, job.id)
                             }
                             refresh()
-                        } catch (ignored: Throwable) {
+                        } catch (error: Throwable) {
+                            statusView.text = "Badlav nahi hua: " +
+                                CrashRecorder.cleanMessage(error.message)
+                                    .ifBlank { error.javaClass.simpleName }
                         }
                     }
                 })
@@ -316,7 +347,10 @@ class JobsActivity : Activity() {
                             }
                             CronScheduler.cancel(this@JobsActivity, job.id)
                             refresh()
-                        } catch (ignored: Throwable) {
+                        } catch (error: Throwable) {
+                            statusView.text = "Badlav nahi hua: " +
+                                CrashRecorder.cleanMessage(error.message)
+                                    .ifBlank { error.javaClass.simpleName }
                         }
                     }
                 })

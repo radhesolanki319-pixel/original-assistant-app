@@ -98,6 +98,11 @@ object BrowserBridge {
         currentUrl = url
     }
 
+    /** Page ka naam — load pura hone ka saboot nahi hai. */
+    fun noteTitle(title: String) {
+        currentTitle = title
+    }
+
     fun onPageFinished(url: String, title: String) {
         currentUrl = url
         currentTitle = title
@@ -155,7 +160,10 @@ object BrowserBridge {
             context.startActivity(intent)
         } catch (error: Throwable) {
             if (loadWaiter === waiter) loadWaiter = null
-            return "Browser nahi khula: ${error.message ?: error.javaClass.simpleName}. " +
+            return "Browser nahi khula: " +
+                com.radhe.assistant.core.CrashRecorder
+                    .cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName } + ". " +
                 "App saamne ho tabhi browser khul sakta hai."
         }
         val loaded = withTimeoutOrNull(LOAD_TIMEOUT_MS) { waiter.await() }
