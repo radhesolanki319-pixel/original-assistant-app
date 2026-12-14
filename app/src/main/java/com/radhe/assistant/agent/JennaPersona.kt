@@ -651,6 +651,33 @@ object JennaPersona {
                 """(?im)^\s*(thought|reasoning|action|observation)\s*:.*$"""
             ), ""
         )
+        // Script/style/svg ka kachcha code chat me kabhi
+        // nahi — tag safai sirf kinara hatati thi, andar
+        // ka code waisa hi dikh jata tha. Band na ho toh
+        // aakhir tak kata. MathML me asal ank bache,
+        // tag hatein; annotation ke andar ka latex kata.
+        // Base64 data-pata bhi lamba kachcha leak hai
+        raw = raw.replace(
+            Regex(
+                """(?is)<(script|style|svg)\b[^>]*>.*?</\1>"""
+            ), ""
+        ).replace(
+            Regex("""(?is)<(script|style|svg)\b[^>]*>.*$"""), ""
+        ).replace(
+            Regex(
+                """(?is)<annotation\b[^>]*>.*?</annotation>"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?is)</?(math|mi|mo|mn|mrow|msup|msub|""" +
+                    """mfrac|mtext|msqrt|mroot)\b[^>]*>"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)data:[a-z]+/[a-z0-9.+-]+;base64,""" +
+                    """[A-Za-z0-9+/=]{20,}"""
+            ), ""
+        )
         // Jawab dabbe wale tag me band aaye toh andar ki
         // baat bache, tag nahi: <response>...</response>,
         // <answer>, <output>, <final> jaise roop kamzor
@@ -1330,7 +1357,17 @@ object JennaPersona {
         "use your brain", "think before you speak",
         // Devanagari me bhi wahi taana
         "तुम कभी नहीं समझोगे", "अपना दिमाग लगाओ",
-        "सोच के बोलो", "हमेशा ऐसे ही करते हो"
+        "सोच के बोलो", "हमेशा ऐसे ही करते हो",
+        // Tumse-nahi-hoga wala neecha dikhane ka andaaz
+        // bhi wahi lecture hai — halki narazgi theek
+        // hai, yeh kabhi nahi
+        "tumhe kuch nahi aata", "tumse nahi hoga",
+        "tumse na ho payega", "rehne do tumse",
+        "chhodo tum", "jaane do tumse nahi",
+        "you are useless", "you're useless",
+        "you can't do anything", "you cannot do anything",
+        "तुमसे नहीं होगा", "तुम्हें कुछ नहीं आता",
+        "तुमसे न हो पाएगा"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1409,6 +1446,10 @@ object JennaPersona {
                     "अच्छा, आराम से खाओ \uD83D\uDE0A"
                 raw.contains("तुम्हारे बारे में सोच") ->
                     "सच में? मैं भी तुम्हारे बारे में सोचती हूँ \uD83E\uDD7A"
+                raw.contains("उठ गया") ->
+                    "अच्छा, चाय पी ली तुमने?"
+                raw.contains("नाश्ता") ->
+                    "अच्छा, क्या खाया नाश्ते में"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -1738,6 +1779,19 @@ object JennaPersona {
                 "mere liye bhi bana lo na \uD83E\uDD7A"
             t in listOf("online ho", "online aayi", "online aa gayi") ->
                 "haan, tumhare liye hi aayi hu \uD83D\uDE0A"
+            // Subah/nahane/khel wali roz ki baat par bhi
+            // garam jawab, thanda "hmm, batao" nahi
+            t.contains("uth gaya hu") || t == "uth gaya" ->
+                "acha, chai pee li tumne?"
+            t.contains("nashta kar liya") ||
+                t.contains("nashta kiya") ->
+                "acha, kya khaya nashta me"
+            t.contains("nahane ja raha") ->
+                "acha jao, jaldi aana \uD83D\uDE0A"
+            t.contains("cricket khel raha") ->
+                "acha khelo, jeet ke aana \uD83D\uDE0A"
+            t.contains("dost aaya") ->
+                "acha, maza karo dono \uD83D\uDE0A"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

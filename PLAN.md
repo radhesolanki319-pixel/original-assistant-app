@@ -7179,3 +7179,42 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 181. Script/svg/data leak + tumse-nahi-hoga jaal (2026-12-15 02:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Script/style/svg code leak nahi:** tag safai sirf
+  kinara hatati thi, andar ka kachcha code chat me
+  dikh jata tha — ab band ho ya na ho, pura kata.
+  MathML me asal ank bacha, tag hate; annotation ke
+  andar ka latex kata. Lamba base64 data-pata bhi
+  kata.
+- **Tumse-nahi-hoga lecture jaal me:** "tumhe kuch
+  nahi aata / tumse nahi hoga / rehne do tumse /
+  chhodo tum" aur angrezi "you are useless" +
+  Devanagari roop — chhoti baat par pura natural
+  jawab, lambe sawal par sirf woh vaakya kat-ta hai,
+  sahi jawab bacha.
+- **Subah/nahane/khel fallback:** uth gaya, nashta
+  kar liya, nahane ja raha, cricket khel raha,
+  dost aaya + Devanagari उठ गया/नाश्ता — in par
+  garam jawab, thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(script/style/svg band+khula, MathML ank bacha,
+annotation latex kata, data-pata, lecture chhoti/
+lambi/Devanagari/angrezi, naye fallback, purane
+namune). Saari 87 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 815 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
