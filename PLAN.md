@@ -6573,3 +6573,46 @@ classes, sirf purani warnings.
 aaye, jawab chhota natural lage; Gemini key Settings
 me daalna bhi pending. Yeh jaal agle bade build me
 jayenge.
+
+## 168. Grammar bache roop + HTML nishaan safai + ustaad-andaaz jaal (2026-12-14 20:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Grammar bache roop:** "kaam kar raha hu" (main
+  bina bhi sirf bolne wale ka roop), "main aane wala
+  hu / bolne wala tha" -> wali/thi, "main akela hu /
+  bohot thaka hu / khush hua / baitha hua hu" ->
+  akeli/thaki/hui/baithi hui. Dusre bande ki baat
+  ("woh kar raha hai", "woh akela hai", "yeh wala
+  kaam") waisi hi rehti hai — namune se pakka.
+- **HTML nishaan chat me kachche nahi:** web se utha
+  jawab kabhi "&amp; / &nbsp; / &quot;" le aata tha —
+  ab asal nishaan banta hai (&amp; sabse aakhir me,
+  dohra nahi khulta). Dikhai na dene wale akshar
+  (zero-width) saaf, _tedha_ saada text, par shabd
+  ke beech wala underscore (file_naam) nahi chhuta.
+- **Ustaad wala andaaz lecture jaal me:** "dhyaan se
+  suno / meri baat suno / aisa nahi karte / sharam
+  aani chahiye / tumhe samajh nahi aata" — chhoti
+  baat par pura natural jawab, lambe sawal par sirf
+  woh vaakya kat-ta hai, sahi jawab bacha.
+- **Fikar wali baaton ke natural fallback:** chup
+  kyun ho / kuch bolo, naraz ho kya, baat karo na,
+  jaag rahi ho, kya kha/bana rahi ho, kya haal
+  chaal — in par "hmm, batao" thanda padta tha.
+
+**Jaanch:** namuna parakh standalone 24/24 pass
+(grammar naye roop + dusra-banda suraksha, entity/
+underscore/zero-width, lecture chhoti/lambi baat
+dono, naye fallback, purane namune). Saari 88
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+android-34, .compile-jars) compile — exit 0, 790
+classes, sirf purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; Gemini key Settings
+me daalna bhi pending. Yeh jaal agle bade build me
+jayenge.

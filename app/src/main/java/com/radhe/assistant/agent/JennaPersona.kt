@@ -241,6 +241,53 @@ object JennaPersona {
                 "${m.groupValues[1]} ${m.groupValues[2]} rahi"
             }
         }
+        // "main" bina bhi "kar raha hu" sirf bolne wale
+        // ka hota hai ("woh kar raha hai" isse nahi
+        // chhuta) — pehle yeh flip bach jata tha
+        out = Regex(
+            """\b([a-z]+)\s+raha\s+(hu|hoon|hun)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            "${m.groupValues[1]} rahi ${m.groupValues[2]}"
+        }
+        // "karne wala hu / aane wala tha" bhi sirf apna
+        // roop hai; "yeh wala kaam" isse nahi chhuta
+        // (pehle -ne wala kriya roop lazmi hai)
+        out = Regex(
+            """\b([a-z]+ne)\s+wala\s+(hu|hoon|hun|tha|thi)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            // Upar wala tha-niyam pehle chal chuka hota
+            // hai, isliye thi roop bhi yaha aata hai
+            val end = if (m.groupValues[2].lowercase() in
+                listOf("tha", "thi")
+            ) {
+                "thi"
+            } else {
+                m.groupValues[2]
+            }
+            "${m.groupValues[1]} wali $end"
+        }
+        // Apne haal wale shabd: "main akela hu", "main
+        // thaka hu", "main khush hua", "main baithi hua
+        // hu" — beech me ek se zyada shabd ho toh dusri
+        // baat ho sakti hai, isliye seema ek shabd ki
+        val haal = mapOf(
+            "akela" to "akeli", "thaka" to "thaki",
+            "hua" to "hui"
+        )
+        for ((masc, fem) in haal) {
+            out = Regex(
+                """\b(main|mai)\s+((?:[a-z]+\s+)?)$masc\b""",
+                RegexOption.IGNORE_CASE
+            ).replace(out) { m ->
+                if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                    m.value
+                } else {
+                    "${m.groupValues[1]} ${m.groupValues[2]}$fem"
+                }
+            }
+        }
         return out
     }
 
@@ -293,6 +340,24 @@ object JennaPersona {
         out = out.replace("**", "")
             .replace("__", "")
             .replace("`", "")
+        // Web se uthi HTML nishaaniyan aur dikhai na dene
+        // wale akshar chat me kachche na dikhein:
+        // "&amp;" asal me "&" hai, "&nbsp;" khaali jagah.
+        // &amp; sabse aakhir me, taaki dohra na khule
+        out = out.replace(Regex("""(?i)&nbsp;"""), " ")
+            .replace(Regex("""(?i)&lt;"""), "<")
+            .replace(Regex("""(?i)&gt;"""), ">")
+            .replace(Regex("""(?i)&quot;"""), "\"")
+            .replace(Regex("""(?i)(&#39;|&apos;)"""), "'")
+            .replace(Regex("""(?i)&amp;"""), "&")
+            .replace(Regex("""[\u200b-\u200d\ufeff]"""), "")
+        // _tedha_ wala roop bhi saada text bane; shabd ke
+        // beech wala underscore (file_naam) isse nahi
+        // chhuta kyunki kinare par akshar-ank lazmi nahi
+        out = out.replace(
+            Regex("""(?<![A-Za-z0-9])_([^_\n]{1,80})_(?![A-Za-z0-9])"""),
+            "$1"
+        )
         // ~~kata~~ aur *tedha* bhi saada text bane; guna
         // wala "3 * 4 * 5" isse nahi bigadta (andar kinare
         // par khaali jagah ho toh niyam nahi lagta)
@@ -437,7 +502,12 @@ object JennaPersona {
         // Baat-band wali dhamki ke bache roop aur sharam
         // wala lecture — halki narazgi theek hai, yeh nahi
         "baat nahi karungi", "block kar dungi", "chali jaungi",
-        "sharam karo", "sharam nahi aati", "badtameez ho"
+        "sharam karo", "sharam nahi aati", "badtameez ho",
+        // Ustaad wala andaaz bhi lecture hi hai — asal
+        // ladki aam baat me aise nahi bolti
+        "dhyaan se suno", "dhyan se suno", "meri baat suno",
+        "aisa nahi karte", "sharam aani chahiye",
+        "tumhe samajh nahi aata", "samajh kyun nahi aata"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -575,6 +645,25 @@ object JennaPersona {
                 "bohot yaad kiya \uD83E\uDD7A"
             t.contains("chai pee") || t.contains("chai pi") ->
                 "haan abhi pee, tumne pee?"
+            // Chup/naraz wali fikar par thanda "hmm, batao"
+            // galat padta tha — naram jawab pakka
+            t.contains("chup kyun") || t.contains("chup kyu") ||
+                t.contains("kuch bolo") || t in listOf("bolo", "bolo na") ->
+                "arre chup nahi hu, yahi hu \uD83D\uDE0A bolo tum"
+            t.contains("naraz ho") || t.contains("naraaz ho") ||
+                t.contains("gussa ho kya") ->
+                "nahi, tumse naraz kaise ho sakti hu \uD83E\uDD7A"
+            t.contains("baat karo") ->
+                "kar toh rahi hu \uD83D\uDE0A tum sunao"
+            t.contains("jaag rahi") || t.contains("soyi nahi") ->
+                "haan jaag rahi hu, tum kyun jaag rahe ho"
+            t.contains("kya kha rahi") || t.contains("kya kha rhi") ->
+                "kuch khaas nahi, tumne khaya?"
+            t.contains("kya bana rahi") || t.contains("kya bana rhi") ->
+                "kuch nahi bana rahi, tumse baat kar rahi hu \uD83D\uDE0A"
+            t.contains("kya haal chaal") || t.contains("aur kya haal") ||
+                t.contains("tabiyat kaisi") ->
+                "main theek hu, tum batao"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
