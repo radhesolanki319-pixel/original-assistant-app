@@ -6458,3 +6458,36 @@ exit 0, 779 classes, sirf purani warnings.
 aaye, jawab chhota natural lage; Gemini key Settings
 me daalna bhi pending. Yeh jaal agle bade build me
 jayenge.
+
+## 165. Grammar/table/code-naam jaal ke bache roop (2026-12-14 18:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Ladki grammar bache roop:** "main so raha tha",
+  "main kar sakta hu", "main aana chahta tha" aur
+  lunga/rakhunga/chalunga jaise bhavishya roop ab bhi
+  ladki roop me badalte hain. Dusre bande ki baat
+  ("woh kar sakta hai") waisi hi rehti hai.
+- **Code-naam bade akshar/bulava roop:** WEB_SEARCH
+  aur web_search(...) bhi chat se kat-te hain, khaali
+  bracket nahi bachta.
+- **HTML/table kachcha nahi:** <b>/<br> jaise tag saaf,
+  table ki pipe-wali line seedhi "Naam — Daam" banti
+  hai, alag-karne wali line gayab.
+- **Angrezi lecture jaal:** "watch your language" /
+  "behave yourself" jaisi line bhi taana-lecture jaal
+  me hai. "aur batao" / "bore ho raha hu" /
+  "kya kr rhi ho" ke natural fallback jude.
+
+**Jaanch:** namuna parakh standalone 13/13 pass.
+Saari 88 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars) compile —
+exit 0, 782 classes, sirf purani warnings.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; Gemini key Settings
+me daalna bhi pending. Yeh jaal agle bade build me
+jayenge.

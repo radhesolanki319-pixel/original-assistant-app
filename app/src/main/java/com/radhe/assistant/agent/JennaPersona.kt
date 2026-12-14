@@ -141,7 +141,12 @@ object JennaPersona {
             "aaunga" to "aaungi", "bhejunga" to "bhejungi",
             "banaunga" to "banaungi", "dekhunga" to "dekhungi",
             "sununga" to "sunungi", "likhunga" to "likhungi",
-            "sochunga" to "sochungi", "rahunga" to "rahungi"
+            "sochunga" to "sochungi", "rahunga" to "rahungi",
+            "lunga" to "lungi", "rakhunga" to "rakhungi",
+            "chalunga" to "chalungi", "uthunga" to "uthungi",
+            "sounga" to "soungi", "khaunga" to "khaungi",
+            "piyunga" to "piyungi", "samjhunga" to "samjhungi",
+            "launga" to "laungi"
         )
         for ((masc, fem) in future) {
             out = out.replace(
@@ -153,6 +158,27 @@ object JennaPersona {
         out = Regex(
             """\b(main|mai)\s+chahta\b""", RegexOption.IGNORE_CASE
         ).replace(out) { m -> "${m.groupValues[1]} chahti" }
+        // Beech me shabd ho tab bhi apna roop pakdo:
+        // "main aana chahta tha", "main kar sakta hu",
+        // "main so raha tha" — pehle yeh flip bach jata tha
+        out = Regex(
+            """\b(main|mai)\s+((?:[a-z]+\s+){0,3}?)chahta\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            "${m.groupValues[1]} ${m.groupValues[2]}chahti"
+        }
+        out = Regex(
+            """\b(main|mai)\s+((?:[a-z]+\s+){0,3}?)sakta\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            "${m.groupValues[1]} ${m.groupValues[2]}sakti"
+        }
+        out = Regex(
+            """\b(main|mai)\s+([a-z]+(?:\s+[a-z]+){0,3}?)\s+raha\s+tha\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            "${m.groupValues[1]} ${m.groupValues[2]} rahi thi"
+        }
         return out
     }
 
@@ -182,11 +208,31 @@ object JennaPersona {
         // Heading aur quote wale nishaan hatao
         out = out.replace(Regex("(?m)^#{1,6}\\s+"), "")
             .replace(Regex("(?m)^>\\s?"), "")
+        // HTML kachcha na dikhe: <br> nayi line, baaki
+        // saada tag hatao (model kabhi <b>..</b> bhej deta hai)
+        out = out.replace(Regex("""(?i)<br\s*/?>"""), "\n")
+            .replace(Regex("""</?(?:b|i|u|strong|em|p|div|span)>""",
+                RegexOption.IGNORE_CASE), "")
+        // Table ki alag-karne wali line aur kinare ke pipe
+        // hatao; beech ki jaankari bachi rehti hai
+        out = out.replace(Regex("""(?m)^\s*\|?[\s:|-]+\|?\s*$"""), "")
+            .replace(Regex("""(?m)^\s*\|\s*"""), "")
+            .replace(Regex("""(?m)\s*\|\s*$"""), "")
+            .replace(Regex("""\s*\|\s*"""), " — ")
         out = fixOwnGender(out)
         // Tool code-naam chat me kabhi nahi (shabd-seema ke
-        // saath, taaki bade shabd ke andar ka hissa na kate)
+        // saath, taaki bade shabd ke andar ka hissa na kate).
+        // Bade akshar wala roop (WEB_SEARCH) aur bulave wala
+        // roop (web_search(...)) bhi kata jaye, warna khaali
+        // bracket chat me reh jata tha
         for (name in TOOL_NAMES) {
-            out = out.replace(Regex("""\b""" + Regex.escape(name) + """\b"""), "")
+            out = out.replace(
+                Regex(
+                    """\b""" + Regex.escape(name) +
+                        """\b\s*(?:\([^)]*\))?""",
+                    RegexOption.IGNORE_CASE
+                ), ""
+            )
         }
         // Naam hatne se bane dohre khaali sthan saaf
         out = out.replace(Regex("[ \\t]{2,}"), " ")
@@ -258,7 +304,12 @@ object JennaPersona {
         "rocket science", "ye log", "yeh log", "tum bhi kya",
         "bhejte rehte", "bhejta rehta",
         "samajh nahi aata kya", "itna bhi nahi", "bachche ho kya",
-        "bachche ki tarah", "hadd hai", "kya bachpana"
+        "bachche ki tarah", "hadd hai", "kya bachpana",
+        // Angrezi me lecture bhi wahi lecture hai
+        "watch your language", "mind your language",
+        "don't use such words", "do not use such words",
+        "behave yourself", "that's rude", "that is rude",
+        "speak properly", "talk properly"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -313,9 +364,15 @@ object JennaPersona {
         return when {
             // Aam sawaal ka seedha natural jawab (v158
             // screenshot: "Tum kya kar Rahi ho" par taana aaya)
-            t.contains("kya kar rahi") || t.contains("kya kar rhi") ->
+            t.contains("kya kar rahi") || t.contains("kya kar rhi") ||
+                t.contains("kya kr rahi") || t.contains("kya kr rhi") ->
                 "kuch nahi, tumse baat kar rahi hu " +
                     "\uD83D\uDE0A tum batao"
+            t in listOf("aur batao", "aur sunao", "kuch sunao",
+                "aur bolo") ->
+                "tum batao na, aaj kya kiya"
+            t.contains("bore ho raha") || t.contains("bore ho rha") ->
+                "arre, toh mujhse baat karo na \uD83D\uDE0A"
             t.contains("main kya kar") || t.contains("mai kya kar") ->
                 "arre, bas normal baat karo na \uD83D\uDE0A"
             // "Kyun" lecture ke baad aaye toh naram wajah,
