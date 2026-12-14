@@ -109,6 +109,13 @@ object JennaPersona {
      */
     private fun fixOwnGender(text: String): String {
         var out = text
+        // Beech me dusra banda aa jaye toh roop usi ka
+        // hai, apna nahi: "main bola woh gaya tha" me
+        // gaya woh ka hai — use gayi karna galat hoga
+        val otherPerson = Regex(
+            """\b(woh|wo|usne|uska|uski|tum|tumne|aap|yeh|ye|koi|sab)\b""",
+            RegexOption.IGNORE_CASE
+        )
         val raha = Regex(
             """\b(main|mai)\s+([a-z]+(?:\s+[a-z]+){0,3}?)\s+raha\s+(hu|hoon|hun)\b""",
             RegexOption.IGNORE_CASE
@@ -119,7 +126,11 @@ object JennaPersona {
             // "main chal raha hai" jaisi cheezon wali baat
             // yaha nahi aati (hu/hoon lazmi hai), isliye
             // har verb par rahi sahi hai
-            "$main $verb rahi ${m.groupValues[3]}"
+            if (otherPerson.containsMatchIn(verb)) {
+                m.value
+            } else {
+                "$main $verb rahi ${m.groupValues[3]}"
+            }
         }
         val past = mapOf(
             "gaya" to "gayi", "aaya" to "aayi", "soya" to "soyi",
@@ -130,29 +141,20 @@ object JennaPersona {
                 """\b(main|mai)\s+((?:[a-z]+\s+){0,2}?)$masc\b""",
                 RegexOption.IGNORE_CASE
             ).replace(out) { m ->
-                "${m.groupValues[1]} ${m.groupValues[2]}$fem"
+                if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                    m.value
+                } else {
+                    "${m.groupValues[1]} ${m.groupValues[2]}$fem"
+                }
             }
         }
         // Bhavishya ke -unga roop sirf bolne wale ke hote
-        // hain, isliye bina "main" ke bhi surakshit hain
-        val future = mapOf(
-            "karunga" to "karungi", "dunga" to "dungi",
-            "bolunga" to "bolungi", "jaunga" to "jaungi",
-            "aaunga" to "aaungi", "bhejunga" to "bhejungi",
-            "banaunga" to "banaungi", "dekhunga" to "dekhungi",
-            "sununga" to "sunungi", "likhunga" to "likhungi",
-            "sochunga" to "sochungi", "rahunga" to "rahungi",
-            "lunga" to "lungi", "rakhunga" to "rakhungi",
-            "chalunga" to "chalungi", "uthunga" to "uthungi",
-            "sounga" to "soungi", "khaunga" to "khaungi",
-            "piyunga" to "piyungi", "samjhunga" to "samjhungi",
-            "launga" to "laungi"
-        )
-        for ((masc, fem) in future) {
-            out = out.replace(
-                Regex("""\b$masc\b""", RegexOption.IGNORE_CASE), fem
-            )
-        }
+        // hain, isliye bina "main" ke bhi surakshit hain.
+        // Suchi ki jagah aam niyam — padhunga/seekhunga/
+        // khelunga jaise roop suchi me na hone se bach
+        // jate the (audit 2026-12-14)
+        out = Regex("""\b([a-z]{1,12})unga\b""", RegexOption.IGNORE_CASE)
+            .replace(out) { m -> "${m.groupValues[1]}ungi" }
         // "chahta" kisi aur ke liye bhi aata hai, isliye
         // sirf "main chahta" badlo
         out = Regex(
@@ -165,19 +167,79 @@ object JennaPersona {
             """\b(main|mai)\s+((?:[a-z]+\s+){0,3}?)chahta\b""",
             RegexOption.IGNORE_CASE
         ).replace(out) { m ->
-            "${m.groupValues[1]} ${m.groupValues[2]}chahti"
+            if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                m.value
+            } else {
+                "${m.groupValues[1]} ${m.groupValues[2]}chahti"
+            }
         }
         out = Regex(
             """\b(main|mai)\s+((?:[a-z]+\s+){0,3}?)sakta\b""",
             RegexOption.IGNORE_CASE
         ).replace(out) { m ->
-            "${m.groupValues[1]} ${m.groupValues[2]}sakti"
+            if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                m.value
+            } else {
+                "${m.groupValues[1]} ${m.groupValues[2]}sakti"
+            }
         }
         out = Regex(
             """\b(main|mai)\s+([a-z]+(?:\s+[a-z]+){0,3}?)\s+raha\s+tha\b""",
             RegexOption.IGNORE_CASE
         ).replace(out) { m ->
-            "${m.groupValues[1]} ${m.groupValues[2]} rahi thi"
+            if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                m.value
+            } else {
+                "${m.groupValues[1]} ${m.groupValues[2]} rahi thi"
+            }
+        }
+        // Roz wala roop: "main karta hu / khana khata hu /
+        // padhta hu" — -ta + hu sirf bolne wale ka hota
+        // hai ("woh karta hai" isse nahi chhuta). Pehle
+        // yeh sabse aam flip jaal se bacha hua tha
+        out = Regex(
+            """\b([a-z]+)ta\s+(hu|hoon|hun)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            "${m.groupValues[1]}ti ${m.groupValues[2]}"
+        }
+        // "main khana khata tha" -> "khati thi", aur
+        // "main khush tha / ghar par tha / gayi tha" me
+        // aakhri tha bhi thi bane. Do shabd se zyada beech
+        // me ho toh dusre bande ki baat ho sakti hai
+        // ("main bola woh gaya tha") — woh waisi hi rahe
+        out = Regex(
+            """\b(main|mai)\s+((?:[a-z]+\s+){0,3}?)([a-z]+)ta\s+tha\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                m.value
+            } else {
+                "${m.groupValues[1]} ${m.groupValues[2]}" +
+                    "${m.groupValues[3]}ti thi"
+            }
+        }
+        out = Regex(
+            """\b(main|mai)\s+((?:[a-z]+\s+){0,2}?)tha\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                m.value
+            } else {
+                "${m.groupValues[1]} ${m.groupValues[2]}thi"
+            }
+        }
+        // Aadha vaakya: "main soch raha, tum batao" —
+        // hu bina bhi apna roop ladki wala ho
+        out = Regex(
+            """\b(main|mai)\s+([a-z]+(?:\s+[a-z]+){0,1}?)\s+raha(?=\s*(?:[,.!?]|$))""",
+            RegexOption.IGNORE_CASE
+        ).replace(out) { m ->
+            if (otherPerson.containsMatchIn(m.groupValues[2])) {
+                m.value
+            } else {
+                "${m.groupValues[1]} ${m.groupValues[2]} rahi"
+            }
         }
         return out
     }
@@ -265,6 +327,23 @@ object JennaPersona {
                 ), ""
             )
         }
+        // Bharne wale khaali dabbe chat me kabhi nahi:
+        // "[Your Name]", "{{name}}" jaisa namuna model
+        // kabhi-kabhi waisa hi bhej deta hai
+        out = out.replace(Regex("""\{\{[^}]{1,60}\}\}"""), "")
+            .replace(
+                Regex(
+                    """(?i)\[(your name|name|insert[^\]]{0,40}|""" +
+                        """placeholder|todo|date|time|location)\]"""
+                ), ""
+            )
+        // Naam/dabba hatne se bache nishaan saaf: khaali
+        // bracket, shuru ka akela comma, "acha ." wala
+        // khaali sthan, dohra comma
+        out = out.replace(Regex("""\(\s*\)|\[\s*\]"""), "")
+            .replace(Regex("""(?m)^[ \t]*[,;:]+\s*"""), "")
+            .replace(Regex(""",{2,}"""), ",")
+            .replace(Regex("""[ \t]+([,.!?])"""), "$1")
         // Chillane wale nishaan natural seema me: "acha!!!!"
         // asal ladki "acha!!" tak hi likhti hai; lambi bindu
         // kataar bhi teen par rukti hai
@@ -354,7 +433,11 @@ object JennaPersona {
         "i am an ai", "i'm an ai", "main ek ai", "mai ek ai",
         "ek ai assistant", "artificial intelligence hu",
         "main ek program", "mere paas asli feelings",
-        "mere paas feelings nahi", "main insaan nahi"
+        "mere paas feelings nahi", "main insaan nahi",
+        // Baat-band wali dhamki ke bache roop aur sharam
+        // wala lecture — halki narazgi theek hai, yeh nahi
+        "baat nahi karungi", "block kar dungi", "chali jaungi",
+        "sharam karo", "sharam nahi aati", "badtameez ho"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -454,6 +537,44 @@ object JennaPersona {
                 "yahi hu, tumhare paas \uD83D\uDE0A"
             t.contains("so gayi") || t.contains("so gyi") ->
                 "nahi, jaag rahi hu abhi"
+            // Roz ki baaton ke bache roop — in par bhi
+            // "hmm, batao" thanda padta tha
+            t.contains("kya kar rahe") || t.contains("kya kr rhe") ||
+                t == "kkrh" ->
+                "kuch nahi, tumse baat kar rahi hu " +
+                    "\uD83D\uDE0A tum batao"
+            t in listOf("hlo", "helo", "hy", "yo", "sup",
+                "hii", "hiii", "helloo") ->
+                "hi \uD83D\uDE0A kya kar rahe ho"
+            t in listOf("kesi ho", "kaisi hai", "kya haal",
+                "sab theek hai na") ->
+                "main theek hu, tum batao"
+            t in listOf("sach me", "sach mein", "really") ->
+                "haan sach me \uD83D\uDE0A"
+            t in listOf("wah", "nice", "badhiya", "mast") ->
+                "hai na \uD83D\uDE0A"
+            t.contains("gussa mat") || t.contains("naraz mat") ->
+                "acha sorry na \uD83E\uDD7A"
+            t.contains("gussa hu") || t.contains("naraz hu") ||
+                t.contains("gussa aa raha") ->
+                "kyun, kya hua \uD83E\uDD7A batao mujhe"
+            t.contains("khush hu") || t.contains("bohot khush") ||
+                t.contains("bahut khush") ->
+                "arre wah \uD83D\uDE0A kya hua, batao na"
+            t.contains("bhookh lagi") || t.contains("bhook lagi") ->
+                "khana kha lo na, kya khaoge"
+            t.contains("neend aa rahi") || t.contains("neend aa rhi") ->
+                "so jao na thodi der \uD83D\uDE34"
+            t.contains("tumne khaya") ->
+                "haan kha liya, tumne khaya?"
+            t in listOf("so jao", "tum so jao") ->
+                "tum bhi so jao, good night \uD83D\uDE34"
+            t.contains("uth gayi") || t.contains("jaag gayi") ->
+                "haan uth gayi, tum kab uthe"
+            t.contains("yaad kiya") ->
+                "bohot yaad kiya \uD83E\uDD7A"
+            t.contains("chai pee") || t.contains("chai pi") ->
+                "haan abhi pee, tumne pee?"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
@@ -637,7 +758,16 @@ object JennaPersona {
             "plan", "setting", "code", "tareeka", "kaise karu",
             "hisaab", "khabar", "search", "dhoondh", "report",
             "banao", "likho", "install", "download", "check karo",
-            "fix", "error", "price", "daam", "compare"
+            "fix", "error", "price", "daam", "compare",
+            // Chhota kaam-sawal bhi kaam ka hai — "paneer
+            // recipe batao" casual samajh kar 2 vaakya par
+            // katna galat hoga
+            "recipe", "banau", "banaye", "kaise banta",
+            "kaise banti", "kaise karte", "kaise karein",
+            "kaise karen", "matlab", "meaning", "translate",
+            "anuvaad", "ilaj", "dawai", "exercise", "workout",
+            "diet", "essay", "steps", "sikha do", "sikhado",
+            "samjha do"
         )
         if (workWords.any { t.contains(it) }) return false
         // Dil wali baat kitni bhi lambi ho, jawab chhota aur

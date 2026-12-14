@@ -6529,3 +6529,47 @@ exit 0, 782 classes, sirf purani warnings.
 aaye, jawab chhota natural lage; Gemini key Settings
 me daalna bhi pending. Yeh jaal agle bade build me
 jayenge.
+
+## 167. Ladki grammar roz-wala roop + khaali dabbe jaal (2026-12-14 19:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Roz wala grammar roop:** "main karta hu / khana
+  khata hu / peeta hu" jaal me tha hi nahi — yeh sabse
+  aam flip tha. Ab -ta + hu/hoon ladki roop banta hai,
+  "woh karta hai" waisa hi rehta hai. "main khata tha"
+  -> "khati thi", "main khush tha / ghar par tha /
+  gayi tha" me tha -> thi, aadha vaakya "main soch
+  raha, ..." -> rahi. Bhavishya suchi ki jagah aam
+  niyam — padhunga/khelunga jaise roop bhi pakde jate
+  hain.
+- **Dusre bande ki suraksha:** namune me mila ki
+  "main bola woh gaya tha" me gaya galti se gayi ho
+  raha tha. Ab beech me woh/tum/usne aaye toh roop
+  usi bande ka rehta hai — saare grammar niyamon par.
+- **Khaali dabbe chat me nahi:** "[Your Name]" /
+  "{{name}}" jaisa bharne wala namuna, khaali bracket,
+  shuru ka akela comma aur "acha ." wala khaali sthan
+  saaf hota hai.
+- **Dhamki ke bache roop:** "baat nahi karungi /
+  block kar dungi / sharam karo" bhi taana-lecture
+  jaal me. Roz ki baaton (kkrh/hlo/gussa mat ho/neend
+  aa rahi/yaad kiya/chai pee) ke natural fallback jude.
+  Chhota kaam-sawal ("paneer recipe batao", matlab,
+  exercise) ab casual samajh kar 2 vaakya par nahi
+  kat-ta.
+
+**Jaanch:** namuna parakh standalone 29/29 pass
+(grammar ke naye roop, dusra-banda suraksha, dabbe,
+dhamki, fallback, recipe, lamba sawal pura). Saari
+88 Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+android-34, .compile-jars) compile — exit 0, 787
+classes, sirf purani warnings.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; Gemini key Settings
+me daalna bhi pending. Yeh jaal agle bade build me
+jayenge.
