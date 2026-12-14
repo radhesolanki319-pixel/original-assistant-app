@@ -229,7 +229,15 @@ object JennaPersona {
         // aaye toh pura jawab hi chhoti natural line se
         // badal do — aadha lecture bachana bhi ajeeb lagta
         // hai (screenshot: pehli line bhi lecture thi).
-        if (casual && SCOLDING_OR_ROBOTIC.any {
+        // Pura jawab tabhi badlo jab user ka message chhota
+        // ho ("Kya"/"Okay"/gaali) — lambe sawal par model ke
+        // ek lecture vaakya ki wajah se pura sahi jawab
+        // "arre, aise mat bolo na" se badalna galat hoga;
+        // waha sirf woh vaakya kat-ta hai (neeche).
+        val userWordCount = userText.trim()
+            .split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+        if (casual && userWordCount <= 2 &&
+            SCOLDING_OR_ROBOTIC.any {
                 cleaned.lowercase().contains(it)
             }
         ) {
@@ -322,6 +330,18 @@ object JennaPersona {
             "khush", "has", "rona", "dil"
         )
         if (dilWords.any { t.contains(it) }) return true
+        // Lamba sawal kaam ka sawal hai, chahe kaam-shabd na
+        // ho — "bike service me kya kya hota hai, kitna
+        // kharcha aata hai batao" casual samajh kar 2 vaakya
+        // par kaatna galat hoga. Chhota sawal ("kya hua?")
+        // casual hi rehta hai.
+        val questionWords = listOf(
+            "kya", "kaise", "kyun", "kyu", "kitna", "kitne",
+            "kab", "kahan", "kaun", "batao", "bata do"
+        )
+        if (t.length > 60 && questionWords.any { t.contains(it) }) {
+            return false
+        }
         return t.length <= 120
     }
 

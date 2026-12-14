@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.agent.JennaPersona
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.core.LibraryFiles
@@ -1208,9 +1209,16 @@ class JennaActivity : Activity() {
                         }
                     }
                     if (reply == null) {
-                        val partial = synchronized(streamed) {
-                            streamed.toString()
-                        }.trim()
+                        // Aadha jawab bhi wahi aakhri jaal se
+                        // guzre — lecture/mood-tag timeout par
+                        // bubble me pakka na reh jaye.
+                        val partial = JennaPersona.tidyReply(
+                            synchronized(streamed) {
+                                streamed.toString()
+                            }.trim(),
+                            JennaPersona.isCasualAsk(clean),
+                            clean
+                        )
                         jsCall(
                             "__jennaDone",
                             if (partial.isBlank()) {

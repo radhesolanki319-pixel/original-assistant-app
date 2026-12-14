@@ -51,7 +51,8 @@ class SessionStore(context: Context) {
         val reusable = current != null &&
             dao.messageCount(current) == 0 &&
             dao.sessionById(current)?.title.isNullOrBlank()
-        val id = if (reusable) current!! else dao.insertSession(SessionEntity())
+        val id = if (reusable && current != null) current
+            else dao.insertSession(SessionEntity())
         prefs.edit().putLong(KEY_ACTIVE_SESSION, id).apply()
         id
     }

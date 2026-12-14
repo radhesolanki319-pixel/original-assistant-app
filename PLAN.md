@@ -6250,3 +6250,41 @@ Mood tag kahin nahi dikha.
 **WAITING_USER:** v158 phone test — asal chat me
 andaaz ek jaisa natural lage, mood tag na dikhe,
 typing me sirf bindu aayein.
+
+## 160. Jawab jaal ki do kamiyan + timeout safai (2026-12-14 16:33 run, v158 test pending)
+
+v158 phone test ka intezaar hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 158 hi hai,
+design bilkul nahi badla.
+
+- **Lamba kaam-sawal katne se bacha:** casual pehchan
+  sirf kaam-shabd + 120 akshar par thi — "bike service
+  me kya kya hota hai, kitna kharcha aata hai batao"
+  jaisa sawal casual samajh kar 2 vaakya par kat sakta
+  tha. Ab 60 akshar se lamba sawal (kya/kaise/kitna/
+  batao aadi) kaam ka sawal hai, pura jawab milega.
+  Dil wali baat aur chhota message pehle jaise hi.
+- **Lecture jaal naram par pakka:** model ke ek
+  lecture vaakya par pura jawab "arre, aise mat bolo
+  na" se tabhi badlega jab user ka message 1-2 shabd
+  ka ho ("Kya"/"Okay"/gaali — screenshot wala haal).
+  Lambe sawal par sirf woh vaakya katega, sahi jawab
+  bacha rahega.
+- **Timeout par aadha jawab saaf:** chat turn 20
+  minute par ruke toh aadha streamed jawab bina jaal
+  bubble me pakka reh jata tha — ab woh bhi tidyReply
+  se guzarta hai (lecture/mood-tag nahi bachega).
+- **Do `!!` hataye** (SessionStore, VoiceEngine) —
+  dono jagah surakshit raasta, crash ka mauka hi nahi.
+
+**Jaanch:** namuna parakh standalone pass (bike sawal
+pura jawab, "Kya" -> "kya hua?", "Okay" -> "acha",
+lecture vaakya kata par jawab bacha, do-shabd mood
+tag kata). Saari 88 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile —
+exit 0, 775 classes, sirf purani warnings.
+
+**WAITING_USER:** v158 phone test — asal chat me
+andaaz ek jaisa natural, mood tag na dikhe, typing
+me sirf bindu, aur lamba sawal pura jawab de.

@@ -351,7 +351,7 @@ object VoiceEngine {
         val tag = Regex("""\[mood:\s*([^\]]{1,40})\]""")
             .find(raw)?.groupValues?.get(1)?.trim()?.lowercase()
             ?.split(Regex("[^a-z]+"))?.firstOrNull { it.isNotEmpty() }
-        if (tag in MOODS) return tag!!
+        if (tag != null && tag in MOODS) return tag
         val t = raw.lowercase()
         return when {
             "🙈" in raw || "sharma" in t -> "sharma"
