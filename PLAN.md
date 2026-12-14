@@ -5822,3 +5822,44 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 151. Outbox kataav/badi file + purane tmp + aadhi key (v155, 2026-12-14 13:33 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(NavBar/Home/Theme/Blank — mare hue purane screen, chhua
+nahi; BootReceiver/StoreGuard/AssistantService me pakki
+galti nahi mili; ReplyOutbox/AtomicWrite/KeyVault me mili).
+
+- **Outbox kataav par emoji jodi tootti thi**
+  (`gateway/ReplyOutbox.kt`): enqueue/defer/load teeno
+  seedha `take(20100)` tha — ab takeSafe. Load poori file
+  bina seema memory me uthata tha — ab BoundedRead se
+  8 MB seema; isse badi (kharab/chhedi) file parse fail
+  hokar kinare chali jati hai, memory nahi phulti.
+- **Purane tmp store band kar dete the**
+  (`core/AtomicWrite.kt`): crash/beech-me-mare likhai ka
+  tmp hamesha pada rehta tha, har likhai agla naam leti
+  thi, 100 purane tmp ke baad woh store hamesha ke liye
+  band. Ab likhai se pehle ek ghante se purane, sirf usi
+  target ke naam wale tmp saaf — chalti likhai ka taaza
+  tmp kabhi nahi chhuta.
+- **Aadhi key "hai" bolti thi** (`core/KeyVault.kt`):
+  hasSecret sirf cipher dekhta tha; IV kho jaye
+  (restore/chhed) toh get() hamesha khaali deta tha par
+  seed isi "key hai" par ruk jata tha — key hamesha
+  atki. Ab cipher+IV dono, wahi taala.
+- versionCode 155 / 0.155.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — 739 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

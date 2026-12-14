@@ -26,6 +26,26 @@ object AtomicWrite {
         var tmp: File? = null
         return try {
             if (!parent.exists()) parent.mkdirs()
+            // Crash/beech-me-mare likhai ke purane tmp saaf
+            // karo: pehle woh hamesha pade rehte the, har
+            // likhai agla naam leti thi, aur 100 purane tmp
+            // ke baad store hamesha ke liye band ho jata tha.
+            // Sirf ek ghante se purane, sirf is target ke
+            // naam wale — chalti likhai ka tmp taaza hota
+            // hai, woh kabhi nahi chhuta.
+            val staleBefore = System.currentTimeMillis() - 3_600_000L
+            for (n in 0 until 100) {
+                val suffix = if (n == 0) ".tmp" else "-$n.tmp"
+                val stale = File(parent, target.name + suffix)
+                try {
+                    if (stale.isFile &&
+                        stale.lastModified() in 1 until staleBefore
+                    ) {
+                        stale.delete()
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
             for (n in 0 until 100) {
                 val suffix = if (n == 0) ".tmp" else "-$n.tmp"
                 val candidate = File(parent, target.name + suffix)

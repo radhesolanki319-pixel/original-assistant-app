@@ -2,6 +2,7 @@ package com.radhe.assistant.gateway
 
 import android.content.Context
 import com.radhe.assistant.core.AtomicWrite
+import com.radhe.assistant.core.BoundedRead
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -87,7 +88,7 @@ object ReplyOutbox {
                         kind = kind,
                         target = target,
                         guard = guard,
-                        text = text.take(MAX_TEXT_CHARS),
+                        text = BoundedRead.takeSafe(text, MAX_TEXT_CHARS),
                         attempts = 0,
                         nextTryMs = now + FIRST_RETRY_MS,
                         createdMs = now
@@ -161,7 +162,7 @@ object ReplyOutbox {
                         MAX_RETRY_MS
                     )
                     entries[index] = old.copy(
-                        text = remainingText.take(MAX_TEXT_CHARS),
+                        text = BoundedRead.takeSafe(remainingText, MAX_TEXT_CHARS),
                         attempts = attempts,
                         nextTryMs = System.currentTimeMillis() + wait
                     )
@@ -187,8 +188,12 @@ object ReplyOutbox {
     private fun load(context: Context): MutableList<Entry> {
         val target = file(context)
         if (!target.exists()) return mutableListOf()
+        // Seema-band padhai: 30 entry x 20k akshar ki asal
+        // file isse chhoti rehti hai; isse badi file kharab/
+        // chhedi hui hai — poori memory me nahi uthegi,
+        // kata hua parse fail hokar kinare chali jayegi.
         val raw = try {
-            target.readText(Charsets.UTF_8)
+            BoundedRead.fileText(target, MAX_FILE_BYTES)
         } catch (ignored: Throwable) {
             return mutableListOf()
         }
@@ -221,7 +226,7 @@ object ReplyOutbox {
                     kind = item.optString("kind", ""),
                     target = item.optString("target", ""),
                     guard = item.optString("guard", ""),
-                    text = text.take(MAX_TEXT_CHARS),
+                    text = BoundedRead.takeSafe(text, MAX_TEXT_CHARS),
                     attempts = item.optInt("attempts", 0),
                     nextTryMs = item.optLong("nextTryMs", 0L),
                     createdMs = item.optLong("createdMs", 0L)
@@ -250,6 +255,7 @@ object ReplyOutbox {
     }
 
     private const val MAX_ENTRIES = 30
+    private const val MAX_FILE_BYTES = 8_000_000
     private const val MAX_TEXT_CHARS = 20_100
     private const val MAX_ATTEMPTS = 40
     private const val MAX_AGE_MS = 24 * 60 * 60_000L

@@ -104,8 +104,19 @@ class KeyVault(context: Context) {
         false
     } }
 
+    /**
+     * Rahasya asal me padha ja sakta hai ya nahi — cipher
+     * aur IV dono chahiye. Pehle sirf cipher dekha jata
+     * tha: IV kho jaye (restore/chhed) toh "key hai" bolta
+     * tha par get() hamesha khaali deta tha, aur seed bhi
+     * isi jhooth par ruk jata tha — key hamesha ke liye
+     * atki rehti thi.
+     */
     fun hasSecret(slot: String = SLOT_MAIN): Boolean =
-        !prefs.getString(cipherKey(slot), null).isNullOrEmpty()
+        synchronized(LOCK) {
+            !prefs.getString(cipherKey(slot), null).isNullOrEmpty() &&
+                !prefs.getString(ivKey(slot), null).isNullOrEmpty()
+        }
 
     // Main slot purani keys par hi hai — purani key kabhi nahi khoyegi.
     private fun cipherKey(slot: String): String =
