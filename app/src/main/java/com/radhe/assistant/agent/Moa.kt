@@ -1,5 +1,6 @@
 package com.radhe.assistant.agent
 
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.AnthropicClient
@@ -51,6 +52,12 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
     override suspend fun run(argsJson: String): String {
         val question = ToolArgs.string(ToolArgs.parse(argsJson), "question").trim()
         if (question.isBlank()) return "Sawaal khaali tha — modelon se nahi pucha gaya."
+        // Sawaal 4 modelon + jod wale ko jata hai — lakhon
+        // akshar matlab 5 guna kharcha/memory.
+        if (question.length > MAX_QUESTION_CHARS) {
+            return "Sawaal bahut lamba hai (adhiktam " +
+                "$MAX_QUESTION_CHARS akshar) — chhota karke pucho."
+        }
         // Ek hi tasveer: model suchi, pata, key, prakar sab
         // ek pal ke — beech me Settings badle toh purani key
         // naye host par (ya nayi key purane par) nahi jayegi.
@@ -72,7 +79,8 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             throw error
         } catch (error: Throwable) {
             return "Modelon se puchna fail hua: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
         val good = answers.filter { it.second.isNotBlank() }
         if (good.isEmpty()) {
@@ -172,5 +180,6 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         const val SYNTH_TIMEOUT_MS = 90_000L
         const val MAX_ANSWER_CHARS = 6_000
         const val MAX_JOINED_CHARS = 16_000
+        const val MAX_QUESTION_CHARS = 8_000
     }
 }

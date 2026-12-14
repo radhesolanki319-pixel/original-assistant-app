@@ -5582,3 +5582,43 @@ build lagne par screen vision/wake parakh. Phone
 saboot par fix pehle; UI badlav sirf user ke guide se.
 Agla audit nishana: naya audit karke verified nishana
 chunna hai.
+
+## 145. Subagent band auzaar + input seema + model suchi ginati (v149, 2026-12-14 08:03 run)
+
+UI design bilkul nahi chhua gaya (v93 phone parakh pending,
+badlav sirf user guide se). Naya audit sabse purane hisso par
+(Subagent/Moa/ModelCatalog).
+
+- **Subagent ke liye naye khatarnak auzaar band**
+  (`agent/Subagent.kt`): baad me bane `bridge_send`/
+  `cloud_run` (bahar command), `checkpoint_rollback`
+  (file badlav) aur `mcp_refresh` (token ke saath server
+  call) band-suchi me nahi the — terminal/download wale
+  niyam se ab band.
+- **Input seema**: delegate ka kaam/context (8k), MoA
+  sawaal (8k — 4 model + jod ko jata tha), make_plan ka
+  goal (4k — model + plan file dono me jata tha) lakhon
+  akshar ho sakte the. Ab kata nahi, saaf mana.
+- **Galti sandesh rahasya-saaf**: subagent/MoA/model-suchi
+  ke `error.message` aur server ke error jawab (key/token
+  ghuma kar aa sakta tha) ab cleanMessage jaal se.
+  Subagent natija/tool natija kata par emoji jodi nahi
+  tootti (chunkEnd).
+- **Model suchi jhoothi ginati** (`providers/ModelCatalog.kt`):
+  filter se mile 2 modelon par bhi "aur 498" aata tha —
+  ginati ab filter ke baad ki. Filter sirf asal string,
+  200 seema (object/array kachcha JSON banta tha).
+- versionCode 149 / 0.149.0 — purane ke upar install
+  hoga. Naya APK alag se NAHI bheja (ek-baar-me-sab
+  niyam; agle bade build me jayega).
+
+**Jaanch:** saari 83 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34 jar,
+.compile-jars) compile — 738 classes, sirf purani
+warnings. Saaf key grep: 0 hits. CI APK push ke baad.
+
+**WAITING_USER:** v93 phone parakh (purana) + naya
+build lagne par screen vision/wake parakh. Phone
+saboot par fix pehle; UI badlav sirf user ke guide se.
+Agla audit nishana: naya audit karke verified nishana
+chunna hai.

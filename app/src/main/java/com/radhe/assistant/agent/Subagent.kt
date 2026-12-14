@@ -1,6 +1,8 @@
 package com.radhe.assistant.agent
 
 import android.content.Context
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.AnthropicClient
@@ -50,7 +52,12 @@ private val SUBAGENT_BANNED = setOf(
     "backup_create", "backup_restore", "ask_user", "terminal_run",
     "process_list", "process_output", "process_kill", "transcribe_file",
     "video_generate", "play_video", "javascript_run",
-    "record_audio", "download_file"
+    "record_audio", "download_file",
+    // Baad me bane bahari/destructive auzaar subagent ke liye band:
+    // bridge/cloud bahar command, rollback file badlav,
+    // mcp_refresh token ke saath server call.
+    "bridge_send", "cloud_run", "checkpoint_rollback",
+    "mcp_refresh"
 )
 
 private fun clientFor(snap: ProviderSnapshot): ModelClient =
@@ -81,6 +88,14 @@ class DelegateTaskTool(
         val args = ToolArgs.parse(argsJson)
         val task = ToolArgs.string(args, "task").trim()
         if (task.isBlank()) return "Kaam khaali tha — subagent nahi chala."
+        // Seema: lakhon akshar ka kaam/context model kharcha
+        // + memory phulayega; kata nahi, saaf mana.
+        if (task.length > MAX_TASK_CHARS ||
+            ToolArgs.string(args, "context").length > MAX_TASK_CHARS
+        ) {
+            return "Kaam/context bahut lamba hai (adhiktam " +
+                "$MAX_TASK_CHARS akshar) — chhota karke do."
+        }
         // Ek hi tasveer poore subagent ke liye: beech me
         // Settings badle toh key naye host par nahi jayegi.
         val snap = settings.providerSnapshot()
@@ -103,7 +118,8 @@ class DelegateTaskTool(
             throw error
         } catch (error: Throwable) {
             return "Subagent fail hua: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         } finally {
             subagentDepth.set(0)
         }
@@ -150,7 +166,8 @@ class DelegateTaskTool(
                 return if (answer.isBlank()) {
                     "Subagent ne khaali natija diya."
                 } else {
-                    "Subagent ka natija:\n" + answer.take(MAX_RESULT_CHARS)
+                    "Subagent ka natija:\n" +
+                        answer.take(BoundedRead.chunkEnd(answer, 0, MAX_RESULT_CHARS))
                 }
             }
             messages.add(
@@ -198,12 +215,14 @@ class DelegateTaskTool(
                     return "User ne anumati nahi di: $summary"
                 }
             }
-            tool.run(argsJson).take(MAX_TOOL_RESULT_CHARS)
+            val out = tool.run(argsJson)
+            out.take(BoundedRead.chunkEnd(out, 0, MAX_TOOL_RESULT_CHARS))
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
             "Tool '$name' fail hua: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
     }
 
@@ -212,6 +231,7 @@ class DelegateTaskTool(
         const val MAX_ROUNDS = 6
         const val MAX_RESULT_CHARS = 8_000
         const val MAX_TOOL_RESULT_CHARS = 8_000
+        const val MAX_TASK_CHARS = 8_000
     }
 }
 
@@ -233,6 +253,12 @@ class MakePlanTool(
     override suspend fun run(argsJson: String): String {
         val goal = ToolArgs.string(ToolArgs.parse(argsJson), "goal").trim()
         if (goal.isBlank()) return "Yojana kis kaam ki hai, woh khaali tha."
+        // Goal model ko bhi jata hai, plan file me bhi likha
+        // jata tha — lakhon akshar dono phulayega.
+        if (goal.length > MAX_GOAL_CHARS) {
+            return "Kaam bahut lamba hai (adhiktam $MAX_GOAL_CHARS " +
+                "akshar) — chhota karke do."
+        }
         val snap = settings.providerSnapshot()
         if (snap.url.isBlank() || snap.model.isBlank() ||
             snap.apiKey.isBlank()
@@ -303,5 +329,6 @@ class MakePlanTool(
     private companion object {
         const val TIMEOUT_MS = 60_000L
         const val MAX_PLAN_CHARS = 6_000
+        const val MAX_GOAL_CHARS = 4_000
     }
 }

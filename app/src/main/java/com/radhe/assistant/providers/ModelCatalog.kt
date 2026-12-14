@@ -1,6 +1,7 @@
 package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.tools.Tool
 import kotlinx.coroutines.CancellationException
@@ -75,8 +76,10 @@ object ModelCatalog {
                 val text = BoundedRead.text(response.body, 2_000_000)
                 if (!response.isSuccessful) {
                     throw IllegalStateException(
+                        // Server jawab me key/token ghuma kar
+                        // wapas bhej sakta hai — saaf karke hi.
                         "Server ne ${response.code} diya: " +
-                            text.take(200)
+                            CrashRecorder.cleanMessage(text.take(200))
                     )
                 }
                 parse(text) to snap.model.trim()
@@ -128,7 +131,10 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
 
     override suspend fun run(argsJson: String): String {
         val filter = try {
-            JSONObject(argsJson).optString("filter").trim().lowercase()
+            // optString object/array ko kachcha JSON bana deta
+            // tha; sirf asal string, seema-band.
+            (JSONObject(argsJson).opt("filter") as? String)
+                ?.trim()?.lowercase()?.take(200) ?: ""
         } catch (ignored: Throwable) {
             ""
         }
@@ -140,7 +146,8 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
             throw error
         } catch (error: Throwable) {
             return "Model suchi nahi aayi: " +
-                (error.message ?: error.javaClass.simpleName)
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
         }
         if (models.isEmpty()) return "Server ne koi model nahi bataya."
         val head = "Server par ${models.size} model hain. " +
@@ -152,12 +159,14 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
                 "Chuna model '$chosen' suchi me NAHI hai — " +
                     "yahi jawab na aane ki wajah ho sakti hai."
             }
-        val shown = models
+        // Ginati filter ke BAAD ki: pehle filter se mile 2
+        // modelon par bhi "aur 498" jhoothi khabar aati thi.
+        val matched = models
             .filter { filter.isEmpty() || filter in it.lowercase() }
-            .take(MAX_SHOWN)
+        val shown = matched.take(MAX_SHOWN)
         return head + "\n" + shown.joinToString("\n") +
-            if (shown.size < models.size) {
-                "\n... (aur ${models.size - shown.size}; filter lagao)"
+            if (shown.size < matched.size) {
+                "\n... (aur ${matched.size - shown.size}; filter lagao)"
             } else {
                 ""
             }
