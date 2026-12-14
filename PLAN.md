@@ -6171,3 +6171,40 @@ Seema: Email namuna (Gmail haan bina nahi), Shizuku
 asal phone kaam phone test ke baad, awaaz phone TTS
 hai asal hasna nahi, screen vision zero delay nahi.
 Phone test user karega, uske baad aage ka kaam.
+
+## 158. Khabar takraav jaal (2026-12-14 16:03 run, v157 test pending)
+
+v157 phone test ka intezaar hai, isliye naya APK/push
+NAHI — push karte hi CI release banegi aur v157 ki
+naya-build khabar user ko test se pehle pareshan karegi
+(ek-baar-me-sab). Sirf merge ke baad ka audit + fix,
+commit local, agle bade build ke saath jayega.
+Design/UI bilkul nahi badla, version 157 hi hai.
+
+- **Notification pehchan takraav:** naya-build khabar
+  aur pehle-message dono ki pehchan 1003 thi — ek
+  khabar dusri ko kaat deti thi. Naya-build ab 1005.
+- **Subah dohra namaste band:** automation ka 8 baje
+  wala haal aur pehle-message ka subah namaste ek hi
+  subah dono ja sakte the. Ab haal bhejne par subah
+  tarah pakka ho jata hai, aur namaste ja chuka ho
+  toh khaali haal (bina kaam/goal/khabar) rukta hai.
+- **Chat ke beech pehle-message band:** raat wala
+  message chat chalte hue bhi ja sakta tha. Ab aakhri
+  user message 45 minute ke andar ho toh koi
+  pehle-message nahi.
+- **Lock-screen niji baat band:** pehle-message ki
+  khabar lock-screen par poori dikhti thi; ab cron/
+  automation jaisa hi "Jenna ne kuch kaha hai" dikhega.
+- Bridge jaanch: HTML ke saare JennaBridge bulave aur
+  __jenna* callback Kotlin se milte hain, koi kata
+  taar nahi mila.
+
+**Jaanch:** saari 88 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile —
+exit 0, 774 classes, sirf purani warnings.
+
+**WAITING_USER:** v157 phone test (user: test karke
+bataunga). Yeh fix agle bade build me jayega; phone
+parakh me khabar/subah/raat message ka vyavhaar bhi
+dekhna hai.

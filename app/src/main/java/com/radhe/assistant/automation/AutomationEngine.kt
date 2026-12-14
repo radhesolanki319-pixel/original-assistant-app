@@ -416,7 +416,9 @@ class UpdateCheckWorker(
     }
 
     companion object {
-        private const val NOTIFICATION_ID = 1003
+        // 1003 pehle-message wali khabar ka hai — ek hi
+        // pehchan par nayi khabar purani ko kaat deti thi.
+        private const val NOTIFICATION_ID = 1005
     }
 }
 
@@ -460,14 +462,25 @@ class MorningWorker(
                 }
             } catch (ignored: Throwable) {
             }
-            val text = if (lines.isEmpty()) {
-                "Subah ho gayi ☀️ Aaj kya karna hai, batao na."
-            } else {
-                "Subah ho gayi ☀️ " + lines.joinToString(" ")
+            // Subah ka namaste pehle-message se ja chuka ho
+            // aur haal me kuch asal na ho, toh dusra namaste
+            // nahi jayega. Asal kaam/goal/khabar ho toh haal
+            // jayega, aur uske baad namaste dohra nahi hoga.
+            val subahSent =
+                com.radhe.assistant.service.ProactiveMessages
+                    .subahAlreadySent(ctx)
+            if (lines.isNotEmpty() || !subahSent) {
+                val text = if (lines.isEmpty()) {
+                    "Subah ho gayi ☀️ Aaj kya karna hai, batao na."
+                } else {
+                    "Subah ho gayi ☀️ " + lines.joinToString(" ")
+                }
+                AutomationEngine.notifyJenna(
+                    ctx, NOTIFICATION_ID, "Jenna", text
+                )
+                com.radhe.assistant.service.ProactiveMessages
+                    .markMorningBriefSent(ctx)
             }
-            AutomationEngine.notifyJenna(
-                ctx, NOTIFICATION_ID, "Jenna", text
-            )
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {

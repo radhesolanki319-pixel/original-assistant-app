@@ -49,6 +49,11 @@ object ProactiveMessages {
     private const val MIN_GAP_MS = 3 * 60 * 60_000L
     private const val YAAD_AFTER_MS = 5 * 60 * 60_000L
 
+    // Abhi baat chal rahi ho toh pehle-message beech me
+    // nahi ghusega — khaaskar raat wala, jo pehle chat
+    // chalte hue bhi notification bhej sakta tha.
+    private const val RECENT_CHAT_MS = 45 * 60_000L
+
     /** Peeche ghante-ghante jaanch wala kaam pakka karo. */
     fun schedule(context: Context) {
         try {
@@ -107,6 +112,9 @@ object ProactiveMessages {
         }
 
         val lastChat = settings.lastUserChatAt
+        if (lastChat > 0L && now - lastChat < RECENT_CHAT_MS) {
+            return null
+        }
         val kind = when {
             // Subah: aaj abhi tak baat nahi hui.
             minuteOfDay < 10 * 60 + 30 &&
@@ -139,6 +147,50 @@ object ProactiveMessages {
         }
         notify(ctx, message)
         return message
+    }
+
+    /**
+     * Subah ka haal (automation, 8 baje) aur subah ka
+     * pehle-message dono ek hi subah do namaste na bhejein.
+     * Haal bhejne ke baad subah wala tarah aaj ke liye
+     * pakka ho jata hai; haal se pehle namaste ja chuka ho
+     * toh khaali (bina kaam/goal/khabar wala) haal rukta hai.
+     */
+    fun subahAlreadySent(context: Context): Boolean = try {
+        val settings = AssistantApp.from(
+            context.applicationContext
+        ).settings
+        val cal = Calendar.getInstance()
+        val day = cal.get(Calendar.YEAR) * 1000 +
+            cal.get(Calendar.DAY_OF_YEAR)
+        settings.proactiveDay == day &&
+            "subah" in settings.proactiveKindsToday
+                .split(",").filter { it.isNotBlank() }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    fun markMorningBriefSent(context: Context) {
+        try {
+            val settings = AssistantApp.from(
+                context.applicationContext
+            ).settings
+            val cal = Calendar.getInstance()
+            val day = cal.get(Calendar.YEAR) * 1000 +
+                cal.get(Calendar.DAY_OF_YEAR)
+            val kinds = if (settings.proactiveDay == day) {
+                settings.proactiveKindsToday
+                    .split(",").filter { it.isNotBlank() }.toSet()
+            } else {
+                emptySet()
+            }
+            settings.proactiveDay = day
+            settings.proactiveKindsToday =
+                (kinds + "subah").joinToString(",")
+            settings.proactiveLastAt =
+                System.currentTimeMillis()
+        } catch (ignored: Throwable) {
+        }
     }
 
     private fun startOfDay(cal: Calendar): Long {
@@ -215,16 +267,25 @@ object ProactiveMessages {
                 PendingIntent.FLAG_UPDATE_CURRENT or
                     PendingIntent.FLAG_IMMUTABLE
             )
-            val builder =
+            fun builder(): Notification.Builder =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     Notification.Builder(context, CHANNEL_ID)
                 } else {
                     @Suppress("DEPRECATION")
                     Notification.Builder(context)
                 }
+            // Lock-screen par niji baat nahi dikhegi — wahi
+            // niyam jo cron/automation khabar par hai.
+            val publicVersion = builder()
+                .setContentTitle("Jenna")
+                .setContentText("Jenna ne kuch kaha hai")
+                .setSmallIcon(
+                    android.R.drawable.ic_dialog_info
+                )
+                .build()
             manager.notify(
                 NOTIFICATION_ID,
-                builder
+                builder()
                     .setContentTitle("Jenna")
                     .setContentText(message)
                     .setStyle(
@@ -236,6 +297,8 @@ object ProactiveMessages {
                         android.R.drawable.ic_dialog_info
                     )
                     .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicVersion)
                     .build()
             )
         } catch (ignored: Throwable) {
