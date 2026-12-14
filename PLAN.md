@@ -7218,3 +7218,16 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 182. v160 bada build (2026-12-15 02:10 IST user: "Karo")
+
+User ne agla bada build abhi banane ko bola.
+v159 ke baad ke saare local sudhaar ek saath:
+Settings me Google Gemini key row (9a873eb),
+FreeLLMAPI seed/profile hata (stored choice
+surakshit), JennaPersona jaal sudhaar §170-181.
+Version 160 / 0.160.0. Signing wahi pakki
+assistant-debug.keystore — purane app ke upar
+install, data/key bacha rahega. Phone test:
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab chhota natural hai ya nahi.
