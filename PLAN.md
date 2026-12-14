@@ -6657,3 +6657,53 @@ node --check pass. App code me FreeLLMAPI grep: 0.
 **WAITING_USER:** v159 phone test; naye build me
 Settings > Google Gemini row se apni key paste karke
 Save, phir chat jawab jaanchna.
+
+## 170. Grammar hoga/chuka roop + HTML link/entity safai + tameez-lecture jaal (2026-12-14 20:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Ladki grammar bache roop:** "kar chuka hu / main
+  kar chuka tha" -> chuki, "main kar raha hoga /
+  main gaya hoga / main thaka hoga" -> rahi/gayi/
+  thaki hogi, "aane wala hoga" -> wali hogi, aur
+  ghoshna wala "samajh gaya," -> samajh gayi.
+  Sawaal wala "samajh gaya?" aur dusre bande ki baat
+  ("woh kar chuka hai", "main boli woh kar raha
+  hoga") waisi hi rehti hai — namune se pakka.
+- **HTML kachcha chat me nahi:** <a href> link naam +
+  asal pata banta hai, <img> tag hata, ank wali
+  nishani (&#128522; / &#x1F60A;) asal emoji banti
+  hai, &hellip;/&mdash; jaise nishaan asal roop me,
+  markdown wala ulta slash (\*hello\*) saaf,
+  "- [ ] kaam" seedha "kaam", alag-karne wali line
+  (---/***) gayab.
+- **Tameez/hadd wala lecture jaal me:** "tameez se
+  baat / hadd me raho / bakwaas band karo / chup
+  raho / ek baar bola na / sir mat khao" — chhoti
+  baat par pura natural jawab, lambe sawal par sirf
+  woh vaakya kat-ta hai. Robotic band-line ke bache
+  roop ("umeed hai pasand aaya hoga", "koi shaq ho
+  toh") bhi kat-te hain.
+- **Fikar wali baaton ke natural fallback:** tabiyat
+  kharab/bimar/sar dard, thak gaya, ghar aa gaya,
+  bhool gayi kya, reply kyun nahi diya, samajh nahi
+  aaya/phir se bolo, cute ho — in par "hmm, batao"
+  thanda padta tha.
+
+**Jaanch:** namuna parakh standalone 37/37 pass
+(grammar naye roop + dusra-banda/sawaal suraksha,
+HTML link/img/entity/backslash/checkbox/hr,
+lecture chhoti/lambi baat dono, closer, naye
+fallback, purane namune). Saari 87 Kotlin files
+standalone kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars) compile — 798 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
