@@ -3803,6 +3803,7 @@
         });
         var sc = libPage.querySelector('.libscroll');
         if (sc) sc.scrollTop = 0;
+        if (phone._refreshLibrary) phone._refreshLibrary(false);
       }
       libPage._showView = showLibView;
       libPage.querySelectorAll('.libsegbtn').forEach(function (b) {
@@ -3968,12 +3969,37 @@
         }
         return 'none';
       }
-      if (libGrid) {
-        libGrid.addEventListener('click', function (e) {
+      var libImgView = libPage.querySelector('.libview[data-view="images"]');
+      if (libImgView) {
+        libImgView.addEventListener('click', function (e) {
           var tile = e.target.closest('.libtile');
           if (!tile) return;
           e.stopPropagation();
           var name = tile.getAttribute('data-name') || tile.getAttribute('aria-label') || 'Image';
+          var realPath = tile.getAttribute('data-path');
+          if (realPath && window.JennaBridge && JennaBridge.libraryImage) {
+            var realBox = openLibViewer(name,
+              tile.getAttribute('data-sub') || 'Images \u00B7 Saved in Library');
+            realBox.classList.remove('editing');
+            var big = '';
+            try { big = JennaBridge.libraryImage(realPath, 1200) || ''; }
+            catch (err) { big = ''; }
+            if (big) {
+              var realImg = document.createElement('img');
+              realImg.src = big;
+              realImg.alt = name;
+              realImg.style.width = '100%';
+              realImg.style.borderRadius = '26px';
+              realImg.style.display = 'block';
+              realBox.appendChild(realImg);
+            } else {
+              var realNote = document.createElement('p');
+              realNote.textContent = 'Photo yaha khul nahi saki. ' +
+                'Chat me bolo, main dikha dungi.';
+              realBox.appendChild(realNote);
+            }
+            return;
+          }
           var box = openLibViewer(name, 'Images \u00B7 Saved in Library');
           box.classList.remove('editing');
           var img = document.createElement('div');
@@ -4129,6 +4155,258 @@
           }
         });
       });
+      /* Library asal suchi — bridge ho toh namuna hata kar
+         Jenna ki banayi/save ki hui asal file dikhti hain.
+         Design wahi hai, sirf andar ki suchi asal hai.
+         Bridge na ho (preview) toh namuna waisa hi rehta hai. */
+      var libAudioEl = null;
+      var libAudioPath = '';
+      var libLastRefresh = 0;
+      function libBridge() {
+        return (window.JennaBridge && JennaBridge.libraryFiles)
+          ? JennaBridge : null;
+      }
+      function libSizeText(bytes) {
+        if (!bytes && bytes !== 0) return '';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      }
+      function libDateText(ms) {
+        if (!ms) return '';
+        var d = new Date(ms);
+        var now = new Date();
+        var sameDay = d.getFullYear() === now.getFullYear() &&
+          d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+        if (sameDay) return 'Today';
+        var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        return months[d.getMonth()] + ' ' + d.getDate();
+      }
+      function libKindText(kind) {
+        return kind === 'image' ? 'Image' : kind === 'video' ? 'Video'
+          : kind === 'audio' ? 'Audio' : 'Document';
+      }
+      function libSubText(item) {
+        return [libKindText(item.kind), libSizeText(item.size),
+                libDateText(item.modified)].filter(Boolean).join(' \u00B7 ');
+      }
+      function libEmptyNote(view, text) {
+        var note = document.createElement('div');
+        note.className = 'librecent';
+        note.textContent = text;
+        view.appendChild(note);
+      }
+      function libClearView(view) {
+        if (!view) return null;
+        var recent = view.querySelector('.librecent');
+        view.innerHTML = '';
+        if (recent) view.appendChild(recent);
+        return view;
+      }
+      function refreshLibrary(force) {
+        var bridge = libBridge();
+        if (!bridge) return;
+        var nowMs = Date.now();
+        if (!force && nowMs - libLastRefresh < 2000) return;
+        libLastRefresh = nowMs;
+        var items;
+        try { items = JSON.parse(bridge.libraryFiles() || '[]'); }
+        catch (e) { return; }
+        if (!Array.isArray(items)) return;
+        var docs = items.filter(function (i) { return i.kind === 'document'; });
+        var images = items.filter(function (i) { return i.kind === 'image'; });
+        var videos = items.filter(function (i) { return i.kind === 'video'; });
+        var audios = items.filter(function (i) { return i.kind === 'audio'; });
+
+        var docView = libClearView(
+          libPage.querySelector('.libview[data-view="documents"]'));
+        if (docView) {
+          if (!docs.length) {
+            libEmptyNote(docView,
+              'No documents yet. Ask Jenna to make a note or file.');
+          }
+          docs.forEach(function (item) {
+            var card = document.createElement('div');
+            card.className = 'libcard';
+            var prev = document.createElement('div');
+            prev.className = 'libdocprev';
+            var b = document.createElement('b');
+            b.textContent = item.name;
+            prev.appendChild(b);
+            prev.appendChild(document.createTextNode(
+              item.preview || libSubText(item)));
+            var foot = document.createElement('div');
+            foot.className = 'libfoot';
+            foot.innerHTML =
+              '<div class="libdocicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 12h6M9 16h6"/></svg></div>' +
+              '<div class="libmeta"><div class="libname"></div><div class="libsub"></div></div>' +
+              '<button class="libcarddots" type="button" aria-label="More options"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>';
+            foot.querySelector('.libname').textContent = item.name;
+            foot.querySelector('.libsub').textContent = libSubText(item);
+            card.appendChild(prev);
+            card.appendChild(foot);
+            card.addEventListener('click', function (e) {
+              if (e.target.closest('.libcarddots')) return;
+              e.stopPropagation();
+              var text = '';
+              try { text = bridge.libraryFileText(item.path) || ''; }
+              catch (err) { text = ''; }
+              if (text.trim()) {
+                openLibDoc(item.name, libSubText(item),
+                  text.replace(/\n{2,}/g, '||').replace(/\n/g, ' '),
+                  { noPdf: true });
+              } else {
+                openLibDoc(item.name, libSubText(item),
+                  'Yeh file yaha khul nahi sakti. Chat me bolo, ' +
+                  'main iske baare me bata dungi.||' + item.path,
+                  { noPdf: true });
+              }
+            });
+            docView.appendChild(card);
+          });
+        }
+
+        var imgView = libClearView(
+          libPage.querySelector('.libview[data-view="images"]'));
+        if (imgView) {
+          if (!images.length) {
+            libEmptyNote(imgView,
+              'No images yet. Ask Jenna to make a photo.');
+          } else {
+            var grid = document.createElement('div');
+            grid.className = 'libgrid';
+            images.forEach(function (item) {
+              var tile = document.createElement('button');
+              tile.type = 'button';
+              tile.className = 'libtile pvblue';
+              tile.setAttribute('data-name', item.name);
+              tile.setAttribute('data-path', item.path);
+              tile.setAttribute('data-sub', libSubText(item));
+              tile.setAttribute('aria-label', item.name);
+              var thumb = '';
+              try { thumb = bridge.libraryImage(item.path, 320) || ''; }
+              catch (err) { thumb = ''; }
+              if (thumb) {
+                var im = document.createElement('img');
+                im.src = thumb;
+                im.alt = item.name;
+                im.style.width = '100%';
+                im.style.height = '100%';
+                im.style.objectFit = 'cover';
+                im.style.borderRadius = '14px';
+                im.style.display = 'block';
+                tile.appendChild(im);
+              } else {
+                tile.textContent = '\u{1F4F7}';
+              }
+              grid.appendChild(tile);
+            });
+            imgView.appendChild(grid);
+            libGrid = grid;
+          }
+        }
+
+        var vidView = libClearView(
+          libPage.querySelector('.libview[data-view="videos"]'));
+        if (vidView) {
+          if (!videos.length) {
+            libEmptyNote(vidView, 'No videos yet.');
+          }
+          videos.forEach(function (item) {
+            var card = document.createElement('div');
+            card.className = 'libcard libvidcard';
+            var thumbBox = document.createElement('div');
+            thumbBox.className = 'libvidthumb pvblue';
+            thumbBox.innerHTML = '\u{1F3AC}' +
+              '<span class="libplaycircle">&#9654;</span>';
+            var foot = document.createElement('div');
+            foot.className = 'libfoot';
+            foot.innerHTML =
+              '<div class="libavatar">\u{1F3AC}</div>' +
+              '<div class="libmeta"><div class="libname"></div><div class="libsub"></div></div>' +
+              '<button class="libcarddots" type="button" aria-label="More options"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>';
+            foot.querySelector('.libname').textContent = item.name;
+            foot.querySelector('.libsub').textContent = libSubText(item);
+            card.appendChild(thumbBox);
+            card.appendChild(foot);
+            card.addEventListener('click', function (e) {
+              if (e.target.closest('.libcarddots')) return;
+              e.stopPropagation();
+              var opened = false;
+              try { opened = !!bridge.openLibraryVideo(item.path); }
+              catch (err) { opened = false; }
+              if (!opened) {
+                openLibDoc(item.name, libSubText(item),
+                  'Yeh video yaha khul nahi sakta. Chat me bolo, ' +
+                  'main chala dungi.||' + item.path, { noPdf: true });
+              }
+            });
+            vidView.appendChild(card);
+          });
+        }
+
+        var podView = libClearView(
+          libPage.querySelector('.libview[data-view="podcasts"]'));
+        if (podView) {
+          if (!audios.length) {
+            libEmptyNote(podView, 'No audio yet.');
+          }
+          audios.forEach(function (item) {
+            var row = document.createElement('div');
+            row.className = 'librow';
+            row.innerHTML =
+              '<span class="librowicon">\u{1F3A7}</span>' +
+              '<span class="librowmeta"><span class="librowname"></span>' +
+              '<span class="librowsub" style="display:block"></span></span>' +
+              '<span class="librowdate"></span>' +
+              '<button class="libpodplay" type="button">&#9654;</button>';
+            row.querySelector('.librowname').textContent = item.name;
+            row.querySelector('.librowsub').textContent = libSubText(item);
+            row.querySelector('.librowdate').textContent =
+              libDateText(item.modified);
+            var btn = row.querySelector('.libpodplay');
+            btn.setAttribute('aria-label', 'Play ' + item.name);
+            btn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              if (libAudioEl && libAudioPath === item.path &&
+                  !libAudioEl.paused) {
+                libAudioEl.pause();
+                btn.classList.remove('playing');
+                btn.innerHTML = '&#9654;';
+                return;
+              }
+              var data = '';
+              try { data = bridge.libraryAudio(item.path) || ''; }
+              catch (err) { data = ''; }
+              if (!data) {
+                openLibDoc(item.name, libSubText(item),
+                  'Yeh awaaz yaha baj nahi sakti. Chat me bolo, ' +
+                  'main suna dungi.||' + item.path, { noPdf: true });
+                return;
+              }
+              podView.querySelectorAll('.libpodplay.playing')
+                .forEach(function (other) {
+                  other.classList.remove('playing');
+                  other.innerHTML = '&#9654;';
+                });
+              if (!libAudioEl) libAudioEl = new Audio();
+              libAudioEl.src = data;
+              libAudioPath = item.path;
+              libAudioEl.onended = function () {
+                btn.classList.remove('playing');
+                btn.innerHTML = '&#9654;';
+              };
+              libAudioEl.play();
+              btn.classList.add('playing');
+              btn.innerHTML = '&#10074;&#10074;';
+            });
+            podView.appendChild(row);
+          });
+        }
+      }
+      phone._refreshLibrary = refreshLibrary;
+      refreshLibrary(true);
       /* Naya Space banana — naam, rang, phir card sabse upar */
       var spacesView = libPage.querySelector('.libview[data-view="spaces"]');
       if (spacesView && !spacesView.querySelector('.newspacebtn')) {

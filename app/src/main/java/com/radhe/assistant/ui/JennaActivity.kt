@@ -16,6 +16,7 @@ import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.feed.FeedEngine
+import com.radhe.assistant.core.LibraryFiles
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.service.ScreenVisionService
@@ -1026,6 +1027,72 @@ class JennaActivity : Activity() {
                     }
                 }
             } catch (ignored: Throwable) {
+            }
+        }
+
+        /**
+         * Library ki asal suchi (JSON): sirf Jenna ki
+         * banayi/save ki hui workspace file — naam,
+         * tarah, size, tareekh, document preview.
+         * Phone ki saari file kabhi nahi.
+         */
+        @JavascriptInterface
+        fun libraryFiles(): String = try {
+            LibraryFiles.listJson(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            "[]"
+        }
+
+        /** Document ka asal text; text na ho toh khaali. */
+        @JavascriptInterface
+        fun libraryFileText(path: String?): String = try {
+            LibraryFiles.text(this@JennaActivity, path)
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+        /** Photo chhoti karke data URI me (tile/viewer). */
+        @JavascriptInterface
+        fun libraryImage(path: String?, maxDim: Int): String = try {
+            LibraryFiles.imageDataUri(this@JennaActivity, path, maxDim)
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+        /** Awaaz file data URI me, page ke andar bajne ke liye. */
+        @JavascriptInterface
+        fun libraryAudio(path: String?): String = try {
+            LibraryFiles.audioDataUri(this@JennaActivity, path)
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+        /**
+         * Video asal player me kholo. Sirf workspace ke
+         * andar ki file; VideoActivity apni jaanch
+         * khud bhi karta hai.
+         */
+        @JavascriptInterface
+        fun openLibraryVideo(path: String?): Boolean {
+            return try {
+                val file = LibraryFiles.resolve(this@JennaActivity, path)
+                    ?: return false
+                if (!file.path.contains(
+                        java.io.File.separator + "videos" +
+                            java.io.File.separator
+                    )
+                ) {
+                    return false
+                }
+                val intent = Intent(
+                    this@JennaActivity, VideoActivity::class.java
+                ).putExtra(VideoActivity.EXTRA_FILE_NAME, file.name)
+                runOnUiThread {
+                    try { startActivity(intent) } catch (ignored: Throwable) {}
+                }
+                true
+            } catch (ignored: Throwable) {
+                false
             }
         }
     }
