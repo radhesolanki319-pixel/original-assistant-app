@@ -592,7 +592,7 @@ class JennaActivity : Activity() {
                         )
                         putExtra(
                             RecognizerIntent.EXTRA_PROMPT,
-                            "Speak now\u2026"
+                            "Bolo, sun rahi hu\u2026"
                         )
                     }
                     @Suppress("DEPRECATION")
@@ -615,9 +615,12 @@ class JennaActivity : Activity() {
                 handleScreenConsent(resultCode, data)
                 return
             }
-            if (requestCode != REQUEST_SPEECH ||
-                resultCode != RESULT_OK
-            ) return
+            if (requestCode != REQUEST_SPEECH) return
+            // User ne khud band kiya toh nag nahi; par mic
+            // khula aur kuch suna hi nahi toh Jenna apni
+            // boli me dobara poochhegi — chup-chaap gayab
+            // hona robotic lagta tha.
+            if (resultCode != RESULT_OK) return
             val heard = data
                 ?.getStringArrayListExtra(
                     RecognizerIntent.EXTRA_RESULTS
@@ -626,6 +629,13 @@ class JennaActivity : Activity() {
             if (heard.isNotEmpty()) {
                 pendingWakeCommand = heard.take(8_000)
                 deliverWakeCommand()
+            } else {
+                jsCall(
+                    "__jennaNote",
+                    "arre, suna nahi maine \uD83D\uDE48 " +
+                        "ek baar phir bolo na",
+                    turnGeneration.get()
+                )
             }
         } catch (ignored: Throwable) {
         }
@@ -1067,6 +1077,19 @@ class JennaActivity : Activity() {
                             resumed && app.settings.voiceReply
                         ) {
                             VoiceEngine.speak(this@JennaActivity, reply)
+                            // Avatar ke honth awaaz jitni der
+                            // hilein — mismatch nahi.
+                            jsCall(
+                                "__jennaSpeaking",
+                                VoiceEngine.estimateSpeakMs(reply)
+                                    .toString(),
+                                generation
+                            )
+                            jsCall(
+                                "__jennaMood",
+                                app.settings.jennaMood,
+                                generation
+                            )
                         }
                     } catch (ignored: Throwable) {
                     }

@@ -2875,6 +2875,49 @@
   .saada .livehalo{box-shadow:none}
   .saada .liveblink,.saada .livestate i{animation:none}
   .crazy .livehalo{box-shadow:0 0 calc(24px + var(--level)*52px) var(--live),inset 0 0 26px var(--live)}
+
+  /* Live avatar bhaav — photo wahi, upar mood ka asar:
+     sharmana/pyaar par gaal gulaabi, khushi par halki uchhal,
+     narazgi par halka tedha rukh, udaasi/thakaan par dheema.
+     Design ka dhacha waisa hi, sirf bhaav jeevant. */
+  .livewrap::before,.livewrap::after{content:"";position:absolute;top:52%;z-index:3;
+    width:26%;height:15%;border-radius:50%;pointer-events:none;opacity:0;
+    background:radial-gradient(ellipse at center,rgba(255,120,165,.75),rgba(255,120,165,0) 70%);
+    transition:opacity .45s ease}
+  .livewrap::before{left:13%}
+  .livewrap::after{right:13%}
+  .livewrap[data-bhaav="sharma"]::before,.livewrap[data-bhaav="sharma"]::after{opacity:.95}
+  .livewrap[data-bhaav="pyaar"]::before,.livewrap[data-bhaav="pyaar"]::after{opacity:.7}
+  .livewrap[data-bhaav="khush"][data-live="speaking"]::before,
+  .livewrap[data-bhaav="khush"][data-live="speaking"]::after{opacity:.5}
+  .phone.mood-playful .livewrap[data-live="speaking"]::before,
+  .phone.mood-playful .livewrap[data-live="speaking"]::after{opacity:.45}
+  .livewrap[data-bhaav="khush"] .livemouth,.livewrap[data-bhaav="pyaar"] .livemouth{
+    width:calc(18px + var(--level)*12px);border-radius:50% 50% 60% 60%}
+  .livewrap[data-bhaav="udaas"] .livemouth,.livewrap[data-bhaav="thakaan"] .livemouth{
+    width:calc(10px + var(--level)*7px);height:calc(2.5px + var(--level)*8px)}
+  .livewrap[data-bhaav="gussa"] .livemouth{width:calc(11px + var(--level)*8px)}
+  .livewrap[data-bhaav="udaas"] .liveface{filter:saturate(.82) brightness(.97)}
+  .livewrap[data-bhaav="thakaan"] .liveface{filter:saturate(.9) brightness(.98)}
+  .livewrap[data-bhaav="gussa"] .liveface{filter:saturate(1.18)}
+  .livewrap[data-bhaav="gussa"]{--live:#ff8a7a}
+  .livewrap[data-bhaav="sharma"]{--live:#ff9ec4}
+  .livewrap[data-bhaav="pyaar"]{--live:#ff7eb6}
+  /* Bolte waqt sir ka halka hilna — murda photo nahi */
+  .livewrap[data-live="speaking"] .liveface{animation:liveTalk 2.8s ease-in-out infinite}
+  @keyframes liveTalk{0%,100%{transform:rotate(-.7deg) translateY(0) scale(calc(1 + var(--level)*.018))}
+    50%{transform:rotate(.7deg) translateY(-2px) scale(calc(1 + var(--level)*.018))}}
+  .livewrap[data-bhaav="khush"][data-live="speaking"] .liveface{animation-duration:1.9s}
+  .livewrap[data-bhaav="udaas"][data-live="speaking"] .liveface,
+  .livewrap[data-bhaav="thakaan"][data-live="speaking"] .liveface{animation-duration:4.2s}
+  .livewrap[data-bhaav="gussa"][data-live="speaking"] .liveface{animation:liveGussa 1.6s ease-in-out infinite}
+  @keyframes liveGussa{0%,100%{transform:rotate(-1.6deg) scale(calc(1 + var(--level)*.014))}
+    50%{transform:rotate(-.4deg) translateY(-1px) scale(calc(1 + var(--level)*.014))}}
+  /* Palak mood se: thakaan/udaasi me dheere, khushi me tez */
+  .livewrap[data-bhaav="thakaan"] .liveblink{animation-duration:6.5s}
+  .livewrap[data-bhaav="udaas"] .liveblink{animation-duration:5.6s}
+  .livewrap[data-bhaav="khush"] .liveblink{animation-duration:3.6s}
+  .saada .livewrap[data-live="speaking"] .liveface{animation:none}
   .voicebody .livewrap{margin-top:6px}
   .callscreen .livewrap{margin-top:34px}
   .callscreen.speaking .callface{animation:none}
@@ -4619,8 +4662,47 @@
       var b = __pendingRow.querySelector('.msgbubble');
       if (b) { b.dataset.streamed='1'; b.textContent = text; scrollChat(); }
     };
+    /* Jawab ke emoji/shabdon se avatar ka bhaav — chehra
+       boli ke saath badle, murda photo na lage. */
+    window.__jennaMood = function (mood) {
+      var badge = { khush:'\u{1F60A}', gussa:'\u{1F624}',
+        sharma:'\u{1F648}', udaas:'\u{1F97A}',
+        pyaar:'\u{1F499}', thakaan:'\u{1F634}',
+        normal:'\u{1F60A}' };
+      if (!badge[mood]) mood = 'normal';
+      phone.querySelectorAll('.livewrap').forEach(function (w) {
+        w.setAttribute('data-bhaav', mood);
+      });
+      phone.querySelectorAll('.livemoodbadge').forEach(function (b) {
+        b.textContent = badge[mood];
+      });
+    };
+    function bhaavFromText(text) {
+      var t = String(text || '');
+      if (t.indexOf('\u{1F648}') >= 0) return 'sharma';
+      if (t.indexOf('\u{1F624}') >= 0 || t.indexOf('\u{1F644}') >= 0) return 'gussa';
+      if (t.indexOf('\u{1F634}') >= 0 || t.indexOf('\u{1F971}') >= 0) return 'thakaan';
+      if (t.indexOf('\u{1F97A}') >= 0) return 'udaas';
+      if (t.indexOf('\u{1F499}') >= 0 || t.indexOf('\u2764') >= 0 ||
+          t.indexOf('\u{1F970}') >= 0) return 'pyaar';
+      if (t.indexOf('\u{1F602}') >= 0 || t.indexOf('\u{1F60A}') >= 0) return 'khush';
+      return null;
+    }
+    /* Awaaz bol rahi hai utni der avatar speaking — honth
+       awaaz ke saath hilein, mismatch nahi. */
+    var __speakTimer = null;
+    window.__jennaSpeaking = function (ms) {
+      var dur = Math.max(1200, Math.min(45000, parseInt(ms, 10) || 3000));
+      if (typeof setLiveState === 'function') setLiveState('speaking');
+      if (__speakTimer) clearTimeout(__speakTimer);
+      __speakTimer = setTimeout(function () {
+        if (typeof setLiveState === 'function') setLiveState('listening');
+      }, dur);
+    };
     window.__jennaDone = function (text) {
       if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
+      var bhaav = bhaavFromText(text);
+      if (bhaav) window.__jennaMood(bhaav);
       addJenna(text || 'Kuch gadbad ho gayi, dobara bolo.');
     };
     if (window.JennaBridge && JennaBridge.shizukuInstalled &&
@@ -7828,9 +7910,19 @@
     var liveStart = performance.now();
     function liveTick(now) {
       var t = (now - liveStart) / 1000;
-      /* Bolne jaisi awaaz: chhote-chhote shabd, beech me saans ki khaamoshi */
-      var syllable = Math.abs(Math.sin(t * 9.2)) * Math.abs(Math.sin(t * 3.1 + 1.3));
-      var breath = (Math.sin(t * 0.9) > -0.72) ? 1 : 0.06;
+      /* Bolne jaisi awaaz: shabd ek lay me nahi — kabhi tez,
+         kabhi dheere, beech me saans aur sochne ka rukav.
+         Bhaav se raftaar bhi badle: khushi tez, thakaan dheere. */
+      var bhaav = liveWraps.length ? liveWraps[0].getAttribute('data-bhaav') : '';
+      var speed = bhaav === 'khush' ? 1.18 : bhaav === 'gussa' ? 1.1 :
+        bhaav === 'udaas' || bhaav === 'thakaan' ? 0.78 :
+        bhaav === 'sharma' || bhaav === 'pyaar' ? 0.9 : 1;
+      var tt = t * speed;
+      var syllable = Math.abs(Math.sin(tt * 9.2 + Math.sin(tt * 1.7) * 1.6)) *
+        Math.abs(Math.sin(tt * 3.1 + 1.3)) *
+        (0.72 + 0.28 * Math.sin(tt * 5.3 + 0.7));
+      var breath = (Math.sin(tt * 0.9) > -0.72 &&
+        Math.sin(tt * 0.37 + 2.1) > -0.86) ? 1 : 0.06;
       var level = Math.min(1, syllable * 1.25) * breath;
       liveWraps.forEach(function (w) {
         var st = w.getAttribute('data-live');

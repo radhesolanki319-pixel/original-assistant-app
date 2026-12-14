@@ -5907,3 +5907,42 @@ Feed me asal khabar dikhti hai ya nahi, Discuss par
 chat me khabar samjhai jati hai ya nahi, Ideas dabane
 par kaam shuru hota hai ya nahi, brief me asal
 reminder/goal dikhta hai ya nahi.
+
+## 156. Awaaz + live avatar max natural (2026-12-14, branch jenna-voice-avatar)
+
+User order: Jenna ki awaaz aur live avatar max natural, faisle
+khud lo. Photo wahi purani anime cat-tee twin-tails, design ka
+dhacha waisa hi.
+
+- **Awaaz (VoiceEngine):** jawab ek saans me robot jaise nahi
+  padha jata. Vaakya/alp-viraam par tukde, beech me saans ke
+  rukav (120–380ms silent utterance), mood ke hisaab se
+  raftaar/pitch/volume (khush tez-oonchi, udaas/thakaan
+  dheere-halki, sharma/pyaar naram), har tukde me halka pakka
+  farak, sawaal par awaaz upar. Mood [mood:] tag, emoji aur
+  shabdon se pehchana jata hai.
+- **Emoji awaaz me band:** pehle TTS emoji ke naam bol deta
+  tha — wahi sabse robotic tha. Ab emoji saaf, ₹/%/& boli me
+  badle, "hahaha" halki "hehe". Sirf hasi-emoji aaye toh
+  jawab halki hasi.
+- **Bolna imaandar:** UtteranceProgressListener se isSpeaking
+  asal haalat; avatar ke honth awaaz ki andaaz-muddat
+  (estimateSpeakMs) tak hilte hain (__jennaSpeaking bridge).
+- **Avatar bhaav:** photo wahi, upar mood ka asar — sharma/
+  pyaar par gaal gulaabi, khushi par tez sir-hilna aur chauda
+  munh, narazgi par halka tedha rukh, udaasi/thakaan par
+  dheema rang aur dheeri palak. Bhaav jawab ke emoji se
+  (__jennaDone) aur asal mood se (__jennaMood bridge) aata
+  hai. Honth ki lay be-tartib natural, bhaav se raftaar badle.
+- **Sunna natural:** mic par "Bolo, sun rahi hu…", kuch suna
+  na jaye toh Jenna apni boli me dobara poochhti hai; user
+  khud band kare toh nag nahi. Beech me rokna pehle se tha
+  (mic khulte hi VoiceEngine.stop).
+- **Seema saaf:** awaaz phone ki TTS hi hai — asal hasna/
+  rona, saans ki awaaz TTS nahi kar sakta; pitch/rate har
+  tukde par Google TTS par nirbhar hai. Avatar bhaav photo
+  ke upar asar hai, asal chehra nahi badalta.
+- **Phone test bacha:** naye bade build par — awaaz mood ke
+  hisaab se badalti hai ya nahi, emoji naam nahi bolti,
+  avatar bhaav dikhta hai, honth awaaz se milte hain, mic
+  par dobara-poochhna natural lagta hai.

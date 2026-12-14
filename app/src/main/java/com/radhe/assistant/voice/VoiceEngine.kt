@@ -1,7 +1,9 @@
 package com.radhe.assistant.voice
 
 import android.content.Context
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -12,6 +14,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * raasta Throwable jaal me hai — awaaz atke toh chat kabhi nahi
  * rukegi. Bolne se pehle text saaf hota hai: code, link, nishan
  * awaaz me nahi padhe jate.
+ *
+ * Natural boli (2026-12-14, user: "sab kuch max natural"):
+ * jawab ek saans me robot jaise nahi padha jata. Chhote-chhote
+ * tukde, beech me saans ke rukav, mood ke hisaab se dheere-tez
+ * aur awaaz ka utaar-chadhaav. Emoji awaaz me kabhi nahi padhe
+ * jate — woh mood batate hain, boli ka hissa nahi bante.
+ * Seema: phone ki TTS awaaz hi hai; asal hasna/rona TTS nahi
+ * kar sakta, sirf halki hasi wala shabd aur mood ki raftaar.
  */
 object VoiceEngine {
 
@@ -21,7 +31,18 @@ object VoiceEngine {
     private val starting = AtomicBoolean(false)
 
     @Volatile
-    private var pending: String? = null
+    private var pending: Pair<String, String>? = null
+
+    /** Aakhri tukde ki pehchan — bolna khatam hua ya nahi,
+     *  isSpeaking imaandari se yahi batata hai. */
+    @Volatile
+    private var lastUtteranceId: String? = null
+
+    @Volatile
+    private var speakingNow = false
+
+    @Volatile
+    private var utteranceSeq = 0L
 
     /** Engine ek baar fail ho jaye toh wajah imaandari se batao,
      *  hamesha "taiyaar ho rahi hai" nahi. Par fail hamesha ke
@@ -35,7 +56,15 @@ object VoiceEngine {
     /** Jawab bolo. Engine taiyaar na ho toh peeche banega, phir bolega. */
     fun speak(context: Context, rawText: String): String {
         return try {
-            val text = cleanForSpeech(rawText)
+            val mood = detectMood(rawText)
+            var text = cleanForSpeech(rawText)
+            if (text.isBlank() && mood == "khush" &&
+                rawText.any { it.code > 0x2000 }
+            ) {
+                // Sirf hasi wala emoji aaya tha — jawab bhi
+                // halki hasi hi hai, khaali chup nahi.
+                text = "hehe"
+            }
             if (text.isBlank()) return "Bolne ke liye kuch nahi hai."
             if (failedAtMs > 0L &&
                 System.currentTimeMillis() - failedAtMs <
@@ -47,7 +76,7 @@ object VoiceEngine {
             failedAtMs = 0L
             val engine = tts
             if (engine != null && ready.get()) {
-                if (enqueue(engine, text)) {
+                if (enqueue(engine, text, mood)) {
                     "Bol rahi hu."
                 } else {
                     // Engine mara hua hai par ready jhanda
@@ -57,7 +86,7 @@ object VoiceEngine {
                         "jaancho (Settings > Text-to-speech)."
                 }
             } else {
-                pending = text
+                pending = text to mood
                 startEngine(context.applicationContext)
                 "Awaaz taiyaar ho rahi hai, ek pal me bolungi."
             }
@@ -69,15 +98,24 @@ object VoiceEngine {
     fun stop() {
         try {
             pending = null
+            speakingNow = false
+            lastUtteranceId = null
             tts?.stop()
         } catch (ignored: Throwable) {
         }
     }
 
     fun isSpeaking(): Boolean = try {
-        tts?.isSpeaking == true || pending != null
+        speakingNow || tts?.isSpeaking == true || pending != null
     } catch (ignored: Throwable) {
         false
+    }
+
+    /** Kitni der bolegi, andaaz — avatar ke honth utni der
+     *  hilte rahein, awaaz se mismatch na ho. */
+    fun estimateSpeakMs(rawText: String): Long {
+        val chars = cleanForSpeech(rawText).length
+        return (900L + chars * 72L).coerceIn(1_200L, 45_000L)
     }
 
     fun isReady(): Boolean = ready.get()
@@ -95,10 +133,15 @@ object VoiceEngine {
                         ready.set(true)
                         val queued = pending
                         pending = null
-                        if (!queued.isNullOrBlank()) {
+                        if (queued != null &&
+                            queued.first.isNotBlank()
+                        ) {
                             val engine = tts
                             if (engine == null ||
-                                !enqueue(engine, queued)
+                                !enqueue(
+                                    engine, queued.first,
+                                    queued.second
+                                )
                             ) {
                                 markFailed(engine)
                             }
@@ -146,6 +189,29 @@ object VoiceEngine {
             pickJennaVoice(engine)
             engine.setSpeechRate(0.98f)
             engine.setPitch(1.05f)
+            try {
+                engine.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {
+                            speakingNow = true
+                        }
+
+                        override fun onDone(id: String?) {
+                            if (id == lastUtteranceId) {
+                                speakingNow = false
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            if (id == lastUtteranceId) {
+                                speakingNow = false
+                            }
+                        }
+                    }
+                )
+            } catch (ignored: Throwable) {
+            }
         } catch (ignored: Throwable) {
         }
     }
@@ -173,33 +239,131 @@ object VoiceEngine {
         }
     }
 
+    /** Mood ke hisaab se raftaar/awaaz — ek hi robot lay nahi. */
+    private fun moodVoice(mood: String): Triple<Float, Float, Float> =
+        when (mood) {
+            // rate, pitch, volume
+            "khush" -> Triple(1.04f, 1.12f, 1.0f)
+            "pyaar" -> Triple(0.93f, 1.10f, 0.92f)
+            "sharma" -> Triple(0.95f, 1.13f, 0.88f)
+            "gussa" -> Triple(1.02f, 0.98f, 0.96f)
+            "udaas" -> Triple(0.88f, 0.97f, 0.85f)
+            "thakaan" -> Triple(0.86f, 0.96f, 0.82f)
+            else -> Triple(0.98f, 1.05f, 0.97f)
+        }
+
     /**
-     * Lambe jawab tukdo me — TTS ki seema se chhote.
-     * Pehla tukda hi mana ho jaye (engine mara hua) toh
-     * false — upar wala "bol rahi hu" nahi kahega.
+     * Jawab natural tukdo me bolo: vaakya aur alp-viraam par
+     * saans ka rukav, har tukde ki raftaar me halka farak,
+     * sawaal par awaaz upar, khushi par tez. Pehla tukda hi
+     * mana ho jaye (engine mara hua) toh false — upar wala
+     * "bol rahi hu" nahi kahega.
      */
-    private fun enqueue(engine: TextToSpeech, text: String): Boolean {
-        var rest = text
+    private fun enqueue(
+        engine: TextToSpeech,
+        text: String,
+        mood: String
+    ): Boolean {
+        val phrases = splitPhrases(text)
+        if (phrases.isEmpty()) return false
+        val (baseRate, basePitch, volume) = moodVoice(mood)
         var first = true
-        while (rest.isNotEmpty()) {
-            val chunk = if (rest.length <= MAX_CHUNK) {
-                rest
-            } else {
-                val cut = rest.lastIndexOf(' ', MAX_CHUNK)
-                    .takeIf { it > MAX_CHUNK / 2 } ?: MAX_CHUNK
-                rest.substring(0, cut)
+        phrases.forEachIndexed { index, (phrase, pauseAfter) ->
+            // Har tukda bilkul ek jaisa na lage: halka,
+            // pakka (hash se) farak — be-tartib nahi.
+            val wobble = ((phrase.hashCode() and 7) - 3) * 0.008f
+            var rate = baseRate + wobble
+            var pitch = basePitch + wobble
+            when {
+                phrase.endsWith("?") -> pitch += 0.06f
+                phrase.endsWith("!") -> {
+                    rate += 0.05f
+                    pitch += 0.04f
+                }
             }
-            rest = rest.substring(chunk.length).trimStart()
+            try {
+                engine.setSpeechRate(rate.coerceIn(0.8f, 1.15f))
+                engine.setPitch(pitch.coerceIn(0.9f, 1.2f))
+            } catch (ignored: Throwable) {
+            }
+            val id = "jenna-" + (++utteranceSeq)
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
+            }
             val result = engine.speak(
-                chunk,
-                if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
-                null,
-                "assistant-voice"
+                phrase,
+                if (first) TextToSpeech.QUEUE_FLUSH
+                else TextToSpeech.QUEUE_ADD,
+                params,
+                id
             )
             if (first && result == TextToSpeech.ERROR) return false
             first = false
+            lastUtteranceId = id
+            speakingNow = true
+            if (pauseAfter > 0 && index < phrases.lastIndex) {
+                val pauseId = "jenna-pause-" + (++utteranceSeq)
+                try {
+                    engine.playSilentUtterance(
+                        pauseAfter.toLong(),
+                        TextToSpeech.QUEUE_ADD,
+                        pauseId
+                    )
+                    lastUtteranceId = pauseId
+                } catch (ignored: Throwable) {
+                }
+            }
         }
         return true
+    }
+
+    /** Vaakya/alp-viraam par todo; har tukde ke baad kitna
+     *  rukna hai woh bhi saath. Lambe tukde TTS seema se
+     *  chhote rakho. */
+    private fun splitPhrases(text: String): List<Pair<String, Int>> {
+        val out = mutableListOf<Pair<String, Int>>()
+        val pattern = Regex("""[^.!?…,:;\n]+(?:\.{3}|[.!?…,:;])?""")
+        for (match in pattern.findAll(text)) {
+            var piece = match.value.trim()
+            if (piece.isBlank()) continue
+            val pause = when {
+                piece.endsWith("...") || piece.endsWith("…") -> 380
+                piece.endsWith(".") || piece.endsWith("!") ||
+                    piece.endsWith("?") -> 250
+                piece.endsWith(",") || piece.endsWith(";") ||
+                    piece.endsWith(":") -> 120
+                else -> 160
+            }
+            while (piece.length > MAX_CHUNK) {
+                val cut = piece.lastIndexOf(' ', MAX_CHUNK)
+                    .takeIf { it > MAX_CHUNK / 2 } ?: MAX_CHUNK
+                out.add(piece.substring(0, cut).trim() to 140)
+                piece = piece.substring(cut).trim()
+            }
+            if (piece.isNotBlank()) out.add(piece to pause)
+        }
+        return out
+    }
+
+    /** Mood tag, emoji aur shabdon se mood pehchano —
+     *  awaaz usi rang me bolegi. */
+    fun detectMood(raw: String): String {
+        val tag = Regex("""\[mood:\s*([a-zA-Z]+)\s*]""")
+            .find(raw)?.groupValues?.get(1)?.lowercase()
+        if (tag in MOODS) return tag!!
+        val t = raw.lowercase()
+        return when {
+            "🙈" in raw || "sharma" in t -> "sharma"
+            "😤" in raw || "🙄" in raw -> "gussa"
+            "😴" in raw || "🥱" in raw || "neend" in t ||
+                "thak gayi" in t -> "thakaan"
+            "🥺" in raw || "udaas" in t || "sorry" in t -> "udaas"
+            "💙" in raw || "❤" in raw || "🥰" in raw ||
+                "pyaar" in t -> "pyaar"
+            "😂" in raw || "🤣" in raw || "😊" in raw ||
+                "haha" in t || "hehe" in t -> "khush"
+            else -> "normal"
+        }
     }
 
     /** Chat ke nishan awaaz me nahi: code block, link, markdown saaf. */
@@ -211,10 +375,30 @@ object VoiceEngine {
         text = text.replace(Regex("`[^`]*`"), " ")
         text = text.replace(Regex("https?://\\S+"), " ")
         text = text.replace(Regex("[#*_>~|]"), " ")
+        // Emoji awaaz me kabhi nahi padhe jayenge — pehle
+        // TTS unke naam bol deta tha, wahi sabse robotic tha.
+        text = text.replace(
+            Regex(
+                "[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}" +
+                    "\\x{FE0F}\\x{200D}]"
+            ),
+            " "
+        )
+        text = text.replace("₹", " rupaye ")
+        text = text.replace("%", " percent ")
+        text = text.replace("&", " aur ")
+        text = text.replace(Regex("[()\\[\\]{}<>]"), " ")
+        // Hasi ek baar, halki — "hahaha" robot jaise nahi.
+        text = text.replace(
+            Regex("(?i)\\b(ha){2,}h?\\b"), "hehe"
+        )
         text = text.replace(Regex("\\s+"), " ").trim()
         return text.take(MAX_SPEAK_CHARS)
     }
 
+    private val MOODS = setOf(
+        "khush", "gussa", "sharma", "udaas", "pyaar", "normal"
+    )
     private const val MAX_CHUNK = 1200
     private const val MAX_SPEAK_CHARS = 6000
     private const val RETRY_AFTER_MS = 60_000L
