@@ -7444,3 +7444,45 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 188. Jira/Trac/POD kinara leak + gyaan-bhashan jaal (2026-12-15 05:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Jira/Confluence/Trac/POD kinare leak nahi:**
+  `{code:java}`/`{quote}`/`{panel:title=..}` dabbe ke
+  kinare hate, baat bachi; `[naam|pata]` naam + pata
+  bana, `[pata]` sirf pata; `!photo.png|width=200!`
+  dabba pura kata; Trac `'''mota'''`/`''tedha''` aur
+  Creole `{{{code}}}` saada baat; POD `=head1` kinara
+  hata, `B<baat>`/`L<naam|pata>` naam + pata. Aam
+  ghugharala bracket `{5,6}` aur aam pata surakshit —
+  dabbe ka naam lazmi hai.
+- **Gyaan-bhashan lecture jaal me:** "gyaan mat do /
+  lecture mat do / bhashan mat do / mujhe mat sikhao /
+  khud hi kar lo" aur angrezi "stop lecturing /
+  don't preach" + Devanagari roop — chhoti baat par
+  pura natural jawab, lambe sawal par sirf woh vaakya
+  kat-ta hai, sahi jawab bacha.
+- **Parcel/dost/paise fallback:** parcel aa gaya,
+  delivery aa gayi, dost se mil ke aaya, paise mil
+  gaye + Devanagari पार्सल — garam jawab, thanda
+  "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 21/21 pass
+(Jira code/quote/panel/link/image, Trac mota/tedha,
+Creole, POD head/bold/link, bracket/pata suraksha,
+lecture chhoti/lambi/angrezi/Devanagari, naye
+fallback). Saari 87 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — 0 error, sirf purani warnings. Saaf key
+grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

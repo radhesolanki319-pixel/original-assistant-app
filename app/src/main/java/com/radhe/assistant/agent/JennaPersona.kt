@@ -650,6 +650,51 @@ object JennaPersona {
                 """(?<![\w:/])//(\S(?:[^/\n]*\S)?)//(?![\w/])"""
             ), "$1"
         )
+        // Jira/Confluence/Trac/POD ke kinare bhi kachche
+        // na dikhein: {code}/{quote}/{panel} dabbe ke
+        // kinare hatein baat bache, [naam|pata] naam +
+        // pata bane, !photo.png! dabba pura kata,
+        // '''mota'''/''tedha'' saada baat, POD wala
+        // =head1 kinara hata aur B<baat> sirf baat.
+        // Aam ghugharala bracket {5,6} isse nahi chhuta —
+        // dabbe ka naam lazmi hai
+        raw = raw.replace(
+            Regex(
+                """(?i)\{/?(?:code|quote|panel|noformat|""" +
+                    """color|expand)(?::[^}]*)?\}"""
+            ), ""
+        ).replace(
+            Regex(
+                """\[([^\]|]{1,80})\|(https?://[^\]\s]+)\]"""
+            ), "$1 ($2)"
+        ).replace(
+            Regex("""\[(https?://[^\]\s]+)\]"""), "$1"
+        ).replace(
+            Regex(
+                """(?i)![^\s!]{1,80}\.(?:png|jpe?g|gif|""" +
+                    """webp)(?:\|[^!]*)?!"""
+            ), ""
+        ).replace(
+            Regex("""\{\{\{|\}\}\}"""), ""
+        ).replace(
+            Regex("""'''([^'\n]{1,80})'''"""), "$1"
+        ).replace(
+            Regex("""''([^'\n]{1,80})''"""), "$1"
+        ).replace(
+            Regex(
+                """(?im)^\s*=head[1-6][ \t]+"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^\s*=(?:over|back|cut|begin|end|""" +
+                    """for|encoding)\b.*$"""
+            ), ""
+        ).replace(
+            Regex("""(?i)\bL<([^<>|]{1,80})\|(https?://[^<>\s]+)>"""),
+            "$1 ($2)"
+        ).replace(
+            Regex("""(?i)\b[BCIFSEXZ]<([^<>\n]{1,80})>"""), "$1"
+        )
         // Gemma wala nakli turn: jawab ke baad
         // "<start_of_turn>user ..." likh kar model khud
         // agla sawaal bana deta tha — waha se sab kata.
@@ -1581,7 +1626,16 @@ object JennaPersona {
         "don't mock me", "stop laughing at me",
         "don't fool me", "stop making fun of me",
         "मज़ाक उड़ा रहे", "मजाक उड़ा रहे",
-        "बेवकूफ़ बना रहे", "बेवकूफ बना रहे"
+        "बेवकूफ़ बना रहे", "बेवकूफ बना रहे",
+        // Gyaan-bhashan wala andaaz bhi wahi kadwa
+        // lecture hai — halki narazgi theek hai, yeh
+        // kabhi nahi
+        "gyaan mat do", "lecture mat do",
+        "bhashan mat do", "bhaashan mat do",
+        "mujhe mat sikhao", "khud hi kar lo",
+        "stop lecturing", "don't preach",
+        "do not preach",
+        "ज्ञान मत दो", "भाषण मत दो", "मुझे मत सिखाओ"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2107,6 +2161,19 @@ object JennaPersona {
             t.contains("recharge kar liya") ||
                 t.contains("recharge ho gaya") ->
                 "acha, ab net chalega sahi se 😊"
+            // Parcel/delivery aur dost-mulaqat wali roz
+            // ki baat par bhi garam jawab, thanda
+            // "hmm, batao" nahi
+            t.contains("parcel aa gaya") ||
+                t.contains("delivery aa gayi") ||
+                t.contains("पार्सल आ गया") ->
+                "acha, kya aaya? 😊"
+            t.contains("dost se mil") ||
+                t.contains("doston se mil") ->
+                "acha, maza aaya hoga 😊"
+            t.contains("paise mil gaye") ||
+                t.contains("payment aa gaya") ->
+                "arre wah 😊 acha hua"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
