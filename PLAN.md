@@ -6808,3 +6808,55 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 173. Devanagari grammar + dabba-tag/hawala leak jaal (2026-12-14 22:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Devanagari grammar flip jaal:** woh Hindi lipi me
+  bole toh jawab bhi usi me aata hai, par ladki
+  grammar jaal sirf Roman par tha — "मैं कर रहा हूँ /
+  मैं घर गया था / मैं पढ़ता हूँ / करूँगा / अकेला /
+  आने वाला / लड़का / कर चुका हूँ / समझ गया" sab
+  bach jata tha. Ab sab ladki roop banta hai, dusre
+  bande ki baat ("मैं बोली वह गया था") waisi hi
+  rehti hai — namune se pakka.
+- **Dabba-tag leak chat me nahi:** jawab
+  <response>/<answer>/<output>/<final> tag me band
+  aaye toh andar ki baat bache, tag nahi.
+  <details>/<summary> aur table/list ke bache HTML
+  tag bhi saaf (summary ke baad shabd judta nahi).
+  Ganit wala "5 < 10" isse nahi bigadta.
+- **Hawala ke bache roop:** 【1†source】 dabba,
+  "[naam][ref]" me naam bacha, "[^1]: pata" wali
+  line poori gayab (pehle pata reh jata tha),
+  ||spoiler|| saada, \frac{1}{2} -> 1/2,
+  \textbf{baat} -> baat.
+- **Bas-karo/aukaat wala lecture jaal me:**
+  "bachpana band karo / apni aukaat / zyada mat
+  bolo / faltu baatein band / tumse tang aa gayi"
+  — chhoti baat par pura natural jawab, lambe
+  sawal par sirf woh vaakya kat-ta hai.
+- **Tabiyat/exam/naukri/safar fallback:** bukhar/
+  pet dard, chot, kal exam/interview, pass/job mil
+  gayi, fail, train/bus me hu, chhutti, paise nahi,
+  ladai/daant — in par fikar/khushi wala jawab,
+  thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 35/35 pass
+(Devanagari grammar + dusra-banda suraksha, dabba
+tag, hawala/spoiler/frac, lecture chhoti/lambi baat
+dono, naye fallback, purane namune). Saari 87
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+-J-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 812 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture
+na aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
