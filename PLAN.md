@@ -6387,3 +6387,34 @@ Settings me woh preset chun kar apni Gemini key app
 ke andar daal de toh dimag pakke Gemini par chalega;
 key chat me kabhi nahi mangni. Tab tak FreeLLM seed
 waisa hi hai, stored choice ko haath nahi lagaya.
+
+## 163. Galti ki boli + purani baatcheet safai (2026-12-14 17:33 run)
+
+v159 (taana/lecture fix) ke saath yeh do jaal bhi usi
+build me gaye (commit 310b6b7, main agent ne push kiya);
+design bilkul nahi badla.
+
+- **Galti chat me Jenna ki boli me:** pehle jawab fail
+  hone par "Jawab nahi aaya — HTTP 401 / Network galti:
+  Unable to resolve host..." jaisi technical line chat
+  me aati thi. Ab wajah ke hisaab se natural line
+  (chaabi nahi lag rahi / bheed hai / net atak raha
+  hai / jawab atak gaya); asal wajah crash record me
+  rehti hai, agle khulne par note me milti hai.
+  Tasveer wali natural wajah waisi hi rehti hai.
+- **Purani baatcheet saaf dikhti hai:** app dobara
+  khulne par purane jawab kachche wapas aate the —
+  beech-ruke turn ke bracket note me tool ke code-naam
+  tak dikh sakte the. Ab history paint se pehle woh
+  note kat-te hain aur cleanForChat lagta hai
+  (mood-tag/code-naam/** saaf). Model ke liye rakha
+  note DB me waisa hi hai, sirf dikhai saaf hai.
+
+**Jaanch:** saari 88 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars) compile —
+exit 0, 775 classes, sirf purani warnings.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; saath me galti par
+natural line aur app dobara kholne par purani
+baatcheet saaf dikhe.
