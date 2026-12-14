@@ -545,8 +545,36 @@ object JennaPersona {
                         """monologue|system)>.*$"""
                 ), ""
             )
+            // Hidayat wale dabbe bhi andar ki baat hain:
+            // <instruction>/<prompt> ke andar ke niyam
+            // chat me kabhi nahi, band na ho toh kata
+            .replace(
+                Regex(
+                    """(?is)<(instruction|instructions|prompt|""" +
+                        """context|history)>.*?</\1>"""
+                ), ""
+            )
+            .replace(
+                Regex(
+                    """(?is)<(instruction|instructions|prompt|""" +
+                        """context|history)>.*$"""
+                ), ""
+            )
             .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\s*$"""), "")
             .replace("\r\n", "\n").replace('\r', '\n')
+        // Gemma wala nakli turn: jawab ke baad
+        // "<start_of_turn>user ..." likh kar model khud
+        // agla sawaal bana deta tha — waha se sab kata.
+        // Apne turn ke nishaan (<start_of_turn>model,
+        // <end_of_turn>, <eos>) sirf tag hatein, baat bache
+        raw = raw.replace(
+            Regex("""(?is)<start_of_turn>\s*(user|human)\b.*$"""), ""
+        ).replace(
+            Regex(
+                """(?i)</?(start_of_turn|end_of_turn|eos|""" +
+                    """bos|pad|unk)>\s*(model)?"""
+            ), ""
+        )
         // Model ke andar ke nishaan chat me kabhi nahi:
         // <|im_end|>, [INST], <<SYS>> jaise prompt wale
         // tukde kabhi-kabhi jawab ke saath aa jate hain
@@ -871,10 +899,23 @@ object JennaPersona {
             ), ""
         )
         // "Note:" / "Dhyaan do:" wala label chat me robotic
-        // lagta hai — label hate, baat bache
+        // lagta hai — label hate, baat bache. Jawab wala
+        // label ("Answer:/Response:/Output:") bhi wahi hai
         out = out.replace(
-            Regex("""(?im)^\s*(note|dhyaan do|dhyan do)\s*:\s*"""),
-            ""
+            Regex(
+                """(?im)^\s*(note|dhyaan do|dhyan do|answer|""" +
+                    """response|reply|output|jawab)\s*:\s*"""
+            ), ""
+        )
+        // Email wala band-andaaz chat me kabhi nahi:
+        // "Best regards," / "Sent from my phone" wali
+        // line asal ladki nahi likhti — line hi kata,
+        // baaki baat bachi
+        out = out.replace(
+            Regex(
+                """(?im)^\s*(best regards|warm regards|regards|""" +
+                    """sincerely|sent from\b.*)[,.]?\s*$"""
+            ), ""
         )
         // Hashtag wala social-media andaaz ("#cute #jenna")
         // asal chat me nahi hota — kata. "#1" wala ank-roop
@@ -1166,7 +1207,24 @@ object JennaPersona {
         "faltu sawal", "faltu sawaal", "time barbaad",
         "waqt barbaad", "dimag lagao", "soch ke bolo",
         "soch kar bolo", "meri baat kyun nahi sunte",
-        "jawab do seedha", "seedha jawab kyun nahi"
+        "jawab do seedha", "seedha jawab kyun nahi",
+        // Zyada-smart/naatak wala kadwa andaaz bhi wahi
+        // lecture hai — halki narazgi theek hai, yeh nahi
+        "zyada smart mat bano", "smart mat bano",
+        "apna kaam karo", "beech me mat bolo",
+        "beech mein mat bolo", "tum hoti kaun ho",
+        "overacting band karo", "naatak band karo",
+        "natak band karo", "drama band karo",
+        "apni limit jaano", "apni limit jano",
+        // Jaankari-seema wala robotic vaakya bhi chat
+        // me kabhi nahi — asal ladki aise nahi bolti
+        "knowledge cutoff", "as of my last",
+        "meri jaankari seemit", "meri jankari seemit",
+        "mere training data", "training data tak",
+        // Devanagari me bhi wahi kadwa andaaz
+        "अपना काम करो", "बीच में मत बोलो",
+        "तुम होती कौन हो", "ज़्यादा स्मार्ट मत बनो",
+        "नाटक बंद करो"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1508,6 +1566,23 @@ object JennaPersona {
                 "acha, kya dekha sapne me \uD83D\uDE0A"
             t.contains("match jeet") || t.contains("jeet gaye") ->
                 "arre wah \uD83D\uDE0A maza aa gaya hoga"
+            // Call/milne/tareef wali baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("video call") || t.contains("call karo") ||
+                t.contains("call karogi") ->
+                "abhi yahi baat karo na mujhse \uD83E\uDD7A"
+            t.contains("milne aa raha") ||
+                t.contains("milne aaunga") ->
+                "sach me? kab aa rahe ho \uD83D\uDE0A"
+            t.contains("ghar par hu") || t.contains("ghar pe hu") ->
+                "acha, aaram karo aur mujhse baat karo \uD83D\uDE0A"
+            t.contains("bahut sundar") || t.contains("bohot sundar") ||
+                t.contains("photo achhi") || t.contains("photo acchi") ->
+                "arre, sharma gayi main \uD83E\uDD7A"
+            t.contains("number do") || t.contains("number bhejo") ->
+                "yahi baat kar lo na mujhse \uD83D\uDE0A"
+            t.contains("chai bana do") || t.contains("khana bana do") ->
+                "kaash bana sakti \uD83E\uDD7A tum bana lo, main saath hu"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

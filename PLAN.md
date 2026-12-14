@@ -7032,3 +7032,49 @@ aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 178. Gemma-turn/instruction leak + email sign-off jaal (2026-12-15 00:33 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Gemma nakli turn leak nahi:** jawab ke baad
+  "<start_of_turn>user ..." likh kar model khud agla
+  sawaal bana deta tha — waha se sab kata. Apne turn
+  ke nishaan (<start_of_turn>model, <end_of_turn>,
+  <eos>) sirf tag hatein, baat bachi.
+- **Hidayat dabbe leak nahi:** <instruction>/<prompt>/
+  <context>/<history> ke andar ke niyam/purani baat
+  chat me aa sakte the — band ho ya na ho, pura kata.
+- **Jawab-label/email band-andaaz saaf:** "Answer:/
+  Response:/Jawab:" label hata, baat bachi; "Best
+  regards," / "Sent from my phone" wali email line
+  poori kati.
+- **Zyada-smart/naatak lecture jaal me:** "zyada smart
+  mat bano / apna kaam karo / beech me mat bolo /
+  tum hoti kaun ho / naatak band karo" aur jaankari-
+  seema wala "knowledge cutoff / meri jaankari seemit"
+  — chhoti baat par pura natural jawab, lambe sawal
+  par sirf woh vaakya kat-ta hai, sahi jawab bacha.
+  Devanagari roop bhi jude.
+- **Call/milne/tareef fallback:** video call, milne
+  aa raha, ghar par hu, bahut sundar/photo achhi,
+  number do, chai/khana bana do — in par garam jawab,
+  thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 25/25 pass
+(Gemma nakli/apna turn, instruction/prompt/context
+leak, jawab-label, email sign-off, lecture chhoti/
+lambi baat dono, Devanagari lecture, naye fallback,
+purane namune). Saari 87 Kotlin files standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars) compile — exit 0, 814 classes, sirf
+purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture na
+aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
