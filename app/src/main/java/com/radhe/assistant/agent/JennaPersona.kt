@@ -783,6 +783,57 @@ object JennaPersona {
             Regex("""(?<![A-Za-z0-9])_([^_\n]{1,80})_(?![A-Za-z0-9])"""),
             "$1"
         )
+        // Emoji shortcode leak (":smile:", ":heart:") chat
+        // me kachcha na dikhe — asal emoji bane. Sirf jaane
+        // hue naam, taaki samay wala "12:30" na bigde
+        out = Regex(
+            """(?i):(smile|blush|heart|joy|laugh|wink|cry|""" +
+                """sob|angry|kiss|love|thumbsup|ok_hand|fire|""" +
+                """star|sparkles|pray|clap|wave|sleepy|tired):"""
+        ).replace(out) { m ->
+            when (m.groupValues[1].lowercase()) {
+                "smile", "blush" -> "\uD83D\uDE0A"
+                "heart", "love" -> "\u2764\uFE0F"
+                "joy", "laugh" -> "\uD83D\uDE02"
+                "wink" -> "\uD83D\uDE09"
+                "cry" -> "\uD83D\uDE22"
+                "sob" -> "\uD83D\uDE2D"
+                "angry" -> "\uD83D\uDE20"
+                "kiss" -> "\uD83D\uDE18"
+                "thumbsup" -> "\uD83D\uDC4D"
+                "ok_hand" -> "\uD83D\uDC4C"
+                "fire" -> "\uD83D\uDD25"
+                "star" -> "\u2B50"
+                "sparkles" -> "\u2728"
+                "pray" -> "\uD83D\uDE4F"
+                "clap" -> "\uD83D\uDC4F"
+                "wave" -> "\uD83D\uDC4B"
+                "sleepy", "tired" -> "\uD83D\uDE34"
+                else -> ""
+            }
+        }
+        // Stage-direction leak ("*smiles*", "(haste hue)")
+        // asal ladki chat me nahi likhti — *tedha* safai se
+        // pehle kaato, warna akela angrezi shabd reh jata hai
+        out = out.replace(
+            Regex(
+                """(?i)\*\s*(smiles?|blush(?:es)?|giggles?|""" +
+                    """laughs?|sighs?|winks?|hugs?|kisses|cries|""" +
+                    """pouts?|shrugs?|nods?|waves?|smirks?|""" +
+                    """gasps?|yawns?)\s*\*"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)\(\s*(haste|muskurate|sharmate|rote|""" +
+                    """sote|jaagte)\s+hue\s*\)"""
+            ), ""
+        )
+        // "Note:" / "Dhyaan do:" wala label chat me robotic
+        // lagta hai — label hate, baat bache
+        out = out.replace(
+            Regex("""(?im)^\s*(note|dhyaan do|dhyan do)\s*:\s*"""),
+            ""
+        )
         // ~~kata~~ aur *tedha* bhi saada text bane; guna
         // wala "3 * 4 * 5" isse nahi bigadta (andar kinare
         // par khaali jagah ho toh niyam nahi lagta)
@@ -896,7 +947,15 @@ object JennaPersona {
         // Angrezi customer-service shuruwaat bhi wahi hai:
         // "Sure! Here is...", "I'd be happy to help"
         Regex("""(?i)^(sure|great|perfect|wonderful)[!.,]?\s+(here('s| is)|i('d| would) be happy)[^.!?\n]*[.!?]\s*"""),
-        Regex("""(?i)^(here('s| is) (the|your|a)\b[^.!?\n]*[:.!?]\s*)""")
+        Regex("""(?i)^(here('s| is) (the|your|a)\b[^.!?\n]*[:.!?]\s*)"""),
+        // Devanagari me bhi wahi robotic kinare: "बिल्कुल!"
+        // wali shuruwaat aur therapy wala pehla vaakya —
+        // lecture jaal Devanagari par lag gaya tha, kinare
+        // wala jaal abhi sirf Roman/angrezi par tha
+        Regex("""^(बिल्कुल|ज़रूर|जरूर|बहुत अच्छा सवाल|अच्छा सवाल है)[!.,।]?\s+"""),
+        Regex("""^((मैं|मै)\s+)?समझ सकती हूँ[^.!?।\n]*[.!?।]\s*"""),
+        // Bhaashan wali shuruwaat bhi asal ladki nahi bolti
+        Regex("""(?i)^(in conclusion|to summarize|in summary)[,.]?\s+""")
     )
 
     private val ROBOTIC_CLOSERS = listOf(
@@ -911,7 +970,12 @@ object JennaPersona {
         "hope this helps", "feel free to ask",
         "anything else i can", "is there anything else",
         "don't hesitate to", "do not hesitate to",
-        "happy to help", "glad to help"
+        "happy to help", "glad to help",
+        // Devanagari band-line bhi wahi robotic hai
+        "उम्मीद है यह मदद", "उम्मीद है इससे मदद",
+        "और कुछ चाहिए तो बताओ", "कोई और सवाल हो तो",
+        "कुछ और चाहिए तो", "मदद करके खुशी हुई",
+        "आशा है यह", "आशा है पसंद", "उम्मीद है पसंद"
     )
 
     /**

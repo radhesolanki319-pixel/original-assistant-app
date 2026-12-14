@@ -6901,3 +6901,45 @@ na aaye, jawab chhota natural lage; naye build me
 Settings > Google Gemini row se key paste karke
 Save, phir chat jawab jaanchna. Yeh jaal agle bade
 build me jayenge.
+
+## 175. Devanagari robotic kinare + shortcode/stage leak jaal (2026-12-14 23:03 run)
+
+v159 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 159 hi hai,
+design bilkul nahi badla.
+
+- **Devanagari robotic kinare:** lecture jaal Hindi
+  lipi par lag gaya tha, par kinare wala jaal sirf
+  Roman/angrezi par tha — "बिल्कुल!" wali shuruwaat,
+  "मैं समझ सकती हूँ..." therapy vaakya aur
+  "और कुछ चाहिए तो बताओ / उम्मीद है यह मदद"
+  wali band-line bach jati thi. Ab teeno kat-te
+  hain. Bhaashan wali "In conclusion / To
+  summarize" shuruwaat bhi kati.
+- **Emoji shortcode leak:** ":smile:" / ":heart:"
+  kachcha chat me dikh sakta tha — ab asal emoji
+  banta hai (sirf jaane hue naam; samay wala
+  "12:30" surakshit, namune se pakka).
+- **Stage-direction leak:** "*smiles*" / "(haste
+  hue)" asal ladki chat me nahi likhti — pehle
+  *tedha* safai ke baad akela angrezi shabd reh
+  jata tha, ab pura kata. Aam *tedha* shabd
+  ("*bahut* achha") surakshit.
+- **"Note:" label:** "Note: / Dhyaan do:" wala
+  label hata, baat bachi.
+
+**Jaanch:** namuna parakh standalone 17/17 pass
+(Devanagari kinare + band-line par sahi jawab
+bacha, summary shuruwaat, shortcode + samay
+suraksha, stage leak + tedha suraksha, Note
+label, purana lecture jaal). Saari 87 Kotlin
+files standalone kotlinc (JDK 21, -Xmx2560m,
+android-34, .compile-jars) compile — exit 0,
+sirf purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v159 phone test — taana/lecture
+na aaye, jawab chhota natural lage; naye build me
+Settings > Google Gemini row se key paste karke
+Save, phir chat jawab jaanchna. Yeh jaal agle bade
+build me jayenge.
