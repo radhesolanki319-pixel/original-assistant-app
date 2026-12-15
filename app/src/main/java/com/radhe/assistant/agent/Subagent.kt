@@ -243,22 +243,42 @@ class DelegateTaskTool(
         val tool = tools.firstOrNull { it.name == name }
             ?: return "Tool '$name' subagent ke liye uplabdh nahi hai."
         return try {
+            var prepared: com.radhe.assistant.tools.PreparedApproval? =
+                null
             if (tool.needsApproval) {
-                val summary = try {
-                    tool.approvalSummary(argsJson)
-                } catch (ignored: Throwable) {
-                    name
+                if (!ApprovalGate.canRequest()) {
+                    return "User ne anumati nahi di, isliye " +
+                        "yeh kaam nahi hua."
                 }
+                val prep = try {
+                    tool.prepareApproval(argsJson)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                    com.radhe.assistant.tools.PreparedApproval(
+                        dialogDetail = name
+                    )
+                }
+                prepared = prep
+                prep.abortResult?.let { return it }
                 if (!ApprovalGate.request(
-                        "Anumati chahiye (subagent)", summary,
+                        "Anumati chahiye (subagent)",
+                        prep.dialogDetail,
                         toolKey = if (tool.rememberApproval) name else null
                     )
                 ) {
-                    return "User ne anumati nahi di: " +
-                        BoundedRead.takeSafe(summary, 500)
+                    try {
+                        tool.discardPrepared(prep)
+                    } catch (ignored: Throwable) {
+                    }
+                    return prep.denialDetail
                 }
             }
-            val out = tool.run(argsJson)
+            val out = if (prepared != null) {
+                tool.runPrepared(argsJson, prepared)
+            } else {
+                tool.run(argsJson)
+            }
             // Khaali natija khaali content nahi banega;
             // kata natija nishan ke saath (main loop wala
             // hi jaal — aadha natija pura na lage).

@@ -53,6 +53,10 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- attach Camera: phone ki camera app dikhe -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
     </queries>
 
     <application
@@ -204,5 +208,15 @@
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Camera attach: sirf cache/attach ki photo,
+             grant mile camera app ko hi likhne milega.
+             CAMERA permission nahi — photo phone ki camera
+             app leti hai, hum nahi. -->
+        <provider
+            android:name=".service.CaptureProvider"
+            android:authorities="${applicationId}.capture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

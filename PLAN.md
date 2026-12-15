@@ -9040,3 +9040,73 @@ chevron kataar, screen dusri-app anumati design.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§221 fix agle bade
 build me jayenge.
+
+## 222. Browser asal-manzil dabba + asal Camera + Powers kataar (2026-12-15 23:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(browser dabba + camera/Powers), pakke bug code se
+jaanch kar theek kiye.
+
+- **Browser click/type asal manzil:** pehle dabbe me
+  sirf model ka likha text + host dikhta tha; asal
+  button/dabba haan ke BAAD milta-julta khoj se chuna
+  jata tha ("Delete" ki haan par "Delete account
+  permanently" lag sakta tha). Ab anumati se pehle
+  wahi finder JS chal kar asal button/dabba pin karta
+  hai — dabbe me asal naam, dusra naam (aria), manzil
+  (host+raasta, form method), milta-julta hai ya nahi,
+  aise kitne hain, asal page. Na mile / rahasya dabba /
+  local manzil ho toh dabba khulta hi nahi, imaandar
+  wajah seedhi. Haan ke baad sirf pin wala hissa
+  chalega; page beech me badle toh purani haan band,
+  nayi anumati lagegi. Band/chhupa (opacity/visibility)
+  button-dabba ab nahi chalega; form dabbe ki pehchan
+  me paas wala label bhi hai; rahasya pehchan me
+  passcode/secret/token/verification code/expiry jude.
+  Tool contract me prepareApproval/runPrepared/
+  discardPrepared juda (baaki tool waisi hi), teeno
+  raaste (chat/subagent/MCP) taiyaari pehle karte hain
+  aur peeche wale turn par taiyaari bhi nahi hoti.
+  "Na" par summary model ko wapas nahi jati — usme
+  page ki pehchan khul jati thi.
+- **Asal Camera:** "+" menu ka Camera ab phone ki
+  camera app kholta hai (CAMERA permission nahi),
+  photo cache/attach me apne band CaptureProvider
+  grant se likhti hai (exported=false, sirf .jpg,
+  raasta-ghusana mana), wapas aate hi Photos wala hi
+  raasta (1280px JPEG, EXIF seedha, thumbnail, dimag
+  ko), file phir mit jati hai, gallery copy nahi.
+  Camera beech me Jenna band ho jaye toh file naam +
+  sawaal prefs se bache rehte hain. Video abhi imaandar
+  "judaa nahi" hi hai (dimag ko video raasta nahi).
+- **Powers Files/Photos asal:** chevron ke bawjud
+  click dead tha; ab Files Library Documents aur
+  Photos Library Images kholta hai (asal data).
+  Settings Font size/Language dead click ki jagah
+  imaandar line, About me namuna "v1.0" hata — asal
+  version bridge se aata hai.
+
+**Jaanch:** HTML script node --check pass. Kotlin
+compile: is run me ek exec natije par security flag
+aaya, isliye .compile-jars wale jar load nahi kiye;
+android-tools ke jar se poora project compile chalaya
+— bachi galtiyaan sirf purani dependency-ghata
+(serialization version, Room/Work/Shizuku jar nahi)
+ki hain, badli files me ek asli galti mili (canRequest
+do jagah ghus gaya tha) woh theek karke Tool.kt +
+CaptureProvider alag se compile exit 0. Agle bade
+build se pehle poora standalone compile phir chalana
+hai. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): Settings
+Account namuna (nakli email/Sign out), Appearance
+theme restart par bhool jata hai, Notifications
+switch asal haalat nahi dikhata, Shizuku sub-row
+switch nakli ON, browser_back/close bina anumati,
+screen dusri-app anumati design.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§222 fix agle bade
+build me jayenge.

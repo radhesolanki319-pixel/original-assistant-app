@@ -157,24 +157,43 @@ object McpServerEndpoint {
                 // ke 2-minute samay ko kha jaye toh dabba beech
                 // me kat jata tha. Pehle anumati, phir tool
                 // apni seema me.
+                var prepared:
+                    com.radhe.assistant.tools.PreparedApproval? = null
                 if (tool.needsApproval) {
-                    val summary = try {
-                        tool.approvalSummary(argsJson)
-                    } catch (ignored: Throwable) {
-                        name
+                    if (!ApprovalGate.canRequest()) {
+                        return@runBlocking "User ne anumati " +
+                            "nahi di, kaam nahi hua."
                     }
+                    val prep = try {
+                        tool.prepareApproval(argsJson)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (ignored: Throwable) {
+                        com.radhe.assistant.tools.PreparedApproval(
+                            dialogDetail = name
+                        )
+                    }
+                    prepared = prep
+                    prep.abortResult?.let { return@runBlocking it }
                     val allowed = ApprovalGate.request(
-                        "Bahar se anumati chahiye", summary,
+                        "Bahar se anumati chahiye",
+                        prep.dialogDetail,
                         toolKey = if (tool.rememberApproval) name else null
                     )
                     if (!allowed) {
-                        return@runBlocking "User ne anumati " +
-                            "nahi di, kaam nahi hua: " +
-                            BoundedRead.takeSafe(summary, 500)
+                        try {
+                            tool.discardPrepared(prep)
+                        } catch (ignored: Throwable) {
+                        }
+                        return@runBlocking prep.denialDetail
                     }
                 }
                 withTimeoutOrNull(CALL_TIMEOUT_MS) {
-                    tool.run(argsJson)
+                    if (prepared != null) {
+                        tool.runPrepared(argsJson, prepared)
+                    } else {
+                        tool.run(argsJson)
+                    }
                 }
             }
         } catch (error: CancellationException) {

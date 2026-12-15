@@ -37,11 +37,45 @@ interface Tool {
     fun approvalSummary(argsJson: String): String = name
 
     /**
+     * Anumati se pehle ki taiyaari (async): kuch tool asal
+     * manzil pehle jaanch kar dabbe me wahi dikhate hain jo
+     * sach me hoga (browser click/type). Default: wahi
+     * purana summary. Taiyaari me abortResult mile toh
+     * dabba khulta hi nahi — kaam hona hi nahi hai toh
+     * haan maangna jhoothi anumati hai.
+     */
+    suspend fun prepareApproval(argsJson: String): PreparedApproval =
+        PreparedApproval(dialogDetail = approvalSummary(argsJson))
+
+    /** Taiyaari ke baad chalana; default seedha run(). */
+    suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String = run(argsJson)
+
+    /** Haan na mile toh taiyaari saaf karo (pin hatana aadi). */
+    suspend fun discardPrepared(prepared: PreparedApproval) {}
+
+    /**
      * Tool chalao. args model ka diya JSON text hai.
      * Natija saaf text; galti par imaandar wajah text me hi.
      */
     suspend fun run(argsJson: String): String
 }
+
+/**
+ * Anumati taiyaari ka natija. denialDetail model ko jata
+ * hai — usme page ki pehchan (host/naam/raasta) kabhi
+ * nahi, warna "na" bolne par bhi user kahan hai woh
+ * khul jata tha. token taiyaari ko run se bandhta hai.
+ */
+class PreparedApproval(
+    val dialogDetail: String,
+    val denialDetail: String =
+        "User ne anumati nahi di, isliye yeh kaam nahi hua.",
+    val abortResult: String? = null,
+    val token: String? = null
+)
 
 /** Tools ki suchi — agent loop sirf isse baat karta hai. */
 interface ToolRegistry {
@@ -110,6 +144,15 @@ object ApprovalGate {
         java.util.Collections.newSetFromMap(
             java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         )
+
+    /**
+     * Dabba khul bhi sakta hai ya nahi — taiyaari (page
+     * padhna aadi) se pehle jaancho, warna peeche wala
+     * turn bina anumati ke page chhu lega aur phir na
+     * milega.
+     */
+    fun canRequest(): Boolean =
+        backgroundTurns.get() == 0 && handler != null
 
     suspend fun request(
         title: String,

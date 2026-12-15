@@ -125,6 +125,11 @@ class JennaActivity : Activity() {
     // jayega; picker band kar de toh sawaal composer me hi
     // rehta hai, kuch bheja nahi jata.
     @Volatile private var pendingAttachQuestion: String? = null
+    // Camera se photo: likhne wali file ka naam. Camera app
+    // saamne hote hue Jenna band ho jaye toh naam + sawaal
+    // prefs me bhi rakhe hain — wapas aane par photo
+    // gayab nahi hogi.
+    @Volatile private var pendingCameraName: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -643,6 +648,10 @@ class JennaActivity : Activity() {
         try {
             if (requestCode == REQUEST_SCREEN) {
                 handleScreenConsent(resultCode, data)
+                return
+            }
+            if (requestCode == REQUEST_ATTACH_CAMERA) {
+                handleCameraResult(resultCode)
                 return
             }
             if (requestCode == REQUEST_ATTACH_PHOTO ||
@@ -1217,6 +1226,15 @@ class JennaActivity : Activity() {
          * jawab awaaz me bhi sunta hai (asal voiceReply
          * setting). Pehle switch sirf rang badalta tha.
          */
+        /** Settings About me asal version — namuna nahi. */
+        @JavascriptInterface
+        fun appVersion(): String = try {
+            packageManager.getPackageInfo(packageName, 0)
+                .versionName.orEmpty()
+        } catch (ignored: Throwable) {
+            ""
+        }
+
         @JavascriptInterface
         fun voiceReply(): Boolean = try {
             AssistantApp.from(this@JennaActivity)
@@ -1288,6 +1306,10 @@ class JennaActivity : Activity() {
                 try {
                     pendingAttachQuestion =
                         question?.trim()?.take(8_000)
+                    if (kind?.trim() == "camera") {
+                        startCameraAttach()
+                        return@runOnUiThread
+                    }
                     val photo = kind?.trim() == "photo"
                     val intent = if (photo) {
                         Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -1759,6 +1781,155 @@ class JennaActivity : Activity() {
     }
 
     /**
+     * Camera attach: phone ki camera app khulti hai, photo
+     * cache/attach me likhti hai (CaptureProvider grant),
+     * wapas aate hi wahi photo-raasta jo Photos picker ka
+     * hai. CAMERA permission nahi lagti — photo camera
+     * app leti hai. Camera app na mile toh imaandar line.
+     */
+    private fun startCameraAttach() {
+        try {
+            val dir = java.io.File(cacheDir, "attach")
+            dir.mkdirs()
+            val name = "camera-" + System.currentTimeMillis() + ".jpg"
+            val file = java.io.File(dir, name)
+            val uri = android.net.Uri.Builder()
+                .scheme("content")
+                .authority(packageName + ".capture")
+                .appendPath(name)
+                .build()
+            val intent = Intent(
+                android.provider.MediaStore.ACTION_IMAGE_CAPTURE
+            ).apply {
+                putExtra(
+                    android.provider.MediaStore.EXTRA_OUTPUT, uri
+                )
+                addFlags(
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                clipData = android.content.ClipData.newRawUri(
+                    "photo", uri
+                )
+            }
+            if (intent.resolveActivity(packageManager) == null) {
+                pendingAttachQuestion = null
+                jsCallRaw(
+                    "__jennaNote",
+                    "arre, camera app mili nahi \uD83D\uDE48 " +
+                        "Photos se photo chuno na"
+                )
+                return
+            }
+            pendingCameraName = name
+            // Jenna beech me band ho jaye toh bhi photo aur
+            // sawaal bache rahein.
+            getSharedPreferences("attach", MODE_PRIVATE).edit()
+                .putString("cameraName", name)
+                .putString(
+                    "cameraQuestion", pendingAttachQuestion ?: ""
+                )
+                .apply()
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_ATTACH_CAMERA)
+        } catch (ignored: Throwable) {
+            pendingAttachQuestion = null
+            pendingCameraName = null
+            jsCallRaw(
+                "__jennaNote",
+                "arre, camera khula nahi \uD83D\uDE48 " +
+                    "Photos se photo chuno na"
+            )
+        }
+    }
+
+    /**
+     * Camera se wapas: photo file taiyaar karke sawaal ke
+     * saath dimag ko (Photos wala hi raasta), file phir
+     * mit jati hai — gallery me copy nahi banti. Band
+     * kar de toh chup, sawaal composer me rehta hai.
+     */
+    private fun handleCameraResult(resultCode: Int) {
+        val prefs = getSharedPreferences("attach", MODE_PRIVATE)
+        val name = pendingCameraName
+            ?: prefs.getString("cameraName", null)
+        val question = pendingAttachQuestion
+            ?: prefs.getString("cameraQuestion", null)
+                ?.takeIf { it.isNotBlank() }
+        pendingCameraName = null
+        pendingAttachQuestion = null
+        prefs.edit().remove("cameraName")
+            .remove("cameraQuestion").apply()
+        if (name.isNullOrBlank()) return
+        val file = java.io.File(
+            java.io.File(cacheDir, "attach"), name
+        )
+        if (resultCode != RESULT_OK) {
+            try {
+                file.delete()
+            } catch (ignored: Throwable) {
+            }
+            return
+        }
+        if (!file.isFile || file.length() == 0L) {
+            try {
+                file.delete()
+            } catch (ignored: Throwable) {
+            }
+            jsCallRaw(
+                "__jennaNote",
+                "arre, photo bani nahi \uD83D\uDE48 " +
+                    "ek baar phir try karo na"
+            )
+            return
+        }
+        val uri = android.net.Uri.fromFile(file)
+        scope.launch {
+            try {
+                val encoded = withContext(Dispatchers.IO) {
+                    encodeAttachPhoto(uri)
+                }
+                try {
+                    file.delete()
+                } catch (ignored: Throwable) {
+                }
+                if (encoded == null) {
+                    jsCallRaw(
+                        "__jennaNote",
+                        "yeh photo padh nahi payi \uD83D\uDE48 " +
+                            "ek baar phir try karo na"
+                    )
+                    return@launch
+                }
+                val ask = question?.takeIf { it.isNotBlank() }
+                    ?: "Is photo me kya hai?"
+                jsCallRaw(
+                    "__jennaAttach",
+                    JSONObject()
+                        .put("kind", "photo")
+                        .put("text", ask)
+                        .put("thumb", encoded.second)
+                        .toString()
+                )
+                synchronized(this@JennaActivity) {
+                    sendLockedInternal(ask, encoded.first)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                CrashRecorder.record(
+                    this@JennaActivity, "JennaCamera", error
+                )
+                jsCallRaw(
+                    "__jennaNote",
+                    "arre, bhejte-bhejte atak gaya " +
+                        "\uD83D\uDE48 ek baar phir try karo na"
+                )
+            }
+        }
+    }
+
+    /**
      * Picker se wapas: chuni photo/file taiyaar karke
      * pending sawaal ke saath dimag ko. Band kar de toh
      * chup — sawaal composer me hi rehta hai. Taiyaar na
@@ -2198,6 +2369,7 @@ class JennaActivity : Activity() {
         private const val REQUEST_SCREEN = 94
         private const val REQUEST_ATTACH_PHOTO = 95
         private const val REQUEST_ATTACH_FILE = 96
+        private const val REQUEST_ATTACH_CAMERA = 97
         // Powers page se badle ja sakne wale asal power naam
         // (PowersActivity wali hi suchi). Page iske bahar ka
         // naam bheje toh kuch nahi badlega.

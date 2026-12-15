@@ -1313,23 +1313,44 @@ class AssistantAgent(
             null
         } ?: return "Tool '$name' abhi uplabdh nahi hai."
         try {
+            var prepared: com.radhe.assistant.tools.PreparedApproval? =
+                null
             if (tool.needsApproval) {
-                val summary = try {
-                    tool.approvalSummary(argsJson)
-                } catch (ignored: Throwable) {
-                    name
+                if (!ApprovalGate.canRequest()) {
+                    return "User ne anumati nahi di, isliye " +
+                        "yeh kaam nahi hua."
                 }
+                val prep = try {
+                    tool.prepareApproval(argsJson)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                    com.radhe.assistant.tools.PreparedApproval(
+                        dialogDetail = name
+                    )
+                }
+                prepared = prep
+                prep.abortResult?.let { return it }
                 onStatus("tumhari haan ka intezaar hai…")
                 val allowed = ApprovalGate.request(
-                        "Permission needed", summary, toolKey = if (tool.rememberApproval) name else null
+                        "Permission needed", prep.dialogDetail, toolKey = if (tool.rememberApproval) name else null
                     )
                 if (!allowed) {
-                    return "User ne anumati nahi di, isliye yeh kaam nahi hua: " +
-                        BoundedRead.takeSafe(summary, 500)
+                    try {
+                        tool.discardPrepared(prep)
+                    } catch (ignored: Throwable) {
+                    }
+                    // Na par summary wapas nahi: usme page
+                    // ki pehchan ho sakti hai.
+                    return prep.denialDetail
                 }
             }
             onStatus(statusLine(name))
-            val result = tool.run(argsJson)
+            val result = if (prepared != null) {
+                tool.runPrepared(argsJson, prepared)
+            } else {
+                tool.run(argsJson)
+            }
             // Khaali natija khaali content bankar jata tha —
             // sakht server 400 de sakta tha aur model ko
             // pata bhi nahi chalta tha kaam hua ya nahi

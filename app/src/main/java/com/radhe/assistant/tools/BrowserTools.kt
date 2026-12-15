@@ -519,8 +519,92 @@ class BrowserReadTool : Tool {
     }
 }
 
+/**
+ * Dabbe me dikhne wali page-se-aayi baat saaf karo: nayi
+ * line se nakli "Page:" line nahi banegi, lambi baat kati.
+ */
+private fun dialogClean(raw: String, cap: Int = 120): String =
+    raw.replace(Regex("[\\u0000-\\u001F\\u007F]+"), " ")
+        .replace(Regex("\\s+"), " ").trim().take(cap)
+
+/**
+ * Click/type ki asal manzil anumati se PEHLE jaanchi jati
+ * hai (prepareApproval): wahi finder JS jo baad me chalega,
+ * mila hua dabba/button pin ho jata hai, dabbe me asal
+ * naam + manzil dikhti hai. Haan ke baad sirf wahi pin wala
+ * hissa chalega — page beech me badle (SPA, redirect, DOM
+ * dobara bane) toh purani haan nahi chalegi, nayi anumati
+ * lagegi. Milta-julta dusra button chup-chaap kabhi nahi.
+ * Seema imaandar: JS page ke andar chalta hai, bura page
+ * pin se chhed-chhad kar sakta hai — snapshot jaanch aam
+ * badlav pakadti hai, dushman page ka saboot nahi hai.
+ */
+private val JS_PIN_HELPERS = """
+    function jennaClean(t){
+      return (t || '').replace(/\s+/g,' ').trim().slice(0,120);
+    }
+    function jennaVisible(el){
+      var r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return false;
+      var st = window.getComputedStyle(el);
+      return st.display !== 'none' &&
+        st.visibility !== 'hidden' &&
+        parseFloat(st.opacity || '1') !== 0;
+    }
+    function jennaDisabled(el){
+      return !!el.disabled ||
+        el.getAttribute('aria-disabled') === 'true';
+    }
+    function jennaDestRaw(el){
+      var fa = el.getAttribute ? el.getAttribute('formaction') : null;
+      if (fa) return fa;
+      if (el.tagName === 'A' && el.getAttribute)
+        return el.getAttribute('href') || '';
+      if (el.form && el.form.getAttribute)
+        return el.form.getAttribute('action') || '';
+      return '';
+    }
+    function jennaDestText(el){
+      var dest = jennaDestRaw(el);
+      var method = '';
+      if (el.form && el.form.getAttribute)
+        method = (el.form.getAttribute('method') || 'get')
+          .toUpperCase();
+      if (!dest) return method ? ('form ' + method) : '';
+      try {
+        var u = new URL(dest, location.href);
+        // Sirf host + raasta — query me token ho sakta hai.
+        return (method ? method + ' ' : '') + u.hostname +
+          u.pathname.slice(0,60);
+      } catch (e) { return 'anjaan pata'; }
+    }
+    function jennaPin(token, el, snap){
+      window.__jennaPins = window.__jennaPins || {};
+      window.__jennaPins[token] = {
+        el: el, snap: snap, exp: Date.now() + 240000
+      };
+    }
+    function jennaTakePin(token){
+      var pins = window.__jennaPins || {};
+      var pin = pins[token];
+      delete pins[token];
+      if (!pin) return null;
+      if (Date.now() > pin.exp) return null;
+      if (!pin.el || !pin.el.isConnected) return null;
+      return pin;
+    }
+""".trimIndent()
+
+private const val PREFLIGHT_FAIL =
+    "NAHI: page ki asal manzil jaanch nahi paya (page load " +
+        "ho raha hoga ya browser peeche hai). Browser saamne " +
+        "laakar browser_read se dekho, phir koshish karo."
+private const val PIN_GONE_MSG =
+    "NAHI: anumati ke beech page badal gaya, isliye purani " +
+        "haan yahan nahi chalegi. browser_read se naya page " +
+        "dekho, phir nayi anumati lagegi."
+
 class BrowserClickTool : Tool {
-    private val hostPin = HostPin()
     override val name = "browser_click"
     override val description =
         "Khule page par dikhne wale text wala link/button click karo. " +
@@ -529,61 +613,191 @@ class BrowserClickTool : Tool {
         """{"type":"object","properties":{"text":{"type":"string","description":"Click karne wale link/button par likha text"}},"required":["text"]}"""
     override val needsApproval = true
     override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
-        // Dabbe me asal page (naam + saaf pata) bhi —
-        // sirf host se user ko pata nahi chalta woh kis
-        // page par haan bol raha hai. Milta-julta pehla
-        // button lag sakta hai, woh bhi saaf likha hai.
-        return "Browser me \"${text.take(200)}\" par click karu?" +
-            " (bilkul wahi naam na mile toh milta-julta pehla" +
-            " link/button lagega)" +
-            "\n\nPage: " + hostPin.capture(argsJson) +
-            "\n" + BrowserBridge.describe()
+            .trim()
+        return "Browser me \"${dialogClean(text, 200)}\" par click karu?"
     }
 
-    override suspend fun run(argsJson: String): String {
-        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        val text = ToolArgs.string(ToolArgs.parse(argsJson), "text").trim()
-        if (text.isEmpty()) return "Click karne wala text nahi mila."
-        if (text.length > 200) return "Click wala text hadd se bada hai (200 akshar seema)."
-        if (!hostPin.consumeMatchesCurrent(argsJson)) return HOST_CHANGED_MSG
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
+            .trim()
+        if (text.isEmpty()) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = "Click karne wala text nahi mila."
+            )
+        }
+        if (text.length > 200) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = "Click wala text hadd se bada hai " +
+                    "(200 akshar seema)."
+            )
+        }
+        if (!BrowserBridge.isOpen()) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = BrowserBridge.CLOSED_MSG
+            )
+        }
+        val token = java.util.UUID.randomUUID().toString()
         val js = """
             (function(){
               $JS_PRIVATE_HOST
+              $JS_PIN_HELPERS
               var want = ${jsQuote(text.lowercase())};
               var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],input[type=image],[role=button]');
-              var partial = null;
+              var exact = null, partial = null;
+              var exactCount = 0, partialCount = 0;
               for (var i=0;i<els.length;i++){
                 var el = els[i];
-                var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g,' ');
+                var label = jennaClean(el.innerText || el.value ||
+                  el.getAttribute('aria-label') || '');
                 if (!label) continue;
-                var r = el.getBoundingClientRect();
-                if (r.width===0 || r.height===0) continue;
-                if (label.toLowerCase() === want) {
-                  if (jennaBlockedDest(el))
-                    return 'NAHI: yeh link/button local ya anjaan pate par jata hai — click nahi hua. Local page chahiye toh browser_open se seedha kholo.';
-                  el.scrollIntoView(); el.click(); return 'Click hua: '+label.slice(0,80);
+                if (!jennaVisible(el) || jennaDisabled(el)) continue;
+                var low = label.toLowerCase();
+                if (low === want) {
+                  exactCount++;
+                  if (!exact) exact = el;
+                } else if (low.indexOf(want) >= 0) {
+                  partialCount++;
+                  if (!partial) partial = el;
                 }
-                if (!partial && label.toLowerCase().indexOf(want) >= 0) partial = el;
               }
-              if (partial) {
-                if (jennaBlockedDest(partial))
-                  return 'NAHI: yeh link/button local ya anjaan pate par jata hai — click nahi hua. Local page chahiye toh browser_open se seedha kholo.';
-                var l = (partial.innerText || partial.value || '').trim().replace(/\s+/g,' ');
-                partial.scrollIntoView(); partial.click();
-                return 'Click hua: '+l.slice(0,80);
-              }
-              return 'NAHI mila: is text wala link/button page par nahi hai. browser_read se suchi dekho.';
+              var chosen = exact || partial;
+              if (!chosen) return JSON.stringify({ok:false,why:'nomatch'});
+              if (jennaBlockedDest(chosen))
+                return JSON.stringify({ok:false,why:'blocked'});
+              var label2 = jennaClean(chosen.innerText ||
+                chosen.value || '');
+              var aria = jennaClean(
+                chosen.getAttribute('aria-label') || '');
+              var snap = {
+                label: label2, aria: aria,
+                dest: jennaDestRaw(chosen),
+                page: location.origin + location.pathname
+              };
+              jennaPin(${jsQuote(token)}, chosen, snap);
+              return JSON.stringify({
+                ok: true,
+                label: label2 || aria, aria: aria,
+                tag: chosen.tagName.toLowerCase(),
+                dest: jennaDestText(chosen),
+                kind: exact ? 'exact' : 'partial',
+                count: exact ? exactCount : partialCount,
+                page: snap.page
+              });
+            })()
+        """.trimIndent()
+        val raw = BrowserBridge.eval(js, timeoutMs = 4_000)
+            ?: return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = PREFLIGHT_FAIL
+            )
+        val info = try {
+            JSONObject(raw)
+        } catch (ignored: Throwable) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = PREFLIGHT_FAIL
+            )
+        }
+        if (!info.optBoolean("ok")) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = if (info.optString("why") == "blocked") {
+                    "NAHI: woh link/button local ya anjaan pate " +
+                        "par jata hai — click nahi hua. Local page " +
+                        "chahiye toh browser_open se seedha kholo."
+                } else {
+                    "NAHI mila: is text wala link/button page par " +
+                        "nahi hai (band/chhupa hua bhi nahi chalega). " +
+                        "browser_read se suchi dekho."
+                }
+            )
+        }
+        val label = dialogClean(info.optString("label"))
+        val aria = dialogClean(info.optString("aria"))
+        val dest = dialogClean(info.optString("dest"), 160)
+        val page = dialogClean(info.optString("page"), 160)
+        val count = info.optInt("count", 1)
+        val detail = buildString {
+            append("Browser me is par click karu?\n\n")
+            append("Asal button/link: \"").append(label).append("\"")
+            append(" (").append(dialogClean(info.optString("tag"), 20))
+                .append(")")
+            if (aria.isNotBlank() && aria != label) {
+                append("\nUska dusra naam: \"").append(aria)
+                    .append("\"")
+            }
+            if (dest.isNotBlank()) {
+                append("\nManzil: ").append(dest)
+            }
+            if (info.optString("kind") == "partial") {
+                append("\nYeh milta-julta match hai, bilkul wahi " +
+                    "naam nahi.")
+            }
+            if (count > 1) {
+                append("\nAise ").append(count)
+                    .append(" hain — pehla wala lagega.")
+            }
+            append("\n\nPage: ").append(page)
+        }
+        return PreparedApproval(dialogDetail = detail, token = token)
+    }
+
+    override suspend fun discardPrepared(prepared: PreparedApproval) {
+        val token = prepared.token ?: return
+        BrowserBridge.eval(
+            "(function(){ var p = window.__jennaPins || {};" +
+                " delete p[${jsQuote(token)}]; return 'ok'; })()",
+            timeoutMs = 2_000
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        val token = prepared.token ?: return PIN_GONE_MSG
+        val js = """
+            (function(){
+              $JS_PRIVATE_HOST
+              $JS_PIN_HELPERS
+              var pin = jennaTakePin(${jsQuote(token)});
+              if (!pin) return ${jsQuote(PIN_GONE_MSG)};
+              var el = pin.el;
+              var label = jennaClean(el.innerText || el.value || '');
+              var aria = jennaClean(el.getAttribute('aria-label') || '');
+              if (label !== pin.snap.label || aria !== pin.snap.aria ||
+                  jennaDestRaw(el) !== pin.snap.dest ||
+                  location.origin + location.pathname !== pin.snap.page)
+                return ${jsQuote(PIN_GONE_MSG)};
+              if (!jennaVisible(el) || jennaDisabled(el))
+                return ${jsQuote(PIN_GONE_MSG)};
+              if (jennaBlockedDest(el))
+                return 'NAHI: yeh link/button local ya anjaan pate par jata hai — click nahi hua.';
+              el.scrollIntoView(); el.click();
+              return 'Click hua: ' + (label || aria).slice(0,80);
             })()
         """.trimIndent()
         return BrowserBridge.clickAndWait(js)
-            ?: "Click nahi ho paya (page badal raha hoga). browser_read se haal dekho."
+            ?: "Click nahi ho paya (page badal raha hoga). " +
+                "browser_read se haal dekho."
     }
+
+    // Seedha run() anumati-bina raasta nahi hai: asal
+    // manzil pehle dabbe me dikhni chahiye.
+    override suspend fun run(argsJson: String): String =
+        PIN_GONE_MSG
 }
 
 class BrowserTypeTool : Tool {
-    private val hostPin = HostPin()
     override val name = "browser_type"
     override val description =
         "Khule page ke form dabbe me text bharo (khoj dabba, naam aadi). " +
@@ -594,69 +808,184 @@ class BrowserTypeTool : Tool {
         """{"type":"object","properties":{"field":{"type":"string","description":"Dabbe ki pehchan: placeholder ya paas ka shabd (khaali = pehla khoj/text dabba)"},"value":{"type":"string","description":"Bharne wala text"},"submit":{"type":"boolean","description":"Bharne ke baad form bhejna hai ya nahi"}},"required":["value"]}"""
     override val needsApproval = true
     override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val field = ToolArgs.string(args, "field").trim()
-        val value = ToolArgs.string(args, "value")
         val submit = ToolArgs.bool(args, "submit")
-        if (field.length > 200) return "Dabbe ki pehchan hadd se badi hai (200 akshar seema)."
-        if (value.length > 4_000) return "Bharne wala text hadd se bada hai (4000 akshar seema)."
         val where = if (field.isBlank()) {
             "pehle khoj/text dabbe"
         } else {
-            "\"$field\" dabbe"
+            "\"${dialogClean(field, 200)}\" dabbe"
         }
-        return "Browser form ke $where me yeh bharu" +
-            (if (submit) " aur bhej du?" else "?") +
-            " (dabba milte-julte naam/placeholder se chuna" +
-            " jata hai)" +
-            "\n\nPage: " + hostPin.capture(argsJson) +
-            "\n" + BrowserBridge.describe() + "\n\n" + value
+        return "Browser form ke $where me text bharu" +
+            (if (submit) " aur bhej du?" else "?")
     }
 
-    override suspend fun run(argsJson: String): String {
-        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
         val args = ToolArgs.parse(argsJson)
         val field = ToolArgs.string(args, "field").trim()
         val value = ToolArgs.string(args, "value")
         val submit = ToolArgs.bool(args, "submit")
-        // Seema run() me bhi: pehle sirf anumati-saransh me thi,
-        // hadd se bada text dabbe me bina dikhe bhar jata tha.
         if (field.length > 200) {
-            return "Dabbe ki pehchan hadd se badi hai (200 akshar seema)."
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = "Dabbe ki pehchan hadd se badi hai " +
+                    "(200 akshar seema)."
+            )
         }
         if (value.length > 4_000) {
-            return "Bharne wala text hadd se bada hai (4000 akshar seema)."
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = "Bharne wala text hadd se bada hai " +
+                    "(4000 akshar seema)."
+            )
         }
-        if (!hostPin.consumeMatchesCurrent(argsJson)) return HOST_CHANGED_MSG
+        if (!BrowserBridge.isOpen()) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = BrowserBridge.CLOSED_MSG
+            )
+        }
+        val token = java.util.UUID.randomUUID().toString()
         val js = """
             (function(){
               $JS_PRIVATE_HOST
-              var want = ${jsQuote(field.lowercase())};
-              var val = ${jsQuote(value)};
-              var els = document.querySelectorAll('input,textarea');
-              var chosen = null;
-              for (var i=0;i<els.length;i++){
-                var el = els[i];
-                var type = (el.type || 'text').toLowerCase();
-                if (type==='hidden'||type==='submit'||type==='button'||type==='checkbox'||type==='radio'||type==='file') continue;
-                var r = el.getBoundingClientRect();
-                if (r.width===0 || r.height===0) continue;
-                var hint = ((el.placeholder||'')+' '+(el.name||'')+' '+(el.id||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('autocomplete')||'')).toLowerCase();
-                if (!want) { if (type==='search'||type==='text'||el.tagName==='TEXTAREA') { chosen = el; break; } continue; }
-                if (hint.indexOf(want) >= 0) { chosen = el; break; }
-              }
-              if (!chosen) return 'NAHI mila: aisa form dabba page par nahi hai. browser_read se dekho.';
-              // Rahasya dabba sirf type=password nahi hota:
-              // password dikh raha ho (type=text), OTP, card
-              // number/CVV, PIN — autocomplete/name/placeholder
-              // se pehchan kar hamesha mana. User khud bharega.
-              var chosenHint = ((chosen.placeholder||'')+' '+(chosen.name||'')+' '+(chosen.id||'')+' '+(chosen.getAttribute('aria-label')||'')+' '+(chosen.getAttribute('autocomplete')||'')).toLowerCase();
-              var sensitive = /(password|passwd|one[-_ ]?time|otp|cvv|cvc|credit[-_ ]?card|card[-_ ]?(number|no)|cc[-_ ](number|csc|exp)|(^|[\s_-])pin([\s_-]|$))/.test(chosenHint);
-              if ((chosen.type||'').toLowerCase() === 'password' || sensitive)
+              $JS_PIN_HELPERS
+              $JS_TYPE_FINDER
+              var found = jennaFindField(${jsQuote(field.lowercase())});
+              if (!found.el)
+                return JSON.stringify({ok:false,why:'nomatch'});
+              var chosen = found.el;
+              if (jennaSensitive(chosen))
+                return JSON.stringify({ok:false,why:'sensitive'});
+              if ($submit && chosen.form && jennaBlockedDest(chosen))
+                return JSON.stringify({ok:false,why:'blocked'});
+              var snap = {
+                hint: found.hint,
+                type: (chosen.type || 'text').toLowerCase(),
+                dest: jennaDestRaw(chosen),
+                page: location.origin + location.pathname
+              };
+              jennaPin(${jsQuote(token)}, chosen, snap);
+              return JSON.stringify({
+                ok: true,
+                placeholder: jennaClean(chosen.placeholder || ''),
+                label: jennaClean(found.labelText || ''),
+                name: jennaClean(chosen.name || chosen.id || ''),
+                type: snap.type,
+                dest: jennaDestText(chosen),
+                page: snap.page
+              });
+            })()
+        """.trimIndent()
+        val raw = BrowserBridge.eval(js, timeoutMs = 4_000)
+            ?: return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = PREFLIGHT_FAIL
+            )
+        val info = try {
+            JSONObject(raw)
+        } catch (ignored: Throwable) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = PREFLIGHT_FAIL
+            )
+        }
+        if (!info.optBoolean("ok")) {
+            return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = when (info.optString("why")) {
+                    "sensitive" ->
+                        "NAHI: password/OTP/card jaisa rahasya " +
+                            "dabba main kabhi nahi bharta. " +
+                            "User khud bharega."
+                    "blocked" ->
+                        "NAHI: yeh form local ya anjaan pate par " +
+                            "bhejta hai — kuch nahi bhara gaya."
+                    else ->
+                        "NAHI mila: aisa form dabba page par nahi " +
+                            "hai (band/chhupa hua bhi nahi chalega). " +
+                            "browser_read se dekho."
+                }
+            )
+        }
+        val placeholder = dialogClean(info.optString("placeholder"))
+        val label = dialogClean(info.optString("label"))
+        val fieldName = dialogClean(info.optString("name"))
+        val dest = dialogClean(info.optString("dest"), 160)
+        val page = dialogClean(info.optString("page"), 160)
+        val detail = buildString {
+            append("Browser form ke is dabbe me yeh bharu")
+            append(if (submit) " aur bhej du?\n\n" else "?\n\n")
+            append("Asal dabba: ")
+            append(
+                when {
+                    label.isNotBlank() -> "\"$label\""
+                    placeholder.isNotBlank() -> "\"$placeholder\""
+                    fieldName.isNotBlank() -> fieldName
+                    else -> "(bina naam)"
+                }
+            )
+            append(" (").append(dialogClean(info.optString("type"), 20))
+                .append(")")
+            if (placeholder.isNotBlank() && placeholder != label) {
+                append("\nDabbe ke andar likha: \"")
+                    .append(placeholder).append("\"")
+            }
+            if (submit && dest.isNotBlank()) {
+                append("\nForm jayega: ").append(dest)
+            }
+            append("\n\nPage: ").append(page)
+            append("\n\nBharne wala text:\n").append(value)
+        }
+        return PreparedApproval(dialogDetail = detail, token = token)
+    }
+
+    override suspend fun discardPrepared(prepared: PreparedApproval) {
+        val token = prepared.token ?: return
+        BrowserBridge.eval(
+            "(function(){ var p = window.__jennaPins || {};" +
+                " delete p[${jsQuote(token)}]; return 'ok'; })()",
+            timeoutMs = 2_000
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        val args = ToolArgs.parse(argsJson)
+        val value = ToolArgs.string(args, "value")
+        val submit = ToolArgs.bool(args, "submit")
+        if (value.length > 4_000) {
+            return "Bharne wala text hadd se bada hai (4000 akshar seema)."
+        }
+        val token = prepared.token ?: return PIN_GONE_MSG
+        val js = """
+            (function(){
+              $JS_PRIVATE_HOST
+              $JS_PIN_HELPERS
+              $JS_TYPE_FINDER
+              var pin = jennaTakePin(${jsQuote(token)});
+              if (!pin) return ${jsQuote(PIN_GONE_MSG)};
+              var chosen = pin.el;
+              if (jennaFieldHint(chosen) !== pin.snap.hint ||
+                  (chosen.type || 'text').toLowerCase() !== pin.snap.type ||
+                  jennaDestRaw(chosen) !== pin.snap.dest ||
+                  location.origin + location.pathname !== pin.snap.page)
+                return ${jsQuote(PIN_GONE_MSG)};
+              if (!jennaVisible(chosen) || jennaDisabled(chosen) ||
+                  chosen.readOnly)
+                return ${jsQuote(PIN_GONE_MSG)};
+              if (jennaSensitive(chosen))
                 return 'NAHI: password/OTP/card jaisa rahasya dabba main kabhi nahi bharta. User khud bharega.';
               if ($submit && chosen.form && jennaBlockedDest(chosen))
                 return 'NAHI: yeh form local ya anjaan pate par bhejta hai — kuch nahi bhara gaya.';
+              var val = ${jsQuote(value)};
               chosen.focus();
               var proto = chosen.tagName==='TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
               var setter = Object.getOwnPropertyDescriptor(proto,'value');
@@ -671,10 +1000,72 @@ class BrowserTypeTool : Tool {
               """ else "return 'Bhar diya.';"}
             })()
         """.trimIndent()
-        val result = if (submit) BrowserBridge.clickAndWait(js) else BrowserBridge.eval(js)
+        val result = if (submit) {
+            BrowserBridge.clickAndWait(js)
+        } else {
+            BrowserBridge.eval(js)
+        }
         return result ?: "Form bhar nahi paya. browser_read se haal dekho."
     }
+
+    override suspend fun run(argsJson: String): String =
+        PIN_GONE_MSG
 }
+
+/**
+ * Form dabba khojna — taiyaari aur chalana dono yahi JS
+ * use karte hain, taaki dabbe me dikha dabba aur bhara
+ * gaya dabba kabhi alag na hon. Paas wala label bhi
+ * pehchan me hai (pehle sirf placeholder/name tha).
+ */
+private val JS_TYPE_FINDER = """
+    function jennaLabelText(el){
+      var text = '';
+      if (el.id) {
+        var lab = document.querySelector(
+          'label[for="' + CSS.escape(el.id) + '"]');
+        if (lab) text = lab.innerText || '';
+      }
+      if (!text && el.closest) {
+        var wrap = el.closest('label');
+        if (wrap) text = wrap.innerText || '';
+      }
+      return text;
+    }
+    function jennaFieldHint(el){
+      return ((el.placeholder||'')+' '+(el.name||'')+' '+
+        (el.id||'')+' '+(el.getAttribute('aria-label')||'')+' '+
+        (el.getAttribute('autocomplete')||'')+' '+
+        jennaLabelText(el)).toLowerCase();
+    }
+    function jennaSensitive(el){
+      var hint = jennaFieldHint(el);
+      var sensitive = /(password|passwd|passcode|one[-_ ]?time|otp|cvv|cvc|credit[-_ ]?card|card[-_ ]?(number|no|expiry)|cc[-_ ](number|csc|exp)|verification[-_ ]?code|secret|token|expiry|(^|[\s_-])pin([\s_-]|$))/.test(hint);
+      return (el.type||'').toLowerCase() === 'password' ||
+        sensitive;
+    }
+    function jennaFindField(want){
+      var els = document.querySelectorAll('input,textarea');
+      for (var i=0;i<els.length;i++){
+        var el = els[i];
+        var type = (el.type || 'text').toLowerCase();
+        if (type==='hidden'||type==='submit'||type==='button'||type==='checkbox'||type==='radio'||type==='file') continue;
+        if (!jennaVisible(el) || jennaDisabled(el) || el.readOnly)
+          continue;
+        var hint = jennaFieldHint(el);
+        if (!want) {
+          if (type==='search'||type==='text'||el.tagName==='TEXTAREA')
+            return {el: el, hint: hint,
+              labelText: jennaLabelText(el)};
+          continue;
+        }
+        if (hint.indexOf(want) >= 0)
+          return {el: el, hint: hint,
+            labelText: jennaLabelText(el)};
+      }
+      return {el: null, hint: '', labelText: ''};
+    }
+""".trimIndent()
 
 class BrowserScrollTool : Tool {
     override val name = "browser_scroll"
