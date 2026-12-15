@@ -3007,7 +3007,7 @@
             <button class="geminisave" type="button">Save Gemini key</button>
             <div class="geminimsg" aria-live="polite"></div>
           </div>
-          <button class="setitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="setname">Notifications</span><span class="switch on"></span></button>
+          <button class="setitem notifrow" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="setname">Notifications</span><span class="switch on notifswitch"></span></button>
           <button class="setitem proactiverow" type="button" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/></svg><span class="setname">Jenna messages first</span><span class="setval proactiveval">On</span><span class="applockswitch proactiveswitch on"></span></button>
           <button class="setitem appearancebtn" type="button" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M19.5 4.5l-1.4 1.4M5.9 18.1l-1.4 1.4"/></svg><span class="setname">Appearance</span><span class="setval themeval">Gehra Neela</span><span class="chev">&#8250;</span></button>
           <div class="themebox" aria-hidden="true"><div class="themehead">Theme</div><div class="themerow"><button class="themecard selected" type="button" data-theme="d3" aria-label="Theme Gehra Neela"><span class="themesample sampleblue"><span class="sampletop"><span class="sampledots">&#8942;</span><span class="sampleface"></span></span><span class="samplemsg"></span><span class="samplego"></span><span class="themetick">&#10003;</span></span><span class="themename">Gehra Neela</span><span class="themesub">Deep blue</span></button><button class="themecard" type="button" data-theme="d5" aria-label="Theme Beech Me Jenna"><span class="themesample sampleblack"><span class="sampletop"><span class="sampledots">&#8942;</span><span class="sampleface"></span></span><span class="samplecentre"></span><span class="samplemsg"></span><span class="samplego"></span><span class="themetick">&#10003;</span></span><span class="themename">Beech Me Jenna</span><span class="themesub">Black, Jenna centre</span></button><button class="themecard" type="button" data-theme="saada" aria-label="Theme Saada Saaf"><span class="themesample samplesaada"><span class="sampletop"><span class="sampledots">&#8942;</span><span class="sampleface"></span></span><span class="samplemsg"></span><span class="samplego"></span><span class="themetick">&#10003;</span></span><span class="themename">Saada Saaf</span><span class="themesub">Clean, no glow</span></button><button class="themecard" type="button" data-theme="crazy" aria-label="Theme Crazy Chamak"><span class="themesample samplecrazy"><span class="sampletop"><span class="sampledots">&#8942;</span><span class="sampleface"></span></span><span class="samplecentre"></span><span class="samplemsg"></span><span class="samplego"></span><span class="themetick">&#10003;</span></span><span class="themename">Crazy Chamak</span><span class="themesub">Full glow look</span></button></div></div>
@@ -5132,19 +5132,47 @@
         appBtn.classList.toggle('open', willOpen);
         appBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
       });
+      function applyTheme(t, base) {
+        if (t === 'saada' || t === 'crazy') {
+          /* Saada/Crazy ke neeche purana base (d3/d5) rehta
+             hai — restore par wahi base wapas lagega, warna
+             Beech Me Jenna ke baad chuna Saada restart par
+             alag dikhta tha. */
+          phone.classList.remove('d3', 'd5', 'saada', 'crazy');
+          phone.classList.add(base === 'd5' ? 'd5' : 'd3');
+          phone.classList.add(t);
+        } else {
+          phone.classList.remove('d3', 'd5', 'saada', 'crazy');
+          phone.classList.add(t);
+        }
+        phone.setAttribute('data-theme', t);
+        syncTheme();
+      }
+      /* Asal app me stored theme restart par wapas — pehle
+         har baar Gehra Neela aa jata tha. */
+      if (window.JennaBridge && JennaBridge.uiTheme) {
+        try {
+          var storedTheme = String(JennaBridge.uiTheme() || '');
+          var themeParts = storedTheme.split('|');
+          if (themeNames[themeParts[0]]) {
+            applyTheme(themeParts[0], themeParts[1]);
+          }
+        } catch (err) {}
+      }
       themeBox.querySelectorAll('.themecard').forEach(function (card) {
         card.addEventListener('click', function (e) {
           e.stopPropagation();
           var t = card.getAttribute('data-theme');
-          if (t === 'saada' || t === 'crazy') {
-            phone.classList.remove('saada', 'crazy');
-            phone.classList.add(t);
-          } else {
-            phone.classList.remove('d3', 'd5', 'saada', 'crazy');
-            phone.classList.add(t);
+          var base = (t === 'saada' || t === 'crazy')
+            ? (phone.classList.contains('d5') ? 'd5' : 'd3')
+            : t;
+          if (window.JennaBridge && JennaBridge.setUiTheme) {
+            var savedTheme = false;
+            try { savedTheme = !!JennaBridge.setUiTheme(t + '|' + base); }
+            catch (err) { savedTheme = false; }
+            if (!savedTheme) return;
           }
-          phone.setAttribute('data-theme', t);
-          syncTheme();
+          applyTheme(t, base);
         });
       });
     }
@@ -5364,7 +5392,7 @@
        hai, anumati ka natija bhi yahi aata hai. */
     window.__jennaShizukuState = function (st) {
       var line = 'Not running \u00B7 Start dabao', short = 'Not running', on = false;
-      if (st === 'ready') { line = 'Connected \u00B7 full control'; short = 'Connected'; on = true; }
+      if (st === 'ready') { line = 'Connected'; short = 'Connected'; on = true; }
       else if (st === 'no_permission') { line = 'Permission bachi hai \u00B7 yaha dabao'; short = 'Permission'; }
       else if (st === 'not_installed') { line = 'Not installed \u00B7 Shizuku app lagao'; short = 'Not installed'; }
       phone.querySelectorAll('.shizukustatustext').forEach(function (el) {
@@ -5381,6 +5409,13 @@
           m.classList.toggle('on', on);
           m.setAttribute('aria-checked', on ? 'true' : 'false');
         }
+      });
+      /* Sub-row ke peeche abhi koi asal taakat judi nahi hai
+         (sirf haalat/info hai) — asal app me woh ON nahi
+         dikhengi, Shizuku ready ho tab bhi. */
+      phone.querySelectorAll('.shizukurow .switch').forEach(function (sw) {
+        sw.classList.remove('on');
+        sw.setAttribute('aria-checked', 'false');
       });
       phone._shizukuOn = on;
       if (window.__jennaRenderConnected) {
@@ -9517,6 +9552,29 @@
       var accPage = phone.querySelector('.accountpage');
       if (!accBtn || !accPage) return;
       var confirmBox = accPage.querySelector('.accconfirm');
+      var asalAccount = !!(window.JennaBridge && JennaBridge.send);
+      if (asalAccount) {
+        /* Asal app me koi account juda hi nahi hai — nakli
+           email/phone/plan aur nakli Sign out nahi dikhega.
+           Bina bridge wala design namuna waisa ka waisa. */
+        var accSub = phone.querySelector('.accsub');
+        if (accSub) accSub.textContent = 'On this phone';
+        var accBigSub = accPage.querySelector('.accbigsub');
+        if (accBigSub) accBigSub.textContent = 'On this phone';
+        accPage.querySelectorAll('.accitem').forEach(function (row) {
+          var lab = row.querySelector('.acclabel');
+          var val = row.querySelector('.accval, .accplan');
+          if (!lab || !val) return;
+          if (lab.textContent === 'Email' ||
+              lab.textContent === 'Phone') {
+            val.textContent = 'Not connected';
+          } else if (lab.textContent === 'Plan') {
+            val.textContent = 'No plan';
+          }
+        });
+        accPage.querySelector('.signoutbtn').textContent =
+          'No account connected';
+      }
       function openAcc() { accPage.classList.add('open'); accPage.setAttribute('aria-hidden', 'false'); }
       function closeAcc() {
         confirmBox.classList.remove('open'); confirmBox.setAttribute('aria-hidden', 'true');
@@ -9528,6 +9586,7 @@
       });
       accPage.querySelector('.signoutbtn').addEventListener('click', function (e) {
         e.stopPropagation();
+        if (asalAccount) return;
         confirmBox.classList.add('open'); confirmBox.setAttribute('aria-hidden', 'false');
       });
       accPage.querySelector('.acccancel').addEventListener('click', function (e) {
@@ -9777,12 +9836,42 @@
         });
       });
 
+    /* Notifications switch asal haalat dikhata hai; dabane
+       par phone ki apni setting khulti hai (app khud on/off
+       nahi kar sakti). Wapas aane par __jennaSyncNotif
+       haalat taaza karta hai. Bina bridge namuna flip waisa. */
+    var notifRow = phone.querySelector('.notifrow');
+    var notifSwitch = phone.querySelector('.notifswitch');
+    window.__jennaSyncNotif = function () {
+      if (!notifSwitch) return;
+      if (window.JennaBridge && JennaBridge.notificationsEnabled) {
+        var notifOn = false;
+        try { notifOn = !!JennaBridge.notificationsEnabled(); }
+        catch (err) { notifOn = false; }
+        notifSwitch.classList.toggle('on', notifOn);
+        notifSwitch.setAttribute('aria-checked',
+          notifOn ? 'true' : 'false');
+      }
+    };
+    if (notifRow) {
+      notifRow.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (window.JennaBridge && JennaBridge.openNotificationSettings) {
+          try { JennaBridge.openNotificationSettings(); } catch (err) {}
+          return;
+        }
+        if (notifSwitch) notifSwitch.classList.toggle('on');
+      });
+      window.__jennaSyncNotif();
+    }
+
     syncTheme();
     phone.querySelectorAll('.switch').forEach(function (sw) {
       /* Shizuku master aur Voice ke apne asal handler hain —
          generic handler unhe ulta flip kar deta tha (asal
          Shizuku haalat ke ulta switch dikhta tha). */
       if (sw.classList.contains('shizukumaster')) return;
+      if (sw.classList.contains('notifswitch')) return;
       if (voiceRow && voiceRow.contains(sw)) return;
       if (sw.parentElement &&
           sw.parentElement.hasAttribute('data-power')) return;
@@ -9797,7 +9886,9 @@
           var label = row.querySelector('h3, .setname, .shizukurowtext');
           if (label && !label._asalNote) {
             label._asalNote = label.textContent;
-            label.textContent = label._asalNote + (sw.classList.contains('on')
+            var shizukuRow = row.classList.contains('shizukurow');
+            label.textContent = label._asalNote + (!shizukuRow &&
+                sw.classList.contains('on')
               ? ' \u00B7 always on for now'
               : ' \u00B7 not connected yet');
             setTimeout(function () {

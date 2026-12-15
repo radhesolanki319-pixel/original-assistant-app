@@ -1085,15 +1085,71 @@ class BrowserScrollTool : Tool {
 }
 
 class BrowserBackTool : Tool {
+    private val hostPin = HostPin()
     override val name = "browser_back"
     override val description = "Browser me pichle page par jao."
     override val parametersJson = """{"type":"object","properties":{}}"""
-    override suspend fun run(argsJson: String): String = BrowserBridge.goBack()
+    // Pichle page par jane se chalu page/form ki haalat ja
+    // sakti hai aur purana (login wala) page saamne aa sakta
+    // hai — har baar anumati, dabbe me sirf host, haan usi
+    // host se bandhi (beech me page badle toh nayi anumati).
+    override val needsApproval = true
+    override val rememberApproval = false
+    override fun approvalSummary(argsJson: String): String =
+        "Browser me pichle page par jau?\n\nPage: " +
+            hostPin.capture(argsJson)
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = if (!BrowserBridge.isOpen()) {
+        // Browser band hai toh dabba kholna jhoothi anumati hai.
+        PreparedApproval(
+            dialogDetail = approvalSummary(argsJson),
+            abortResult = BrowserBridge.CLOSED_MSG
+        )
+    } else {
+        PreparedApproval(dialogDetail = approvalSummary(argsJson))
+    }
+
+    override suspend fun run(argsJson: String): String {
+        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        if (!hostPin.consumeMatchesCurrent(argsJson)) {
+            return HOST_CHANGED_MSG
+        }
+        return BrowserBridge.goBack()
+    }
 }
 
 class BrowserCloseTool(private val context: Context) : Tool {
+    private val hostPin = HostPin()
     override val name = "browser_close"
     override val description = "Browser screen band karke chat par wapas aao."
     override val parametersJson = """{"type":"object","properties":{}}"""
-    override suspend fun run(argsJson: String): String = BrowserBridge.close(context)
+    // User jo page dekh raha hai / form bhar raha hai woh
+    // bina poochhe band nahi hoga — har baar anumati, dabbe
+    // me sirf host, haan usi host se bandhi.
+    override val needsApproval = true
+    override val rememberApproval = false
+    override fun approvalSummary(argsJson: String): String =
+        "Browser band karu?\n\nKhula page: " +
+            hostPin.capture(argsJson)
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = if (!BrowserBridge.isOpen()) {
+        PreparedApproval(
+            dialogDetail = approvalSummary(argsJson),
+            abortResult = BrowserBridge.CLOSED_MSG
+        )
+    } else {
+        PreparedApproval(dialogDetail = approvalSummary(argsJson))
+    }
+
+    override suspend fun run(argsJson: String): String {
+        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        if (!hostPin.consumeMatchesCurrent(argsJson)) {
+            return HOST_CHANGED_MSG
+        }
+        return BrowserBridge.close(context)
+    }
 }

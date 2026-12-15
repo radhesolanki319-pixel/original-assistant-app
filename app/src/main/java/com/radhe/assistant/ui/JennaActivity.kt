@@ -876,6 +876,17 @@ class JennaActivity : Activity() {
             }
         } catch (ignored: Throwable) {
         }
+        // System settings se notification on/off karke wapas
+        // aaye toh switch asal haalat dikhaye (page reload
+        // nahi hota, isliye yahi taaza karna padta hai).
+        try {
+            web?.evaluateJavascript(
+                "window.__jennaSyncNotif && " +
+                    "window.__jennaSyncNotif()",
+                null
+            )
+        } catch (ignored: Throwable) {
+        }
         pausedAtMs = 0L
     }
 
@@ -1759,6 +1770,95 @@ class JennaActivity : Activity() {
             true
         } catch (ignored: Throwable) {
             false
+        }
+
+        /**
+         * Jenna theme stored chunav ("theme|base"). Sirf
+         * jaane-pehchane naam hi chalenge — ajnabi mulya par
+         * khaali, page apna asal (Gehra Neela) rakhega.
+         */
+        @JavascriptInterface
+        fun uiTheme(): String = try {
+            val raw = AssistantApp.from(this@JennaActivity)
+                .settings.jennaTheme
+            if (validUiTheme(raw)) raw else ""
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+        /** Sach = likh gaya; page tabhi theme badlega. */
+        @JavascriptInterface
+        fun setUiTheme(value: String?): Boolean = try {
+            val clean = value?.trim().orEmpty()
+            if (!validUiTheme(clean)) {
+                false
+            } else {
+                val settings =
+                    AssistantApp.from(this@JennaActivity).settings
+                settings.jennaTheme = clean
+                settings.jennaTheme == clean
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        private fun validUiTheme(value: String): Boolean {
+            val parts = value.split("|")
+            if (parts.size != 2) return false
+            val theme = parts[0]
+            val baseTheme = parts[1]
+            if (theme !in setOf("d3", "d5", "saada", "crazy")) {
+                return false
+            }
+            if (baseTheme !in setOf("d3", "d5")) return false
+            // d3/d5 theme me base wahi hota hai.
+            return theme !in setOf("d3", "d5") || baseTheme == theme
+        }
+
+        /**
+         * Notification asal me chalu hai ya nahi — phone ki
+         * apni haalat (anumati mana + system toggle dono isme
+         * dikhte hain). Pehle switch hamesha ON dikhta tha,
+         * anumati mana ho tab bhi.
+         */
+        @JavascriptInterface
+        fun notificationsEnabled(): Boolean = try {
+            val manager = getSystemService(
+                android.content.Context.NOTIFICATION_SERVICE
+            ) as? android.app.NotificationManager
+            manager?.areNotificationsEnabled() ?: false
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /**
+         * Notification on/off app khud nahi kar sakti — phone
+         * ki apni setting screen khulegi, wahi asal jagah hai.
+         */
+        @JavascriptInterface
+        fun openNotificationSettings(): Boolean = try {
+            val intent = android.content.Intent(
+                android.provider.Settings
+                    .ACTION_APP_NOTIFICATION_SETTINGS
+            ).putExtra(
+                android.provider.Settings.EXTRA_APP_PACKAGE,
+                packageName
+            )
+            startActivity(intent)
+            true
+        } catch (ignored: Throwable) {
+            try {
+                startActivity(
+                    android.content.Intent(
+                        android.provider.Settings
+                            .ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:$packageName")
+                    )
+                )
+                true
+            } catch (ignored2: Throwable) {
+                false
+            }
         }
     }
 

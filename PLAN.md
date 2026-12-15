@@ -9110,3 +9110,66 @@ screen dusri-app anumati design.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§222 fix agle bade
 build me jayenge.
+
+## 223. Account imaandar + theme yaad + notification asal + Shizuku sub-row + browser back/close anumati (2026-12-15 23:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(Account/theme/notification + Shizuku/browser), pakke
+bug code se jaanch kar theek kiye. §222 ka adhoora
+compile bhi is run me poora chalaya gaya.
+
+- **Account imaandar:** asal app me nakli email
+  (radhe@example.com), nakli phone, "Free" plan aur
+  nakli Sign out (dabane par jhoothi "signed out" line)
+  dikhta tha, jabki koi account juda hi nahi hai.
+  Bridge ho toh Email/Phone "Not connected", Plan
+  "No plan", upar "On this phone", button "No account
+  connected" aur dabana kuch nahi karta. Bina bridge
+  wala design namuna waisa ka waisa.
+- **Theme yaad rehta hai:** pehle theme sirf page ki
+  class me tha, app band karte hi Gehra Neela wapas.
+  Ab stored chunav ("theme|base" — Saada/Crazy ke
+  neeche wala d3/d5 base samet, warna Beech Me Jenna
+  ke baad chuna Saada restart par alag dikhta) bridge
+  se save hota hai, save pakka ho tabhi theme badalta
+  hai, khulne par wahi theme wapas. Sirf jaane-pehchane
+  naam; purana native skinId haath nahi laga.
+- **Notifications switch asal:** pehle hamesha ON
+  dikhta tha, anumati mana ho tab bhi, aur dabane par
+  sirf "always on" line aati thi. Ab switch phone ki
+  asal haalat (areNotificationsEnabled) dikhata hai,
+  dabane par phone ki apni notification setting khulti
+  hai (app khud on/off nahi kar sakti), wapas aane par
+  onResume se haalat taaza. Bina bridge namuna flip waisa.
+- **Shizuku sub-row imaandar:** Open apps/Tap/Files/
+  Settings switch ON dikhte the jabki peeche koi asal
+  taakat judi hi nahi hai (sirf haalat/info), aur dabane
+  par "always on" line jhooth ko pakka karti thi. Asal
+  app me paancho sub-switch OFF, note "not connected
+  yet", ready par "Connected · full control" ki jagah
+  sirf "Connected". Asal Shizuku taakat aaye tabhi
+  per-row gate banega.
+- **browser_back/close anumati:** model bina poochhe
+  pichle page par ja sakta tha (form/haalat ja sakti,
+  login wala purana page saamne) ya khula browser band
+  kar sakta tha. Ab dono par har baar anumati, dabbe me
+  sirf host, haan usi host se bandhi (beech me page
+  badle toh nayi anumati), browser band ho toh dabba
+  khulta hi nahi, imaandar wajah seedhi. Subagent/MCP
+  par yeh pehle se band the.
+
+**Jaanch:** saari 88 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars) compile
+— exit 0, 562 classes, sirf purani warnings. HTML
+script node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): screen dusri-app
+anumati design, voice page ke namuna voice/speed
+switch asal gate, Skills page switch asal haalat,
+bell khabar page namuna data.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§223 fix agle bade
+build me jayenge.

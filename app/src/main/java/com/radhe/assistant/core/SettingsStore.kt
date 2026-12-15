@@ -522,6 +522,21 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_VOICE_REPLY, false)
         set(value) { prefs.edit().putBoolean(KEY_VOICE_REPLY, value).apply() }
 
+    /**
+     * Jenna chehre ka theme ("theme|base", jaise "saada|d5").
+     * Pehle theme sirf page ki class me rehta tha — app band
+     * karte hi Gehra Neela wapas. Khaali = abhi chuna nahi.
+     * Purani native screen wala skinId isse alag hai, use
+     * haath nahi lagta.
+     */
+    var jennaTheme: String
+        get() = prefs.getString(KEY_JENNA_THEME, "") ?: ""
+        set(value) {
+            prefs.edit()
+                .putString(KEY_JENNA_THEME, value.trim().take(32))
+                .apply()
+        }
+
     /** Battery saver (app ki chamak kam); stored chunav bacha rehta hai. */
     var batterySaver: Boolean
         get() = prefs.getBoolean(KEY_BATTERY_SAVER, false)
@@ -908,6 +923,7 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
         private const val KEY_VOICE_REPLY = "voice_reply"
         private const val KEY_BATTERY_SAVER = "battery_saver"
+        private const val KEY_JENNA_THEME = "jenna_theme"
         private const val KEY_SKIN = "skin_id"
         private const val KEY_PERSONA = "persona_instruction"
         private const val KEY_BACKGROUND_REVIEW = "background_review"
