@@ -62,6 +62,10 @@ class AssistantAgent(
     @Volatile
     private var currentJob: Job? = null
 
+    /** Chal raha turn peeche wala hai kya (cron/gateway). */
+    @Volatile
+    private var currentBackground: Boolean = false
+
     // Har prakar ka client lazy — jo lagega wahi banega.
     private val openAiClient: ModelClient by lazy { OpenAiClient() }
     private val anthropicClient: ModelClient by lazy { AnthropicClient() }
@@ -124,21 +128,40 @@ class AssistantAgent(
         imageBase64: String?,
         attachmentName: String?,
         attachmentText: String?,
+        background: Boolean,
         onDelta: (String) -> Unit
     ): String {
+        // Saamne wala chat turn peeche wale (cron/gateway)
+        // turn ko rok deta hai — warna ek hi mutex par chat
+        // 10 minute tak "soch rahi hai" par atki rehti thi,
+        // rokne ka koi raasta hi nahi tha. Peeche wala turn
+        // apni jagah fail/natija notification me dega.
+        if (!background && currentBackground) {
+            cancelCurrent()
+        }
         // currentJob sirf mutex ke andar set hota hai: intezaar
         // karta turn chalte turn ki pehchan nahi chheenega,
         // warna cancel galat turn ko maarta tha.
         return turnMutex.withLock {
             val job = currentCoroutineContext()[Job]
             currentJob = job
+            currentBackground = background
+            if (background) {
+                ApprovalGate.backgroundTurns.incrementAndGet()
+            }
             try {
                 runTurn(
                     userText, onDelta, onStatus, imageBase64,
-                    attachmentName, attachmentText
+                    attachmentName, attachmentText, background
                 )
             } finally {
-                if (currentJob === job) currentJob = null
+                if (background) {
+                    ApprovalGate.backgroundTurns.decrementAndGet()
+                }
+                if (currentJob === job) {
+                    currentJob = null
+                    currentBackground = false
+                }
             }
         }
     }
@@ -208,7 +231,8 @@ class AssistantAgent(
         onStatus: (String) -> Unit,
         imageBase64: String? = null,
         attachmentName: String? = null,
-        attachmentText: String? = null
+        attachmentText: String? = null,
+        background: Boolean = false
     ): String {
         // Hadd-bada chipkaya message DB/model/history teeno
         // phula deta tha (bahar ke darwaze 32k par band the,
@@ -245,7 +269,9 @@ class AssistantAgent(
 
         val sessionId = sessions.currentSessionId()
         val history = sessions.recentMessages(sessionId, HISTORY_LIMIT)
-        sessions.ensureTitle(sessionId, userText)
+        // Peeche wale turn ki hidayat ("[Samay wala kaam…]")
+        // session ka naam nahi banegi.
+        if (!background) sessions.ensureTitle(sessionId, userText)
         // Tasveer ka base64 aur file ka poora content history/
         // DB me kabhi nahi — sirf nishan, taaki baad ki baat me
         // pata rahe kya aaya tha, aur history halki rahe.
@@ -324,7 +350,11 @@ class AssistantAgent(
         }
         addTurn(messages, ROLE_USER, modelUserText, imageBase64)
 
-        val toolSpecs = tools.all().map { tool ->
+        // Tool seema 128: builtin ~94 ke upar ek bhara
+        // MCP server (40) judte hi OpenAI har turn 400
+        // deta tha. Apne tool pehle, bahari baad me —
+        // kata hissa bahari hoga, asal kaam nahi rukega.
+        val toolSpecs = tools.all().take(128).map { tool ->
             ToolSpec(tool.name, tool.description, tool.parametersJson)
         }
 
@@ -592,13 +622,26 @@ class AssistantAgent(
                             "phir bolo na"
                     else -> answer
                 }
-                sessions.saveMessage(sessionId, ROLE_ASSISTANT, finalText)
-                if (history.isEmpty()) {
+                // Khaali-jawab wali fallback line history me
+                // nahi jayegi — model use apni boli samajh
+                // kar dohrata tha (errorLine wala bulbula
+                // pehle se save nahi hota tha).
+                if (answer.isNotEmpty() || hitToolLimit) {
+                    sessions.saveMessage(
+                        sessionId, ROLE_ASSISTANT, finalText
+                    )
+                }
+                // Peeche wale turn par naam/review nahi:
+                // cron/Telegram ki hidayat se USER/MEMORY
+                // note ya session-naam nahi banna chahiye.
+                if (!background && history.isEmpty()) {
                     nameSessionInBackground(
                         sessionId, userText, finalText, snap
                     )
                 }
-                reviewInBackground(userText, finalText, snap)
+                if (!background) {
+                    reviewInBackground(userText, finalText, snap)
+                }
                 return finalText
             }
 
@@ -1070,7 +1113,14 @@ class AssistantAgent(
                     listOf(ChatMessage(role = ROLE_USER, content = prompt)),
                     emptyList()
                 ) { piece -> text.append(piece) }
-                text.toString().trim().ifBlank { null }
+                // Chhote model ka jawab bhi saaf: mood tag/
+                // soch session-naam ya saar-cache me ghus
+                // kar har aage wale turn me dohrata tha.
+                JennaPersona.cleanForChat(
+                    JennaPersona.stripAllMoodTags(
+                        text.toString()
+                    )
+                ).trim().ifBlank { null }
             }
         } catch (error: CancellationException) {
             throw error
@@ -1280,6 +1330,12 @@ class AssistantAgent(
             }
             onStatus(statusLine(name))
             val result = tool.run(argsJson)
+            // Khaali natija khaali content bankar jata tha —
+            // sakht server 400 de sakta tha aur model ko
+            // pata bhi nahi chalta tha kaam hua ya nahi
+            // (Anthropic/Gemini par yeh jaal pehle tha,
+            // OpenAI-compat par nahi).
+            if (result.isBlank()) return "(khaali natija)"
             return if (result.length > MAX_TOOL_RESULT_CHARS) {
                 BoundedRead.takeSafe(result, MAX_TOOL_RESULT_CHARS) +
                     "\n... [natija lamba tha, kata gaya]"

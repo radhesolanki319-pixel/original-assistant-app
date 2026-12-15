@@ -1457,16 +1457,14 @@ class ChatActivity : Activity() {
         }
     }
 
-    private fun errorText(error: Throwable): String = buildString {
-        append("No reply — error: ")
-        append(error.javaClass.simpleName)
-        append(": ").append(error.message ?: "")
-        error.cause?.let { cause ->
-            append("\nCaused by: ")
-            append(cause.javaClass.simpleName)
-            append(": ").append(cause.message ?: "")
-        }
-    }
+    // Raw exception bulbule me nahi — wajah-wali saaf
+    // line (Jenna chat wala hi jaal). Asal wajah crash
+    // record me rehti hai.
+    private fun errorText(error: Throwable): String =
+        com.radhe.assistant.agent.JennaPersona.errorLine(
+            (error.message ?: "") + " " +
+                (error.cause?.message ?: "")
+        )
 
     /**
      * Form card (GenUI, user order 2026-12-11): Jenna sawal

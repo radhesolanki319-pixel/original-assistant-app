@@ -443,7 +443,7 @@ object GatewayServer {
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    app.agent.reply(userText) { }
+                    app.agent.reply(userText, background = true) { }
                 }
             }
         } catch (error: CancellationException) {
@@ -527,7 +527,7 @@ object GatewayServer {
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    app.agent.reply(userText, onStatus = {}) { piece ->
+                    app.agent.reply(userText, onStatus = {}, background = true) { piece ->
                         if (piece.isNotEmpty()) {
                             send(
                                 chunk(

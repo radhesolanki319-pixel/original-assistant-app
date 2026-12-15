@@ -78,6 +78,17 @@ object ApprovalGate {
     @Volatile
     var handler: (suspend (title: String, detail: String) -> Boolean)? = null
 
+    /**
+     * Peeche wala turn (cron/Telegram/gateway) chal raha hai
+     * toh ginati > 0. App saamne khula ho toh bhi peeche wala
+     * kaam anumati dabba nahi kholega — dabbe par source
+     * likha nahi hota tha, user use chat ka kaam samajh kar
+     * haan dabaa sakta tha, aur dabba 3 minute turn bhi
+     * rokta tha. Peeche ke kaam ke liye jawab hamesha NA.
+     */
+    val backgroundTurns =
+        java.util.concurrent.atomic.AtomicInteger(0)
+
     private val gateMutex = DialogGateMutex.mutex
 
     /**
@@ -105,6 +116,7 @@ object ApprovalGate {
         detail: String,
         toolKey: String? = null
     ): Boolean {
+        if (backgroundTurns.get() > 0) return false
         val current = handler ?: return false
         if (oncePerSession && toolKey != null &&
             toolKey in approvedTools
@@ -167,6 +179,9 @@ object AskUserGate {
         options: List<String>,
         multiSelect: Boolean = false
     ): String? {
+        // Peeche wala turn sawaal dabba bhi nahi kholega —
+        // anumati wala hi niyam.
+        if (ApprovalGate.backgroundTurns.get() > 0) return null
         val current = handler ?: return null
         return try {
             DialogGateMutex.mutex.withLock {

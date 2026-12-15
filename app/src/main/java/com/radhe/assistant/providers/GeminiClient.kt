@@ -66,12 +66,23 @@ class GeminiClient : ModelClient {
         tools: List<ToolSpec>,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
-        val base = baseUrl.trim().trimEnd('/')
+        // Poora endpoint chipkaya ho toh dohra raasta
+        // 404 deta tha: ".../models" ya
+        // "...:streamGenerateContent?alt=sse" peeche se
+        // kaat kar asal base rakho.
+        var base = baseUrl.trim().trimEnd('/')
+        base = base.substringBefore('?').trimEnd('/')
+        if (base.contains(":streamGenerateContent")) {
+            base = base.substringBeforeLast("/models/")
+                .trimEnd('/')
+        } else if (base.endsWith("/models")) {
+            base = base.removeSuffix("/models").trimEnd('/')
+        }
         // Dusre provider se aaya naam ("google/gemini-…",
         // "gemini-…:free", beech me space) Google par 404
         // deta tha — asal Gemini model naam me '/', ':'
         // ya space kabhi nahi hota.
-        val cleanModel = model.trim()
+        val cleanModel = cleanModelName(model)
             .removePrefix("models/")
             .substringAfterLast('/')
             .substringBefore(':')
@@ -706,11 +717,10 @@ class GeminiClient : ModelClient {
                                     put(
                                         "parameters",
                                         sanitizeSchema(
-                                            try {
-                                                json.parseToJsonElement(tool.parametersJson)
-                                            } catch (ignored: Throwable) {
-                                                buildJsonObject { put("type", "object") }
-                                            }
+                                            objectToolSchema(
+                                                json,
+                                                tool.parametersJson
+                                            )
                                         )
                                     )
                                 }
@@ -774,7 +784,26 @@ class GeminiClient : ModelClient {
                                 put("nullable", true)
                             }
                         } else {
-                            put(key, value)
+                            // Akela "type":"null" ya ajnabi
+                            // prakar Gemini ke enum me nahi
+                            // hai — 400. Pakke prakar hi
+                            // jayenge; null = nullable shabd.
+                            val single = (value as?
+                                JsonPrimitive)?.contentOrNull
+                            val known = setOf(
+                                "string", "number", "integer",
+                                "boolean", "array", "object"
+                            )
+                            when {
+                                single == null -> { }
+                                single in known ->
+                                    put("type", single)
+                                single == "null" -> {
+                                    put("type", "string")
+                                    put("nullable", true)
+                                }
+                                else -> put("type", "string")
+                            }
                         }
                     }
                     // Gemini enum sirf shabd leta hai.
@@ -799,9 +828,10 @@ class GeminiClient : ModelClient {
                                 val name = (it as?
                                     JsonPrimitive)
                                     ?.contentOrNull
+                                // Properties hi na hon toh bhi
+                                // ajnabi required 400 deta hai.
                                 name != null &&
-                                    (propertyNames.isEmpty() ||
-                                        name in propertyNames)
+                                    name in propertyNames
                             }
                             if (kept.isNotEmpty()) {
                                 put(key, JsonArray(kept))
@@ -829,7 +859,33 @@ class GeminiClient : ModelClient {
                             }
                         }
                     }
+                    // Boolean schema ("items":true) Gemini
+                    // nahi leta — shabd schema rakho.
+                    "items" -> {
+                        if (value is JsonObject) {
+                            put(key, sanitizeSchema(value))
+                        } else {
+                            putJsonObject(key) {
+                                put("type", "string")
+                            }
+                        }
+                    }
                     else -> put(key, sanitizeSchema(value))
+                }
+            }
+            // "type":"array" bina items ke bhi 400 hai.
+            val declaredType = (element["type"] as?
+                JsonPrimitive)?.contentOrNull
+            val arrayInList = (element["type"] as? JsonArray)
+                ?.any {
+                    (it as? JsonPrimitive)?.contentOrNull ==
+                        "array"
+                } == true
+            if ((declaredType == "array" || arrayInList) &&
+                element["items"] == null
+            ) {
+                putJsonObject("items") {
+                    put("type", "string")
                 }
             }
         }

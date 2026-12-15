@@ -153,7 +153,7 @@ object AcpBridge {
                     val job = currentCoroutineContext()[Job]
                     if (job != null) activeJobs.add(job)
                     try {
-                        app.agent.reply(text) { }
+                        app.agent.reply(text, background = true) { }
                     } finally {
                         if (job != null) activeJobs.remove(job)
                     }

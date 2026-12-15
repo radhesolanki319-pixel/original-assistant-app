@@ -232,7 +232,11 @@ class BuiltinToolRegistry(
             emptyList()
         }
         val store = settings
-        return (base + external).filter { tool ->
+        // Dohra tool naam (plugin ke andar do baar, ya
+        // saaf-naam takraav) teeno provider par poori
+        // maang 400 kar deta tha — pehla wala rakho.
+        return (base + external).distinctBy { it.name }
+            .filter { tool ->
             try {
                 val power = powerOf(tool.name)
                 power == null || store == null ||

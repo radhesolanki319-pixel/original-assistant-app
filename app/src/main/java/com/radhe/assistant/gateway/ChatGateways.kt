@@ -60,14 +60,15 @@ private fun agentAnswer(context: Context, source: String, text: String): String 
                 AssistantApp.from(context).agent.reply(
                     "[$source se] $text\n" +
                         "(Jawab saaf, chhota rakho. Khatarnak tool " +
-                        "peeche nahi chalega.)"
+                        "peeche nahi chalega.)",
+                    background = true
                 ) { }
             }
         } ?: "Jawab me der ho gayi (10 minute seema). Phir koshish karo."
     } catch (error: Throwable) {
         CrashRecorder.record(context, "$source.reply", error)
-        "Galti hui: " + CrashRecorder.cleanMessage(error.message)
-            .ifBlank { error.javaClass.simpleName }
+        com.radhe.assistant.agent.JennaPersona
+            .errorLine(error.message)
     }
 
 object DiscordGateway {

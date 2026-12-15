@@ -136,7 +136,9 @@ class DelegateTaskTool(
         } catch (ignored: Throwable) {
             emptyList()
         }
-        val toolSpecs = tools.map { ToolSpec(it.name, it.description, it.parametersJson) }
+        val toolSpecs = tools.take(128).map {
+            ToolSpec(it.name, it.description, it.parametersJson)
+        }
         val messages = mutableListOf(
             ChatMessage(
                 role = "system",
@@ -162,18 +164,50 @@ class DelegateTaskTool(
                 messages, toolSpecs
             ) { piece -> text.append(piece) }
             if (result.toolCalls.isEmpty() || round >= MAX_ROUNDS) {
-                val answer = text.toString().trim().ifBlank { result.text.trim() }
-                return if (answer.isBlank()) {
-                    "Subagent ne khaali natija diya."
-                } else {
-                    "Subagent ka natija:\n" +
-                        answer.take(BoundedRead.chunkEnd(answer, 0, MAX_RESULT_CHARS))
+                // Raw text (mood tag/soch/code-naam) main
+                // model ko nahi — woh usi boli ki nakal
+                // karta hai (main loop wala hi jaal).
+                val answer = JennaPersona.cleanForChat(
+                    JennaPersona.stripAllMoodTags(
+                        text.toString().ifBlank { result.text }
+                    )
+                ).trim()
+                // Round seema par tool maang bachi ho toh
+                // kaam adhura hai — pura jaisa mat batao,
+                // warna main model user ko "ho gaya" bol
+                // dega.
+                val adhura = result.toolCalls.isNotEmpty()
+                return when {
+                    answer.isBlank() && adhura ->
+                        "Subagent ka kaam adhura raha (round " +
+                            "seema aa gayi, aakhri kadam pura " +
+                            "nahi hua)."
+                    answer.isBlank() ->
+                        "Subagent ne khaali natija diya."
+                    adhura ->
+                        "Subagent ka adhura natija (round " +
+                            "seema par ruka, aakhri kadam pura " +
+                            "nahi hua):\n" +
+                            answer.take(
+                                BoundedRead.chunkEnd(
+                                    answer, 0, MAX_RESULT_CHARS
+                                )
+                            )
+                    else ->
+                        "Subagent ka natija:\n" +
+                            answer.take(
+                                BoundedRead.chunkEnd(
+                                    answer, 0, MAX_RESULT_CHARS
+                                )
+                            )
                 }
             }
             messages.add(
                 ChatMessage(
                     role = "assistant",
-                    content = result.text,
+                    content = JennaPersona.cleanForChat(
+                        JennaPersona.stripAllMoodTags(result.text)
+                    ),
                     toolCalls = result.toolCalls
                 )
             )
@@ -217,7 +251,20 @@ class DelegateTaskTool(
                 }
             }
             val out = tool.run(argsJson)
-            out.take(BoundedRead.chunkEnd(out, 0, MAX_TOOL_RESULT_CHARS))
+            // Khaali natija khaali content nahi banega;
+            // kata natija nishan ke saath (main loop wala
+            // hi jaal — aadha natija pura na lage).
+            if (out.isBlank()) {
+                "(khaali natija)"
+            } else if (out.length > MAX_TOOL_RESULT_CHARS) {
+                out.take(
+                    BoundedRead.chunkEnd(
+                        out, 0, MAX_TOOL_RESULT_CHARS
+                    )
+                ) + "\n... [natija lamba tha, kata gaya]"
+            } else {
+                out
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {

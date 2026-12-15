@@ -394,17 +394,27 @@ class CronWorker(
                     "[Samay wala kaam: ${job.title}] ${job.prompt}\n" +
                         "(Yeh kaam peeche chal raha hai; anumati wala " +
                         "khatarnak tool nahi chalega. Natija saaf, " +
-                        "chhota rakho.)"
+                        "chhota rakho.)",
+                    background = true
                 ) { }
             }
             resultText = answer ?: "Kaam samay par pura nahi hua (10 minute seema)."
         } catch (error: CancellationException) {
-            throw error
+            // Worker khud roka gaya ho (system) toh wahi
+            // aage jaye. Par chat turn ne peeche wala kaam
+            // roka ho toh kaam chup-chaap gayab nahi hoga:
+            // natija likha jayega, khabar bhi jayegi, aur
+            // dohrane wala kaam agle samay par phir lagega.
+            if (isStopped) throw error
+            resultText = "Kaam beech me ruk gaya kyunki " +
+                "tum chat me aa gaye the — pura nahi hua."
         } catch (error: Throwable) {
             CrashRecorder.record(applicationContext, "CronWorker", error)
-            resultText = "Kaam fail hua: " +
-                CrashRecorder.cleanMessage(error.message)
-                    .ifBlank { error.javaClass.simpleName }
+            // Raw technical galti notification me nahi —
+            // wajah-wali saaf line (chat wala hi jaal).
+            resultText = "Kaam fail hua — " +
+                com.radhe.assistant.agent.JennaPersona
+                    .errorLine(error.message)
         }
 
         val now = System.currentTimeMillis()

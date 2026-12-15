@@ -8,14 +8,68 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Har model company ka ek hi darwaza — agent ko farak nahi padta
  * peeche OpenAI-compatible hai, Anthropic hai ya Gemini.
  * Sab lazy bante hain; startup par kuch nahi khada hota.
  */
+/**
+ * Chipkaya model naam saaf: aas-paas ke quote/backtick
+ * ("`gemini-2.5-flash`", "\"gpt-4o-mini\"") asal naam me
+ * kabhi nahi hote, par chipkane me aa jate the aur har
+ * jawab model-not-found 404 par atakta tha.
+ */
+fun cleanModelName(raw: String): String {
+    var result = raw.trim()
+    while (result.length >= 2 &&
+        ((result.first() == '"' && result.last() == '"') ||
+            (result.first() == '\'' && result.last() == '\'') ||
+            (result.first() == '`' && result.last() == '`'))
+    ) {
+        result = result.substring(1, result.length - 1).trim()
+    }
+    return result
+}
+
+/**
+ * Tool schema hamesha type:object wala object bankar
+ * jayega. Bahari (MCP/plugin) schema [], "x" ya
+ * {"type":"string"} ho toh teeno provider poori maang
+ * 400 kar dete the — ek kharab bahari tool = chat band.
+ * Type ghayab ho par object ho toh type jod do; warna
+ * khaali object schema (tool bina args chalega).
+ */
+fun objectToolSchema(
+    json: Json,
+    raw: String
+): kotlinx.serialization.json.JsonElement {
+    val parsed = try {
+        json.parseToJsonElement(raw)
+    } catch (ignored: Throwable) {
+        null
+    }
+    if (parsed is JsonObject) {
+        val type = (parsed["type"] as? JsonPrimitive)
+            ?.contentOrNull
+        if (type == "object") return parsed
+        if (type == null) {
+            return buildJsonObject {
+                put("type", "object")
+                for ((key, value) in parsed) put(key, value)
+            }
+        }
+    }
+    return buildJsonObject {
+        put("type", "object")
+        put("properties", buildJsonObject { })
+    }
+}
+
 interface ModelClient {
     suspend fun streamChat(
         baseUrl: String,

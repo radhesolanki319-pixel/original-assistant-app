@@ -286,7 +286,7 @@ object WhatsAppGateway {
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    app.agent.reply(text) { }
+                    app.agent.reply(text, background = true) { }
                 }
             }
         } catch (error: CancellationException) {

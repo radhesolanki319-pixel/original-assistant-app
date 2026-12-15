@@ -141,8 +141,18 @@ class OpenAiClient : ModelClient {
         tools: List<ToolSpec>,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
-        val url = baseUrl.trim().trimEnd('/') + "/chat/completions"
-        val body = buildRequestBody(model, messages, tools)
+        // Poora endpoint chipkaya ho toh dohra raasta
+        // (".../chat/completions/chat/completions") 404
+        // deta tha — Anthropic wala hi jaal.
+        val base = baseUrl.trim().trimEnd('/')
+        val url = if (base.endsWith("/chat/completions")) {
+            base
+        } else {
+            "$base/chat/completions"
+        }
+        val body = buildRequestBody(
+            cleanModelName(model), messages, tools
+        )
         val request = try {
             Request.Builder()
             .url(url)
@@ -782,11 +792,9 @@ class OpenAiClient : ModelClient {
                                 put("description", tool.description)
                                 put(
                                     "parameters",
-                                    try {
-                                        json.parseToJsonElement(tool.parametersJson)
-                                    } catch (ignored: Throwable) {
-                                        buildJsonObject { put("type", "object") }
-                                    }
+                                    objectToolSchema(
+                                        json, tool.parametersJson
+                                    )
                                 )
                             }
                         }

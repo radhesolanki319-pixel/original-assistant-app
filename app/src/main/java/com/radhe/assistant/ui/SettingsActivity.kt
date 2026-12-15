@@ -888,6 +888,29 @@ class SettingsActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 try {
+                    // Pehle key tijori me pakki, tabhi provider
+                    // badlo (Jenna wale Gemini row wala hi niyam).
+                    // Pehle URL/model badal jata tha aur key save
+                    // fail ho toh bhi "Saved" bolta tha — provider
+                    // naya, key purani, har jawab galat-key par
+                    // atakta tha aur wajah dikhti hi nahi thi.
+                    val keyText = keyField.text?.toString().orEmpty()
+                    val cleanKey =
+                        com.radhe.assistant.core.SecretClean
+                            .clean(keyText)
+                    if (cleanKey.isNotBlank() &&
+                        cleanKey != settings.apiKey &&
+                        !settings.saveApiKey(cleanKey)
+                    ) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Key save nahi hui — purani setting " +
+                                "waisi hi hai. Key phir daal kar " +
+                                "Save karo",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
                     settings.providerUrl = urlField.text?.toString().orEmpty()
                     settings.model = modelField.text?.toString().orEmpty()
                     settings.auxModel = auxModelField.text?.toString().orEmpty()
@@ -900,7 +923,7 @@ class SettingsActivity : Activity() {
                         videoModelField.text?.toString().orEmpty()
                     settings.personaInstruction =
                         personaField.text?.toString().orEmpty()
-                    settings.apiKey = keyField.text?.toString().orEmpty()
+                    // Asal key upar pehle hi pakki ho chuki hai.
                     settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
                     settings.providerKindId = chosenKindId
                     settings.telegramBotToken =
@@ -940,6 +963,77 @@ class SettingsActivity : Activity() {
                     settings.skinId = Theme.skins[skinIndex].id
                     Theme.apply(settings.skinId)
                     WakeWordEngine.refresh(this@SettingsActivity)
+                    // Tijori wale token chup-chaap fail ho sakte
+                    // hain — jo likha tha wahi wapas padhkar
+                    // milao. Na mile toh "Saved" ka jhooth nahi:
+                    // naam bolkar screen khuli rakho taaki user
+                    // wahi phir daal sake. Khaali dabba = purana
+                    // rakho wala niyam, jaanch se bahar.
+                    val notSaved = mutableListOf<String>()
+                    fun checkSecret(
+                        name: String, typed: String, stored: String
+                    ) {
+                        val clean = typed.trim()
+                        if (clean.isNotBlank() && clean != stored) {
+                            notSaved.add(name)
+                        }
+                    }
+                    val backupTyped =
+                        backupKeyField.text?.toString().orEmpty()
+                    if (backupTyped.isNotBlank() &&
+                        com.radhe.assistant.core.SecretClean
+                            .cleanPool(backupTyped) !=
+                        settings.backupApiKey
+                    ) {
+                        notSaved.add("backup key")
+                    }
+                    checkSecret(
+                        "Telegram token",
+                        telegramField.text?.toString().orEmpty(),
+                        settings.telegramBotToken
+                    )
+                    checkSecret(
+                        "Discord token",
+                        discordField.text?.toString().orEmpty(),
+                        settings.discordBotToken
+                    )
+                    checkSecret(
+                        "Slack token",
+                        slackField.text?.toString().orEmpty(),
+                        settings.slackBotToken
+                    )
+                    checkSecret(
+                        "WhatsApp token",
+                        whatsappField.text?.toString().orEmpty(),
+                        settings.whatsappToken
+                    )
+                    checkSecret(
+                        "WhatsApp secret",
+                        whatsappSecretField.text?.toString()
+                            .orEmpty(),
+                        settings.whatsappAppSecret
+                    )
+                    checkSecret(
+                        "bridge token",
+                        bridgeTokenField.text?.toString().orEmpty(),
+                        settings.bridgeToken
+                    )
+                    checkSecret(
+                        "bridge secret",
+                        bridgeSecretField.text?.toString().orEmpty(),
+                        settings.bridgeSecret
+                    )
+                    if (notSaved.isNotEmpty()) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Baaki save ho gaya, par yeh nahi " +
+                                "bacha: " +
+                                notSaved.joinToString(", ") +
+                                " — phir daal kar Save karo",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
                     Toast.makeText(
                         this@SettingsActivity, "Saved", Toast.LENGTH_SHORT
                     ).show()

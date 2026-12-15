@@ -8652,3 +8652,60 @@ Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save
 jaanch, chhota natural jawab. Yeh §205-§214 fix
 agle bade build me jayenge.
+
+## 215. Background turn jaal + provider request jaal (2026-12-15 19:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayenge.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(provider request + agent loop/background), dono ke
+pakke bug code se jaanch kar theek kiye.
+
+- **Background turn ka nishan:** cron/Telegram/Discord/
+  Slack/gateway/WhatsApp/ACP turn ab `background=true`.
+  App saamne khula ho toh bhi peeche wala kaam anumati/
+  sawaal dabba nahi kholega (dabbe par source likha nahi
+  hota tha, user chat ka kaam samajh kar haan dabaa
+  sakta tha). Saamne wala chat turn peeche wale ko rok
+  deta hai — chat ek hi mutex par 10 minute nahi atkegi;
+  cron ka ruka kaam natija likhkar khabar deta hai,
+  chup-chaap gayab nahi hota. Peeche wale turn par
+  session-naam/background-review nahi chalega (cron ki
+  hidayat se yaad-note nahi banega).
+- **Raw galti band:** cron notification, Telegram/
+  Discord/Slack jawab aur purani ChatActivity — chaaro
+  jagah raw technical galti ki jagah wajah-wali
+  errorLine. Khaali-jawab fallback history me save nahi
+  hoti (model dohrata tha). Khaali tool natija
+  "(khaali natija)" bankar jata hai. Subagent/MoA/aux
+  jawab saaf (mood tag/soch nahi) hokar aage jata hai;
+  subagent round-seema par adhura saaf bolta hai.
+- **Settings Save imaandari:** main Save me bhi pehle
+  key tijori me pakki, tabhi provider badalta hai;
+  koi token na bache toh "Saved" ki jagah naam ke saath
+  saaf khabar aur screen khuli rehti hai (§213 wala
+  jaal sirf Gemini row me tha).
+- **Provider request jaal:** tool suchi 128 par band
+  (builtin pehle; bhara MCP server judne par OpenAI
+  har turn 400 deta tha), dohra tool naam registry me
+  kata, plugin naam 26+26=64 seema me, bahari schema
+  type:object na ho toh khaali object schema (teeno
+  provider), Gemini schema ke bache suraakh (akela
+  type:null/ajnabi prakar, bina-items array, boolean
+  items, properties-bina required), purane claude-3-*
+  par max_tokens 4096, poora endpoint chipkane par
+  dohra raasta nahi (OpenAI/Gemini), chipke quote/
+  backtick wala model naam saaf (save + client dono).
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 823 classes, sirf purani warnings.
+Namuna parakh 10/10 pass (model-naam safai, schema
+jaal). Saaf key grep: 0 hits. Bacha hua audit point:
+http:// local provider (Ollama) ke liye cleartext
+chhoot — suraksha faisla hai, user se poochh kar hoga.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§215 fix agle bade
+build me jayenge.

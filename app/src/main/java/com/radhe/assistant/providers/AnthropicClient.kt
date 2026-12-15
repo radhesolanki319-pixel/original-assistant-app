@@ -62,7 +62,9 @@ class AnthropicClient : ModelClient {
     ): ChatResult = withContext(Dispatchers.IO) {
         val base = baseUrl.trim().trimEnd('/')
         val url = if (base.endsWith("/messages")) base else "$base/messages"
-        val body = buildRequestBody(model, messages, tools)
+        val body = buildRequestBody(
+            cleanModelName(model), messages, tools
+        )
         val request = try {
             Request.Builder()
             .url(url)
@@ -600,7 +602,16 @@ class AnthropicClient : ModelClient {
             .joinToString("\n\n") { it.content }
         val root = buildJsonObject {
             put("model", model)
-            put("max_tokens", MAX_TOKENS)
+            // Purane claude-3-* modelon ki output seema
+            // 4096 hai — 8192 maangte hi har turn 400.
+            put(
+                "max_tokens",
+                if (model.lowercase().startsWith("claude-3")) {
+                    4096
+                } else {
+                    MAX_TOKENS
+                }
+            )
             put("stream", true)
             if (systemText.isNotBlank()) {
                 // Prompt caching: system hissa har round waisa hi
@@ -723,11 +734,9 @@ class AnthropicClient : ModelClient {
                             put("description", tool.description)
                             put(
                                 "input_schema",
-                                try {
-                                    json.parseToJsonElement(tool.parametersJson)
-                                } catch (ignored: Throwable) {
-                                    buildJsonObject { put("type", "object") }
-                                }
+                                objectToolSchema(
+                                    json, tool.parametersJson
+                                )
                             )
                             // Aakhri tool par cache nishan: poori
                             // tool suchi cache ho jati hai.

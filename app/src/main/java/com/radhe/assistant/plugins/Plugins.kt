@@ -156,12 +156,18 @@ object PluginStore {
         )
     }
 
-    /** Naam sirf chhote akshar/ank/underscore — tool naam surakshit. */
+    /**
+     * Naam sirf chhote akshar/ank/underscore — tool naam
+     * surakshit. Seema 26: poora naam
+     * "plugin__<26>__<26>" = 64 akshar, OpenAI/Gemini ki
+     * function-naam seema ke andar (32 par 74 hokar har
+     * turn 400 deta tha).
+     */
     fun cleanName(raw: String): String =
         raw.trim().lowercase()
             .replace(Regex("[^a-z0-9_]"), "_")
             .trim('_')
-            .take(32)
+            .take(26)
 
     fun urlAllowed(url: String): Boolean =
         UrlGuard.isPluginUrlAllowed(url)

@@ -23,6 +23,12 @@ interface AgentEngine {
         // jata hai, history/DB me sirf naam ka nishan rehta hai.
         attachmentName: String? = null,
         attachmentText: String? = null,
+        // Peeche wala turn (cron/Telegram/gateway): anumati
+        // dabba kabhi nahi khulega, yaad-review/session-naam
+        // nahi chalega, aur saamne wala chat turn aate hi
+        // yeh ruk jayega — chat 10 minute kataar me nahi
+        // atkegi.
+        background: Boolean = false,
         onDelta: (String) -> Unit
     ): String
 

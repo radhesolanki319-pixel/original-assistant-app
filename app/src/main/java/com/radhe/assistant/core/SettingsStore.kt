@@ -177,8 +177,13 @@ class SettingsStore(context: Context) {
     var model: String
         get() = prefs.getString(KEY_MODEL, "") ?: ""
         set(value) {
-            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_MODEL, value.trim().take(256)).apply()
+            // Chipke quote/backtick saaf karke rakho —
+            // warna har jawab model-not-found par atakta
+            // tha. Saaf chuna naam waisa hi rehta hai.
+            val clean = com.radhe.assistant.providers
+                .cleanModelName(value)
+            if (clean.isNotBlank()) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_MODEL, clean.take(256)).apply()
             }
         }
 

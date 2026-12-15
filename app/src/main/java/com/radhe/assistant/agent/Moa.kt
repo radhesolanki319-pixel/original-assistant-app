@@ -128,7 +128,13 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                             ),
                             emptyList()
                         ) { piece -> builder.append(piece) }
-                        builder.toString().trim()
+                        // Raw jawab (soch/mood tag) jod wale
+                        // aur main model ko nahi jayega.
+                        JennaPersona.cleanForChat(
+                            JennaPersona.stripAllMoodTags(
+                                builder.toString()
+                            )
+                        ).trim()
                     } ?: ""
                 } catch (error: CancellationException) {
                     throw error
@@ -167,7 +173,11 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                     ),
                     emptyList()
                 ) { piece -> builder.append(piece) }
-                builder.toString().trim().ifBlank { null }
+                JennaPersona.cleanForChat(
+                    JennaPersona.stripAllMoodTags(
+                        builder.toString()
+                    )
+                ).trim().ifBlank { null }
             }
         } catch (error: CancellationException) {
             throw error
