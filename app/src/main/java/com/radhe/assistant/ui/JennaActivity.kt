@@ -1199,6 +1199,28 @@ class JennaActivity : Activity() {
         }
 
         /**
+         * Powers wala "Voice" dabana: on ho toh Jenna ka
+         * jawab awaaz me bhi sunta hai (asal voiceReply
+         * setting). Pehle switch sirf rang badalta tha.
+         */
+        @JavascriptInterface
+        fun voiceReply(): Boolean = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.voiceReply
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        @JavascriptInterface
+        fun setVoiceReply(enabled: Boolean) {
+            try {
+                AssistantApp.from(this@JennaActivity)
+                    .settings.voiceReply = enabled
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        /**
          * Settings wala "Google Gemini" row: asal haalat
          * (provider ka naam + key hai ya nahi). Key ki
          * value page ko kabhi wapas nahi jati.

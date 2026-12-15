@@ -116,23 +116,63 @@ class OpenAppTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "App kholna hai: " + ToolArgs.string(ToolArgs.parse(argsJson), "name")
+    // Dabbe me jo app dikha, wahi khulega: summary asal
+    // mila hua app (naam + package) pin kar deta hai, run
+    // usi ko kholta hai. Pehle dabbe me sirf maanga gaya
+    // naam dikhta tha aur peeche pehla milta-julta app
+    // khul jata tha — "Pay" ki haan par koi bhi app.
+    @Volatile private var approvedFor: String? = null
+    @Volatile private var approvedPackage: String? = null
+    @Volatile private var approvedLabel: String? = null
+
+    private fun resolveApp(wanted: String): Pair<String, String>? {
+        val manager = context.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = manager.queryIntentActivities(launcher, 0)
+        val match = apps.firstOrNull {
+            it.loadLabel(manager).toString().equals(wanted, ignoreCase = true)
+        } ?: apps.firstOrNull {
+            it.loadLabel(manager).toString().contains(wanted, ignoreCase = true)
+        } ?: return null
+        return match.loadLabel(manager).toString() to match.activityInfo.packageName
+    }
+
+    override fun approvalSummary(argsJson: String): String {
+        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
+        val shown = if (wanted.length > 200) wanted.take(200) + "…" else wanted
+        val resolved = try {
+            if (wanted.isBlank()) null else resolveApp(wanted)
+        } catch (ignored: Throwable) {
+            null
+        }
+        approvedFor = wanted
+        approvedPackage = resolved?.second
+        approvedLabel = resolved?.first
+        return if (resolved == null) {
+            "App kholna hai: $shown\n(Is naam ka app phone par nahi mila — kuch nahi khulega)"
+        } else {
+            "App kholna hai: ${resolved.first}\nPackage: ${resolved.second}" +
+                if (resolved.first.equals(wanted, ignoreCase = true)) ""
+                else "\n(\"$shown\" se yahi app mila hai)"
+        }
+    }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.Main) {
         val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
         if (wanted.isBlank()) return@withContext "name khaali hai — kaunsa app kholu?"
         try {
-            val manager = context.packageManager
-            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = manager.queryIntentActivities(launcher, 0)
-            val match = apps.firstOrNull {
-                it.loadLabel(manager).toString().equals(wanted, ignoreCase = true)
-            } ?: apps.firstOrNull {
-                it.loadLabel(manager).toString().contains(wanted, ignoreCase = true)
+            // Dabba dikha tha toh pin wala hi khulega; dabba
+            // bina chale (user ka auto mode) tabhi taaza khoj.
+            val resolved = if (approvedFor == wanted) {
+                val pkg = approvedPackage
+                val lbl = approvedLabel
+                approvedFor = null; approvedPackage = null; approvedLabel = null
+                if (pkg == null || lbl == null) null else lbl to pkg
+            } else {
+                resolveApp(wanted)
             } ?: return@withContext "Is naam ka app phone par nahi mila: $wanted"
-            val label = match.loadLabel(manager).toString()
-            val launch = manager.getLaunchIntentForPackage(match.activityInfo.packageName)
+            val (label, packageName) = resolved
+            val launch = context.packageManager.getLaunchIntentForPackage(packageName)
                 ?: return@withContext "App mila par khulne ka raasta nahi: $label"
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launch)

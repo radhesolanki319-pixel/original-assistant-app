@@ -3099,7 +3099,7 @@
           <button class="powitem" type="button"><span class="powicon">&#128193;</span><span class="powtext"><h3>Files</h3><p>Read, make and organise your files and documents.</p></span><span class="chev">&#8250;</span></button>
           <button class="powitem" type="button"><span class="powicon">&#129504;</span><span class="powtext"><h3>Memory</h3><p>Remember your likes, plans and important things.</p></span><span class="switch on"></span></button>
           <button class="powitem" type="button"><span class="powicon">&#128276;</span><span class="powtext"><h3>Reminders</h3><p>Wake you up and remind you right on time.</p></span><span class="switch on"></span></button>
-          <button class="powitem" type="button"><span class="powicon">&#127908;</span><span class="powtext"><h3>Voice</h3><p>Talk with Jenna and hear her reply out loud.</p></span><span class="switch"></span></button>
+          <button class="powitem voicepowitem" type="button"><span class="powicon">&#127908;</span><span class="powtext"><h3>Voice</h3><p>Talk with Jenna and hear her reply out loud.</p></span><span class="switch"></span></button>
           <button class="powitem" type="button"><span class="powicon">&#128247;</span><span class="powtext"><h3>Photos</h3><p>Make new photos and fix the ones you send.</p></span><span class="chev">&#8250;</span></button>
           <button class="powitem" type="button"><span class="powicon">&#128187;</span><span class="powtext"><h3>Code</h3><p>Write code, fix errors and build small tools.</p></span><span class="switch"></span></button>
           <button class="powitem" type="button"><span class="powicon">&#127919;</span><span class="powtext"><h3>Goals</h3><p>Keep track of what you are working towards.</p></span><span class="chev">&#8250;</span></button>
@@ -3560,6 +3560,7 @@
           return;
         }
         var willOn = !shizukuMaster.classList.contains('on');
+        shizukuMaster.classList.toggle('on', willOn);
         shizukuBox.classList.toggle('off', !willOn);
         shizukuMaster.setAttribute('aria-checked', willOn ? 'true' : 'false');
         shizukuStatus.textContent = willOn
@@ -3688,6 +3689,9 @@
       });
       skillsPage.querySelectorAll('.skillitem').forEach(function (item) {
         item.addEventListener('click', function () {
+          /* Asal app me skill on/off ka peeche koi gate nahi
+             hai — nakli band/chalu nahi hoga. */
+          if (window.JennaBridge && JennaBridge.send) return;
           var sw = item.querySelector('.switch');
           var nowOn = !sw.classList.contains('on');
           item.classList.toggle('off', !nowOn);
@@ -4727,6 +4731,20 @@
           e.stopPropagation();
           attachMenu.classList.remove('open'); attachMenu.setAttribute('aria-hidden', 'true');
           plusBtn.setAttribute('aria-expanded', 'false');
+          /* Asal app me photo/file jodna abhi judaa hi nahi
+             hai — chup-chaap menu band karke "ho gaya" wala
+             bhram nahi, chat me imaandar line. Bina bridge
+             wala design namuna waisa ka waisa. */
+          if (window.JennaBridge && JennaBridge.send) {
+            var box = phone.querySelector('.chatmsgs');
+            if (box) {
+              var line = document.createElement('div');
+              line.className = 'callendedline';
+              line.textContent = 'Photo/file jodna abhi judaa nahi hai';
+              box.appendChild(line);
+              box.scrollTop = box.scrollHeight;
+            }
+          }
         });
       });
     }
@@ -8611,12 +8629,29 @@
         chatBox.appendChild(line);
         scrollChat();
       }
-      if (location.hash === '#livecall') {
+      var asalCall = !!(window.JennaBridge && JennaBridge.send);
+      if (location.hash === '#livecall' && !asalCall) {
         startCall();
         callTimers.push(setTimeout(function () { setPhase('Jenna is speaking', true); }, 1550));
       }
       callBtn.addEventListener('click', function (e) {
         e.stopPropagation();
+        if (asalCall) {
+          /* Asal call (sunna-jawab-bolna loop) abhi bana hi
+             nahi hai — timer wali nakli call screen user ko
+             "Jenna sun rahi hai" ka jhootha bharosa deti thi.
+             Imaandar line + asal mic khul jata hai, boli hui
+             baat aam chat raaste dimag ko jati hai. */
+          var line = document.createElement('div');
+          line.className = 'callendedline';
+          line.textContent = 'Call abhi judaa nahi hai \u00B7 mic dabaa kar bolo';
+          chatBox.appendChild(line);
+          scrollChat();
+          if (JennaBridge.startListening) {
+            try { JennaBridge.startListening(); } catch (err) {}
+          }
+          return;
+        }
         if (callActive) showCallScreen(); else startCall();
       });
       muteBtn.addEventListener('click', function (e) {
@@ -9305,10 +9340,59 @@
       });
     }
 
+    /* Voice switch asal setting se juda hai: on ho toh
+       Jenna ka jawab awaaz me bhi sunta hai. Pehle yeh
+       sirf rang badalta tha, peeche ki asal setting se
+       iska koi lena-dena nahi tha. */
+    var voiceRow = phone.querySelector('.voicepowitem');
+    if (voiceRow) {
+      var voiceSw = voiceRow.querySelector('.switch');
+      var voiceOn = false;
+      try {
+        if (window.JennaBridge && JennaBridge.voiceReply)
+          voiceOn = !!JennaBridge.voiceReply();
+      } catch (e) {}
+      voiceSw.classList.toggle('on', voiceOn);
+      voiceRow.addEventListener('click', function (e) {
+        e.stopPropagation();
+        voiceOn = !voiceOn;
+        voiceSw.classList.toggle('on', voiceOn);
+        try {
+          if (window.JennaBridge && JennaBridge.setVoiceReply)
+            JennaBridge.setVoiceReply(voiceOn);
+        } catch (err) {}
+      });
+    }
+
     syncTheme();
     phone.querySelectorAll('.switch').forEach(function (sw) {
+      /* Shizuku master aur Voice ke apne asal handler hain —
+         generic handler unhe ulta flip kar deta tha (asal
+         Shizuku haalat ke ulta switch dikhta tha). */
+      if (sw.classList.contains('shizukumaster')) return;
+      if (voiceRow && voiceRow.contains(sw)) return;
       sw.parentElement.addEventListener('click', function (e) {
-        e.stopPropagation(); sw.classList.toggle('on');
+        e.stopPropagation();
+        if (window.JennaBridge && JennaBridge.send) {
+          /* Asal app me in switchon ke peeche koi gate nahi
+             hai (Notifications/Powers/Skills/Shizuku sub-row)
+             — flip karke "band ho gaya" ka jhooth nahi,
+             naam ke saath imaandar line, phir wapas. */
+          var row = sw.parentElement;
+          var label = row.querySelector('h3, .setname, .shizukurowtext');
+          if (label && !label._asalNote) {
+            label._asalNote = label.textContent;
+            label.textContent = label._asalNote + (sw.classList.contains('on')
+              ? ' \u00B7 always on for now'
+              : ' \u00B7 not connected yet');
+            setTimeout(function () {
+              label.textContent = label._asalNote;
+              label._asalNote = null;
+            }, 2500);
+          }
+          return;
+        }
+        sw.classList.toggle('on');
       });
     });
 

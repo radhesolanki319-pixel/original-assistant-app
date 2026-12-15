@@ -8866,3 +8866,63 @@ session_import/open_app andha anumati.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§218 fix agle bade
 build me jayenge.
+
+## 219. Nakli call/attach band + Voice switch asal + open_app dabba asal (2026-12-15 21:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(namuna UI + anumati dabba), pakke bug code se jaanch
+kar theek kiye.
+
+- **Nakli call band:** phone button asal app me bhi
+  timer wali nakli call screen kholta tha — "Listening/
+  Thinking/Jenna is speaking" cycle sirf setTimeout tha,
+  na mic khulta tha na awaaz aati thi, End par "Call
+  ended" line bhi padti thi. Ab bridge ho toh imaandar
+  line "Call abhi judaa nahi hai · mic dabaa kar bolo"
+  aur asal mic khul jata hai (boli baat aam chat raaste
+  dimag ko). Bina bridge wala design namuna waisa hi.
+- **Attach imaandar:** "+" menu ke Camera/Photos/Videos/
+  Files dabane par sirf menu band hota tha. Bridge ho
+  toh chat me "Photo/file jodna abhi judaa nahi hai"
+  line. Asal picker agla kaam hai (peeche photo bhejne
+  ka raasta taiyaar hai).
+- **Voice switch asal:** Powers ka Voice switch sirf
+  rang badalta tha, peeche ki asal voiceReply setting
+  se juda hi nahi tha. Ab naya bridge joda
+  (voiceReply/setVoiceReply) — switch asal haalat
+  dikhata hai, dabana asal me save hota hai, on ho toh
+  jawab awaaz me sunta hai.
+- **Nakli switch flip band + Shizuku master bug:**
+  generic handler har switch flip kar deta tha —
+  Notifications/Powers/Skills/Shizuku sub-row (Remove
+  apps samet) ke peeche koi gate nahi, phir bhi "band
+  ho gaya" dikhta tha. Ab bridge par flip nahi, naam
+  ke saath imaandar line ("always on for now" /
+  "not connected yet"), 2.5s me wapas. Shizuku master
+  ko generic handler ulta flip kar deta tha (asal
+  haalat ke ulta switch) — woh aur Voice ab generic
+  handler se bahar, apne asal handler par.
+- **open_app dabba asal:** anumati dabbe me sirf maanga
+  gaya naam dikhta tha, peeche pehla milta-julta app
+  khul jata tha ("Pay" ki haan par koi bhi app). Ab
+  dabba asal mila app (naam + package) dikhata hai,
+  wahi pin hokar khulta hai; na mile toh dabba pehle
+  hi bolta hai kuch nahi khulega.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars) compile
+— exit 0, sirf 3 purani warnings. HTML script
+node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): Goals page
+namuna (backend taiyaar, bridge jodna hai), Memory
+page namuna, battery saver/phone status nakli data,
+browser_click/type manzil dusra dabba, session_import
+preview dabba, screen_* dabbe me foreground app,
+attach asal picker.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§219 fix agle bade
+build me jayenge.
