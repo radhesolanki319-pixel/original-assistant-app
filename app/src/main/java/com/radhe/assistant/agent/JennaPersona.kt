@@ -890,6 +890,74 @@ object JennaPersona {
                 ), ""
             )
         }
+        // Shell/REPL prompt, secret env line aur Windows
+        // registry wale kinare bhi chat me kabhi nahi:
+        // ">>> print(...)", "mysql> ...", "PS C:\...>",
+        // "user@host:~$ ..." ka prompt kinara hata baat
+        // bachi; API_KEY/TOKEN/PASSWORD wali env line
+        // poori kati (rahasya chat me leak na ho);
+        // registry ka [HKEY_...] dabba aur uski
+        // "naam"=mulya linein kati — par sirf jab HKEY
+        // kinara asal me ho, warna aam '"naam" = baat'
+        // wali line kat jati. Aam "EMI = 5000" aur
+        // "AUTHOR = naam" isse nahi chhute — secret
+        // shabd poora tukda hona lazmi hai
+        raw = raw.replace(
+            Regex(
+                """(?im)^[ \t]*(?:export[ \t]+)?""" +
+                    """(?:[A-Z][A-Z0-9]*_)?(?:API_KEY|""" +
+                    """ACCESS_KEY|SECRET|TOKEN|PASSWORD|""" +
+                    """PASSWD|PRIVATE_KEY|CREDENTIALS?|""" +
+                    """AUTH)(?:_[A-Z0-9]+)?[ \t]*=[^\n]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*(?:export[ \t]+)?""" +
+                    """DATABASE_URL[ \t]*=\S*://\S*@\S*[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex("""(?m)^[ \t]*>>>[ \t]+"""), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*(?:mysql|sqlite3?|mariadb|""" +
+                    """redis-cli|mongosh?|julia|scala|ghci|""" +
+                    """php)[ \t]*>[ \t]*"""
+            ), ""
+        ).replace(
+            Regex("""(?m)^[ \t]*[a-z][a-z0-9_]*=[#>][ \t]+"""), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*PS[ \t]+[A-Za-z]:\\[^>\n]*>""" +
+                    """[ \t]*"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*[\w.-]+@[\w.-]+:[^\s$#\n]*""" +
+                    """[$#][ \t]+"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*irb\([^)\n]*\):\d+:\d+>[ \t]*"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*Windows Registry Editor """ +
+                    """Version[^\n]*$"""
+            ), ""
+        )
+        if (Regex("""(?im)^[ \t]*\[HKEY_""")
+                .containsMatchIn(raw)
+        ) {
+            raw = raw.replace(
+                Regex("""(?im)^[ \t]*\[HKEY_[^\]\n]*\][ \t]*$"""),
+                ""
+            ).replace(
+                Regex(
+                    """(?m)^[ \t]*(?:"[^"\n]{1,80}"|@)[ \t]*=""" +
+                        """[^\n]*$"""
+                ), ""
+            )
+        }
         // Org [[pata][naam]] aur Typst #link("pata")[naam]
         // pehle saaf karo — neeche wale wiki/AsciiDoc niyam
         // inhe aadha kha kar kinara chhod dete the (parakh
@@ -2084,7 +2152,14 @@ object JennaPersona {
         "bore kar rahe ho", "tang aa gaya tumse",
         "you are irritating", "stop irritating me",
         "you are boring me",
-        "परेशान कर दिया तुमने", "इरिटेट मत करो"
+        "परेशान कर दिया तुमने", "इरिटेट मत करो",
+        // Badal-gaye wala ilzaam bhi wahi kadwa lecture
+        // hai — halki narazgi theek hai, yeh kabhi nahi
+        "tum badal gaye ho", "badal gaye ho tum",
+        "pehle jaise nahi rahe", "pehle wale nahi rahe",
+        "you have changed", "you've changed",
+        "you are not the same anymore",
+        "तुम बदल गए हो", "पहले जैसे नहीं रहे"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2250,6 +2325,14 @@ object JennaPersona {
                     raw.contains("गांव से आया") ||
                     raw.contains("खेत से आया") ->
                     "अच्छा 😊 थक गए होगे, आराम कर लो"
+                // Nahane/paise-bhejne wali baat Devanagari
+                // me bhi — in par "हम्म, बताओ" thanda tha
+                raw.contains("नहा लिया") ||
+                    raw.contains("नहाकर आया") ->
+                    "अच्छा 😊 अब फ्रेश लग रहा होगा"
+                raw.contains("पैसे भेज दिए") ||
+                    raw.contains("पेमेंट कर दिया") ->
+                    "अच्छा 😊 एक काम निपट गया"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2741,6 +2824,15 @@ object JennaPersona {
                 t.contains("khet se aaya") ||
                 t.contains("khet gaya tha") ->
                 "acha 😊 thak gaye hoge, aaram kar lo"
+            // Nahane/paise-bhejne wali roz ki baat par bhi
+            // garam jawab, thanda "hmm, batao" nahi
+            t.contains("nahaa liya") ||
+                t.contains("naha liya") ||
+                t.contains("nahakar aaya") ->
+                "acha 😊 ab fresh lag raha hoga"
+            t.contains("paise bhej diye") ||
+                t.contains("payment kar diya") ->
+                "acha 😊 ek kaam nipat gaya"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

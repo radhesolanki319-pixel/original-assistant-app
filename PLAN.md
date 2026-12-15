@@ -7779,3 +7779,50 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 195. Shell/REPL/env/registry kinara leak + badal-gaye jaal (2026-12-15 08:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Prompt/secret/registry kinare leak nahi:**
+  Python `>>>`, `mysql>`/`sqlite>`/`julia>` aadi,
+  psql `dbname=#`, PowerShell `PS C:\...>`, unix
+  `user@host:~$`, irb prompt — kinara hata baat
+  bachi. `API_KEY`/`TOKEN`/`PASSWORD`/`SECRET`
+  wali env line (export samet) aur password wala
+  `DATABASE_URL` poora kata — rahasya chat me leak
+  na ho. Windows registry ka header + `[HKEY_...]`
+  dabba + `"naam"=mulya` linein kati, par sirf jab
+  HKEY kinara asal me ho. Aam `EMI = 5000`,
+  `AUTHOR = naam` aur bina-HKEY `"naam" = baat`
+  surakshit — secret shabd poora tukda lazmi hai.
+- **Badal-gaye lecture jaal me:** "tum badal gaye
+  ho / pehle jaise nahi rahe" aur angrezi "you
+  have changed / not the same anymore" +
+  Devanagari roop — chhoti baat par pura natural
+  jawab, lambe sawal par sirf woh vaakya kat-ta
+  hai, sahi jawab bacha.
+- **Nahaa/paise fallback:** nahaa liya, paise
+  bhej diye, payment kar diya + Devanagari
+  नहा लिया/पैसे भेज दिए — garam jawab, thanda
+  "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 23/23 pass
+(env key/export/db-url, EMI/AUTHOR suraksha,
+py/mysql/psql/PowerShell/unix/irb prompt, daam
+suraksha, registry dabba+mulya, bina-HKEY
+suraksha, purana Obsidian namuna, lecture
+chhoti/lambi/Devanagari, naye fallback dono
+lipi). Saari 87 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — sirf purani warnings, koi error nahi.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
