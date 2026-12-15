@@ -7673,3 +7673,59 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 193. Diagram/email/log kinara leak + akela-chhod jaal (2026-12-15 07:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Diagram/ANSI dabbe leak nahi:** ANSI rang-code
+  (asli ESC aur `\x1b[31m` wala likha roop), PlantUML
+  `@startuml...@enduml` (band na ho toh aakhir tak),
+  Graphviz `digraph G { ... }`, Mermaid ki pehli
+  line (`graph TD`/`sequenceDiagram` aadi) ke baad
+  wali diagram linein khaali line tak kati, aage ki
+  asal baat bachi. Aam "graph me 5 cheezein" aur
+  "[5m]" surakshit — khaas aakar lazmi hai.
+- **Email/vCard/PEM/log kinare leak nahi:** email
+  header tabhi kata jab 2+ header linein lagatar
+  hon (akela "Subject: kal milna" surakshit),
+  "On ... wrote:" aur Original Message kinara kata;
+  vCard/iCalendar/PEM dabba matching band-kinare ke
+  saath pura kata (galat jodi par beech ki baat
+  surakshit); log ka samay+level kinara hata baat
+  bachi, akela "10:30 par milna" aur "2026-12-15
+  ka plan" surakshit. Antigravity (agy) se dusri
+  rai li gayi — greedy katauti, akeli header line,
+  bina-jodi BEGIN/END, dheela timestamp, chaaro
+  jaal code me sambhale gaye.
+- **Akela-chhod lecture jaal me:** "akela chhod do /
+  tumhare liye time nahi / baat karne ka mann nahi"
+  aur angrezi "i don't want to talk / no time for
+  you" + Devanagari roop — chhoti baat par pura
+  natural jawab, lambe sawal par sirf woh vaakya
+  kat-ta hai, sahi jawab bacha.
+- **Shopping/film fallback:** shopping kar li,
+  kapde/joote le liye, film/movie dekhi + Devanagari
+  खरीदारी/कपड़े ले लिए/फिल्म देखी — garam jawab,
+  thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 28/28 pass
+(ANSI asli+likha+suraksha, PlantUML band+khula,
+Graphviz+suraksha, Mermaid do roop, email header/
+akela Subject/wrote, vCard jodi+galat-jodi, PEM,
+log do roop+samay/tareekh suraksha, lecture
+chhoti/lambi/angrezi/Devanagari, naye fallback
+dono lipi, purana Obsidian namuna). Saari 87
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 815 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

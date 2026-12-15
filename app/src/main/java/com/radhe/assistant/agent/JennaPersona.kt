@@ -677,6 +677,124 @@ object JennaPersona {
                 """(?m)^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@[^\n]*$"""
             ), ""
         )
+        // Diagram/email/log wale kachche dabbe bhi chat
+        // me kabhi nahi: ANSI rang-code, PlantUML
+        // (@startuml...@enduml), Graphviz digraph,
+        // vCard/iCalendar/PEM dabba pura kata (matching
+        // band-kinara lazmi, warna beech ki baat kategi),
+        // Mermaid ki pehli line ke baad wali diagram
+        // linein kati (khaali line par rukta hai, aage
+        // ki asal baat bachi), email header tabhi kata
+        // jab 2+ header linein lagatar hon (akela
+        // "Subject: kal milna" surakshit), log ka
+        // samay+level wala kinara hata baat bachi
+        // (akela "10:30 par milna" surakshit — poora
+        // log aakar lazmi hai). Aam "graph me 5
+        // cheezein" aur "[5m]" isse nahi chhute
+        raw = raw.replace(
+            Regex("""\u001B\[[0-9;]*[A-Za-z]"""), ""
+        ).replace(
+            Regex("""\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)"""), ""
+        ).replace(
+            Regex("""\\x1b\[[0-9;]*[A-Za-z]"""), ""
+        ).replace(
+            Regex(
+                """(?ims)^[ \t]*@start(\w+)\b.*?""" +
+                    """^[ \t]*@end\1\b[^\n]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?ims)^[ \t]*@start\w+\b.*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?ims)^[ \t]*(?:di)?graph(?:[ \t]+\w*)?[ \t]*\{""" +
+                    """.*?^[ \t]*\}[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?ims)^[ \t]*BEGIN:(VCARD|VCALENDAR|VEVENT)""" +
+                    """[ \t]*$.*?^[ \t]*END:\1[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?ims)^[ \t]*-----BEGIN ([A-Z ]+)-----""" +
+                    """[ \t]*$.*?^[ \t]*-----END \1-----""" +
+                    """[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*On .{4,80} wrote:[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*-{2,} ?Original Message ?-{2,}""" +
+                    """[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*\[\d{4}-\d{2}-\d{2}[ T]""" +
+                    """\d{2}:\d{2}:\d{2}[^\]]*\][ \t]*""" +
+                    """(?:\[(?:INFO|WARN|WARNING|ERROR|DEBUG|""" +
+                    """TRACE)\][ \t]*)?"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*\d{4}-\d{2}-\d{2}[ T]""" +
+                    """\d{2}:\d{2}:\d{2}(?:[.,]\d+)?[ \t]+""" +
+                    """(?:INFO|WARN|WARNING|ERROR|DEBUG|""" +
+                    """TRACE)\b[ \t:|-]*"""
+            ), ""
+        )
+        run {
+            val headerLine = Regex(
+                """(?i)^[ \t]*(?:from|to|cc|bcc|subject|""" +
+                    """date|reply-to|message-id|""" +
+                    """mime-version|content-type)[ \t]*:"""
+            )
+            val diagramHead = Regex(
+                """(?i)^[ \t]*(?:graph[ \t]+(?:TD|TB|BT|""" +
+                    """RL|LR)|flowchart[ \t]+(?:TD|TB|BT|""" +
+                    """RL|LR)|sequenceDiagram|classDiagram|""" +
+                    """stateDiagram(?:-v2)?|erDiagram|""" +
+                    """gantt|journey|gitGraph|mindmap|""" +
+                    """timeline)[ \t]*$"""
+            )
+            val src = raw.lines()
+            val kept = mutableListOf<String>()
+            var i = 0
+            while (i < src.size) {
+                when {
+                    headerLine.containsMatchIn(src[i]) -> {
+                        var j = i
+                        while (j < src.size &&
+                            headerLine.containsMatchIn(src[j])
+                        ) {
+                            j++
+                        }
+                        if (j - i >= 2) {
+                            i = j
+                        } else {
+                            kept.add(src[i])
+                            i++
+                        }
+                    }
+                    diagramHead.containsMatchIn(src[i]) -> {
+                        i++
+                        while (i < src.size &&
+                            src[i].isNotBlank()
+                        ) {
+                            i++
+                        }
+                    }
+                    else -> {
+                        kept.add(src[i])
+                        i++
+                    }
+                }
+            }
+            raw = kept.joinToString("\n")
+        }
         // Org [[pata][naam]] aur Typst #link("pata")[naam]
         // pehle saaf karo — neeche wale wiki/AsciiDoc niyam
         // inhe aadha kha kar kinara chhod dete the (parakh
@@ -1850,7 +1968,19 @@ object JennaPersona {
         "i do not trust you anymore",
         "you disappointed me",
         "भरोसा खत्म हो गया", "भरोसा उठ गया",
-        "उम्मीद तोड़ दी तुमने", "निराश कर दिया तुमने"
+        "उम्मीद तोड़ दी तुमने", "निराश कर दिया तुमने",
+        // Akela-chhod/time-nahi wala thanda andaaz bhi
+        // wahi kadwa lecture hai — halki narazgi theek
+        // hai, yeh kabhi nahi
+        "akela chhod do", "mujhe akela chhod",
+        "tumhare liye time nahi", "tumhare liye samay nahi",
+        "baat karne ka mann nahi", "baat karne ka man nahi",
+        "baat karne ka dil nahi", "mujhse baat mat karo",
+        "i don't want to talk", "i dont want to talk",
+        "no time for you", "don't talk to me",
+        "do not talk to me",
+        "अकेला छोड़ दो", "बात करने का मन नहीं",
+        "तुम्हारे लिए समय नहीं", "मुझसे बात मत करो"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1997,6 +2127,16 @@ object JennaPersona {
                 raw.contains("मेहमान आ गए") ||
                     raw.contains("मेहमान आए") ->
                     "अच्छा 😊 फिर तो रौनक होगी घर में"
+                // Shopping/film wali baat Devanagari me
+                // bhi — in par "हम्म, बताओ" thanda tha
+                raw.contains("खरीदारी कर ली") ||
+                    raw.contains("कपड़े ले लिए") ||
+                    raw.contains("जूते ले लिए") ->
+                    "अरे वाह 😊 क्या लिया, दिखाओ ना"
+                raw.contains("फिल्म देखी") ||
+                    raw.contains("फिल्म देख कर") ||
+                    raw.contains("मूवी देखी") ->
+                    "अच्छा 😊 कैसी थी फिल्म"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2467,6 +2607,18 @@ object JennaPersona {
                 t.contains("mehmaan aa gaye") ||
                 t.contains("mehman aaye") ->
                 "acha 😊 phir toh raunak hogi ghar me"
+            // Shopping/film wali roz ki baat par bhi
+            // garam jawab, thanda "hmm, batao" nahi
+            t.contains("shopping kar li") ||
+                t.contains("kapde le liye") ||
+                t.contains("joote le liye") ||
+                t.contains("shoes le liye") ->
+                "arre wah 😊 kya liya, dikhao na"
+            t.contains("film dekhi") ||
+                t.contains("movie dekhi") ||
+                t.contains("film dekh kar aaya") ||
+                t.contains("movie dekh kar aaya") ->
+                "acha 😊 kaisi thi film"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
