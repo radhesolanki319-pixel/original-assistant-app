@@ -67,7 +67,15 @@ class GeminiClient : ModelClient {
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         val base = baseUrl.trim().trimEnd('/')
-        val cleanModel = model.trim().removePrefix("models/")
+        // Dusre provider se aaya naam ("google/gemini-…",
+        // "gemini-…:free", beech me space) Google par 404
+        // deta tha — asal Gemini model naam me '/', ':'
+        // ya space kabhi nahi hota.
+        val cleanModel = model.trim()
+            .removePrefix("models/")
+            .substringAfterLast('/')
+            .substringBefore(':')
+            .filterNot { it.isWhitespace() }
         val url = "$base/models/$cleanModel:streamGenerateContent?alt=sse"
         val body = buildRequestBody(messages, tools)
         val request = try {
@@ -678,22 +686,113 @@ class GeminiClient : ModelClient {
     /**
      * Gemini ka schema hissa chhota hai — additionalProperties aur
      * $schema jaise ajnabi field poori maang gira dete hain.
+     * Bahari (MCP/plugin) tool ke schema me yeh aam hain:
+     * $ref/$defs, oneOf/anyOf/allOf/not, const, type ki
+     * suchi (["string","null"]), ank wala enum, aur
+     * required me woh naam jo properties me hai hi nahi.
+     * Ek ajnabi field = poori chat 400, isliye sab saaf.
      */
-    private fun sanitizeSchema(element: JsonElement): JsonElement = when (element) {
-        is JsonObject -> buildJsonObject {
-            for ((key, value) in element) {
-                if (key == "additionalProperties" || key == "\$schema" ||
-                    key == "default" || key == "examples"
-                ) {
-                    continue
-                }
-                put(key, sanitizeSchema(value))
+    private fun sanitizeSchema(element: JsonElement): JsonElement {
+        if (element is JsonArray) {
+            return buildJsonArray {
+                for (item in element) add(sanitizeSchema(item))
             }
         }
-        is JsonArray -> buildJsonArray {
-            for (item in element) add(sanitizeSchema(item))
+        if (element !is JsonObject) return element
+        val banned = setOf(
+            "additionalProperties", "\$schema", "\$ref",
+            "\$defs", "definitions", "default", "examples",
+            "example", "oneOf", "anyOf", "allOf", "not",
+            "const", "exclusiveMinimum", "exclusiveMaximum",
+            "dependencies", "dependentRequired",
+            "dependentSchemas", "propertyNames", "contains",
+            "if", "then", "else", "unevaluatedProperties",
+            "unevaluatedItems", "contentEncoding",
+            "contentMediaType", "contentSchema", "readOnly",
+            "writeOnly", "deprecated", "\$id", "\$anchor",
+            "\$comment", "patternProperties", "prefixItems"
+        )
+        val propertyNames = (element["properties"] as? JsonObject)
+            ?.keys ?: emptySet()
+        return buildJsonObject {
+            for ((key, value) in element) {
+                if (key in banned) continue
+                when (key) {
+                    // type suchi me aaye toh pehla asal
+                    // prakar; "null" saath ho toh nullable.
+                    "type" -> {
+                        if (value is JsonArray) {
+                            val types = value.mapNotNull {
+                                (it as? JsonPrimitive)
+                                    ?.contentOrNull
+                            }
+                            val main = types.firstOrNull {
+                                it != "null"
+                            }
+                            if (main != null) put("type", main)
+                            if ("null" in types) {
+                                put("nullable", true)
+                            }
+                        } else {
+                            put(key, value)
+                        }
+                    }
+                    // Gemini enum sirf shabd leta hai.
+                    "enum" -> {
+                        if (value is JsonArray) {
+                            val words = value.filter {
+                                it is JsonPrimitive &&
+                                    it.isString
+                            }
+                            if (words.isNotEmpty()) {
+                                put(
+                                    key,
+                                    JsonArray(words)
+                                )
+                            }
+                        }
+                    }
+                    // required me ajnabi naam = 400.
+                    "required" -> {
+                        if (value is JsonArray) {
+                            val kept = value.filter {
+                                val name = (it as?
+                                    JsonPrimitive)
+                                    ?.contentOrNull
+                                name != null &&
+                                    (propertyNames.isEmpty() ||
+                                        name in propertyNames)
+                            }
+                            if (kept.isNotEmpty()) {
+                                put(key, JsonArray(kept))
+                            }
+                        }
+                    }
+                    "properties" -> {
+                        if (value is JsonObject) {
+                            putJsonObject(key) {
+                                for ((name, sub) in value) {
+                                    put(
+                                        name,
+                                        if (sub is JsonObject) {
+                                            sanitizeSchema(sub)
+                                        } else {
+                                            buildJsonObject {
+                                                put(
+                                                    "type",
+                                                    "string"
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> put(key, sanitizeSchema(value))
+                }
+            }
         }
-        else -> element
     }
 
 

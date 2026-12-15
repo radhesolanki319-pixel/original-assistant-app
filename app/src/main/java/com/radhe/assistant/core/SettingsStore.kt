@@ -185,10 +185,23 @@ class SettingsStore(context: Context) {
     var apiKey: String
         get() = vault.get()
         set(value) {
-            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
-                vault.put(value.trim())
-            }
+            saveApiKey(value)
         }
+
+    /**
+     * Key saaf karke tijori me rakho; natija sach — wapas
+     * padhkar wahi key mile tabhi true. Pehle save fail
+     * hone par bhi bulane wala "save ho gayi" bol deta tha
+     * (purani key bachi rehti thi, isliye nayi key daalne
+     * par bhi koi fark nahi padta tha).
+     */
+    fun saveApiKey(value: String): Boolean {
+        val clean = SecretClean.clean(value)
+        if (clean.isBlank()) return false
+        return synchronized(SHARED_LOCK) {
+            vault.put(clean) && vault.get() == clean
+        }
+    }
 
     /**
      * Provider ki saari cheezein ek taale me ek saath —
@@ -249,8 +262,9 @@ class SettingsStore(context: Context) {
     var backupApiKey: String
         get() = vault.get(KeyVault.SLOT_BACKUP)
         set(value) {
-            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
-                vault.put(value.trim(), KeyVault.SLOT_BACKUP)
+            val clean = SecretClean.cleanPool(value)
+            if (clean.isNotBlank()) synchronized(SHARED_LOCK) {
+                vault.put(clean, KeyVault.SLOT_BACKUP)
             }
         }
 

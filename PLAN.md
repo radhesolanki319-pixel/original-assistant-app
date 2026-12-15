@@ -8551,3 +8551,47 @@ Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save
 jaanch, chhota natural jawab. Yeh §205-§212 fix
 agle bade build me jayenge.
+
+## 213. Key-save imaandari + chipki key/model/schema safai (2026-12-15 18:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla.
+
+- **Asal jaal:** Gemini key Save par provider pehle
+  badal jata tha, key baad me; tijori me key save fail
+  ho toh bhi purani key bachi hone se "save ho gayi"
+  bolta tha — provider Gemini, key dusre provider ki,
+  har jawab 400. Yahi "key daali, fark nahi pada" wali
+  haalat ban sakti thi. Ab pehle key tijori me pakki
+  (wapas padhkar milan, `saveApiKey`), tabhi provider/
+  model badalta hai; fail par saaf false, purani
+  setting waisi ki waisi.
+- **Chipki key safai** (`SecretClean`): aas-paas ke
+  quote/backtick, "Bearer " upasarg, beech ki tooti
+  line/space — asal key me yeh kabhi nahi hote, par
+  chipkane me aa jate the aur header/server mana kar
+  deta tha. Backup pool ki har key alag saaf hoti hai.
+- **Model naam safai:** dusre provider ka
+  "google/gemini-…:free" jaisa naam Google par 404
+  deta tha — Save par aur Gemini client me dono jagah
+  saaf naam (`models/`/`google/`/`:free`/space hata).
+  User ka saaf chuna Gemini model waisa hi rehta hai.
+- **Bahari tool schema safai:** MCP/plugin schema ke
+  $ref/$defs, oneOf/anyOf/allOf/not, const, type ki
+  suchi (["string","null"] → type+nullable), ank wala
+  enum, required me ajnabi naam — ek bhi ajnabi field
+  poori Gemini maang 400 par gira deta tha. Ab sab
+  saaf hokar jata hai, apne tool waisi ke waisi.
+
+**Jaanch:** SecretClean namuna parakh 12/12 pass,
+asal GeminiClient ke sanitizeSchema par reflection
+parakh 7/7 pass. Saari 87 Kotlin files standalone
+kotlinc (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 0 error, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save
+jaanch, chhota natural jawab. Yeh §205-§213 fix
+agle bade build me jayenge.

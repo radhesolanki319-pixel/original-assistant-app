@@ -43,3 +43,41 @@ object SecretGuard {
         }
     }
 }
+
+/**
+ * Chipki hui key ki safai. User key kahin se copy karke
+ * chipkata hai — aas-paas ke quote, "Bearer " upasarg, ya
+ * beech me tooti line/space saath aa jati hai. Aisi key
+ * header me jaate hi OkHttp mana kar deta tha ya server
+ * 400 deta tha, aur wajah "key galat" jaisi lagti thi jabki
+ * asal key sahi thi. Asal API key me space/quote kabhi
+ * nahi hota, isliye woh hata dena surakshit hai.
+ */
+object SecretClean {
+
+    fun clean(value: String): String {
+        var result = value.trim()
+        // Chipkaya hua "Bearer xxx" roop.
+        if (result.startsWith("bearer ", ignoreCase = true)) {
+            result = result.substring(7).trim()
+        }
+        // Aas-paas ke quote/backtick (ek ya dohre).
+        while (result.length >= 2 &&
+            ((result.first() == '"' && result.last() == '"') ||
+                (result.first() == '\'' && result.last() == '\'') ||
+                (result.first() == '`' && result.last() == '`'))
+        ) {
+            result = result.substring(1, result.length - 1).trim()
+        }
+        // Beech ki tooti line/space/tab — key me kabhi nahi.
+        return result.filterNot { it.isWhitespace() }
+    }
+
+    /** Backup pool: har key alag saaf, alag karne wale nishan bache. */
+    fun cleanPool(value: String): String =
+        value.split(',', '\n', ';')
+            .map { clean(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(", ")
+}

@@ -1088,7 +1088,8 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun saveGeminiKey(key: String?): Boolean {
             return try {
-                val clean = key?.trim().orEmpty()
+                val clean = com.radhe.assistant.core
+                    .SecretClean.clean(key.orEmpty())
                 if (clean.isBlank()) return false
                 val settings =
                     AssistantApp.from(this@JennaActivity).settings
@@ -1097,16 +1098,32 @@ class JennaActivity : Activity() {
                         it.kind == com.radhe.assistant.providers
                             .ProviderKind.GEMINI
                     } ?: return false
+                // Pehle key tijori me pakki, phir provider
+                // badlo. Pehle ulta tha: key save fail ho
+                // toh provider Gemini ho jata tha par purani
+                // (dusre provider ki) key wahi rehti thi —
+                // "key daali, fark nahi pada" wali haalat.
+                if (!settings.saveApiKey(clean)) return false
                 settings.providerUrl = profile.baseUrl
-                if (!settings.model.startsWith(
+                // Dusre provider ka gemini-naam wala model
+                // (jaise "...:free" pichla hissa) Google par
+                // nahi chalta — saaf naam hi rakho, warna
+                // taiyaar model. User ka saaf chuna Gemini
+                // model waisa hi rehta hai.
+                val currentModel = settings.model.trim()
+                    .removePrefix("models/")
+                val cleanModel = currentModel
+                    .substringBefore(':').trim()
+                if (!cleanModel.startsWith(
                         "gemini", ignoreCase = true
-                    )
+                    ) || cleanModel.any { it.isWhitespace() }
                 ) {
                     settings.model = profile.exampleModel
+                } else if (cleanModel != settings.model) {
+                    settings.model = cleanModel
                 }
                 settings.providerKindId = profile.kind.id
-                settings.apiKey = clean
-                settings.apiKey.isNotBlank()
+                true
             } catch (ignored: Throwable) {
                 false
             }
