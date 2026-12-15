@@ -174,7 +174,10 @@ class OpenAiClient : ModelClient {
                         ""
                     }
                     throw ModelCallException(
-                        "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
+                        httpErrorMessage(
+                            response.code, preview,
+                            response.header("Retry-After")
+                        )
                     )
                 }
                 readStream(responseBody, model, onDelta)
@@ -319,9 +322,11 @@ class OpenAiClient : ModelClient {
                 finishReason = it
             }
             val delta = choice["delta"] as? JsonObject
-            if (delta == null) {
-                // Delta na ho toh message/text roop dekho —
-                // pehle aisa jawab poora gayab ho jata tha.
+            if (delta == null || delta.isEmpty()) {
+                // Delta na ho (ya khaali dabba ho aur asal
+                // jawab message me ho) toh message/text
+                // roop dekho — pehle aisa jawab poora
+                // gayab ho jata tha.
                 val message = choice["message"] as? JsonObject
                 contentText(message?.get("refusal"))
                     ?.let { refusal.append(it) }
@@ -598,6 +603,16 @@ class OpenAiClient : ModelClient {
             onDelta(piece)
         }
 
+        // length par sirf soch aayi, asal jawab bana
+        // hi nahi — khaali natije par bina-tool dobara
+        // koshish bhi wahi degi. Wajah saaf do.
+        if (finishReason == "length" &&
+            text.isEmpty() && toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "abnormal-finish: jawab beech me ruk gaya"
+            )
+        }
         if (finishReason == "content_filter" &&
             text.isEmpty() && toolCalls.isEmpty()
         ) {
@@ -770,8 +785,6 @@ class OpenAiClient : ModelClient {
         return root.toString()
     }
 
-    private fun extractErrorMessage(raw: String): String =
-        ProviderErrorText.extract(raw)
 
     private class ToolCallBuilder {
         var id: String = ""

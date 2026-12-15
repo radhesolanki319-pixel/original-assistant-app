@@ -15,6 +15,7 @@ import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ToolSpec
+import com.radhe.assistant.providers.retryAfterSeconds
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.EmptyToolRegistry
 import com.radhe.assistant.tools.ToolRegistry
@@ -157,6 +158,18 @@ class AssistantAgent(
         imageBase64: String? = null
     ) {
         val last = messages.lastOrNull()
+        // Fail hue turn ka user message history me reh
+        // jata hai; user wahi "hi" phir bheje toh model
+        // ko "hi\n\nhi\n\nhi" jata tha aur fallback loop
+        // ko khana milta tha. Lagatar ek-jaise user
+        // turn ek hi rakho (DB waisa hi rehta hai).
+        if (role == ROLE_USER && imageBase64 == null &&
+            last != null && last.role == role &&
+            last.imageBase64 == null &&
+            last.content.split("\n\n").all { it == content }
+        ) {
+            return
+        }
         if (last != null && last.role == role &&
             last.toolCalls.isEmpty() && last.toolCallId == null
         ) {
@@ -321,10 +334,29 @@ class AssistantAgent(
         // mood Settings me bacha rehta hai (Rin wala tareeka).
         var moodPending = StringBuilder()
         var moodResolved = false
+        // Safai poore jawab par, tukde par nahi: kata
+        // <think> tag do tukdo me aaye toh pehla tukda
+        // kat-ta tha, dusre me khulne wala tag na hone
+        // se soch stream bulbule me leak ho jati thi.
+        // Ab saaf poore text ka naya hissa hi bahar
+        // jata hai; peeche ka hissa badal jaye (rahasya
+        // pura hone par kata) toh woh tukda stream me
+        // nahi jata — antim saaf jawab wahi pakka hai.
+        var lastCleanSent = ""
         fun emitClean(piece: String) {
             if (piece.isEmpty()) return
             fullText.append(piece)
-            onDelta(JennaPersona.cleanForChat(piece))
+            if (fullText.length > 16_000) {
+                onDelta(JennaPersona.cleanForChat(piece))
+                return
+            }
+            val cleanFull =
+                JennaPersona.cleanForChat(fullText.toString())
+            if (cleanFull.startsWith(lastCleanSent)) {
+                val diff = cleanFull.removePrefix(lastCleanSent)
+                if (diff.isNotEmpty()) onDelta(diff)
+            }
+            lastCleanSent = cleanFull
         }
         fun onPiece(piece: String) {
             if (moodResolved) {
@@ -463,8 +495,17 @@ class AssistantAgent(
                 emitClean(JennaPersona.stripMoodTag(buffered))
             }
 
+            // Sirf mood-tag / sirf soch wala jawab bhi
+            // khaali hi hai: raw text blank nahi hota,
+            // isliye pehle dobara koshish hoti hi nahi
+            // thi aur wahi ghisi fallback dohrati thi.
+            // Saaf text dekho; emoji-only asal jawab hai
+            // (fullText me woh rehta hai, blank nahi).
+            val cleanResultBlank = JennaPersona.cleanForChat(
+                JennaPersona.stripAllMoodTags(result.text)
+            ).isBlank()
             if (result.toolCalls.isEmpty() &&
-                result.text.isBlank() && fullText.isBlank() &&
+                cleanResultBlank && fullText.isBlank() &&
                 !emptyRetryDone && roundToolSpecs.isNotEmpty()
             ) {
                 emptyRetryDone = true
@@ -544,8 +585,7 @@ class AssistantAgent(
             }
             // Tool se pehle ki baat aur agla jawab chipke nahi.
             if (fullText.isNotBlank() && !fullText.endsWith("\n")) {
-                fullText.append("\n\n")
-                onDelta("\n\n")
+                emitClean("\n\n")
             }
         }
         } catch (error: Throwable) {
@@ -1018,7 +1058,11 @@ class AssistantAgent(
                     "api key expired", "api_key_expired",
                     "permission_denied", "permission denied",
                     "authentication_error", "insufficient_quota",
-                    "billing"
+                    "billing",
+                    // Beech-stream error event me HTTP code
+                    // hota hi nahi, sirf status aata hai —
+                    // quota waha bhi backup key ka kaam hai.
+                    "resource_exhausted", "quota"
                 ).any { it in m }
             }
             if (streamedAny || !keyProblem(error) || pool.isEmpty()) {
@@ -1089,19 +1133,50 @@ class AssistantAgent(
                 }
             } catch (error: ModelCallException) {
                 val message = error.message ?: ""
+                val lowerRetry = message.lowercase()
                 val retryable = !streamedAny && attempt <= 2 &&
                     ("Network galti" in message ||
-                        (retryRateLimit && "HTTP 429" in message) ||
+                        // Kata stream (text aane se pehle)
+                        // bhi wahi net wali baat hai.
+                        "stream beech me kat" in lowerRetry ||
+                        (retryRateLimit &&
+                            ("HTTP 429" in message ||
+                                // Beech-stream quota error me
+                                // HTTP code nahi hota.
+                                "resource_exhausted" in
+                                lowerRetry)) ||
                         // 529 overloaded (Anthropic) aur 408
                         // timeout bhi wahi bheed/gadbad hai —
                         // pehle bina koshish atak jata tha.
+                        // Beech-stream status (UNAVAILABLE/
+                        // DEADLINE_EXCEEDED/INTERNAL) bhi wahi.
                         listOf("HTTP 408", "HTTP 500", "HTTP 502",
                             "HTTP 503", "HTTP 504", "HTTP 529",
-                            "overloaded_error")
-                            .any { it in message })
+                            "overloaded_error", "overloaded",
+                            "unavailable", "deadline_exceeded",
+                            "internal_error", "internal error")
+                            .any { it in message || it in lowerRetry })
                 if (!retryable) throw error
+                // Server ne rukne ka samay bataya ho
+                // (Retry-After / Gemini retryDelay) toh
+                // usse pehle dobara call bekaar hai — wahi
+                // 429 phir aayega aur quota aur jayega.
+                // 20 second se zyada rukna chat turn ko
+                // phansa dega; tab dobara koshish hi nahi,
+                // wajah-wali line user ko ek minute rukne
+                // ko kahegi.
+                val serverWait = retryAfterSeconds(message)
+                if (serverWait != null && serverWait > 20) {
+                    throw error
+                }
                 onStatus("thoda atak gaya hai, ruk…")
-                delay(if (attempt == 1) 2_000L else 5_000L)
+                val ownWait = if (attempt == 1) 2_000L else 5_000L
+                delay(
+                    maxOf(
+                        ownWait,
+                        (serverWait ?: 0) * 1_000L
+                    )
+                )
             }
         }
     }

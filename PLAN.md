@@ -8491,3 +8491,63 @@ exit 0, sirf purani warnings. Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save
 jaanch, chhota natural jawab. Yeh §205-§211 fix
 agle bade build me jayenge.
+
+## 212. Redirect/Retry-After + beech-stream wajah jaal (2026-12-15 17:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla.
+
+- **Redirect/galat raasta:** key suraksha ke liye
+  redirect follow nahi hota, par 301/302/307/308 par
+  aam "jawab atak gaya" aata tha. Ab teeno client
+  `redirect:` wajah dete hain, chat me "server wala
+  pata sahi nahi lag raha, Settings me dekh lo" aata
+  hai (Location ka mulya kabhi nahi rakha — usme
+  token ho sakta hai). 405 (aksar pata me /v1 chhuta)
+  bhi wahi line, 501 server-gadbad line me.
+- **Retry-After:** Gemini 429 ke RetryInfo.retryDelay
+  aur Retry-After header pehle kat jate the, dobara
+  koshish 2-5 second me jaakar wahi 429 laati aur
+  quota aur khaati thi. Ab rukne ka samay saar me
+  bachta hai; 20 second tak server ke kahe ruk kar
+  koshish, usse zyada ho toh koshish hi nahi —
+  wajah-wali line ek minute rukne ko kahegi.
+- **Beech-stream wajah:** stream ke andar error event
+  me HTTP code hota hi nahi, sirf status
+  (RESOURCE_EXHAUSTED/UNAVAILABLE/DEADLINE_EXCEEDED)
+  aata hai — backup key aur dobara-koshish ke jaal
+  sirf "HTTP 429/503" dekhte the, isliye andhe the.
+  Ab quota par backup key, bheed/gadbad/kata-stream
+  par dobara koshish, aur errorLine me UNAVAILABLE/
+  kata-stream/khaamosh-server ki sahi line.
+- **Sirf mood-tag jawab:** raw text blank na hone se
+  khaali-jawab wali dobara koshish hoti hi nahi thi
+  aur ghisi fallback dohrati thi. Ab saaf text
+  dekha jata hai; emoji-only asal jawab maana jata hai.
+- **MAX_TOKENS khaali:** sirf soch aayi, jawab bana
+  hi nahi — teeno provider me ab abnormal-finish
+  wajah, bekaar bina-tool dobara koshish nahi.
+- **Dohra fail-message:** fail turn ke "hi" history
+  me jama hokar model ko "hi/hi/hi" jate the —
+  lagatar ek-jaise user turn ab ek hi jata hai
+  (DB waisa hi). Stream safai ab poore jawab par
+  hoti hai, kata `<think>` tag do tukdo me aane par
+  soch bulbule me leak nahi hoti. Gemini thought
+  ka shabd-roop ("true"), OpenAI khaali delta ke
+  saath message, Anthropic message_start ka text
+  block — teeno bache roop bhi sambhale.
+
+**Jaanch:** namuna parakh standalone 17/17 pass
+(retryDelay teen roop, header, redirect/405/501/
+UNAVAILABLE/kata-stream/khaamosh line, chat me HTTP
+code nahi, mood-tag-only khaali, emoji surakshit).
+Saari 87 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 819 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save
+jaanch, chhota natural jawab. Yeh §205-§212 fix
+agle bade build me jayenge.

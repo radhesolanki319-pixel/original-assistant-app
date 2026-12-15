@@ -274,23 +274,104 @@ object ProviderErrorText {
                 }
             }
             // Gemini: asal reason details ke andar hota hai.
+            var retryAfter: Int? = null
             (errorObject?.get("details") as? JsonArray)
                 ?.forEach { detail ->
+                    val detailObject = detail as? JsonObject
                     tag(
-                        ((detail as? JsonObject)?.get("reason")
+                        (detailObject?.get("reason")
                             as? JsonPrimitive)?.contentOrNull
                     )
+                    // Gemini 429 me RetryInfo.retryDelay
+                    // ("34s") batata hai kitna rukna hai —
+                    // pehle woh kat jata tha aur 2-5 second
+                    // me dobara call jaakar quota aur
+                    // jaldi khatm hota tha.
+                    if (retryAfter == null) {
+                        retryAfter = parseRetryDelay(
+                            (detailObject?.get("retryDelay")
+                                as? JsonPrimitive)?.contentOrNull
+                        )
+                    }
                 }
+            if (retryAfter == null) {
+                for (source in listOfNotNull(errorObject, root)) {
+                    for (field in listOf(
+                        "retry_after", "retryAfter", "retryDelay"
+                    )) {
+                        val value = (source[field]
+                            as? JsonPrimitive)?.contentOrNull
+                        retryAfter = parseRetryDelay(value)
+                            ?: value?.trim()?.toIntOrNull()
+                        if (retryAfter != null) break
+                    }
+                    if (retryAfter != null) break
+                }
+            }
             val base = message.take(300)
-            if (tags.isEmpty()) {
+            val withTags = if (tags.isEmpty()) {
                 base
             } else {
                 base + " [" + tags.joinToString(" ") + "]"
+            }
+            val cappedRetry = retryAfter?.coerceIn(0, 3600)
+            if (cappedRetry == null) {
+                withTags
+            } else {
+                withTags + " [retry-after:${cappedRetry}s]"
             }
         } catch (ignored: Throwable) {
             raw.take(300)
         }
     }
+
+    /** "34s" / "34.5s" roop ko poore second me (upar ki ore). */
+    private fun parseRetryDelay(value: String?): Int? {
+        val clean = value?.trim()?.lowercase() ?: return null
+        if (!clean.endsWith("s")) return null
+        val seconds = clean.removeSuffix("s").trim()
+            .toDoubleOrNull() ?: return null
+        if (seconds < 0) return null
+        return kotlin.math.ceil(seconds).toInt()
+    }
+}
+
+/**
+ * Galti ke saar me rakha retry-after second me nikalo.
+ * Server ne kitna rukne ko kaha hai, dobara-koshish wala
+ * jaal usi se tay karta hai rukna hai ya nahi.
+ */
+fun retryAfterSeconds(message: String?): Int? {
+    val match = Regex("""retry-after:(\d+)s""")
+        .find((message ?: "").lowercase()) ?: return null
+    return match.groupValues[1].toIntOrNull()
+        ?.coerceIn(0, 3600)
+}
+
+/**
+ * HTTP galti ka saar ek jagah: redirect (3xx) alag wajah
+ * hai — key suraksha ke liye redirect follow nahi hota,
+ * isliye pata hi galat/purana hai, yeh saaf kehna hai.
+ * Pehle 301/302 bhi aam "jawab atak gaya" me girta tha.
+ * Retry-After header (second roop) saar me judta hai.
+ * Location ka mulya kabhi nahi rakha jata (usme token
+ * ho sakta hai).
+ */
+fun httpErrorMessage(
+    code: Int,
+    preview: String,
+    retryAfterHeader: String?
+): String {
+    if (code in 300..399) {
+        return "redirect: server pata badal raha hai " +
+            "(HTTP $code)"
+    }
+    val base = "Server galti HTTP $code: " +
+        ProviderErrorText.extract(preview)
+    if ("retry-after:" in base) return base
+    val seconds = retryAfterHeader?.trim()?.toIntOrNull()
+        ?.coerceIn(0, 3600) ?: return base
+    return base + " [retry-after:${seconds}s]"
 }
 
 /** Taiyaar provider profile — Settings me ek tap me bharne ke liye. */

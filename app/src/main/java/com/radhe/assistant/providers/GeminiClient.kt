@@ -105,7 +105,10 @@ class GeminiClient : ModelClient {
                         ""
                     }
                     throw ModelCallException(
-                        "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
+                        httpErrorMessage(
+                            response.code, preview,
+                            response.header("Retry-After")
+                        )
                     )
                 }
                 readStream(responseBody, model, onDelta)
@@ -249,7 +252,7 @@ class GeminiClient : ModelClient {
                 val part = element as? JsonObject ?: continue
                 // Soch wala hissa chat me nahi dikhana, par
                 // soch chal rahi hai — pragati maano.
-                if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
+                if (isThoughtPart(part)) {
                     val thought = part["text"]
                         ?.jsonPrimitive?.contentOrNull
                     if (!thought.isNullOrEmpty()) {
@@ -350,9 +353,7 @@ class GeminiClient : ModelClient {
                 for (element in parts) {
                     val part = element as? JsonObject
                         ?: continue
-                    if (part["thought"]?.jsonPrimitive
-                            ?.booleanOrNull == true
-                    ) continue
+                    if (isThoughtPart(part)) continue
                     part["text"]?.jsonPrimitive
                         ?.contentOrNull?.let { piece ->
                             if (piece.isNotEmpty()) {
@@ -446,6 +447,17 @@ class GeminiClient : ModelClient {
             }
         }
 
+        // MAX_TOKENS par sirf soch aayi, asal jawab
+        // bana hi nahi — khaali ChatResult lautane par
+        // bina-tool dobara koshish bhi wahi soch-budget
+        // kha kar wahi natija deti thi. Wajah saaf do.
+        if (finishReason == "MAX_TOKENS" &&
+            text.isEmpty() && toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "abnormal-finish: jawab beech me ruk gaya"
+            )
+        }
         // Safety par ruka jawab khaali nahi hai — wajah
         // alag hai, user ko dusre shabdon me bolna hai.
         // Aadha text aaya ho toh woh bacha rehta hai.
@@ -518,6 +530,15 @@ class GeminiClient : ModelClient {
         ).also {
             UsageRecorder.record(model, it.promptTokens, it.completionTokens)
         }
+    }
+
+    /** Soch wala hissa: thought kabhi boolean, kabhi
+     *  proxy ke haath shabd ("true") bankar aata hai —
+     *  shabd roop me soch chat me leak ho jati thi. */
+    private fun isThoughtPart(part: JsonObject): Boolean {
+        val flag = part["thought"]?.jsonPrimitive ?: return false
+        return flag.booleanOrNull == true ||
+            flag.contentOrNull?.trim()?.lowercase() == "true"
     }
 
     private fun buildRequestBody(
@@ -675,8 +696,6 @@ class GeminiClient : ModelClient {
         else -> element
     }
 
-    private fun extractErrorMessage(raw: String): String =
-        ProviderErrorText.extract(raw)
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

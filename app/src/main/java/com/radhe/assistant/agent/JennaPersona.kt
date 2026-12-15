@@ -3350,7 +3350,15 @@ object JennaPersona {
             "unsupported-language" in wajah ->
                 "arre, yeh bhasha udhar samajh nahi aayi 🥺 " +
                     "dusre shabdon me bolo na, phir jawab dungi"
-            "invalid-url" in wajah ->
+            "invalid-url" in wajah ||
+                // Redirect follow nahi hota (key suraksha) —
+                // pata purana/galat hai, wahi kehna hai.
+                // 405 bhi aksar galat raaste (pata me
+                // /v1 chhuta) par aata hai.
+                "redirect:" in wajah ||
+                "http 301" in wajah || "http 302" in wajah ||
+                "http 303" in wajah || "http 307" in wajah ||
+                "http 308" in wajah || "http 405" in wajah ->
                 "arre, mera server wala pata sahi nahi " +
                     "lag raha 🥺 Settings me ek baar dekh " +
                     "lo na, phir bolo"
@@ -3414,15 +3422,26 @@ object JennaPersona {
                     "na, phir bolo"
             "deadline" in wajah ||
                 "service unavailable" in wajah ||
+                // Beech-stream error event me HTTP code
+                // hota hi nahi, sirf status aata hai
+                // (UNAVAILABLE/INTERNAL) — pehle woh aam
+                // "jawab atak gaya" me girta tha.
+                "unavailable" in wajah ||
                 "internal error" in wajah ||
                 "internal server" in wajah ||
                 "bad gateway" in wajah ||
                 "gateway timeout" in wajah ||
                 "http 408" in wajah ||
-                "http 500" in wajah || "http 502" in wajah ||
+                "http 500" in wajah || "http 501" in wajah ||
+                "http 502" in wajah ||
                 "http 503" in wajah || "http 504" in wajah ->
                 "udhar thodi gadbad hai 🥺 ek minute me " +
                     "phir bolo na, main yahi hu"
+            // Kata stream / khaamosh server bhi net wali
+            // hi baat hai — pehle in shabdon ka koi
+            // match nahi tha.
+            "stream beech me kat" in wajah ||
+                "jawab nahi de raha" in wajah ||
             "network" in wajah || "unable to resolve" in wajah ||
                 "timeout" in wajah || "timed out" in wajah ||
                 "connection reset" in wajah ||

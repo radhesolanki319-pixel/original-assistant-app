@@ -99,7 +99,10 @@ class AnthropicClient : ModelClient {
                         ""
                     }
                     throw ModelCallException(
-                        "Server galti HTTP ${response.code}: ${extractErrorMessage(preview)}"
+                        httpErrorMessage(
+                            response.code, preview,
+                            response.header("Retry-After")
+                        )
                     )
                 }
                 readStream(responseBody, model, onDelta)
@@ -216,6 +219,27 @@ class AnthropicClient : ModelClient {
                     }
                     usageInt(usage?.get("output_tokens"))
                         ?.let { completionTokens = it }
+                    // Kuch proxy message_start me hi poora
+                    // text block bhej dete hain, delta aata
+                    // hi nahi — pehle woh jawab gayab tha.
+                    val startBlocks = ((root["message"]
+                        as? JsonObject)?.get("content")
+                        as? JsonArray) ?: JsonArray(emptyList())
+                    for (element in startBlocks) {
+                        val block = element as? JsonObject
+                            ?: continue
+                        if (block["type"]?.jsonPrimitive
+                                ?.contentOrNull == "text"
+                        ) {
+                            val piece = block["text"]
+                                ?.jsonPrimitive?.contentOrNull
+                            if (!piece.isNullOrEmpty()) {
+                                stallGuard.progressed()
+                                text.append(piece)
+                                onDelta(piece)
+                            }
+                        }
+                    }
                 }
                 "content_block_start" -> {
                     val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
@@ -476,6 +500,16 @@ class AnthropicClient : ModelClient {
             }
         }
 
+        // max_tokens par sirf soch aayi, asal jawab
+        // bana hi nahi — khaali natije par bina-tool
+        // dobara koshish bhi wahi degi. Wajah saaf do.
+        if (finishReason == "max_tokens" &&
+            text.isEmpty() && toolBlocks.isEmpty()
+        ) {
+            throw ModelCallException(
+                "abnormal-finish: jawab beech me ruk gaya"
+            )
+        }
         if (finishReason == "refusal" &&
             text.isEmpty() && toolBlocks.isEmpty()
         ) {
@@ -699,8 +733,6 @@ class AnthropicClient : ModelClient {
         return root.toString()
     }
 
-    private fun extractErrorMessage(raw: String): String =
-        ProviderErrorText.extract(raw)
 
     private class ToolBlockBuilder {
         var id: String = ""
