@@ -7826,3 +7826,44 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 196. Token/secret kinara leak + parwah-nahi jaal (2026-12-15 09:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Rahasya-token leak nahi:** JWT (eyJ... teen hisse),
+  Bearer token, aam API-key aakar (sk-/sk-proj-/ghp_/
+  github_pat_/xoxb-/AIza/AKIA) aur DOCTYPE kinara
+  pura kata — rahasya chat me kabhi nahi. Har niyam
+  me lamba khaas aakar lazmi hai: aam "bearer" shabd
+  aur chhota "sk-123" surakshit. Antigravity (agy)
+  ki koshish headless permission par ruki, kaam
+  khud ke audit par hua.
+- **Parwah-nahi lecture jaal me:** "tumhe meri
+  parwah nahi / meri fikar nahi hai / care nahi
+  karte" aur angrezi "you don't care about me" +
+  Devanagari roop — chhoti baat par pura natural
+  jawab, lambe sawal par sirf woh vaakya kat-ta
+  hai, sahi jawab bacha.
+- **Dawai/khana fallback:** dawai le li, khana bana
+  liya + Devanagari दवाई ले ली/खाना बना लिया —
+  garam jawab, thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(JWT, Bearer, sk/ghp/xoxb/AIza/AKIA, DOCTYPE,
+bearer-shabd/chhota-sk suraksha, purana Obsidian
+namuna, lecture chhoti/lambi/angrezi, naye
+fallback dono lipi). Saari 87 Kotlin files
+standalone kotlinc 1.9.20 (JDK 21, -Xmx2560m,
+android-34, .compile-jars) compile — exit 0,
+815 classes, sirf purani warnings. Saaf key
+grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

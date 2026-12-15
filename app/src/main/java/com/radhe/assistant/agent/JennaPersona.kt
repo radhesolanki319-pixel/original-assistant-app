@@ -578,6 +578,34 @@ object JennaPersona {
                     """---[ \t]*\n?"""
             ), ""
         )
+        // Rahasya-token chat me kabhi leak na ho: JWT,
+        // Bearer token, aam API-key aakar (sk-/ghp_/
+        // xoxb-/AIza/AKIA) aur DOCTYPE kinara pura kata.
+        // Har niyam me lamba khaas aakar lazmi hai —
+        // aam "bearer" shabd, chhota "sk-123" aur aam
+        // vaakya isse nahi chhute
+        raw = raw.replace(
+            Regex("""(?i)<!DOCTYPE[^>]*>"""), ""
+        ).replace(
+            Regex(
+                """(?i)\bBearer[ \t]+[A-Za-z0-9._\-]{20,}"""
+            ), ""
+        ).replace(
+            Regex(
+                """\beyJ[A-Za-z0-9_\-]{10,}\.""" +
+                    """[A-Za-z0-9_\-]{10,}\.""" +
+                    """[A-Za-z0-9_\-]{10,}\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """\b(?:sk-(?:proj-)?[A-Za-z0-9_\-]{20,}|""" +
+                    """gh[pousr]_[A-Za-z0-9]{20,}|""" +
+                    """github_pat_[A-Za-z0-9_]{20,}|""" +
+                    """xox[baprs]-[A-Za-z0-9\-]{10,}|""" +
+                    """AIza[A-Za-z0-9_\-]{20,}|""" +
+                    """AKIA[0-9A-Z]{16})\b"""
+            ), ""
+        )
         // :::note wala dabba kinara bhi kachcha na dikhe:
         // kinare wali line hati, andar ki baat bachi
         raw = raw.replace(
@@ -2159,7 +2187,14 @@ object JennaPersona {
         "pehle jaise nahi rahe", "pehle wale nahi rahe",
         "you have changed", "you've changed",
         "you are not the same anymore",
-        "तुम बदल गए हो", "पहले जैसे नहीं रहे"
+        "तुम बदल गए हो", "पहले जैसे नहीं रहे",
+        // Parwah-nahi wala ilzaam bhi wahi kadwa lecture
+        // hai — halki narazgi theek hai, yeh kabhi nahi
+        "tumhe meri parwah nahi", "meri parwah nahi hai",
+        "meri fikar nahi hai", "tumhe meri fikar nahi",
+        "care nahi karte tum", "you don't care about me",
+        "you dont care about me", "you do not care",
+        "तुम्हें मेरी परवाह नहीं", "मेरी फिक्र नहीं है"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2333,6 +2368,13 @@ object JennaPersona {
                 raw.contains("पैसे भेज दिए") ||
                     raw.contains("पेमेंट कर दिया") ->
                     "अच्छा 😊 एक काम निपट गया"
+                // Dawai/khana wali baat Devanagari me bhi —
+                // in par "हम्म, बताओ" thanda tha
+                raw.contains("दवाई ले ली") ||
+                    raw.contains("दवा ले ली") ->
+                    "अच्छा 😊 अब आराम कर लो, ठीक हो जाओगे"
+                raw.contains("खाना बना लिया") ->
+                    "वाह 😊 क्या बनाया है"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2833,6 +2875,13 @@ object JennaPersona {
             t.contains("paise bhej diye") ||
                 t.contains("payment kar diya") ->
                 "acha 😊 ek kaam nipat gaya"
+            // Dawai/khana wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("dawai le li") ||
+                t.contains("dawa le li") ->
+                "acha 😊 ab aaram kar lo, theek ho jaoge"
+            t.contains("khana bana liya") ->
+                "wah 😊 kya banaya hai"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
