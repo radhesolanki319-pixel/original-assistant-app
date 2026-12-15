@@ -7486,3 +7486,43 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 189. MyST/Typst/Org kinara leak + nakhre-attitude jaal (2026-12-15 05:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **MyST/Sphinx/Typst/Org kinare leak nahi:**
+  ```{note} fence line poori kati; :ref:`naam` sirf
+  naam; #strong[baat] saada baat; Org [[pata][naam]]
+  aur wiki [pata naam] naam + pata; LaTeX \href/\url/
+  \emph bhi wahi. Org/Typst-link niyam wiki/AsciiDoc
+  se pehle rakhe — warna woh inhe aadha kha kar
+  kinara chhod dete the (parakh me pakda).
+- **Nakhre/attitude lecture jaal me:** "nakhre mat
+  dikhao / attitude mat dikhao / bhaav mat khao /
+  akad / ghamand / khud ko kya samajhte" aur angrezi
+  "stop showing attitude" + Devanagari roop — chhoti
+  baat par pura natural jawab, lambe sawal par sirf
+  woh vaakya kat-ta hai, sahi jawab bacha.
+- **Train/ticket/exam fallback:** train/bus pakad li,
+  ticket mil gaya, exam/interview ho gaya +
+  Devanagari ट्रेन/टिकट/परीक्षा — garam jawab, thanda
+  "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(MyST fence, Sphinx ref, Typst strong/link, Org,
+wiki-ext, href/url/emph, aam bracket/pata suraksha,
+lecture chhoti/lambi/Devanagari, naye fallback).
+Saari 87 Kotlin files standalone kotlinc (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 815 classes, sirf purani warnings. Saaf key
+grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
