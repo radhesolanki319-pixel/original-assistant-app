@@ -531,8 +531,15 @@ class BrowserClickTool : Tool {
     override val rememberApproval = false
     override fun approvalSummary(argsJson: String): String {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
+        // Dabbe me asal page (naam + saaf pata) bhi —
+        // sirf host se user ko pata nahi chalta woh kis
+        // page par haan bol raha hai. Milta-julta pehla
+        // button lag sakta hai, woh bhi saaf likha hai.
         return "Browser me \"${text.take(200)}\" par click karu?" +
-            "\n\nPage: " + hostPin.capture(argsJson)
+            " (bilkul wahi naam na mile toh milta-julta pehla" +
+            " link/button lagega)" +
+            "\n\nPage: " + hostPin.capture(argsJson) +
+            "\n" + BrowserBridge.describe()
     }
 
     override suspend fun run(argsJson: String): String {
@@ -601,7 +608,10 @@ class BrowserTypeTool : Tool {
         }
         return "Browser form ke $where me yeh bharu" +
             (if (submit) " aur bhej du?" else "?") +
-            "\n\nPage: " + hostPin.capture(argsJson) + "\n\n" + value
+            " (dabba milte-julte naam/placeholder se chuna" +
+            " jata hai)" +
+            "\n\nPage: " + hostPin.capture(argsJson) +
+            "\n" + BrowserBridge.describe() + "\n\n" + value
     }
 
     override suspend fun run(argsJson: String): String {

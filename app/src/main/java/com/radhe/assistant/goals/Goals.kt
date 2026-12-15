@@ -32,6 +32,7 @@ data class Goal(
     val title: String,
     val detail: String,
     val done: Boolean,
+    val progress: Int = 0,
     val notes: List<String>,
     val createdAt: Long
 )
@@ -83,6 +84,9 @@ object GoalStore {
                             ?.contentOrNull ?: "").take(1000),
                         done = obj["done"]?.jsonPrimitive?.contentOrNull
                             ?.toBooleanStrictOrNull() ?: false,
+                        progress = (obj["progress"]?.jsonPrimitive
+                            ?.contentOrNull?.toIntOrNull() ?: 0)
+                            .coerceIn(0, 100),
                         notes = try {
                             obj["notes"]?.jsonArray
                                 ?.takeLast(MAX_NOTES)
@@ -139,6 +143,7 @@ object GoalStore {
                     put("title", goal.title)
                     put("detail", goal.detail)
                     put("done", goal.done)
+                    put("progress", goal.progress.coerceIn(0, 100))
                     put("notes", buildJsonArray {
                         goal.notes.takeLast(MAX_NOTES).forEach { add(
                             kotlinx.serialization.json.JsonPrimitive(it)
@@ -178,6 +183,7 @@ object GoalStore {
             title = cleanTitle,
             detail = detail.trim().take(1000),
             done = false,
+            progress = 0,
             notes = emptyList(),
             createdAt = System.currentTimeMillis()
         )
@@ -222,7 +228,31 @@ object GoalStore {
         val loaded = loadForChange(context) ?: return null
         val target = findIn(loaded, query) ?: return null
         val goals = loaded.map { goal ->
-            if (goal.id == target.id) goal.copy(done = true) else goal
+            if (goal.id == target.id) {
+                goal.copy(done = true, progress = 100)
+            } else {
+                goal
+            }
+        }
+        return if (save(context, goals)) {
+            goals.first { it.id == target.id }
+        } else {
+            null
+        }
+    }
+
+    /** Page ke + dabbe se pragati; 100 = pura. Id se, naam se nahi. */
+    @Synchronized
+    fun setProgress(context: Context, id: Long, pct: Int): Goal? {
+        val loaded = loadForChange(context) ?: return null
+        val target = loaded.firstOrNull { it.id == id } ?: return null
+        val clean = pct.coerceIn(0, 100)
+        val goals = loaded.map { goal ->
+            if (goal.id == target.id) {
+                goal.copy(progress = clean, done = clean >= 100)
+            } else {
+                goal
+            }
         }
         return if (save(context, goals)) {
             goals.first { it.id == target.id }

@@ -156,6 +156,11 @@ class SessionImportTool(
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
+    // Dabbe me jo dikha, wahi import hoga: file ka
+    // aakar+samay pin, run me badli file par mana.
+    @Volatile private var pinnedPath: String? = null
+    @Volatile private var pinnedStamp: String? = null
+
     override fun approvalSummary(argsJson: String): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
         val shown = if (path.length > 300) {
@@ -163,7 +168,80 @@ class SessionImportTool(
         } else {
             path
         }
-        return "Is file se purani baatcheet laani hai: $shown"
+        pinnedPath = null
+        pinnedStamp = null
+        val file = try {
+            workspace.resolve(path.trim())
+        } catch (ignored: Throwable) {
+            null
+        } ?: return "Is file se purani baatcheet laani hai: $shown" +
+            "\n\n(Raasta workspace ke bahar hai — import nahi hoga.)"
+        if (!file.exists() || file.isDirectory) {
+            return "Is file se purani baatcheet laani hai: $shown" +
+                "\n\n(File mili nahi — import nahi hoga.)"
+        }
+        if (file.length() > MAX_IMPORT_FILE_BYTES) {
+            return "Is file se purani baatcheet laani hai: $shown" +
+                "\n\n(File bahut badi hai, seema 5 MB — import nahi hoga.)"
+        }
+        pinnedPath = path.trim()
+        pinnedStamp = file.length().toString() + ":" +
+            file.lastModified().toString()
+        // Asal ginati dabbe me: header ke number par
+        // bharosa nahi, file padh kar gino (seema-band).
+        val preview = try {
+            val text = BoundedRead.fileText(
+                file, MAX_IMPORT_FILE_BYTES.toInt())
+            val root = org.json.JSONObject(text)
+            if (root.optString("format") !=
+                "original-assistant-chat-v1"
+            ) {
+                null
+            } else {
+                val arr = root.optJSONArray("sessions")
+                var messages = 0
+                val titles = mutableListOf<String>()
+                if (arr != null) {
+                    for (i in 0 until minOf(arr.length(), 100)) {
+                        val session = arr.optJSONObject(i)
+                            ?: continue
+                        val title = session.optString("title")
+                            .trim().take(60)
+                        if (title.isNotBlank() && titles.size < 3) {
+                            titles.add(title)
+                        }
+                        val msgs = session.optJSONArray("messages")
+                        if (msgs != null) {
+                            for (j in 0 until msgs.length()) {
+                                val role = msgs.optJSONObject(j)
+                                    ?.optString("role")
+                                if (role == "user" ||
+                                    role == "assistant"
+                                ) {
+                                    messages++
+                                }
+                            }
+                        }
+                    }
+                }
+                Triple(arr?.length() ?: 0, messages, titles)
+            }
+        } catch (ignored: Throwable) {
+            null
+        }
+        val sizeKb = (file.length() + 1023) / 1024
+        return if (preview == null) {
+            "Is file se purani baatcheet laani hai: $shown" +
+                " ($sizeKb KB)\n\nYeh is app ki baatcheet copy" +
+                " nahi lagti — haan par bhi import nahi hoga."
+        } else {
+            "Is file se purani baatcheet laani hai: $shown" +
+                " ($sizeKb KB)\n\n${preview.first} session, " +
+                "lagbhag ${preview.second} message aayenge." +
+                (if (preview.third.isEmpty()) "" else
+                    "\nNaam: " + preview.third.joinToString(", ")) +
+                "\nNaye session banenge; chalu chat nahi mitegi."
+        }
     }
 
     override suspend fun run(argsJson: String): String {
@@ -171,6 +249,17 @@ class SessionImportTool(
         if (path.isBlank()) return "path khaali hai — kaunsi file lau?"
         val file = workspace.resolve(path)
             ?: return "Raasta workspace ke bahar hai, mana hai: $path"
+        // Dabbe ke baad file badli ho toh purani haan par
+        // nayi file import nahi hogi — phir se poochho.
+        val stamp = pinnedStamp
+        if (pinnedPath == path && stamp != null &&
+            stamp != file.length().toString() + ":" +
+                file.lastModified().toString()
+        ) {
+            return "File dabbe ke baad badal gayi hai — " +
+                "import nahi hua, phir se bolo toh nayi file" +
+                " dikha kar poochhungi."
+        }
         if (!file.exists() || file.isDirectory) {
             return "File nahi mili: $path"
         }

@@ -3518,6 +3518,9 @@
       phone.querySelectorAll('.bottomtab').forEach(function (t) {
         t.classList.toggle('selected', t.getAttribute('data-tab') === name);
       });
+      if (name === 'goals' && window.__jennaRefreshGoals) {
+        try { window.__jennaRefreshGoals(); } catch (err) {}
+      }
     }
     phone.querySelectorAll('.bottomtab').forEach(function (t) {
       t.addEventListener('click', function (e) {
@@ -3639,6 +3642,9 @@
         e.stopPropagation();
         closeMenu();
         memoryPage.classList.add('open'); memoryPage.setAttribute('aria-hidden', 'false');
+        if (window.__jennaRefreshMemory) {
+          try { window.__jennaRefreshMemory(); } catch (err) {}
+        }
       });
       memoryPage.querySelector('.memoryback').addEventListener('click', function (e) {
         e.stopPropagation();
@@ -3653,6 +3659,16 @@
         });
         item.querySelector('.memdelete').addEventListener('click', function (e) {
           e.stopPropagation();
+          /* Asal app me peeche se bhi mitna chahiye —
+             sirf screen se hatana jhooth hota tha. */
+          if (window.JennaBridge && JennaBridge.deleteMemory &&
+              item._memText) {
+            var out = '';
+            try { out = JennaBridge.deleteMemory(item._memKind || 'memory', item._memText); } catch (err) {}
+            if (out) { renderMemory(out); }
+            else { item.classList.remove('showdelete'); }
+            return;
+          }
           item.remove();
         });
       }
@@ -3660,17 +3676,104 @@
       memoryPage.addEventListener('click', function () {
         memoryPage.querySelectorAll('.memitem').forEach(function (i) { i.classList.remove('showdelete'); });
       });
+      function renderMemory(json) {
+        var list;
+        try { list = JSON.parse(json); } catch (err) { return; }
+        if (!Array.isArray(list)) return;
+        var box = memoryPage.querySelector('.memlist');
+        box.querySelectorAll('.memitem').forEach(function (i) { i.remove(); });
+        if (!list.length) {
+          var empty = document.createElement('div');
+          empty.className = 'memitem';
+          empty.innerHTML = '<span class="powicon">&#129504;</span><span class="powtext"><h3>Nothing saved yet</h3><p>Tell Jenna in chat and she will save it here.</p></span>';
+          box.appendChild(empty);
+          return;
+        }
+        list.forEach(function (m) {
+          var div = document.createElement('div');
+          div.className = 'memitem';
+          div._memKind = m.kind || 'memory';
+          div._memText = m.text || '';
+          div.innerHTML = '<span class="powicon"></span><span class="powtext"><h3></h3><p></p></span><button class="memdots" type="button" aria-label="More options">&bull;&bull;&bull;</button><button class="memdelete" type="button">Delete</button>';
+          div.querySelector('.powicon').textContent =
+            div._memKind === 'user' ? '\u{1F464}' : '\u{1F9E0}';
+          div.querySelector('h3').textContent =
+            div._memText.length > 42 ?
+              div._memText.slice(0, 42) + '\u2026' : div._memText;
+          div.querySelector('p').textContent = div._memText;
+          box.appendChild(div);
+          wireMemItem(div);
+        });
+      }
+      window.__jennaRefreshMemory = function () {
+        if (window.JennaBridge && JennaBridge.memoryData) {
+          try { renderMemory(JennaBridge.memoryData()); } catch (err) {}
+        }
+      };
+      window.__jennaRefreshMemory();
       var addMem = memoryPage.querySelector('.addmemory');
-      var memCount = 0;
+      var memOverlay = document.createElement('div');
+      memOverlay.className = 'spaceoverlay memoverlay';
+      memOverlay.setAttribute('aria-hidden', 'true');
+      memOverlay.innerHTML =
+        '<div class="spacesheet" role="dialog" aria-label="Add memory">' +
+        '<h3>Add memory</h3><div class="spacesheetsub">Write one thing Jenna should remember.</div>' +
+        '<span class="spacelabel">Memory</span>' +
+        '<input class="spaceinput meminput" type="text" maxlength="200" placeholder="One short line" autocomplete="off">' +
+        '<div class="spaceerror memerror" role="alert"></div>' +
+        '<div class="spaceactions"><button class="spacecancel memcancel" type="button">Cancel</button>' +
+        '<button class="spacecreate memcreate" type="button">Save</button></div></div>';
+      phone.appendChild(memOverlay);
+      var memInput = memOverlay.querySelector('.meminput');
+      var memError = memOverlay.querySelector('.memerror');
+      function closeMemSheet() {
+        memOverlay.classList.remove('open');
+        memOverlay.setAttribute('aria-hidden', 'true');
+      }
+      function saveMemory() {
+        var text = memInput.value.replace(/\s+/g, ' ').trim();
+        if (!text) { memError.textContent = 'Write something first.'; memInput.focus(); return; }
+        if (window.JennaBridge && JennaBridge.addMemory) {
+          var out = '';
+          try { out = JennaBridge.addMemory(text); } catch (err) {}
+          if (!out) {
+            memError.textContent = 'Yeh save nahi ho payi. Password/key jaisi baat yaad me nahi rakhti.';
+            return;
+          }
+          renderMemory(out);
+        } else {
+          var div = document.createElement('div');
+          div.className = 'memitem';
+          div.innerHTML = '<span class="powicon">&#129504;</span><span class="powtext"><h3></h3><p></p></span><button class="memdots" type="button" aria-label="More options">&bull;&bull;&bull;</button><button class="memdelete" type="button">Delete</button>';
+          div.querySelector('h3').textContent = text.length > 42 ? text.slice(0, 42) + '\u2026' : text;
+          div.querySelector('p').textContent = text;
+          memoryPage.querySelector('.memlist').appendChild(div);
+          wireMemItem(div);
+        }
+        memInput.value = '';
+        memError.textContent = '';
+        closeMemSheet();
+      }
       addMem.addEventListener('click', function (e) {
         e.stopPropagation();
-        memCount++;
-        var div = document.createElement('div');
-        div.className = 'memitem';
-        div.innerHTML = '<span class="powicon">&#129504;</span><span class="powtext"><h3>New memory</h3><p>Tell Jenna in chat and she will save it here.</p></span><button class="memdots" type="button" aria-label="More options">&bull;&bull;&bull;</button><button class="memdelete" type="button">Delete</button>';
-        memoryPage.querySelector('.memlist').appendChild(div);
-        wireMemItem(div);
-        div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        memError.textContent = '';
+        memOverlay.classList.add('open');
+        memOverlay.setAttribute('aria-hidden', 'false');
+        setTimeout(function () { memInput.focus(); }, 60);
+      });
+      memOverlay.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (e.target === memOverlay) closeMemSheet();
+      });
+      memOverlay.querySelector('.memcancel').addEventListener('click', function (e) {
+        e.stopPropagation(); closeMemSheet();
+      });
+      memOverlay.querySelector('.memcreate').addEventListener('click', function (e) {
+        e.stopPropagation(); saveMemory();
+      });
+      memInput.addEventListener('click', function (e) { e.stopPropagation(); });
+      memInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); saveMemory(); }
       });
     }
 
@@ -3848,6 +3951,15 @@
         plus.addEventListener('click', function (e) {
           e.stopPropagation();
           var pct = Math.min(100, currentPct() + 10);
+          if (window.JennaBridge && JennaBridge.setGoalProgress &&
+              card._goalId) {
+            var out = '';
+            try { out = JennaBridge.setGoalProgress(card._goalId, pct); } catch (err) {}
+            if (out && window.__jennaRenderGoals) {
+              window.__jennaRenderGoals(out);
+            }
+            return;
+          }
           var pctEl = card.querySelector('.goalpct');
           var fill = card.querySelector('.goalfill');
           var status = card.querySelector('.goalstatus');
@@ -3901,6 +4013,47 @@
           if (e.key === 'Enter') { e.preventDefault(); createGoal(); }
         });
       });
+      function renderGoals(json) {
+        var list;
+        try { list = JSON.parse(json); } catch (err) { return; }
+        if (!Array.isArray(list)) return;
+        goalsPage.querySelectorAll('.goalcard').forEach(function (c) { c.remove(); });
+        if (!list.length) {
+          var empty = document.createElement('div');
+          empty.className = 'goalcard';
+          empty.innerHTML = '<div class="goalhead"><div class="goalicon">&#127919;</div><div><h3>No goals yet</h3><p>Tap + New goal and Jenna will keep track with you.</p></div></div>';
+          newGoalBar.insertAdjacentElement('afterend', empty);
+          return;
+        }
+        var anchor = newGoalBar;
+        list.forEach(function (g) {
+          var pct = g.done ? 100 : Math.max(0, Math.min(100, g.progress || 0));
+          var card = document.createElement('div');
+          card.className = 'goalcard';
+          card._goalId = g.id;
+          card.innerHTML =
+            '<div class="goalhead"><div class="goalicon">&#127919;</div><div><h3></h3><p></p></div></div>' +
+            '<div class="goalmeta"><span class="goalstatus"></span><span class="goalpct"></span></div>' +
+            '<div class="goalbar"><div class="goalfill"></div></div>';
+          card.querySelector('h3').textContent = g.title || '';
+          card.querySelector('p').textContent =
+            g.lastNote || g.detail || 'Jenna will keep track with you.';
+          card.querySelector('.goalstatus').textContent =
+            pct >= 100 ? 'Completed' : (pct > 0 ? 'In progress' : 'Just started');
+          card.querySelector('.goalpct').textContent = pct + '%';
+          card.querySelector('.goalfill').style.width = pct + '%';
+          anchor.insertAdjacentElement('afterend', card);
+          anchor = card;
+          bindGoalCard(card);
+        });
+      }
+      window.__jennaRenderGoals = renderGoals;
+      window.__jennaRefreshGoals = function () {
+        if (window.JennaBridge && JennaBridge.goalsData) {
+          try { renderGoals(JennaBridge.goalsData()); } catch (err) {}
+        }
+      };
+      window.__jennaRefreshGoals();
       function createGoal() {
         var name = goalNameInput.value.replace(/\s+/g, ' ').trim();
         var desc = goalDescInput.value.replace(/\s+/g, ' ').trim();
@@ -3912,6 +4065,21 @@
         if (duplicate) {
           goalError.textContent = 'This goal already exists. Pick another name.';
           goalNameInput.focus(); goalNameInput.select(); return;
+        }
+        if (window.JennaBridge && JennaBridge.addGoal) {
+          var out = '';
+          try { out = JennaBridge.addGoal(name, desc); } catch (err) {}
+          if (!out) {
+            goalError.textContent = 'Goal save nahi ho paya. Dobara try karo.';
+            return;
+          }
+          renderGoals(out);
+          goalNameInput.value = '';
+          goalDescInput.value = '';
+          goalError.textContent = '';
+          closeGoalSheet();
+          if (goalsScroll) goalsScroll.scrollTop = 0;
+          return;
         }
         var card = document.createElement('div');
         card.className = 'goalcard newgoal';
@@ -6810,13 +6978,55 @@
              t.indexOf('phone ki haalat') > -1 || t.indexOf('phone haalat') > -1 ||
              t.indexOf('storage kitna') > -1 || t.indexOf('ram kitni') > -1;
     }
+    function phoneStatusData() {
+      if (window.JennaBridge && JennaBridge.phoneStatus) {
+        try {
+          var d = JSON.parse(JennaBridge.phoneStatus());
+          if (d && typeof d.battery === 'number') return d;
+        } catch (err) {}
+      }
+      return null;
+    }
+    function gb(bytes) {
+      var v = bytes / 1073741824;
+      return (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' GB';
+    }
     function makePhoneStatus() {
-      var rows = [
-        { name: 'Battery', val: '78% \u00B7 Not charging', pct: 78 },
-        { name: 'Storage', val: '96 GB of 256 GB', pct: 38 },
-        { name: 'RAM', val: '5.2 GB of 12 GB', pct: 43 },
-        { name: 'Network', val: 'Jio 5G \u00B7 Signal strong', pct: 86 }
-      ];
+      var real = phoneStatusData();
+      var rows;
+      var bigPct = '78%';
+      if (real) {
+        var bp = real.battery >= 0 ? real.battery : 0;
+        bigPct = real.battery >= 0 ? bp + '%' : '--';
+        var sp = real.storageTotal > 0 ?
+          Math.round(real.storageUsed * 100 / real.storageTotal) : 0;
+        var rp = real.ramTotal > 0 ?
+          Math.round(real.ramUsed * 100 / real.ramTotal) : 0;
+        rows = [
+          { name: 'Battery',
+            val: (real.battery >= 0 ? bp + '%' : 'Pata nahi') +
+              ' \u00B7 ' + (real.charging ? 'Charging' : 'Not charging'),
+            pct: bp },
+          { name: 'Storage',
+            val: gb(real.storageUsed) + ' of ' + gb(real.storageTotal),
+            pct: sp },
+          { name: 'RAM',
+            val: gb(real.ramUsed) + ' of ' + gb(real.ramTotal),
+            pct: rp },
+          { name: 'Network', val: real.network || 'Offline',
+            pct: real.network && real.network !== 'Offline' ? 100 : 0 }
+        ];
+        if (real.systemSaver) {
+          rows.push({ name: 'System battery saver', val: 'On', pct: 100 });
+        }
+      } else {
+        rows = [
+          { name: 'Battery', val: '78% \u00B7 Not charging', pct: 78 },
+          { name: 'Storage', val: '96 GB of 256 GB', pct: 38 },
+          { name: 'RAM', val: '5.2 GB of 12 GB', pct: 43 },
+          { name: 'Network', val: 'Jio 5G \u00B7 Signal strong', pct: 86 }
+        ];
+      }
       var wrap = document.createElement('div'); wrap.className = 'phonestatus';
       var head = document.createElement('div'); head.className = 'pshead';
       var icon = document.createElement('div'); icon.className = 'psicon';
@@ -6828,7 +7038,7 @@
       sub.textContent = 'Phone ki haalat, ek jagah';
       meta.appendChild(title); meta.appendChild(sub);
       var big = document.createElement('div'); big.className = 'psbig';
-      var bigAmt = document.createElement('b'); bigAmt.textContent = '78%';
+      var bigAmt = document.createElement('b'); bigAmt.textContent = bigPct;
       var bigLab = document.createElement('span'); bigLab.textContent = 'Battery';
       big.appendChild(bigAmt); big.appendChild(bigLab);
       head.appendChild(icon); head.appendChild(meta); head.appendChild(big);
@@ -6851,7 +7061,11 @@
       status.setAttribute('aria-live', 'polite');
       btn.addEventListener('click', function (e) {
         e.stopPropagation();
-        status.textContent = '\u2713 Just checked \u00B7 sab theek hai';
+        /* Asal app me dobara asal haalat padho. */
+        var fresh = makePhoneStatus();
+        if (wrap.parentNode) wrap.parentNode.replaceChild(fresh, wrap);
+        var st = fresh.querySelector('.psstatus');
+        if (st) st.textContent = '\u2713 Just checked';
       });
       wrap.appendChild(btn); wrap.appendChild(status);
       return wrap;
@@ -7645,8 +7859,36 @@
     var saverRow = phone.querySelector('.batterysaverrow');
     var saverBox = phone.querySelector('.batterysaverbox');
     phone._batterySaverOn = false;
+    function paintSaverBox() {
+      if (!saverBox) return;
+      var d = phoneStatusData();
+      if (d && d.battery >= 0) {
+        var t = saverBox.querySelector('.bstitle');
+        if (t) t.textContent = 'Battery ' + d.battery + '%';
+        var fill = saverBox.querySelector('.bsfill');
+        if (fill) fill.style.width = d.battery + '%';
+      }
+      /* Jhoothe daave hatao: asal app me sirf chamak
+         kam hoti hai, background kaam band nahi hota
+         aur +2 hours ka koi saboot nahi. */
+      if (window.JennaBridge && JennaBridge.phoneStatus) {
+        var sub = saverBox.querySelector('.bssub');
+        if (sub) sub.textContent = 'Saver on \u00B7 glow reduced';
+        var save = saverBox.querySelector('.bssave');
+        if (save) save.style.display = 'none';
+        saverBox.querySelectorAll('.bsline').forEach(function (line) {
+          if (line.textContent.indexOf('Background work') > -1) {
+            line.style.display = 'none';
+          }
+        });
+      }
+    }
     function setBatterySaver(on) {
       phone._batterySaverOn = on;
+      if (window.JennaBridge && JennaBridge.setBatterySaverOn) {
+        try { JennaBridge.setBatterySaverOn(on); } catch (err) {}
+      }
+      paintSaverBox();
       phone.classList.toggle('batterysaver', on);
       if (saverRow) {
         saverRow.querySelector('.batterysaverswitch').classList.toggle('on', on);
@@ -7663,6 +7905,13 @@
         e.stopPropagation();
         setBatterySaver(!phone._batterySaverOn);
       });
+      /* Stored chunav wapas lao — restart par gayab nahi. */
+      if (window.JennaBridge && JennaBridge.batterySaverOn) {
+        try {
+          if (JennaBridge.batterySaverOn()) setBatterySaver(true);
+          else paintSaverBox();
+        } catch (err) {}
+      }
     }
     function isBatterySaver(text) {
       var t = text.toLowerCase();
@@ -9243,11 +9492,20 @@
       psBtn.addEventListener('click', function (e) {
         e.stopPropagation();
         var willOpen = !psBox.classList.contains('open');
-        if (willOpen && !psBox.firstChild) psBox.appendChild(makePhoneStatus());
+        if (willOpen) {
+          psBox.innerHTML = '';
+          psBox.appendChild(makePhoneStatus());
+          var d = phoneStatusData();
+          var val = psBtn.querySelector('.setval');
+          if (d && val && d.battery >= 0) val.textContent = d.battery + '%';
+        }
         psBox.classList.toggle('open', willOpen);
         psBox.setAttribute('aria-hidden', willOpen ? 'false' : 'true');
         psBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
       });
+      var d0 = phoneStatusData();
+      var v0 = psBtn.querySelector('.setval');
+      if (d0 && v0 && d0.battery >= 0) v0.textContent = d0.battery + '%';
       if (location.hash === '#phonestatus') {
         if (setPage) { setPage.classList.add('open'); setPage.setAttribute('aria-hidden', 'false'); }
         psBtn.click();

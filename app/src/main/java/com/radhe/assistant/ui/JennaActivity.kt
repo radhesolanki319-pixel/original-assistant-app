@@ -1410,6 +1410,233 @@ class JennaActivity : Activity() {
                 false
             }
         }
+
+        // ---- Goals / Memory / Phone status: asal data ----
+        // Pehle yeh page namuna data dikhate the (nakli %,
+        // nakli yaadein, battery hamesha 78%). Ab bridge ho
+        // toh asal store; bina bridge wala design namuna
+        // waisa ka waisa rehta hai.
+
+        private fun goalsJson(): String {
+            val arr = JSONArray()
+            for (goal in com.radhe.assistant.goals.GoalStore
+                .load(this@JennaActivity)) {
+                arr.put(JSONObject()
+                    .put("id", goal.id.toString())
+                    .put("title", goal.title)
+                    .put("detail", goal.detail)
+                    .put("done", goal.done)
+                    .put("progress",
+                        if (goal.done) 100 else goal.progress)
+                    .put("lastNote", goal.notes.lastOrNull() ?: ""))
+            }
+            return arr.toString()
+        }
+
+        @JavascriptInterface
+        fun goalsData(): String = try {
+            goalsJson()
+        } catch (ignored: Throwable) {
+            "[]"
+        }
+
+        @JavascriptInterface
+        fun addGoal(title: String?, detail: String?): String {
+            return try {
+                val cleanTitle = title.orEmpty().trim()
+                val cleanDetail = detail.orEmpty().trim()
+                if (cleanTitle.isBlank() ||
+                    com.radhe.assistant.core.SecretGuard
+                        .looksSecret(cleanTitle + " " + cleanDetail)
+                ) {
+                    ""
+                } else if (com.radhe.assistant.goals.GoalStore.add(
+                        this@JennaActivity, cleanTitle, cleanDetail
+                    ) == null
+                ) {
+                    ""
+                } else {
+                    goalsJson()
+                }
+            } catch (ignored: Throwable) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun setGoalProgress(id: String?, pct: Int): String {
+            return try {
+                val goalId = id?.trim()?.toLongOrNull() ?: return ""
+                if (com.radhe.assistant.goals.GoalStore.setProgress(
+                        this@JennaActivity, goalId, pct
+                    ) == null
+                ) {
+                    ""
+                } else {
+                    goalsJson()
+                }
+            } catch (ignored: Throwable) {
+                ""
+            }
+        }
+
+        private fun memoryJson(): String {
+            val memory = AssistantApp.from(this@JennaActivity).memory
+            val arr = JSONArray()
+            for ((kind, notes) in listOf(
+                com.radhe.assistant.memory.MemoryFiles.KIND_USER to
+                    memory.notes(
+                        com.radhe.assistant.memory.MemoryFiles.KIND_USER),
+                com.radhe.assistant.memory.MemoryFiles.KIND_MEMORY to
+                    memory.notes(
+                        com.radhe.assistant.memory.MemoryFiles.KIND_MEMORY)
+            )) {
+                for (note in notes) {
+                    arr.put(JSONObject()
+                        .put("kind", kind).put("text", note))
+                }
+            }
+            return arr.toString()
+        }
+
+        @JavascriptInterface
+        fun memoryData(): String = try {
+            memoryJson()
+        } catch (ignored: Throwable) {
+            "[]"
+        }
+
+        @JavascriptInterface
+        fun addMemory(text: String?): String {
+            return try {
+                val result = AssistantApp.from(this@JennaActivity)
+                    .memory.appendNote(
+                        com.radhe.assistant.memory.MemoryFiles
+                            .KIND_MEMORY,
+                        text.orEmpty()
+                    )
+                if (result == "Yaad me rakh liya." ||
+                    result == "Yeh baat pehle se yaad me hai."
+                ) {
+                    memoryJson()
+                } else {
+                    ""
+                }
+            } catch (ignored: Throwable) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun deleteMemory(kind: String?, text: String?): String {
+            return try {
+                val cleanKind = if (kind ==
+                    com.radhe.assistant.memory.MemoryFiles.KIND_USER
+                ) {
+                    com.radhe.assistant.memory.MemoryFiles.KIND_USER
+                } else {
+                    com.radhe.assistant.memory.MemoryFiles.KIND_MEMORY
+                }
+                if (AssistantApp.from(this@JennaActivity).memory
+                        .removeNote(cleanKind, text.orEmpty())
+                ) {
+                    memoryJson()
+                } else {
+                    ""
+                }
+            } catch (ignored: Throwable) {
+                ""
+            }
+        }
+
+        /**
+         * Asal phone haalat JSON me: battery %, charge,
+         * storage, RAM, network tarah, system saver.
+         * Operator/signal ke liye telephony anumati chahiye,
+         * woh andaza nahi lagaya jata.
+         */
+        @JavascriptInterface
+        fun phoneStatus(): String = try {
+            val ctx = this@JennaActivity
+            val intent = ctx.registerReceiver(
+                null,
+                android.content.IntentFilter(
+                    android.content.Intent.ACTION_BATTERY_CHANGED)
+            )
+            val level = intent?.getIntExtra(
+                android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(
+                android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val status = intent?.getIntExtra(
+                android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val battery = if (level >= 0 && scale > 0) {
+                level * 100 / scale
+            } else {
+                -1
+            }
+            val charging = status ==
+                android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == android.os.BatteryManager.BATTERY_STATUS_FULL
+            val stat = android.os.StatFs(ctx.filesDir.absolutePath)
+            val storageTotal = stat.totalBytes
+            val storageUsed = storageTotal - stat.availableBytes
+            val am = ctx.getSystemService(
+                android.content.Context.ACTIVITY_SERVICE)
+                as? android.app.ActivityManager
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            val cm = ctx.getSystemService(
+                android.content.Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            val caps = try {
+                cm?.getNetworkCapabilities(cm.activeNetwork)
+            } catch (ignored: Throwable) {
+                null
+            }
+            val network = when {
+                caps == null -> "Offline"
+                caps.hasTransport(
+                    android.net.NetworkCapabilities.TRANSPORT_WIFI) ->
+                    "Wi-Fi"
+                caps.hasTransport(
+                    android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                    "Mobile data"
+                caps.hasTransport(
+                    android.net.NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                    "Ethernet"
+                else -> "Connected"
+            }
+            val pm = ctx.getSystemService(
+                android.content.Context.POWER_SERVICE)
+                as? android.os.PowerManager
+            JSONObject()
+                .put("battery", battery)
+                .put("charging", charging)
+                .put("storageUsed", storageUsed)
+                .put("storageTotal", storageTotal)
+                .put("ramUsed", memInfo.totalMem - memInfo.availMem)
+                .put("ramTotal", memInfo.totalMem)
+                .put("network", network)
+                .put("systemSaver", pm?.isPowerSaveMode ?: false)
+                .toString()
+        } catch (ignored: Throwable) {
+            "{}"
+        }
+
+        @JavascriptInterface
+        fun batterySaverOn(): Boolean = try {
+            AssistantApp.from(this@JennaActivity).settings.batterySaver
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        @JavascriptInterface
+        fun setBatterySaverOn(on: Boolean): Boolean = try {
+            AssistantApp.from(this@JennaActivity).settings.batterySaver = on
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
     }
 
     private fun sendLockedInternal(text: String?, imageBase64: String?) {

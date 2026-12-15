@@ -522,6 +522,13 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_VOICE_REPLY, false)
         set(value) { prefs.edit().putBoolean(KEY_VOICE_REPLY, value).apply() }
 
+    /** Battery saver (app ki chamak kam); stored chunav bacha rehta hai. */
+    var batterySaver: Boolean
+        get() = prefs.getBoolean(KEY_BATTERY_SAVER, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BATTERY_SAVER, value).apply()
+        }
+
     /**
      * Background review: har jawab ke baad peeche chhota model
      * pakki baat/seekh nikal kar yaad me rakhe. Default chalu;
@@ -900,6 +907,7 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEGRAM_OFFSET = "telegram_offset"
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
         private const val KEY_VOICE_REPLY = "voice_reply"
+        private const val KEY_BATTERY_SAVER = "battery_saver"
         private const val KEY_SKIN = "skin_id"
         private const val KEY_PERSONA = "persona_instruction"
         private const val KEY_BACKGROUND_REVIEW = "background_review"

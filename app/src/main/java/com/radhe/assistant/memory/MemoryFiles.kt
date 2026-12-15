@@ -105,6 +105,55 @@ class MemoryFiles(context: Context) {
         } }
     }
 
+    /** Page ke liye ek file ki baatein (taaza aakhir me). */
+    fun notes(kind: String): List<String> = try {
+        val file = fileFor(kind)
+        if (!file.exists()) {
+            emptyList()
+        } else {
+            BoundedRead.fileTailText(file, 262_144)
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.startsWith("- ") }
+                .map { it.removePrefix("- ").trim() }
+                .filter { it.isNotBlank() }
+                .toList().takeLast(100)
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    /** Ek baat asal me mitao; baaki file waisi ki waisi. */
+    fun removeNote(kind: String, note: String): Boolean {
+        val clean = note.trim().replace(Regex("\\s+"), " ")
+        if (clean.isBlank()) return false
+        return synchronized(LOCK) { try {
+            val file = fileFor(kind)
+            if (!file.exists()) {
+                false
+            } else {
+                val lines = BoundedRead.fileTailText(file, 524_288)
+                    .lines()
+                var removed = false
+                val kept = lines.filter { line ->
+                    if (!removed && line.trim() == "- $clean") {
+                        removed = true
+                        false
+                    } else {
+                        true
+                    }
+                }
+                removed && AtomicWrite.text(
+                    file,
+                    kept.joinToString("\n").trimEnd() +
+                        if (kept.any { it.isNotBlank() }) "\n" else ""
+                )
+            }
+        } catch (ignored: Throwable) {
+            false
+        } }
+    }
+
     /** Dono files me shabdon ki khoj — milti lines wapas. */
     fun search(term: String, limit: Int = 10): List<String> {
         val needle = term.trim().lowercase()

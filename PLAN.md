@@ -8926,3 +8926,63 @@ attach asal picker.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§219 fix agle bade
 build me jayenge.
+
+## 220. Goals/Memory/Phone-status asal + dabba jaankari (2026-12-15 22:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(Goals/Memory naksha + battery/dabba), pakke bug code
+se jaanch kar theek kiye.
+
+- **Goals page asal:** pehle 4 namuna goal (65/40/20/
+  55%) aur + dabba sirf screen par badhta tha, restart
+  par sab gayab. Ab Goal me `progress` field (purani
+  goals.json waisi chalegi), bridge goalsData/addGoal/
+  setGoalProgress (rahasya jaanch samet), page asal
+  store se banta hai, khulne par taaza. Khaali ho toh
+  imaandar "No goals yet" card. Bina bridge namuna waisa.
+- **Memory page asal:** 7 namuna yaadein (bike service
+  kal 8:30 wali line samet) asal app me dikhti thi,
+  Delete sirf screen se hatata tha, Add nakli card
+  jodta tha. Ab MemoryFiles.notes/removeNote (atomic,
+  baaki file surakshit), bridge memoryData/addMemory/
+  deleteMemory, Add par asal input sheet (goal sheet
+  wali hi look), save fail par imaandar wajah. Khaali
+  ho toh "Nothing saved yet".
+- **Phone status asal:** battery hamesha 78%, storage/
+  RAM/network sab namuna, Refresh nakli tha. Ab bridge
+  phoneStatus() asal battery/charge/storage/RAM/
+  network-tarah/system-saver deta hai (operator/signal
+  ka andaza nahi — telephony anumati chahiye), Settings
+  kataar aur saver box me asal %, khulne/Refresh par
+  dobara padhta hai.
+- **Battery saver imaandar + yaad:** switch restart par
+  bhool jata tha, "+2 hours / background work paused /
+  phone stays cool" jhoothe daave the. Ab chunav stored
+  setting me bachta hai; asal app me daave hate, sirf
+  glow-reduced asal baat rehti hai.
+- **browser_click/type dabba:** sirf host dikhta tha;
+  ab asal page naam + saaf pata (describe) aur
+  milta-julta pehla button/dabba lag sakta hai, yeh
+  saaf likha hai.
+- **session_import dabba:** sirf raasta dikhta tha,
+  kharab/khaali file par bhi haan maangi jati thi. Ab
+  file padh kar asal session/message ginati + pehle
+  naam + size dabbe me, kharab file par saaf "import
+  nahi hoga", aur file ka aakar+samay pin — dabbe ke
+  baad file badle toh purani haan par import mana.
+
+**Jaanch:** saari 87 Kotlin files standalone compiler
+(JDK 21, -Xmx2560m, android-34, .compile-jars) compile
+— error 0, sirf purani warnings. HTML script node
+--check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): attach asal
+picker, screen_* dabbe me foreground app, browser
+click/type asal manzil (async preflight), Powers
+Goals/Memory kataar.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§220 fix agle bade
+build me jayenge.
