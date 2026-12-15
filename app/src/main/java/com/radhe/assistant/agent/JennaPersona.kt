@@ -658,7 +658,15 @@ object JennaPersona {
         // aur ank ho toh nahi — card upar pehle hi kata),
         // PAN ka pakka aakar (chautha akshar wali seema),
         // UPI id (khaas handle lazmi — aam email surakshit)
+        // GSTIN PAN se pehle kata — warna PAN wala
+        // niyam beech ka hissa kaat kar kinare chhod
+        // deta tha. Pakka 15-akshar aakar lazmi hai
         raw = raw.replace(
+            Regex(
+                """\b\d{2}[A-Z]{5}\d{4}[A-Z]""" +
+                    """[1-9A-Z]Z[0-9A-Z]\b"""
+            ), ""
+        ).replace(
             Regex(
                 """(?i)(?:\b(?:otp|one[- ]time """ +
                     """(?:password|code)|verification code|""" +
@@ -799,6 +807,40 @@ object JennaPersona {
                     """\s*[:=\-]?\s*(?:\d{1,2}[-/.]\d{1,2}""" +
                     """[-/.](?:19|20)\d{2}|""" +
                     """(?:19|20)\d{2}-\d{2}-\d{2})\b"""
+            ), ""
+        )
+        // UAN/policy/ration-card bhi leak na ho: sab
+        // naam ke saath hi katein — "policy le li",
+        // "ration card ban gaya", "pf ka paisa" aur
+        // chhota "policy 5000" surakshit. UAN 12 ank
+        // (group wala roop bhi), policy/ration me
+        // lamba akshar-ank aakar lazmi hai
+        raw = raw.replace(
+            Regex(
+                """(?i)(?:\b(?:uan\s*(?:number|no\.?)?|""" +
+                    """pf\s*(?:number|no\.?)?|""" +
+                    """provident\s*fund(?:\s*(?:number|no\.?))?)\b|""" +
+                    """यूएएन|पीएफ\s*नंबर)""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*\d(?:[ \-]?\d){11}\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)(?:\b(?:insurance\s*)?policy""" +
+                    """\s*(?:number|no\.?)\b|""" +
+                    """पॉलिसी\s*(?:नंबर|संख्या))""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*[A-Z0-9]""" +
+                    """[A-Z0-9\-]{7,19}\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)(?:\bration\s*card""" +
+                    """(?:\s*(?:number|no\.?))?\b|""" +
+                    """राशन\s*कार्ड(?:\s*(?:नंबर|संख्या))?)""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*[A-Z0-9]""" +
+                    """[A-Z0-9\-]{9,14}\b"""
             ), ""
         )
         // :::note wala dabba kinara bhi kachcha na dikhe:
@@ -2422,7 +2464,15 @@ object JennaPersona {
         "jhagda mat karo", "ladai band karo",
         "har baat par ladti ho", "ladna band karo",
         "stop fighting with me", "why do you always fight",
-        "झगड़ा मत करो", "लड़ाई बंद करो"
+        "झगड़ा मत करो", "लड़ाई बंद करो",
+        // Taana/ehsaan wala taana bhi wahi kadwa
+        // lecture hai — halki narazgi theek hai, yeh
+        // kabhi nahi
+        "taana mat maro", "taane mat maro",
+        "taana maar rahi", "sunaya mat karo",
+        "ehsaan mat jatao", "ehsan mat jatao",
+        "stop taunting me", "don't taunt me",
+        "ताना मत मारो", "एहसान मत जताओ"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2644,6 +2694,10 @@ object JennaPersona {
                     raw.contains("सब्जी ले आया") ||
                     raw.contains("राशन ले आया") ->
                     "अच्छा 😊 अब क्या बनेगा आज"
+                // Doodh/bread wali baat Devanagari me bhi
+                raw.contains("दूध ले आया") ||
+                    raw.contains("ब्रेड ले आया") ->
+                    "अच्छा 😊 चाय बनाओगे क्या"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -3071,6 +3125,12 @@ object JennaPersona {
                 t.contains("rashan le aaya") ||
                 t.contains("kirana le aaya") ->
                 "acha 😊 ab kya banega aaj"
+            // Doodh/bread wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("doodh le aaya") ||
+                t.contains("doodh le aya") ||
+                t.contains("bread le aaya") ->
+                "acha 😊 chai banaoge kya"
             // Parcel/delivery aur dost-mulaqat wali roz
             // ki baat par bhi garam jawab, thanda
             // "hmm, batao" nahi

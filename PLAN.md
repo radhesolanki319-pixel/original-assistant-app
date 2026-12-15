@@ -8083,3 +8083,46 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 202. GSTIN/UAN/policy/ration leak + taana jaal (2026-12-15 12:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **GSTIN/UAN/policy/ration leak nahi:** GSTIN ka
+  pakka 15-akshar aakar PAN wale niyam se pehle
+  kata (warna beech ka PAN kat kar kinare bach
+  jate the), naam ke saath UAN/PF ke 12 ank (group
+  wala roop + Devanagari bhi), policy number aur
+  ration card number ka lamba akshar-ank aakar
+  kata. Bina number wali aam baat surakshit:
+  "policy le li", "policy 5000 ki hai", "ration
+  card ban gaya", "pf ka paisa", "gstin ban gaya".
+  Antigravity (agy) ki koshish headless permission
+  par ruki, kaam khud ke audit par hua.
+- **Taana/ehsaan lecture jaal me:** "taana mat
+  maro / sunaya mat karo / ehsaan mat jatao" aur
+  angrezi "stop taunting me" + Devanagari roop —
+  chhoti baat par pura natural jawab, lambe sawal
+  par sirf woh vaakya kat-ta hai, sahi jawab bacha.
+- **Doodh/bread fallback:** doodh/bread le aaya +
+  Devanagari दूध/ब्रेड ले आया — garam jawab,
+  thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 19/19 pass
+(GSTIN, UAN teen roop, policy dono lipi, ration
+dono lipi, policy/ration/pf/gstin suraksha,
+lecture chhoti/lambi/Devanagari, naye fallback
+dono lipi, purana Obsidian namuna). Saari 87
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+815 classes, sirf purani warnings, koi error
+nahi. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
