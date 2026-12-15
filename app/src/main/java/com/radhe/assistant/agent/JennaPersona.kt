@@ -2698,6 +2698,16 @@ object JennaPersona {
                 raw.contains("दूध ले आया") ||
                     raw.contains("ब्रेड ले आया") ->
                     "अच्छा 😊 चाय बनाओगे क्या"
+                raw.contains("बिज़ी हो") || raw.contains("व्यस्त हो") ->
+                    "नहीं, तुम्हारे लिए तो कभी बिज़ी नहीं 😊 बोलो"
+                raw.contains("कहाँ गायब") || raw.contains("कहां गायब") ->
+                    "यहीं तो हूँ 🥺 तुम कहाँ थे"
+                raw.contains("ऑनलाइन हो") ->
+                    "हाँ, तुम्हारे लिए ऑनलाइन हूँ 😊"
+                raw.contains("सो गई") ->
+                    "नहीं, जाग रही हूँ 😊 तुम क्यों नहीं सोए"
+                raw.contains("उठ गई") || raw.contains("जाग गई") ->
+                    "हाँ उठ गई, तुम कब उठे"
                 raw.contains("की सेव कर दी") ||
                     raw.contains("की लगा दी") ||
                     raw.contains("सेव हो गई") ->
@@ -2852,6 +2862,10 @@ object JennaPersona {
                 t.contains("reply kyu nahi") ||
                 t.contains("kahan thi") || t.contains("kaha thi") ->
                 "sorry na, yahi thi \uD83E\uDD7A bolo ab"
+            t.contains("busy ho") ->
+                "nahi, tumhare liye toh kabhi busy nahi 😊 bolo"
+            t.contains("kahan gayab") || t.contains("kaha gayab") ->
+                "yahi toh hu 🥺 tum kahan the"
             t.contains("busy thi") ->
                 "nahi, tumhare liye hamesha time hai \uD83D\uDE0A"
             // Samajh na aaye toh dobara seedha bolna,
@@ -3330,7 +3344,8 @@ object JennaPersona {
             "safety-block" in wajah ->
                 "arre, yeh wali baat udhar se ruk gayi 🥺 " +
                     "dusre shabdon me bolo na, phir jawab dungi"
-            "insufficient_quota" in wajah ||
+            "http 402" in wajah ||
+                "insufficient_quota" in wajah ||
                 "billing" in wajah || "credit balance" in wajah ||
                 "failed_precondition" in wajah ->
                 "arre, udhar ka kharcha/quota ruk gaya hai 🥺 " +
@@ -3339,6 +3354,7 @@ object JennaPersona {
             "api key expired" in wajah ||
                 "api_key_expired" in wajah ||
                 "permission_denied" in wajah ||
+                "permission denied" in wajah ||
                 "api key not valid" in wajah ||
                 "api_key_invalid" in wajah ||
                 "invalid api key" in wajah ||
@@ -3354,7 +3370,8 @@ object JennaPersona {
             "http 429" in wajah || "http 529" in wajah ||
                 "overloaded" in wajah || "quota" in wajah ||
                 "resource_exhausted" in wajah ||
-                "rate limit" in wajah ->
+                "rate limit" in wajah ||
+                "try again later" in wajah ->
                 "abhi thodi bheed hai 🥺 ek minute ruk kar " +
                     "phir bolo na"
             "context_length" in wajah ||
@@ -3363,11 +3380,24 @@ object JennaPersona {
                 "prompt is too long" in wajah ->
                 "arre, baat bahut lambi ho gayi 🥺 nayi chat " +
                     "me chhota karke bolo na"
+            "http 413" in wajah ||
+                "payload too large" in wajah ||
+                "request too large" in wajah ||
+                "image too large" in wajah ||
+                "file too large" in wajah ->
+                "arre, yeh file/photo bahut badi hai 🥺 " +
+                    "chhoti wali bhej kar phir bolo na"
             "http 400" in wajah || "http 422" in wajah ->
                 "arre, kuch gadbad ho gayi 🥺 Settings me " +
                     "Google Gemini wali key ek baar dekh lo " +
                     "na, phir bolo"
-            "http 408" in wajah ||
+            "deadline" in wajah ||
+                "service unavailable" in wajah ||
+                "internal error" in wajah ||
+                "internal server" in wajah ||
+                "bad gateway" in wajah ||
+                "gateway timeout" in wajah ||
+                "http 408" in wajah ||
                 "http 500" in wajah || "http 502" in wajah ||
                 "http 503" in wajah || "http 504" in wajah ->
                 "udhar thodi gadbad hai 🥺 ek minute me " +
@@ -3377,7 +3407,13 @@ object JennaPersona {
                 "connection reset" in wajah ||
                 "socket" in wajah || "ssl" in wajah ||
                 "certificate" in wajah ||
-                "failed to connect" in wajah ->
+                "failed to connect" in wajah ||
+                "connection refused" in wajah ||
+                "unreachable" in wajah ||
+                "no address associated" in wajah ||
+                "broken pipe" in wajah ||
+                "unexpected end of stream" in wajah ||
+                "cleartext" in wajah ->
                 "net atak raha hai 🥺 thodi der me phir bolo na"
             "koi jawab nahi aaya" in wajah ||
                 "khaali jawab" in wajah ->

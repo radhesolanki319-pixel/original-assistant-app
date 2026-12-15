@@ -8234,3 +8234,38 @@ purani warnings. Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save
 jaanch, chhota natural jawab. Yeh §205 fix agle
 bade build me jayega.
+
+## 206. errorLine bache fail-mode + busy/gayab fallback (2026-12-15 13:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla.
+
+- **errorLine:** HTTP 402 kharcha/quota line me;
+  "permission denied" (space wala roop) chaabi line me;
+  "try again later" bheed line me; HTTP 413 / payload-
+  request-image-file too large par nayi line "yeh
+  file/photo bahut badi hai, chhoti wali bhej kar phir
+  bolo" (400 se pehle, warna aam gadbad me girta);
+  deadline / service unavailable / internal error /
+  bad gateway / gateway timeout server-gadbad line me;
+  connection refused / unreachable / no address
+  associated / broken pipe / unexpected end of stream /
+  cleartext net line me. Pehle yeh sab aam "jawab atak
+  gaya" me girte the.
+- **Fallback:** "busy ho kya" / "kahan gayab thi"
+  (Roman) aur बिज़ी हो / कहाँ गायब / ऑनलाइन हो / सो गई /
+  उठ गई (Devanagari) par garam chhota jawab — pehle
+  Devanagari par "हम्म, बताओ" thanda padta tha.
+
+**Jaanch:** namuna parakh standalone 17/17 pass (402,
+413, deadline, unavailable, refused, unreachable,
+permission denied, try again later, purani key/503/aam
+line, fallback dono lipi, asal jawab surakshit; chat me
+HTTP code nahi). Saari 87 Kotlin files standalone
+kotlinc compile — 0 error. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205+§206 fix agle bade
+build me jayenge.
