@@ -219,8 +219,13 @@ class AssistantAgent(
         val model = snap.model
         val apiKey = snap.apiKey
         if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
-            val hint = "Abhi main taiyaar nahi hu. Settings me apna provider, " +
-                "model aur key daal do — phir asal jawab dungi."
+            // Key/provider hi nahi hai toh technical boli
+            // nahi — Jenna ki boli me seedha ishara ki
+            // Settings me Google Gemini key daalni hai.
+            val hint = "arre, abhi meri chaabi lagi hi nahi " +
+                "hai 🥺 Settings me sabse upar Google Gemini " +
+                "par apni key paste karke Save kar do na, " +
+                "phir main asal jawab dungi 😊"
             onDelta(hint)
             return hint
         }
@@ -462,7 +467,8 @@ class AssistantAgent(
                             "ruk gayi — aakhri kadam abhi pura nahi " +
                             "hua. \"Aage badho\" bolo toh jaari karungi.)"
                     answer.isEmpty() ->
-                        "arre, jawab atak gaya 🥺 ek baar phir bolo na"
+                        "arre, jawab khaali aa gaya 🥺 ek baar " +
+                            "phir bolo na"
                     else -> answer
                 }
                 sessions.saveMessage(sessionId, ROLE_ASSISTANT, finalText)

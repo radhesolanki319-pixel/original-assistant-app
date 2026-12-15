@@ -8126,3 +8126,51 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 203. Asal dikkat fix: wajah-wise error line (2026-12-15 screenshot)
+
+User ke phone screenshot (12:56 IST, v160): pehle-message
+theek, phir "Kya hua rok kyun rahi ho" par "hmm, batao",
+"Kya" aur "Haan kya hua" dono par wahi "arre, jawab atak
+gaya" dohra. Deep cross-check se asal wajah:
+
+- Stored provider/key phone me hai (warna "taiyaar nahi"
+  wala hint aata) — FreeLLMAPI seed hatne se stored
+  setting ko kuch nahi hua, woh waisi hi hai. Gemini key
+  Save hui hai ya purana provider chal raha hai, yeh
+  phone se pakka nahi.
+- Pehla jawab: model ka jawab khaali/lecture/lamba aaya,
+  tidyReply ka shortFallback chala, par "rok kyun rahi
+  ho" ka koi pattern nahi tha — thanda "hmm, batao" pada
+  (✨ page ne joda). 
+- Baad wale dono: model call fail hui (exception), par
+  JennaActivity sirf 401/403/429/network pehchanta tha.
+  Gemini ki galat key HTTP 400 deti hai, purana server
+  5xx — dono aam "jawab atak gaya" me gir gaye, isliye
+  wahi line dohraai aur user ko pata nahi chala karna
+  kya hai.
+
+Fix (push/APK NAHI, user ki haan se build jayega):
+- JennaPersona.errorLine: wajah ke hisaab se alag saaf
+  line — galat key (400 API-key-invalid/401/403) par
+  Settings > Google Gemini key phir Save ka ishara,
+  404 model, 429 bheed, 400/422 key jaanch, 5xx server
+  gadbad, network, khaali jawab; aam line sirf aakhri
+  sahara. HTTP code chat me kabhi nahi.
+- Key/provider hi na ho toh hint ab Jenna ki boli me:
+  Settings me sabse upar Google Gemini par key paste
+  karke Save kar do.
+- Khaali jawab wali line alag ("jawab khaali aa gaya").
+- shortFallback me "rok/ruk kyun, jawab kyun nahi,
+  atak gayi" aur chhota "kya hua" (dono lipi) garam
+  jawab — screenshot wale teenon message pakke.
+
+Jaanch: namuna parakh standalone 18/18 pass (screenshot
+ke teen message dono lipi, asal jawab surakshit, saari
+wajah line, chat me HTTP code nahi). Saari 87 Kotlin
+files standalone kotlinc compile exit 0, 815 classes,
+0 error.
+
+WAITING_USER: is fix ka build user ki haan se; phone
+par Settings > Google Gemini key Save hui hai ya nahi,
+yeh bhi wahi se pakka hoga.

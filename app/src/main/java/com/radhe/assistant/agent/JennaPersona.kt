@@ -2700,6 +2700,12 @@ object JennaPersona {
                     "अच्छा 😊 चाय बनाओगे क्या"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
+                raw.contains("रोक क्यों") ||
+                    raw.contains("रुक क्यों") ||
+                    raw.contains("जवाब क्यों नहीं") ->
+                    "अरे, अटक गई थी 🥺 अब बोलो ना, सुन रही हूँ"
+                raw.contains("क्या हुआ") && raw.length <= 20 ->
+                    "कुछ नहीं हुआ 😊 तुम बताओ"
                 raw.contains("क्या") || raw.contains("क्यों") ->
                     "क्या हुआ?"
                 else -> "हम्म, बताओ"
@@ -2728,6 +2734,19 @@ object JennaPersona {
             t in listOf("okay", "ok", "theek hai", "thik hai", "acha", "achha", "hmm", "ha", "haan") ->
                 "acha \uD83D\uDE0A"
             t in listOf("kya", "kya hua", "kyu", "kyun") -> "kya hua?"
+            // Screenshot 2026-12-15: "Kya hua rok kyun rahi
+            // ho" par thanda "hmm, batao" aaya tha — rukne/
+            // atakne ki shikayat par garam jawab, aur
+            // "Haan kya hua" jaisa chhota sawal bhi yahi.
+            (t.contains("rok kyun") || t.contains("ruk kyun") ||
+                t.contains("rok kyu") || t.contains("ruk kyu") ||
+                t.contains("jawab kyun nahi") ||
+                t.contains("reply kyun nahi") ||
+                t.contains("atak gayi") ||
+                t.contains("atak gaya")) ->
+                "arre, atak gayi thi 🥺 ab bolo na, sun rahi hu"
+            t.contains("kya hua") && t.length <= 20 ->
+                "kuch nahi hua 😊 tum batao"
             t in listOf("hi", "hello", "hey", "namaste") ->
                 "hi \uD83D\uDE0A kya kar rahe ho"
             t in listOf("kaise ho", "kaisi ho", "kya haal hai") ->
@@ -3278,6 +3297,61 @@ object JennaPersona {
         }
         out = capped.toString().replace(Regex("""[ \t]{2,}"""), " ").trim()
         return out.ifEmpty { text.trim() }
+    }
+
+    /**
+     * Model call fail ho toh wajah ke hisaab se alag saaf
+     * line — Jenna ki boli me, HTTP code/angrezi galti
+     * kabhi chat me nahi. Screenshot 2026-12-15: har
+     * fail par wahi "jawab atak gaya" dohra raha tha,
+     * kyunki sirf 401/403/429/network pehchane jate the;
+     * Gemini ki galat key HTTP 400 deti hai, purana
+     * server 5xx — dono aam line me gir jate the aur
+     * user ko pata hi nahi chalta tha karna kya hai.
+     */
+    fun errorLine(rawMessage: String?): String {
+        val wajah = (rawMessage ?: "").lowercase()
+        return when {
+            // Tasveer wali line pehle se Jenna ki boli me
+            // bani hui aati hai — wahi rakho.
+            "tasveer" in wajah && "settings" in wajah ->
+                (rawMessage ?: "").trim()
+            "api key not valid" in wajah ||
+                "api_key_invalid" in wajah ||
+                "invalid api key" in wajah ||
+                "http 401" in wajah || "http 403" in wajah ->
+                "arre, meri chaabi nahi lag rahi 🥺 Settings me " +
+                    "sabse upar Google Gemini par apni key ek " +
+                    "baar phir paste karke Save kar do na"
+            "http 404" in wajah || "model not found" in wajah ||
+                "not found for api version" in wajah ->
+                "arre, woh model mil hi nahi raha 🥺 Settings " +
+                    "me Google Gemini wali key Save karke ek " +
+                    "baar phir bolo na"
+            "http 429" in wajah || "quota" in wajah ||
+                "resource_exhausted" in wajah ||
+                "rate limit" in wajah ->
+                "abhi thodi bheed hai 🥺 ek minute ruk kar " +
+                    "phir bolo na"
+            "http 400" in wajah || "http 422" in wajah ->
+                "arre, kuch gadbad ho gayi 🥺 Settings me " +
+                    "Google Gemini wali key ek baar dekh lo " +
+                    "na, phir bolo"
+            "http 500" in wajah || "http 502" in wajah ||
+                "http 503" in wajah || "http 504" in wajah ->
+                "udhar thodi gadbad hai 🥺 ek minute me " +
+                    "phir bolo na, main yahi hu"
+            "network" in wajah || "unable to resolve" in wajah ||
+                "timeout" in wajah || "timed out" in wajah ||
+                "failed to connect" in wajah ->
+                "net atak raha hai 🥺 thodi der me phir bolo na"
+            "koi jawab nahi aaya" in wajah ||
+                "khaali jawab" in wajah ->
+                "arre, jawab khaali aa gaya 🥺 ek baar phir " +
+                    "bolo na"
+            else ->
+                "arre, jawab atak gaya 🥺 ek baar phir bolo na"
+        }
     }
 
     fun tidyReply(

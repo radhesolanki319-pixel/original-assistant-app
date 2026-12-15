@@ -1344,26 +1344,12 @@ class JennaActivity : Activity() {
                     // galti bhi Jenna ki boli me — HTTP code
                     // ya angrezi network line kabhi nahi.
                     CrashRecorder.record(this@JennaActivity, "JennaBridge.send", error)
-                    val wajah = (error.message ?: "").lowercase()
-                    val line = when {
-                        "http 401" in wajah || "http 403" in wajah ->
-                            "arre, meri chaabi nahi lag rahi 🥺 " +
-                                "Settings me key ek baar dekh lo na"
-                        "http 429" in wajah ->
-                            "abhi thodi bheed hai 🥺 ek minute " +
-                                "ruk kar phir bolo na"
-                        "network" in wajah ||
-                            "unable to resolve" in wajah ||
-                            "timeout" in wajah ||
-                            "timed out" in wajah ->
-                            "net atak raha hai 🥺 thodi der me " +
-                                "phir bolo na"
-                        "tasveer" in wajah ->
-                            CrashRecorder.cleanMessage(error.message)
-                        else ->
-                            "arre, jawab atak gaya 🥺 ek baar " +
-                                "phir bolo na"
-                    }
+                    // Wajah ke hisaab se alag saaf line
+                    // (JennaPersona.errorLine) — galat key,
+                    // model na milna, server gadbad, net,
+                    // bheed sab alag; wahi ek line dohraai
+                    // nahi jayegi (screenshot 2026-12-15).
+                    val line = JennaPersona.errorLine(error.message)
                     jsCall("__jennaDone", line, generation)
                 }
             }
