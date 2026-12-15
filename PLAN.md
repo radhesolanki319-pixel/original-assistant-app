@@ -7526,3 +7526,51 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 190. Shortcode/MDX kinara leak + matlabi jaal (2026-12-15 06:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Website-note kinare leak nahi:** Hugo shortcode
+  `{{< note >}}baat{{< /note >}}` aur Jekyll/Liquid
+  `{% if %}baat{% endif %}` me baat bachi kinara
+  hata; MDX `<Callout>baat</Callout>` bhi wahi,
+  akela `<Figure .../>` pura kata; Quarto wala
+  `::: {.callout-note}` kinara hata.
+- **AsciiDoc/LaTeX bache kinare:** `****`/`====`
+  block kinare hate baat bachi, `////` tippani
+  dabba andar ki baat samet kata; `\section{naam}`
+  sirf naam, `\footnote`/`\cite`/`\ref` dabba pura
+  kata, `\item` nishaan hata. Aam `2 < 3` aur
+  `{5,6}` surakshit — khaas nishaan lazmi hai.
+- **Matlabi/selfish lecture jaal me:** "matlabi ho /
+  sirf apna sochte / khudgarz ho" aur angrezi
+  "you are selfish" + Devanagari roop — chhoti
+  baat par pura natural jawab, lambe sawal par
+  sirf woh vaakya kat-ta hai, sahi jawab bacha.
+- **Doctor/report/bike fallback:** doctor ko dikha
+  diya, report aa gayi/normal, bike service/gaadi
+  theek ho gayi + Devanagari डॉक्टर/रिपोर्ट/बाइक
+  सर्विस — fikar wala jawab, thanda "hmm, batao"
+  nahi. Devanagari wala usi lipi ke hisse me rakha
+  (Roman hisse me woh kabhi pakda hi nahi jata).
+
+**Jaanch:** namuna parakh standalone 28/28 pass
+(Hugo note/figure, Liquid, GitBook hint, MDX
+Callout/Figure/Tabs, Quarto, AsciiDoc sidebar/
+example/tippani, LaTeX section/footnote/cite/item,
+ganit/pata suraksha, lecture chhoti/lambi/angrezi/
+Devanagari, naye fallback dono lipi, purana namuna).
+Saari 87 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 815 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

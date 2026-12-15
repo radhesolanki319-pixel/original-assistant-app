@@ -735,6 +735,47 @@ object JennaPersona {
             Regex("""\\(?:emph|textit|textbf|underline|text|""" +
                 """mbox)\{([^}\n]{1,120})\}"""), "$1"
         )
+        // Website-note wale kinare bhi kachche na dikhein:
+        // Hugo shortcode ({{< note >}}baat{{< /note >}}),
+        // Jekyll/Liquid ({% if %}baat{% endif %}), MDX
+        // dabba (<Callout>baat</Callout> — andar ki baat
+        // bache, kinara hate; akela <Figure .../> pura
+        // kata), Quarto wala ::: {.callout-note} kinara,
+        // AsciiDoc block kinare (****/====/++++) aur
+        // //// tippani dabba (andar ki baat bhi kati),
+        // LaTeX \section{naam} sirf naam, \footnote/
+        // \cite/\ref/\label dabba pura kata. Aam
+        // "2 < 3" aur {5,6} isse nahi chhute — har
+        // niyam me uska khaas nishaan lazmi hai
+        raw = raw.replace(
+            Regex("""(?s)\{\{[<%].*?[%>]\}\}"""), ""
+        ).replace(
+            Regex("""(?s)\{%.*?%\}"""), ""
+        ).replace(
+            Regex("""(?im)^\s*:::\s*\{[^}\n]*\}\s*$"""), ""
+        ).replace(
+            Regex("""(?s)<[A-Z][A-Za-z0-9]*(?:\s[^>]*)?/>"""), ""
+        ).replace(
+            Regex("""</?[A-Z][A-Za-z0-9]*(?:\s[^>]*)?>"""), ""
+        ).replace(
+            Regex("""(?ms)^[ \t]*////[ \t]*$.*?^[ \t]*////[ \t]*$"""),
+            ""
+        ).replace(
+            Regex("""(?m)^[ \t]*(?:\*{4,}|={4,}|\+{4,})[ \t]*$"""),
+            ""
+        ).replace(
+            Regex(
+                """\\(?:footnote|cite|ref|label|pageref)""" +
+                    """\{[^{}]*\}"""
+            ), ""
+        ).replace(
+            Regex(
+                """\\(?:section|subsection|subsubsection|""" +
+                    """chapter|part|paragraph)\*?\{([^{}]+)\}"""
+            ), "$1"
+        ).replace(
+            Regex("""(?m)^[ \t]*\\item(?:\[[^\]]*\])?[ \t]*"""), ""
+        )
         // Gemma wala nakli turn: jawab ke baad
         // "<start_of_turn>user ..." likh kar model khud
         // agla sawaal bana deta tha — waha se sab kata.
@@ -1687,7 +1728,17 @@ object JennaPersona {
         "khud ko kya samajhti",
         "stop showing attitude", "too much attitude",
         "नखरे मत दिखाओ", "भाव मत खाओ",
-        "अकड़ मत दिखाओ", "घमंड है तुममें"
+        "अकड़ मत दिखाओ", "घमंड है तुममें",
+        // Matlabi/selfish wala ilzaam bhi wahi kadwa
+        // lecture hai — halki narazgi theek hai, yeh
+        // kabhi nahi
+        "matlabi ho", "matlabi ho tum",
+        "sirf apna sochte", "sirf apne baare me sochte",
+        "sirf apne bare me sochte", "khudgarz ho",
+        "selfish ho tum", "you are selfish",
+        "you're selfish", "so selfish",
+        "मतलबी हो", "सिर्फ अपना सोचते",
+        "सिर्फ़ अपना सोचते", "खुदगर्ज हो"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1807,6 +1858,17 @@ object JennaPersona {
                 raw.contains("परीक्षा हो गई") ||
                     raw.contains("इंटरव्यू हो गया") ->
                     "अच्छा 😊 कैसा गया, अब आराम करो"
+                // Doctor/report/bike wali baat Devanagari
+                // me bhi — in par "हम्म, बताओ" thanda tha
+                raw.contains("डॉक्टर को दिखा") ||
+                    raw.contains("डॉक्टर के पास गया") ->
+                    "अच्छा, क्या बोला डॉक्टर ने 🥺 दवा ली?"
+                raw.contains("रिपोर्ट आ गई") ||
+                    raw.contains("रिपोर्ट नॉर्मल") ->
+                    "अच्छा, सब ठीक है ना रिपोर्ट में 😊"
+                raw.contains("बाइक सर्विस हो गई") ||
+                    raw.contains("गाड़ी ठीक हो गई") ->
+                    "अरे वाह 😊 अब आराम से चलाना"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2248,6 +2310,18 @@ object JennaPersona {
                 t.contains("paper ho gaya") ||
                 t.contains("interview ho gaya") ->
                 "acha 😊 kaisa gaya, ab aaram karo"
+            // Doctor/report/bike wali roz ki baat par bhi
+            // fikar wala jawab, thanda "hmm, batao" nahi
+            t.contains("doctor ko dikha") ||
+                t.contains("doctor ke paas gaya") ->
+                "acha, kya bola doctor ne 🥺 dawa li?"
+            t.contains("report aa gayi") ||
+                t.contains("report normal") ->
+                "acha, sab theek hai na report me 😊"
+            t.contains("bike service ho gayi") ||
+                t.contains("bike theek ho gayi") ||
+                t.contains("gaadi theek ho gayi") ->
+                "arre wah 😊 ab aaram se chalana"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
