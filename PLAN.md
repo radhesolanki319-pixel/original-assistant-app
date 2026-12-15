@@ -8804,3 +8804,65 @@ switch, memory/goals page namuna, browser page-SSRF
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§217 fix agle bade
 build me jayenge.
+
+## 218. Browser tukda-SSRF + uljha IP + skill asal-roop anumati + Email/Connectors imaandar (2026-12-15 21:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(namuna UI + browser/skill gate), pakke bug code se
+jaanch kar theek kiye.
+
+- **Browser tukda-SSRF band:** page ke tukde (tasveer/
+  script/fetch/beacon) navigation jaal se nahi guzarte
+  the — public page chup-chaap router/local seva par
+  GET/POST bhej sakta tha, naam wala pata judte samay
+  private par ghum sakta tha. Ab `shouldInterceptRequest`
+  har http/https tukda jaanchta hai: anumati wala host
+  chhod kar private manzil 403 (host-nateeja cache).
+  Imaandar seema: WebSocket is jaal se bahar hai, aur
+  naam-judav ke beech ka pal (TOCTOU) bacha hai.
+- **Uljha ank-IP mana:** `0x7f000001` / `2130706433` /
+  `0177.0.0.1` / `127.1` Chromium me 127.0.0.1 bante
+  hain par jaanch me "private nahi" nikal jate the —
+  anumati dabbe me ek manzil, khulti dusri. Ab
+  `UrlGuard.isObfuscatedNumericHost` aise roop ko
+  private maanta hai, browser_open mana karta hai, aur
+  saaf local pate par dabbe me "LOCAL / ghar ke network
+  ka pata" line aati hai. JS jaal me IPv4-mapped,
+  fe80::/10, `::`, NAT64 bhi jude.
+- **skill_install dusri anumati:** pehle dabbe me sirf
+  pata dikhta tha, andar ki hidayat aur redirect ki
+  asal manzil chhupi thi (plugin_install wala jaal
+  yaha bacha tha). Ab laane ke baad poora text + antim
+  pata dikha kar dusri haan, yaad wali haan nahi;
+  12,000 akshar se badi skill dabbe me kata dikha kar
+  nahi rakhi jati.
+- **Email imaandar:** asal app me namuna inbox chalta
+  tha — "kal bike service booked, 8:30 pahuncho" wali
+  line samet, aur Reply par nakli "Reply sent". Gmail
+  juda hi nahi hai (user ki haan baki), isliye bridge
+  ho toh wahi dabba "Gmail is not connected yet."
+  bolta hai. Bina bridge wala namuna waisa ka waisa.
+- **Connectors imaandar:** Gmail/Drive/GitHub pehle se
+  "View" (jude hue) dikhte the, Connect ek tap me nakli
+  Connected bana deta tha, aur asal juda Shizuku
+  Connected tab me kabhi aata hi nahi tha. Bridge ho
+  toh sab Connect se shuru, dabane par "Not connected
+  yet", Connected tab me sirf asal Shizuku (haalat
+  badle toh suchi taaza). Bina bridge namuna waisa hi.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 828 classes, sirf purani warnings.
+Uljha-IP namuna parakh asal UrlGuard par 12/12 pass.
+HTML script node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): call/attach
+namuna, Settings DOM-only switch, memory/goals page
+namuna, browser_click/type manzil dabbe me,
+session_import/open_app andha anumati.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§218 fix agle bade
+build me jayenge.

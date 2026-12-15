@@ -354,8 +354,20 @@ private val JS_PRIVATE_HOST = """
           (a === 203 && b === 0 && c === 113) ||
           (a === 169 && b === 254) || a >= 224;
       }
-      return h === '::1' || h.indexOf('fe80:') === 0 ||
-        /^f[cd][0-9a-f]*:/.test(h);
+      if (h === '::1' || h === '::' ||
+          /^fe[89ab][0-9a-f]*:/.test(h) ||
+          /^f[cd][0-9a-f]*:/.test(h) ||
+          h.indexOf('64:ff9b:') === 0) return true;
+      var mapped = h.match(/^::ffff:(\d+)\.(\d+)\.(\d+)\.(\d+)$/) ||
+        h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (mapped) {
+        if (mapped[0].indexOf('.') >= 0)
+          return jennaPrivateHost(mapped.slice(1).join('.'));
+        var hi = parseInt(mapped[1], 16);
+        return jennaPrivateHost(
+          (hi >> 8) + '.' + (hi & 255) + '.0.0');
+      }
+      return false;
     }
     function jennaDestBlocked(dest){
       if (!dest) return false;
@@ -411,7 +423,12 @@ private fun validWebUrl(raw: String): String? {
     // ("https://asli-naam@bura-pata" dabbe me asli lagta hai).
     // Local pata yahan band nahi — browser dikhai deta hai
     // aur kholne se pehle anumati dabba aata hai.
-    return withScheme.takeIf { UrlGuard.parseHttp(it) != null }
+    val parsed = UrlGuard.parseHttp(withScheme) ?: return null
+    // Uljha ank-pata (0x7f000001, 0177.0.0.1) mana: dabbe me
+    // ek manzil dikhti, Chromium dusri (local) kholta.
+    val host = parsed.host.orEmpty()
+    if (UrlGuard.isObfuscatedNumericHost(host)) return null
+    return withScheme
 }
 
 class BrowserOpenTool(private val context: Context) : Tool {
@@ -434,7 +451,13 @@ class BrowserOpenTool(private val context: Context) : Tool {
             "Browser me yeh pata kholna hai (sahi http/https pata nahi lagta):\n\n" +
                 raw.take(2048)
         } else {
-            "Browser me yeh page kholu?\n\n" + url
+            val host = UrlGuard.parseHttp(url)?.host.orEmpty()
+            "Browser me yeh page kholu?\n\n" + url +
+                if (UrlGuard.isLiteralPrivateHost(host)) {
+                    "\n\nYeh LOCAL / ghar ke network ka pata hai."
+                } else {
+                    ""
+                }
         }
     }
 

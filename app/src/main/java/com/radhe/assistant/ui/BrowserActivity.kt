@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -149,6 +150,54 @@ class BrowserActivity : Activity() {
                     }
                 }
                 webViewClient = object : WebViewClient() {
+                    // Page ke tukde (tasveer/script/fetch/beacon)
+                    // navigation jaal se nahi guzarte — public page
+                    // chup-chaap router/local seva par GET/POST
+                    // bhej sakta tha, aur naam wala pata judte
+                    // samay private par ghum sakta tha. Har http/
+                    // https tukda yaha jaancha jata hai: anumati
+                    // wala host chhod kar private manzil band.
+                    // (WebSocket is jaal se bahar hai; naam-judav
+                    // ke beech ka pal bhi — imaandar seema.)
+                    private val hostVerdict =
+                        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        return try {
+                            val uri = request?.url ?: return null
+                            val scheme = uri.scheme?.lowercase()
+                            if (scheme != "http" && scheme != "https") {
+                                return null
+                            }
+                            val host = uri.host?.lowercase()
+                                ?.trimEnd('.').orEmpty()
+                            if (host.isEmpty() ||
+                                host == BrowserBridge.approvedHost
+                            ) {
+                                return null
+                            }
+                            val blocked = hostVerdict.getOrPut(host) {
+                                UrlGuard.isPrivateHost(host)
+                            }
+                            if (!blocked) {
+                                null
+                            } else {
+                                WebResourceResponse(
+                                    "text/plain", "utf-8", 403,
+                                    "Blocked", emptyMap(),
+                                    java.io.ByteArrayInputStream(
+                                        ByteArray(0)
+                                    )
+                                )
+                            }
+                        } catch (ignored: Throwable) {
+                            null
+                        }
+                    }
+
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         try {
                             // Redirect/JS se aayi manzil

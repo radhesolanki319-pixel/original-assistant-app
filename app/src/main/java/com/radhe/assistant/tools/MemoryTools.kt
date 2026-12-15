@@ -274,7 +274,7 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                 return@withContext "Sirf aam internet ka https " +
                     "pata chalega, skill nahi laayi gayi."
             }
-            val text = try {
+            val (text, finalUrl) = try {
                 fetchLimited(url)
             } catch (error: Throwable) {
                 return@withContext "Skill nahi aayi: " +
@@ -284,13 +284,40 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                 return@withContext "Us pate par khaali file mili, " +
                     "skill nahi rakhi gayi."
             }
+            if (text.length > 12_000) {
+                // Dabbe me kata hua dikha kar haan lena andha
+                // hota — seema se badi skill rakhi hi nahi jati.
+                return@withContext "Skill bahut badi hai " +
+                    "(12,000 akshar seema), nahi rakhi gayi."
+            }
             val skillName = givenName.ifBlank { nameFromText(text) }
             if (skillName.isBlank()) {
                 return@withContext "Skill ka naam file se nahi bana. " +
                     "name dekar dobara bolo."
             }
+            // Dusri anumati asal roop par (plugin_install wala
+            // pattern): pehle dabbe me sirf pata dikhta tha,
+            // andar ki hidayat nahi — aur redirect ki asal
+            // manzil bhi chhupi thi. Ab poora text + antim
+            // pata dikha kar haan; toolKey null = yaad wali
+            // haan bhi nahi chalegi.
+            val detail = "Skill: " + skillName +
+                "\nPata: " + url +
+                if (finalUrl != url) {
+                    "\nRedirect ke baad asal pata: " + finalUrl
+                } else {
+                    ""
+                } +
+                "\n\nPoora tareeka jo rakha jayega:\n\n" + text
+            if (!ApprovalGate.request(
+                    "Skill ka asal roop — rakhu?", detail
+                )
+            ) {
+                return@withContext "Skill nahi rakhi — asal " +
+                    "roop par anumati nahi mili."
+            }
             skills.saveNew(skillName, text) +
-                " (pata: $url)"
+                " (pata: $finalUrl)"
         }
 
     /**
@@ -300,7 +327,7 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
      * warna anumati wala pata ghuma kar ghar/local seva
      * tak ja sakta tha. DNS jaal judav par bhi hai.
      */
-    private fun fetchLimited(startUrl: String): String {
+    private fun fetchLimited(startUrl: String): Pair<String, String> {
         val http = okhttp3.OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
@@ -351,7 +378,7 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                     }
                     out.toByteArray()
                 }
-                return String(bytes, Charsets.UTF_8)
+                return String(bytes, Charsets.UTF_8) to url
             }
             if (++hops > 5) {
                 throw IllegalStateException("bahut zyada redirect")

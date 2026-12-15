@@ -144,6 +144,13 @@ object UrlGuard {
         ) {
             return true
         }
+        // Uljha ank-pata (0x7f000001, 2130706433, 0177.0.0.1,
+        // 127.1): Chromium inhe 127.0.0.1 bana deta hai par
+        // InetAddress nahi — pehle yeh "private nahi" nikal
+        // jate the aur anumati dabbe me asal manzil chhupti
+        // thi. Saaf chaar-hisso wala pata hi aam hai; baaki
+        // ank-roop surakshit taraf: private maano.
+        if (isObfuscatedNumericHost(lower)) return true
         val isIpLiteral = lower.contains(':') ||
             lower.matches(Regex("[0-9.]+"))
         if (!isIpLiteral) return false
@@ -151,6 +158,31 @@ object UrlGuard {
             isPrivateAddress(InetAddress.getByName(lower))
         } catch (ignored: Throwable) {
             true
+        }
+    }
+
+    /**
+     * Host ank me uljha IP roop hai kya — hex (0x…), akela
+     * bada ank, aage-shunya (octal) hisse, ya chaar se kam
+     * hisse. Saaf "a.b.c.d" (har hissa 0-255, aage shunya
+     * nahi) uljha nahi hai. Naam wala host (akshar) bhi nahi.
+     */
+    fun isObfuscatedNumericHost(host: String): Boolean {
+        val lower = host.lowercase(Locale.US).trimEnd('.')
+            .removeSurrounding("[", "]")
+        if (lower.contains(':')) return false
+        val parts = lower.split('.')
+        if (parts.any { it.isEmpty() }) return false
+        val numeric = parts.all {
+            it.matches(Regex("0[xX][0-9a-fA-F]+")) ||
+                it.matches(Regex("[0-9]+"))
+        }
+        if (!numeric) return false
+        if (parts.size != 4) return true
+        return parts.any {
+            it.startsWith("0x") || it.startsWith("0X") ||
+                (it.length > 1 && it.startsWith("0")) ||
+                (it.toIntOrNull() ?: 999) > 255
         }
     }
 

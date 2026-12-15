@@ -3729,19 +3729,33 @@
         e.stopPropagation();
         showPage('main');
       });
+      /* Asal app me Shizuku ke alawa koi connector juda hi
+         nahi hai — namuna "View" (Gmail/Drive/GitHub pehle
+         se jude) aur ek-tap Connect ka jhooth band. Bina
+         bridge wala design namuna waisa ka waisa. */
+      var asalConn = !!(window.JennaBridge && JennaBridge.send);
       var connItems = Array.prototype.slice.call(connPage.querySelectorAll('.connfeat, .connitem'));
+      if (asalConn) connItems.forEach(function (item) {
+        var a = item.querySelector('.connaction');
+        if (a && a.textContent === 'View') a.textContent = 'Connect';
+      });
       var connList = connPage.querySelector('.connconnectedlist');
       var connNone = connPage.querySelector('.connnone');
       function renderConnected() {
         connList.innerHTML = '';
         var any = false;
         connItems.forEach(function (item) {
-          if (item.querySelector('.connaction').textContent !== 'View') return;
+          var shizukuAsal = asalConn &&
+            item.getAttribute('data-name') === 'Shizuku' &&
+            phone._shizukuOn;
+          if (!shizukuAsal &&
+              item.querySelector('.connaction').textContent !== 'View') return;
           any = true;
           var b = document.createElement('button');
           b.className = 'connitem'; b.type = 'button';
           b.setAttribute('data-name', item.getAttribute('data-name'));
-          b.innerHTML = '<span class="connname"></span><span class="connaction">View</span>';
+          b.innerHTML = '<span class="connname"></span><span class="connaction">' +
+            (shizukuAsal ? 'Connected' : 'View') + '</span>';
           b.insertBefore(item.querySelector('.connicon').cloneNode(true), b.firstChild);
           b.querySelector('.connname').textContent = item.getAttribute('data-name');
           connList.appendChild(b);
@@ -3753,10 +3767,21 @@
         item.addEventListener('click', function (e) {
           e.stopPropagation();
           var act = item.querySelector('.connaction');
-          if (act.textContent === 'Connect') { act.textContent = 'View'; renderConnected(); }
+          if (act.textContent === 'Connect') {
+            if (asalConn) {
+              /* Judne ka asal raasta abhi hai hi nahi —
+                 nakli Connected nahi, imaandar line. */
+              act.textContent = 'Not connected yet';
+              setTimeout(function () {
+                if (act.textContent === 'Not connected yet')
+                  act.textContent = 'Connect';
+              }, 2500);
+            } else { act.textContent = 'View'; renderConnected(); }
+          }
         });
       });
       renderConnected();
+      window.__jennaRenderConnected = renderConnected;
       connPage.querySelectorAll('.conntab').forEach(function (tab) {
         tab.addEventListener('click', function (e) {
           e.stopPropagation();
@@ -5110,6 +5135,9 @@
         }
       });
       phone._shizukuOn = on;
+      if (window.__jennaRenderConnected) {
+        try { window.__jennaRenderConnected(); } catch (e) {}
+      }
     };
     if (window.JennaBridge && JennaBridge.shizukuState) {
       try { window.__jennaShizukuState(JennaBridge.shizukuState()); } catch (e) {}
@@ -9024,6 +9052,20 @@
           '<div class="emailreplysent"><h3>&#10003; Reply sent</h3><p></p></div>' +
         '</div>';
       phone.appendChild(page);
+      /* Asal app me Gmail juda hi nahi hai (user ki haan
+         baki) — namuna inbox, khaas kar "kal bike service
+         booked" wali line, asal me jhooth hai. Bridge ho
+         toh imaandar khaali haalat; design ka dabba wahi.
+         Bina bridge wala namuna waisa ka waisa. */
+      if (window.JennaBridge && JennaBridge.send) {
+        emails = [];
+        page.querySelector('.powsub').textContent =
+          'Gmail is not connected yet.';
+        page.querySelector('.emailgroup').style.display = 'none';
+        var emEmpty = page.querySelector('.emailempty');
+        emEmpty.textContent = 'Gmail is not connected yet.';
+        emEmpty.style.display = '';
+      }
       var detail = page.querySelector('.emaildetail');
       var replyBtn = page.querySelector('.emailreplybtn');
       var replyBox = page.querySelector('.emailreplybox');
