@@ -1264,6 +1264,52 @@ class JennaActivity : Activity() {
         }
 
         /**
+         * Voice page ka andaaz/raftaar asal setting se.
+         * Pehle tick/slider sirf screen par badalte the —
+         * na save, na awaaz par asar.
+         */
+        @JavascriptInterface
+        fun voiceStyle(): String = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.voiceStyle
+        } catch (ignored: Throwable) {
+            "warm"
+        }
+
+        /** Sach = likh gaya; page tick wahi dikhayega. */
+        @JavascriptInterface
+        fun setVoiceStyle(style: String?): Boolean = try {
+            val settings =
+                AssistantApp.from(this@JennaActivity).settings
+            settings.voiceStyle = style.orEmpty()
+            settings.voiceStyle ==
+                style?.trim()?.lowercase()
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        @JavascriptInterface
+        fun voiceSpeed(): Double = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.voiceSpeed.toDouble()
+        } catch (ignored: Throwable) {
+            1.0
+        }
+
+        @JavascriptInterface
+        fun setVoiceSpeed(speed: Double): Boolean = try {
+            val settings =
+                AssistantApp.from(this@JennaActivity).settings
+            settings.voiceSpeed = speed.toFloat()
+            kotlin.math.abs(
+                settings.voiceSpeed - speed.toFloat()
+                    .coerceIn(0.5f, 1.5f)
+            ) < 0.001f
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /**
          * Powers ke switch asal gate se jude hain: peeche
          * SettingsStore ka wahi power hai jisse agent ke
          * tools rukte/chalte hain. Pehle Memory switch

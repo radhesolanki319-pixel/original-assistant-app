@@ -9173,3 +9173,59 @@ bell khabar page namuna data.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§223 fix agle bade
 build me jayenge.
+
+## 224. Voice andaaz/raftaar asal + bell imaandar + Skills subtitle + screen guard (2026-12-16 00:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(voice/skills/bell namuna + screen anumati design),
+pakke bug code se jaanch kar theek kiye.
+
+- **Voice andaaz/raftaar asal:** Warm/Bright/Calm tick aur
+  speed slider sirf screen par badalte the — na save, na
+  awaaz par asar, restart par Warm/1.0x wapas. Ab
+  SettingsStore me voiceStyle/voiceSpeed stored, bridge
+  voiceStyle/setVoiceStyle/voiceSpeed/setVoiceSpeed
+  (likhna pakka ho tabhi tick/slider badalta hai, page
+  khulne par stored haalat dikhti hai), VoiceEngine har
+  speak par setting taaza padhta hai — bright tez+oonchi,
+  calm dheeri+neechi, slider mood raftaar se guna, clamp
+  0.45-1.65 taaki 0.5x/1.5x jhooth na ho.
+- **Bell imaandar:** ghanti page par 5 namuna khabar
+  (bike service/photo/email) aur laal dot asal app me bhi
+  har baar dikhte the. Bridge ho toh khaali imaandar page
+  "Abhi koi khabar nahi hai", dot gayab. Asal khabar-store
+  (cron/proactive se) agla kaam hai. Bina bridge namuna
+  waisa hi.
+- **Skills subtitle imaandar:** dabana pehle se imaandar
+  tha, par subtitle "Turn a skill on or off any time"
+  vaada karta tha jabki peeche gate hai hi nahi. Bridge
+  ho toh subtitle haalat-dekhne ki baat kehta hai.
+- **Screen guard (design faisla WAITING_USER):** audit se
+  pakka hua — Jenna saamne ho toh screen_tap uske apne UI
+  par padta tha (model apni screen padh-daba kar loop),
+  dusri app par anumati dabba dikhane ka raasta hi nahi
+  (Jenna peeche = handler band). Session+overlay design
+  (5 min, ek app, har kadam par overlay dabba, band
+  button) user ke design faisle + phone proof ke baad hi
+  lagega — andaaz par anumati-raasta nahi banaya. Tab tak
+  chhote guard: seva band/app anjaan/Jenna khud saamne ho
+  toh prepareApproval abort — dabba khulta hi nahi,
+  jhoothi anumati band, model ko imaandar wajah (screen_
+  global apni app se chalta rahega); capture fail par
+  purana pin saaf, discardPrepared pin hatata hai.
+
+**Jaanch:** saari 88 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars) compile
+— exit 0, 562 classes, sirf purani warnings. HTML script
+node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): asal khabar-store
+(cron/proactive -> bell page), screen session+overlay
+design (user faisla + phone proof), Feed page namuna
+data jaanch.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§224 fix agle bade
+build me jayenge.

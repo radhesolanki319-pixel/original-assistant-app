@@ -38,13 +38,23 @@ private class AppPin {
     /** Dabbe ke liye asal app wali line, aur pin bandh gaya. */
     fun capture(argsJson: String): String {
         val service = serviceOrNull()
-            ?: return "\n\nScreen control band hai — " +
+        if (service == null) {
+            pinned = null
+            return "\n\nScreen control band hai — " +
                 "haan par bhi kuch nahi hoga."
+        }
         val app = service.foregroundApp()
-            ?: return "\n\nSaamne wali app pehchan nahi paya — " +
+        if (app == null) {
+            pinned = null
+            return "\n\nSaamne wali app pehchan nahi paya — " +
                 "haan par bhi kuch nahi hoga."
+        }
         pinned = app.second to argsJson.hashCode()
         return "\n\nApp: ${app.first} (${app.second})"
+    }
+
+    fun clear() {
+        pinned = null
     }
 
     fun consumeMatchesCurrent(argsJson: String): Boolean {
@@ -55,6 +65,34 @@ private class AppPin {
             pin.first == now &&
             pin.second == argsJson.hashCode()
     }
+}
+
+private const val OWN_PACKAGE = "com.radhe.assistant"
+
+/**
+ * Dabba khulne se pehle ki jaanch: seva band / app anjaan /
+ * saamne Jenna khud ho toh dabba khulta hi nahi. Pehle
+ * "haan par bhi kuch nahi hoga" likh kar bhi haan maangi
+ * jati thi (jhoothi anumati), aur Jenna saamne hone par
+ * screen_tap uske apne UI par padta tha — model apni hi
+ * screen padh-daba kar loop me phans sakta tha. Dusri app
+ * ke upar anumati dabba dikhane ka raasta (session+overlay)
+ * user ke design faisle par hai; tab tak imaandar mana.
+ * screen_global (back/home) apni app se bhi kaam ka hai.
+ */
+private fun screenPrecheck(allowOwnApp: Boolean): String? {
+    val service = serviceOrNull() ?: return NOT_ON
+    val app = service.foregroundApp()
+        ?: return "NAHI: saamne wali app pehchan nahi paya, " +
+            "isliye screen ka kaam nahi hoga."
+    if (!allowOwnApp && app.second == OWN_PACKAGE) {
+        return "NAHI: saamne main khud (Jenna) hu, isliye " +
+            "screen padhna/dabana nahi hoga — woh meri apni " +
+            "screen hai. Dusri app ke andar kaam karne ka " +
+            "anumati-raasta abhi judaa nahi hai; user ko yahi " +
+            "imaandari se bolo, screen tool dobara mat chalao."
+    }
+    return null
 }
 
 private const val APP_CHANGED_MSG =
@@ -74,6 +112,27 @@ class ScreenReadTool : Tool {
     private val appPin = AppPin()
     override fun approvalSummary(argsJson: String) =
         "Phone ki screen padhu?" + appPin.capture(argsJson)
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val abort = screenPrecheck(allowOwnApp = false)
+        if (abort != null) {
+            appPin.clear()
+            return PreparedApproval(
+                dialogDetail = "", abortResult = abort
+            )
+        }
+        return PreparedApproval(
+            dialogDetail = approvalSummary(argsJson)
+        )
+    }
+
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        appPin.clear()
+    }
 
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
@@ -105,6 +164,27 @@ class ScreenTapTool : Tool {
             "Screen par bindu ($x, $y) par tap karu?"
         }
         return head + appPin.capture(argsJson)
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val abort = screenPrecheck(allowOwnApp = false)
+        if (abort != null) {
+            appPin.clear()
+            return PreparedApproval(
+                dialogDetail = "", abortResult = abort
+            )
+        }
+        return PreparedApproval(
+            dialogDetail = approvalSummary(argsJson)
+        )
+    }
+
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        appPin.clear()
     }
 
     override suspend fun run(argsJson: String): String {
@@ -148,6 +228,27 @@ class ScreenTypeTool : Tool {
             "?" + appPin.capture(argsJson) + "\n\n" + text
     }
 
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val abort = screenPrecheck(allowOwnApp = false)
+        if (abort != null) {
+            appPin.clear()
+            return PreparedApproval(
+                dialogDetail = "", abortResult = abort
+            )
+        }
+        return PreparedApproval(
+            dialogDetail = approvalSummary(argsJson)
+        )
+    }
+
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        appPin.clear()
+    }
+
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
         if (!appPin.consumeMatchesCurrent(argsJson)) {
@@ -182,6 +283,27 @@ class ScreenScrollTool : Tool {
         return head + appPin.capture(argsJson)
     }
 
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val abort = screenPrecheck(allowOwnApp = false)
+        if (abort != null) {
+            appPin.clear()
+            return PreparedApproval(
+                dialogDetail = "", abortResult = abort
+            )
+        }
+        return PreparedApproval(
+            dialogDetail = approvalSummary(argsJson)
+        )
+    }
+
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        appPin.clear()
+    }
+
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
         if (!appPin.consumeMatchesCurrent(argsJson)) {
@@ -207,6 +329,27 @@ class ScreenGlobalTool : Tool {
         val action = ToolArgs.string(ToolArgs.parse(argsJson), "action")
         return "Phone ka $action button dabau?" +
             appPin.capture(argsJson)
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val abort = screenPrecheck(allowOwnApp = true)
+        if (abort != null) {
+            appPin.clear()
+            return PreparedApproval(
+                dialogDetail = "", abortResult = abort
+            )
+        }
+        return PreparedApproval(
+            dialogDetail = approvalSummary(argsJson)
+        )
+    }
+
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        appPin.clear()
     }
 
     override suspend fun run(argsJson: String): String {

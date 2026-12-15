@@ -3131,9 +3131,9 @@
           </div>
           <div class="voicehead2">Jenna&rsquo;s voice</div>
           <div class="voicelist">
-            <button class="voiceitem selected" type="button"><span class="vicon">&#127908;</span><span class="vtext"><h3>Warm</h3><p>Soft and friendly.</p></span><span class="vtick">&#10003;</span></button>
-            <button class="voiceitem" type="button"><span class="vicon">&#10024;</span><span class="vtext"><h3>Bright</h3><p>Cheerful and full of energy.</p></span><span class="vtick">&#10003;</span></button>
-            <button class="voiceitem" type="button"><span class="vicon">&#127769;</span><span class="vtext"><h3>Calm</h3><p>Slow and peaceful.</p></span><span class="vtick">&#10003;</span></button>
+            <button class="voiceitem selected" type="button" data-voicestyle="warm"><span class="vicon">&#127908;</span><span class="vtext"><h3>Warm</h3><p>Soft and friendly.</p></span><span class="vtick">&#10003;</span></button>
+            <button class="voiceitem" type="button" data-voicestyle="bright"><span class="vicon">&#10024;</span><span class="vtext"><h3>Bright</h3><p>Cheerful and full of energy.</p></span><span class="vtick">&#10003;</span></button>
+            <button class="voiceitem" type="button" data-voicestyle="calm"><span class="vicon">&#127769;</span><span class="vtext"><h3>Calm</h3><p>Slow and peaceful.</p></span><span class="vtick">&#10003;</span></button>
           </div>
           <div class="voicehead2">Speaking speed</div>
           <div class="speedbox">
@@ -3603,9 +3603,37 @@
         e.stopPropagation();
         showPage('main');
       });
+      /* Asal app me andaaz/raftaar peeche save hote hain aur
+         awaaz par lagte hain — pehle tick/slider sirf screen
+         par badalte the, restart par sab bhool jata tha. */
+      function syncVoicePage() {
+        if (!(window.JennaBridge && JennaBridge.voiceStyle)) return;
+        try {
+          var style = JennaBridge.voiceStyle();
+          voicePage.querySelectorAll('.voiceitem').forEach(function (i) {
+            i.classList.toggle('selected',
+              i.getAttribute('data-voicestyle') === style);
+          });
+          var sl = voicePage.querySelector('.speedslider');
+          var sv = voicePage.querySelector('.speedval');
+          if (sl && sv && JennaBridge.voiceSpeed) {
+            sl.value = JennaBridge.voiceSpeed();
+            sv.textContent = Number(sl.value).toFixed(1) + 'x';
+          }
+        } catch (err) {}
+      }
+      voiceBtn.addEventListener('click', syncVoicePage);
       voicePage.querySelectorAll('.voiceitem').forEach(function (item) {
         item.addEventListener('click', function (e) {
           e.stopPropagation();
+          if (window.JennaBridge && JennaBridge.setVoiceStyle) {
+            var ok = false;
+            try {
+              ok = JennaBridge.setVoiceStyle(
+                item.getAttribute('data-voicestyle'));
+            } catch (err) {}
+            if (!ok) { syncVoicePage(); return; }
+          }
           voicePage.querySelectorAll('.voiceitem').forEach(function (i) {
             i.classList.toggle('selected', i === item);
           });
@@ -3616,6 +3644,15 @@
       if (slider && speedVal) {
         slider.addEventListener('input', function () {
           speedVal.textContent = Number(slider.value).toFixed(1) + 'x';
+        });
+        slider.addEventListener('change', function () {
+          if (window.JennaBridge && JennaBridge.setVoiceSpeed) {
+            var ok = false;
+            try {
+              ok = JennaBridge.setVoiceSpeed(Number(slider.value));
+            } catch (err) {}
+            if (!ok) syncVoicePage();
+          }
         });
         slider.addEventListener('click', function (e) { e.stopPropagation(); });
       }
@@ -3781,6 +3818,13 @@
 
     var skillsBtn = phone.querySelector('.openskills');
     if (skillsBtn && skillsPage) {
+      /* Asal app me skill on/off ka peeche gate nahi hai —
+         subtitle vaada nahi karega. */
+      if (window.JennaBridge && JennaBridge.send) {
+        var skillSub = skillsPage.querySelector('.powsub');
+        if (skillSub) skillSub.textContent =
+          'What Jenna can do for you. Tap a skill to see if it is connected yet.';
+      }
       skillsBtn.addEventListener('click', function (e) {
         e.stopPropagation();
         closeMenu();
@@ -4955,7 +4999,11 @@
       return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
     }
     function searchItems() {
-      var items = [], seen = {};
+      /* Asal app me namuna khabar nahi dikhegi — peeche
+         khabar-store judaa hi nahi hai, isliye khaali
+         imaandar page. Bina bridge design namuna waisa hi. */
+      var realApp = !!(window.JennaBridge && JennaBridge.send);
+      var items = realApp ? [] : [], seen = {};
       function add(icon, title, sub, kind, target, view, row, uniqueKey) {
         title = (title || '').replace(/\s+/g, ' ').trim();
         sub = (sub || '').replace(/\s+/g, ' ').trim();
@@ -9327,12 +9375,12 @@
       ];
       var page = document.createElement('div');
       page.className = 'notifpage'; page.setAttribute('aria-hidden', 'true');
-      var rows = items.map(function (it) {
+      var rows = items.length ? items.map(function (it) {
         return '<button class="notifitem' + (it[4] ? '' : ' read') + '" type="button" data-target="' + it[5] + '">' +
           '<span class="powicon">' + it[0] + '</span>' +
           '<span class="powtext"><h3>' + it[1] + '</h3><p>' + it[2] + '</p></span>' +
           '<span class="notifmeta"><span class="notiftime">' + it[3] + '</span><span class="notifdot"></span></span></button>';
-      }).join('');
+      }).join('') : '<div class="connempty">Abhi koi khabar nahi hai.</div>';
       page.innerHTML =
         '<div class="sethead">' +
           '<button class="backbtn notifback" type="button" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>' +

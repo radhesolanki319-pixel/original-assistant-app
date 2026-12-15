@@ -1,6 +1,7 @@
 package com.radhe.assistant.voice
 
 import android.content.Context
+import com.radhe.assistant.AssistantApp
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -44,6 +45,14 @@ object VoiceEngine {
     @Volatile
     private var utteranceSeq = 0L
 
+    /** Voice page ka chuna andaaz/raftaar — har speak par
+     *  stored setting se taaza (tick/slider asal me lage). */
+    @Volatile
+    private var voiceStyle = "warm"
+
+    @Volatile
+    private var voiceSpeed = 1.0f
+
     /** Engine ek baar fail ho jaye toh wajah imaandari se batao,
      *  hamesha "taiyaar ho rahi hai" nahi. Par fail hamesha ke
      *  liye bhi nahi: user TTS setting theek kar le ya engine
@@ -56,6 +65,12 @@ object VoiceEngine {
     /** Jawab bolo. Engine taiyaar na ho toh peeche banega, phir bolega. */
     fun speak(context: Context, rawText: String): String {
         return try {
+            try {
+                val settings = AssistantApp.from(context).settings
+                voiceStyle = settings.voiceStyle
+                voiceSpeed = settings.voiceSpeed
+            } catch (ignored: Throwable) {
+            }
             val mood = detectMood(rawText)
             var text = cleanForSpeech(rawText)
             if (text.isBlank() && mood == "khush" &&
@@ -266,7 +281,17 @@ object VoiceEngine {
     ): Boolean {
         val phrases = splitPhrases(text)
         if (phrases.isEmpty()) return false
-        val (baseRate, basePitch, volume) = moodVoice(mood)
+        val (moodRate, moodPitch, volume) = moodVoice(mood)
+        // Voice page ka andaaz mood ke upar: bright tez+oonchi,
+        // calm dheeri+neechi, warm waisa hi. Raftaar slider
+        // mood raftaar se guna hoti hai.
+        val (styleRate, stylePitch) = when (voiceStyle) {
+            "bright" -> 0.06f to 0.08f
+            "calm" -> -0.10f to -0.04f
+            else -> 0.0f to 0.0f
+        }
+        val baseRate = (moodRate + styleRate) * voiceSpeed
+        val basePitch = moodPitch + stylePitch
         var first = true
         phrases.forEachIndexed { index, (phrase, pauseAfter) ->
             // Har tukda bilkul ek jaisa na lage: halka,
@@ -282,8 +307,8 @@ object VoiceEngine {
                 }
             }
             try {
-                engine.setSpeechRate(rate.coerceIn(0.8f, 1.15f))
-                engine.setPitch(pitch.coerceIn(0.9f, 1.2f))
+                engine.setSpeechRate(rate.coerceIn(0.45f, 1.65f))
+                engine.setPitch(pitch.coerceIn(0.85f, 1.3f))
             } catch (ignored: Throwable) {
             }
             val id = "jenna-" + (++utteranceSeq)

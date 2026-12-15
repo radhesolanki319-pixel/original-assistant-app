@@ -523,6 +523,33 @@ class SettingsStore(context: Context) {
         set(value) { prefs.edit().putBoolean(KEY_VOICE_REPLY, value).apply() }
 
     /**
+     * Jenna ki awaaz ka andaaz (Voice page): warm/bright/calm.
+     * Pehle tick sirf screen par badalta tha, peeche kuch save
+     * hi nahi hota tha — chuna andaaz restart par bhool jata
+     * tha aur awaaz bhi kabhi nahi badalti thi. Ajnabi naam
+     * warm par girta hai; stored chunav kabhi reset nahi.
+     */
+    var voiceStyle: String
+        get() = prefs.getString(KEY_VOICE_STYLE, "warm")
+            ?.takeIf { it in VOICE_STYLES } ?: "warm"
+        set(value) {
+            val clean = value.trim().lowercase()
+            if (clean in VOICE_STYLES) {
+                prefs.edit().putString(KEY_VOICE_STYLE, clean).apply()
+            }
+        }
+
+    /** Bolne ki raftaar (Voice page slider, 0.5x-1.5x). */
+    var voiceSpeed: Float
+        get() = prefs.getFloat(KEY_VOICE_SPEED, 1.0f)
+            .coerceIn(0.5f, 1.5f)
+        set(value) {
+            prefs.edit()
+                .putFloat(KEY_VOICE_SPEED, value.coerceIn(0.5f, 1.5f))
+                .apply()
+        }
+
+    /**
      * Jenna chehre ka theme ("theme|base", jaise "saada|d5").
      * Pehle theme sirf page ki class me rehta tha — app band
      * karte hi Gehra Neela wapas. Khaali = abhi chuna nahi.
@@ -922,6 +949,9 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEGRAM_OFFSET = "telegram_offset"
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
         private const val KEY_VOICE_REPLY = "voice_reply"
+        private const val KEY_VOICE_STYLE = "voice_style"
+        private const val KEY_VOICE_SPEED = "voice_speed"
+        private val VOICE_STYLES = setOf("warm", "bright", "calm")
         private const val KEY_BATTERY_SAVER = "battery_saver"
         private const val KEY_JENNA_THEME = "jenna_theme"
         private const val KEY_SKIN = "skin_id"
