@@ -8174,3 +8174,17 @@ files standalone kotlinc compile exit 0, 815 classes,
 WAITING_USER: is fix ka build user ki haan se; phone
 par Settings > Google Gemini key Save hui hai ya nahi,
 yeh bhi wahi se pakka hoga.
+
+## 204. v161 bada build (2026-12-15, user ki haan)
+
+User ne 2026-12-15 13:04 IST build bhejne ko haan
+bola. v161 me §182-203 ke saare jaal sudhaar aur
+§203 ka wajah-wise errorLine fix ek saath gaya.
+Design bilkul waisa hi, stored provider/model/key
+ko haath nahi lagaya, koi key value kahin nahi likhi.
+
+WAITING_USER: v161 phone par purane app ke upar
+install, Settings > Google Gemini key Save jaanch,
+"Hi" / "Kya" / "Tum kya kar rahi ho" par chhota
+natural jawab; galat key ho toh Jenna khud saaf
+bolegi ki key phir Save karo.
