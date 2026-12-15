@@ -120,6 +120,11 @@ class JennaActivity : Activity() {
     // Haan mile toh frame ke saath jayega, na mile toh
     // imaandar mana chat me.
     @Volatile private var pendingScreenText: String? = null
+    // Attach picker ke intezaar me rakha sawaal (composer me
+    // likha hua). Photo/file chunte hi wahi sawaal saath
+    // jayega; picker band kar de toh sawaal composer me hi
+    // rehta hai, kuch bheja nahi jata.
+    @Volatile private var pendingAttachQuestion: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -638,6 +643,15 @@ class JennaActivity : Activity() {
         try {
             if (requestCode == REQUEST_SCREEN) {
                 handleScreenConsent(resultCode, data)
+                return
+            }
+            if (requestCode == REQUEST_ATTACH_PHOTO ||
+                requestCode == REQUEST_ATTACH_FILE
+            ) {
+                handleAttachResult(
+                    requestCode == REQUEST_ATTACH_PHOTO,
+                    resultCode, data
+                )
                 return
             }
             if (requestCode != REQUEST_SPEECH) return
@@ -1221,6 +1235,93 @@ class JennaActivity : Activity() {
         }
 
         /**
+         * Powers ke switch asal gate se jude hain: peeche
+         * SettingsStore ka wahi power hai jisse agent ke
+         * tools rukte/chalte hain. Pehle Memory switch
+         * "always on" bolta tha jabki purani screen se
+         * band ki hui yaad asal me band thi — jhootha ON.
+         * Sirf jaane-pehchane power naam hi chalenge.
+         */
+        @JavascriptInterface
+        fun powerState(id: String?): Boolean = try {
+            val clean = id?.trim().orEmpty()
+            if (clean !in KNOWN_POWERS) {
+                false
+            } else {
+                AssistantApp.from(this@JennaActivity)
+                    .settings.isPowerEnabled(clean)
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /** Sach = likh gaya; page switch waisa hi rangega. */
+        @JavascriptInterface
+        fun setPower(id: String?, enabled: Boolean): Boolean =
+            try {
+                val clean = id?.trim().orEmpty()
+                if (clean !in KNOWN_POWERS) {
+                    false
+                } else {
+                    val settings =
+                        AssistantApp.from(this@JennaActivity).settings
+                    settings.setPowerEnabled(clean, enabled) &&
+                        settings.isPowerEnabled(clean) == enabled
+                }
+            } catch (ignored: Throwable) {
+                false
+            }
+
+        /**
+         * "+" menu se asal photo/file chuno. Phone ki apni
+         * picker screen khulegi; chunte hi photo/file
+         * composer wale sawaal ke saath dimag ko jayegi.
+         * Pehle yaha sirf "abhi judaa nahi hai" line aati
+         * thi aur saath me namuna photo ka nakli jawab bhi.
+         * User khud chun raha hai, isliye photo-power gate
+         * yaha nahi — woh agent ke apne photo tools ke
+         * liye hai, user ke haath ke liye nahi.
+         */
+        @JavascriptInterface
+        fun pickAttach(kind: String?, question: String?) {
+            runOnUiThread {
+                try {
+                    pendingAttachQuestion =
+                        question?.trim()?.take(8_000)
+                    val photo = kind?.trim() == "photo"
+                    val intent = if (photo) {
+                        Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                    } else {
+                        Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "*/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(
+                        intent,
+                        if (photo) {
+                            REQUEST_ATTACH_PHOTO
+                        } else {
+                            REQUEST_ATTACH_FILE
+                        }
+                    )
+                } catch (ignored: Throwable) {
+                    pendingAttachQuestion = null
+                    jsCallRaw(
+                        "__jennaNote",
+                        "arre, photo/file chunne wali screen " +
+                            "khuli nahi \uD83D\uDE48 ek baar " +
+                            "phir try karo na"
+                    )
+                }
+            }
+        }
+
+        /**
          * Settings wala "Google Gemini" row: asal haalat
          * (provider ka naam + key hai ya nahi). Key ki
          * value page ko kabhi wapas nahi jati.
@@ -1639,7 +1740,323 @@ class JennaActivity : Activity() {
         }
     }
 
-    private fun sendLockedInternal(text: String?, imageBase64: String?) {
+    /**
+     * Page ko bina turn-pehchan jaanch ke bulana: attach
+     * wala bulbula turn shuru hone se pehle paint hota
+     * hai, pehchan jaanch use rok deti. Sirf apne bandhe
+     * hue function naam yaha aate hain, page ka text nahi.
+     */
+    private fun jsCallRaw(fn: String, text: String) {
+        val quoted = JSONObject.quote(text)
+        runOnUiThread {
+            try {
+                web?.evaluateJavascript(
+                    "window.$fn && window.$fn($quoted)", null
+                )
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Picker se wapas: chuni photo/file taiyaar karke
+     * pending sawaal ke saath dimag ko. Band kar de toh
+     * chup — sawaal composer me hi rehta hai. Taiyaar na
+     * ho paye toh imaandar line, nakli jawab kabhi nahi.
+     */
+    private fun handleAttachResult(
+        photo: Boolean, resultCode: Int, data: Intent?
+    ) {
+        val question = pendingAttachQuestion
+        pendingAttachQuestion = null
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data
+        if (uri == null) {
+            jsCallRaw(
+                "__jennaNote",
+                "arre, kuch chuna hi nahi gaya \uD83D\uDE48 " +
+                    "ek baar phir try karo na"
+            )
+            return
+        }
+        scope.launch {
+            try {
+                if (photo) {
+                    val encoded = withContext(Dispatchers.IO) {
+                        encodeAttachPhoto(uri)
+                    }
+                    if (encoded == null) {
+                        jsCallRaw(
+                            "__jennaNote",
+                            "yeh photo padh nahi payi \uD83D\uDE48 " +
+                                "dusri photo bhej kar dekho na"
+                        )
+                        return@launch
+                    }
+                    val ask = question?.takeIf { it.isNotBlank() }
+                        ?: "Is photo me kya hai?"
+                    jsCallRaw(
+                        "__jennaAttach",
+                        JSONObject()
+                            .put("kind", "photo")
+                            .put("text", ask)
+                            .put("thumb", encoded.second)
+                            .toString()
+                    )
+                    synchronized(this@JennaActivity) {
+                        sendLockedInternal(ask, encoded.first)
+                    }
+                } else {
+                    val prepared = withContext(Dispatchers.IO) {
+                        readAttachTextFile(uri)
+                    }
+                    if (prepared == null) {
+                        jsCallRaw(
+                            "__jennaNote",
+                            "yeh file padh nahi payi \uD83D\uDE48 " +
+                                "PDF/photo wali file ka text yaha " +
+                                "nahi nikalta — text file (txt, " +
+                                "md, json, csv, log, code) bhejo, " +
+                                "ya photo wala raasta lo"
+                        )
+                        return@launch
+                    }
+                    val ask = question?.takeIf { it.isNotBlank() }
+                        ?: "Is file me kya hai, samjhao"
+                    jsCallRaw(
+                        "__jennaAttach",
+                        JSONObject()
+                            .put("kind", "file")
+                            .put("text", ask)
+                            .put("name", prepared.first)
+                            .toString()
+                    )
+                    synchronized(this@JennaActivity) {
+                        sendLockedInternal(
+                            ask, null,
+                            prepared.first, prepared.second
+                        )
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                CrashRecorder.record(
+                    this@JennaActivity, "JennaAttach", error
+                )
+                jsCallRaw(
+                    "__jennaNote",
+                    "arre, bhejte-bhejte atak gaya " +
+                        "\uD83D\uDE48 ek baar phir try karo na"
+                )
+            }
+        }
+    }
+
+    /**
+     * Chuni tasveer chhoti karke (adhiktam 1280 kinara,
+     * JPEG, EXIF ghumav seedha) base64 + chat bulbule ke
+     * liye chhota thumbnail. Purani ChatActivity wala hi
+     * parakha raasta. Badi photo poori memory me nahi aati.
+     */
+    private fun encodeAttachPhoto(
+        uri: android.net.Uri
+    ): Pair<String, String>? {
+        val bounds = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(
+                stream, null, bounds
+            )
+        } ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null
+        }
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 1280 ||
+            bounds.outHeight / (sample * 2) >= 1280
+        ) {
+            sample *= 2
+        }
+        val options = android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = sample
+        }
+        var bitmap = contentResolver.openInputStream(uri)?.use {
+            stream ->
+            android.graphics.BitmapFactory.decodeStream(
+                stream, null, options
+            )
+        } ?: return null
+        try {
+            try {
+                val rotation = contentResolver.openInputStream(uri)
+                    ?.use { stream ->
+                        val exif = android.media.ExifInterface(stream)
+                        when (
+                            exif.getAttributeInt(
+                                android.media.ExifInterface
+                                    .TAG_ORIENTATION,
+                                android.media.ExifInterface
+                                    .ORIENTATION_NORMAL
+                            )
+                        ) {
+                            android.media.ExifInterface
+                                .ORIENTATION_ROTATE_90 -> 90f
+                            android.media.ExifInterface
+                                .ORIENTATION_ROTATE_180 -> 180f
+                            android.media.ExifInterface
+                                .ORIENTATION_ROTATE_270 -> 270f
+                            else -> 0f
+                        }
+                    } ?: 0f
+                if (rotation != 0f) {
+                    val matrix = android.graphics.Matrix().apply {
+                        postRotate(rotation)
+                    }
+                    val rotated = android.graphics.Bitmap.createBitmap(
+                        bitmap, 0, 0, bitmap.width, bitmap.height,
+                        matrix, true
+                    )
+                    if (rotated !== bitmap) {
+                        bitmap.recycle()
+                        bitmap = rotated
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+            val longest = maxOf(bitmap.width, bitmap.height)
+            if (longest > 1280) {
+                val scale = 1280f / longest
+                val scaled = android.graphics.Bitmap
+                    .createScaledBitmap(
+                        bitmap,
+                        (bitmap.width * scale).toInt()
+                            .coerceAtLeast(1),
+                        (bitmap.height * scale).toInt()
+                            .coerceAtLeast(1),
+                        true
+                    )
+                if (scaled !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = scaled
+                }
+            }
+            var quality = 82
+            var bytes: ByteArray
+            do {
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(
+                    android.graphics.Bitmap.CompressFormat.JPEG,
+                    quality, out
+                )
+                bytes = out.toByteArray()
+                quality -= 18
+            } while (bytes.size > 1_500_000 && quality >= 40)
+            if (bytes.isEmpty()) return null
+            // Bulbule wala thumbnail: chhota, taaki page ko
+            // bada base64 na bhejna pade.
+            val thumbLongest = maxOf(bitmap.width, bitmap.height)
+            val thumbScale = if (thumbLongest > 320) {
+                320f / thumbLongest
+            } else {
+                1f
+            }
+            val thumbBitmap = if (thumbScale < 1f) {
+                android.graphics.Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * thumbScale).toInt()
+                        .coerceAtLeast(1),
+                    (bitmap.height * thumbScale).toInt()
+                        .coerceAtLeast(1),
+                    true
+                )
+            } else {
+                bitmap
+            }
+            val thumbOut = java.io.ByteArrayOutputStream()
+            thumbBitmap.compress(
+                android.graphics.Bitmap.CompressFormat.JPEG,
+                60, thumbOut
+            )
+            if (thumbBitmap !== bitmap) thumbBitmap.recycle()
+            return android.util.Base64.encodeToString(
+                bytes, android.util.Base64.NO_WRAP
+            ) to android.util.Base64.encodeToString(
+                thumbOut.toByteArray(),
+                android.util.Base64.NO_WRAP
+            )
+        } finally {
+            try {
+                bitmap.recycle()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Chuni file padho — sirf text wali. Binary/PDF par
+     * null (imaandar mana upar banta hai). Seema: 512 KB
+     * padhna, 30,000 akshar bhejna, kata hua saaf likha.
+     */
+    private fun readAttachTextFile(
+        uri: android.net.Uri
+    ): Pair<String, String>? {
+        var name = "file"
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(
+                    android.provider.OpenableColumns.DISPLAY_NAME
+                ),
+                null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.takeIf { it.isNotBlank() }
+                        ?.let { name = it.take(80) }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        val bytes = contentResolver.openInputStream(uri)?.use {
+            stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16_384)
+            var total = 0
+            while (total <= 512_000) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                total += read
+            }
+            out.toByteArray()
+        } ?: return null
+        if (bytes.isEmpty()) return null
+        val probe = bytes.copyOf(minOf(bytes.size, 8192))
+        var control = 0
+        for (byte in probe) {
+            val value = byte.toInt() and 0xFF
+            if (value == 0) return null
+            if (value < 9 || (value in 14..31)) control++
+        }
+        if (control > probe.size / 20) return null
+        val decoded = String(bytes, Charsets.UTF_8)
+        val text = if (decoded.length > 30_000) {
+            decoded.take(30_000) +
+                "\n\n[File lambi thi — aage ka hissa kata gaya hai.]"
+        } else {
+            decoded
+        }
+        if (text.isBlank()) return null
+        return name to text
+    }
+
+    private fun sendLockedInternal(
+        text: String?,
+        imageBase64: String?,
+        attachmentName: String? = null,
+        attachmentText: String? = null
+    ) {
         run {
             val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return
@@ -1678,6 +2095,8 @@ class JennaActivity : Activity() {
                             app.agent.reply(
                                 clean,
                                 imageBase64 = imageBase64,
+                                attachmentName = attachmentName,
+                                attachmentText = attachmentText,
                                 onStatus = { status ->
                                     jsCall("__jennaStatus", status, generation)
                                 }
@@ -1777,6 +2196,15 @@ class JennaActivity : Activity() {
         private const val TURN_TIMEOUT_MS = 20 * 60_000L
         private const val REQUEST_SPEECH = 93
         private const val REQUEST_SCREEN = 94
+        private const val REQUEST_ATTACH_PHOTO = 95
+        private const val REQUEST_ATTACH_FILE = 96
+        // Powers page se badle ja sakne wale asal power naam
+        // (PowersActivity wali hi suchi). Page iske bahar ka
+        // naam bheje toh kuch nahi badlega.
+        private val KNOWN_POWERS = setOf(
+            "file", "web", "memory", "cron",
+            "photo", "voice", "terminal", "skills"
+        )
 
         // Peeche wala kadam: "1" = kuch band hua ya lock khula
         // hai (app saamne rahe), "0" = kuch khula nahi tha.

@@ -20,6 +20,49 @@ private const val NOT_ON =
         "Accessibility settings me is app ko chalu kare. " +
         "Uske bina screen nahi padh/chala sakte."
 
+/**
+ * Anumati usi app ke liye hai jo dabbe me dikhi thi.
+ * Pehle dabba sirf "Phone ki screen padhu?" bolta tha —
+ * kis app ki screen, user ko pata hi nahi tha, aur dabba
+ * khula rehne ke beech app badal jaye (split-screen) toh
+ * purani haan dusri app par lag jati thi. Summary ke
+ * samay saamne wali app bandh li jati hai; run() me app
+ * badli ho (ya summary hua hi na ho) toh kaam rukta hai
+ * aur nayi anumati lagti hai. Ek baar istemal ke baad
+ * bandhan khatam — agli haan taaza bandhegi.
+ */
+private class AppPin {
+    @Volatile
+    private var pinned: Pair<String, Int>? = null
+
+    /** Dabbe ke liye asal app wali line, aur pin bandh gaya. */
+    fun capture(argsJson: String): String {
+        val service = serviceOrNull()
+            ?: return "\n\nScreen control band hai — " +
+                "haan par bhi kuch nahi hoga."
+        val app = service.foregroundApp()
+            ?: return "\n\nSaamne wali app pehchan nahi paya — " +
+                "haan par bhi kuch nahi hoga."
+        pinned = app.second to argsJson.hashCode()
+        return "\n\nApp: ${app.first} (${app.second})"
+    }
+
+    fun consumeMatchesCurrent(argsJson: String): Boolean {
+        val pin = pinned
+        pinned = null
+        val now = serviceOrNull()?.foregroundApp()?.second
+        return pin != null && now != null &&
+            pin.first == now &&
+            pin.second == argsJson.hashCode()
+    }
+}
+
+private const val APP_CHANGED_MSG =
+    "NAHI: anumati ke beech saamne wali app badal gayi (ya " +
+        "screen control band hai), isliye purani haan yahan " +
+        "nahi chalegi. screen_read se nayi screen dekho, " +
+        "phir nayi anumati lagegi."
+
 class ScreenReadTool : Tool {
     override val name = "screen_read"
     override val description =
@@ -28,11 +71,17 @@ class ScreenReadTool : Tool {
             "pehle hamesha yahi chalao. Password text kabhi nahi aata."
     override val needsApproval = true
     override val rememberApproval = false
+    private val appPin = AppPin()
     override fun approvalSummary(argsJson: String) =
-        "Phone ki screen padhu?"
+        "Phone ki screen padhu?" + appPin.capture(argsJson)
 
-    override suspend fun run(argsJson: String): String =
-        serviceOrNull()?.readScreen() ?: NOT_ON
+    override suspend fun run(argsJson: String): String {
+        val service = serviceOrNull() ?: return NOT_ON
+        if (!appPin.consumeMatchesCurrent(argsJson)) {
+            return APP_CHANGED_MSG
+        }
+        return service.readScreen()
+    }
 }
 
 class ScreenTapTool : Tool {
@@ -44,20 +93,25 @@ class ScreenTapTool : Tool {
         """{"type":"object","properties":{"text":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"}}}"""
     override val needsApproval = true
     override val rememberApproval = false
+    private val appPin = AppPin()
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
-        return if (text.isNotBlank()) {
+        val head = if (text.isNotBlank()) {
             "Screen par \"$text\" dabau?"
         } else {
             val x = ToolArgs.long(args, "x", -1)
             val y = ToolArgs.long(args, "y", -1)
             "Screen par bindu ($x, $y) par tap karu?"
         }
+        return head + appPin.capture(argsJson)
     }
 
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
+        if (!appPin.consumeMatchesCurrent(argsJson)) {
+            return APP_CHANGED_MSG
+        }
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         if (text.isNotBlank()) return service.tapByText(text)
@@ -84,17 +138,21 @@ class ScreenTypeTool : Tool {
     // Har text alag — poora dabbe me, yaad wali haan nahi
     // (pehle 60 akshar dikhte, 4,000 tak likha ja sakta tha).
     override val rememberApproval = false
+    private val appPin = AppPin()
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         val append = ToolArgs.bool(args, "append")
         return "Screen ke dabbe me yeh likhu" +
             (if (append) " (purane ke aage jod kar)" else "") +
-            "?\n\n" + text
+            "?" + appPin.capture(argsJson) + "\n\n" + text
     }
 
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
+        if (!appPin.consumeMatchesCurrent(argsJson)) {
+            return APP_CHANGED_MSG
+        }
         val args = ToolArgs.parse(argsJson)
         return service.typeText(
             ToolArgs.string(args, "text"),
@@ -111,19 +169,24 @@ class ScreenScrollTool : Tool {
         """{"type":"object","properties":{"direction":{"type":"string"}},"required":["direction"]}"""
     override val needsApproval = true
     override val rememberApproval = false
+    private val appPin = AppPin()
     override fun approvalSummary(argsJson: String): String {
         val direction = ToolArgs.string(
             ToolArgs.parse(argsJson), "direction"
         ).lowercase()
-        return if (direction == "up") {
+        val head = if (direction == "up") {
             "Screen upar ghumau?"
         } else {
             "Screen neeche ghumau?"
         }
+        return head + appPin.capture(argsJson)
     }
 
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
+        if (!appPin.consumeMatchesCurrent(argsJson)) {
+            return APP_CHANGED_MSG
+        }
         val direction = ToolArgs.string(
             ToolArgs.parse(argsJson), "direction"
         ).lowercase()
@@ -139,13 +202,18 @@ class ScreenGlobalTool : Tool {
         """{"type":"object","properties":{"action":{"type":"string"}},"required":["action"]}"""
     override val needsApproval = true
     override val rememberApproval = false
+    private val appPin = AppPin()
     override fun approvalSummary(argsJson: String): String {
         val action = ToolArgs.string(ToolArgs.parse(argsJson), "action")
-        return "Phone ka $action button dabau?"
+        return "Phone ka $action button dabau?" +
+            appPin.capture(argsJson)
     }
 
     override suspend fun run(argsJson: String): String {
         val service = serviceOrNull() ?: return NOT_ON
+        if (!appPin.consumeMatchesCurrent(argsJson)) {
+            return APP_CHANGED_MSG
+        }
         return service.globalAction(
             ToolArgs.string(ToolArgs.parse(argsJson), "action")
         )

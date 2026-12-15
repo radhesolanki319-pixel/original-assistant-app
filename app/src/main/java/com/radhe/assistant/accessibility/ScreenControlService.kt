@@ -84,6 +84,33 @@ class ScreenControlService : AccessibilityService() {
     override fun onInterrupt() {
     }
 
+    /**
+     * Abhi saamne wali app ka (naam, package) — anumati
+     * dabbe ke liye, taaki user ko pata ho kis app ki
+     * screen padhi/chalayi jayegi. Naam na mile (system
+     * window aadi) toh package hi naam ban jata hai.
+     * Window hi na ho toh null. Kuch rakha nahi jata —
+     * usi pal padha, wahi bhool gaya.
+     */
+    fun foregroundApp(): Pair<String, String>? = try {
+        val pkg = rootInActiveWindow?.packageName
+            ?.toString()?.takeIf { it.isNotBlank() }
+        if (pkg == null) {
+            null
+        } else {
+            val label = try {
+                val info = packageManager.getApplicationInfo(pkg, 0)
+                packageManager.getApplicationLabel(info)
+                    .toString().takeIf { it.isNotBlank() }
+            } catch (ignored: Throwable) {
+                null
+            }
+            (label ?: pkg) to pkg
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
     /** Abhi dikh rahi screen ka saaf naksha: text + click-layak cheezein. */
     fun readScreen(): String {
         return try {

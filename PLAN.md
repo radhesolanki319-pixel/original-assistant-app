@@ -8986,3 +8986,57 @@ Goals/Memory kataar.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§220 fix agle bade
 build me jayenge.
+
+## 221. Asal attach picker + Powers asal switch/Goals + screen dabba app-pin (2026-12-15 22:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(screen/browser dabba + attach/Powers), pakke bug code
+se jaanch kar theek kiye.
+
+- **Nakli attach aadha zinda tha:** §218 ke baad bhi
+  Photos/Camera par imaandar line ke saath namuna
+  photo-sheet/emoji-photo aur ghisi canned reply chal
+  jati thi (dusra handler bridge jaanchta hi nahi tha).
+  Ab asal app me namuna handler band.
+- **Asal picker:** Photos/Files par phone ki asal
+  picker screen (bridge pickAttach, composer wala
+  sawaal saath). Photo 1280px JPEG + EXIF seedha +
+  chhota thumbnail bulbule me, file text wali hi
+  (512KB/30k seema, binary/PDF imaandar mana) —
+  dono asal dimag ko, jawab aam raaste. Picker band
+  karne par chup, sawaal composer me rehta hai.
+  Camera/Video abhi jude nahi, imaandar line (Camera
+  ke liye FileProvider agla kaam). User khud chun
+  raha hai isliye photo-power gate yaha nahi.
+- **Powers switch asal:** Web search/Memory/Reminders/
+  Code switch ab peeche ke asal power gate se jude
+  hain (bridge powerState/setPower, sirf jaane-pehchane
+  naam). Pehle Memory "always on" bolta tha jabki
+  purani screen se band ki yaad asal me band thi —
+  jhootha ON. Likhna fail ho toh switch nahi badalta.
+- **Goals kataar asal:** chevron ke bawjud click dead
+  tha; ab asal Goals page khulta hai (refresh samet).
+- **Screen dabba asal app + pin:** paancho screen_*
+  dabbo me ab saamne wali app (naam + package) dikhti
+  hai; seva band/app na pehchane toh "haan par bhi
+  kuch nahi hoga". App pin bandha hai — dabbe ke beech
+  app badle toh purani haan nahi chalegi, nayi anumati
+  lagegi. Seema saaf: anumati ke samay saamne aam taur
+  par Jenna khud hoti hai; dusri app chalane ke liye
+  overlay/session anumati wala design faisla alag hai.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars) compile
+— exit 0, sirf purani warnings. HTML script
+node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): browser
+click/type asal manzil (async preflight + pin),
+Camera asal (FileProvider), Powers Files/Photos
+chevron kataar, screen dusri-app anumati design.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§221 fix agle bade
+build me jayenge.

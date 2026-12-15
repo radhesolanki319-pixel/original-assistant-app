@@ -3095,14 +3095,14 @@
               <div class="shizukurow"><span class="shizukurowicon">&#128465;&#65039;</span><span class="shizukurowtext">Remove apps</span><span class="switch" role="switch" aria-checked="false" aria-label="Remove apps"></span></div>
             </div>
           </div>
-          <button class="powitem" type="button"><span class="powicon">&#127760;</span><span class="powtext"><h3>Web search</h3><p>Look things up online and bring back clear answers.</p></span><span class="switch on"></span></button>
+          <button class="powitem" type="button" data-power="web"><span class="powicon">&#127760;</span><span class="powtext"><h3>Web search</h3><p>Look things up online and bring back clear answers.</p></span><span class="switch on"></span></button>
           <button class="powitem" type="button"><span class="powicon">&#128193;</span><span class="powtext"><h3>Files</h3><p>Read, make and organise your files and documents.</p></span><span class="chev">&#8250;</span></button>
-          <button class="powitem" type="button"><span class="powicon">&#129504;</span><span class="powtext"><h3>Memory</h3><p>Remember your likes, plans and important things.</p></span><span class="switch on"></span></button>
-          <button class="powitem" type="button"><span class="powicon">&#128276;</span><span class="powtext"><h3>Reminders</h3><p>Wake you up and remind you right on time.</p></span><span class="switch on"></span></button>
+          <button class="powitem" type="button" data-power="memory"><span class="powicon">&#129504;</span><span class="powtext"><h3>Memory</h3><p>Remember your likes, plans and important things.</p></span><span class="switch on"></span></button>
+          <button class="powitem" type="button" data-power="cron"><span class="powicon">&#128276;</span><span class="powtext"><h3>Reminders</h3><p>Wake you up and remind you right on time.</p></span><span class="switch on"></span></button>
           <button class="powitem voicepowitem" type="button"><span class="powicon">&#127908;</span><span class="powtext"><h3>Voice</h3><p>Talk with Jenna and hear her reply out loud.</p></span><span class="switch"></span></button>
           <button class="powitem" type="button"><span class="powicon">&#128247;</span><span class="powtext"><h3>Photos</h3><p>Make new photos and fix the ones you send.</p></span><span class="chev">&#8250;</span></button>
-          <button class="powitem" type="button"><span class="powicon">&#128187;</span><span class="powtext"><h3>Code</h3><p>Write code, fix errors and build small tools.</p></span><span class="switch"></span></button>
-          <button class="powitem" type="button"><span class="powicon">&#127919;</span><span class="powtext"><h3>Goals</h3><p>Keep track of what you are working towards.</p></span><span class="chev">&#8250;</span></button>
+          <button class="powitem" type="button" data-power="terminal"><span class="powicon">&#128187;</span><span class="powtext"><h3>Code</h3><p>Write code, fix errors and build small tools.</p></span><span class="switch"></span></button>
+          <button class="powitem goalspowitem" type="button"><span class="powicon">&#127919;</span><span class="powtext"><h3>Goals</h3><p>Keep track of what you are working towards.</p></span><span class="chev">&#8250;</span></button>
         </div>
       </div>
 
@@ -4899,18 +4899,32 @@
           e.stopPropagation();
           attachMenu.classList.remove('open'); attachMenu.setAttribute('aria-hidden', 'true');
           plusBtn.setAttribute('aria-expanded', 'false');
-          /* Asal app me photo/file jodna abhi judaa hi nahi
-             hai — chup-chaap menu band karke "ho gaya" wala
-             bhram nahi, chat me imaandar line. Bina bridge
-             wala design namuna waisa ka waisa. */
+          /* Asal app: Photos/Files par phone ki asal picker
+             screen khulti hai, chuni cheez composer wale
+             sawaal ke saath dimag ko jati hai. Camera/Video
+             abhi jude nahi — imaandar line, nakli photo
+             kabhi nahi. Bina bridge wala design namuna
+             waisa ka waisa (dusra handler). */
           if (window.JennaBridge && JennaBridge.send) {
-            var box = phone.querySelector('.chatmsgs');
-            if (box) {
-              var line = document.createElement('div');
-              line.className = 'callendedline';
-              line.textContent = 'Photo/file jodna abhi judaa nahi hai';
-              box.appendChild(line);
-              box.scrollTop = box.scrollHeight;
+            var name = item.textContent.trim();
+            var question = msgInput ? msgInput.value.trim() : '';
+            if ((name === 'Photos' || name === 'Files') &&
+                JennaBridge.pickAttach) {
+              try {
+                JennaBridge.pickAttach(
+                  name === 'Photos' ? 'photo' : 'file', question);
+              } catch (err) {}
+            } else {
+              var box = phone.querySelector('.chatmsgs');
+              if (box) {
+                var line = document.createElement('div');
+                line.className = 'callendedline';
+                line.textContent = name === 'Camera'
+                  ? 'Camera se photo abhi judaa nahi hai \u00B7 Photos se chuno'
+                  : 'Video abhi judaa nahi hai \u00B7 photo ya file bhejo';
+                box.appendChild(line);
+                box.scrollTop = box.scrollHeight;
+              }
             }
           }
         });
@@ -5291,6 +5305,52 @@
       __speakTimer = setTimeout(function () {
         if (typeof setLiveState === 'function') setLiveState('listening');
       }, dur);
+    };
+    /* Asal attach: app ne photo/file bhej di hai, yaha
+       sirf user ka bulbula (asal thumbnail / file naam)
+       aur typing kataar paint hoti hai — jawab aam
+       __jennaDone se aayega. */
+    window.__jennaAttach = function (json) {
+      try {
+        var d = JSON.parse(json || '{}');
+        if (!chatBox) return;
+        __userSentCount++;
+        phone.classList.add('chatting');
+        if (d.kind === 'photo' && d.thumb) {
+          var row = document.createElement('div');
+          row.className = 'msgrow me';
+          var wrap = document.createElement('div');
+          var pic = document.createElement('div');
+          pic.className = 'msgphoto';
+          var img = document.createElement('img');
+          img.alt = 'Photo';
+          img.src = 'data:image/jpeg;base64,' + d.thumb;
+          img.style.width = '100%';
+          img.style.height = '100%';
+          img.style.objectFit = 'cover';
+          img.style.display = 'block';
+          pic.appendChild(img);
+          wrap.appendChild(pic);
+          if (d.text) {
+            var cap = document.createElement('div');
+            cap.className = 'msgbubble photocap';
+            cap.textContent = d.text;
+            wrap.appendChild(cap);
+          }
+          row.appendChild(wrap);
+          chatBox.appendChild(row);
+          scrollChat();
+        } else {
+          addMe('\u{1F4C4} ' + (d.name || 'file') +
+            (d.text ? '\n' + d.text : ''));
+        }
+        if (msgInput && d.text &&
+            msgInput.value.trim() === d.text) {
+          msgInput.value = '';
+          if (sendBtn) sendBtn.innerHTML = idleIcon;
+        }
+        sendToAgent(d.text || '', true);
+      } catch (e) {}
     };
     window.__jennaDone = function (text) {
       if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
@@ -7976,7 +8036,7 @@
        beech me rok lete the aur dimag tak baat jaati hi
        nahi thi. Screen-dekho wala raasta asal hai, woh
        pehle jaanchta hai. */
-    function sendToAgent(text) {
+    function sendToAgent(text, alreadySent) {
       var prow = document.createElement('div'); prow.className = 'msgrow jenna';
       var pimg = document.createElement('img'); pimg.className = 'msgface';
       pimg.alt = 'Jenna'; if (av) pimg.src = av.src;
@@ -7992,6 +8052,7 @@
          paint hi nahi hota. */
       if (__pendingRow) __pendingRow.remove();
       __pendingRow = prow; scrollChat();
+      if (alreadySent) return;
       try { JennaBridge.send(text); }
       catch (e) { __pendingRow = null; prow.remove(); addJenna('arre, message gaya nahi \u{1F648} ek baar phir bhejo na'); }
     }
@@ -8543,6 +8604,11 @@
     photoPick.addEventListener('click', function (e) { e.stopPropagation(); });
     phone.querySelectorAll('.attachitem').forEach(function (item) {
       item.addEventListener('click', function (e) {
+        /* Asal app me namuna photo-sheet aur ghisi canned
+           reply bilkul nahi — pehle imaandar line ke saath
+           yeh nakli photo bhi chal jata tha. Asal picker
+           pehle handler me hai. */
+        if (window.JennaBridge && JennaBridge.send) return;
         var name = item.textContent.trim();
         if (name === 'Photos') {
           document.querySelectorAll('.photopick.open').forEach(function (m) {
@@ -9622,6 +9688,50 @@
       });
     }
 
+    /* Powers ke switch asal gate se jude hain (Web search,
+       Memory, Reminders, Code): switch asal haalat dikhata
+       hai, dabana peeche ka power sach me badalta hai.
+       Pehle Memory "always on" bolta tha jabki band ki
+       hui yaad asal me band thi. Likhna fail ho toh
+       switch wapas purani haalat par. */
+    phone.querySelectorAll('.powitem[data-power]').forEach(
+      function (row) {
+        var id = row.getAttribute('data-power');
+        var sw = row.querySelector('.switch');
+        if (!sw) return;
+        var on = sw.classList.contains('on');
+        try {
+          if (window.JennaBridge && JennaBridge.powerState)
+            on = !!JennaBridge.powerState(id);
+        } catch (e) {}
+        sw.classList.toggle('on', on);
+        row.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (!(window.JennaBridge && JennaBridge.setPower)) {
+            on = !on;
+            sw.classList.toggle('on', on);
+            return;
+          }
+          var next = !on;
+          var saved = false;
+          try { saved = !!JennaBridge.setPower(id, next); }
+          catch (err) {}
+          if (saved) {
+            on = next;
+            sw.classList.toggle('on', on);
+          }
+        });
+      });
+    /* Goals kataar asal Goals page kholti hai — pehle
+       chevron ke bawjud click dead tha. */
+    var goalsRow = phone.querySelector('.goalspowitem');
+    if (goalsRow) {
+      goalsRow.addEventListener('click', function (e) {
+        e.stopPropagation();
+        showPage('goals');
+      });
+    }
+
     syncTheme();
     phone.querySelectorAll('.switch').forEach(function (sw) {
       /* Shizuku master aur Voice ke apne asal handler hain —
@@ -9629,6 +9739,8 @@
          Shizuku haalat ke ulta switch dikhta tha). */
       if (sw.classList.contains('shizukumaster')) return;
       if (voiceRow && voiceRow.contains(sw)) return;
+      if (sw.parentElement &&
+          sw.parentElement.hasAttribute('data-power')) return;
       sw.parentElement.addEventListener('click', function (e) {
         e.stopPropagation();
         if (window.JennaBridge && JennaBridge.send) {
