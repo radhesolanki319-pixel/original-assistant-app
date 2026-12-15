@@ -3341,6 +3341,9 @@ object JennaPersona {
             // bani hui aati hai — wahi rakho.
             "tasveer" in wajah && "settings" in wajah ->
                 (rawMessage ?: "").trim()
+            "malformed-tool-call" in wajah ->
+                "arre, mera ek kaam atak gaya 🥺 wahi baat " +
+                    "ek baar phir bolo na, is baar kar dungi"
             "safety-block" in wajah ->
                 "arre, yeh wali baat udhar se ruk gayi 🥺 " +
                     "dusre shabdon me bolo na, phir jawab dungi"

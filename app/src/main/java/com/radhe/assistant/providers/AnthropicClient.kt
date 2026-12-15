@@ -198,6 +198,23 @@ class AnthropicClient : ModelClient {
                         val builder = toolBlocks.getOrPut(index) { ToolBlockBuilder() }
                         builder.id = block["id"]?.jsonPrimitive?.contentOrNull ?: ""
                         builder.name = block["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                        // Kuch server/proxy input poora object
+                        // yahi bhej dete hain aur partial_json
+                        // tukde aate hi nahi — pehle woh args
+                        // gayab hokar tool khaali args se
+                        // chal sakta tha. Khaali object asal
+                        // Anthropic bhi bhejta hai; use chhodo
+                        // taaki tukde hi asal args banein.
+                        (block["input"] as? JsonObject)?.let { input ->
+                            if (input.isNotEmpty() &&
+                                builder.arguments.isEmpty()
+                            ) {
+                                builder.arguments.append(
+                                    input.toString()
+                                )
+                                builder.initialInput = true
+                            }
+                        }
                     }
                 }
                 "content_block_delta" -> {
@@ -228,8 +245,19 @@ class AnthropicClient : ModelClient {
                                 (index in toolBlocks ||
                                     toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
                             ) {
-                                toolBlocks.getOrPut(index) { ToolBlockBuilder() }
-                                    .arguments.append(piece)
+                                val builder = toolBlocks
+                                    .getOrPut(index) {
+                                        ToolBlockBuilder()
+                                    }
+                                // Shuru wala poora input aur
+                                // tukde dono aayein toh tukde
+                                // hi asal hain — dono jodkar
+                                // kharab JSON mat banao.
+                                if (builder.initialInput) {
+                                    builder.arguments.setLength(0)
+                                    builder.initialInput = false
+                                }
+                                builder.arguments.append(piece)
                             }
                         }
                     }
@@ -501,6 +529,7 @@ class AnthropicClient : ModelClient {
         var id: String = ""
         var name: String = ""
         val arguments = StringBuilder()
+        var initialInput: Boolean = false
     }
 
     companion object {

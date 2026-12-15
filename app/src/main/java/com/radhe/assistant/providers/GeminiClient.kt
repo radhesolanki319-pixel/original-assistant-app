@@ -328,6 +328,23 @@ class GeminiClient : ModelClient {
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
+        // Model ki tool maang hi kharab bani ho toh jawab
+        // khaali nahi hai — wajah alag hai. Pehle yeh
+        // khaali jawab bankar bina-tool dobara koshish aur
+        // "jawab khaali aa gaya" dohrata tha, jabki asal
+        // baat phir bolne se banti hai.
+        if (finishReason in setOf(
+                "MALFORMED_FUNCTION_CALL",
+                "UNEXPECTED_TOOL_CALL",
+                "TOO_MANY_TOOL_CALLS",
+                "MISSING_THOUGHT_SIGNATURE"
+            ) && text.isEmpty() && toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "malformed-tool-call: model ki tool maang " +
+                    "kharab bani"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }

@@ -8322,3 +8322,46 @@ Saaf key grep: 0 hits (sirf pehchan-pattern mile).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205+§206+§207 fix agle
 bade build me jayenge.
+
+## 208. Tool maang ke bache roop (2026-12-15 15:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla.
+
+- **OpenAI purana roop:** kuch OpenAI-compatible server
+  `tool_calls` ki jagah `delta.function_call` (stream) ya
+  `message.function_call` (saada JSON) bhejte hain — pehle
+  woh maang chup-chaap gayab ho jati thi. Ab dono padhe
+  jate hain, alag khane me taaki asal tool_calls se
+  takrayein nahi.
+- **Arguments object roop me:** kuch server arguments
+  JSON string ke tukdo ki jagah poora object bhej dete
+  hain — pehle woh khaali args bankar galat tool chal
+  sakta tha. Ab object poora args banta hai (dohra aaye
+  toh bhi ek hi), suchi/ank jaisa ajnabi aakar invalid
+  nishan ke saath rehta hai (tool nahi chalta, model ko
+  wajah milti hai), `null` bina-arg maana jata hai.
+- **Anthropic shuru wala input:** kuch server/proxy
+  `content_block_start` me hi poora `input` object bhej
+  dete hain aur `partial_json` tukde aate hi nahi — pehle
+  args gayab hote the. Ab woh rakha jata hai; tukde bhi
+  aayein toh tukde hi asal hain (dono jodkar kharab JSON
+  nahi banta). Khaali object chhoda jata hai.
+- **Gemini kharab tool maang:** `MALFORMED_FUNCTION_CALL`
+  / `UNEXPECTED_TOOL_CALL` / `TOO_MANY_TOOL_CALLS` /
+  `MISSING_THOUGHT_SIGNATURE` par jawab khaali bankar
+  bina-tool dobara koshish + "jawab khaali aa gaya"
+  dohrata tha. Ab wajah alag hai — chat me "mera ek kaam
+  atak gaya, wahi baat phir bolo" aata hai, tasveer/key
+  ko dosh nahi jata.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars) compile —
+exit 0, sirf purani warnings, koi error nahi. Saaf key
+grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205+§206+§207+§208 fix agle
+bade build me jayenge.

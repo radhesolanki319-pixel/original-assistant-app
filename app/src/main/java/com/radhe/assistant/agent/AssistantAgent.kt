@@ -393,7 +393,8 @@ class AssistantAgent(
                     "failed_precondition", "context_length",
                     "maximum context", "too many tokens",
                     "prompt is too long", "too large",
-                    "safety-block", "model not found",
+                    "safety-block", "malformed-tool-call",
+                    "model not found",
                     "not found for api version", "not_found"
                 ).any { it in lowerMessage }
                 val toolRejected = roundToolSpecs.isNotEmpty() &&

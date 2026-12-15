@@ -12,6 +12,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -339,9 +341,28 @@ class OpenAiClient : ModelClient {
                     if (it.isNotEmpty()) stallGuard.progressed()
                     builder.name.append(it)
                 }
-                function?.get("arguments")?.jsonPrimitive?.contentOrNull?.let {
+                appendToolArguments(
+                    builder, function?.get("arguments")
+                )?.let {
                     if (it.isNotEmpty()) stallGuard.progressed()
-                    builder.arguments.append(it)
+                }
+            }
+            // Purane OpenAI-compatible server tool_calls ki
+            // jagah delta.function_call bhejte hain — pehle
+            // woh maang chup-chaap gayab ho jati thi aur
+            // jawab khaali/aadha lagta tha.
+            (delta["function_call"] as? JsonObject)?.let { legacy ->
+                val builder = toolCalls.getOrPut(-1) {
+                    ToolCallBuilder()
+                }
+                legacy["name"]?.jsonPrimitive?.contentOrNull?.let {
+                    if (it.isNotEmpty()) stallGuard.progressed()
+                    builder.name.append(it)
+                }
+                appendToolArguments(
+                    builder, legacy["arguments"]
+                )?.let {
+                    if (it.isNotEmpty()) stallGuard.progressed()
                 }
             }
         }
@@ -393,9 +414,24 @@ class OpenAiClient : ModelClient {
                 builder.name.append(
                     function?.get("name")?.jsonPrimitive?.contentOrNull ?: ""
                 )
-                builder.arguments.append(
-                    function?.get("arguments")?.jsonPrimitive?.contentOrNull ?: ""
+                appendToolArguments(
+                    builder, function?.get("arguments")
                 )
+            }
+            (message?.get("function_call") as? JsonObject)?.let { legacy ->
+                if (toolCalls.isEmpty()) {
+                    val builder = ToolCallBuilder()
+                    builder.name.append(
+                        legacy["name"]?.jsonPrimitive
+                            ?.contentOrNull ?: ""
+                    )
+                    appendToolArguments(
+                        builder, legacy["arguments"]
+                    )
+                    if (builder.name.isNotBlank()) {
+                        toolCalls[0] = builder
+                    }
+                }
             }
             if (text.isEmpty() && toolCalls.isEmpty() &&
                 root?.get("error") != null
@@ -482,7 +518,8 @@ class OpenAiClient : ModelClient {
             toolCalls = toolCalls.values.mapIndexed { index, builder ->
                 val rawArgs = builder.arguments.toString()
                     .ifBlank { "{}" }
-                val valid = validToolArgs(rawArgs)
+                val valid = !builder.argumentsInvalid &&
+                    validToolArgs(rawArgs)
                 ToolCall(
                     id = builder.id.ifBlank { "call_$index" },
                     name = builder.name.toString(),
@@ -616,6 +653,42 @@ class OpenAiClient : ModelClient {
         var id: String = ""
         val name = StringBuilder()
         val arguments = StringBuilder()
+        var argumentsInvalid: Boolean = false
+    }
+
+    /**
+     * Tool arguments aam taur par JSON string ke tukde hote
+     * hain, par kuch server poora object bhej dete hain.
+     * Object ko waisa hi rakho; suchi/ank jaisa ajnabi
+     * aakar aaye toh maang invalid nishan ke saath rahe —
+     * khaali args se galat tool kabhi nahi chalega.
+     * Wapas woh text jo pragati ginne ke kaam aaye.
+     */
+    private fun appendToolArguments(
+        builder: ToolCallBuilder,
+        element: JsonElement?
+    ): String? {
+        // null = bina-arg tool, galti nahi.
+        if (element == null || element is JsonNull) return null
+        val piece = when (element) {
+            is JsonObject -> element.toString()
+            is JsonPrimitive ->
+                if (element.isString) element.contentOrNull
+                else null
+            else -> null
+        }
+        if (piece == null) {
+            builder.argumentsInvalid = true
+            return null
+        }
+        if (element is JsonObject) {
+            // Object poora args hai, tukda nahi — dohra
+            // aaye ya pehle tukde aa chuke hon, antim
+            // poora roop hi rakho, jodkar kharab mat karo.
+            builder.arguments.setLength(0)
+        }
+        builder.arguments.append(piece)
+        return piece
     }
 
     companion object {
