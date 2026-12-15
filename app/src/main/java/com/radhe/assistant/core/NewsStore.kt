@@ -220,6 +220,36 @@ object NewsStore {
     }
 
     /**
+     * Wahi khabar 24 ghante me ek hi baar — padhi hui
+     * khabar par dohra rok khatam ho jata hai, isliye
+     * lagatar-fail wali khabar (cron phir-lagana aadi)
+     * har koshish par phir jud sakti thi. Aakhri
+     * khabar ka samay prefs me, restart ke paar bhi.
+     */
+    @Synchronized
+    fun addThrottled(
+        context: Context,
+        key: String,
+        icon: String,
+        title: String,
+        body: String
+    ): Boolean = try {
+        val prefs = context.applicationContext
+            .getSharedPreferences("news_throttle", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong(key, 0L) < 24 * 60 * 60_000L) {
+            false
+        } else if (add(context, icon, title, body)) {
+            prefs.edit().putLong(key, now).apply()
+            true
+        } else {
+            false
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    /**
      * Bell page ke liye asal suchi JSON me (nayi pehle).
      * File kharab ho toh padhte hi kinare rakho aur
      * {"items":[],"corrupt":true} bhejo — pehle kharab

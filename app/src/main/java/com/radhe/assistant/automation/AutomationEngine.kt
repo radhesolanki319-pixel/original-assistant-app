@@ -251,7 +251,14 @@ class MaintenanceWorker(
         val ctx = applicationContext
         var failed = false
         try {
-            CronScheduler.scheduleAll(ctx)
+            // scheduleAll throw kabhi nahi karta tha, isliye
+            // yeh retry mara hua tha — ab natije par hai.
+            val r = CronScheduler.scheduleAll(ctx)
+            if (r.storeCorrupt ||
+                (r.enabled > 0 && r.ok == 0)
+            ) {
+                failed = true
+            }
         } catch (ignored: Throwable) {
             failed = true
         }

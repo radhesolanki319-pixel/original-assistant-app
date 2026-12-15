@@ -70,6 +70,11 @@ class CronStore(context: Context) {
     fun all(): List<CronJob> =
         synchronized(LOCK) { allLocked() ?: emptyList() }
 
+    /** Null = file hai par kharab (saare kaam mare) —
+     *  all() me yeh "koi kaam nahi" jaisa dikhta tha. */
+    fun allOrNull(): List<CronJob>? =
+        synchronized(LOCK) { allLocked() }
+
     /**
      * Null matlab file hai par kharab/na-padh-sakne wali.
      * Badlav wala raasta use "khaali" maan kar saare samay
@@ -246,13 +251,16 @@ object CronScheduler {
         return job
     }
 
+    /** true = alarm lag gaya (ya kaam band hai).
+     *  Pehle fail chup-chaap nigla jata tha aur
+     *  bulane wala jhoothi "lag gaya" haan bolta tha. */
     fun schedule(
         context: Context,
         job: CronJob,
         policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE
-    ) {
+    ): Boolean {
         try {
-            if (!job.enabled) return
+            if (!job.enabled) return true
             // Overflow jaal: restore file me nextRunAt bahut bada
             // (Long.MAX jaisa) ho toh ghataav negative hokar kaam
             // turant chal padta. Ab adhiktam ek saal ki deri.
@@ -270,11 +278,56 @@ object CronScheduler {
                 )
                 .addTag(TAG)
                 .build()
-            WorkManager.getInstance(context.applicationContext)
+            val operation = WorkManager
+                .getInstance(context.applicationContext)
                 .enqueueUniqueWork(workName(job.id), policy, request)
-        } catch (ignored: Throwable) {
+            // enqueue async hai: asal galti throw nahi
+            // hoti, future me dab jati thi — koi dekhta
+            // hi nahi tha. Fail par record + bell (24
+            // ghante me ek), warna chain chup-chaap marti.
+            try {
+                operation.result.addListener(
+                    {
+                        try {
+                            // Safal ho toh get() chup-chaap
+                            // lautta hai; fail ho toh wahi
+                            // exception phenkta hai.
+                            operation.result.get()
+                        } catch (error: Throwable) {
+                            CrashRecorder.record(
+                                context,
+                                "CronScheduler.enqueue", error
+                            )
+                            rescheduleBell(context)
+                        }
+                    },
+                    { runnable -> runnable.run() }
+                )
+            } catch (ignored: Throwable) {
+            }
+            return true
+        } catch (error: Throwable) {
             // WorkManager na uthe toh job file me hai; agli baar
-            // scheduleAll use phir laga dega.
+            // scheduleAll use phir laga dega — par ab fail
+            // dikhega bhi, chuppi nahi.
+            CrashRecorder.record(
+                context, "CronScheduler.schedule", error
+            )
+            return false
+        }
+    }
+
+    private fun rescheduleBell(context: Context) {
+        try {
+            com.radhe.assistant.core.NewsStore.addThrottled(
+                context,
+                "cron_reschedule_fail",
+                "🔔",
+                "Samay wale kaam phir nahi lag paye",
+                "Tumhare samay wale kaam abhi nahi chal " +
+                    "payenge. Jenna khol kar Jobs dekho."
+            )
+        } catch (ignored: Throwable) {
         }
     }
 
@@ -286,12 +339,50 @@ object CronScheduler {
         }
     }
 
-    /** App/service uthne par saare chalu job phir se lagao. */
-    fun scheduleAll(context: Context) {
+    data class RescheduleResult(
+        val enabled: Int,
+        val ok: Int,
+        val storeCorrupt: Boolean
+    )
+
+    /**
+     * App/service uthne par saare chalu job phir se
+     * lagao. Natija wapas milta hai — pehle har fail
+     * chuppi me tha: kharab suchi par saare kaam mare
+     * aur khabar kahin nahi, MaintenanceWorker ka
+     * retry bhi mara hua tha (throw kabhi hota hi
+     * nahi tha). Bell: suchi kharab ho toh turant,
+     * chalu kaam ek bhi na lage aur dusri koshish par
+     * bhi wahi ho toh — pal-bhar ki fail par nahi.
+     */
+    fun scheduleAll(context: Context): RescheduleResult {
         try {
             val now = System.currentTimeMillis()
             val store = CronStore(context)
-            for (job in store.all()) {
+            val jobs = store.allOrNull()
+            if (jobs == null) {
+                CrashRecorder.record(
+                    context, "CronScheduler.scheduleAll",
+                    RuntimeException("jobs.json kharab hai")
+                )
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            context,
+                            "cron_store_corrupt",
+                            "🔔",
+                            "Samay wale kaam ki suchi kharab hai",
+                            "Tumhare samay wale kaam abhi " +
+                                "nahi chal payenge. Jenna " +
+                                "khol kar Jobs dekho."
+                        )
+                } catch (ignored: Throwable) {
+                }
+                return RescheduleResult(0, 0, true)
+            }
+            var enabled = 0
+            var ok = 0
+            for (job in jobs) {
                 if (!job.enabled) continue
                 // Samay nikal gaya ho (phone band tha) toh jald chalao,
                 // par ek saath bheed na lage isliye thoda saans.
@@ -311,14 +402,43 @@ object CronScheduler {
                     }
                 } ?: store.find(job.id)
                 if (effective == null || !effective.enabled) continue
+                enabled++
                 // KEEP: REPLACE chalte hue worker ko bhi cancel
                 // kar deta tha — service dobara uthne par beech-
                 // turn wala kaam mar kar 30s baad poora dobara
                 // chalta tha, tool ke asar do baar. Naya banana/
                 // toggle/worker-antar REPLACE hi rahega.
-                schedule(context, effective, ExistingWorkPolicy.KEEP)
+                if (schedule(
+                        context, effective,
+                        ExistingWorkPolicy.KEEP
+                    )
+                ) {
+                    ok++
+                }
             }
-        } catch (ignored: Throwable) {
+            // Lagatar-poori-fail ki ginti prefs me, taaki
+            // restart ke paar bache; safalta par saaf.
+            try {
+                val prefs = context.applicationContext
+                    .getSharedPreferences(
+                        "cron_health", Context.MODE_PRIVATE
+                    )
+                if (enabled > 0 && ok == 0) {
+                    val streak = prefs.getInt("fail_streak", 0) + 1
+                    prefs.edit()
+                        .putInt("fail_streak", streak).apply()
+                    if (streak >= 2) rescheduleBell(context)
+                } else if (prefs.getInt("fail_streak", 0) != 0) {
+                    prefs.edit().putInt("fail_streak", 0).apply()
+                }
+            } catch (ignored: Throwable) {
+            }
+            return RescheduleResult(enabled, ok, false)
+        } catch (error: Throwable) {
+            CrashRecorder.record(
+                context, "CronScheduler.scheduleAll", error
+            )
+            return RescheduleResult(0, 0, false)
         }
     }
 

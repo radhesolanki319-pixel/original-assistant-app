@@ -9359,3 +9359,54 @@ proof).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§226 fix agle bade
 build me jayenge.
+
+## 227. Gateway lagatar-fail bell + cron phir-lagana fail bell (2026-12-16 02:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(gateway fail + cron reschedule), pakke bug code se
+jaanch kar theek kiye. §226 ke dono bache point band.
+
+- **Gateway fail bell:** token galat ho ya internet
+  lambe samay band rahe, Telegram/Discord/Slack
+  chup-chaap backoff me ghumte the aur haal phir bhi
+  "chalu, malik juda hai" bolta tha. Naya shared
+  `GatewayFailWatch`: AUTH fail (Telegram 401/404,
+  Discord 401/403/404, Slack invalid_auth aadi)
+  lagatar 4 + 60 second par, network/5xx/rate fail
+  lagatar 5 + 10 minute par bell me pakke-shabd
+  khabar, ek band-streak me ek hi baar (latch).
+  Safalta ya token/channel badlav par streak+backoff
+  saaf, Discord/Slack ka purana botUserId bhi saaf.
+  Status line ab lagatar fail par "atka hai" bolti
+  hai, pairing-baki se pehle. Seema: sirf bhejna
+  fail (bot block/kick) abhi bell me nahi aata —
+  fetch safal hone par streak saaf ho jata hai.
+- **Cron phir-lagana fail bell:** schedule() fail
+  chup-chaap nigla jata tha (jhoothi "lag gaya"),
+  kharab jobs.json par saare kaam mare aur khabar
+  kahin nahi, MaintenanceWorker ka retry mara hua
+  tha (scheduleAll throw karta hi nahi tha), aur
+  WorkManager enqueue ki asal galti async future me
+  dab jati thi. Ab schedule() Boolean deta hai +
+  CrashRecorder, enqueue future par listener (fail
+  par bell), scheduleAll natija deta hai — suchi
+  kharab par turant bell, chalu kaam ek bhi na lage
+  aur dusri koshish par bhi wahi ho toh bell
+  (streak prefs me), MaintenanceWorker retry asal
+  natije par. NewsStore.addThrottled: wahi khabar
+  24 ghante me ek hi baar, padhi khabar par bhi.
+
+**Jaanch:** saari 90 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 569 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): gateway
+sirf-bhejna fail bell (outbox atka), screen
+session+overlay design (user faisla + phone proof).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§227 fix agle bade
+build me jayenge.

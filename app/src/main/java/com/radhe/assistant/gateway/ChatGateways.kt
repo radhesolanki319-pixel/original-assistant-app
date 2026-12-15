@@ -79,7 +79,9 @@ object DiscordGateway {
 
     private val running = AtomicBoolean(false)
     @Volatile private var lastError: String = ""
+    @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     @Volatile private var botUserId: String = ""
+    private val failWatch = GatewayFailWatch("Discord")
 
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
@@ -87,6 +89,8 @@ object DiscordGateway {
             settings.discordBotToken.isBlank() ||
                 settings.discordChannelId.isBlank() ->
                 "Discord: band (Settings me token + channel id dalo)"
+            failWatch.isFailing() ->
+                "Discord: atka hai ($lastError)"
             settings.discordOwnerId.isBlank() ->
                 "Discord: token hai, pairing baki hai"
             running.get() -> {
@@ -127,14 +131,21 @@ object DiscordGateway {
                 val token = settings.discordBotToken
                 val channel = settings.discordChannelId
                 if (token.isBlank() || channel.isBlank()) {
+                    failWatch.onSuccess()
+                    lastError = ""
                     Thread.sleep(15_000L)
                     continue
+                }
+                if (failWatch.onConfig(token + "|" + channel)) {
+                    backoffMs = 2_000L
+                    botUserId = ""
                 }
                 if (botUserId.isBlank()) {
                     val me = get(http, token, "users/@me")
                     botUserId = me?.optString("id", "") ?: ""
                 }
                 flushOutbox(context, http, token, channel)
+                lastFailKind = FailKind.TRANSIENT
                 val last = settings.discordLastMessageId
                 // Khaali channel par pehli jaanch ke baad
                 // cursor khaali rehta hai par jaanch ho chuki
@@ -203,6 +214,7 @@ object DiscordGateway {
                     // toh cursor kud kar bache message kho dega —
                     // poora dobara laao, backoff ke saath.
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
+                    failWatch.onFailure(context, lastFailKind)
                     try {
                         Thread.sleep(backoffMs)
                     } catch (ignored: Throwable) {
@@ -212,6 +224,7 @@ object DiscordGateway {
                 }
                 backoffMs = 2_000L
                 lastError = ""
+                failWatch.onSuccess()
                 run {
                     // Discord naye-se-purana deta hai; purane se
                     // naye ki taraf chalo taaki kram sahi rahe.
@@ -262,6 +275,9 @@ object DiscordGateway {
                 Thread.sleep(6_000L)
             } catch (error: Throwable) {
                 lastError = error.javaClass.simpleName
+                if (error !is InterruptedException) {
+                    failWatch.onFailure(context, FailKind.TRANSIENT)
+                }
                 try {
                     Thread.sleep(backoffMs)
                 } catch (ignored: Throwable) {
@@ -421,11 +437,21 @@ object DiscordGateway {
                     5.0
                 }
                 lastError = "rate limit"
+                lastFailKind = FailKind.TRANSIENT
                 Thread.sleep((retry * 1000).toLong().coerceIn(1_000L, 60_000L))
                 return null
             }
             if (!response.isSuccessful) {
                 lastError = "HTTP ${response.code}"
+                // 401 token galat, 403 pahunch nahi,
+                // 404 channel galat — khud theek nahi honge.
+                lastFailKind = if (response.code == 401 ||
+                    response.code == 403 || response.code == 404
+                ) {
+                    FailKind.AUTH
+                } else {
+                    FailKind.TRANSIENT
+                }
                 return null
             }
             return BoundedRead.text(response.body, 4_000_000)
@@ -437,7 +463,9 @@ object SlackGateway {
 
     private val running = AtomicBoolean(false)
     @Volatile private var lastError: String = ""
+    @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     @Volatile private var botUserId: String = ""
+    private val failWatch = GatewayFailWatch("Slack")
 
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
@@ -445,6 +473,8 @@ object SlackGateway {
             settings.slackBotToken.isBlank() ||
                 settings.slackChannelId.isBlank() ->
                 "Slack: band (Settings me token + channel id dalo)"
+            failWatch.isFailing() ->
+                "Slack: atka hai ($lastError)"
             settings.slackOwnerId.isBlank() ->
                 "Slack: token hai, pairing baki hai"
             running.get() -> {
@@ -485,14 +515,21 @@ object SlackGateway {
                 val token = settings.slackBotToken
                 val channel = settings.slackChannelId
                 if (token.isBlank() || channel.isBlank()) {
+                    failWatch.onSuccess()
+                    lastError = ""
                     Thread.sleep(15_000L)
                     continue
+                }
+                if (failWatch.onConfig(token + "|" + channel)) {
+                    backoffMs = 2_000L
+                    botUserId = ""
                 }
                 if (botUserId.isBlank()) {
                     val me = call(http, token, "auth.test", JSONObject())
                     botUserId = me?.optString("user_id", "") ?: ""
                 }
                 flushOutbox(context, http, token, channel)
+                lastFailKind = FailKind.TRANSIENT
                 val last = settings.slackLastTs
                 // Discord wala hi niyam: khaali channel ki
                 // pehli jaanch ke baad aaya message naya hai.
@@ -538,6 +575,7 @@ object SlackGateway {
                     // Aadha backlog nahi chalega — cursor kud kar
                     // bache message kho dega. Poora dobara, backoff.
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
+                    failWatch.onFailure(context, lastFailKind)
                     try {
                         Thread.sleep(backoffMs)
                     } catch (ignored: Throwable) {
@@ -547,6 +585,7 @@ object SlackGateway {
                 }
                 backoffMs = 2_000L
                 lastError = ""
+                failWatch.onSuccess()
                 val sorted = collected
                     .distinctBy { it.optString("ts", "") }
                     .sortedBy { it.optString("ts", "").toDoubleOrNull() ?: 0.0 }
@@ -587,6 +626,9 @@ object SlackGateway {
                 Thread.sleep(6_000L)
             } catch (error: Throwable) {
                 lastError = error.javaClass.simpleName
+                if (error !is InterruptedException) {
+                    failWatch.onFailure(context, FailKind.TRANSIENT)
+                }
                 try {
                     Thread.sleep(backoffMs)
                 } catch (ignored: Throwable) {
@@ -722,6 +764,13 @@ object SlackGateway {
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 lastError = "HTTP ${response.code}"
+                lastFailKind = if (response.code == 401 ||
+                    response.code == 403
+                ) {
+                    FailKind.AUTH
+                } else {
+                    FailKind.TRANSIENT
+                }
                 return null
             }
             val parsed = try {
@@ -731,6 +780,19 @@ object SlackGateway {
             }
             if (!parsed.optBoolean("ok", false)) {
                 lastError = parsed.optString("error", "API mana")
+                // Token/channel wali galti khud theek nahi
+                // hogi; ratelimited aadi pal-bhar ki hai.
+                lastFailKind = if (lastError in setOf(
+                        "invalid_auth", "not_authed",
+                        "token_revoked", "account_inactive",
+                        "channel_not_found", "not_in_channel",
+                        "missing_scope"
+                    )
+                ) {
+                    FailKind.AUTH
+                } else {
+                    FailKind.TRANSIENT
+                }
                 return null
             }
             return parsed

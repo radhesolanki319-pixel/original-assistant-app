@@ -32,6 +32,8 @@ object TelegramGateway {
 
     private val running = AtomicBoolean(false)
     @Volatile private var lastError: String = ""
+    @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
+    private val failWatch = GatewayFailWatch("Telegram")
 
     fun statusLine(context: Context): String {
         return try {
@@ -39,6 +41,8 @@ object TelegramGateway {
             when {
                 settings.telegramBotToken.isBlank() ->
                     "Telegram: band (Settings me bot token dalo)"
+                failWatch.isFailing() ->
+                    "Telegram: atka hai ($lastError)"
                 settings.telegramAllowedChatId == 0L ->
                     "Telegram: token hai, pairing baki hai"
                 running.get() -> {
@@ -91,10 +95,14 @@ object TelegramGateway {
                 val token = settings.telegramBotToken
                 if (token.isBlank()) {
                     // Token aane ka intezaar — thread zinda, CPU khaali.
+                    failWatch.onSuccess()
+                    lastError = ""
                     Thread.sleep(15_000L)
                     continue
                 }
+                if (failWatch.onConfig(token)) backoffMs = 2_000L
                 flushOutbox(context, http, token)
+                lastFailKind = FailKind.TRANSIENT
                 val offset = settings.telegramOffset
                 val updates = callApi(
                     http, token, "getUpdates",
@@ -110,6 +118,7 @@ object TelegramGateway {
                     // ruke Telegram ko thokta rehta tha, haal
                     // phir bhi "chalu" bolta tha.
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
+                    failWatch.onFailure(context, lastFailKind)
                     try {
                         Thread.sleep(backoffMs)
                     } catch (ignored: Throwable) {
@@ -119,6 +128,7 @@ object TelegramGateway {
                 }
                 backoffMs = 2_000L
                 lastError = ""
+                failWatch.onSuccess()
                 for (i in 0 until minOf(updates.length(), 20)) {
                     val update = updates.optJSONObject(i) ?: continue
                     val updateId = update.optLong("update_id", -1L)
@@ -157,6 +167,9 @@ object TelegramGateway {
                 }
             } catch (error: Throwable) {
                 lastError = error.javaClass.simpleName
+                if (error !is InterruptedException) {
+                    failWatch.onFailure(context, FailKind.TRANSIENT)
+                }
                 try {
                     Thread.sleep(backoffMs)
                 } catch (ignored: Throwable) {
@@ -342,11 +355,26 @@ object TelegramGateway {
             val raw = BoundedRead.text(response.body, 4_000_000)
             if (!response.isSuccessful) {
                 lastError = "HTTP ${response.code}"
+                // 401/404 = token galat/band, khud theek
+                // nahi hoga; 409/429/5xx pal-bhar ke.
+                lastFailKind = if (response.code == 401 ||
+                    response.code == 404
+                ) {
+                    FailKind.AUTH
+                } else {
+                    FailKind.TRANSIENT
+                }
                 return null
             }
             val parsed = JSONObject(raw)
             if (!parsed.optBoolean("ok", false)) {
                 lastError = "API mana"
+                val code = parsed.optInt("error_code", 0)
+                lastFailKind = if (code == 401 || code == 404) {
+                    FailKind.AUTH
+                } else {
+                    FailKind.TRANSIENT
+                }
                 return null
             }
             return parsed
