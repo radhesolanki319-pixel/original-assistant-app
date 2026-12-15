@@ -8595,3 +8595,60 @@ Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save
 jaanch, chhota natural jawab. Yeh §205-§213 fix
 agle bade build me jayenge.
+
+## 214. Kata tag stream + sirf-soch jawab + tool id jaal (2026-12-15 19:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(reply safai + provider request), dono ke pakke bug
+code se jaanch kar theek kiye.
+
+- **Kata tag stream me leak:** beech-jawab ka mood tag
+  ya `<think>` do tukdo me aaye ("[mood:khu", "<thi")
+  toh adhura hissa bulbule me dikh jata tha, aur tag
+  pura hone par saaf text peeche badal jane se baaki
+  stream ruk jati thi — adhura tag antim jawab tak
+  chipka rehta tha. Ab adhura tag wala aakhri hissa
+  stream me roka jata hai, tag pura hote hi safai use
+  kaat deti hai. 16k se upar tukde-dar-tukda safai
+  wala raasta bhi hata — waha kata `<think>` asal
+  soch leak kar sakta tha.
+- **Sirf-soch jawab par dobara koshish:** `<think>…
+  </think>`-only jawab me raw text blank nahi hota
+  tha, isliye bina-tool dobara koshish hoti hi nahi
+  thi aur wahi ghisi fallback history me save hokar
+  dohrati thi. Ab saaf text kasauti hai; kachcha
+  hissa saaf karke koshish taaza shuru hoti hai.
+  Pehle round ka asal text ho toh dobara koshish
+  nahi (dohra jawab nahi).
+- **History zeher band:** ruka hua aadha jawab ab
+  tidy hokar save hota hai (lecture/taana waisa hi
+  history me jaakar app kholne par wapas aata tha
+  aur model apni purani boli dohrata tha); tool
+  round ka assistant text bhi cleanForChat se jata
+  hai (soch/code-naam model ko wapas nahi).
+- **Anthropic khaali text 400:** tool se pehle aaya
+  newline/space wala text block, khaali tool_result
+  aur khaali user text — teeno par server 400 deta
+  tha, poora tool turn mar jata tha. Ab blank block
+  nahi jata, khaali natije par "(khaali natija)".
+  Gemini par bhi wahi blank jaal.
+- **Gemini 3 functionCall id:** server ka diya id
+  pehle gir jata tha; ab rakha jata hai aur echoed
+  functionCall + functionResponse dono me waisa hi
+  wapas jata hai (apna banaya id kabhi nahi bhejte).
+- **Dohra synthetic tool id:** id-less server par har
+  round `call_0`/`toolu_0` banta tha — round 3 me do
+  ek-jaise id takra kar 400 dete the. Ab banaye id
+  har baar alag hain.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 821 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save
+jaanch, chhota natural jawab. Yeh §205-§214 fix
+agle bade build me jayenge.

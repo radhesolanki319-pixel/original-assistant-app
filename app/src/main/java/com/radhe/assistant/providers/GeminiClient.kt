@@ -288,7 +288,14 @@ class GeminiClient : ModelClient {
                             argsElement is JsonObject
                         if (toolCalls.size < BoundedRead.MAX_TOOL_CALLS) toolCalls.add(
                             ToolCall(
-                                id = "gemini_${toolCalls.size}_$name",
+                                id = callObject["id"]?.jsonPrimitive
+                                    ?.contentOrNull
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "gemini_${toolCalls.size}_" +
+                                        System.nanoTime().toString(36),
+                                idFromServer = !callObject["id"]
+                                    ?.jsonPrimitive?.contentOrNull
+                                    .isNullOrBlank(),
                                 name = name,
                                 argumentsJson = if (valid) {
                                     argsElement?.toString() ?: "{}"
@@ -384,8 +391,19 @@ class GeminiClient : ModelClient {
                                         argsElement is JsonObject
                                 toolCalls.add(
                                     ToolCall(
-                                        id = "gemini_" +
-                                            "${toolCalls.size}_$name",
+                                        id = callObject["id"]
+                                            ?.jsonPrimitive
+                                            ?.contentOrNull
+                                            ?.takeIf {
+                                                it.isNotBlank()
+                                            } ?: "gemini_" +
+                                            "${toolCalls.size}_" +
+                                            System.nanoTime()
+                                                .toString(36),
+                                        idFromServer = !callObject["id"]
+                                            ?.jsonPrimitive
+                                            ?.contentOrNull
+                                            .isNullOrBlank(),
                                         name = name,
                                         argumentsJson = if (valid) {
                                             argsElement?.toString()
@@ -558,9 +576,15 @@ class GeminiClient : ModelClient {
             .joinToString("\n\n") { it.content }
         // Tool natije ke liye naam chahiye — pichli maangon se naksha.
         val toolNamesById = mutableMapOf<String, String>()
+        // Gemini 3: server ka diya functionCall id jawab
+        // (functionResponse) me waisa hi wapas lazmi hai.
+        val serverToolIds = mutableSetOf<String>()
         for (message in messages) {
             for (toolCall in message.toolCalls) {
                 toolNamesById[toolCall.id] = toolCall.name
+                if (toolCall.idFromServer) {
+                    serverToolIds.add(toolCall.id)
+                }
             }
         }
         val root = buildJsonObject {
@@ -595,6 +619,14 @@ class GeminiClient : ModelClient {
                                     for (result in results) {
                                         addJsonObject {
                                             putJsonObject("functionResponse") {
+                                                if (result.toolCallId in
+                                                    serverToolIds
+                                                ) {
+                                                    put(
+                                                        "id",
+                                                        result.toolCallId
+                                                    )
+                                                }
                                                 put(
                                                     "name",
                                                     toolNamesById[result.toolCallId]
@@ -612,8 +644,13 @@ class GeminiClient : ModelClient {
                         "assistant" -> addJsonObject {
                             put("role", "model")
                             putJsonArray("parts") {
-                                if (message.content.isNotEmpty()) {
-                                    addJsonObject { put("text", message.content) }
+                                if (message.content.isNotBlank()) {
+                                    addJsonObject {
+                                    put(
+                                        "text",
+                                        message.content.ifBlank { "…" }
+                                    )
+                                }
                                 }
                                 for (toolCall in message.toolCalls) {
                                     addJsonObject {
@@ -621,6 +658,9 @@ class GeminiClient : ModelClient {
                                             put("thoughtSignature", it)
                                         }
                                         putJsonObject("functionCall") {
+                                            if (toolCall.idFromServer) {
+                                                put("id", toolCall.id)
+                                            }
                                             put("name", toolCall.name)
                                             put(
                                                 "args",
@@ -633,7 +673,7 @@ class GeminiClient : ModelClient {
                                         }
                                     }
                                 }
-                                if (message.content.isEmpty() && message.toolCalls.isEmpty()) {
+                                if (message.content.isBlank() && message.toolCalls.isEmpty()) {
                                     addJsonObject { put("text", "…") }
                                 }
                             }

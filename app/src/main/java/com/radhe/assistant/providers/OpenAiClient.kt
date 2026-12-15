@@ -65,7 +65,13 @@ data class ToolCall(
      * aata hai) — agle round me waisa hi wapas bhejna lazmi hai,
      * warna server 400 deta hai. Dusre provider ise nahi chhute.
      */
-    val thoughtSignature: String? = null
+    val thoughtSignature: String? = null,
+    /**
+     * true = id server ne diya hai (Gemini 3 functionCall.id)
+     * — agle round me waisa hi wapas bhejna lazmi hai.
+     * Apna banaya id server ko kabhi nahi bhejte.
+     */
+    val idFromServer: Boolean = false
 ) {
     /** Kharab-args maang ka tool-natija (model ke liye). */
     fun invalidArgsResult(): String =
@@ -651,7 +657,13 @@ class OpenAiClient : ModelClient {
                 val valid = !builder.argumentsInvalid &&
                     validToolArgs(rawArgs)
                 ToolCall(
-                    id = builder.id.ifBlank { "call_$index" },
+                    id = builder.id.ifBlank {
+                        // Har round index 0 se shuru hota hai —
+                        // bina unique hisse ke round 3 me do
+                        // call_0 takra kar 400 dete the.
+                        "call_${index}_" +
+                            System.nanoTime().toString(36)
+                    },
                     name = builder.name.toString(),
                     // Kharab args history me wapas nahi jayenge
                     // (server 400 de sakta hai); maang phir bhi

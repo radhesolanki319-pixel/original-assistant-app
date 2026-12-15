@@ -343,15 +343,50 @@ class AssistantAgent(
         // pura hone par kata) toh woh tukda stream me
         // nahi jata — antim saaf jawab wahi pakka hai.
         var lastCleanSent = ""
+        // Aakhir me adhura tag ("[mood:khu", "<thi") ho toh
+        // woh hissa abhi bahar mat bhejo: pehle woh bulbule
+        // me dikh jata tha, aur tag pura hone par saaf text
+        // peeche badal jane se baaki stream bhi ruk jati thi
+        // (adhura tag antim jawab tak chipka rehta tha).
+        // Tag pura hote hi safai use kaat degi aur agla
+        // asal hissa aaram se aage badhega.
+        fun holdPartialTag(clean: String): String {
+            val bracket = clean.lastIndexOf('[')
+            if (bracket >= 0 &&
+                clean.indexOf(']', bracket) < 0
+            ) {
+                val tail = clean.substring(bracket)
+                if (tail.length <= 48 &&
+                    Regex(
+                        """(?i)\[(m(o(o(d(:[^]]*)?)?)?)?)?"""
+                    ).matches(tail)
+                ) {
+                    return clean.substring(0, bracket)
+                }
+            }
+            val angle = clean.lastIndexOf('<')
+            if (angle >= 0 &&
+                clean.indexOf('>', angle) < 0
+            ) {
+                val tail = clean.substring(angle)
+                if (tail.length <= 16 &&
+                    Regex("""</?[a-zA-Z]*""").matches(tail)
+                ) {
+                    return clean.substring(0, angle)
+                }
+            }
+            return clean
+        }
         fun emitClean(piece: String) {
             if (piece.isEmpty()) return
             fullText.append(piece)
-            if (fullText.length > 16_000) {
-                onDelta(JennaPersona.cleanForChat(piece))
-                return
-            }
-            val cleanFull =
+            // 16k se upar tukde-dar-tukda safai par mat giro:
+            // kata <think> waha asal soch leak kar deta tha.
+            // Poore text ki safai hi pakki hai; lamba jawab
+            // antim tidy me waise bhi kat jata hai.
+            val cleanFull = holdPartialTag(
                 JennaPersona.cleanForChat(fullText.toString())
+            )
             if (cleanFull.startsWith(lastCleanSent)) {
                 val diff = cleanFull.removePrefix(lastCleanSent)
                 if (diff.isNotEmpty()) onDelta(diff)
@@ -504,12 +539,28 @@ class AssistantAgent(
             val cleanResultBlank = JennaPersona.cleanForChat(
                 JennaPersona.stripAllMoodTags(result.text)
             ).isBlank()
+            // Sirf-soch (<think>…</think>) wala jawab: raw
+            // fullText blank nahi hota, isliye purani shart
+            // (fullText.isBlank()) dobara koshish rok deti
+            // thi aur wahi ghisi fallback history me save
+            // hokar dohrati thi. Saaf text hi asal kasauti
+            // hai — pehle ke round ka asal text ho toh
+            // dobara koshish nahi (dohra jawab nahi).
+            val cleanFullBlank = JennaPersona.cleanForChat(
+                JennaPersona.stripAllMoodTags(
+                    fullText.toString()
+                )
+            ).isBlank()
             if (result.toolCalls.isEmpty() &&
-                cleanResultBlank && fullText.isBlank() &&
+                cleanResultBlank && cleanFullBlank &&
                 !emptyRetryDone && roundToolSpecs.isNotEmpty()
             ) {
                 emptyRetryDone = true
                 roundToolSpecs = emptyList()
+                // Kachcha soch/tag wala hissa saaf karke
+                // dobara koshish taaza shuru karo.
+                fullText.setLength(0)
+                lastCleanSent = ""
                 onStatus("hmm, ruk ek second…")
                 continue
             }
@@ -557,8 +608,12 @@ class AssistantAgent(
                 ChatMessage(
                     role = ROLE_ASSISTANT,
                     // Mood tag model ko wapas nahi jata — warna
-                    // woh beech me tag dohrane lagta hai.
-                    content = JennaPersona.stripAllMoodTags(result.text),
+                    // woh beech me tag dohrane lagta hai. Soch
+                    // (<think>) aur code-naam bhi nahi: model
+                    // apni purani boli ki nakal karta hai.
+                    content = JennaPersona.cleanForChat(
+                        JennaPersona.stripAllMoodTags(result.text)
+                    ),
                     toolCalls = result.toolCalls
                 )
             )
@@ -602,10 +657,25 @@ class AssistantAgent(
                     moodPending.toString()
                 ).trim()
             }
-            val partial = JennaPersona.cleanForChat(
+            val rawPartial = JennaPersona.cleanForChat(
                 fullText.toString() +
                     if (pendingPiece.isBlank()) "" else pendingPiece
             ).trim()
+            // Ruka hua aadha jawab bhi tidy hokar save ho:
+            // pehle lamba lecture/taana waisa hi history me
+            // jata tha, app kholne par wahi bulbula wapas
+            // aata tha aur model apni purani boli dohrata
+            // tha. Khaali ho toh fallback nahi jodna —
+            // sirf nishan wala hissa jayega.
+            val partial = if (rawPartial.isBlank()) {
+                ""
+            } else {
+                JennaPersona.tidyReply(
+                    rawPartial,
+                    JennaPersona.isCasualAsk(userText),
+                    userText
+                ).ifBlank { rawPartial }
+            }
             if (partial.isNotBlank() || attemptedTools.isNotEmpty()) {
                 try {
                     withContext(NonCancellable) {

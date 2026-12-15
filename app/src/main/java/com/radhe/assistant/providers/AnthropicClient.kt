@@ -562,7 +562,10 @@ class AnthropicClient : ModelClient {
                     .ifBlank { "{}" }
                 val valid = validToolArgs(rawArgs)
                 ToolCall(
-                    id = builder.id.ifBlank { "toolu_$index" },
+                    id = builder.id.ifBlank {
+                        "toolu_${index}_" +
+                            System.nanoTime().toString(36)
+                    },
                     name = builder.name,
                     argumentsJson = if (valid) rawArgs else "{}",
                     argumentsValid = valid
@@ -642,7 +645,12 @@ class AnthropicClient : ModelClient {
                                                 "tool_use_id",
                                                 result.toolCallId ?: ""
                                             )
-                                            put("content", result.content)
+                                            put(
+                                                "content",
+                                                result.content.ifBlank {
+                                                    "(khaali natija)"
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -651,10 +659,13 @@ class AnthropicClient : ModelClient {
                         "assistant" -> addJsonObject {
                             put("role", "assistant")
                             putJsonArray("content") {
-                                if (message.content.isNotEmpty()) {
+                                if (message.content.isNotBlank()) {
                                     addJsonObject {
                                         put("type", "text")
-                                        put("text", message.content)
+                                        put(
+                                            "text",
+                                            message.content.ifBlank { "…" }
+                                        )
                                     }
                                 }
                                 for (toolCall in message.toolCalls) {
@@ -672,7 +683,7 @@ class AnthropicClient : ModelClient {
                                         )
                                     }
                                 }
-                                if (message.content.isEmpty() && message.toolCalls.isEmpty()) {
+                                if (message.content.isBlank() && message.toolCalls.isEmpty()) {
                                     addJsonObject {
                                         put("type", "text")
                                         put("text", "…")
@@ -698,7 +709,7 @@ class AnthropicClient : ModelClient {
                                     }
                                 }
                             } else {
-                                put("content", message.content)
+                                put("content", message.content.ifBlank { "…" })
                             }
                         }
                     }
