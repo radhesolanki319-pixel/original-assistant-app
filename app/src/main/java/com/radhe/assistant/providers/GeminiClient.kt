@@ -130,6 +130,10 @@ class GeminiClient : ModelClient {
         var promptTokens: Int? = null
         var completionTokens: Int? = null
         var sawAnyData = false
+        // Kuch server/proxy stream maangne par bhi saada
+        // JSON bhej dete hain — woh linein yaha jama hoti
+        // hain, warna asal jawab "koi jawab nahi" banta tha.
+        val plainJson = StringBuilder()
 
         val source = body.byteStream().buffered()
         var streamChars = 0L
@@ -173,7 +177,14 @@ class GeminiClient : ModelClient {
                 break
             }
             val trimmed = line.trim()
-            if (!trimmed.startsWith("data:")) continue
+            if (!trimmed.startsWith("data:")) {
+                if (trimmed.startsWith("{") ||
+                    plainJson.isNotEmpty()
+                ) {
+                    plainJson.append(line).append('\n')
+                }
+                continue
+            }
             val data = trimmed.removePrefix("data:").trim()
             if (data.isEmpty()) continue
             if (data == "[DONE]") { sawDone = true; break }
@@ -266,6 +277,104 @@ class GeminiClient : ModelClient {
                             )
                         )
                     }
+                }
+            }
+        }
+
+        if (!sawAnyData && plainJson.isNotBlank()) {
+            // Saada (bina-stream) JSON jawab.
+            val root = try {
+                json.parseToJsonElement(
+                    plainJson.toString()
+                ).jsonObject
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (root != null) {
+                sawAnyData = true
+                sawDone = true
+                if (root["error"] != null) {
+                    throw ModelCallException(
+                        "Server galti: " +
+                            ProviderErrorText.extract(
+                                plainJson.toString()
+                            )
+                    )
+                }
+                (root["usageMetadata"] as? JsonObject)
+                    ?.let { usage ->
+                        usage["promptTokenCount"]
+                            ?.jsonPrimitive?.intOrNull?.let {
+                                promptTokens = it
+                            }
+                        usage["candidatesTokenCount"]
+                            ?.jsonPrimitive?.intOrNull?.let {
+                                completionTokens = it
+                            }
+                    }
+                ((root["promptFeedback"] as? JsonObject)
+                    ?.get("blockReason")?.jsonPrimitive
+                    ?.contentOrNull)?.let { blockReason = it }
+                val candidate = (root["candidates"]
+                    as? JsonArray)?.firstOrNull()
+                    as? JsonObject
+                candidate?.get("finishReason")
+                    ?.jsonPrimitive?.contentOrNull?.let {
+                        finishReason = it
+                    }
+                val parts = ((candidate?.get("content")
+                    as? JsonObject)?.get("parts")
+                    as? JsonArray) ?: JsonArray(emptyList())
+                for (element in parts) {
+                    val part = element as? JsonObject
+                        ?: continue
+                    if (part["thought"]?.jsonPrimitive
+                            ?.booleanOrNull == true
+                    ) continue
+                    part["text"]?.jsonPrimitive
+                        ?.contentOrNull?.let { piece ->
+                            if (piece.isNotEmpty()) {
+                                text.append(piece)
+                                onDelta(piece)
+                            }
+                        }
+                    (part["functionCall"] as? JsonObject)
+                        ?.let { callObject ->
+                            val name = callObject["name"]
+                                ?.jsonPrimitive?.contentOrNull
+                            if (!name.isNullOrBlank() &&
+                                toolCalls.size <
+                                BoundedRead.MAX_TOOL_CALLS
+                            ) {
+                                val argsElement =
+                                    callObject["args"]
+                                val valid =
+                                    argsElement == null ||
+                                        argsElement is JsonObject
+                                toolCalls.add(
+                                    ToolCall(
+                                        id = "gemini_" +
+                                            "${toolCalls.size}_$name",
+                                        name = name,
+                                        argumentsJson = if (valid) {
+                                            argsElement?.toString()
+                                                ?: "{}"
+                                        } else {
+                                            "{}"
+                                        },
+                                        argumentsValid = valid,
+                                        thoughtSignature =
+                                            part["thoughtSignature"]
+                                                ?.jsonPrimitive
+                                                ?.contentOrNull
+                                                ?.takeIf {
+                                                    it.length <=
+                                                        2_000_000
+                                                }
+                                    )
+                                )
+                            }
+                        }
                 }
             }
         }

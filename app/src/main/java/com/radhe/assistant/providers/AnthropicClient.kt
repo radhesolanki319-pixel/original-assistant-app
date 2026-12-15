@@ -123,6 +123,10 @@ class AnthropicClient : ModelClient {
         var promptTokens: Int? = null
         var completionTokens: Int? = null
         var sawAnyData = false
+        // Kuch server/proxy stream maangne par bhi saada
+        // JSON bhej dete hain — woh linein yaha jama hoti
+        // hain, warna asal jawab "koi jawab nahi" banta tha.
+        val plainJson = StringBuilder()
 
         val source = body.byteStream().buffered()
         var streamChars = 0L
@@ -166,7 +170,14 @@ class AnthropicClient : ModelClient {
                 break
             }
             val trimmed = line.trim()
-            if (!trimmed.startsWith("data:")) continue
+            if (!trimmed.startsWith("data:")) {
+                if (trimmed.startsWith("{") ||
+                    plainJson.isNotEmpty()
+                ) {
+                    plainJson.append(line).append('\n')
+                }
+                continue
+            }
             val data = trimmed.removePrefix("data:").trim()
             if (data.isEmpty()) continue
             sawAnyData = true
@@ -191,6 +202,19 @@ class AnthropicClient : ModelClient {
                 "content_block_start" -> {
                     val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
                     val block = root["content_block"] as? JsonObject
+                    // Kuch proxy shuru wale block me hi text
+                    // bhej dete hain, delta aata hi nahi.
+                    if (block?.get("type")?.jsonPrimitive
+                            ?.contentOrNull == "text"
+                    ) {
+                        val piece = block["text"]
+                            ?.jsonPrimitive?.contentOrNull
+                        if (!piece.isNullOrEmpty()) {
+                            stallGuard.progressed()
+                            text.append(piece)
+                            onDelta(piece)
+                        }
+                    }
                     if (block?.get("type")?.jsonPrimitive?.contentOrNull == "tool_use" &&
                         (index in toolBlocks ||
                             toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
@@ -285,6 +309,87 @@ class AnthropicClient : ModelClient {
                 }
             }
             if (streamCut) break
+        }
+
+        if (!sawAnyData && plainJson.isNotBlank()) {
+            // Saada (bina-stream) JSON jawab:
+            // content blocks + stop_reason.
+            val root = try {
+                json.parseToJsonElement(
+                    plainJson.toString()
+                ).jsonObject
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (root != null) {
+                sawAnyData = true
+                sawStop = true
+                if (root["type"]?.jsonPrimitive
+                        ?.contentOrNull == "error" ||
+                    root["error"] != null
+                ) {
+                    throw ModelCallException(
+                        "Server galti: " +
+                            ProviderErrorText.extract(
+                                plainJson.toString()
+                            )
+                    )
+                }
+                finishReason = root["stop_reason"]
+                    ?.jsonPrimitive?.contentOrNull
+                (root["usage"] as? JsonObject)?.let { usage ->
+                    usage["input_tokens"]?.jsonPrimitive
+                        ?.intOrNull?.let { promptTokens = it }
+                    usage["output_tokens"]?.jsonPrimitive
+                        ?.intOrNull?.let {
+                            completionTokens = it
+                        }
+                }
+                val blocks = root["content"] as? JsonArray
+                    ?: JsonArray(emptyList())
+                for ((index, element) in
+                    blocks.withIndex()) {
+                    val block = element as? JsonObject
+                        ?: continue
+                    when (block["type"]?.jsonPrimitive
+                        ?.contentOrNull) {
+                        "text" -> {
+                            val piece = block["text"]
+                                ?.jsonPrimitive?.contentOrNull
+                            if (!piece.isNullOrEmpty()) {
+                                text.append(piece)
+                                onDelta(piece)
+                            }
+                        }
+                        "tool_use" -> {
+                            if (index in toolBlocks ||
+                                toolBlocks.size <
+                                BoundedRead.MAX_TOOL_CALLS
+                            ) {
+                                val builder = toolBlocks
+                                    .getOrPut(index) {
+                                        ToolBlockBuilder()
+                                    }
+                                builder.id = block["id"]
+                                    ?.jsonPrimitive
+                                    ?.contentOrNull ?: ""
+                                builder.name = block["name"]
+                                    ?.jsonPrimitive
+                                    ?.contentOrNull ?: ""
+                                (block["input"] as? JsonObject)
+                                    ?.let { input ->
+                                        if (input.isNotEmpty()) {
+                                            builder.arguments
+                                                .append(
+                                                    input.toString()
+                                                )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (sawAnyData && !sawStop && finishReason == null) {

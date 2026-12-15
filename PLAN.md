@@ -8403,3 +8403,45 @@ purani warnings. Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205+§206+§207+§208+§209
 fix agle bade build me jayenge.
+
+## 210. Refusal + saada-JSON jawab teeno provider (2026-12-15 16:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla.
+
+- **OpenAI refusal:** model mana kare toh jawab
+  `delta.refusal` / `message.refusal` me aata hai —
+  pehle woh gayab hokar khaali jawab + bina-tool
+  dobara koshish + "jawab khaali aa gaya" dohrata
+  tha. Ab safety-block wajah (chat me dusre shabdon
+  me bolne wali line), aadha text ho toh kata-note,
+  soch (reasoning) ko jawab bana kar nahi dikhate.
+- **OpenAI message/text roop:** kuch proxy stream
+  chunk me delta ki jagah poora badhta hua `message`
+  bhejte hain (sirf naya hissa judta hai, dohra
+  nahi), purane server `choice.text` tukde — pehle
+  dono poore gayab ho jate the.
+- **Gemini/Anthropic saada JSON:** stream maangne
+  par bhi kuch server/proxy bina-stream JSON bhej
+  dete hain — OpenAI client pehle se padhta tha,
+  yeh dono "koi jawab nahi aaya" bol dete the.
+  Ab Gemini candidates/promptFeedback/functionCall
+  aur Anthropic content blocks/tool_use/stop_reason
+  saada JSON se bhi padhe jate hain; error roop me
+  wajah-code bachte hain. Anthropic ke shuru wale
+  text block me aaya text bhi ab gayab nahi hota.
+
+**Jaanch:** asal teeno client par namuna parakh
+10/10 pass (refusal dono roop, cumulative message
+bina dohra, choice.text, aam delta regression,
+Gemini saada + safety, Anthropic saada + error +
+shuru-text). Saari 87 Kotlin files standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars) compile — exit 0, 817 classes,
+sirf purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save
+jaanch, chhota natural jawab. Yeh §205-§210 fix
+agle bade build me jayenge.

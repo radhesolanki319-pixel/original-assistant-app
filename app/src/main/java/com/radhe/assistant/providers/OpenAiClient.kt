@@ -201,6 +201,13 @@ class OpenAiClient : ModelClient {
         // nahi dikhayenge — sirf tab kaam aayegi jab asal
         // jawab aaya hi na ho (khaali bulbule se behtar).
         val reasoning = StringBuilder()
+        // Model mana kare toh jawab content me nahi,
+        // refusal me aata hai — pehle woh gayab hokar
+        // khaali jawab banta tha.
+        val refusal = StringBuilder()
+        // Kuch proxy stream chunk me delta ki jagah poora
+        // message (har baar bada hota hua) bhejte hain.
+        var lastMessageText = ""
         // Kuch server stream maangne par bhi saada JSON bhej
         // dete hain — woh linein yaha jama hoti hain.
         val plainJson = StringBuilder()
@@ -298,7 +305,46 @@ class OpenAiClient : ModelClient {
             choice["finish_reason"]?.jsonPrimitive?.contentOrNull?.let {
                 finishReason = it
             }
-            val delta = choice["delta"] as? JsonObject ?: continue
+            val delta = choice["delta"] as? JsonObject
+            if (delta == null) {
+                // Delta na ho toh message/text roop dekho —
+                // pehle aisa jawab poora gayab ho jata tha.
+                val message = choice["message"] as? JsonObject
+                contentText(message?.get("refusal"))
+                    ?.let { refusal.append(it) }
+                contentText(message?.get("content"))?.let { full ->
+                    // Poora message har chunk me dohra aata
+                    // hai; sirf naya hissa jodo.
+                    val piece = if (full.startsWith(lastMessageText)) {
+                        full.removePrefix(lastMessageText)
+                    } else if (lastMessageText.isEmpty()) {
+                        full
+                    } else {
+                        ""
+                    }
+                    if (full.isNotEmpty()) lastMessageText = full
+                    if (piece.isNotEmpty()) {
+                        stallGuard.progressed()
+                        text.append(piece)
+                        onDelta(piece)
+                    }
+                }
+                // Purana completions roop: choice.text tukda.
+                if (message == null) {
+                    contentText(choice["text"])?.let { piece ->
+                        if (piece.isNotEmpty()) {
+                            stallGuard.progressed()
+                            text.append(piece)
+                            onDelta(piece)
+                        }
+                    }
+                }
+                continue
+            }
+            contentText(delta["refusal"])?.let {
+                if (it.isNotEmpty()) stallGuard.progressed()
+                refusal.append(it)
+            }
 
             contentText(delta["content"])?.let { piece ->
                 if (piece.isNotEmpty()) {
@@ -399,6 +445,8 @@ class OpenAiClient : ModelClient {
                     onDelta(piece)
                 }
             }
+            contentText(message?.get("refusal"))
+                ?.let { refusal.append(it) }
             contentText(message?.get("reasoning_content"))
                 ?.let { reasoning.append(it) }
             contentText(message?.get("reasoning"))
@@ -494,6 +542,16 @@ class OpenAiClient : ModelClient {
             }
         }
 
+        // Mana kiya gaya jawab khaali nahi hai — soch
+        // (reasoning) ko jawab bana kar mat dikhao,
+        // wajah-wali safety line jayegi.
+        if (refusal.isNotBlank() && text.isEmpty() &&
+            toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "safety-block: jawab udhar se rok diya gaya"
+            )
+        }
         if (text.isEmpty() && toolCalls.isEmpty() &&
             reasoning.isNotBlank()
         ) {
@@ -509,8 +567,8 @@ class OpenAiClient : ModelClient {
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
-        if (finishReason == "content_filter" &&
-            text.isNotEmpty()
+        if ((finishReason == "content_filter" ||
+                refusal.isNotBlank()) && text.isNotEmpty()
         ) {
             val note = "\n\n[Jawab yahi rok diya gaya tha — " +
                 "yeh pura jawab nahi hai.]"
