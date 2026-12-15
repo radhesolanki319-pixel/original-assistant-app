@@ -650,6 +650,40 @@ object JennaPersona {
                     """[A-Za-z0-9+/=]{40,}"""
             ), ""
         )
+        // Pehchan/rahasya number bhi chat me kabhi leak
+        // na ho: naam ke saath aaya OTP/CVV/verification
+        // code (bina naam wala aam ank surakshit — "5
+        // minute" isse nahi chhuta), Aadhaar ka 4-4-4
+        // aakar (pehla ank 2-9, ek jaisa separator, peeche
+        // aur ank ho toh nahi — card upar pehle hi kata),
+        // PAN ka pakka aakar (chautha akshar wali seema),
+        // UPI id (khaas handle lazmi — aam email surakshit)
+        raw = raw.replace(
+            Regex(
+                """(?i)(?:\b(?:otp|one[- ]time """ +
+                    """(?:password|code)|verification code|""" +
+                    """cvv)\b|\u0913\u091F\u0940\u092A\u0940)""" +
+                    """(?:\s*(?:hai|is|\u0939\u0948))?""" +
+                    """\s*[:=\-]?\s*\d{3,8}\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?<!\d)[2-9]\d{3}([ \-])\d{4}\1""" +
+                    """\d{4}(?!\d|[ \-]\d)"""
+            ), ""
+        ).replace(
+            Regex(
+                """\b[A-Z]{3}[PCHFATBLJG][A-Z]""" +
+                    """[0-9]{4}[A-Z]\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)\b[A-Za-z0-9._\-]{2,}@(?:okhdfcbank|""" +
+                    """okicici|okaxis|oksbi|okhdfc|paytm|ybl|""" +
+                    """ibl|axl|apl|upi|jio|freecharge|""" +
+                    """mobikwik|airtel)\b"""
+            ), ""
+        )
         // :::note wala dabba kinara bhi kachcha na dikhe:
         // kinare wali line hati, andar ki baat bachi
         raw = raw.replace(
@@ -2246,7 +2280,14 @@ object JennaPersona {
         "mujhe use kar rahi", "mera istemal kar rahi",
         "istemal kar rahi ho", "you are using me",
         "you're using me", "just timepass", "only timepass",
-        "सिर्फ टाइमपास", "मुझे इस्तेमाल कर रही"
+        "सिर्फ टाइमपास", "मुझे इस्तेमाल कर रही",
+        // Jalan/shak wala ilzaam bhi wahi kadwa lecture
+        // hai — halki narazgi theek hai, yeh kabhi nahi
+        "tum jalti ho", "jalan hoti hai tumhe",
+        "mujh par shak karti", "shak karti ho mujh par",
+        "you are jealous", "you're jealous",
+        "so jealous of", "तुम जलती हो",
+        "मुझ पर शक करती"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2436,6 +2477,15 @@ object JennaPersona {
                     raw.contains("सैर पर गया") ||
                     raw.contains("वॉक पर गया") ->
                     "अच्छा 😊 ध्यान से जाना, मज़ा करना"
+                // Dost/cricket wali baat Devanagari me bhi
+                // (Roman wala jawab pehle se hai) — in par
+                // "हम्म, बताओ" thanda tha
+                raw.contains("दोस्त से मिला") ||
+                    raw.contains("दोस्तों के साथ") ->
+                    "अच्छा 😊 मज़ा आया होगा"
+                raw.contains("क्रिकेट खेला") ||
+                    raw.contains("मैच जीत") ->
+                    "वाह 😊 बधाई हो, कैसा रहा मैच"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->

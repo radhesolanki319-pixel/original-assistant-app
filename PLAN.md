@@ -7914,3 +7914,48 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 198. Pehchan-number kinara leak + jalan jaal (2026-12-15 10:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Pehchan/rahasya number leak nahi:** naam ke saath
+  aaya OTP/CVV/verification code kata (Devanagari
+  ओटीपी है wala roop bhi; bina naam wala aam ank
+  aur "OTP 5 minute me aayega" surakshit), Aadhaar
+  ka 4-4-4 aakar kata (pehla ank 2-9, ek jaisa
+  separator lazmi, peeche aur ank ho toh nahi —
+  "1000 2000 3000" daam surakshit), PAN ka pakka
+  aakar kata (chautha akshar wali seema — aam code
+  surakshit), UPI id kati (khaas handle lazmi — aam
+  email surakshit). Antigravity (agy) ki koshish
+  samay par jawab nahi de payi, kaam khud ke audit
+  par hua.
+- **Jalan/shak lecture jaal me:** "tum jalti ho /
+  mujh par shak karti" aur angrezi "you are
+  jealous" + Devanagari roop — chhoti baat par pura
+  natural jawab, lambe sawal par sirf woh vaakya
+  kat-ta hai, sahi jawab bacha.
+- **Dost/cricket fallback:** दोस्त से मिला,
+  क्रिकेट खेला/मैच जीत Devanagari me bhi (Roman
+  wala jawab pehle se tha, dohra nahi joda) — garam
+  jawab, thanda "हम्म, बताओ" nahi.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(OTP hai/verification/Devanagari/suraksha, CVV,
+Aadhaar, daam suraksha, PAN + suraksha, UPI, email
+suraksha, purana card/Obsidian namuna, lecture
+chhoti/lambi/Devanagari, naye fallback dono).
+Saari 87 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 815 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
