@@ -795,6 +795,101 @@ object JennaPersona {
             }
             raw = kept.joinToString("\n")
         }
+        // Subtitle/citation/stack-trace/HTTP wale kachche
+        // dabbe bhi chat me kabhi nahi: SRT/VTT ka samay
+        // wala kinara kata asal boli bachi, ASS Dialogue
+        // me sirf boli bachi, BibTeX me sirf title bacha
+        // (na ho toh dabba kata), RIS me TI wali line
+        // bachi baaki kinare kate, traceback ke File/at
+        // wale frame kate (aakhri galti wali line bachi —
+        // woh kaam ki hai), HTTP ki pehli line aur
+        // Authorization jaise header kate (rahasya leak
+        // na ho). Har niyam sakht hai — akela "10:30 par
+        // milna", "at home", "AB - kuch" aur aam "@naam"
+        // isse nahi chhute
+        raw = raw.replace(
+            Regex("""(?im)^[ \t]*WEBVTT\b[^\n]*$"""), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*\d+[ \t]*\n(?=[ \t]*\d{1,2}:\d{2}""" +
+                    """:\d{2}[.,]\d{3}[ \t]*-->)"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}""" +
+                    """[ \t]*-->[ \t]*(?:\d{1,2}:)?\d{2}:\d{2}""" +
+                    """[.,]\d{3}[^\n]*$"""
+            ), ""
+        ).replace(
+            Regex("""</?v(?:[ \t][^>]*)?>"""), ""
+        ).replace(
+            Regex("""\{\\[a-zA-Z]+\d*(?:\([^)]*\))?\}"""), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*Dialogue:[ \t]*\d+,""" +
+                    """(?:[^,\n]*,){8}"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?ims)^[ \t]*@(?:article|book|inproceedings|""" +
+                    """incollection|phdthesis|mastersthesis|""" +
+                    """techreport|misc|unpublished|manual)\s*\{""" +
+                    """.*?\btitle\s*=\s*\{([^}]{1,200})\}.*?\n[ \t]*\}"""
+            ), "$1"
+        ).replace(
+            Regex(
+                """(?ims)^[ \t]*@(?:article|book|inproceedings|""" +
+                    """incollection|phdthesis|mastersthesis|""" +
+                    """techreport|misc|unpublished|manual)\s*\{""" +
+                    """.*?\n[ \t]*\}"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*Traceback \(most recent call """ +
+                    """last\):[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*File "[^"\n]+", line \d+[^\n]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*at [\w$]+(?:\.[\w$]+)+\(""" +
+                    """[\w$.]+:\d+\)[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*(?:GET|POST|PUT|DELETE|PATCH|""" +
+                    """HEAD|OPTIONS)[ \t]+\S+[ \t]+HTTP/\d\.\d""" +
+                    """[ \t]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*HTTP/\d\.\d[ \t]+\d{3}\b[^\n]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*(?:authorization|cookie|""" +
+                    """set-cookie|x-api-key|content-type|""" +
+                    """content-length|user-agent|accept-""" +
+                    """encoding|cache-control)[ \t]*:[^\n]*$"""
+            ), ""
+        )
+        // RIS citation tabhi saaf karo jab TY wala
+        // kinara asal me ho — warna aam "AB - kuch
+        // baat" bhi citation samajh kar kat jati thi
+        // (parakh me pakda)
+        if (Regex("""(?m)^TY[ \t]+-""").containsMatchIn(raw)) {
+            raw = raw.replace(
+                Regex("""(?m)^TI[ \t]+-[ \t]+"""), ""
+            ).replace(
+                Regex(
+                    """(?m)^(?:TY|AU|A1|PY|Y1|JO|JF|VL|IS|SP|""" +
+                        """EP|DO|UR|SN|PB|CY|AB|KW|N1|ER|ID|""" +
+                        """M1|M3|T2|DA|LA)[ \t]+-[^\n]*$"""
+                ), ""
+            )
+        }
         // Org [[pata][naam]] aur Typst #link("pata")[naam]
         // pehle saaf karo — neeche wale wiki/AsciiDoc niyam
         // inhe aadha kha kar kinara chhod dete the (parakh
@@ -1980,7 +2075,16 @@ object JennaPersona {
         "no time for you", "don't talk to me",
         "do not talk to me",
         "अकेला छोड़ दो", "बात करने का मन नहीं",
-        "तुम्हारे लिए समय नहीं", "मुझसे बात मत करो"
+        "तुम्हारे लिए समय नहीं", "मुझसे बात मत करो",
+        // Pareshan/irritate wala ilzaam bhi wahi kadwa
+        // lecture hai — halki narazgi theek hai, yeh
+        // kabhi nahi
+        "pareshan kar diya tumne", "pareshan karte ho",
+        "irritate mat karo", "irritate kar rahe",
+        "bore kar rahe ho", "tang aa gaya tumse",
+        "you are irritating", "stop irritating me",
+        "you are boring me",
+        "परेशान कर दिया तुमने", "इरिटेट मत करो"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2137,6 +2241,15 @@ object JennaPersona {
                     raw.contains("फिल्म देख कर") ||
                     raw.contains("मूवी देखी") ->
                     "अच्छा 😊 कैसी थी फिल्म"
+                // Gaon/khet wali baat Devanagari me bhi —
+                // in par "हम्म, बताओ" thanda tha
+                raw.contains("गाँव जा रहा") ||
+                    raw.contains("गांव जा रहा") ->
+                    "अच्छा 😊 ध्यान से जाना, पहुँच के बता देना"
+                raw.contains("गाँव से आया") ||
+                    raw.contains("गांव से आया") ||
+                    raw.contains("खेत से आया") ->
+                    "अच्छा 😊 थक गए होगे, आराम कर लो"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2619,6 +2732,15 @@ object JennaPersona {
                 t.contains("film dekh kar aaya") ||
                 t.contains("movie dekh kar aaya") ->
                 "acha 😊 kaisi thi film"
+            // Gaon/khet wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("gaon ja raha") ||
+                t.contains("gaon ja rha") ->
+                "acha 😊 dhyaan se jaana, pahuch ke bata dena"
+            t.contains("gaon se aaya") ||
+                t.contains("khet se aaya") ||
+                t.contains("khet gaya tha") ->
+                "acha 😊 thak gaye hoge, aaram kar lo"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

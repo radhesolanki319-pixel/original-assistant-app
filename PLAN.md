@@ -7729,3 +7729,53 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 194. Subtitle/citation/trace kinara leak + pareshan jaal (2026-12-15 08:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Subtitle/citation kinare leak nahi:** SRT/VTT ka
+  samay wala kinara (`00:00:01,000 --> ...`, WEBVTT,
+  `<v naam>`) kata asal boli bachi; ASS `Dialogue:`
+  me sirf boli bachi, `{\an8}` kata; BibTeX me sirf
+  title bacha (na ho toh dabba kata); RIS me TI wali
+  line bachi — par sirf jab TY kinara asal me ho,
+  warna aam "AB - kuch baat" kat jati thi (parakh
+  me pakda, theek hua; ASS comma ginati bhi wahi
+  pakdi gayi).
+- **Trace/HTTP kinare leak nahi:** Python traceback
+  ke File wale frame aur Java ke `at ... (File.kt:57)`
+  frame kate, aakhri galti wali line bachi; HTTP ki
+  pehli line aur Authorization/Cookie/Content-Type
+  jaise header kate — rahasya chat me nahi. Akela
+  "10:30 par milna", "at home" aur "@radhe" surakshit.
+  Antigravity (agy) ki koshish headless permission
+  par ruki, kaam khud ke audit par hua.
+- **Pareshan/irritate lecture jaal me:** "pareshan
+  kar diya tumne / irritate mat karo / bore kar
+  rahe ho / tang aa gaya tumse" aur angrezi "stop
+  irritating me" + Devanagari roop — chhoti baat
+  par pura natural jawab, lambe sawal par sirf woh
+  vaakya kat-ta hai, sahi jawab bacha.
+- **Gaon/khet fallback:** gaon ja raha, gaon/khet
+  se aaya + Devanagari गाँव जा रहा/खेत से आया —
+  garam jawab, thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(SRT, VTT, ASS, BibTeX title/bina-title, RIS, py/
+java trace, HTTP req/resp, samay/at-home/AB/@naam
+suraksha, purana Obsidian namuna, lecture chhoti/
+lambi/angrezi, naye fallback dono lipi). Saari 87
+Kotlin files standalone kotlinc 1.9.20 (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 815 classes, sirf purani warnings.
+Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
