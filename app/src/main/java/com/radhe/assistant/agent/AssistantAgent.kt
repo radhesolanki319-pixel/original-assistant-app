@@ -394,6 +394,8 @@ class AssistantAgent(
                     "maximum context", "too many tokens",
                     "prompt is too long", "too large",
                     "safety-block", "malformed-tool-call",
+                    "unsupported-language",
+                    "abnormal-finish",
                     "model not found",
                     "not found for api version", "not_found"
                 ).any { it in lowerMessage }

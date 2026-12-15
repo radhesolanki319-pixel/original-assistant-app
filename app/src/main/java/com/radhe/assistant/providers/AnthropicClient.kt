@@ -308,10 +308,20 @@ class AnthropicClient : ModelClient {
         // input aadha ho sakta hai. Tool chhodo; sirf tool hi
         // aaya tha toh imaandar galti (koi text stream nahi
         // hua, bulane wala dobara koshish kar sakta hai).
-        if (streamCut || finishReason == "max_tokens") {
+        if (streamCut || finishReason == "max_tokens" ||
+            finishReason == "model_context_window_exceeded") {
             val hadTools = toolBlocks.isNotEmpty()
             toolBlocks.clear()
             if (hadTools && text.isEmpty()) {
+                // Context seema par net ka dosh jhooth hoga.
+                if (finishReason ==
+                    "model_context_window_exceeded"
+                ) {
+                    throw ModelCallException(
+                        "context_length_exceeded: baat " +
+                            "bahut lambi ho gayi"
+                    )
+                }
                 throw ModelCallException(
                     "Network galti: stream beech me kat gaya, " +
                         "aadha tool kaam nahi chalaya gaya"
@@ -338,6 +348,40 @@ class AnthropicClient : ModelClient {
         ) {
             throw ModelCallException(
                 "safety-block: jawab udhar se rok diya gaya"
+            )
+        }
+        if (finishReason == "refusal" && text.isNotEmpty()) {
+            val note = "\n\n[Jawab yahi rok diya gaya tha — " +
+                "yeh pura jawab nahi hai.]"
+            text.append(note)
+            onDelta(note)
+        }
+        // pause_turn: server ka kaam beech me ruka hai,
+        // jawab pura nahi. Khaali ho toh wajah-wali line
+        // (khaali-jawab wali dobara koshish bekaar hai);
+        // aadha text ho toh note ke saath bacha rahe.
+        if (finishReason == "pause_turn" &&
+            text.isEmpty() && toolBlocks.isEmpty()
+        ) {
+            throw ModelCallException(
+                "abnormal-finish: jawab beech me ruk gaya"
+            )
+        }
+        if (finishReason == "pause_turn" &&
+            text.isNotEmpty()
+        ) {
+            val note = "\n\n[Jawab beech me ruk gaya tha — " +
+                "yeh pura jawab nahi hai.]"
+            text.append(note)
+            onDelta(note)
+        }
+        if (finishReason ==
+            "model_context_window_exceeded" &&
+            text.isEmpty() && toolBlocks.isEmpty()
+        ) {
+            throw ModelCallException(
+                "context_length_exceeded: baat bahut " +
+                    "lambi ho gayi"
             )
         }
         if (!sawAnyData && text.isEmpty() && toolBlocks.isEmpty()) {

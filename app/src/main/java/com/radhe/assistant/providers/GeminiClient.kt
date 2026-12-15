@@ -321,11 +321,42 @@ class GeminiClient : ModelClient {
         val safetyStop = blockReason != null ||
             finishReason in setOf(
                 "SAFETY", "RECITATION", "BLOCKLIST",
-                "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"
+                "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
+                "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION"
             )
         if (safetyStop && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException(
                 "safety-block: jawab udhar se rok diya gaya"
+            )
+        }
+        if (safetyStop && text.isNotEmpty()) {
+            // Aadha text safety par ruka ho toh note lazmi —
+            // warna aadha jawab pura bankar chat/history me
+            // chala jata tha.
+            val note = "\n\n[Jawab yahi rok diya gaya tha — " +
+                "yeh pura jawab nahi hai.]"
+            text.append(note)
+            onDelta(note)
+        }
+        // Bhasha samajh na aaye ya jawab ajeeb wajah se
+        // ruke (OTHER/NO_IMAGE/IMAGE_OTHER) toh khaali
+        // jawab nahi hai — wajah alag hai. Pehle yeh
+        // khaali bankar bina-tool dobara koshish +
+        // "jawab khaali aa gaya" dohrata tha.
+        if (finishReason == "LANGUAGE" &&
+            text.isEmpty() && toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "unsupported-language: bhasha udhar " +
+                    "samajh nahi aayi"
+            )
+        }
+        if (finishReason in setOf(
+                "OTHER", "NO_IMAGE", "IMAGE_OTHER"
+            ) && text.isEmpty() && toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "abnormal-finish: jawab beech me ruk gaya"
             )
         }
         // Model ki tool maang hi kharab bani ho toh jawab

@@ -509,6 +509,25 @@ class OpenAiClient : ModelClient {
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
+        if (finishReason == "content_filter" &&
+            text.isNotEmpty()
+        ) {
+            val note = "\n\n[Jawab yahi rok diya gaya tha — " +
+                "yeh pura jawab nahi hai.]"
+            text.append(note)
+            onDelta(note)
+        }
+        // Kuch compatible server galti par finish_reason
+        // "error" bhejte hain — khaali jawab nahi hai,
+        // wajah-wali line jayegi, bina-tool dobara
+        // koshish bekaar hai.
+        if (finishReason == "error" &&
+            text.isEmpty() && toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "abnormal-finish: jawab beech me ruk gaya"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }

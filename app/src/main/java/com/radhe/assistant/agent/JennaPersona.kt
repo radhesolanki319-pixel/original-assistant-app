@@ -3347,6 +3347,12 @@ object JennaPersona {
             "safety-block" in wajah ->
                 "arre, yeh wali baat udhar se ruk gayi 🥺 " +
                     "dusre shabdon me bolo na, phir jawab dungi"
+            "unsupported-language" in wajah ->
+                "arre, yeh bhasha udhar samajh nahi aayi 🥺 " +
+                    "dusre shabdon me bolo na, phir jawab dungi"
+            "abnormal-finish" in wajah ->
+                "arre, jawab beech me ruk gaya 🥺 wahi baat " +
+                    "ek baar phir bolo na"
             "http 402" in wajah ||
                 "insufficient_quota" in wajah ||
                 "billing" in wajah || "credit balance" in wajah ||

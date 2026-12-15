@@ -8365,3 +8365,41 @@ grep: 0 hits.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205+§206+§207+§208 fix agle
 bade build me jayenge.
+
+## 209. Ajeeb finish-reason + aadha safety jawab (2026-12-15 15:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Antigravity (agy) ki koshish
+interrupted rahi, kaam khud ke audit par hua.
+
+- **Gemini bache finish-reason:** `LANGUAGE` par
+  bhasha-wali line, `OTHER`/`NO_IMAGE`/`IMAGE_OTHER`
+  par beech-me-ruka line — pehle yeh khaali jawab
+  bankar bina-tool dobara koshish + "jawab khaali aa
+  gaya" dohrate the. Safety suchi me
+  `IMAGE_PROHIBITED_CONTENT`/`IMAGE_RECITATION` jude.
+- **Anthropic:** `pause_turn` khaali ho toh beech-me-
+  ruka line, aadha text ho toh note; 
+  `model_context_window_exceeded` lambi-baat line me
+  (tool-only par bhi net ka dosh nahi), aadha text
+  kata-note ke saath, aadha tool nahi chalta.
+- **OpenAI-compatible:** finish_reason `error` khaali
+  ho toh beech-me-ruka line.
+- **Aadha safety jawab:** teeno client me safety/
+  refusal/content_filter par aadha text aaya ho toh
+  "yeh pura jawab nahi hai" note judta hai — pehle
+  aadha jawab pura bankar chat/history me jata tha.
+  Tasveer ko in wajah par dosh nahi jata.
+
+**Jaanch:** errorLine namuna parakh standalone 5/5
+pass (bhasha, beech-me-ruka, lambi-baat, safety,
+purani 503 line; chat me HTTP/code nahi). Saari 87
+Kotlin files standalone kotlinc (JDK 21, -Xmx2560m,
+android-34, .compile-jars) compile — exit 0, sirf
+purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205+§206+§207+§208+§209
+fix agle bade build me jayenge.
