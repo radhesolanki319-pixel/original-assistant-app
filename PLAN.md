@@ -8269,3 +8269,56 @@ kotlinc compile — 0 error. Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205+§206 fix agle bade
 build me jayenge.
+
+## 207. Wajah ke code bache rahein (2026-12-15 14:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Pichhle run ka adhura kaam
+(uncommitted) jaanch kar pura kiya gaya.
+
+- **Asal jad:** teeno provider client server ki galti
+  me sirf `error.message` rakhte the; pehchan wale code
+  kat jate the — Gemini ka status/details.reason
+  (API_KEY_INVALID, PERMISSION_DENIED,
+  RESOURCE_EXHAUSTED), OpenAI ka type/code
+  (insufficient_quota), Anthropic ka type
+  (overloaded_error, authentication_error). Unhi code
+  par backup-key, dobara-koshish aur wajah-wali line
+  chalti hai, isliye woh jaal aksar andhe rehte the.
+- **ProviderErrorText** (`providers/ModelClient.kt`):
+  message + seema-band surakshit code (akshar/ank/_.-,
+  adhiktam 4) ek saath; error body 500 ki jagah 4000
+  akshar tak padhi jati hai taaki details kat na jayein.
+  Message object/array roop me aaye toh bhi code bachte
+  hain. Yeh saar chat me seedha kabhi nahi jata.
+- **Beech-stream galti bhi:** teeno client ke SSE error
+  event aur OpenAI ke plain-JSON error me bhi ab wahi
+  code bachte hain — pehle waha sirf message rehta tha.
+- **Jaal un code par:** Gemini galat key (HTTP 400 +
+  API_KEY_INVALID) par backup key ab aazmayi jati hai
+  (pehle sirf 401/403/429); 402/billing/auth bhi.
+  400 par bina-tool dobara koshish sirf tab jab wajah
+  sach me tool ho — key/quota/lambi-baat/badi-file/
+  safety/model-na-mila par seedha wajah-wali line,
+  bekaar ki dusri call nahi; tasveer ko bhi un wajah
+  par dosh nahi. 408/529/overloaded_error par dobara
+  koshish. errorLine me billing_error, api_key,
+  authentication_error, permission_error,
+  not_found_error, rate_limit, invalid_request_error,
+  invalid_argument jude. Antigravity (agy) ki koshish
+  headless permission par ruki, kaam khud ke audit par.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(Gemini key/quota, OpenAI quota, Anthropic
+overloaded/auth/not-found/invalid-request/rate-limit/
+permission, message-object, error-string, toota JSON,
+lamba tag kata, chat me HTTP code nahi, purani 503
+line). Saari 87 Kotlin files standalone kotlinc
+compile — exit 0, 817 classes, sirf purani warnings.
+Saaf key grep: 0 hits (sirf pehchan-pattern mile).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205+§206+§207 fix agle
+bade build me jayenge.

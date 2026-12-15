@@ -93,7 +93,7 @@ class GeminiClient : ModelClient {
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
                     val preview = try {
-                        BoundedRead.text(responseBody, 8_192).take(500)
+                        BoundedRead.text(responseBody, 8_192).take(4_000)
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -185,10 +185,11 @@ class GeminiClient : ModelClient {
                 continue
             }
 
-            root["error"]?.let { errorElement ->
-                val message = (errorElement as? JsonObject)
-                    ?.get("message")?.jsonPrimitive?.contentOrNull
-                    ?: errorElement.toString().take(300)
+            root["error"]?.let {
+                // Sirf message nahi, wajah ke code bhi
+                // (status/details.reason) — warna beech-
+                // stream ki galti par jaal andhe rehte the.
+                val message = ProviderErrorText.extract(data)
                 if (text.isEmpty() && toolCalls.isEmpty()) {
                     throw ModelCallException("Server galti: $message")
                 }
@@ -494,16 +495,8 @@ class GeminiClient : ModelClient {
         else -> element
     }
 
-    private fun extractErrorMessage(raw: String): String {
-        if (raw.isBlank()) return "koi wajah nahi mili"
-        return try {
-            val root = json.parseToJsonElement(raw).jsonObject
-            (root["error"] as? JsonObject)?.get("message")
-                ?.jsonPrimitive?.contentOrNull ?: raw.take(300)
-        } catch (ignored: Throwable) {
-            raw.take(300)
-        }
-    }
+    private fun extractErrorMessage(raw: String): String =
+        ProviderErrorText.extract(raw)
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

@@ -1,5 +1,12 @@
 package com.radhe.assistant.providers
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+
 /**
  * Har model company ka ek hi darwaza — agent ko farak nahi padta
  * peeche OpenAI-compatible hai, Anthropic hai ya Gemini.
@@ -78,6 +85,78 @@ enum class ProviderKind(val id: String, val label: String) {
                 .substringBefore('/').substringBefore('?')
                 .substringBefore('#').substringAfterLast('@')
             return authority.substringBefore(':').trimEnd('.')
+        }
+    }
+}
+
+/**
+ * Server ki galti ka saar — sirf message nahi, wajah ke
+ * code bhi. Pehle teeno client sirf `error.message` rakhte
+ * the; asal pehchan wale code kat jate the:
+ * Gemini ka `status`/`details[].reason`
+ * (PERMISSION_DENIED, API_KEY_INVALID, RESOURCE_EXHAUSTED),
+ * OpenAI ka `type`/`code` (insufficient_quota),
+ * Anthropic ka `type` (overloaded_error, authentication_error).
+ * Unhi code par aage ke jaal chalte hain — backup key,
+ * dobara koshish, aur chat me wajah-wali line. Code sirf
+ * surakshit aakar (akshar/ank/_.-) me, seema-band judte hain;
+ * message bhi 300 akshar par kata rehta hai. Yeh saar chat
+ * me seedha kabhi nahi jata — errorLine use saaf boli me
+ * badal deta hai.
+ */
+object ProviderErrorText {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun extract(raw: String): String {
+        if (raw.isBlank()) return "koi wajah nahi mili"
+        return try {
+            val root = json.parseToJsonElement(raw).jsonObject
+            val error = root["error"]
+            val errorObject = error as? JsonObject
+            val message = (errorObject?.get("message")
+                as? JsonPrimitive)?.contentOrNull
+                ?: (error as? JsonPrimitive)?.contentOrNull
+                ?: (root["message"] as? JsonPrimitive)
+                    ?.contentOrNull
+                ?: raw.take(300)
+            val tags = mutableListOf<String>()
+            fun tag(value: String?) {
+                val clean = value?.trim().orEmpty()
+                if (clean.length in 2..64 &&
+                    clean.all {
+                        it.isLetterOrDigit() || it == '_' ||
+                            it == '-' || it == '.'
+                    } &&
+                    clean !in tags && tags.size < 4
+                ) {
+                    tags.add(clean)
+                }
+            }
+            for (source in listOfNotNull(errorObject, root)) {
+                for (field in listOf("status", "type", "code", "reason")) {
+                    tag(
+                        (source[field] as? JsonPrimitive)
+                            ?.contentOrNull
+                    )
+                }
+            }
+            // Gemini: asal reason details ke andar hota hai.
+            (errorObject?.get("details") as? JsonArray)
+                ?.forEach { detail ->
+                    tag(
+                        ((detail as? JsonObject)?.get("reason")
+                            as? JsonPrimitive)?.contentOrNull
+                    )
+                }
+            val base = message.take(300)
+            if (tags.isEmpty()) {
+                base
+            } else {
+                base + " [" + tags.joinToString(" ") + "]"
+            }
+        } catch (ignored: Throwable) {
+            raw.take(300)
         }
     }
 }

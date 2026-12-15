@@ -380,14 +380,33 @@ class AssistantAgent(
                 val message = error.message ?: ""
                 val badRequest = "HTTP 400" in message ||
                     "HTTP 422" in message
+                // Har 400 tool ki galti nahi hoti: galat key
+                // (Gemini 400 deta hai), quota, lambi baat ya
+                // badi file par bina-tool dobara koshish bhi
+                // wahi galti degi — sirf ek aur call, der aur
+                // quota kharch. Aisi wajah par seedha wajah-
+                // wali line, dobara koshish nahi.
+                val lowerMessage = message.lowercase()
+                val notToolCause = listOf(
+                    "api key", "api_key", "permission",
+                    "quota", "billing", "credit balance",
+                    "failed_precondition", "context_length",
+                    "maximum context", "too many tokens",
+                    "prompt is too long", "too large",
+                    "safety-block", "model not found",
+                    "not found for api version", "not_found"
+                ).any { it in lowerMessage }
                 val toolRejected = roundToolSpecs.isNotEmpty() &&
-                    fullText.isBlank() && badRequest
+                    fullText.isBlank() && badRequest &&
+                    !notToolCause
                 if (!toolRejected) {
                     // Tasveer par 400/422: model shayad tasveer
                     // dekh hi nahi sakta. Bina tasveer chup-chaap
-                    // jawab dena jhooth hoga — saaf batao.
+                    // jawab dena jhooth hoga — saaf batao. Par
+                    // wajah key/quota ho toh tasveer ko dosh
+                    // dena bhi jhooth hai — asal wajah jayegi.
                     if (imageBase64 != null && badRequest &&
-                        fullText.isBlank()
+                        fullText.isBlank() && !notToolCause
                     ) {
                         throw ModelCallException(
                             "arre, yeh tasveer mujhse khul nahi rahi 🥺 " +
@@ -406,7 +425,14 @@ class AssistantAgent(
                     ) { piece -> onPiece(piece) }
                 } catch (retryError: ModelCallException) {
                     val retryMessage = retryError.message ?: ""
+                    val retryLower = retryMessage.lowercase()
+                    val retryNotImageCause = listOf(
+                        "api key", "api_key", "permission",
+                        "quota", "billing", "too large",
+                        "context_length", "safety-block"
+                    ).any { it in retryLower }
                     if (imageBase64 != null && fullText.isBlank() &&
+                        !retryNotImageCause &&
                         ("HTTP 400" in retryMessage ||
                             "HTTP 422" in retryMessage)
                     ) {
@@ -976,9 +1002,22 @@ class AssistantAgent(
             // ek akshar bhi na aaya ho toh backup key ek-ek karke
             // aazmao. Kisi se text aana shuru ho jaye toh aage
             // koshish band — dohra jawab kabhi nahi.
-            fun keyProblem(e: ModelCallException): Boolean =
-                listOf("HTTP 401", "HTTP 403", "HTTP 429")
-                    .any { it in (e.message ?: "") }
+            // Gemini galat key par 401 nahi, HTTP 400 deta
+            // hai (API_KEY_INVALID) — pehle backup key waha
+            // kabhi aazmayi hi nahi jati thi. Wajah ke code
+            // ab message me bache rehte hain, unse pehchano.
+            fun keyProblem(e: ModelCallException): Boolean {
+                val m = (e.message ?: "").lowercase()
+                return listOf(
+                    "http 401", "http 403", "http 429",
+                    "http 402", "api key not valid",
+                    "api_key_invalid", "invalid api key",
+                    "api key expired", "api_key_expired",
+                    "permission_denied", "permission denied",
+                    "authentication_error", "insufficient_quota",
+                    "billing"
+                ).any { it in m }
+            }
             if (streamedAny || !keyProblem(error) || pool.isEmpty()) {
                 throw error
             }
@@ -1050,8 +1089,13 @@ class AssistantAgent(
                 val retryable = !streamedAny && attempt <= 2 &&
                     ("Network galti" in message ||
                         (retryRateLimit && "HTTP 429" in message) ||
-                        listOf("HTTP 500", "HTTP 502",
-                            "HTTP 503", "HTTP 504").any { it in message })
+                        // 529 overloaded (Anthropic) aur 408
+                        // timeout bhi wahi bheed/gadbad hai —
+                        // pehle bina koshish atak jata tha.
+                        listOf("HTTP 408", "HTTP 500", "HTTP 502",
+                            "HTTP 503", "HTTP 504", "HTTP 529",
+                            "overloaded_error")
+                            .any { it in message })
                 if (!retryable) throw error
                 onStatus("thoda atak gaya hai, ruk…")
                 delay(if (attempt == 1) 2_000L else 5_000L)

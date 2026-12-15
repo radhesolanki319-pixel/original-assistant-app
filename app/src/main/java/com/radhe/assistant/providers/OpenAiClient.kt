@@ -158,7 +158,7 @@ class OpenAiClient : ModelClient {
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
                     val preview = try {
-                        BoundedRead.text(responseBody, 8_192).take(500)
+                        BoundedRead.text(responseBody, 8_192).take(4_000)
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -269,10 +269,11 @@ class OpenAiClient : ModelClient {
             }
 
             // Kuch server stream ke beech me error object bhejte hain.
-            root["error"]?.let { errorElement ->
-                val message = (errorElement as? JsonObject)
-                    ?.get("message")?.jsonPrimitive?.contentOrNull
-                    ?: errorElement.toString().take(300)
+            root["error"]?.let {
+                // Sirf message nahi, wajah ke code bhi —
+                // warna beech-stream ki galti par backup
+                // key / wajah-wali line andhi reh jati thi.
+                val message = ProviderErrorText.extract(data)
                 if (text.isEmpty() && toolCalls.isEmpty()) {
                     throw ModelCallException("Server galti: $message")
                 }
@@ -396,10 +397,12 @@ class OpenAiClient : ModelClient {
                     function?.get("arguments")?.jsonPrimitive?.contentOrNull ?: ""
                 )
             }
-            if (text.isEmpty() && toolCalls.isEmpty()) {
-                val serverError = (root?.get("error") as? JsonObject)
-                    ?.get("message")?.jsonPrimitive?.contentOrNull
-                if (!serverError.isNullOrBlank()) {
+            if (text.isEmpty() && toolCalls.isEmpty() &&
+                root?.get("error") != null
+            ) {
+                val serverError =
+                    ProviderErrorText.extract(plainJson.toString())
+                if (serverError.isNotBlank()) {
                     throw ModelCallException("Server galti: $serverError")
                 }
             }
@@ -606,21 +609,8 @@ class OpenAiClient : ModelClient {
         return root.toString()
     }
 
-    private fun extractErrorMessage(raw: String): String {
-        if (raw.isBlank()) return "koi wajah nahi mili"
-        return try {
-            val root = json.parseToJsonElement(raw).jsonObject
-            val error = root["error"]
-            when (error) {
-                is JsonObject -> error["message"]?.jsonPrimitive?.contentOrNull
-                    ?: raw.take(300)
-                is JsonPrimitive -> error.contentOrNull ?: raw.take(300)
-                else -> root["message"]?.jsonPrimitive?.contentOrNull ?: raw.take(300)
-            }
-        } catch (ignored: Throwable) {
-            raw.take(300)
-        }
-    }
+    private fun extractErrorMessage(raw: String): String =
+        ProviderErrorText.extract(raw)
 
     private class ToolCallBuilder {
         var id: String = ""

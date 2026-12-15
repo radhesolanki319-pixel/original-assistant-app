@@ -3347,7 +3347,8 @@ object JennaPersona {
             "http 402" in wajah ||
                 "insufficient_quota" in wajah ||
                 "billing" in wajah || "credit balance" in wajah ||
-                "failed_precondition" in wajah ->
+                "failed_precondition" in wajah ||
+                "billing_error" in wajah ->
                 "arre, udhar ka kharcha/quota ruk gaya hai 🥺 " +
                     "Settings me Google Gemini wali key ek " +
                     "baar dekh lo na"
@@ -3358,12 +3359,16 @@ object JennaPersona {
                 "api key not valid" in wajah ||
                 "api_key_invalid" in wajah ||
                 "invalid api key" in wajah ||
+                "api_key" in wajah ||
+                "authentication_error" in wajah ||
+                "permission_error" in wajah ||
                 "http 401" in wajah || "http 403" in wajah ->
                 "arre, meri chaabi nahi lag rahi 🥺 Settings me " +
                     "sabse upar Google Gemini par apni key ek " +
                     "baar phir paste karke Save kar do na"
             "http 404" in wajah || "model not found" in wajah ||
-                "not found for api version" in wajah ->
+                "not found for api version" in wajah ||
+                "not_found_error" in wajah ->
                 "arre, woh model mil hi nahi raha 🥺 Settings " +
                     "me Google Gemini wali key Save karke ek " +
                     "baar phir bolo na"
@@ -3371,6 +3376,7 @@ object JennaPersona {
                 "overloaded" in wajah || "quota" in wajah ||
                 "resource_exhausted" in wajah ||
                 "rate limit" in wajah ||
+                "rate_limit" in wajah ||
                 "try again later" in wajah ->
                 "abhi thodi bheed hai 🥺 ek minute ruk kar " +
                     "phir bolo na"
@@ -3387,7 +3393,9 @@ object JennaPersona {
                 "file too large" in wajah ->
                 "arre, yeh file/photo bahut badi hai 🥺 " +
                     "chhoti wali bhej kar phir bolo na"
-            "http 400" in wajah || "http 422" in wajah ->
+            "http 400" in wajah || "http 422" in wajah ||
+                "invalid_request_error" in wajah ||
+                "invalid_argument" in wajah ->
                 "arre, kuch gadbad ho gayi 🥺 Settings me " +
                     "Google Gemini wali key ek baar dekh lo " +
                     "na, phir bolo"

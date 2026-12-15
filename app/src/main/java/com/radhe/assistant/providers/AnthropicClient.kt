@@ -87,7 +87,7 @@ class AnthropicClient : ModelClient {
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
                     val preview = try {
-                        BoundedRead.text(responseBody, 8_192).take(500)
+                        BoundedRead.text(responseBody, 8_192).take(4_000)
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -246,9 +246,10 @@ class AnthropicClient : ModelClient {
                 }
                 "message_stop" -> sawStop = true
                 "error" -> {
-                    val message = (root["error"] as? JsonObject)
-                        ?.get("message")?.jsonPrimitive?.contentOrNull
-                        ?: "anjaan galti"
+                    // type (overloaded_error aadi) bhi bache —
+                    // usi par dobara-koshish/wajah line chalti hai.
+                    val message =
+                        ProviderErrorText.extract(root.toString())
                     if (text.isEmpty() && toolBlocks.isEmpty()) {
                         throw ModelCallException("Server galti: $message")
                     }
@@ -493,16 +494,8 @@ class AnthropicClient : ModelClient {
         return root.toString()
     }
 
-    private fun extractErrorMessage(raw: String): String {
-        if (raw.isBlank()) return "koi wajah nahi mili"
-        return try {
-            val root = json.parseToJsonElement(raw).jsonObject
-            (root["error"] as? JsonObject)?.get("message")
-                ?.jsonPrimitive?.contentOrNull ?: raw.take(300)
-        } catch (ignored: Throwable) {
-            raw.take(300)
-        }
-    }
+    private fun extractErrorMessage(raw: String): String =
+        ProviderErrorText.extract(raw)
 
     private class ToolBlockBuilder {
         var id: String = ""
