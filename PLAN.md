@@ -7999,3 +7999,45 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 200. Private-key/wallet/passport/plate leak + gussa jaal (2026-12-15 11:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Chaabi/wallet/pehchan leak nahi:** PEM private-key
+  dabba poora kata (band na ho toh aakhir tak; sirf
+  "private key" shabd surakshit — BEGIN kinara lazmi),
+  ETH wallet (0x+40hex) aur BTC bc1 pata kata (chhota
+  0x1234 surakshit), naam ke saath passport number
+  (1 akshar + 7 ank, Devanagari roop bhi — "passport
+  ban gaya" surakshit), naam ke saath gaadi/bike
+  number plate kata (bina naam wala aam code
+  surakshit). Antigravity (agy) ki koshish headless
+  permission par ruki, kaam khud ke audit par hua.
+- **Gussa lecture jaal me:** "itna gussa mat karo /
+  gussa karna band karo" aur angrezi "stop getting
+  angry" + Devanagari roop — chhoti baat par pura
+  natural jawab, lambe sawal par sirf woh vaakya
+  kat-ta hai, sahi jawab bacha.
+- **Petrol/ghar-safai fallback:** petrol bharwa liya
+  (Roman + पेट्रोल भरवा लिया) aur घर साफ कर लिया —
+  garam jawab, thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 18/18 pass
+(PEM band/bina-band/shabd-suraksha, ETH/BTC,
+chhota-hex suraksha, passport dono lipi + suraksha,
+plate dono lipi + code suraksha, lecture
+chhoti/lambi/Devanagari, naye fallback teeno).
+Saari 87 Kotlin files standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 815 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

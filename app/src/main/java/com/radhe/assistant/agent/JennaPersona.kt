@@ -709,6 +709,49 @@ object JennaPersona {
                     """\s*[:=\-]?\s*\d(?:[ \-]?\d){14}\b"""
             ), ""
         )
+        // Private chaabi / wallet / passport / gaadi
+        // number bhi chat me kabhi leak na ho: PEM
+        // private-key dabba poora kata (band na ho toh
+        // aakhir tak — aadhi chaabi bhi rahasya hai;
+        // sirf "private key" shabd surakshit, BEGIN
+        // wala kinara lazmi hai), ETH wallet ka
+        // 0x+40hex aur BTC ka bc1 pata kata (chhota
+        // 0x1234 surakshit), naam ke saath passport
+        // number (1 akshar + 7 ank — "passport ban
+        // gaya" surakshit) aur naam ke saath gaadi/
+        // bike number plate kata (bina naam wala aam
+        // code surakshit)
+        raw = raw.replace(
+            Regex(
+                """(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----""" +
+                    """.*?-----END [A-Z ]*PRIVATE KEY-----"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*$"""
+            ), ""
+        ).replace(
+            Regex("""\b0x[0-9a-fA-F]{40}\b"""), ""
+        ).replace(
+            Regex("""(?i)\bbc1[ac-hj-np-z02-9]{25,60}\b"""), ""
+        ).replace(
+            Regex(
+                """(?i)(?:\bpassport\s*(?:number|no\.?)?\b|""" +
+                    """पासपोर्ट(?:\s*(?:नंबर|संख्या))?)""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*[A-Z][0-9]{7}\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)(?:\b(?:vehicle\s*(?:number|no\.?)?|""" +
+                    """number\s*plate|""" +
+                    """(?:gaadi|bike|car)\s*(?:ka\s*)?number)\b|""" +
+                    """(?:गाड़ी|बाइक|कार)\s*नंबर)""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*[A-Z]{2}[ \-]?[0-9]{1,2}""" +
+                    """[ \-]?[A-Z]{1,3}[ \-]?[0-9]{4}\b"""
+            ), ""
+        )
         // :::note wala dabba kinara bhi kachcha na dikhe:
         // kinare wali line hati, andar ki baat bachi
         raw = raw.replace(
@@ -2318,7 +2361,13 @@ object JennaPersona {
         "tum bahut ziddi ho", "ziddi ho tum",
         "zid mat karo", "zid kar rahi ho",
         "you are so stubborn", "stop being stubborn",
-        "तुम बहुत ज़िद्दी हो", "ज़िद मत करो"
+        "तुम बहुत ज़िद्दी हो", "ज़िद मत करो",
+        // Gussa wala taana bhi wahi kadwa lecture hai —
+        // halki narazgi theek hai, yeh kabhi nahi
+        "itna gussa mat karo", "gussa karna band karo",
+        "tumhe gussa kyun aata hai", "gussa kyun karte ho",
+        "stop getting angry", "why are you so angry",
+        "इतना गुस्सा मत करो", "गुस्सा करना बंद करो"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2526,6 +2575,14 @@ object JennaPersona {
                 raw.contains("फोन चार्ज हो गया") ||
                     raw.contains("मोबाइल चार्ज हो गया") ->
                     "अच्छा 😊 अब आराम से बात करो"
+                // Petrol/ghar-safai wali baat Devanagari
+                // me bhi — in par "हम्म, बताओ" thanda tha
+                raw.contains("पेट्रोल भरवा लिया") ||
+                    raw.contains("पेट्रोल डलवा लिया") ->
+                    "अच्छा 😊 अब आराम से चलाना"
+                raw.contains("घर साफ कर लिया") ||
+                    raw.contains("घर की सफाई") ->
+                    "वाह 😊 थक गए होगे, अब आराम कर लो"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2941,6 +2998,11 @@ object JennaPersona {
             t.contains("recharge kar liya") ||
                 t.contains("recharge ho gaya") ->
                 "acha, ab net chalega sahi se 😊"
+            // Petrol wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("petrol bharwa liya") ||
+                t.contains("petrol dalwa liya") ->
+                "acha 😊 ab aaram se chalana"
             // Parcel/delivery aur dost-mulaqat wali roz
             // ki baat par bhi garam jawab, thanda
             // "hmm, batao" nahi
