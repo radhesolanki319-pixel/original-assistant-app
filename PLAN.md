@@ -7574,3 +7574,50 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 191. Obsidian/cloze/notebook kinara leak + dil-todne jaal (2026-12-15 06:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Note/notebook kinare leak nahi:** Obsidian embed
+  `![[photo.png]]` pura kata (wiki niyam use
+  "!photo.png" bana deta tha; do embed ke beech ki
+  baat bachi), Anki cloze `{{c1::jawab::hint}}` me
+  sirf jawab bacha, MediaWiki `{{template|...}}`
+  dabba kata, TiddlyWiki `<<macro>>` aur Roam
+  `((block-id))` kata, Jupyter `In [1]:`/`Out[1]:`
+  nishaan sirf line ke shuru me hate, `%%magic`
+  line kati. Aam `2 < 3`, `{5,6}` aur aam wiki
+  `[[Delhi]]` surakshit — khaas nishaan lazmi hai.
+  Antigravity (agy) se dusri rai li gayi — greedy
+  match, cloze ka jawab, line-shuru ki seema, teeno
+  jaal code me sambhale gaye.
+- **Dil-todne lecture jaal me:** "dil tod diya /
+  dil dukhaya / rula diya tumne" aur angrezi
+  "you broke my heart / you made me cry" +
+  Devanagari roop — chhoti baat par pura natural
+  jawab, lambe sawal par sirf woh vaakya kat-ta hai,
+  sahi jawab bacha.
+- **Result/bill fallback:** result aa gaya, bill/
+  form bhar diya + Devanagari रिजल्ट/बिल भर दिया —
+  garam jawab, thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 22/22 pass
+(Obsidian embed ek+do, aam wiki suraksha, cloze
+hint samet/bina, template, macro, Roam, Jupyter
+In/Out, magic line, ganit suraksha, purana Hugo
+namuna, lecture chhoti/lambi/angrezi/Devanagari,
+naye fallback dono lipi). Saari 87 Kotlin files
+standalone kotlinc 1.9.20 (JDK 21, -Xmx2560m,
+android-34, .compile-jars) compile — exit 0,
+815 classes, sirf purani warnings. Saaf key
+grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

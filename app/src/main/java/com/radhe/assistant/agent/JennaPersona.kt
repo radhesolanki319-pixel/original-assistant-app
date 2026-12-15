@@ -583,6 +583,34 @@ object JennaPersona {
         raw = raw.replace(
             Regex("""(?im)^\s*:::[a-z]*\s*$"""), ""
         )
+        // Note/notebook wale bache kinare bhi kachche na
+        // dikhein: Obsidian embed ![[photo.png]] pura kata
+        // (neeche wala wiki niyam use "!photo.png" bana
+        // deta tha), Anki cloze {{c1::jawab::hint}} me
+        // sirf jawab bacha (pura kata toh vaakya ka asal
+        // shabd gayab), MediaWiki {{template|...}} dabba
+        // kata, TiddlyWiki <<macro>> kata, Roam wala
+        // ((block-id)) kata, Jupyter ke In [1]:/Out[1]:
+        // nishaan sirf line ke shuru me hate (beech wala
+        // "in" shabd isse nahi chhuta), %%magic wali line
+        // kati. Har niyam me khaas nishaan lazmi hai
+        raw = raw.replace(
+            Regex("""!\[\[[^\]\n]{1,120}\]\]"""), ""
+        ).replace(
+            Regex("""\{\{c\d+::([^}:]{1,80})(?:::[^}]*)?\}\}"""),
+            "$1"
+        ).replace(
+            Regex("""(?s)\{\{[A-Za-z][^{}]{0,300}\|[^{}]*\}\}"""),
+            ""
+        ).replace(
+            Regex("""<<[A-Za-z][^<>\n]{0,80}>>"""), ""
+        ).replace(
+            Regex("""\(\([A-Za-z0-9_-]{6,40}\)\)"""), ""
+        ).replace(
+            Regex("""(?m)^[ \t]*(?:In|Out) ?\[\d+\]:[ \t]*"""), ""
+        ).replace(
+            Regex("""(?m)^[ \t]*%%[A-Za-z][^\n]*$"""), ""
+        )
         // Org [[pata][naam]] aur Typst #link("pata")[naam]
         // pehle saaf karo — neeche wale wiki/AsciiDoc niyam
         // inhe aadha kha kar kinara chhod dete the (parakh
@@ -1738,7 +1766,14 @@ object JennaPersona {
         "selfish ho tum", "you are selfish",
         "you're selfish", "so selfish",
         "मतलबी हो", "सिर्फ अपना सोचते",
-        "सिर्फ़ अपना सोचते", "खुदगर्ज हो"
+        "सिर्फ़ अपना सोचते", "खुदगर्ज हो",
+        // Dil-todne/rulane wala ilzaam bhi wahi kadwa
+        // lecture hai — halki narazgi theek hai, yeh
+        // kabhi nahi
+        "dil tod diya", "dil dukhaya tumne",
+        "rula diya tumne", "rulaya hai tumne",
+        "you broke my heart", "you made me cry",
+        "दिल तोड़ दिया", "रुला दिया तुमने"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1869,6 +1904,14 @@ object JennaPersona {
                 raw.contains("बाइक सर्विस हो गई") ||
                     raw.contains("गाड़ी ठीक हो गई") ->
                     "अरे वाह 😊 अब आराम से चलाना"
+                // Result/bill wali baat Devanagari me bhi —
+                // in par "हम्म, बताओ" thanda tha
+                raw.contains("रिजल्ट आ गया") ||
+                    raw.contains("रिज़ल्ट आ गया") ->
+                    "अरे वाह 😊 कैसा रहा रिजल्ट"
+                raw.contains("बिल भर दिया") ||
+                    raw.contains("फॉर्म भर दिया") ->
+                    "अच्छा 😊 एक काम निपट गया"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2322,6 +2365,14 @@ object JennaPersona {
                 t.contains("bike theek ho gayi") ||
                 t.contains("gaadi theek ho gayi") ->
                 "arre wah 😊 ab aaram se chalana"
+            // Result/bill wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("result aa gaya") ||
+                t.contains("result aa gya") ->
+                "arre wah 😊 kaisa raha result"
+            t.contains("bill bhar diya") ||
+                t.contains("form bhar diya") ->
+                "acha 😊 ek kaam nipat gaya"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
