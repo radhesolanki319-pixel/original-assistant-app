@@ -8188,3 +8188,49 @@ install, Settings > Google Gemini key Save jaanch,
 "Hi" / "Kya" / "Tum kya kar rahi ho" par chhota
 natural jawab; galat key ho toh Jenna khud saaf
 bolegi ki key phir Save karo.
+
+## 205. Safety-ruka jawab + bachi wajah line (2026-12-15 13:03 run)
+
+Is run ke beech user ki haan se v161 bada build gaya
+(§204) — yeh fix uske baad ka hai, isliye push/APK
+NAHI, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla.
+
+- **Safety par ruka jawab khaali nahi:** Gemini ka
+  promptFeedback blockReason / finishReason SAFETY
+  (RECITATION/BLOCKLIST/PROHIBITED_CONTENT/SPII/
+  IMAGE_SAFETY), OpenAI ka content_filter aur
+  Anthropic ka refusal — teeno client ab khaali
+  jawab ki jagah safety-block wajah dete hain, chat
+  me "yeh wali baat udhar se ruk gayi, dusre shabdon
+  me bolo na" aata hai. Pehle yeh khaali jawab bankar
+  bina-tool dobara koshish + "jawab khaali aa gaya"
+  dohrata tha. Aadha text aaya ho toh woh bacha
+  rehta hai.
+- **errorLine ki bachi wajah:** kharcha/quota
+  (insufficient_quota/billing/credit balance/
+  FAILED_PRECONDITION — 429/400 se pehle), key
+  expired / PERMISSION_DENIED chaabi wali line me,
+  overloaded/529 bheed me, context-lamba (400 se
+  pehle — parakh me pakda, kram theek kiya),
+  connection reset/socket/SSL/certificate net wali
+  line me, 408 server-gadbad me.
+- **Key-save fallback:** "key save kar di / save ho
+  gayi" + Devanagari की सेव कर दी — garam jawab
+  "arre wah, ab kuch bolo, jawab deti hu", thanda
+  "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 15/15 pass
+(safety, billing-429, failed-precondition, key
+expired, permission denied, overloaded, context,
+SSL, connection reset, purani key/503/aam line,
+fallback dono lipi, asal jawab surakshit; chat me
+HTTP code nahi). Saari 87 Kotlin files standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars) compile — exit 0, 815 classes, sirf
+purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save
+jaanch, chhota natural jawab. Yeh §205 fix agle
+bade build me jayega.

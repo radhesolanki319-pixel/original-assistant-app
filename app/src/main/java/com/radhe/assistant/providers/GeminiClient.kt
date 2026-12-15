@@ -126,6 +126,7 @@ class GeminiClient : ModelClient {
         val text = StringBuilder()
         val toolCalls = mutableListOf<ToolCall>()
         var finishReason: String? = null
+        var blockReason: String? = null
         var promptTokens: Int? = null
         var completionTokens: Int? = null
         var sawAnyData = false
@@ -203,6 +204,12 @@ class GeminiClient : ModelClient {
                     completionTokens = it
                 }
             }
+            // Prompt hi rok diya gaya ho toh candidates
+            // aate hi nahi — wajah yaha pakdo, warna jawab
+            // khaali bankar "phir bolo" wala jhooth banta tha.
+            ((root["promptFeedback"] as? JsonObject)
+                ?.get("blockReason")?.jsonPrimitive
+                ?.contentOrNull)?.let { blockReason = it }
             val candidate = (root["candidates"] as? JsonArray)
                 ?.firstOrNull() as? JsonObject ?: continue
             candidate["finishReason"]?.jsonPrimitive?.contentOrNull?.let {
@@ -307,6 +314,19 @@ class GeminiClient : ModelClient {
             }
         }
 
+        // Safety par ruka jawab khaali nahi hai — wajah
+        // alag hai, user ko dusre shabdon me bolna hai.
+        // Aadha text aaya ho toh woh bacha rehta hai.
+        val safetyStop = blockReason != null ||
+            finishReason in setOf(
+                "SAFETY", "RECITATION", "BLOCKLIST",
+                "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"
+            )
+        if (safetyStop && text.isEmpty() && toolCalls.isEmpty()) {
+            throw ModelCallException(
+                "safety-block: jawab udhar se rok diya gaya"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }

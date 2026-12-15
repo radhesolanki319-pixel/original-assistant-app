@@ -463,6 +463,13 @@ class OpenAiClient : ModelClient {
             onDelta(piece)
         }
 
+        if (finishReason == "content_filter" &&
+            text.isEmpty() && toolCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "safety-block: jawab udhar se rok diya gaya"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }

@@ -304,6 +304,13 @@ class AnthropicClient : ModelClient {
             }
         }
 
+        if (finishReason == "refusal" &&
+            text.isEmpty() && toolBlocks.isEmpty()
+        ) {
+            throw ModelCallException(
+                "safety-block: jawab udhar se rok diya gaya"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolBlocks.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }

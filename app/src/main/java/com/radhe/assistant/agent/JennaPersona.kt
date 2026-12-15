@@ -2698,6 +2698,10 @@ object JennaPersona {
                 raw.contains("दूध ले आया") ||
                     raw.contains("ब्रेड ले आया") ->
                     "अच्छा 😊 चाय बनाओगे क्या"
+                raw.contains("की सेव कर दी") ||
+                    raw.contains("की लगा दी") ||
+                    raw.contains("सेव हो गई") ->
+                    "अरे वाह 😊 अब कुछ बोलो, जवाब देती हूँ"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("रोक क्यों") ||
@@ -3150,6 +3154,13 @@ object JennaPersona {
                 t.contains("doodh le aya") ||
                 t.contains("bread le aaya") ->
                 "acha 😊 chai banaoge kya"
+            // Key save karke aaya user: garam jawab, aur
+            // agla kadam saaf — thanda "hmm, batao" nahi
+            t.contains("key save kar di") ||
+                t.contains("key laga di") ||
+                t.contains("save ho gayi") ||
+                t.contains("save kar diya") ->
+                "arre wah 😊 ab kuch bolo, jawab deti hu"
             // Parcel/delivery aur dost-mulaqat wali roz
             // ki baat par bhi garam jawab, thanda
             // "hmm, batao" nahi
@@ -3316,7 +3327,19 @@ object JennaPersona {
             // bani hui aati hai — wahi rakho.
             "tasveer" in wajah && "settings" in wajah ->
                 (rawMessage ?: "").trim()
-            "api key not valid" in wajah ||
+            "safety-block" in wajah ->
+                "arre, yeh wali baat udhar se ruk gayi 🥺 " +
+                    "dusre shabdon me bolo na, phir jawab dungi"
+            "insufficient_quota" in wajah ||
+                "billing" in wajah || "credit balance" in wajah ||
+                "failed_precondition" in wajah ->
+                "arre, udhar ka kharcha/quota ruk gaya hai 🥺 " +
+                    "Settings me Google Gemini wali key ek " +
+                    "baar dekh lo na"
+            "api key expired" in wajah ||
+                "api_key_expired" in wajah ||
+                "permission_denied" in wajah ||
+                "api key not valid" in wajah ||
                 "api_key_invalid" in wajah ||
                 "invalid api key" in wajah ||
                 "http 401" in wajah || "http 403" in wajah ->
@@ -3328,21 +3351,32 @@ object JennaPersona {
                 "arre, woh model mil hi nahi raha 🥺 Settings " +
                     "me Google Gemini wali key Save karke ek " +
                     "baar phir bolo na"
-            "http 429" in wajah || "quota" in wajah ||
+            "http 429" in wajah || "http 529" in wajah ||
+                "overloaded" in wajah || "quota" in wajah ||
                 "resource_exhausted" in wajah ||
                 "rate limit" in wajah ->
                 "abhi thodi bheed hai 🥺 ek minute ruk kar " +
                     "phir bolo na"
+            "context_length" in wajah ||
+                "maximum context" in wajah ||
+                "too many tokens" in wajah ||
+                "prompt is too long" in wajah ->
+                "arre, baat bahut lambi ho gayi 🥺 nayi chat " +
+                    "me chhota karke bolo na"
             "http 400" in wajah || "http 422" in wajah ->
                 "arre, kuch gadbad ho gayi 🥺 Settings me " +
                     "Google Gemini wali key ek baar dekh lo " +
                     "na, phir bolo"
-            "http 500" in wajah || "http 502" in wajah ||
+            "http 408" in wajah ||
+                "http 500" in wajah || "http 502" in wajah ||
                 "http 503" in wajah || "http 504" in wajah ->
                 "udhar thodi gadbad hai 🥺 ek minute me " +
                     "phir bolo na, main yahi hu"
             "network" in wajah || "unable to resolve" in wajah ||
                 "timeout" in wajah || "timed out" in wajah ||
+                "connection reset" in wajah ||
+                "socket" in wajah || "ssl" in wajah ||
+                "certificate" in wajah ||
                 "failed to connect" in wajah ->
                 "net atak raha hai 🥺 thodi der me phir bolo na"
             "koi jawab nahi aaya" in wajah ||
