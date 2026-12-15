@@ -8756,3 +8756,51 @@ content dabbe me nahi.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§216 fix agle bade
 build me jayenge.
+
+## 217. Mic asal + app-lock asal + pakki-likhai gate (2026-12-15 20:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(UI namuna + tool/security gate), pakke bug code se
+jaanch kar theek kiye.
+
+- **Mic asal:** chat aur voice page ka mic button asal
+  app me bhi namuna shabd chalata tha ("bike sarvis →
+  service" scripted) aur nakli "sun liya" jawab aata
+  tha, asal baat dimag tak jaati hi nahi thi. Ab bridge
+  `startListening()` phone ka asal mic kholta hai, suna
+  hua __jennaWake se aam chat raaste dimag ko jata hai.
+  Bina bridge wala design namuna waisa ka waisa.
+  Message bhejne me bridge fail ho toh nakli "ho gaya"
+  jawab ki jagah imaandar "message gaya nahi" line.
+- **App-lock asal:** pehle demo PIN 1234 screen par
+  likha tha, fingerprint tap se koi bhi khol deta tha,
+  aur restart par lock gayab ho jata tha — suraksha ka
+  jhootha bharosa. Ab asal app me Settings se naya
+  4-ank PIN banta hai (do baar milan), PIN khud kabhi
+  nahi rakha jata (namak + SHA-256 hash prefs me),
+  app khulte hi tala lagta hai, ek minute se zyada
+  peeche rahe toh wapas aane par phir lagta hai, band
+  karna sahi PIN par hi hota hai. Fingerprint abhi
+  juda nahi — tap par imaandar line, nakli khulna band.
+- **Pakki-likhai gate:** subagent ko memory_save/
+  learning_add/goal/kanban/todo likhai aur browser
+  hilana band (web/file ka ajnabi text use ghuma kar
+  yaad me zeher bhar sakta tha, bina dabba dikhe).
+  MCP endpoint par bhi wahi likhai band — memory_save
+  pehle se band tha, seekh/goal wali khuli thi.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 828 classes, sirf purani warnings.
+HTML script node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): call/attach
+namuna, email/connectors nakli, Settings DOM-only
+switch, memory/goals page namuna, browser page-SSRF
+(subresource/hex-IP), skill_install andha anumati.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§217 fix agle bade
+build me jayenge.

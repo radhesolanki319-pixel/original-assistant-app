@@ -46,7 +46,14 @@ object McpServerEndpoint {
         // ke liye nahi.
         "bridge_send", "bridge_check", "cloud_run",
         "memory_save", "browser_scroll", "browser_back",
-        "browser_close"
+        "browser_close",
+        // memory_save ki tarah seekh/goal/board/todo bhi
+        // pakki, prompt me jaane wali likhai hai — bahar
+        // wale ke liye band, warna token wala chup-chaap
+        // yaad me zeher bhar sakta tha.
+        "learning_add", "goal_add", "goal_progress",
+        "goal_complete", "kanban_add", "kanban_move",
+        "todo_add", "todo_done"
     )
 
     private fun exposed(context: Context): List<Tool> = try {

@@ -3620,6 +3620,11 @@
       if (bigMic && micNote) {
         bigMic.addEventListener('click', function (e) {
           e.stopPropagation();
+          if (window.JennaBridge && JennaBridge.startListening) {
+            try { JennaBridge.startListening(); } catch (err) {}
+            micNote.textContent = 'Sun rahi hu, bolo...';
+            return;
+          }
           var on = bigMic.classList.toggle('listening');
           micNote.textContent = on ? 'Listening... tap again to stop' : 'Tap the mic and talk to Jenna';
         });
@@ -7361,6 +7366,18 @@
     var lockPendingOff = false;
     var lockFromChat = false;
     phone._appLockOn = false;
+    /* Asal app me tala asal hai: PIN bridge ke paas hash
+       bankar rehta hai, app khulte hi tala lagta hai.
+       Bina bridge (design namuna) purana demo waisa hi. */
+    var realLock = !!(window.JennaBridge && JennaBridge.appLockOn &&
+      JennaBridge.verifyAppLockPin && JennaBridge.setAppLockPin);
+    var lockMode = 'unlock';
+    var lockNewPin = '';
+    if (realLock) {
+      var hint = lockOverlay.querySelector('.lockhint');
+      if (hint) hint.textContent = '';
+      try { phone._appLockOn = !!JennaBridge.appLockOn(); } catch (e) {}
+    }
     function setAppLock(on) {
       phone._appLockOn = on;
       if (!lockRow) return;
@@ -7413,6 +7430,7 @@
         lockMsg.textContent = 'Enter PIN';
         return;
       }
+      if (realLock) { handleRealPin(); return; }
       if (pinEntered === '1234') { unlockAppLock(); return; }
       lockBusy = true;
       pinDots.classList.add('error', 'shake');
@@ -7426,10 +7444,60 @@
         lockBusy = false;
       }, 750);
     }
+    function wrongPin(message) {
+      lockBusy = true;
+      pinDots.classList.add('error', 'shake');
+      lockMsg.className = 'lockmsg error';
+      lockMsg.textContent = message;
+      setTimeout(function () {
+        pinEntered = ''; renderPin();
+        pinDots.classList.remove('error', 'shake');
+        lockMsg.className = 'lockmsg';
+        lockBusy = false;
+      }, 750);
+    }
+    function handleRealPin() {
+      var pin = pinEntered;
+      if (lockMode === 'set1') {
+        lockNewPin = pin; pinEntered = ''; renderPin();
+        lockMode = 'set2';
+        lockMsg.className = 'lockmsg';
+        lockMsg.textContent = 'Ek baar phir wahi PIN daalo';
+        return;
+      }
+      if (lockMode === 'set2') {
+        if (pin !== lockNewPin) {
+          lockMode = 'set1'; lockNewPin = '';
+          wrongPin('PIN mila nahi, naya PIN banao');
+          return;
+        }
+        var saved = false;
+        try { saved = !!JennaBridge.setAppLockPin(pin); } catch (e) {}
+        lockMode = 'unlock'; lockNewPin = '';
+        if (saved) { setAppLock(true); unlockAppLock(); }
+        else wrongPin('PIN set nahi ho paya, phir try karo');
+        return;
+      }
+      var ok = false;
+      try {
+        ok = lockPendingOff
+          ? !!JennaBridge.disableAppLock(pin)
+          : !!JennaBridge.verifyAppLockPin(pin);
+      } catch (e) {}
+      if (ok) unlockAppLock();
+      else wrongPin('Wrong PIN, try again');
+    }
     lockOverlay.addEventListener('click', function (e) { e.stopPropagation(); });
     fingerBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       if (lockBusy) return;
+      if (realLock) {
+        /* Fingerprint abhi asal me juda nahi — tap se
+           khulne ka jhooth nahi chalega. */
+        lockMsg.className = 'lockmsg';
+        lockMsg.textContent = 'PIN daalo, fingerprint abhi juda nahi hai';
+        return;
+      }
       lockBusy = true;
       fingerBtn.classList.add('scanning');
       lockMsg.className = 'lockmsg';
@@ -7460,6 +7528,18 @@
     if (lockRow) {
       lockRow.addEventListener('click', function (e) {
         e.stopPropagation();
+        if (realLock) {
+          if (!phone._appLockOn) {
+            lockMode = 'set1'; lockNewPin = '';
+            lockPendingOff = false;
+            openAppLock('Naya 4-ank PIN banao', false);
+          } else {
+            lockMode = 'unlock';
+            lockPendingOff = true;
+            openAppLock('Lock band karne ke liye PIN daalo', false);
+          }
+          return;
+        }
         if (!phone._appLockOn) {
           setAppLock(true);
           openAppLock('App lock on \u00B7 Enter PIN', false);
@@ -7474,6 +7554,25 @@
       return t.indexOf('app lock') > -1 || t.indexOf('applock') > -1 ||
              t.indexOf('lock lagao') > -1 || t.indexOf('tala lagao') > -1 ||
              t.indexOf('suraksha tala') > -1;
+    }
+    if (realLock) {
+      setAppLock(phone._appLockOn);
+      if (phone._appLockOn) {
+        lockMode = 'unlock'; lockPendingOff = false;
+        openAppLock('Enter PIN', false);
+      }
+      /* App ek minute se zyada peeche raha toh Kotlin
+         wapas aane par yeh bulata hai. */
+      window.__jennaRelock = function () {
+        try {
+          if (JennaBridge.appLockOn() &&
+              !lockOverlay.classList.contains('open')) {
+            setAppLock(true);
+            lockMode = 'unlock'; lockPendingOff = false;
+            openAppLock('Enter PIN', false);
+          }
+        } catch (e) {}
+      };
     }
     if (location.hash === '#applock' || location.hash === '#lock') {
       document.body.classList.add('noanim');
@@ -7599,7 +7698,7 @@
       if (__pendingRow) __pendingRow.remove();
       __pendingRow = prow; scrollChat();
       try { JennaBridge.send(text); }
-      catch (e) { __pendingRow = null; prow.remove(); addJenna(jennaReply(text)); }
+      catch (e) { __pendingRow = null; prow.remove(); addJenna('arre, message gaya nahi \u{1F648} ek baar phir bhejo na'); }
     }
     function sendMessage(text) {
       text = (text || '').trim();
@@ -8210,6 +8309,12 @@
       }
       micBtn.addEventListener('click', function (e) {
         e.stopPropagation();
+        /* Asal app: phone ka asal mic, suna hua dimag ko.
+           Neeche wala namuna sirf design preview ke liye. */
+        if (window.JennaBridge && JennaBridge.startListening) {
+          try { JennaBridge.startListening(); } catch (err) {}
+          return;
+        }
         var sample = talkSamples[talkCount++ % talkSamples.length];
         recReply = sample.reply; heardText = '';
         var heard = talk.querySelector('.talkheard');

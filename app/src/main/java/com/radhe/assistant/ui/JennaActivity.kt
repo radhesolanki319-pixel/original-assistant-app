@@ -84,6 +84,8 @@ class JennaActivity : Activity() {
     @Volatile private var pendingDraft: String? = null
     // Widget/shortcut/wake se awaaz: asal phone mic khulega.
     @Volatile private var pendingListen = false
+    // App lock: peeche gaye kitni der hui (relock ke liye).
+    @Volatile private var pausedAtMs = 0L
     @Volatile private var pageReady = false
     // Purani baatcheet + crash note is page par ek hi baar.
     // Renderer marne par naya page = taaza DOM, phir se paint.
@@ -836,10 +838,27 @@ class JennaActivity : Activity() {
         deliverDraft()
         deliverCrashNote()
         maybeStartListening()
+        // App lock on ho aur app ek minute se zyada peeche
+        // raha ho toh wapas aane par tala phir lagega.
+        // Mic/consent dabbe ke chhote pause par nahi.
+        try {
+            val away = System.currentTimeMillis() - pausedAtMs
+            if (pausedAtMs > 0L && away > 60_000L &&
+                appLockPrefs().contains("pin_hash")
+            ) {
+                web?.evaluateJavascript(
+                    "window.__jennaRelock && window.__jennaRelock()",
+                    null
+                )
+            }
+        } catch (ignored: Throwable) {
+        }
+        pausedAtMs = 0L
     }
 
     override fun onPause() {
         resumed = false
+        pausedAtMs = System.currentTimeMillis()
         try { approvalUi.detach() } catch (ignored: Throwable) {}
         try { web?.onPause() } catch (ignored: Throwable) {}
         super.onPause()
@@ -932,6 +951,16 @@ class JennaActivity : Activity() {
             } catch (ignored: Throwable) {
             }
         }
+    }
+
+    private fun appLockPrefs() =
+        getSharedPreferences("app_lock", MODE_PRIVATE)
+
+    private fun appLockHash(salt: String, pin: String): String {
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest((salt + ":" + pin).toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     inner class Bridge {
@@ -1055,6 +1084,93 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun stopScreenWatch() {
             try { ScreenVision.stop() } catch (ignored: Throwable) {}
+        }
+
+        /**
+         * Chat/voice page ka mic button: phone ka asal mic
+         * khulega, suna hua __jennaWake se aam chat raaste
+         * dimag ko jayega. Pehle button namuna shabd chalata
+         * tha aur nakli jawab aata tha.
+         */
+        @JavascriptInterface
+        fun startListening(): Boolean = try {
+            pendingListen = true
+            runOnUiThread {
+                try { maybeStartListening() }
+                catch (ignored: Throwable) {}
+            }
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /**
+         * App lock asal haalat: PIN set hai ya nahi.
+         * PIN khud kabhi rakha nahi jata — namak ke saath
+         * SHA-256 hash hi prefs me rehta hai.
+         */
+        @JavascriptInterface
+        fun appLockOn(): Boolean = try {
+            appLockPrefs().contains("pin_hash")
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /** Naya PIN set karo (sirf jab lock band ho). */
+        @JavascriptInterface
+        fun setAppLockPin(pin: String?): Boolean = try {
+            val clean = pin?.trim().orEmpty()
+            if (!clean.matches(Regex("[0-9]{4}")) ||
+                appLockPrefs().contains("pin_hash")
+            ) {
+                false
+            } else {
+                val saltBytes = ByteArray(16)
+                java.security.SecureRandom().nextBytes(saltBytes)
+                val salt = saltBytes.joinToString("") {
+                    "%02x".format(it)
+                }
+                appLockPrefs().edit()
+                    .putString("pin_salt", salt)
+                    .putString(
+                        "pin_hash", appLockHash(salt, clean)
+                    )
+                    .commit()
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /** PIN sahi hai ya nahi (hash milan). */
+        @JavascriptInterface
+        fun verifyAppLockPin(pin: String?): Boolean = try {
+            val clean = pin?.trim().orEmpty()
+            val prefs = appLockPrefs()
+            val salt = prefs.getString("pin_salt", null)
+            val hash = prefs.getString("pin_hash", null)
+            if (salt == null || hash == null) {
+                false
+            } else {
+                java.security.MessageDigest.isEqual(
+                    appLockHash(salt, clean)
+                        .toByteArray(Charsets.UTF_8),
+                    hash.toByteArray(Charsets.UTF_8)
+                )
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /** Sahi PIN par hi lock band hoga. */
+        @JavascriptInterface
+        fun disableAppLock(pin: String?): Boolean = try {
+            if (!verifyAppLockPin(pin)) {
+                false
+            } else {
+                appLockPrefs().edit().clear().commit()
+            }
+        } catch (ignored: Throwable) {
+            false
         }
 
         /**

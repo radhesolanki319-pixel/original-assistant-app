@@ -57,7 +57,15 @@ private val SUBAGENT_BANNED = setOf(
     // bridge/cloud bahar command, rollback file badlav,
     // mcp_refresh token ke saath server call.
     "bridge_send", "cloud_run", "checkpoint_rollback",
-    "mcp_refresh"
+    "mcp_refresh",
+    // Pakki likhai subagent ke haath nahi: web/file se aaya
+    // ajnabi text use ghuma kar yaad/seekh/goal me zeher
+    // bhar sakta tha, bina koi dabba dikhe. Yeh kaam asal
+    // agent ka hai, user ke saamne.
+    "memory_save", "learning_add",
+    "goal_add", "goal_progress", "goal_complete",
+    "kanban_add", "kanban_move", "todo_add", "todo_done",
+    "browser_scroll", "browser_back", "browser_close"
 )
 
 private fun clientFor(snap: ProviderSnapshot): ModelClient =
