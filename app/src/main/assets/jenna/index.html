@@ -7575,12 +7575,49 @@
       msgInput.focus();
       return 1; /* app ko "mil gaya" — warna draft pending rehta hai */
     };
+    /* Asal app me message seedha asal dimag ko — neeche wale
+       namuna-jawab (purana bike plan, nakli alarm/torch/
+       battery, reminder card) sirf bina-bridge wale design
+       namune ke liye hain. Asal app me woh har dusri baat
+       beech me rok lete the aur dimag tak baat jaati hi
+       nahi thi. Screen-dekho wala raasta asal hai, woh
+       pehle jaanchta hai. */
+    function sendToAgent(text) {
+      var prow = document.createElement('div'); prow.className = 'msgrow jenna';
+      var pimg = document.createElement('img'); pimg.className = 'msgface';
+      pimg.alt = 'Jenna'; if (av) pimg.src = av.src;
+      var pcol = document.createElement('div'); pcol.className = 'msgcol';
+      var pnm = document.createElement('div'); pnm.className = 'msgname'; pnm.textContent = 'Jenna';
+      var pb = document.createElement('div'); pb.className = 'msgbubble';
+      pb.innerHTML = '<span class="typingdots"><i></i><i></i><i></i></span>';
+      pcol.appendChild(pnm); pcol.appendChild(pb);
+      prow.appendChild(pimg); prow.appendChild(pcol); chatBox.appendChild(prow);
+      /* Do message jaldi-jaldi jayein toh purani "Soch rahi
+         hu" kataar hat jaye — warna woh hamesha atki rehti
+         thi, kyunki purane turn ka jawab pehchan-jaal se
+         paint hi nahi hota. */
+      if (__pendingRow) __pendingRow.remove();
+      __pendingRow = prow; scrollChat();
+      try { JennaBridge.send(text); }
+      catch (e) { __pendingRow = null; prow.remove(); addJenna(jennaReply(text)); }
+    }
     function sendMessage(text) {
       text = (text || '').trim();
       if (!text || !chatBox) return;
       __userSentCount++;
       phone.classList.add('chatting');
       addMe(text);
+      /* Asal app: namune wali 1.15s ki nakli der bhi nahi —
+         message turant dimag ko. */
+      if (window.JennaBridge && JennaBridge.send) {
+        if (isScreenWatch(text) && JennaBridge.sendScreen) {
+          addJenna('Ek pal, screen dekh rahi hu \u{1F440}', makeScreenWatch());
+          try { JennaBridge.sendScreen(text); } catch (e) {}
+        } else {
+          sendToAgent(text);
+        }
+        return;
+      }
       var trow = document.createElement('div'); trow.className = 'msgrow jenna';
       var timg = document.createElement('img'); timg.className = 'msgface';
       timg.alt = 'Jenna'; if (av) timg.src = av.src;
@@ -7705,25 +7742,7 @@
         } else {
           var sc = optionScenario(text);
           if (sc) addJenna(sc.intro, sc.card);
-          else if (window.JennaBridge && JennaBridge.send) {
-            var prow = document.createElement('div'); prow.className = 'msgrow jenna';
-            var pimg = document.createElement('img'); pimg.className = 'msgface';
-            pimg.alt = 'Jenna'; if (av) pimg.src = av.src;
-            var pcol = document.createElement('div'); pcol.className = 'msgcol';
-            var pnm = document.createElement('div'); pnm.className = 'msgname'; pnm.textContent = 'Jenna';
-            var pb = document.createElement('div'); pb.className = 'msgbubble';
-            pb.innerHTML = '<span class="typingdots"><i></i><i></i><i></i></span>';
-            pcol.appendChild(pnm); pcol.appendChild(pb);
-            prow.appendChild(pimg); prow.appendChild(pcol); chatBox.appendChild(prow);
-            /* Do message jaldi-jaldi jayein toh purani "Soch rahi
-               hu" kataar hat jaye — warna woh hamesha atki rehti
-               thi, kyunki purane turn ka jawab pehchan-jaal se
-               paint hi nahi hota. */
-            if (__pendingRow) __pendingRow.remove();
-            __pendingRow = prow; scrollChat();
-            try { JennaBridge.send(text); }
-            catch (e) { __pendingRow = null; prow.remove(); addJenna(jennaReply(text)); }
-          }
+          else if (window.JennaBridge && JennaBridge.send) sendToAgent(text);
           else addJenna(jennaReply(text));
         }
       }, 1150);
@@ -9073,7 +9092,20 @@
       clearBox.querySelector('.cleardobtn').addEventListener('click', function (e) {
         e.stopPropagation();
         closeClear();
+        /* Asal app me pehle database saaf, phir screen —
+           warna purani baatcheet wapas paint ho jati thi
+           aur "saaf ho gayi" jhooth padta tha. */
+        var asalSaaf = true;
+        if (window.JennaBridge && JennaBridge.clearChat) {
+          try { asalSaaf = !!JennaBridge.clearChat(); }
+          catch (err) { asalSaaf = false; }
+        }
         showPage('main');
+        if (!asalSaaf) {
+          addJenna('Chat saaf nahi ho payi, ek baar phir try karo.');
+          return;
+        }
+        if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
         if (chatBox) chatBox.innerHTML = '';
         replyCount = 0;
         phone.classList.add('chatting');

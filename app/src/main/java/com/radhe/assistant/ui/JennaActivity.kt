@@ -34,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -1017,6 +1018,34 @@ class JennaActivity : Activity() {
             runOnUiThread {
                 try { requestScreenVision(text) }
                 catch (ignored: Throwable) {}
+            }
+        }
+
+        /**
+         * Settings wala Clear chat: sirf screen saaf karna
+         * jhooth tha — history database se wapas paint ho
+         * jati thi. Ab chalta turn rukta hai aur chalu
+         * baatcheet ke message asal me mitte hain; page
+         * tabhi screen saaf karta hai jab yeh true bole.
+         * Binder thread par chhoti local DB likhai theek
+         * hai, seema ke saath.
+         */
+        @JavascriptInterface
+        fun clearChat(): Boolean = synchronized(this@JennaActivity) {
+            try {
+                turnGeneration.incrementAndGet()
+                turnJob?.cancel()
+                try { VoiceEngine.stop() } catch (ignored: Throwable) {}
+                val app = AssistantApp.from(this@JennaActivity)
+                runBlocking {
+                    withTimeoutOrNull(5_000) {
+                        withContext(Dispatchers.IO) {
+                            app.sessions.clearCurrentChat()
+                        }
+                    }
+                } ?: false
+            } catch (ignored: Throwable) {
+                false
             }
         }
 

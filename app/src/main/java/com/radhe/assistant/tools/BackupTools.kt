@@ -74,6 +74,23 @@ private fun secretLike(name: String): Boolean {
 private fun backupDir(context: Context): File =
     File(context.filesDir, "workspace/backups").apply { mkdirs() }
 
+/**
+ * Zip entry ka raasta ek hi aakar me: khaali aur "." hisse
+ * hatao, ".." wala poora entry mana. Bina iske
+ * "cron//jobs.json" / "cron/./jobs.json" anumati-dabbe ki
+ * jaanch (peek) se bach kar asal jagah par land hote the,
+ * aur dohra-entry rok bhi raw naam par hone se dusri copy
+ * pehli ko chup-chaap badal sakti thi. Peek aur restore
+ * dono yahi aakar dekhte hain — dabbe me jo dikha, wahi
+ * hoga.
+ */
+private fun normalizeZipPath(name: String): String? {
+    val parts = name.replace('\\', '/').split('/')
+        .filter { it.isNotEmpty() && it != "." }
+    if (parts.isEmpty() || parts.any { it == ".." }) return null
+    return parts.joinToString("/")
+}
+
 class BackupCreateTool(private val context: Context) : Tool {
     override val name = "backup_create"
     override val description =
@@ -290,8 +307,8 @@ class BackupRestoreTool(private val context: Context) : Tool {
             while (entries.hasMoreElements()) {
                 if (++seen > MAX_SEEN_ENTRIES) break
                 val entry = entries.nextElement()
-                val clean = entry.name.replace('\\', '/')
-                    .trimStart('/')
+                val clean = normalizeZipPath(entry.name)
+                    ?: continue
                 val parts = clean.split('/')
                 when {
                     parts.size >= 3 && parts[0] == "plugins" &&
@@ -470,8 +487,11 @@ class BackupRestoreTool(private val context: Context) : Tool {
                                     "— restore roka gaya"
                             )
                         }
-                        val clean = entry.name.replace('\\', '/')
-                            .trimStart('/')
+                        // Peek wala hi aakar — dabbe me jo
+                        // dikha wahi land hoga, "//" ya "./"
+                        // wala chhupa raasta nahi chalega.
+                        val clean = normalizeZipPath(entry.name)
+                            ?: ""
                         val top = clean.substringBefore('/')
                         // Aakar milna lazmi: file-hissa sirf wahi
                         // ek file, folder-hissa sirf folder ke

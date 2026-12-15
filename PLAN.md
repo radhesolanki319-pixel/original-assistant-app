@@ -8709,3 +8709,50 @@ chhoot — suraksha faisla hai, user se poochh kar hoga.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§215 fix agle bade
 build me jayenge.
+
+## 216. Namuna-jawab asal chat se hate + Clear chat asal + backup raasta jaal (2026-12-15 20:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(UI/chat + tools/memory/gateway), pakke bug code se
+jaanch kar theek kiye.
+
+- **Namuna-jawab hijack band:** HTML design ke namuna
+  jawab asal app me bhi chalu the — "detail/samjhao"
+  par purana bike-service plan, "alarm/torch/wifi"
+  par nakli "Ho gaya", battery hamesha 78%, reminder
+  card jo kabhi bajta nahi, memory/plan/photo/search
+  ke ghise jawab. Yeh sab asal dimag tak message
+  jaane hi nahi dete the. Ab bridge ho (asal app) toh
+  har message seedha dimag ko, bina 1.15s nakli der
+  ke; screen-dekho wala asal raasta pehle jaanchta
+  hai. Bina bridge wala design namuna waisa ka waisa.
+- **Clear chat asal:** pehle sirf screen saaf hoti
+  thi, history database se wapas paint ho jati thi.
+  Ab bridge `clearChat()` chalta turn rok kar chalu
+  baatcheet ke message asal me mitata hai; page tabhi
+  screen saaf karta hai jab woh pakka bole, warna
+  imaandar "saaf nahi ho payi" line.
+- **Backup restore raasta jaal:** `cron//jobs.json` /
+  `cron/./jobs.json` jaise entry anumati-dabbe ki
+  jaanch se bach kar asal jagah land hote the, aur
+  dohra-entry rok raw naam par thi — dusri copy pehli
+  ko chup-chaap badal sakti thi. Ab peek aur restore
+  dono ek hi normalized aakar dekhte hain (".." mana);
+  dabbe me jo dikha, wahi hoga.
+
+**Jaanch:** saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, 826 classes, sirf purani warnings.
+HTML script node --check pass. Bache audit point
+(agle run ke liye): mic/call/attach namuna, app-lock
+demo PIN, Settings ke DOM-only switch, browser DNS-
+rebinding, MCP endpoint par learning/goal bina
+anumati, subagent ko memory_save, skill_install
+content dabbe me nahi.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§216 fix agle bade
+build me jayenge.
