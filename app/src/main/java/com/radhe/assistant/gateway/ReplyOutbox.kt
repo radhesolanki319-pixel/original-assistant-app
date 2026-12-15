@@ -3,6 +3,7 @@ package com.radhe.assistant.gateway
 import android.content.Context
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.NewsStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -78,7 +79,10 @@ object ReplyOutbox {
                         .filter { it.kind == kind }
                         .minByOrNull { it.id }
                         ?: entries.minByOrNull { it.id }
-                    if (oldest != null) entries.remove(oldest)
+                    if (oldest != null) {
+                        entries.remove(oldest)
+                        dropBell(context, oldest.kind)
+                    }
                 }
                 val now = System.currentTimeMillis()
                 val id = maxOf(now, (entries.maxOfOrNull { it.id } ?: 0L) + 1L)
@@ -116,6 +120,18 @@ object ReplyOutbox {
                         (it.guard == guard &&
                             now - it.createdMs <= MAX_AGE_MS &&
                             it.attempts < MAX_ATTEMPTS)
+                }
+                // Umr/koshish seema par chhoda jawab chup-
+                // chaap gayab nahi hoga — bell khabar.
+                // Guard badlav (token/channel badla) jaan-
+                // bujh kar saaf hai, us par khabar nahi.
+                if (all.any {
+                        it.kind == kind && it.guard == guard &&
+                            (now - it.createdMs > MAX_AGE_MS ||
+                                it.attempts >= MAX_ATTEMPTS)
+                    }
+                ) {
+                    dropBell(context, kind)
                 }
                 if (kept.size != all.size) save(context, kept.toMutableList())
                 kept.filter {
@@ -156,6 +172,9 @@ object ReplyOutbox {
                 val attempts = old.attempts + 1
                 if (remainingText.isBlank() || attempts >= MAX_ATTEMPTS) {
                     entries.removeAt(index)
+                    if (remainingText.isNotBlank()) {
+                        dropBell(context, old.kind)
+                    }
                 } else {
                     val wait = minOf(
                         FIRST_RETRY_MS shl minOf(attempts, 4),
@@ -181,6 +200,31 @@ object ReplyOutbox {
                 0
             }
         }
+
+    /** Chhoda gaya jawab: pakke shabd, entry ka text
+     *  kabhi nahi; 24 ghante me ek hi khabar. */
+    private fun dropBell(context: Context, kind: String) {
+        try {
+            val name = when (kind) {
+                "telegram" -> "Telegram"
+                "discord" -> "Discord"
+                "slack" -> "Slack"
+                "whatsapp" -> "WhatsApp"
+                else -> "Chat darwaza"
+            }
+            NewsStore.addThrottled(
+                context,
+                "outbox_drop_$kind",
+                "🔔",
+                "$name ka ek jawab nahi ja paya",
+                "Baar-baar koshish ke baad woh jawab " +
+                    "chhod diya gaya. Asal jawab app ki " +
+                    "chat me hai; darwaza Settings me " +
+                    "jaanch lo."
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
 
     private fun file(context: Context): File =
         File(context.applicationContext.filesDir, "gateway-outbox.json")

@@ -313,6 +313,7 @@ object CronScheduler {
             CrashRecorder.record(
                 context, "CronScheduler.schedule", error
             )
+            rescheduleBell(context)
             return false
         }
     }

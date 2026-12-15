@@ -34,6 +34,8 @@ object TelegramGateway {
     @Volatile private var lastError: String = ""
     @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     private val failWatch = GatewayFailWatch("Telegram")
+    @Volatile private var lastSendFailKind: FailKind =
+        FailKind.TRANSIENT
 
     fun statusLine(context: Context): String {
         return try {
@@ -43,6 +45,8 @@ object TelegramGateway {
                     "Telegram: band (Settings me bot token dalo)"
                 failWatch.isFailing() ->
                     "Telegram: atka hai ($lastError)"
+                failWatch.isSendFailing() ->
+                    "Telegram: jawab bhejna atka hai"
                 settings.telegramAllowedChatId == 0L ->
                     "Telegram: token hai, pairing baki hai"
                 running.get() -> {
@@ -96,6 +100,7 @@ object TelegramGateway {
                 if (token.isBlank()) {
                     // Token aane ka intezaar — thread zinda, CPU khaali.
                     failWatch.onSuccess()
+                    failWatch.onSendReset()
                     lastError = ""
                     Thread.sleep(15_000L)
                     continue
@@ -268,7 +273,11 @@ object TelegramGateway {
     ): Boolean {
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         val remaining = sendChunks(http, token, chatId, clean)
-            ?: return true
+        if (remaining == null) {
+            failWatch.onSendSuccess(context)
+            return true
+        }
+        failWatch.onSendFailure(context, lastSendFailKind)
         lastError = "jawab bhejna fail, dobara koshish hogi"
         return ReplyOutbox.enqueue(
             context, "telegram", chatId.toString(),
@@ -293,6 +302,7 @@ object TelegramGateway {
                         .put("text", clean.substring(start, end)))
             } catch (error: Throwable) {
                 lastError = error.javaClass.simpleName
+                lastSendFailKind = FailKind.TRANSIENT
                 false
             }
             if (!ok) return clean.substring(start)
@@ -308,13 +318,23 @@ object TelegramGateway {
             val chatId = settings.telegramAllowedChatId
             if (chatId <= 0L) return
             val guard = ReplyOutbox.guardOf(token, chatId.toString())
+            var anySent = false
+            var anyFailed = false
             for (entry in ReplyOutbox.due(context, "telegram", guard).take(3)) {
                 val remaining = sendChunks(http, token, chatId, entry.text)
                 if (remaining == null) {
+                    anySent = true
                     ReplyOutbox.remove(context, entry.id)
                 } else {
+                    anyFailed = true
                     ReplyOutbox.defer(context, entry.id, remaining)
                 }
+            }
+            // Chakkar me ek ginti: ek gaya toh likhne ki
+            // ijazat sabit, bachi entry zehreeli ho sakti.
+            if (anySent) failWatch.onSendSuccess(context)
+            else if (anyFailed) {
+                failWatch.onSendFailure(context, lastSendFailKind)
             }
         } catch (ignored: Throwable) {
         }
@@ -355,26 +375,41 @@ object TelegramGateway {
             val raw = BoundedRead.text(response.body, 4_000_000)
             if (!response.isSuccessful) {
                 lastError = "HTTP ${response.code}"
-                // 401/404 = token galat/band, khud theek
-                // nahi hoga; 409/429/5xx pal-bhar ke.
-                lastFailKind = if (response.code == 401 ||
+                // 401/404 = token galat/band, 403 = bot
+                // block/kick — khud theek nahi honge;
+                // 409/429/5xx pal-bhar ke.
+                val kind = if (response.code == 401 ||
+                    response.code == 403 ||
                     response.code == 404
                 ) {
                     FailKind.AUTH
                 } else {
                     FailKind.TRANSIENT
                 }
+                lastFailKind = kind
+                lastSendFailKind = kind
                 return null
             }
             val parsed = JSONObject(raw)
             if (!parsed.optBoolean("ok", false)) {
                 lastError = "API mana"
                 val code = parsed.optInt("error_code", 0)
-                lastFailKind = if (code == 401 || code == 404) {
+                // 400 chat-not-found bhi pakki galti hai;
+                // baaki 400 (text aadi) pal-bhar/content ki.
+                val desc = parsed.optString("description", "")
+                    .lowercase()
+                val kind = if (code == 401 || code == 403 ||
+                    code == 404 ||
+                    (code == 400 && ("chat not found" in desc ||
+                        "bot was blocked" in desc ||
+                        "user is deactivated" in desc))
+                ) {
                     FailKind.AUTH
                 } else {
                     FailKind.TRANSIENT
                 }
+                lastFailKind = kind
+                lastSendFailKind = kind
                 return null
             }
             return parsed

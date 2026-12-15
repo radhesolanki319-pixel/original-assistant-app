@@ -39,19 +39,35 @@ class GatewayFailWatch(private val name: String) {
     private var bellSent = false
     private var lastConfig: String? = null
 
+    // Bhejne ki alag streak: fetch safal hona likhne ki
+    // ijazat ka saboot nahi hai (bot block/kick, channel
+    // par likhna band — padhna chalta rehta hai). Isliye
+    // fetch ki safalta ise kabhi saaf nahi karti; sirf
+    // asal jawab jaana ya config badlav saaf karta hai.
+    @Volatile private var sendTotal = 0
+    private var sendAuth = 0
+    private var sendFirstAt = 0L
+    private var sendAuthFirstAt = 0L
+    private var sendBellSent = false
+
     /** Haal me lagatar fail chal rahi hai ya nahi —
      *  status line "chalu" ka jhooth na bole. */
     fun isFailing(): Boolean = total >= 2
 
+    fun isSendFailing(): Boolean = sendTotal >= 2
+
     /** Token/channel badla toh purani streak naye
      *  config par nahi chadhegi. Badlav hua toh true. */
+    @Synchronized
     fun onConfig(config: String): Boolean {
         if (config == lastConfig) return false
         lastConfig = config
         reset()
+        resetSend()
         return true
     }
 
+    @Synchronized
     fun onSuccess() = reset()
 
     private fun reset() {
@@ -62,6 +78,78 @@ class GatewayFailWatch(private val name: String) {
         bellSent = false
     }
 
+    private fun resetSend() {
+        sendTotal = 0
+        sendAuth = 0
+        sendFirstAt = 0L
+        sendAuthFirstAt = 0L
+        sendBellSent = false
+    }
+
+    /** Darwaza band (token/channel khaali) — purani
+     *  bhejna-streak band haalat par nahi chadhegi. */
+    @Synchronized
+    fun onSendReset() = resetSend()
+
+    /** Asal jawab gaya — likhne ki ijazat sabit.
+     *  Throttle bhi saaf, taaki phir bigde toh khabar
+     *  24 ghante ki chuppi me na phanse. */
+    @Synchronized
+    fun onSendSuccess(context: Context) {
+        val wasBell = sendBellSent
+        resetSend()
+        if (wasBell) {
+            NewsStore.clearThrottle(
+                context, "gateway_send_fail_$name"
+            )
+        }
+    }
+
+    /** Ek bhejna-koshish fail (jawab ya outbox chakkar,
+     *  tukda-dar-tukda nahi). Wahi seema jo fetch ki:
+     *  AUTH 4 + 60s, baaki 5 + 10 minute — outbox ki
+     *  badhti deri par ek atka jawab bhi samay par
+     *  khabar dega, pal-bhar ki rukawat nahi. */
+    @Synchronized
+    fun onSendFailure(context: Context, kind: FailKind) {
+        try {
+            val now = System.currentTimeMillis()
+            if (sendTotal == 0) sendFirstAt = now
+            sendTotal++
+            if (kind == FailKind.AUTH) {
+                if (sendAuth == 0) sendAuthFirstAt = now
+                sendAuth++
+            } else {
+                sendAuth = 0
+                sendAuthFirstAt = 0L
+            }
+            if (sendBellSent) return
+            val authDue = sendAuth >= 4 &&
+                now - sendAuthFirstAt >= 60_000L
+            val downDue = sendTotal >= 5 &&
+                now - sendFirstAt >= 600_000L
+            if (!authDue && !downDue) return
+            sendBellSent = true
+            NewsStore.addThrottled(
+                context,
+                "gateway_send_fail_$name",
+                "🔔",
+                "$name par jawab bhejna atka hai",
+                if (authDue) {
+                    "Bot ko waha likhne ki ijazat nahi " +
+                        "mil rahi. Block/kick ya channel " +
+                        "ki anumati jaanch lo."
+                } else {
+                    "Kaafi der se jawab nahi ja raha. " +
+                        "Internet jaanch lo, phir bhi " +
+                        "atke toh Settings dekho."
+                }
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    @Synchronized
     fun onFailure(context: Context, kind: FailKind) {
         try {
             val now = System.currentTimeMillis()

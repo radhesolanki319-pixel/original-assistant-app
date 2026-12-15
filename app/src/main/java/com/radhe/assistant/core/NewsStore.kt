@@ -249,6 +249,20 @@ object NewsStore {
         false
     }
 
+    /** Throttle saaf — haalat theek ho jaye toh agli
+     *  baar bigadne par khabar phir aa sake (24 ghante
+     *  ki chuppi theek hue ke baad na lage). */
+    @Synchronized
+    fun clearThrottle(context: Context, key: String) {
+        try {
+            context.applicationContext
+                .getSharedPreferences(
+                    "news_throttle", Context.MODE_PRIVATE
+                ).edit().remove(key).apply()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     /**
      * Bell page ke liye asal suchi JSON me (nayi pehle).
      * File kharab ho toh padhte hi kinare rakho aur

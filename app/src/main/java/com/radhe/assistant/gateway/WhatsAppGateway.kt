@@ -54,6 +54,13 @@ import javax.crypto.spec.SecretKeySpec
  */
 object WhatsAppGateway {
 
+    // Bhejne ki streak: aana (webhook signature) aur
+    // jaana (token) alag hain — token band ho toh aana
+    // chalta rehta, jawab chup-chaap atakta tha.
+    private val failWatch = GatewayFailWatch("WhatsApp")
+    @Volatile private var lastSendFailKind: FailKind =
+        FailKind.TRANSIENT
+
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
         when {
@@ -66,6 +73,8 @@ object WhatsAppGateway {
             settings.whatsappAppSecret.isBlank() ->
                 "WhatsApp: band (app secret Settings me dalo — " +
                     "bina uske nakli message aa sakta hai)"
+            failWatch.isSendFailing() ->
+                "WhatsApp: jawab bhejna atka hai"
             else -> {
                 val pending = ReplyOutbox.pendingCount(context, "whatsapp")
                 if (pending > 0) {
@@ -316,9 +325,14 @@ object WhatsAppGateway {
         if (token.isBlank() || owner.isBlank() ||
             !phoneId.matches(Regex("[0-9]{5,20}"))
         ) return false
+        failWatch.onConfig(token + "|" + phoneId + "|" + owner)
         val clean = BoundedRead.gatewayText(reply)
         val remaining = sendChunks(token, phoneId, owner, clean)
-            ?: return true
+        if (remaining == null) {
+            failWatch.onSendSuccess(context)
+            return true
+        }
+        failWatch.onSendFailure(context, lastSendFailKind)
         return ReplyOutbox.enqueue(
             context, "whatsapp", owner,
             ReplyOutbox.guardOf(token, phoneId, owner), remaining
@@ -373,16 +387,29 @@ object WhatsAppGateway {
                 if (token.isNotBlank() && owner.isNotBlank() &&
                     phoneId.matches(Regex("[0-9]{5,20}"))
                 ) {
+                    failWatch.onConfig(
+                        token + "|" + phoneId + "|" + owner
+                    )
                     val guard = ReplyOutbox.guardOf(token, phoneId, owner)
                     val due = ReplyOutbox.due(appContext, "whatsapp", guard)
+                    var anySent = false
+                    var anyFailed = false
                     for (entry in due.take(3)) {
                         val remaining =
                             sendChunks(token, phoneId, owner, entry.text)
                         if (remaining == null) {
+                            anySent = true
                             ReplyOutbox.remove(appContext, entry.id)
                         } else {
+                            anyFailed = true
                             ReplyOutbox.defer(appContext, entry.id, remaining)
                         }
+                    }
+                    if (anySent) failWatch.onSendSuccess(appContext)
+                    else if (anyFailed) {
+                        failWatch.onSendFailure(
+                            appContext, lastSendFailKind
+                        )
                     }
                 }
             } catch (ignored: Throwable) {
@@ -423,10 +450,35 @@ object WhatsAppGateway {
             // pehle HTTP galti bhi chup-chaap nigal jati thi
             // aur jawab kho jata tha.
             http.newCall(request).execute().use { response ->
-                BoundedRead.text(response.body, 65_536)
+                val raw = BoundedRead.text(response.body, 65_536)
+                if (!response.isSuccessful) {
+                    // Meta ki galti ka ank padho (sirf
+                    // kism ke liye, khabar me kabhi nahi):
+                    // 190 token band, 131047 24-ghante
+                    // khidki band, 131031 account band —
+                    // khud theek nahi honge.
+                    val code = try {
+                        JSONObject(raw)
+                            .optJSONObject("error")
+                            ?.optInt("code", 0) ?: 0
+                    } catch (ignored: Throwable) {
+                        0
+                    }
+                    lastSendFailKind = if (
+                        response.code == 401 ||
+                        response.code == 403 ||
+                        code == 190 || code == 131047 ||
+                        code == 131031
+                    ) {
+                        FailKind.AUTH
+                    } else {
+                        FailKind.TRANSIENT
+                    }
+                }
                 response.isSuccessful
             }
         } catch (ignored: Throwable) {
+            lastSendFailKind = FailKind.TRANSIENT
             false
         }
     }

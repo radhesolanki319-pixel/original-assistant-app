@@ -267,7 +267,7 @@ class MaintenanceWorker(
         } catch (ignored: Throwable) {
         }
         try {
-            autoBackup(ctx)
+            if (!autoBackup(ctx)) failed = true
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
@@ -289,26 +289,54 @@ class MaintenanceWorker(
      * (ya hai hi nahi) toh naya banao, sirf 7 naye rakho.
      * Backup me key/settings kabhi nahi jati (BackupTools).
      */
-    private suspend fun autoBackup(ctx: Context) {
+    /** false = naya backup banna tha par nahi bana.
+     *  BackupCreateTool kabhi throw nahi karta, fail
+     *  string me aata hai — pehle woh phenk diya jata
+     *  tha: na retry, na khabar, aur prune phir bhi
+     *  purane surakshit backup mita deta tha. */
+    private suspend fun autoBackup(ctx: Context): Boolean {
         val dir = File(ctx.filesDir, "workspace/backups")
         val backups = dir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".zip") }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
         val newest = backups.firstOrNull()?.lastModified() ?: 0L
+        var made = false
         if (System.currentTimeMillis() - newest > 24 * 60 * 60_000L) {
-            BackupCreateTool(ctx).run("{}")
-        }
-        val after = dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".zip") }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
-        after.drop(7).forEach { old ->
-            try {
-                old.delete()
-            } catch (ignored: Throwable) {
+            val result = BackupCreateTool(ctx).run("{}")
+            made = result.startsWith("Backup ban gaya")
+            if (!made) {
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            ctx,
+                            "auto_backup_fail",
+                            "🔔",
+                            "Roz ka backup nahi ban paya",
+                            "Phone me jagah jaanch lo. " +
+                                "Purane backup waise ke " +
+                                "waise rakhe hain."
+                        )
+                } catch (ignored: Throwable) {
+                }
+                return false
             }
         }
+        // Prune sirf tab jab haal pakka ho: naya bana
+        // ho, ya taaza backup pehle se maujood ho.
+        if (made || backups.isNotEmpty()) {
+            val after = dir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".zip") }
+                ?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+            after.drop(7).forEach { old ->
+                try {
+                    old.delete()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        return true
     }
 
     /** Purani cache (7 din) aur tmp (1 din) saaf, seema ke saath. */
@@ -442,10 +470,30 @@ class MorningWorker(
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         try {
+            // "Jenna messages first" band ho toh subah ka
+            // haal bhi band — pehle yeh worker setting
+            // jaanchta hi nahi tha, OFF par bhi roz 8 baje
+            // khabar aati thi. Kal ka schedule finally me
+            // phir lagega, taaki ON karte hi chalu ho.
+            val enabled = try {
+                com.radhe.assistant.AssistantApp.from(ctx)
+                    .settings.proactiveMessagesEnabled
+            } catch (ignored: Throwable) {
+                true
+            }
+            if (!enabled) return Result.success()
             val lines = mutableListOf<String>()
             try {
+                val endOfToday = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                }.timeInMillis
                 val nextJob = CronStore(ctx).all()
-                    .filter { it.enabled }
+                    .filter {
+                        it.enabled &&
+                            it.nextRunAt in 1..endOfToday
+                    }
                     .minByOrNull { it.nextRunAt }
                 if (nextJob != null) {
                     lines += "Aaj ka kaam yaad hai: ${nextJob.title}"
@@ -463,7 +511,14 @@ class MorningWorker(
             }
             try {
                 val feed = JSONObject(FeedEngine.cachedJson(ctx))
-                val headline = feed.optJSONArray("items")
+                // Purani khabar subah ke haal me "ek khabar
+                // hai" bankar nahi jayegi (24 ghante seema).
+                val fresh = feed.optLong("updatedAt") > 0L &&
+                    System.currentTimeMillis() -
+                    feed.optLong("updatedAt") <=
+                    24 * 60 * 60_000L
+                val headline = if (!fresh) "" else feed
+                    .optJSONArray("items")
                     ?.optJSONObject(0)
                     ?.optString("title")
                     ?.trim()

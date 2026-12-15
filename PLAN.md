@@ -9410,3 +9410,67 @@ session+overlay design (user faisla + phone proof).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§227 fix agle bade
 build me jayenge.
+
+## 228. Gateway bhejna-fail bell + subah OFF + auto-backup fail (2026-12-16 02:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(gateway bhejna + bache silent-failure), pakke bug
+code se jaanch kar theek kiye. §227 ka bacha point band.
+
+- **Bhejna-fail alag streak:** pehle fetch safal hote
+  hi failWatch + lastError saaf ho jata tha, isliye
+  bot block/kick ya channel par likhna band ho toh
+  padhna chalta, jawab outbox me atakta, khabar
+  kahin nahi, haal "chalu". Ab GatewayFailWatch me
+  bhejne ki alag streak hai jo fetch safalta se
+  kabhi saaf nahi hoti — sirf asal jawab jaane ya
+  config badlav se. Chaaro darwaze (Telegram/
+  Discord/Slack/WhatsApp) send + outbox chakkar
+  (chakkar me ek ginti, ek gaya toh ijazat sabit)
+  isme ginte hain. Pakki galti ki pehchan: Telegram
+  403/chat-not-found, Discord likhne par 401/403/
+  404, Slack not_in_channel/is_archived aadi,
+  WhatsApp Meta ank 190/131047/131031 (pehle jawab
+  ka body phenk diya jata tha). Seema wahi: pakki
+  4 fail + 60s, baaki 5 + 10 minute; bell pakke
+  shabdon me, 24-ghante throttle, theek hone par
+  throttle saaf taaki phir bigde toh khabar aaye.
+  Status line me "jawab bhejna atka hai" (WhatsApp
+  me pehle koi fail haalat thi hi nahi).
+- **Outbox chhoda jawab bell me:** umr 24 ghante /
+  40 koshish / bhara outbox par entry chup-chaap
+  gayab ho jati thi. Ab bell khabar (pakke shabd,
+  entry text kabhi nahi); token/channel badlav par
+  saaf hone par khabar nahi. Cron schedule() ki
+  seedhi fail par bhi wahi throttled bell jo async
+  fail par thi.
+- **Subah ka haal OFF maanta hai:** "Jenna messages
+  first" band karne par bhi MorningWorker roz 8 baje
+  khabar bhejta tha (setting jaanchta hi nahi tha).
+  Ab band ho toh sirf kal ka schedule lagta hai.
+  Saath me "Aaj ka kaam" sirf aaj ke job par, aur
+  24 ghante se purani feed headline subah ke haal
+  me nahi judti.
+- **Auto-backup fail imaandar:** BackupCreateTool
+  throw nahi karta, fail string phenk di jati thi —
+  na retry, na khabar, aur prune purane surakshit
+  backup phir bhi mita deta tha. Ab natija jaancha
+  jata hai: fail par worker retry + throttled bell,
+  prune sirf naya/taaza backup pakka hone par.
+
+**Jaanch:** saari 90 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava jar) compile — exit 0, sirf purani warnings.
+Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): wake word ON
+dikhta hai par seva na ho/lagatar error par sunta
+hi nahi (imaandar haalat + bell), Library card
+"••• More options" dead click, screen session+
+overlay design (user faisla + phone proof).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§228 fix agle bade
+build me jayenge.
