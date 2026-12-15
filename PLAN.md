@@ -7621,3 +7621,55 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 192. Roff/Texinfo/diff kinara leak + bharosa-khatam jaal (2026-12-15 07:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Man-page/Texinfo/diff kinare leak nahi:** roff
+  `.SH NAAM`/`.B baat` me kinara hata baat bachi,
+  `.TH ...` line poori kati; Texinfo `@chapter naam`
+  sirf naam, `@strong{baat}` saada baat,
+  `@uref{pata,naam}` naam + pata, `@end example`
+  jaisi line kati; git takraav ke `<<<<<<<`/
+  `=======`/`>>>>>>>` aur diff header (`diff --git`,
+  `index ...`, `--- a/file`, `+++ b/file`,
+  `@@ -1,2 +3,4 @@`) kate, andar ki baat bachi.
+  `=======` akela pehle DokuWiki niyam se `=` ban
+  kar reh jata tha — parakh me pakda, theek hua.
+  Aam `.sh run karo`, `@strongman`, `+++1` aur
+  aam `---` surakshit — bade akshar, ghugharala
+  bracket aur `a/`/`b/` aakar lazmi hai.
+  Antigravity (agy) se dusri rai li gayi — sakht
+  boundary wale chaaro jaal code me sambhale gaye.
+- **Bharosa-khatam lecture jaal me:** "bharosa
+  khatam ho gaya / bharosa uth gaya / yakeen nahi
+  raha / umeed tod di / nirash kar diya" aur
+  angrezi "i don't trust you anymore / you
+  disappointed me" + Devanagari roop — chhoti
+  baat par pura natural jawab, lambe sawal par
+  sirf woh vaakya kat-ta hai, sahi jawab bacha.
+- **Baal/mehman fallback:** baal katwa liye,
+  haircut karwa liya, mehman aa gaye + Devanagari
+  बाल कटवा/मेहमान आ गए — garam jawab, thanda
+  "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 22/22 pass
+(roff TH/SH/B/PP, `.sh` suraksha, Texinfo chapter/
+strong/uref/end, `@strongman` suraksha, conflict
+markers, diff header, `+++1` suraksha, purana
+Obsidian namuna, lecture chhoti/lambi/angrezi/
+Devanagari, naye fallback dono lipi). Saari 87
+Kotlin files standalone kotlinc (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 0 error, sirf purani warnings. Saaf key
+grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

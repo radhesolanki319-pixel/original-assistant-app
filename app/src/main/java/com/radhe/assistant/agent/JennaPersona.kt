@@ -611,6 +611,72 @@ object JennaPersona {
         ).replace(
             Regex("""(?m)^[ \t]*%%[A-Za-z][^\n]*$"""), ""
         )
+        // Man-page/Texinfo/diff wale kinare bhi kachche
+        // na dikhein: roff ka ".SH NAAM"/".B baat" kinara
+        // hata baat bachi, ".TH ..." wali line poori kati,
+        // Texinfo @chapter/@strong{baat}/@uref{pata,naam}
+        // saada baat, git takraav ke <<<<<<</>>>>>> aur
+        // diff ke header (diff --git, @@ -1,2 +3,4 @@,
+        // --- a/file, +++ b/file) kate, andar ki baat
+        // bachi. Har niyam sakht hai — ".sh run karo",
+        // "@strongman", "+++1" aur aam "---" alag-karne
+        // wali line isse nahi chhuti (bade akshar, ghugha-
+        // rala bracket aur a//b/ wala aakar lazmi hai)
+        raw = raw.replace(
+            Regex("""(?m)^\.(?:TH|DT|UC|ad|hy|nh|na|fi|nf)\b[^\n]*$"""),
+            ""
+        ).replace(
+            Regex(
+                """(?m)^\.(?:SH|SS|B|I|BR|IR|BI|IB|PP|TP|IP|""" +
+                    """LP|RS|RE|sp|br)[ \t]+"""
+            ), ""
+        ).replace(
+            Regex("""(?m)^\.(?:PP|LP|TP|IP|sp|br)[ \t]*$"""), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*@(?:chapter|section|subsection|""" +
+                    """subsubsection|settitle|title|subtitle|""" +
+                    """author)[ \t]+"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?im)^[ \t]*@(?:node|menu|end|bye|titlepage|""" +
+                    """example|smallexample|verbatim|itemize|""" +
+                    """enumerate|table|quotation|display|group|""" +
+                    """ignore|c|comment)\b[^\n]*$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)@uref\{(https?://[^,}\s]+)[ \t]*,[ \t]*""" +
+                    """([^}]{1,80})\}"""
+            ), "$2 ($1)"
+        ).replace(
+            Regex("""(?i)@(?:url|email)\{([^}\n]{1,120})\}"""), "$1"
+        ).replace(
+            Regex(
+                """(?i)@(?:strong|emph|code|samp|kbd|var|file|""" +
+                    """option|command|env|dfn|cite|i|b|r|t|sc|""" +
+                    """xref|pxref|ref)\{([^}\n]{1,120})\}"""
+            ), "$1"
+        ).replace(
+            Regex(
+                """(?m)^[ \t]*(?:<{7}|\|{7}|>{7}|={7,})""" +
+                    """(?:[ \t][^\n]*)?$"""
+            ),
+            ""
+        ).replace(
+            Regex("""(?m)^diff --git [^\n]*$"""), ""
+        ).replace(
+            Regex(
+                """(?m)^(?:index [0-9a-f]{4,}\.\.[0-9a-f]{4,}""" +
+                    """(?: \d+)?|--- (?:a/|\/dev\/null)[^\n]*|""" +
+                    """\+\+\+ (?:b/|\/dev\/null)[^\n]*)$"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?m)^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@[^\n]*$"""
+            ), ""
+        )
         // Org [[pata][naam]] aur Typst #link("pata")[naam]
         // pehle saaf karo — neeche wale wiki/AsciiDoc niyam
         // inhe aadha kha kar kinara chhod dete the (parakh
@@ -1773,7 +1839,18 @@ object JennaPersona {
         "dil tod diya", "dil dukhaya tumne",
         "rula diya tumne", "rulaya hai tumne",
         "you broke my heart", "you made me cry",
-        "दिल तोड़ दिया", "रुला दिया तुमने"
+        "दिल तोड़ दिया", "रुला दिया तुमने",
+        // Bharosa/umeed khatam wala ilzaam bhi wahi
+        // kadwa lecture hai — halki narazgi theek hai,
+        // yeh kabhi nahi
+        "bharosa khatam ho gaya", "bharosa uth gaya",
+        "tum par yakeen nahi raha", "yakeen nahi raha tum par",
+        "umeed tod di tumne", "nirash kar diya tumne",
+        "i don't trust you anymore",
+        "i do not trust you anymore",
+        "you disappointed me",
+        "भरोसा खत्म हो गया", "भरोसा उठ गया",
+        "उम्मीद तोड़ दी तुमने", "निराश कर दिया तुमने"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -1912,6 +1989,14 @@ object JennaPersona {
                 raw.contains("बिल भर दिया") ||
                     raw.contains("फॉर्म भर दिया") ->
                     "अच्छा 😊 एक काम निपट गया"
+                // Baal/mehman wali baat Devanagari me bhi —
+                // in par "हम्म, बताओ" thanda tha
+                raw.contains("बाल कटवा") ||
+                    raw.contains("बाल कटवाए") ->
+                    "अरे वाह 😊 कैसे लग रहे हो अब"
+                raw.contains("मेहमान आ गए") ||
+                    raw.contains("मेहमान आए") ->
+                    "अच्छा 😊 फिर तो रौनक होगी घर में"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2373,6 +2458,15 @@ object JennaPersona {
             t.contains("bill bhar diya") ||
                 t.contains("form bhar diya") ->
                 "acha 😊 ek kaam nipat gaya"
+            // Baal/mehman wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("baal katwa") ||
+                t.contains("haircut karwa") ->
+                "arre wah 😊 kaise lag rahe ho ab"
+            t.contains("mehman aa gaye") ||
+                t.contains("mehmaan aa gaye") ||
+                t.contains("mehman aaye") ->
+                "acha 😊 phir toh raunak hogi ghar me"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",
