@@ -8041,3 +8041,45 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 201. Licence/voter/PNR/jagah/janm leak + jhagda jaal (2026-12-15 12:03 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Pehchan/safar leak nahi:** naam ke saath driving
+  licence (Indian aakar, Devanagari roop bhi),
+  voter ID/EPIC, PNR (10-ank ya 6-akshar), exact
+  latitude/longitude coordinates (5+ dashamlav
+  lazmi — aam daam surakshit) aur date of birth
+  kata. Bina naam wali aam baat surakshit:
+  "licence ban gaya", "voter list me naam", "pnr
+  check karna", "latitude samjhao", aam tareekh.
+  Antigravity (agy) ki koshish headless permission
+  par ruki, kaam khud ke audit par hua.
+- **Jhagda/ladai lecture jaal me:** "jhagda mat
+  karo / har baat par ladti ho / ladai band karo"
+  aur angrezi "stop fighting with me" + Devanagari
+  roop — chhoti baat par pura natural jawab, lambe
+  sawal par sirf woh vaakya kat-ta hai, sahi jawab
+  bacha.
+- **Sabzi/rashan fallback:** sabzi/sabji/rashan/
+  kirana le aaya + Devanagari सब्ज़ी/राशन ले आया —
+  garam jawab, thanda "hmm, batao" nahi.
+
+**Jaanch:** namuna parakh standalone 20/20 pass
+(licence teen roop, voter teen roop, PNR dono,
+coordinates dono, DOB teen roop, licence-ban/voter-
+list/pnr-check/latitude/daam/tareekh/janmdin
+suraksha). Saari 87 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — 815 classes, sirf purani warnings, koi
+error nahi. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

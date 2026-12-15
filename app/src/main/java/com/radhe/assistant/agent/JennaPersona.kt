@@ -752,6 +752,55 @@ object JennaPersona {
                     """[ \-]?[A-Z]{1,3}[ \-]?[0-9]{4}\b"""
             ), ""
         )
+        // Licence/voter/PNR/jagah/janm-tithi bhi leak
+        // na ho: sab naam ke saath hi katein — "licence
+        // ban gaya", "voter list me naam", "pnr check
+        // karna", "latitude samjhao" aur bina naam wali
+        // aam tareekh surakshit. Jagah ke ank me 5+
+        // dashamlav lazmi (aam daam/naap isse nahi
+        // chhuta), PNR me pehle 10-ank wala roop
+        raw = raw.replace(
+            Regex(
+                """(?i)(?:\b(?:driving\s*licen[cs]e""" +
+                    """(?:\s*(?:number|no\.?))?|dl\s*number)\b|""" +
+                    """ड्राइविंग\s*लाइसेंस(?:\s*नंबर)?)""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*[A-Z]{2}[ \-]?\d{2}""" +
+                    """[ \-]?(?:19|20)\d{2}[ \-]?\d{7}\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)(?:\b(?:voter\s*(?:id|card)""" +
+                    """(?:\s*(?:number|no\.?))?|epic""" +
+                    """(?:\s*(?:number|no\.?))?)\b|""" +
+                    """मतदाता\s*पहचान(?:\s*(?:नंबर|संख्या))?)""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*[A-Z]{3}\d{7}\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)\bpnr\s*(?:number|no\.?)?\b""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*(?:\d{10}|[A-Z0-9]{6})\b"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)\b(?:latitude|longitude|lat|long|""" +
+                    """coordinates?|location\s*coordinates?)\b""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*-?\d{1,3}\.\d{5,}""" +
+                    """(?:\s*,\s*-?\d{1,3}\.\d{5,})?"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)(?:\b(?:date\s*of\s*birth|dob|""" +
+                    """janm\s*tithi)\b|जन्म\s*तिथि|जन्मतिथि)""" +
+                    """(?:\s*(?:hai|is|है))?""" +
+                    """\s*[:=\-]?\s*(?:\d{1,2}[-/.]\d{1,2}""" +
+                    """[-/.](?:19|20)\d{2}|""" +
+                    """(?:19|20)\d{2}-\d{2}-\d{2})\b"""
+            ), ""
+        )
         // :::note wala dabba kinara bhi kachcha na dikhe:
         // kinare wali line hati, andar ki baat bachi
         raw = raw.replace(
@@ -2367,7 +2416,13 @@ object JennaPersona {
         "itna gussa mat karo", "gussa karna band karo",
         "tumhe gussa kyun aata hai", "gussa kyun karte ho",
         "stop getting angry", "why are you so angry",
-        "इतना गुस्सा मत करो", "गुस्सा करना बंद करो"
+        "इतना गुस्सा मत करो", "गुस्सा करना बंद करो",
+        // Jhagda/ladai wala taana bhi wahi kadwa lecture
+        // hai — halki narazgi theek hai, yeh kabhi nahi
+        "jhagda mat karo", "ladai band karo",
+        "har baat par ladti ho", "ladna band karo",
+        "stop fighting with me", "why do you always fight",
+        "झगड़ा मत करो", "लड़ाई बंद करो"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2583,6 +2638,12 @@ object JennaPersona {
                 raw.contains("घर साफ कर लिया") ||
                     raw.contains("घर की सफाई") ->
                     "वाह 😊 थक गए होगे, अब आराम कर लो"
+                // Sabzi/rashan wali baat Devanagari me bhi —
+                // in par "हम्म, बताओ" thanda tha
+                raw.contains("सब्ज़ी ले आया") ||
+                    raw.contains("सब्जी ले आया") ||
+                    raw.contains("राशन ले आया") ->
+                    "अच्छा 😊 अब क्या बनेगा आज"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -3003,6 +3064,13 @@ object JennaPersona {
             t.contains("petrol bharwa liya") ||
                 t.contains("petrol dalwa liya") ->
                 "acha 😊 ab aaram se chalana"
+            // Sabzi/rashan wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi
+            t.contains("sabzi le aaya") ||
+                t.contains("sabji le aaya") ||
+                t.contains("rashan le aaya") ||
+                t.contains("kirana le aaya") ->
+                "acha 😊 ab kya banega aaj"
             // Parcel/delivery aur dost-mulaqat wali roz
             // ki baat par bhi garam jawab, thanda
             // "hmm, batao" nahi
