@@ -537,6 +537,8 @@
   .d3 .discusspill, .d3 .letsgo { background:rgba(255,255,255,.12); color:#eaf1fb; }
   .d5 .discusspill, .d5 .letsgo { background:#232326; color:#f0f0f2; }
   .postfoot .like { cursor:pointer; }
+  .postfoot .like.on { color:#ff4d6d; }
+  .postfoot .like.on svg { fill:currentColor; }
   .ideassub2 { font-size:16px; line-height:1.5; margin:2px 0 8px; }
   .d3 .ideassub2 { color:#c4d6ee; } .d5 .ideassub2 { color:#c9c9ce; }
   .ideasection { font-size:14px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; margin:24px 0 4px; }
@@ -5523,6 +5525,107 @@
       if (diff < 86400000) return Math.floor(diff / 3600000) + 'h';
       return Math.floor(diff / 86400000) + 'd';
     }
+    /* Dil (like) asal: pehle dabane par kuch hota hi nahi
+       tha aur haalat kahin bachi bhi nahi thi. Ab bridge
+       se asal suchi aati hai; likhna pakka ho tabhi dil
+       bharta/khaali hota hai. Bina bridge namuna waisa. */
+    var __feedLikes = null;
+    function feedLikeSet() {
+      if (__feedLikes) return __feedLikes;
+      __feedLikes = {};
+      try {
+        if (window.JennaBridge && JennaBridge.feedLikes) {
+          JSON.parse(JennaBridge.feedLikes() || '[]')
+            .forEach(function (k) { __feedLikes[k] = 1; });
+        }
+      } catch (e) {}
+      return __feedLikes;
+    }
+    function wireLike(el, key) {
+      if (!el || !key) return;
+      function paint() {
+        var on = !!feedLikeSet()[key];
+        el.classList.toggle('on', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', 'Like');
+      paint();
+      el.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (!(window.JennaBridge &&
+            JennaBridge.toggleFeedLike)) {
+          el.classList.toggle('on');
+          return;
+        }
+        try {
+          var fresh = JennaBridge.toggleFeedLike(key);
+          if (!fresh) return;
+          __feedLikes = {};
+          JSON.parse(fresh).forEach(function (k) {
+            __feedLikes[k] = 1;
+          });
+          paint();
+        } catch (err) {}
+      });
+    }
+    /* Ideas ke dots: pehle dots dabana = poora kaam chat
+       me shuru (dots ka apna handler hi nahi tha), jabki
+       ••• dekh kar user vikalp ki ummeed karta hai. Ab
+       dots par wahi sheet look me Start / Not now aata
+       hai; kaam sirf Start (ya kataar ke baaki hisse) se
+       shuru hota hai. */
+    var __ideaOverlay = null;
+    var __ideaPending = null;
+    function openIdeaSheet(idea) {
+      if (!__ideaOverlay) {
+        __ideaOverlay = document.createElement('div');
+        __ideaOverlay.className = 'spaceoverlay';
+        __ideaOverlay.setAttribute('aria-hidden', 'true');
+        __ideaOverlay.innerHTML =
+          '<div class="spacesheet" role="dialog" ' +
+          'aria-label="Idea options">' +
+          '<h3 class="ideacheett"></h3>' +
+          '<div class="spacesheetsub ideacheets"></div>' +
+          '<div class="spaceactions">' +
+          '<button class="spacecancel ideanotnow" ' +
+          'type="button">Not now</button>' +
+          '<button class="spacecreate ideastart" ' +
+          'type="button">Start</button></div></div>';
+        phone.appendChild(__ideaOverlay);
+        function closeIdea() {
+          __ideaOverlay.classList.remove('open');
+          __ideaOverlay.setAttribute('aria-hidden', 'true');
+          __ideaPending = null;
+        }
+        __ideaOverlay.addEventListener('click',
+          function (e) {
+            e.stopPropagation();
+            if (e.target === __ideaOverlay) closeIdea();
+          });
+        __ideaOverlay.querySelector('.ideanotnow')
+          .addEventListener('click', function (e) {
+            e.stopPropagation(); closeIdea();
+          });
+        __ideaOverlay.querySelector('.ideastart')
+          .addEventListener('click', function (e) {
+            e.stopPropagation();
+            var idea = __ideaPending;
+            closeIdea();
+            if (idea) {
+              showPage('main');
+              sendMessage(idea.prompt || idea.title);
+            }
+          });
+      }
+      __ideaPending = idea;
+      __ideaOverlay.querySelector('.ideacheett')
+        .textContent = idea.title || '';
+      __ideaOverlay.querySelector('.ideacheets')
+        .textContent = idea.body || '';
+      __ideaOverlay.classList.add('open');
+      __ideaOverlay.setAttribute('aria-hidden', 'false');
+    }
     function makeFeedPost(item) {
       var post = document.createElement('div');
       post.className = 'post';
@@ -5562,6 +5665,19 @@
           (item.source ? ' (' + item.source + ')' : '') +
           (item.url ? ' ' + item.url : ''));
       });
+      if (!item.loading) {
+        var like = document.createElement('span');
+        like.className = 'like';
+        like.innerHTML = '<svg viewBox="0 0 24 24" ' +
+          'fill="none" stroke="currentColor" ' +
+          'stroke-width="1.9" stroke-linecap="round" ' +
+          'stroke-linejoin="round"><path d="M12 20.5C7 ' +
+          '16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 ' +
+          '4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg>';
+        wireLike(like, item.url ||
+          ('t:' + (item.title || '').slice(0, 160)));
+        foot.appendChild(like);
+      }
       foot.appendChild(discuss);
       body.appendChild(head); body.appendChild(p);
       body.appendChild(foot);
@@ -5663,6 +5779,12 @@
             var dots = document.createElement('span');
             dots.className = 'postdots';
             dots.textContent = '•••';
+            dots.setAttribute('role', 'button');
+            dots.setAttribute('aria-label', 'More options');
+            dots.addEventListener('click', function (e) {
+              e.stopPropagation();
+              openIdeaSheet(idea);
+            });
             row.appendChild(ic); row.appendChild(bd);
             row.appendChild(dots);
             row.addEventListener('click', function (e) {
@@ -5756,6 +5878,10 @@
       if (!(window.JennaBridge && JennaBridge.send)) return;
       var briefBox = phone.querySelector('.morningbrief');
       if (briefBox) {
+        var today = new Date();
+        wireLike(briefBox.querySelector('.like'),
+          'brief:' + today.getFullYear() + '-' +
+          (today.getMonth() + 1) + '-' + today.getDate());
         var briefDiscuss =
           briefBox.querySelector('.discusspill');
         if (briefDiscuss) {
@@ -5777,6 +5903,8 @@
       }
       var surprise = phone.querySelector('.feedsurprise');
       if (surprise) {
+        wireLike(surprise.querySelector('.like'),
+          'surprise');
         var meta = surprise.querySelector('.postmeta');
         if (meta) {
           meta.childNodes.forEach(function (node) {
@@ -9525,6 +9653,16 @@
         { icon: '\u{1F4A1}', title: 'New idea for you', body: 'A fresh idea is waiting in Ideas.', time: 'Yesterday', read: true, target: 'ideas' }
       ];
       var items = realApp ? [] : sample;
+      var corrupt = false;
+      function applyNews(json) {
+        var parsed = JSON.parse(json);
+        if (Array.isArray(parsed)) {
+          items = parsed; corrupt = false;
+        } else if (parsed && Array.isArray(parsed.items)) {
+          items = parsed.items;
+          corrupt = !!parsed.corrupt;
+        }
+      }
       var page = document.createElement('div');
       page.className = 'notifpage';
       page.setAttribute('aria-hidden', 'true');
@@ -9557,7 +9695,8 @@
         var unread = items.filter(function (it) {
           return !it.read;
         }).length;
-        bellBtn.classList.toggle('hasnew', unread > 0);
+        bellBtn.classList.toggle('hasnew',
+          unread > 0 || corrupt);
         bellBtn.setAttribute('aria-label', unread > 0 ?
           'Notifications, ' + unread + ' new' :
           'Notifications');
@@ -9571,7 +9710,11 @@
         if (!items.length) {
           var empty = document.createElement('div');
           empty.className = 'connempty';
-          empty.textContent = 'Abhi koi khabar nahi hai.';
+          empty.textContent = corrupt ?
+            'Purani khabar wali file kharab thi, use ' +
+            'kinare rakh diya hai. Nayi khabar yaha ' +
+            'aayegi.' :
+            'Abhi koi khabar nahi hai.';
           group.appendChild(empty);
         }
         items.forEach(function (it) {
@@ -9606,7 +9749,7 @@
                   String(it.id));
                 /* Likhna pakka ho tabhi padhi dikhegi —
                    fail par dot jhootha band nahi hoga. */
-                if (fresh) items = JSON.parse(fresh);
+                if (fresh) applyNews(fresh);
               } catch (err) {}
             } else {
               it.read = true;
@@ -9629,8 +9772,7 @@
       function refreshNews() {
         if (!realApp) { render(); return; }
         try {
-          var parsed = JSON.parse(JennaBridge.newsData());
-          if (Array.isArray(parsed)) items = parsed;
+          applyNews(JennaBridge.newsData());
         } catch (e) {}
         render();
       }
@@ -9656,7 +9798,7 @@
         if (realApp && JennaBridge.markAllNewsRead) {
           try {
             var fresh = JennaBridge.markAllNewsRead();
-            if (fresh) items = JSON.parse(fresh);
+            if (fresh) applyNews(fresh);
           } catch (err) {}
         } else {
           items.forEach(function (it) { it.read = true; });

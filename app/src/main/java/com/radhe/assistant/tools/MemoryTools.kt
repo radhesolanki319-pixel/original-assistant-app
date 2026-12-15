@@ -72,7 +72,11 @@ class MemorySearchTool(
         if (rows.isNotEmpty()) {
             out.append("Purani baatcheet se:\n")
             rows.forEach { row ->
-                val who = if (row.role == "user") "User" else "Assistant"
+                val who = when (row.role) {
+                    "user" -> "User"
+                    "note" -> "Note"
+                    else -> "Assistant"
+                }
                 val text = row.content.replace(Regex("\\s+"), " ")
                     .trim().take(300)
                 out.append("- ").append(who).append(": ").append(text)

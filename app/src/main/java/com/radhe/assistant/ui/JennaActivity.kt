@@ -432,7 +432,8 @@ class JennaActivity : Activity() {
                     val array = JSONArray()
                     for (row in rows) {
                         if (row.role != "user" &&
-                            row.role != "assistant"
+                            row.role != "assistant" &&
+                            row.role != "note"
                         ) continue
                         // Purana jawab waisa hi kachcha wapas
                         // nahi dikhega: beech-ruke turn ke
@@ -440,7 +441,31 @@ class JennaActivity : Activity() {
                         // hote hain, woh model ke liye hain) aur
                         // purane mood-tag/code-naam saaf karke
                         // hi bulbula banta hai.
-                        val text = if (row.role == "assistant") {
+                        // Purane peeche wale turn kachche
+                        // prompt ke saath user role me pade
+                        // hain — woh ab note bankar dikhenge,
+                        // kachchi hidayat bulbule me nahi.
+                        val oldNote = if (row.role == "user") {
+                            Regex(
+                                "^\\[(Samay wala kaam|Telegram" +
+                                    "|Discord|Slack)(?: se)?" +
+                                    ":?\\s*([^\\]]*)\\]"
+                            ).find(row.content.trim())
+                        } else {
+                            null
+                        }
+                        val text = if (oldNote != null) {
+                            val kind = oldNote.groupValues[1]
+                            val rest = oldNote.groupValues[2]
+                                .trim()
+                            if (kind == "Samay wala kaam") {
+                                "⏰ Samay wala kaam" +
+                                    if (rest.isBlank()) ""
+                                    else ": " + rest
+                            } else {
+                                "📩 " + kind + " se aaya kaam"
+                            }
+                        } else if (row.role == "assistant") {
                             JennaPersona.cleanForChat(
                                 row.content
                                     .replace(
@@ -456,7 +481,14 @@ class JennaActivity : Activity() {
                         if (text.isEmpty()) continue
                         array.put(
                             JSONObject()
-                                .put("role", row.role)
+                                .put(
+                                    "role",
+                                    if (oldNote != null) {
+                                        "note"
+                                    } else {
+                                        row.role
+                                    }
+                                )
                                 .put("text", text.take(6_000))
                         )
                     }
@@ -1602,6 +1634,37 @@ class JennaActivity : Activity() {
             settings.feedAskDismissed
         } catch (ignored: Throwable) {
             false
+        }
+
+        /** Feed dil (like) ki asal suchi JSON me. */
+        @JavascriptInterface
+        fun feedLikes(): String = try {
+            val arr = org.json.JSONArray()
+            AssistantApp.from(this@JennaActivity)
+                .settings.feedLikes()
+                .forEach { arr.put(it) }
+            arr.toString()
+        } catch (ignored: Throwable) {
+            "[]"
+        }
+
+        /**
+         * Dil badlo — likhna pakka ho tabhi taaza suchi,
+         * warna khaali (page purani haalat par rahega).
+         */
+        @JavascriptInterface
+        fun toggleFeedLike(key: String?): String = try {
+            val kept = AssistantApp.from(this@JennaActivity)
+                .settings.toggleFeedLike(key.orEmpty())
+            if (kept == null) {
+                ""
+            } else {
+                val arr = org.json.JSONArray()
+                kept.forEach { arr.put(it) }
+                arr.toString()
+            }
+        } catch (ignored: Throwable) {
+            ""
         }
 
         /** Surprise lifafa khula tha ya nahi (0 = kabhi nahi). */

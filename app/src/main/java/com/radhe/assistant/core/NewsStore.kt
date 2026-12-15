@@ -219,12 +219,23 @@ object NewsStore {
         false
     }
 
-    /** Bell page ke liye asal suchi JSON me (nayi pehle). */
+    /**
+     * Bell page ke liye asal suchi JSON me (nayi pehle).
+     * File kharab ho toh padhte hi kinare rakho aur
+     * {"items":[],"corrupt":true} bhejo — pehle kharab
+     * file par bhi "koi khabar nahi" ka jhooth dikhta
+     * tha aur na-padhi khabar chup-chaap gayab lagti thi,
+     * quarantine agle likhne tak atka rehta tha.
+     */
     @Synchronized
     fun listJson(context: Context): String = try {
-        val items = loadOrNull(context) ?: emptyList()
+        val loaded = loadOrNull(context)
+        if (loaded == null) {
+            StoreGuard.quarantine(file(context))
+            "{\"items\":[],\"corrupt\":true}"
+        } else {
         val arr = JSONArray()
-        for (item in items) {
+        for (item in loaded) {
             arr.put(
                 JSONObject()
                     .put("id", item.id.toString())
@@ -238,6 +249,7 @@ object NewsStore {
             )
         }
         arr.toString()
+        }
     } catch (ignored: Throwable) {
         "[]"
     }

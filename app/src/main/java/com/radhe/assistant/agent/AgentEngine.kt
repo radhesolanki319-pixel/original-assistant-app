@@ -29,6 +29,11 @@ interface AgentEngine {
         // yeh ruk jayega — chat 10 minute kataar me nahi
         // atkegi.
         background: Boolean = false,
+        // Peeche wale kaam ki chat-history pehchan: diya ho
+        // toh DB me kachcha prompt user-bulbula bankar nahi
+        // jayega, sirf yeh chhota note jayega. Model ko
+        // poora userText waisa hi milta hai.
+        storedLabel: String? = null,
         onDelta: (String) -> Unit
     ): String
 

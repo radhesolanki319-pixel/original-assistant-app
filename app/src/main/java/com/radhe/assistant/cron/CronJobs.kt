@@ -395,7 +395,9 @@ class CronWorker(
                         "(Yeh kaam peeche chal raha hai; anumati wala " +
                         "khatarnak tool nahi chalega. Natija saaf, " +
                         "chhota rakho.)",
-                    background = true
+                    background = true,
+                    storedLabel = "⏰ Samay wala kaam: " +
+                        job.title
                 ) { }
             }
             resultText = answer ?: "Kaam samay par pura nahi hua (10 minute seema)."

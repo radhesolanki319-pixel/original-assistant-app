@@ -424,7 +424,8 @@ class SessionStore(context: Context) {
                 if (messageCount + clean.size >= MAX_IMPORT_MESSAGES) break
                 val item = messages.optJSONObject(m) ?: continue
                 val role = item.optString("role")
-                if (role != "user" && role != "assistant") continue
+                if (role != "user" && role != "assistant" &&
+                    role != "note") continue
                 val content = item.optString("content")
                 if (content.isBlank() ||
                     content.length > MAX_IMPORT_CONTENT_CHARS

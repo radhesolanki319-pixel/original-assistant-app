@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.IBinder
 import android.app.PendingIntent
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.NewsStore
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.gateway.GatewayServer
 import com.radhe.assistant.gateway.DiscordGateway
@@ -161,6 +162,7 @@ class AssistantService : Service() {
         val appContext = applicationContext
         Thread {
             var waitMs = 60_000L
+            var gatewayDownStreak = 0
             while (watchdogAlive) {
                 try {
                     Thread.sleep(waitMs)
@@ -176,6 +178,31 @@ class AssistantService : Service() {
                     }
                 } catch (ignored: Throwable) {
                     allUp = false
+                }
+                // Local darwaza lagatar band rahe (do baar
+                // uthane ki koshish ke baad bhi) toh bell me
+                // khabar — pehle wajah sirf crash record me
+                // dab jati thi. Pakke shabd, dohra rok ke
+                // saath; ek pal ki rukawat par khabar nahi.
+                if (GatewayServer.running) {
+                    gatewayDownStreak = 0
+                } else {
+                    gatewayDownStreak++
+                    if (gatewayDownStreak == 3) {
+                        try {
+                            NewsStore.add(
+                                appContext,
+                                "🔔",
+                                "Jenna ka local darwaza band hai",
+                                "Dusri app se Jenna tak ka " +
+                                    "raasta abhi nahi khul " +
+                                    "raha. Jenna khol kar " +
+                                    "dekho.",
+                                "main"
+                            )
+                        } catch (ignored: Throwable) {
+                        }
+                    }
                 }
                 // Chat darwazon ka running haal bahar nahi
                 // dikhta; start() khud daawa jaanchta hai,
@@ -274,6 +301,21 @@ class AssistantService : Service() {
          * aam raaste se phir uth jati hai.
          */
         fun notifyTapToOpen(context: Context) {
+            // Bell me bhi khabar: notification band ho toh
+            // tap wali khabar dikhti hi nahi thi aur peeche
+            // ke darwaze chup-chaap mare rehte the. Shabd
+            // pakke aur saade hain (dohra rok lagega).
+            try {
+                NewsStore.add(
+                    context,
+                    "🔔",
+                    "Jenna peeche shuru nahi ho payi",
+                    "Jenna kholo, peeche ka kaam phir " +
+                        "shuru ho jayega.",
+                    "main"
+                )
+            } catch (ignored: Throwable) {
+            }
             try {
                 val ctx = context.applicationContext
                 val manager = ctx.getSystemService(

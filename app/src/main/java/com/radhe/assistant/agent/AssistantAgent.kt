@@ -129,6 +129,7 @@ class AssistantAgent(
         attachmentName: String?,
         attachmentText: String?,
         background: Boolean,
+        storedLabel: String?,
         onDelta: (String) -> Unit
     ): String {
         // Saamne wala chat turn peeche wale (cron/gateway)
@@ -152,7 +153,8 @@ class AssistantAgent(
             try {
                 runTurn(
                     userText, onDelta, onStatus, imageBase64,
-                    attachmentName, attachmentText, background
+                    attachmentName, attachmentText, background,
+                    storedLabel
                 )
             } finally {
                 if (background) {
@@ -232,7 +234,8 @@ class AssistantAgent(
         imageBase64: String? = null,
         attachmentName: String? = null,
         attachmentText: String? = null,
-        background: Boolean = false
+        background: Boolean = false,
+        storedLabel: String? = null
     ): String {
         // Hadd-bada chipkaya message DB/model/history teeno
         // phula deta tha (bahar ke darwaze 32k par band the,
@@ -284,7 +287,21 @@ class AssistantAgent(
                 append("]")
             }
         }
-        sessions.saveMessage(sessionId, ROLE_USER, storedUserText)
+        // Peeche wala kaam (cron/Telegram aadi): kachcha
+        // prompt chat me user-bulbula bankar nahi dikhega
+        // aur baad ke context me hidayat bankar wapas bhi
+        // nahi jayega — sirf chhota note bachta hai, natija
+        // assistant bulbule me aata hai.
+        if (storedLabel.isNullOrBlank()) {
+            sessions.saveMessage(
+                sessionId, ROLE_USER, storedUserText
+            )
+        } else {
+            sessions.saveMessage(
+                sessionId, ROLE_NOTE,
+                storedLabel.trim().take(160)
+            )
+        }
 
         val messages = mutableListOf<ChatMessage>()
         val memoryBlock = try {
@@ -771,14 +788,26 @@ class AssistantAgent(
         onStatus: (String) -> Unit
     ): List<ContextCompressor.Turn> {
         val all = history
-            .filter { it.role == ROLE_USER || it.role == ROLE_ASSISTANT }
-            .map { ContextCompressor.Turn(it.role, it.content) }
+            .filter {
+                it.role == ROLE_USER ||
+                    it.role == ROLE_ASSISTANT ||
+                    it.role == ROLE_NOTE
+            }
+            .map {
+                ContextCompressor.Turn(
+                    if (it.role == ROLE_NOTE) ROLE_USER
+                    else it.role,
+                    it.content
+                )
+            }
         val parts = ContextCompressor.split(all)
             ?: return ContextCompressor.fit(all)
         val older = parts.older
 
         val kept = history.filter {
-            it.role == ROLE_USER || it.role == ROLE_ASSISTANT
+            it.role == ROLE_USER ||
+                it.role == ROLE_ASSISTANT ||
+                it.role == ROLE_NOTE
         }
         // parts.older ke saamne wale asal message (id ke saath).
         val olderMessages = kept.dropLast(parts.recent.size)
@@ -830,7 +859,13 @@ class AssistantAgent(
                 cachedSummary
             } else {
                 cachedSummary + "\n" + ContextCompressor.tier1Summary(
-                    gapMessages.map { ContextCompressor.Turn(it.role, it.content) }
+                    gapMessages.map {
+                        ContextCompressor.Turn(
+                            if (it.role == ROLE_NOTE) ROLE_USER
+                            else it.role,
+                            it.content
+                        )
+                    }
                 )
             }
             return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
@@ -851,7 +886,11 @@ class AssistantAgent(
                 cachedSummary.take(3_000) +
                 "\n\nUske baad ki baat:\n" +
                 gapMessages.joinToString("\n") { message ->
-                    val who = if (message.role == ROLE_USER) "User" else "Assistant"
+                    val who = when (message.role) {
+                        ROLE_USER -> "User"
+                        ROLE_NOTE -> "Note"
+                        else -> "Assistant"
+                    }
                     "$who: " + message.content.take(SUMMARY_INPUT_TURN_CHARS)
                 }.take(SUMMARY_INPUT_CHARS - 3_500)
         } else {
@@ -881,7 +920,14 @@ class AssistantAgent(
                 } else {
                     cachedSummary + "\n" + ContextCompressor.tier1Summary(
                         gapMessages.map {
-                            ContextCompressor.Turn(it.role, it.content)
+                            ContextCompressor.Turn(
+                                if (it.role == ROLE_NOTE) {
+                                    ROLE_USER
+                                } else {
+                                    it.role
+                                },
+                                it.content
+                            )
                         }
                     )
                 }
@@ -1483,6 +1529,7 @@ class AssistantAgent(
     companion object {
         private const val ROLE_USER = "user"
         private const val ROLE_ASSISTANT = "assistant"
+        private const val ROLE_NOTE = "note"
         private const val HISTORY_LIMIT = 40
         private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8

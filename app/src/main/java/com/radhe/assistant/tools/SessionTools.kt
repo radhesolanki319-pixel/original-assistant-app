@@ -216,7 +216,8 @@ class SessionImportTool(
                                 val role = msgs.optJSONObject(j)
                                     ?.optString("role")
                                 if (role == "user" ||
-                                    role == "assistant"
+                                    role == "assistant" ||
+                                    role == "note"
                                 ) {
                                     messages++
                                 }

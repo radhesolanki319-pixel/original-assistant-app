@@ -846,7 +846,8 @@ class ChatActivity : Activity() {
             oldestShownId = rows.firstOrNull()?.id
             var lastDay: String? = null
             for (row in rows) {
-                if (row.role == "user" || row.role == "assistant") {
+                if (row.role == "user" || row.role == "assistant" ||
+                    row.role == "note") {
                     val day = dayLabel(row.createdAt)
                     if (day != lastDay) {
                         val pill = addDatePill(day)
@@ -856,7 +857,8 @@ class ChatActivity : Activity() {
                         }
                         lastDay = day
                     }
-                    addBubble(row.content, fromUser = row.role == "user", atMillis = row.createdAt, forceScroll = true, messageId = row.id, showActions = row.role == "assistant")
+                    val shown = historyShown(row.role, row.content)
+                    addBubble(shown.second, fromUser = shown.first == "user", atMillis = row.createdAt, forceScroll = true, messageId = row.id, showActions = shown.first == "assistant")
                 }
             }
             if (rows.size >= 50) showLoadOlderButton()
@@ -1934,6 +1936,31 @@ class ChatActivity : Activity() {
     }
 
     /** Message ke din ka naam — aaj/kal shabd me, baaki taareekh. */
+    /**
+     * History me kya dikhega: note waisa hi, purana
+     * peeche wala kachcha prompt (cron/Telegram aadi)
+     * chhota note bankar — user-bulbula kabhi nahi.
+     */
+    private fun historyShown(
+        role: String,
+        content: String
+    ): Pair<String, String> {
+        if (role != "user") return role to content
+        val match = Regex(
+            "^\\[(Samay wala kaam|Telegram|Discord|Slack)" +
+                "(?: se)?:?\\s*([^\\]]*)\\]"
+        ).find(content.trim()) ?: return role to content
+        val kind = match.groupValues[1]
+        val rest = match.groupValues[2].trim()
+        val label = if (kind == "Samay wala kaam") {
+            "⏰ Samay wala kaam" +
+                if (rest.isBlank()) "" else ": " + rest
+        } else {
+            "📩 " + kind + " se aaya kaam"
+        }
+        return "note" to label
+    }
+
     private fun dayLabel(atMillis: Long): String = try {
         val cal = java.util.Calendar.getInstance()
         val today = cal.get(java.util.Calendar.DAY_OF_YEAR) to
@@ -2021,7 +2048,9 @@ class ChatActivity : Activity() {
                 var chunkFirstPill: android.view.View? = null
                 var chunkFirstLabel: String? = null
                 for (row in rows) {
-                    if (row.role != "user" && row.role != "assistant") {
+                    if (row.role != "user" &&
+                        row.role != "assistant" &&
+                        row.role != "note") {
                         continue
                     }
                     val day = dayLabel(row.createdAt)
@@ -2033,14 +2062,15 @@ class ChatActivity : Activity() {
                         }
                         lastDay = day
                     }
+                    val shown = historyShown(row.role, row.content)
                     addBubble(
-                        row.content,
-                        fromUser = row.role == "user",
+                        shown.second,
+                        fromUser = shown.first == "user",
                         atMillis = row.createdAt,
                         forceScroll = false,
                         insertAt = insertAt++,
                         messageId = row.id,
-                        showActions = row.role == "assistant"
+                        showActions = shown.first == "assistant"
                     )
                 }
                 // Judne wale hisse ka aakhri din wahi ho jo neeche

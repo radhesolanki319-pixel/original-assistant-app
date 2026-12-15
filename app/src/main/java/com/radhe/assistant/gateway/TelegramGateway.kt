@@ -226,7 +226,11 @@ object TelegramGateway {
                         "[Telegram se] $text\n" +
                             "(Jawab saaf, chhota rakho. Khatarnak tool " +
                             "peeche nahi chalega.)",
-                        background = true
+                        background = true,
+                        storedLabel = "📩 Telegram se: " +
+                            text.replace(
+                                Regex("\\s+"), " "
+                            ).trim().take(80)
                     ) { }
                 }
             } ?: "Jawab me der ho gayi (10 minute seema). Phir koshish karo."

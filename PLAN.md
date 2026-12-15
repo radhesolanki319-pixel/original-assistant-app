@@ -9298,3 +9298,64 @@ ka jhooth (quarantine agle badlav par).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§225 fix agle bade
 build me jayenge.
+
+## 226. Cron note + service bell + Like asal + Ideas dots + kharab news (2026-12-16 01:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(cron/service + Like/Ideas/news), pakke bug code se
+jaanch kar theek kiye. §225 ke paancho bache point band.
+
+- **Cron prompt user-bulbula band:** peeche wala kaam
+  kachcha prompt (wrapper samet, 4000 akshar tak) chat
+  history me user role me save hota tha — chat khulne
+  par nakli user bulbula, baad ke context me wahi
+  hidayat wapas, fail par akela bulbula bina jawab.
+  Ab `storedLabel` raasta: model ko poora kaam milta
+  hai, DB me sirf chhota note ("⏰ Samay wala kaam:
+  <naam>"), natija assistant bulbule me. Telegram/
+  Discord/Slack par bhi wahi ("📩 … se: <80 akshar>").
+  Note context me saaf user-turn bankar jata hai,
+  saar/khoj/export-import me note pehchana jata hai.
+  Purani kachchi katarein dono chat screen par note
+  bankar dikhti hain (DB haath nahi laga).
+- **Service fail bell me:** service foreground na bane
+  ya boot/update par na uthe toh khabar sirf
+  notification thi — notification band ho toh chuppi.
+  Ab `notifyTapToOpen` bell me bhi pakki khabar dalta
+  hai. Local gateway lagatar band rahe (rakhwale ki
+  do koshish ke baad bhi) toh bell khabar ek baar,
+  pakke shabd (dohra rok lagega), pal-bhar ki rukawat
+  par nahi.
+- **Like asal:** dil dabane par kuch hota hi nahi tha,
+  peeche store bhi nahi tha. Ab SettingsStore me asal
+  suchi (200 seema, commit pakka), bridge
+  feedLikes/toggleFeedLike; brief (tareekh kunji),
+  surprise aur asal khabar card (pata kunji) par dil
+  judaa, likhna pakka ho tabhi bharta hai, restart
+  ke baad bhi rehta hai.
+- **Ideas dots:** dots ka apna handler nahi tha —
+  dots dabana = poora kaam chat me shuru. Ab dots par
+  wahi sheet look me Start / Not now; kaam sirf Start
+  ya kataar ke baaki hisse se shuru hota hai.
+- **Kharab news.json imaandar:** kharab file par bell
+  "koi khabar nahi" bolta tha, na-padhi khabar gayab
+  lagti thi, quarantine agle likhne tak atka tha. Ab
+  padhte hi quarantine + imaandar line, ghanti par
+  dot bhi.
+
+**Jaanch:** saari 89 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars)
+compile — exit 0, sirf purani warnings. HTML script
+node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): Telegram/
+Discord/Slack lagatar fail par bell (fail-samay
+pehchan chahiye), cron phir-lagana fail bell,
+screen session+overlay design (user faisla + phone
+proof).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§226 fix agle bade
+build me jayenge.

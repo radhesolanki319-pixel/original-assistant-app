@@ -2,6 +2,7 @@ package com.radhe.assistant.core
 
 import android.content.Context
 import com.radhe.assistant.providers.ProviderKind
+import org.json.JSONArray
 
 /**
  * User ki settings — provider, model, key.
@@ -575,6 +576,52 @@ class SettingsStore(context: Context) {
                 .apply()
         }
 
+    /**
+     * Feed card par dil (like) ki asal haalat. Pehle dil
+     * sirf dikhawa tha — dabane par kuch hota hi nahi tha,
+     * peeche koi store bhi nahi tha. Kunji card ki pehchan
+     * hai (brief:<tareekh> / surprise / khabar ka pata);
+     * zyada se zyada 200, purani pehle girti hai. Likhna
+     * commit se pakka — fail ho toh purani haalat lautegi,
+     * jhootha bhara dil nahi dikhega.
+     */
+    fun feedLikes(): List<String> = try {
+        val arr = JSONArray(
+            prefs.getString(KEY_FEED_LIKES, "[]") ?: "[]"
+        )
+        (0 until arr.length()).mapNotNull { i ->
+            arr.optString(i).takeIf { it.isNotBlank() }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    /** Dil badlo; natija taaza suchi, fail par null. */
+    fun toggleFeedLike(key: String): List<String>? = try {
+        val clean = key.trim().take(600)
+        if (clean.isBlank() ||
+            SecretGuard.looksSecret(clean)
+        ) {
+            null
+        } else {
+            val now = feedLikes().toMutableList()
+            if (!now.remove(clean)) now.add(clean)
+            val kept = now.takeLast(200)
+            val arr = JSONArray()
+            kept.forEach { arr.put(it) }
+            if (prefs.edit()
+                    .putString(KEY_FEED_LIKES, arr.toString())
+                    .commit()
+            ) {
+                kept
+            } else {
+                null
+            }
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
     /** Bolne ki raftaar (Voice page slider, 0.5x-1.5x). */
     var voiceSpeed: Float
         get() = prefs.getFloat(KEY_VOICE_SPEED, 1.0f)
@@ -990,6 +1037,7 @@ class SettingsStore(context: Context) {
             "feed_ask_dismissed"
         private const val KEY_SURPRISE_OPENED_AT =
             "surprise_opened_at"
+        private const val KEY_FEED_LIKES = "feed_likes"
         private const val KEY_VOICE_STYLE = "voice_style"
         private const val KEY_VOICE_SPEED = "voice_speed"
         private val VOICE_STYLES = setOf("warm", "bright", "calm")
