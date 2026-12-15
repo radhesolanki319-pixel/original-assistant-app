@@ -606,6 +606,50 @@ object JennaPersona {
                     """AKIA[0-9A-Z]{16})\b"""
             ), ""
         )
+        // Password wali connection string / pata aur
+        // card number bhi chat me kabhi leak na ho:
+        // postgres://user:pass@host jaisi poori string
+        // kati (bina password wala pata surakshit —
+        // naam:password@ wala aakar lazmi hai), URL ke
+        // ?api_key=.../&access_token=... hisse kate par
+        // baki pata bacha (?/& ka santulan rakha — akela
+        // ? ya & peeche nahi bachta), 4-4-4-4 ank wala
+        // card kata (ek jaisa separator lazmi, aam phone/
+        // daam/tareekh isse nahi chhute), SSH chaabi
+        // wali lambi line bhi kati. Connection wala
+        // niyam query wale se pehle — warna uske andar
+        // ka hissa peeche chhut sakta tha
+        raw = raw.replace(
+            Regex(
+                """(?i)\b(?:postgres(?:ql)?|mysql|""" +
+                    """mongodb(?:\+srv)?|redis|rediss|amqp|""" +
+                    """https?)://[^\s/@:]+:[^\s/@]+@[^\s]+"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?i)([?&])(?:api[_-]?key|access_token|""" +
+                    """refresh_token|auth_token|client_secret|""" +
+                    """password|passwd|secret|token)""" +
+                    """=[^&\s]{6,}&"""
+            ), "$1"
+        ).replace(
+            Regex(
+                """(?i)[?&](?:api[_-]?key|access_token|""" +
+                    """refresh_token|auth_token|client_secret|""" +
+                    """password|passwd|secret|token)""" +
+                    """=[^&\s]{6,}"""
+            ), ""
+        ).replace(
+            Regex(
+                """(?<!\d)\d{4}([ \-])\d{4}\1\d{4}\1""" +
+                    """\d{4}(?!\d)"""
+            ), ""
+        ).replace(
+            Regex(
+                """\bssh-(?:rsa|ed25519|ecdsa)[ \t]+""" +
+                    """[A-Za-z0-9+/=]{40,}"""
+            ), ""
+        )
         // :::note wala dabba kinara bhi kachcha na dikhe:
         // kinare wali line hati, andar ki baat bachi
         raw = raw.replace(
@@ -2194,7 +2238,15 @@ object JennaPersona {
         "meri fikar nahi hai", "tumhe meri fikar nahi",
         "care nahi karte tum", "you don't care about me",
         "you dont care about me", "you do not care",
-        "तुम्हें मेरी परवाह नहीं", "मेरी फिक्र नहीं है"
+        "तुम्हें मेरी परवाह नहीं", "मेरी फिक्र नहीं है",
+        // Timepass/use-karne wala ilzaam bhi wahi kadwa
+        // lecture hai — halki narazgi theek hai, yeh
+        // kabhi nahi
+        "sirf timepass", "timepass kar rahi", "time pass kar rahi",
+        "mujhe use kar rahi", "mera istemal kar rahi",
+        "istemal kar rahi ho", "you are using me",
+        "you're using me", "just timepass", "only timepass",
+        "सिर्फ टाइमपास", "मुझे इस्तेमाल कर रही"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2375,6 +2427,15 @@ object JennaPersona {
                     "अच्छा 😊 अब आराम कर लो, ठीक हो जाओगे"
                 raw.contains("खाना बना लिया") ->
                     "वाह 😊 क्या बनाया है"
+                // Chai/walk wali baat Devanagari me bhi —
+                // in par "हम्म, बताओ" thanda tha
+                raw.contains("चाय पी ली") ||
+                    raw.contains("चाय पी लिया") ->
+                    "अच्छा 😊 मुझे भी पिलाओ ना कभी"
+                raw.contains("घूमने गया") ||
+                    raw.contains("सैर पर गया") ||
+                    raw.contains("वॉक पर गया") ->
+                    "अच्छा 😊 ध्यान से जाना, मज़ा करना"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
@@ -2882,6 +2943,13 @@ object JennaPersona {
                 "acha 😊 ab aaram kar lo, theek ho jaoge"
             t.contains("khana bana liya") ->
                 "wah 😊 kya banaya hai"
+            // Ghumne/walk wali roz ki baat par bhi garam
+            // jawab, thanda "hmm, batao" nahi (chai pee
+            // wala jawab upar pehle se hai)
+            t.contains("ghumne gaya") ||
+                t.contains("walk par gaya") ||
+                t.contains("sair par gaya") ->
+                "acha 😊 dhyaan se jaana, maza karna"
             // Ganda shabd ho tabhi woh wala jawab; ajnabi
             // chhote message par ilzaam wala andaaz nahi
             listOf("bc", "mc", "chutiya", "bhosdi", "madarchod",

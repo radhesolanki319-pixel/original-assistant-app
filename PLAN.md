@@ -7867,3 +7867,50 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 197. Connection-string/card kinara leak + timepass jaal (2026-12-15 09:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Rahasya-pata leak nahi:** password wali connection
+  string (postgres/mongodb+srv/mysql/redis/amqp aur
+  https://naam:password@host) poori kati — bina
+  password wala pata (port wala bhi) surakshit.
+  URL ke ?api_key=.../&access_token=... hisse kate
+  par baki pata bacha, akela ?/& peeche nahi bachta.
+  4-4-4-4 ank wala card number kata (ek jaisa
+  separator lazmi — phone/daam/tareekh surakshit),
+  SSH chaabi wali lambi line bhi kati. Connection
+  wala niyam query wale se pehle rakha.
+  Antigravity (agy) se dusri rai li gayi — niyam
+  kram, ?/& santulan, separator-seema, teeno jaal
+  code me sambhale gaye.
+- **Timepass/use lecture jaal me:** "sirf timepass /
+  mujhe use kar rahi / mera istemal kar rahi" aur
+  angrezi "you are using me" + Devanagari roop —
+  chhoti baat par pura natural jawab, lambe sawal
+  par sirf woh vaakya kat-ta hai, sahi jawab bacha.
+- **Chai/ghumne fallback:** ghumne/walk/sair par gaya
+  + Devanagari चाय पी ली/घूमने गया — garam jawab,
+  thanda "hmm, batao" nahi. (Roman chai wala jawab
+  pehle se tha, dohra nahi joda — parakh me pakda.)
+
+**Jaanch:** namuna parakh standalone 22/22 pass
+(connection string teen roop, bina-password suraksha,
+api_key/access_token/akela-token, aam query suraksha,
+card space/dash, phone/daam/tareekh suraksha, SSH,
+purana Obsidian namuna, lecture chhoti/lambi/angrezi,
+naye fallback dono lipi). Saari 87 Kotlin files
+standalone kotlinc 1.9.20 (JDK 21, -Xmx2560m,
+android-34, .compile-jars) compile — exit 0,
+815 classes, sirf purani warnings. Saaf key grep:
+0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.
