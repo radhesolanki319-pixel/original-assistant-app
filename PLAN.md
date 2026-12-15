@@ -7959,3 +7959,43 @@ Google Gemini row se key paste karke Save, phir
 chat jawab chhota natural hai ya nahi, taana/
 lecture na aaye. Yeh jaal agle bade build me
 jayenge.
+
+## 199. Bank/IMEI kinara leak + ziddi jaal (2026-12-15 10:33 run)
+
+v160 phone test pending hai, isliye push/APK NAHI
+(ek-baar-me-sab) — sirf audit + fix, commit local,
+agle bade build ke saath jayega. Version 160 hi hai,
+design bilkul nahi badla.
+
+- **Bank/phone pehchan leak nahi:** naam ke saath
+  aaya account number (9-18 ank, space/dash samet;
+  Devanagari खाता नंबर roop bhi — bina naam wala
+  aam lamba ank aur "account me 5000" surakshit),
+  IFSC ka pakka aakar (4 bade akshar + 0 + 6 —
+  chhote akshar wala aam code surakshit), naam ke
+  saath IMEI ke 15 ank (group wala roop bhi; aam
+  phone number surakshit).
+- **Ziddi/zid lecture jaal me:** "tum bahut ziddi
+  ho / zid mat karo" aur angrezi "you are so
+  stubborn" + Devanagari roop — chhoti baat par
+  pura natural jawab, lambe sawal par sirf woh
+  vaakya kat-ta hai, sahi jawab bacha.
+- **Recharge/charge fallback:** रिचार्ज कर लिया,
+  फोन चार्ज हो गया Devanagari me bhi (Roman wala
+  jawab pehle se tha, dohra nahi joda) — garam
+  jawab, thanda "हम्म, बताओ" nahi.
+
+**Jaanch:** namuna parakh standalone 11/11 pass
+(account teen roop, chhota account/order suraksha,
+IFSC + chhota-code suraksha, IMEI do roop, phone
+suraksha, purana Obsidian namuna). Saari 87 Kotlin
+files standalone kotlinc 1.9.20 (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, 815 classes, sirf purani warnings. Saaf
+key grep: 0 hits.
+
+**WAITING_USER:** v160 phone test — Settings >
+Google Gemini row se key paste karke Save, phir
+chat jawab chhota natural hai ya nahi, taana/
+lecture na aaye. Yeh jaal agle bade build me
+jayenge.

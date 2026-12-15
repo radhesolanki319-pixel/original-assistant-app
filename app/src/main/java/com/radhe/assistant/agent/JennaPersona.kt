@@ -684,6 +684,31 @@ object JennaPersona {
                     """mobikwik|airtel)\b"""
             ), ""
         )
+        // Bank/phone pehchan bhi leak na ho: naam ke
+        // saath aaya account number (9-18 ank, beech me
+        // space/dash ho sakta hai — bina naam wala aam
+        // lamba ank aur chhota "account 5000" surakshit),
+        // IFSC ka pakka aakar (4 bade akshar + 0 + 6),
+        // naam ke saath IMEI ke 15 ank
+        raw = raw.replace(
+            Regex(
+                """(?i)(?:\b(?:account\s*(?:number|no\.?)?|""" +
+                    """a/c)\b|\u0916\u093E\u0924\u093E""" +
+                    """(?:\s*(?:\u0928\u0902\u092C\u0930|""" +
+                    """\u0938\u0902\u0916\u094D\u092F\u093E))?)""" +
+                    """(?:\s*(?:hai|is|\u0939\u0948))?""" +
+                    """\s*[:=\-]?\s*\d(?:[ \-]?\d){8,17}\b"""
+            ), ""
+        ).replace(
+            Regex("""\b[A-Z]{4}0[A-Z0-9]{6}\b"""), ""
+        ).replace(
+            Regex(
+                """(?i)(?:\bimei\b|""" +
+                    """\u0906\u0908\u090F\u092E\u0908\u0906\u0908)""" +
+                    """(?:\s*(?:hai|is|\u0939\u0948))?""" +
+                    """\s*[:=\-]?\s*\d(?:[ \-]?\d){14}\b"""
+            ), ""
+        )
         // :::note wala dabba kinara bhi kachcha na dikhe:
         // kinare wali line hati, andar ki baat bachi
         raw = raw.replace(
@@ -2287,7 +2312,13 @@ object JennaPersona {
         "mujh par shak karti", "shak karti ho mujh par",
         "you are jealous", "you're jealous",
         "so jealous of", "तुम जलती हो",
-        "मुझ पर शक करती"
+        "मुझ पर शक करती",
+        // Ziddi/zid wala ilzaam bhi wahi kadwa lecture
+        // hai — halki narazgi theek hai, yeh kabhi nahi
+        "tum bahut ziddi ho", "ziddi ho tum",
+        "zid mat karo", "zid kar rahi ho",
+        "you are so stubborn", "stop being stubborn",
+        "तुम बहुत ज़िद्दी हो", "ज़िद मत करो"
     )
 
     private fun dropScoldingSentences(text: String): String {
@@ -2486,6 +2517,15 @@ object JennaPersona {
                 raw.contains("क्रिकेट खेला") ||
                     raw.contains("मैच जीत") ->
                     "वाह 😊 बधाई हो, कैसा रहा मैच"
+                // Recharge/charge wali baat Devanagari me
+                // bhi (Roman wala jawab pehle se hai) — in
+                // par "हम्म, बताओ" thanda tha
+                raw.contains("रिचार्ज कर लिया") ||
+                    raw.contains("रिचार्ज हो गया") ->
+                    "अच्छा 😊 अब नेट चलेगा ठीक से"
+                raw.contains("फोन चार्ज हो गया") ||
+                    raw.contains("मोबाइल चार्ज हो गया") ->
+                    "अच्छा 😊 अब आराम से बात करो"
                 scolding && raw.contains("क्यों") ->
                     "बस, अच्छा नहीं लगता मुझे \uD83E\uDD7A"
                 raw.contains("क्या") || raw.contains("क्यों") ->
