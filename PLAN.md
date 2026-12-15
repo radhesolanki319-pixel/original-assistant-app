@@ -8445,3 +8445,49 @@ sirf purani warnings. Saaf key grep: 0 hits.
 upar install, Settings > Google Gemini key Save
 jaanch, chhota natural jawab. Yeh §205-§210 fix
 agle bade build me jayenge.
+
+## 211. Kata SSE data + bina-index tool maang (2026-12-15 16:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Antigravity (agy) headless me
+nahi chala, kaam khud ke audit par hua.
+
+- **Kata SSE data:** ek jawab ka JSON ek se zyada
+  `data:` line me kata aa sakta hai (SSE ka asal niyam)
+  — pehle har line alag parse hoti thi, kata hissa
+  chup-chaap gir jata tha. Ab `SseReassemblingInputStream`
+  kata data jod kar ek line banata hai; poora JSON ek
+  line me aaye toh turant aage (streaming me der nahi).
+  Shuru ka BOM aur `data :` roop bhi saaf. Teeno
+  client par laga, saada JSON waisa hi aata hai.
+- **Bina-index tool maang (OpenAI):** kuch server
+  `tool_calls` me index bhejte hi nahi — saari alag
+  maangein ek khane me jud kar naam/args kharab kar
+  deti thi. Ab id se pehchan hoti hai; naam/arguments
+  har baar poora badhta hua aaye (cumulative proxy)
+  toh bhi dohra nahi judta. Content tukdo me saada
+  shabd wala hissa bhi ab gayab nahi hota.
+- **Usage hisaab:** ginati shabd ("123") me aaye toh
+  bhi padhti hai; OpenAI ke input/output_tokens naam,
+  Gemini ke thoughtsTokenCount, Anthropic ke cache
+  token — sab hisaab me judte hain. Gemini ka
+  BLOCK_REASON_UNSPECIFIED ab safety nahi maana jata.
+- **Galat pata/model:** OkHttp ki IllegalArgumentException
+  aam "jawab atak gaya" me girti thi — ab teeno client
+  `invalid-url` wajah dete hain, chat me "server wala
+  pata sahi nahi lag raha, Settings me dekh lo" aata
+  hai. Dobara-koshish/backup-key is par nahi chalti.
+
+**Jaanch:** asal teeno client ke readStream par namuna
+parakh 10/10 + invalid-url 3/3 pass (BOM, kata data,
+bina-index do tool, cumulative naam/args, usage roop,
+saada JSON regression; chat line me code nahi).
+Saari 87 Kotlin files standalone kotlinc (JDK 21,
+-Xmx2560m, android-34, .compile-jars) compile —
+exit 0, sirf purani warnings. Saaf key grep: 0 hits.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save
+jaanch, chhota natural jawab. Yeh §205-§211 fix
+agle bade build me jayenge.

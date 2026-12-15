@@ -70,13 +70,20 @@ class GeminiClient : ModelClient {
         val cleanModel = model.trim().removePrefix("models/")
         val url = "$base/models/$cleanModel:streamGenerateContent?alt=sse"
         val body = buildRequestBody(messages, tools)
-        val request = Request.Builder()
+        val request = try {
+            Request.Builder()
             .url(url)
             .header("x-goog-api-key", apiKey)
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
+        } catch (error: IllegalArgumentException) {
+            throw ModelCallException(
+                "invalid-url: server ka pata ya model " +
+                    "sahi nahi lag raha"
+            )
+        }
 
         val call = http.newCall(request)
         // Rukna asal me network bhi band kare: blocking read
@@ -135,7 +142,9 @@ class GeminiClient : ModelClient {
         // hain, warna asal jawab "koi jawab nahi" banta tha.
         val plainJson = StringBuilder()
 
-        val source = body.byteStream().buffered()
+        val source = SseReassemblingInputStream(
+            body.byteStream().buffered()
+        )
         var streamChars = 0L
         var streamTruncated = false
         // Stream kata / error aaya toh aage ke tool call
@@ -209,11 +218,18 @@ class GeminiClient : ModelClient {
             if (streamCut) break
 
             (root["usageMetadata"] as? JsonObject)?.let { usage ->
-                usage["promptTokenCount"]?.jsonPrimitive?.intOrNull?.let {
+                usageInt(usage["promptTokenCount"])?.let {
                     promptTokens = it
                 }
-                usage["candidatesTokenCount"]?.jsonPrimitive?.intOrNull?.let {
-                    completionTokens = it
+                // Soch ke token bhi kharcha hain — hisaab
+                // me woh chhut jate the.
+                val candidates =
+                    usageInt(usage["candidatesTokenCount"])
+                val thoughts =
+                    usageInt(usage["thoughtsTokenCount"]) ?: 0
+                if (candidates != null || thoughts > 0) {
+                    completionTokens =
+                        (candidates ?: 0) + thoughts
                 }
             }
             // Prompt hi rok diya gaya ho toh candidates
@@ -303,14 +319,20 @@ class GeminiClient : ModelClient {
                 }
                 (root["usageMetadata"] as? JsonObject)
                     ?.let { usage ->
-                        usage["promptTokenCount"]
-                            ?.jsonPrimitive?.intOrNull?.let {
-                                promptTokens = it
-                            }
-                        usage["candidatesTokenCount"]
-                            ?.jsonPrimitive?.intOrNull?.let {
-                                completionTokens = it
-                            }
+                        usageInt(usage["promptTokenCount"])
+                            ?.let { promptTokens = it }
+                        val candidates = usageInt(
+                            usage["candidatesTokenCount"]
+                        )
+                        val thoughts = usageInt(
+                            usage["thoughtsTokenCount"]
+                        ) ?: 0
+                        if (candidates != null ||
+                            thoughts > 0
+                        ) {
+                            completionTokens =
+                                (candidates ?: 0) + thoughts
+                        }
                     }
                 ((root["promptFeedback"] as? JsonObject)
                     ?.get("blockReason")?.jsonPrimitive
@@ -427,7 +449,8 @@ class GeminiClient : ModelClient {
         // Safety par ruka jawab khaali nahi hai — wajah
         // alag hai, user ko dusre shabdon me bolna hai.
         // Aadha text aaya ho toh woh bacha rehta hai.
-        val safetyStop = blockReason != null ||
+        val safetyStop = (blockReason != null &&
+                blockReason != "BLOCK_REASON_UNSPECIFIED") ||
             finishReason in setOf(
                 "SAFETY", "RECITATION", "BLOCKLIST",
                 "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",

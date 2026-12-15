@@ -1,5 +1,9 @@
 package com.radhe.assistant.providers
 
+import com.radhe.assistant.core.BoundedRead
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -47,6 +51,134 @@ class StreamStallGuard(
     companion object {
         const val STALL_LIMIT_MS = 300_000L
     }
+}
+
+/**
+ * SSE data ek se zyada `data:` line me kata aa sakta hai
+ * (SSE ka asal niyam hi hai) — pehle har line alag JSON
+ * samajh kar parse hoti thi, kata hissa chup-chaap gir
+ * jata tha aur jawab khaali/aadha lagta tha. Yeh stream
+ * kata data jod kar ek line banata hai. Poora JSON ek hi
+ * line me aaye toh turant aage jata hai (streaming me der
+ * nahi); sirf kata hissa agle tukde ka intezaar karta hai.
+ * Shuru ka BOM aur `data :` wala roop bhi saaf hota hai.
+ * Saada (bina-stream) JSON linein waisi hi aage jati hain.
+ */
+class SseReassemblingInputStream(
+    private val underlying: InputStream
+) : InputStream() {
+    private var current: ByteArrayInputStream? = null
+    private val queued = ArrayDeque<String>()
+    private var pendingData: StringBuilder? = null
+    private var firstLine = true
+    private var eof = false
+
+    private fun isCompleteData(data: String): Boolean {
+        val trimmed = data.trim()
+        if (trimmed == "[DONE]") return true
+        if (!trimmed.startsWith("{") &&
+            !trimmed.startsWith("[")
+        ) return true
+        return try {
+            Json.parseToJsonElement(trimmed)
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    private fun emit(line: String) {
+        queued.addLast(line)
+    }
+
+    private fun flushPending() {
+        pendingData?.let { emit("data: " + it.toString()) }
+        pendingData = null
+    }
+
+    /** Agli taiyaar line queue me dalo; false = EOF. */
+    private fun fill(): Boolean {
+        while (queued.isEmpty()) {
+            if (eof) {
+                flushPending()
+                return queued.isNotEmpty()
+            }
+            val raw = BoundedRead.line(
+                underlying, BoundedRead.MAX_STREAM_LINE_BYTES
+            )
+            if (raw == null) {
+                eof = true
+                continue
+            }
+            var line = raw
+            if (firstLine) {
+                firstLine = false
+                line = line.removePrefix("\uFEFF")
+            }
+            val trimmed = line.trim()
+            val dataPayload = when {
+                trimmed.startsWith("data:") ->
+                    trimmed.removePrefix("data:")
+                trimmed.startsWith("data :") ->
+                    trimmed.removePrefix("data :")
+                else -> null
+            }
+            if (dataPayload != null) {
+                val piece = dataPayload.removePrefix(" ")
+                val pending = pendingData
+                if (pending == null) {
+                    if (isCompleteData(piece)) {
+                        emit("data: " + piece)
+                    } else {
+                        pendingData = StringBuilder(piece)
+                    }
+                } else {
+                    // Kata JSON jodo — beech me koi akshar
+                    // nahi, warna string ke andar kata
+                    // hissa kharab ho jata.
+                    pending.append(piece)
+                    if (isCompleteData(pending.toString())) {
+                        flushPending()
+                    }
+                }
+            } else {
+                // Blank/event/comment/plain line: kata data
+                // pehle bahar, phir yeh line waisi hi.
+                flushPending()
+                emit(line)
+            }
+        }
+        return true
+    }
+
+    override fun read(): Int {
+        while (true) {
+            current?.let {
+                val b = it.read()
+                if (b >= 0) return b
+                current = null
+            }
+            if (!fill()) return -1
+            val line = queued.removeFirst()
+            current = ByteArrayInputStream(
+                (line + "\n").toByteArray(StandardCharsets.UTF_8)
+            )
+        }
+    }
+
+    override fun close() {
+        try { underlying.close() } catch (ignored: Throwable) {}
+    }
+}
+
+/**
+ * Usage ginati ank me bhi aati hai, kabhi shabd ("123")
+ * me bhi — dono padho, warna hisaab chup-chaap khaali
+ * reh jata tha.
+ */
+fun usageInt(element: kotlinx.serialization.json.JsonElement?): Int? {
+    val primitive = element as? JsonPrimitive ?: return null
+    return primitive.contentOrNull?.trim()?.toIntOrNull()
 }
 
 /** Provider ka prakar — taar (wire) ka andaaz tay karta hai. */

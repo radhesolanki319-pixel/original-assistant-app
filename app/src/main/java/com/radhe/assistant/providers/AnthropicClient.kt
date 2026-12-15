@@ -63,7 +63,8 @@ class AnthropicClient : ModelClient {
         val base = baseUrl.trim().trimEnd('/')
         val url = if (base.endsWith("/messages")) base else "$base/messages"
         val body = buildRequestBody(model, messages, tools)
-        val request = Request.Builder()
+        val request = try {
+            Request.Builder()
             .url(url)
             .header("x-api-key", apiKey)
             .header("anthropic-version", "2023-06-01")
@@ -71,6 +72,12 @@ class AnthropicClient : ModelClient {
             .header("Accept", "text/event-stream")
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
+        } catch (error: IllegalArgumentException) {
+            throw ModelCallException(
+                "invalid-url: server ka pata ya model " +
+                    "sahi nahi lag raha"
+            )
+        }
 
         val call = http.newCall(request)
         // Rukna asal me network bhi band kare: blocking read
@@ -128,7 +135,9 @@ class AnthropicClient : ModelClient {
         // hain, warna asal jawab "koi jawab nahi" banta tha.
         val plainJson = StringBuilder()
 
-        val source = body.byteStream().buffered()
+        val source = SseReassemblingInputStream(
+            body.byteStream().buffered()
+        )
         var streamChars = 0L
         var streamTruncated = false
         // Stream kata / error aaya toh tool block aadha ho
@@ -192,12 +201,21 @@ class AnthropicClient : ModelClient {
                 "message_start" -> {
                     val usage = (root["message"] as? JsonObject)
                         ?.get("usage") as? JsonObject
-                    usage?.get("input_tokens")?.jsonPrimitive?.intOrNull?.let {
-                        promptTokens = it
+                    // Cache se padhe/likhe token bhi
+                    // prompt ka hissa hain.
+                    val input = usageInt(
+                        usage?.get("input_tokens")
+                    )
+                    val cache = (usageInt(
+                        usage?.get("cache_creation_input_tokens")
+                    ) ?: 0) + (usageInt(
+                        usage?.get("cache_read_input_tokens")
+                    ) ?: 0)
+                    if (input != null || cache > 0) {
+                        promptTokens = (input ?: 0) + cache
                     }
-                    usage?.get("output_tokens")?.jsonPrimitive?.intOrNull?.let {
-                        completionTokens = it
-                    }
+                    usageInt(usage?.get("output_tokens"))
+                        ?.let { completionTokens = it }
                 }
                 "content_block_start" -> {
                     val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
@@ -287,10 +305,14 @@ class AnthropicClient : ModelClient {
                     }
                 }
                 "message_delta" -> {
-                    (root["usage"] as? JsonObject)
-                        ?.get("output_tokens")?.jsonPrimitive?.intOrNull?.let {
-                            completionTokens = it
-                        }
+                    (root["usage"] as? JsonObject)?.let { usage ->
+                        usageInt(usage["output_tokens"])
+                            ?.let { completionTokens = it }
+                        // Naye server antim usage me input
+                        // bhi bhejte hain.
+                        usageInt(usage["input_tokens"])
+                            ?.let { promptTokens = it }
+                    }
                     val delta = root["delta"] as? JsonObject
                     delta?.get("stop_reason")?.jsonPrimitive?.contentOrNull?.let {
                         finishReason = it
@@ -338,12 +360,18 @@ class AnthropicClient : ModelClient {
                 finishReason = root["stop_reason"]
                     ?.jsonPrimitive?.contentOrNull
                 (root["usage"] as? JsonObject)?.let { usage ->
-                    usage["input_tokens"]?.jsonPrimitive
-                        ?.intOrNull?.let { promptTokens = it }
-                    usage["output_tokens"]?.jsonPrimitive
-                        ?.intOrNull?.let {
-                            completionTokens = it
-                        }
+                    val input =
+                        usageInt(usage["input_tokens"])
+                    val cache = (usageInt(
+                        usage["cache_creation_input_tokens"]
+                    ) ?: 0) + (usageInt(
+                        usage["cache_read_input_tokens"]
+                    ) ?: 0)
+                    if (input != null || cache > 0) {
+                        promptTokens = (input ?: 0) + cache
+                    }
+                    usageInt(usage["output_tokens"])
+                        ?.let { completionTokens = it }
                 }
                 val blocks = root["content"] as? JsonArray
                     ?: JsonArray(emptyList())

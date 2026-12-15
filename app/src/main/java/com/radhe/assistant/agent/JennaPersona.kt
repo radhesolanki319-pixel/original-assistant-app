@@ -3350,6 +3350,10 @@ object JennaPersona {
             "unsupported-language" in wajah ->
                 "arre, yeh bhasha udhar samajh nahi aayi 🥺 " +
                     "dusre shabdon me bolo na, phir jawab dungi"
+            "invalid-url" in wajah ->
+                "arre, mera server wala pata sahi nahi " +
+                    "lag raha 🥺 Settings me ek baar dekh " +
+                    "lo na, phir bolo"
             "abnormal-finish" in wajah ->
                 "arre, jawab beech me ruk gaya 🥺 wahi baat " +
                     "ek baar phir bolo na"

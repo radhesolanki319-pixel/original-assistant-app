@@ -137,13 +137,22 @@ class OpenAiClient : ModelClient {
     ): ChatResult = withContext(Dispatchers.IO) {
         val url = baseUrl.trim().trimEnd('/') + "/chat/completions"
         val body = buildRequestBody(model, messages, tools)
-        val request = Request.Builder()
+        val request = try {
+            Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
+        } catch (error: IllegalArgumentException) {
+            // Galat pata/model par OkHttp yahi phenkta hai —
+            // woh aam "jawab atak gaya" nahi, saaf wajah hai.
+            throw ModelCallException(
+                "invalid-url: server ka pata ya model " +
+                    "sahi nahi lag raha"
+            )
+        }
 
         val call = http.newCall(request)
         // Rukna asal me network bhi band kare: blocking read
@@ -212,7 +221,9 @@ class OpenAiClient : ModelClient {
         // dete hain — woh linein yaha jama hoti hain.
         val plainJson = StringBuilder()
 
-        val source = body.byteStream().buffered()
+        val source = SseReassemblingInputStream(
+            body.byteStream().buffered()
+        )
         var streamChars = 0L
         var streamTruncated = false
         // Stream beech me kata / server error aaya toh tool
@@ -293,12 +304,14 @@ class OpenAiClient : ModelClient {
             if (streamCut) break
 
             (root["usage"] as? JsonObject)?.let { usage ->
-                usage["prompt_tokens"]?.jsonPrimitive?.intOrNull?.let {
-                    promptTokens = it
-                }
-                usage["completion_tokens"]?.jsonPrimitive?.intOrNull?.let {
-                    completionTokens = it
-                }
+                // Kuch server input_tokens/output_tokens
+                // naam bhejte hain, ginati shabd me bhi.
+                (usageInt(usage["prompt_tokens"])
+                    ?: usageInt(usage["input_tokens"]))
+                    ?.let { promptTokens = it }
+                (usageInt(usage["completion_tokens"])
+                    ?: usageInt(usage["output_tokens"]))
+                    ?.let { completionTokens = it }
             }
             val choice = (root["choices"] as? JsonArray)
                 ?.firstOrNull() as? JsonObject ?: continue
@@ -374,18 +387,43 @@ class OpenAiClient : ModelClient {
                     reasoning.append(it)
                 }
 
-            (delta["tool_calls"] as? JsonArray)?.forEach { element ->
-                val callObject = element as? JsonObject ?: return@forEach
-                val index = callObject["index"]?.jsonPrimitive?.intOrNull ?: 0
+            val toolArray = delta["tool_calls"] as? JsonArray
+            toolArray?.forEachIndexed { position, element ->
+                val callObject = element as? JsonObject
+                    ?: return@forEachIndexed
+                // Kuch server index bhejte hi nahi — pehle
+                // saari alag maangein ek hi khane me jud
+                // kar naam/args kharab kar deti thi. Index
+                // na ho toh id se pehchano; id bhi na ho
+                // toh ek tukde wali suchi pichli maang ka
+                // hissa hai, badi suchi me har hissa alag.
+                val callId = callObject["id"]
+                    ?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                val index = callObject["index"]
+                    ?.jsonPrimitive?.intOrNull
+                    ?: usageInt(callObject["index"])
+                    ?: callId?.let { id ->
+                        toolCalls.entries
+                            .firstOrNull { it.value.id == id }
+                            ?.key
+                    }
+                    ?: if (callId != null) {
+                        (toolCalls.keys.maxOrNull() ?: -1) + 1
+                    } else if (toolArray.size > 1) {
+                        position
+                    } else {
+                        toolCalls.keys.maxOrNull() ?: 0
+                    }
                 if (index !in toolCalls &&
                     toolCalls.size >= BoundedRead.MAX_TOOL_CALLS
-                ) return@forEach
+                ) return@forEachIndexed
                 val builder = toolCalls.getOrPut(index) { ToolCallBuilder() }
-                callObject["id"]?.jsonPrimitive?.contentOrNull?.let { builder.id = it }
+                callId?.let { builder.id = it }
                 val function = callObject["function"] as? JsonObject
                 function?.get("name")?.jsonPrimitive?.contentOrNull?.let {
                     if (it.isNotEmpty()) stallGuard.progressed()
-                    builder.name.append(it)
+                    appendToolName(builder, it)
                 }
                 appendToolArguments(
                     builder, function?.get("arguments")
@@ -403,7 +441,7 @@ class OpenAiClient : ModelClient {
                 }
                 legacy["name"]?.jsonPrimitive?.contentOrNull?.let {
                     if (it.isNotEmpty()) stallGuard.progressed()
-                    builder.name.append(it)
+                    appendToolName(builder, it)
                 }
                 appendToolArguments(
                     builder, legacy["arguments"]
@@ -427,12 +465,12 @@ class OpenAiClient : ModelClient {
                 null
             }
             (root?.get("usage") as? JsonObject)?.let { usage ->
-                usage["prompt_tokens"]?.jsonPrimitive?.intOrNull?.let {
-                    promptTokens = it
-                }
-                usage["completion_tokens"]?.jsonPrimitive?.intOrNull?.let {
-                    completionTokens = it
-                }
+                (usageInt(usage["prompt_tokens"])
+                    ?: usageInt(usage["input_tokens"]))
+                    ?.let { promptTokens = it }
+                (usageInt(usage["completion_tokens"])
+                    ?: usageInt(usage["output_tokens"]))
+                    ?.let { completionTokens = it }
             }
             val choice = (root?.get("choices") as? JsonArray)
                 ?.firstOrNull() as? JsonObject
@@ -636,9 +674,18 @@ class OpenAiClient : ModelClient {
     ): String? = when (element) {
         is JsonPrimitive -> element.contentOrNull
         is JsonArray -> element.mapNotNull { part ->
-            val obj = part as? JsonObject ?: return@mapNotNull null
-            obj["text"]?.jsonPrimitive?.contentOrNull
-                ?: obj["content"]?.jsonPrimitive?.contentOrNull
+            // Tukda saada shabd bhi ho sakta hai —
+            // pehle woh hissa gayab ho jata tha.
+            (part as? JsonPrimitive)?.contentOrNull
+                ?: (part as? JsonObject)?.let { obj ->
+                    obj["text"]?.jsonPrimitive?.contentOrNull
+                        ?: obj["content"]
+                            ?.jsonPrimitive?.contentOrNull
+                        ?: obj["output_text"]
+                            ?.jsonPrimitive?.contentOrNull
+                        ?: obj["refusal"]
+                            ?.jsonPrimitive?.contentOrNull
+                }
         }.joinToString("").ifEmpty { null }
         else -> null
     }
@@ -741,6 +788,29 @@ class OpenAiClient : ModelClient {
      * khaali args se galat tool kabhi nahi chalega.
      * Wapas woh text jo pragati ginne ke kaam aaye.
      */
+    /**
+     * Naam tukdo me bhi aata hai, kuch proxy har baar
+     * poora badhta hua naam bhejte hain — dono sambhalo,
+     * warna naam dohra jud kar tool milta hi nahi tha.
+     */
+    private fun appendToolName(
+        builder: ToolCallBuilder,
+        piece: String
+    ) {
+        val current = builder.name.toString()
+        when {
+            piece.isEmpty() -> Unit
+            current.isEmpty() -> builder.name.append(piece)
+            piece == current -> Unit
+            piece.startsWith(current) -> {
+                builder.name.setLength(0)
+                builder.name.append(piece)
+            }
+            current.startsWith(piece) -> Unit
+            else -> builder.name.append(piece)
+        }
+    }
+
     private fun appendToolArguments(
         builder: ToolCallBuilder,
         element: JsonElement?
@@ -763,8 +833,23 @@ class OpenAiClient : ModelClient {
             // aaye ya pehle tukde aa chuke hon, antim
             // poora roop hi rakho, jodkar kharab mat karo.
             builder.arguments.setLength(0)
+            builder.arguments.append(piece)
+            return piece
         }
-        builder.arguments.append(piece)
+        // Kuch proxy arguments bhi har baar poora badhta
+        // hua bhejte hain — jod doge toh JSON kharab.
+        val current = builder.arguments.toString()
+        when {
+            current.isEmpty() -> builder.arguments.append(piece)
+            piece == current -> Unit
+            piece.startsWith(current) -> {
+                builder.arguments.setLength(0)
+                builder.arguments.append(piece)
+            }
+            current.startsWith(piece) &&
+                validToolArgs(piece) -> Unit
+            else -> builder.arguments.append(piece)
+        }
         return piece
     }
 
