@@ -887,6 +887,16 @@ class JennaActivity : Activity() {
             )
         } catch (ignored: Throwable) {
         }
+        // Peeche aayi nayi khabar (samay wala kaam, subah
+        // haal) ghanti ke dot/page par bhi taaza dikhe.
+        try {
+            web?.evaluateJavascript(
+                "window.__jennaSyncNews && " +
+                    "window.__jennaSyncNews()",
+                null
+            )
+        } catch (ignored: Throwable) {
+        }
         pausedAtMs = 0L
     }
 
@@ -1525,6 +1535,97 @@ class JennaActivity : Activity() {
             }
         }
 
+        /** Feed me user ke apne vishay (comma se alag). */
+        @JavascriptInterface
+        fun feedTopics(): String = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.feedTopics
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+        /**
+         * Feed vishay save karo aur khabar turant taaza
+         * lao. Rahasya jaisi baat vishay nahi banegi.
+         */
+        @JavascriptInterface
+        fun setFeedTopics(text: String?): Boolean = try {
+            val clean = text.orEmpty().trim().take(160)
+            if (com.radhe.assistant.core.SecretGuard
+                    .looksSecret(clean)
+            ) {
+                false
+            } else {
+                val settings = AssistantApp
+                    .from(this@JennaActivity).settings
+                settings.feedTopics = clean
+                settings.feedAskDismissed = false
+                scope.launch {
+                    try {
+                        val json = FeedEngine.refresh(
+                            this@JennaActivity, force = true
+                        )
+                        val quoted = JSONObject.quote(json)
+                        runOnUiThread {
+                            try {
+                                web?.evaluateJavascript(
+                                    "window.__jennaFeed && " +
+                                        "window.__jennaFeed($quoted)",
+                                    null
+                                )
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                settings.feedTopics == clean
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /** Feed sawal-dabba band kiya gaya ya nahi. */
+        @JavascriptInterface
+        fun feedAskDismissed(): Boolean = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.feedAskDismissed
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        @JavascriptInterface
+        fun dismissFeedAsk(): Boolean = try {
+            val settings = AssistantApp
+                .from(this@JennaActivity).settings
+            settings.feedAskDismissed = true
+            settings.feedAskDismissed
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        /** Surprise lifafa khula tha ya nahi (0 = kabhi nahi). */
+        @JavascriptInterface
+        fun surpriseOpenedAt(): String = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.surpriseOpenedAt.toString()
+        } catch (ignored: Throwable) {
+            "0"
+        }
+
+        @JavascriptInterface
+        fun markSurpriseOpened(): Boolean = try {
+            val settings = AssistantApp
+                .from(this@JennaActivity).settings
+            if (settings.surpriseOpenedAt <= 0L) {
+                settings.surpriseOpenedAt =
+                    System.currentTimeMillis()
+            }
+            settings.surpriseOpenedAt > 0L
+        } catch (ignored: Throwable) {
+            false
+        }
+
         /**
          * Library ki asal suchi (JSON): sirf Jenna ki
          * banayi/save ki hui workspace file — naam,
@@ -1611,6 +1712,60 @@ class JennaActivity : Activity() {
                     .put("lastNote", goal.notes.lastOrNull() ?: ""))
             }
             return arr.toString()
+        }
+
+        /** Bell page ki asal khabar suchi (nayi pehle). */
+        @JavascriptInterface
+        fun newsData(): String = try {
+            com.radhe.assistant.core.NewsStore
+                .listJson(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            "[]"
+        }
+
+        /** Ek khabar padhi; natija taaza suchi ya khaali. */
+        @JavascriptInterface
+        fun markNewsRead(id: String?): String = try {
+            val newsId = id?.trim()?.toLongOrNull()
+            if (newsId == null) {
+                ""
+            } else {
+                com.radhe.assistant.core.NewsStore
+                    .markRead(this@JennaActivity, newsId)
+            }
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+        /** Saari khabar padhi; natija taaza suchi ya khaali. */
+        @JavascriptInterface
+        fun markAllNewsRead(): String = try {
+            com.radhe.assistant.core.NewsStore
+                .markAllRead(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+        /** Bell khabar ka asal link (naya build) kholo —
+         *  sirf jaancha hua public pata, andar ka kabhi nahi. */
+        @JavascriptInterface
+        fun openNewsUrl(url: String?): Boolean = try {
+            val clean = url?.trim().orEmpty()
+            if (!com.radhe.assistant.core.UrlGuard
+                    .isPublicHttpUrl(clean)
+            ) {
+                false
+            } else {
+                startActivity(
+                    android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(clean)
+                    )
+                )
+                true
+            }
+        } catch (ignored: Throwable) {
+            false
         }
 
         @JavascriptInterface

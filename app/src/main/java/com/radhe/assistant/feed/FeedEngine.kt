@@ -59,6 +59,30 @@ object FeedEngine {
         val query: String
     )
 
+    /**
+     * Pakke vishay + user ke apne vishay (Feed sawal-dabbe
+     * se, zyada se zyada 2, sabse upar). Kul 4 hi rahenge
+     * taaki khabar ki raftaar/seema waisi rahe.
+     */
+    private fun topics(context: Context): List<Topic> {
+        val custom = try {
+            com.radhe.assistant.AssistantApp.from(
+                context.applicationContext
+            ).settings.feedTopics
+                .split(",")
+                .map { it.trim() }
+                .filter { it.length in 2..60 }
+                .distinctBy { it.lowercase() }
+                .take(2)
+                .map { name ->
+                    Topic("⭐", name.take(24), "$name news")
+                }
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        return (custom + TOPICS).take(4)
+    }
+
     private val TOPICS = listOf(
         Topic("🤖", "AI agents", "AI agent news"),
         Topic("📱", "Android", "Android update news"),
@@ -123,29 +147,48 @@ object FeedEngine {
         ) {
             return@withContext buildJson(ctx, oldItems, updatedAt)
         }
-        val fresh = mutableListOf<JSONObject>()
-        for (topic in TOPICS) {
+        // Vishay-dar-vishay badlav: jo vishay fail ho uski
+        // purani asal khabar bachi rahegi — pehle ek vishay
+        // safal hote hi baaki ki purani khabar bhi mit jati
+        // thi aur cache "taaza" maan liya jata tha.
+        val freshByTopic = mutableMapOf<String, List<JSONObject>>()
+        for (topic in topics(ctx)) {
             try {
-                fresh += fetchTopic(topic)
+                val got = fetchTopic(topic)
+                if (got.isNotEmpty()) {
+                    freshByTopic[topic.label] = got
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (ignored: Throwable) {
-                // Ek topic band ho toh baaki khabar aayegi.
+                // Ek vishay band ho toh baaki khabar aayegi.
             }
         }
-        if (fresh.isEmpty()) {
+        if (freshByTopic.isEmpty()) {
             // Net/khabar fail: purani asal khabar hi sahi,
             // namuna ya jhoothi khabar kabhi nahi.
             return@withContext buildJson(ctx, oldItems, updatedAt)
         }
+        val keptOld = oldItems.filter {
+            it.optString("topic") !in freshByTopic
+        }
         val seen = mutableSetOf<String>()
-        val items = fresh
+        val items = (freshByTopic.values.flatten() + keptOld)
             .sortedByDescending { it.optLong("ts") }
             .filter { seen.add(it.optString("title").lowercase()) }
             .take(MAX_ITEMS)
         val now = System.currentTimeMillis()
-        save(ctx, items, now)
-        buildJson(ctx, items, now)
+        val allTopics = topics(ctx).map { it.label }.toSet()
+        // Sab vishay aaye hon tabhi pura taaza; aadha aaya
+        // ho toh 30 minute me phir koshish hogi, 6 ghante
+        // tak fail vishay band nahi rahega.
+        val stamp = if (freshByTopic.keys.containsAll(allTopics)) {
+            now
+        } else {
+            now - STALE_MS + 30 * 60_000L
+        }
+        save(ctx, items, stamp)
+        buildJson(ctx, items, stamp)
     }
 
     /** Peeche 6 ghante wala taaza-karna kaam (WorkManager). */
@@ -244,12 +287,12 @@ object FeedEngine {
                 .put(
                     "body",
                     (if (source.isNotBlank()) {
-                        "From $source · ${topic.label}. "
+                        "Headline from $source · ${topic.label}. "
                     } else {
-                        "${topic.label}. "
+                        "Headline · ${topic.label}. "
                     }) +
-                        "Tap Discuss and Jenna will explain " +
-                        "it in simple words."
+                        "Tap Discuss and Jenna will read it " +
+                        "and explain in simple words."
                 )
                 .put("url", link)
                 .put("ts", ts)
@@ -345,7 +388,10 @@ object FeedEngine {
         val brief = JSONObject()
         try {
             val nextJob = CronStore(context).all()
-                .filter { it.enabled }
+                .filter {
+                    it.enabled &&
+                        it.nextRunAt > System.currentTimeMillis()
+                }
                 .minByOrNull { it.nextRunAt }
             brief.put(
                 "reminder",
@@ -462,7 +508,7 @@ object FeedEngine {
         Idea(
             "Jenna", "🧠", "Teach Jenna something new",
             "Tell her one thing about you and she will " +
-                "remember it forever.",
+                "remember it for you.",
             "Meri ek baat yaad kar lo, main abhi batata hu. " +
                 "Pehle poochho kya yaad karna hai."
         ),

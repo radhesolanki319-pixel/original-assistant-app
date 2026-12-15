@@ -457,6 +457,11 @@ class CronWorker(
     }
 
     private fun notifyResult(jobId: String, title: String, text: String) {
+        // Bell page ki asal khabar — notification band/
+        // gayab ho jaye toh bhi natija ghanti me milega.
+        com.radhe.assistant.core.NewsStore.add(
+            applicationContext, "⏰", title, text, "main"
+        )
         try {
             val manager = applicationContext
                 .getSystemService(NotificationManager::class.java) ?: return

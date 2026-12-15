@@ -4,4 +4,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="assistant_vault.xml" />
     <exclude domain="sharedpref" path="ui_flags.xml" />
+    <exclude domain="file" path="news.json" />
 </full-backup-content>

@@ -162,6 +162,10 @@ object AutomationEngine {
         text: String,
         openUrl: String? = null
     ) {
+        // Bell page ki asal khabar bhi yahi se judti hai.
+        com.radhe.assistant.core.NewsStore.add(
+            context, "🔔", title, text, "main", openUrl
+        )
         try {
             val ctx = context.applicationContext
             val manager = ctx.getSystemService(

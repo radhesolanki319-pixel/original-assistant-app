@@ -539,6 +539,42 @@ class SettingsStore(context: Context) {
             }
         }
 
+    /**
+     * Feed me user ki apni pasand ke vishay (comma se
+     * alag, zyada se zyada 2). Pehle Feed ka sawal-dabba
+     * dead tha — jawab dene ka raasta hi nahi tha aur
+     * vishay code me pakke the. Khaali = sirf pakke vishay.
+     */
+    var feedTopics: String
+        get() = prefs.getString(KEY_FEED_TOPICS, "") ?: ""
+        set(value) {
+            prefs.edit().putString(
+                KEY_FEED_TOPICS, value.trim().take(160)
+            ).apply()
+        }
+
+    /** Feed sawal-dabba band kiya gaya — restart par wapas nahi. */
+    var feedAskDismissed: Boolean
+        get() = prefs.getBoolean(KEY_FEED_ASK_DISMISSED, false)
+        set(value) {
+            prefs.edit()
+                .putBoolean(KEY_FEED_ASK_DISMISSED, value)
+                .apply()
+        }
+
+    /**
+     * Surprise lifafa kab khula (0 = kabhi nahi). Pehle
+     * khula lifafa restart par phir band ho jata tha aur
+     * card har roz "now" bolta tha.
+     */
+    var surpriseOpenedAt: Long
+        get() = prefs.getLong(KEY_SURPRISE_OPENED_AT, 0L)
+        set(value) {
+            prefs.edit()
+                .putLong(KEY_SURPRISE_OPENED_AT, value)
+                .apply()
+        }
+
     /** Bolne ki raftaar (Voice page slider, 0.5x-1.5x). */
     var voiceSpeed: Float
         get() = prefs.getFloat(KEY_VOICE_SPEED, 1.0f)
@@ -949,6 +985,11 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEGRAM_OFFSET = "telegram_offset"
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"
         private const val KEY_VOICE_REPLY = "voice_reply"
+        private const val KEY_FEED_TOPICS = "feed_topics"
+        private const val KEY_FEED_ASK_DISMISSED =
+            "feed_ask_dismissed"
+        private const val KEY_SURPRISE_OPENED_AT =
+            "surprise_opened_at"
         private const val KEY_VOICE_STYLE = "voice_style"
         private const val KEY_VOICE_SPEED = "voice_speed"
         private val VOICE_STYLES = setOf("warm", "bright", "calm")

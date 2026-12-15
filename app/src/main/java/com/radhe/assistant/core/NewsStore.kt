@@ -1,0 +1,286 @@
+package com.radhe.assistant.core
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Bell page ki asal khabar-store (2026-12-16).
+ *
+ * Pehle ghanti page par 5 namuna khabar (bike service,
+ * photo ready, email...) har baar dikhti thi — asal app
+ * me bhi, laal dot ke saath — kyunki peeche koi store
+ * juda hi nahi tha. Ab jo khabar asal me banti hai
+ * (samay wala kaam pura, subah ka haal, naya build,
+ * Jenna ka pehle-message) wahi yaha judti hai, padhi/
+ * na-padhi haalat restart ke baad bhi bachi rehti hai,
+ * aur khaali ho toh page imaandar khaali dikhta hai.
+ *
+ * Seema: zyada se zyada 50 khabar, title 120 / body 600
+ * akshar. Kharab file StoreGuard se kinare rakhi jati
+ * hai — purani khabar chup-chaap mit-ti nahi. Har
+ * raasta Throwable jaal me: khabar-store fail ho toh
+ * bhi notification/chat par asar nahi.
+ */
+object NewsStore {
+
+    private const val MAX_ITEMS = 50
+    private const val MAX_TITLE = 120
+    private const val MAX_BODY = 600
+    private const val DEDUPE_WINDOW_MS = 6 * 60 * 60_000L
+
+    // Bell dabane par khulne wale page — sirf yahi naam
+    // chalenge, bahar ka likha target kabhi nahi.
+    private val TARGETS = setOf(
+        "main", "feed", "ideas", "goals", "library"
+    )
+
+    data class Item(
+        val id: Long,
+        val icon: String,
+        val title: String,
+        val body: String,
+        val ts: Long,
+        val read: Boolean,
+        val target: String,
+        val url: String = ""
+    )
+
+    private fun file(context: Context): File =
+        File(context.applicationContext.filesDir, "news.json")
+
+    /** Null matlab file hai par kharab — badlav wala
+     *  raasta use khaali maan kar purana nahi mitayega. */
+    @Synchronized
+    private fun loadOrNull(context: Context): List<Item>? = try {
+        val f = file(context)
+        if (!f.exists()) {
+            emptyList()
+        } else {
+            val arr = JSONArray(BoundedRead.fileText(f, 500_000))
+            val parsed = (0 until minOf(arr.length(), MAX_ITEMS))
+                .mapNotNull { i ->
+                    val obj = arr.optJSONObject(i)
+                        ?: return@mapNotNull null
+                    val title = obj.optString("title")
+                        .take(MAX_TITLE)
+                    if (title.isBlank()) {
+                        null
+                    } else {
+                        Item(
+                            id = obj.optLong("id"),
+                            icon = obj.optString("icon")
+                                .take(4).ifBlank { "🔔" },
+                            title = title,
+                            body = obj.optString("body")
+                                .take(MAX_BODY),
+                            ts = obj.optLong("ts"),
+                            read = obj.optBoolean("read"),
+                            target = obj.optString("target")
+                                .takeIf { it in TARGETS }
+                                ?: "main",
+                            url = obj.optString("url")
+                                .take(600)
+                                .takeIf {
+                                    UrlGuard.isPublicHttpUrl(it)
+                                } ?: ""
+                        )
+                    }
+                }
+            // Dohre/khaali id theek karo, warna ek khabar
+            // padhi karne par dusri bhi padhi ho jati thi.
+            val ordered = parsed.sortedByDescending { it.ts }
+            var nextId = ordered.maxOfOrNull { it.id } ?: 0L
+            val seen = mutableSetOf<Long>()
+            ordered.map { item ->
+                if (item.id > 0L && seen.add(item.id)) {
+                    item
+                } else {
+                    nextId = if (nextId >= Long.MAX_VALUE - 1L) {
+                        System.currentTimeMillis()
+                    } else {
+                        nextId + 1L
+                    }
+                    seen.add(nextId)
+                    item.copy(id = nextId)
+                }
+            }
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    @Synchronized
+    private fun loadForChange(context: Context): List<Item>? =
+        loadOrNull(context)
+            ?: if (StoreGuard.quarantine(file(context))) {
+                emptyList()
+            } else {
+                null
+            }
+
+    @Synchronized
+    private fun save(context: Context, items: List<Item>): Boolean =
+        try {
+            val arr = JSONArray()
+            for (item in items.take(MAX_ITEMS)) {
+                arr.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("icon", item.icon)
+                        .put("title", item.title)
+                        .put("body", item.body)
+                        .put("ts", item.ts)
+                        .put("read", item.read)
+                        .put("target", item.target)
+                        .put("url", item.url)
+                )
+            }
+            AtomicWrite.text(file(context), arr.toString())
+        } catch (ignored: Throwable) {
+            false
+        }
+
+    /**
+     * Nayi asal khabar jodo (sabse upar). Wahi title+body
+     * wali khabar pehle se na-padhi padi ho toh dohra
+     * nahi judta — worker do baar uth jaye toh bhi ek hi
+     * khabar dikhegi. Natija: jud gayi ya pehle se thi.
+     */
+    @Synchronized
+    fun add(
+        context: Context,
+        icon: String,
+        title: String,
+        body: String,
+        target: String = "main",
+        url: String? = null
+    ): Boolean = try {
+        // Rahasya jaisi khabar bell/backup me nahi jayegi —
+        // asal natija chat me hai hi, bell sirf ishara karega.
+        val secret = SecretGuard.looksSecret(title + " " + body)
+        val cleanTitle = if (SecretGuard.looksSecret(title)) {
+            "Jenna ki khabar"
+        } else {
+            BoundedRead.takeSafe(title.trim(), MAX_TITLE)
+        }
+        val cleanBody = if (secret) {
+            "Natija chat me hai."
+        } else {
+            BoundedRead.takeSafe(body.trim(), MAX_BODY)
+        }
+        val cleanUrl = url?.trim()?.take(600)
+            ?.takeIf { UrlGuard.isPublicHttpUrl(it) } ?: ""
+        if (cleanTitle.isBlank()) {
+            false
+        } else {
+            val items = loadForChange(context)
+            if (items == null) {
+                false
+            } else if (items.any {
+                    // Dohra rok sirf 6 ghante ki khidki me —
+                    // roz ek jaisa natija aaye toh nayi khabar
+                    // hamesha ke liye nigal nahi jayegi.
+                    !it.read && it.title == cleanTitle &&
+                        it.body == cleanBody &&
+                        System.currentTimeMillis() - it.ts <
+                            DEDUPE_WINDOW_MS
+                }
+            ) {
+                true
+            } else {
+                val now = System.currentTimeMillis()
+                val id = maxOf(
+                    now,
+                    (items.maxOfOrNull { it.id } ?: 0L) + 1L
+                )
+                save(
+                    context,
+                    listOf(
+                        Item(
+                            id = id,
+                            icon = icon.trim().take(4)
+                                .ifBlank { "🔔" },
+                            title = cleanTitle,
+                            body = cleanBody,
+                            ts = now,
+                            read = false,
+                            target = target.takeIf {
+                                it in TARGETS
+                            } ?: "main",
+                            url = cleanUrl
+                        )
+                    ) + items
+                )
+            }
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    /** Bell page ke liye asal suchi JSON me (nayi pehle). */
+    @Synchronized
+    fun listJson(context: Context): String = try {
+        val items = loadOrNull(context) ?: emptyList()
+        val arr = JSONArray()
+        for (item in items) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id.toString())
+                    .put("icon", item.icon)
+                    .put("title", item.title)
+                    .put("body", item.body)
+                    .put("ts", item.ts)
+                    .put("read", item.read)
+                    .put("target", item.target)
+                    .put("url", item.url)
+            )
+        }
+        arr.toString()
+    } catch (ignored: Throwable) {
+        "[]"
+    }
+
+    /** Ek khabar padhi karo; natija taaza suchi ya khaali. */
+    @Synchronized
+    fun markRead(context: Context, id: Long): String = try {
+        val items = loadForChange(context)
+        if (items == null || items.none { it.id == id }) {
+            ""
+        } else if (save(
+                context,
+                items.map {
+                    if (it.id == id) it.copy(read = true) else it
+                }
+            )
+        ) {
+            listJson(context)
+        } else {
+            ""
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+
+    /** Saari khabar padhi karo; natija taaza suchi ya khaali. */
+    @Synchronized
+    fun markAllRead(context: Context): String = try {
+        val items = loadForChange(context)
+        if (items == null) {
+            ""
+        } else if (items.all { it.read }) {
+            listJson(context)
+        } else if (save(
+                context,
+                items.map { it.copy(read = true) }
+            )
+        ) {
+            listJson(context)
+        } else {
+            ""
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+}

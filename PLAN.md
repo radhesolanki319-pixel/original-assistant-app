@@ -9229,3 +9229,72 @@ data jaanch.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§224 fix agle bade
 build me jayenge.
+
+## 225. Asal khabar-store (bell) + Feed namuna-leak/feedask/surprise theek (2026-12-16 00:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(Feed namuna + bell khabar-store), pakke bug code se
+jaanch kar theek kiye. §224 ka bell daawa asal me galat
+tha: namuna khabar bina shart bhari thi, khaali-wala
+raasta kabhi chalta hi nahi tha — asal app me 5 jhoothi
+khabar + laal dot har baar dikhte the. Woh is run me
+asal me theek hua.
+
+- **Asal khabar-store:** naya core/NewsStore (news.json,
+  zyada se zyada 50, atomic, kharab file quarantine,
+  target whitelist, samay-kram). Samay wala kaam pura,
+  subah ka haal, naya build aur Jenna ka pehle-message
+  ab bell me bhi judte hain — notification band/gayab
+  ho toh bhi khabar bachi rehti hai. Padhi haalat file
+  me, restart ke baad bhi; likhna fail ho toh dot
+  jhootha band nahi hota. Dohra rok sirf 6 ghante ki
+  khidki me (roz ek jaisa natija nigla nahi jayega).
+  Rahasya jaisi khabar bell me nahi ("Natija chat me
+  hai"), news.json cloud backup se bahar. Naye build
+  wali khabar dabane par asal download pata khulta hai
+  (UrlGuard jaanch). Khabar text hamesha textContent
+  se — model/bahari text code kabhi nahi banta.
+  onResume par ghanti taaza.
+- **Feed namuna leak band:** brief/Ideas galti wale
+  raaste par namuna (bike service, 65% goal, wishlist
+  sale) wapas dikha dete the — ab khaali ho toh imaandar
+  line/khaali haalat. Brief label sach ("Next reminder",
+  "Today's news"), beet chuka reminder brief me nahi.
+- **Feed khulne par taaza:** pehle sirf page load par
+  refresh hota tha, "Open Feed again" jhooth tha. Ab
+  Feed tab khulte hi cache + stale-jaanch wala refresh.
+  Loading card ka Discuss nakli title chat me bhejta
+  tha — ab wahi pill "Try again" hai. Asal card ke
+  Discuss me ab khabar ka asal link bhi jata hai, body
+  imaandar "Headline from …".
+- **Aadha refresh cache nahi mitata:** ek vishay fail
+  ho toh uski purani asal khabar bachi rehti hai; aadha
+  refresh 30 minute me phir koshish karta hai, 6 ghante
+  "taaza" ka jhooth nahi.
+- **Feedask asal:** sawal-dabba dead tha (div, koi
+  handler nahi, vishay code me pakke). Ab asal input —
+  apne vishay (zyada se zyada 2, sabse upar) likho,
+  save + turant taaza khabar; band karo toh restart par
+  wapas nahi. Rahasya jaisi baat vishay nahi banti.
+- **Surprise yaad + Discuss asal:** khula lifafa restart
+  ke baad bhi khula, "now" jhooth aur dead dots asal
+  app me hate, brief/surprise Discuss asal chat se
+  jude. Ideas ka "remember it forever" vaada hata.
+
+**Jaanch:** saari 89 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars) compile
+— exit 0, 566 classes, error 0, sirf 3 purani warnings.
+HTML script node --check pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): cron prompt chat
+me user-bubble ban kar dikhta hai (saaf-chat ke khilaf),
+AssistantService fail-khabar bell me nahi, Like button
+asal haalat nahi rakhta, Ideas dots dabane par pura
+kaam shuru, kharab news.json par "koi khabar nahi"
+ka jhooth (quarantine agle badlav par).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§225 fix agle bade
+build me jayenge.

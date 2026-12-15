@@ -490,7 +490,8 @@
                 color:inherit; font-size:19px; line-height:1; padding:2px; opacity:.75; }
   .feedaskrow { display:flex; gap:10px; align-items:center; margin-top:14px; }
   .feedaskinput { flex:1; min-width:0; border-radius:999px; padding:12px 17px; font-size:14.5px;
-                  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+                  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+                  border:none; outline:none; font-family:inherit; }
   .d3 .feedaskinput { background:rgba(0,0,0,.28); color:#a9bedd; }
   .d5 .feedaskinput { background:#17171a; color:#9a9aa0; }
   .feedaskgo { width:40px; height:40px; border-radius:50%; border:none; cursor:pointer; flex:none;
@@ -3242,7 +3243,7 @@
           </div></div>
           <div class="feedask"><button class="x" type="button" aria-label="Close">&times;</button>
             <div class="q"><span class="spark">&#10024;</span><span>What do you want to see more of in your feed?</span></div>
-            <div class="feedaskrow"><div class="feedaskinput">What do you want to see more of&hellip;</div><button class="feedaskgo" type="button" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>
+            <div class="feedaskrow"><input class="feedaskinput" type="text" placeholder="What do you want to see more of&hellip;" aria-label="Feed topics"><button class="feedaskgo" type="button" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>
           </div>
           <div class="post"><div class="posticon">&#129302;</div><div class="postbody">
             <div class="posthead"><h3>Jenna can now remember what matters to you</h3><span class="postmeta">1h<button class="postdots" type="button" aria-label="More options">&bull;&bull;&bull;</button></span></div><p>Tell Jenna once and she keeps it in <a href="#">memory</a> &mdash; your likes, your plans and the small things, ready whenever you ask.</p>
@@ -3520,6 +3521,9 @@
       });
       if (name === 'goals' && window.__jennaRefreshGoals) {
         try { window.__jennaRefreshGoals(); } catch (err) {}
+      }
+      if (name === 'feed' && window.__jennaRefreshFeed) {
+        try { window.__jennaRefreshFeed(); } catch (err) {}
       }
     }
     phone.querySelectorAll('.bottomtab').forEach(function (t) {
@@ -5514,6 +5518,7 @@
     function feedTimeLabel(ts) {
       if (!ts) return '';
       var diff = Date.now() - ts;
+      if (diff < 0) return '';
       if (diff < 3600000) return 'now';
       if (diff < 86400000) return Math.floor(diff / 3600000) + 'h';
       return Math.floor(diff / 86400000) + 'd';
@@ -5541,14 +5546,21 @@
       var discuss = document.createElement('button');
       discuss.className = 'discusspill';
       discuss.type = 'button';
-      discuss.textContent = 'Discuss';
+      discuss.textContent = item.loading ? 'Try again' : 'Discuss';
       discuss.addEventListener('click', function (e) {
         e.stopPropagation();
+        if (item.loading) {
+          if (window.__jennaRefreshFeed) {
+            window.__jennaRefreshFeed();
+          }
+          return;
+        }
         showPage('main');
-        sendMessage('Is khabar ko aasan shabdon me samjhao, ' +
-          'aur batao mere kaam ki baat kya hai: ' +
-          (item.title || '') +
-          (item.source ? ' (' + item.source + ')' : ''));
+        sendMessage('Is khabar ko padh kar aasan shabdon ' +
+          'me samjhao, aur batao mere kaam ki baat kya ' +
+          'hai: ' + (item.title || '') +
+          (item.source ? ' (' + item.source + ')' : '') +
+          (item.url ? ' ' + item.url : ''));
       });
       foot.appendChild(discuss);
       body.appendChild(head); body.appendChild(p);
@@ -5577,16 +5589,21 @@
           var gt = briefBox.querySelector('.morningtime');
           if (gt) gt.textContent = now.toLocaleTimeString(
             'en-IN', { hour: 'numeric', minute: '2-digit' });
+          /* Galti wale raaste par bhi namuna (bike service,
+             65% goal) wapas nahi aayega — khaali ho toh
+             imaandar line hi lagegi. */
           var rows = briefBox.querySelectorAll('.morningrow p');
-          if (rows[0] && brief.reminder) {
-            rows[0].textContent = brief.reminder;
-          }
-          if (rows[1] && brief.goal) {
-            rows[1].textContent = brief.goal;
-          }
-          if (rows[2] && brief.news) {
-            rows[2].textContent = brief.news;
-          }
+          if (rows[0]) rows[0].textContent = brief.reminder ||
+            'No reminder set. Tell Jenna in chat and it ' +
+            'will show up here.';
+          if (rows[1]) rows[1].textContent = brief.goal ||
+            'No goal yet. Tell Jenna your goal and she ' +
+            'will track it with you.';
+          if (rows[2]) rows[2].textContent = brief.news ||
+            'Today\u2019s news is loading.';
+          var labels = briefBox.querySelectorAll('.rlabel');
+          if (labels[0]) labels[0].textContent = 'Next reminder';
+          if (labels[2]) labels[2].textContent = 'Today\u2019s news';
           var bar = briefBox.querySelector('.morningbar');
           if (bar) bar.style.display = 'none';
         }
@@ -5606,10 +5623,9 @@
             scroll.appendChild(makeFeedPost({
               icon: '📰',
               title: 'Today\u2019s news is loading',
-              body: 'Jenna is bringing fresh AI, Android, ' +
-                'BGMI and Hermes news. Open Feed again ' +
-                'in a moment.',
-              ts: Date.now()
+              body: 'Jenna is bringing fresh news for you. ' +
+                'Tap Try again in a moment.',
+              loading: true
             }));
           }
         }
@@ -5617,8 +5633,7 @@
            Ek dabane par wahi kaam chat me shuru. */
         var ideasScroll = phone.querySelector(
           '[data-page="ideas"] .ideasscroll');
-        if (ideasScroll && Array.isArray(data.ideas) &&
-            data.ideas.length) {
+        if (ideasScroll && Array.isArray(data.ideas)) {
           ideasScroll.querySelectorAll(
             '.ideasection, .idearow')
             .forEach(function (el) { el.remove(); });
@@ -5657,19 +5672,132 @@
             });
             ideasScroll.appendChild(row);
           });
+          if (!data.ideas.length) {
+            var emptyIdea = document.createElement('div');
+            emptyIdea.className = 'ideassub2';
+            emptyIdea.textContent =
+              'Abhi koi sujhav nahi hai. Chat me Jenna se ' +
+              'baat karo, sujhav yaha aayenge.';
+            ideasScroll.appendChild(emptyIdea);
+          }
         }
         return 1;
       } catch (e) { return 0; }
     };
     /* Page khulte hi cache wala asal data, phir peeche
-       taaza khabar (app __jennaFeed se wapas bhejega). */
-    if (window.JennaBridge && JennaBridge.feedData) {
+       taaza khabar (app __jennaFeed se wapas bhejega).
+       Feed dobara khulne par bhi yahi chalega — pehle
+       "Open Feed again" kehne ke bawjud khulne par kuch
+       taaza hota hi nahi tha. Stale-jaanch bridge me hai,
+       isliye faltu net nahi lagta. */
+    window.__jennaRefreshFeed = function () {
+      if (!(window.JennaBridge && JennaBridge.feedData)) return;
       try { window.__jennaFeed(JennaBridge.feedData()); }
       catch (e) {}
       try {
         if (JennaBridge.refreshFeed) JennaBridge.refreshFeed();
       } catch (e) {}
-    }
+    };
+    window.__jennaRefreshFeed();
+    /* Feed sawal-dabba asal: vishay likho, save hoga aur
+       khabar unhi vishayon se aayegi. Band karo toh
+       restart par wapas nahi aayega. Bina bridge namuna
+       dabba waisa hi rahega. */
+    (function () {
+      var ask = phone.querySelector('.feedask');
+      if (!ask || !(window.JennaBridge &&
+          JennaBridge.setFeedTopics)) return;
+      var input = ask.querySelector('.feedaskinput');
+      var go = ask.querySelector('.feedaskgo');
+      var close = ask.querySelector('.x');
+      try {
+        if (JennaBridge.feedAskDismissed &&
+            JennaBridge.feedAskDismissed()) {
+          ask.style.display = 'none';
+          return;
+        }
+        if (input && JennaBridge.feedTopics) {
+          input.value = JennaBridge.feedTopics() || '';
+        }
+      } catch (e) {}
+      function saveTopics() {
+        if (!input) return;
+        var value = input.value.trim();
+        try {
+          if (JennaBridge.setFeedTopics(value)) {
+            input.value = value;
+            input.blur();
+          }
+        } catch (e) {}
+      }
+      if (go) go.addEventListener('click', function (e) {
+        e.stopPropagation(); saveTopics();
+      });
+      if (input) input.addEventListener('keydown',
+        function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault(); saveTopics();
+          }
+        });
+      if (close) close.addEventListener('click',
+        function (e) {
+          e.stopPropagation();
+          try {
+            if (JennaBridge.dismissFeedAsk &&
+                JennaBridge.dismissFeedAsk()) {
+              ask.style.display = 'none';
+            }
+          } catch (err) {}
+        });
+    })();
+    /* Brief/Surprise ke Discuss asal chat se jude; surprise
+       ka "now" jhooth aur dead dots asal app me hate. */
+    (function () {
+      if (!(window.JennaBridge && JennaBridge.send)) return;
+      var briefBox = phone.querySelector('.morningbrief');
+      if (briefBox) {
+        var briefDiscuss =
+          briefBox.querySelector('.discusspill');
+        if (briefDiscuss) {
+          briefDiscuss.addEventListener('click',
+            function (e) {
+              e.stopPropagation();
+              var parts = [];
+              briefBox.querySelectorAll('.morningrow p')
+                .forEach(function (row) {
+                  if (row.textContent.trim()) {
+                    parts.push(row.textContent.trim());
+                  }
+                });
+              showPage('main');
+              sendMessage('Mere aaj ke haal par baat ' +
+                'karte hain: ' + parts.join(' '));
+            });
+        }
+      }
+      var surprise = phone.querySelector('.feedsurprise');
+      if (surprise) {
+        var meta = surprise.querySelector('.postmeta');
+        if (meta) {
+          meta.childNodes.forEach(function (node) {
+            if (node.nodeType === 3) node.textContent = '';
+          });
+          var dots = meta.querySelector('.postdots');
+          if (dots) dots.style.display = 'none';
+        }
+        var surpriseDiscuss =
+          surprise.querySelector('.discusspill');
+        if (surpriseDiscuss) {
+          surpriseDiscuss.addEventListener('click',
+            function (e) {
+              e.stopPropagation();
+              showPage('main');
+              sendMessage('Tumne mere liye surprise ' +
+                'banaya tha, usi par baat karte hain 😊');
+            });
+        }
+      }
+    })();
     function isShortAsk(text) {
       var t = text.toLowerCase();
       return t.indexOf('chhota karo') > -1 || t.indexOf('chhota kar do') > -1 ||
@@ -7085,6 +7213,12 @@
       if (env) env.addEventListener('click', function (e) {
         e.stopPropagation();
         card.classList.add('opened');
+        try {
+          if (window.JennaBridge &&
+              JennaBridge.markSurpriseOpened) {
+            JennaBridge.markSurpriseOpened();
+          }
+        } catch (err) {}
         scrollChat();
       });
       if (close) close.addEventListener('click', function (e) {
@@ -8439,7 +8573,17 @@
       }, 1900);
     }
 
-    phone.querySelectorAll('.feedsurprise .surprisecard').forEach(wireSurprise);
+    phone.querySelectorAll('.feedsurprise .surprisecard').forEach(function (card) {
+      wireSurprise(card);
+      /* Khula lifafa restart ke baad bhi khula dikhega. */
+      try {
+        if (window.JennaBridge &&
+            JennaBridge.surpriseOpenedAt &&
+            JennaBridge.surpriseOpenedAt() !== '0') {
+          card.classList.add('opened');
+        }
+      } catch (e) {}
+    });
     if (location.hash === '#pin') {
       document.body.classList.add('noanim');
       setTimeout(function () { sendMessage('Kal bike service hai, 8 baje nikalna hai'); }, 350);
@@ -9362,61 +9506,164 @@
     })();
 
 
-    /* Notifications — ghanti se khabar page */
+    /* Notifications — ghanti se khabar page. Asal app me
+       khabar peeche ke asal store se aati hai (samay wala
+       kaam, subah haal, naya build, pehle-message); namuna
+       khabar sirf bina-bridge design me dikhti hai. Khabar
+       ka text hamesha textContent se lagta hai — model/
+       bahari text code ki tarah kabhi nahi chalta. */
     (function () {
       var bellBtn = phone.querySelector('.bellbtn');
       if (!bellBtn) return;
-      var items = [
-        ['\u{1F514}', 'Reminder', 'Bike service tomorrow at 8:30 AM. Leave by 8:00.', '10m', true, 'main'],
-        ['\u{1F3AF}', 'Goal complete', 'Morning walk goal done \u2014 7 days in a row.', '40m', true, 'goals'],
-        ['\u{1F4F8}', 'Photo ready', 'Your new photo is made and saved in Library.', '1h', true, 'library'],
-        ['\u2709\uFE0F', 'New email', 'One new email is waiting for you.', '2h', true, 'main'],
-        ['\u{1F4A1}', 'New idea for you', 'A fresh idea is waiting in Ideas.', 'Yesterday', false, 'ideas']
+      var realApp = !!(window.JennaBridge &&
+        JennaBridge.newsData);
+      var sample = [
+        { icon: '\u{1F514}', title: 'Reminder', body: 'Bike service tomorrow at 8:30 AM. Leave by 8:00.', time: '10m', read: false, target: 'main' },
+        { icon: '\u{1F3AF}', title: 'Goal complete', body: 'Morning walk goal done \u2014 7 days in a row.', time: '40m', read: false, target: 'goals' },
+        { icon: '\u{1F4F8}', title: 'Photo ready', body: 'Your new photo is made and saved in Library.', time: '1h', read: false, target: 'library' },
+        { icon: '\u2709\uFE0F', title: 'New email', body: 'One new email is waiting for you.', time: '2h', read: false, target: 'main' },
+        { icon: '\u{1F4A1}', title: 'New idea for you', body: 'A fresh idea is waiting in Ideas.', time: 'Yesterday', read: true, target: 'ideas' }
       ];
+      var items = realApp ? [] : sample;
       var page = document.createElement('div');
-      page.className = 'notifpage'; page.setAttribute('aria-hidden', 'true');
-      var rows = items.length ? items.map(function (it) {
-        return '<button class="notifitem' + (it[4] ? '' : ' read') + '" type="button" data-target="' + it[5] + '">' +
-          '<span class="powicon">' + it[0] + '</span>' +
-          '<span class="powtext"><h3>' + it[1] + '</h3><p>' + it[2] + '</p></span>' +
-          '<span class="notifmeta"><span class="notiftime">' + it[3] + '</span><span class="notifdot"></span></span></button>';
-      }).join('') : '<div class="connempty">Abhi koi khabar nahi hai.</div>';
+      page.className = 'notifpage';
+      page.setAttribute('aria-hidden', 'true');
       page.innerHTML =
         '<div class="sethead">' +
           '<button class="backbtn notifback" type="button" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>' +
           '<div class="powtitle">Notifications</div>' +
         '</div>' +
         '<div class="powsub">Jenna ki khabar, sab ek jagah.</div>' +
-        '<div class="notifscroll"><div class="notifgroup">' + rows + '</div>' +
+        '<div class="notifscroll"><div class="notifgroup"></div>' +
         '<button class="notifallbtn" type="button">Mark all as read</button></div>';
       phone.appendChild(page);
+      var group = page.querySelector('.notifgroup');
       var allBtn = page.querySelector('.notifallbtn');
-      function syncBell() {
-        var unread = page.querySelectorAll('.notifitem:not(.read)').length;
-        bellBtn.classList.toggle('hasnew', unread > 0);
-        bellBtn.setAttribute('aria-label', unread > 0 ? 'Notifications, ' + unread + ' new' : 'Notifications');
-        allBtn.textContent = unread > 0 ? 'Mark all as read' : 'All caught up';
-        allBtn.classList.toggle('done', unread === 0);
+      function timeLabel(ts) {
+        var diff = Date.now() - (ts || 0);
+        if (!ts || diff < 0) return '';
+        var mins = Math.floor(diff / 60000);
+        if (mins < 1) return 'now';
+        if (mins < 60) return mins + 'm';
+        var hours = Math.floor(mins / 60);
+        if (hours < 24) return hours + 'h';
+        var days = Math.floor(hours / 24);
+        if (days === 1) return 'Yesterday';
+        if (days < 7) return days + 'd';
+        return new Date(ts).toLocaleDateString('en-IN',
+          { day: 'numeric', month: 'short' });
       }
-      function openNotif() { closeMenu(); page.classList.add('open'); page.setAttribute('aria-hidden', 'false'); }
-      function closeNotif() { page.classList.remove('open'); page.setAttribute('aria-hidden', 'true'); }
-      bellBtn.addEventListener('click', function (e) { e.stopPropagation(); openNotif(); });
-      page.querySelector('.notifback').addEventListener('click', function (e) {
-        e.stopPropagation(); closeNotif(); showPage('main');
-      });
-      page.querySelectorAll('.notifitem').forEach(function (row) {
-        row.addEventListener('click', function (e) {
-          e.stopPropagation();
-          row.classList.add('read'); syncBell(); closeNotif();
-          showPage(row.getAttribute('data-target') || 'main');
+      function syncBell() {
+        var unread = items.filter(function (it) {
+          return !it.read;
+        }).length;
+        bellBtn.classList.toggle('hasnew', unread > 0);
+        bellBtn.setAttribute('aria-label', unread > 0 ?
+          'Notifications, ' + unread + ' new' :
+          'Notifications');
+        allBtn.textContent = unread > 0 ?
+          'Mark all as read' : 'All caught up';
+        allBtn.classList.toggle('done', unread === 0);
+        allBtn.style.display = items.length ? '' : 'none';
+      }
+      function render() {
+        group.innerHTML = '';
+        if (!items.length) {
+          var empty = document.createElement('div');
+          empty.className = 'connempty';
+          empty.textContent = 'Abhi koi khabar nahi hai.';
+          group.appendChild(empty);
+        }
+        items.forEach(function (it) {
+          var row = document.createElement('button');
+          row.className = 'notifitem' + (it.read ? ' read' : '');
+          row.type = 'button';
+          var icon = document.createElement('span');
+          icon.className = 'powicon';
+          icon.textContent = it.icon || '\u{1F514}';
+          var text = document.createElement('span');
+          text.className = 'powtext';
+          var h = document.createElement('h3');
+          h.textContent = it.title || '';
+          var para = document.createElement('p');
+          para.textContent = it.body || '';
+          text.appendChild(h); text.appendChild(para);
+          var meta = document.createElement('span');
+          meta.className = 'notifmeta';
+          var time = document.createElement('span');
+          time.className = 'notiftime';
+          time.textContent = it.time || timeLabel(it.ts);
+          var dot = document.createElement('span');
+          dot.className = 'notifdot';
+          meta.appendChild(time); meta.appendChild(dot);
+          row.appendChild(icon); row.appendChild(text);
+          row.appendChild(meta);
+          row.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (realApp && it.id && JennaBridge.markNewsRead) {
+              try {
+                var fresh = JennaBridge.markNewsRead(
+                  String(it.id));
+                /* Likhna pakka ho tabhi padhi dikhegi —
+                   fail par dot jhootha band nahi hoga. */
+                if (fresh) items = JSON.parse(fresh);
+              } catch (err) {}
+            } else {
+              it.read = true;
+            }
+            render(); closeNotif();
+            if (it.url && realApp && JennaBridge.openNewsUrl) {
+              try {
+                if (JennaBridge.openNewsUrl(it.url)) return;
+              } catch (err) {}
+            }
+            var targets = ['main', 'feed', 'ideas',
+              'goals', 'library'];
+            showPage(targets.indexOf(it.target) > -1 ?
+              it.target : 'main');
+          });
+          group.appendChild(row);
         });
+        syncBell();
+      }
+      function refreshNews() {
+        if (!realApp) { render(); return; }
+        try {
+          var parsed = JSON.parse(JennaBridge.newsData());
+          if (Array.isArray(parsed)) items = parsed;
+        } catch (e) {}
+        render();
+      }
+      window.__jennaSyncNews = refreshNews;
+      function openNotif() {
+        closeMenu(); refreshNews();
+        page.classList.add('open');
+        page.setAttribute('aria-hidden', 'false');
+      }
+      function closeNotif() {
+        page.classList.remove('open');
+        page.setAttribute('aria-hidden', 'true');
+      }
+      bellBtn.addEventListener('click', function (e) {
+        e.stopPropagation(); openNotif();
       });
+      page.querySelector('.notifback').addEventListener(
+        'click', function (e) {
+          e.stopPropagation(); closeNotif(); showPage('main');
+        });
       allBtn.addEventListener('click', function (e) {
         e.stopPropagation();
-        page.querySelectorAll('.notifitem').forEach(function (row) { row.classList.add('read'); });
-        syncBell();
+        if (realApp && JennaBridge.markAllNewsRead) {
+          try {
+            var fresh = JennaBridge.markAllNewsRead();
+            if (fresh) items = JSON.parse(fresh);
+          } catch (err) {}
+        } else {
+          items.forEach(function (it) { it.read = true; });
+        }
+        render();
       });
-      syncBell();
+      refreshNews();
       if (location.hash === '#notif') openNotif();
     })();
 

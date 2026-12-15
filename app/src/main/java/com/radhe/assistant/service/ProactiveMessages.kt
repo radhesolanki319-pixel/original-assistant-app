@@ -244,6 +244,9 @@ object ProactiveMessages {
     }
 
     private fun notify(context: Context, message: String) {
+        com.radhe.assistant.core.NewsStore.add(
+            context, "💬", "Jenna", message, "main"
+        )
         try {
             val manager = context.getSystemService(
                 NotificationManager::class.java
