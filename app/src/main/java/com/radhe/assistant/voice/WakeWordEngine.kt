@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.NewsStore
 import com.radhe.assistant.ui.JennaActivity
 import com.radhe.assistant.ui.ChatActivity
 
@@ -41,6 +42,31 @@ object WakeWordEngine {
     private var appContext: Context? = null
     private var errorStreak = 0
 
+    // Imaandar haalat: "listening" sirf iraada hai, asal
+    // saboot onReadyForSpeech / onResults / no-match jawab
+    // hai. Pehle atki hui seva bhi "sun raha hai" dikhti
+    // thi aur refresh() bhi use jaga nahi pata tha.
+    @Volatile
+    private var lastReadyAtMs = 0L
+
+    @Volatile
+    private var lastAttemptAtMs = 0L
+
+    @Volatile
+    private var failStreak = 0
+
+    @Volatile
+    private var firstFailAtMs = 0L
+
+    @Volatile
+    private var deadReason: String? = null
+
+    @Volatile
+    private var generation = 0
+
+    private var sessionSeq = 0
+    private var readySeq = 0
+
     @Volatile
     private var pausedUntilMs = 0L
 
@@ -53,14 +79,36 @@ object WakeWordEngine {
 
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
+        val now = System.currentTimeMillis()
         when {
             !settings.wakeWordEnabled ->
                 "Wake word: band (Settings se chalu karo)"
             !hasMicPermission(context) ->
                 "Wake word: mic anumati baki hai"
+            listening && now < pausedUntilMs ->
+                "Wake word: thodi der ruka hai " +
+                    "(mic/awaaz ke kaaran)"
+            listening && failStreak >= 3 ->
+                "Wake word: sun nahi pa raha — " +
+                    (deadReason ?: "lagatar galti") +
+                    ". Jenna khol kar dekho."
+            listening && now - lastReadyAtMs < 120_000L ->
+                "Wake word: sun raha hai — " +
+                    "\"${settings.wakePhraseOrDefault()}\" bolo"
+            listening && now - lastAttemptAtMs < 20_000L ->
+                "Wake word: chalu hai, sunna shuru ho raha hai"
             listening ->
-                "Wake word: sun raha hai — \"${settings.wakePhraseOrDefault()}\" bolo"
-            else -> "Wake word: chalu hai, sunna shuru ho raha hai"
+                "Wake word: sun nahi pa raha — " +
+                    "seva jawab nahi de rahi. " +
+                    "Jenna khol kar dekho."
+            deadReason != null ->
+                "Wake word: chalu hai par band pada hai — " +
+                    deadReason
+            now - lastAttemptAtMs < 20_000L ->
+                "Wake word: chalu hai, sunna shuru ho raha hai"
+            else ->
+                "Wake word: chalu hai par band pada hai — " +
+                    "Jenna dobara kholo"
         }
     } catch (ignored: Throwable) {
         "Wake word: haal nahi mila"
@@ -70,6 +118,7 @@ object WakeWordEngine {
     fun refresh(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
+        generation++
         main.post {
             try {
                 val settings = AssistantApp.from(ctx).settings
@@ -84,9 +133,13 @@ object WakeWordEngine {
     }
 
     fun stop() {
+        // Service band hone par band karo, par beech me
+        // refresh() aa gaya ho (service phir uth gayi)
+        // toh naya chalu engine mat maro.
+        val gen = generation
         main.post {
             try {
-                stopLocked()
+                if (gen == generation) stopLocked()
             } catch (ignored: Throwable) {
             }
         }
@@ -94,29 +147,80 @@ object WakeWordEngine {
 
     /** Kuch der chup — chat ka mic / apni awaaz khud ko na jagaye. */
     fun pauseFor(ms: Long) {
-        pausedUntilMs = System.currentTimeMillis() + ms
+        // Band ho toh viram yaad mat rakho: baad me chalu
+        // karne par engine "sun raha" dikhta par behra
+        // rehta tha. Chalu viram kabhi chhota bhi nahi hoga.
+        if (!listening) return
+        val until = System.currentTimeMillis() + ms
+        if (until > pausedUntilMs) pausedUntilMs = until
+        val remaining =
+            pausedUntilMs - System.currentTimeMillis()
         main.post {
             try {
                 recognizer?.cancel()
             } catch (ignored: Throwable) {
             }
-            scheduleRestart(ms)
+            scheduleRestart(remaining)
         }
     }
 
     private fun startLocked(ctx: Context) {
-        if (listening) return
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) return
-        val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(ctx)
-            .also { recognizer = it }
-        rec.setRecognitionListener(listener)
+        if (listening) {
+            // Atka hua engine refresh se jage: lambi der se
+            // na taiyaari ka saboot, na nayi koshish, aur
+            // viram bhi nahi — recognizer naya bana kar suno.
+            val now = System.currentTimeMillis()
+            if (now >= pausedUntilMs &&
+                now - lastReadyAtMs > 45_000L &&
+                now - lastAttemptAtMs > 30_000L
+            ) {
+                recreateLocked(ctx)
+                beginListen()
+            }
+            return
+        }
+        lastAttemptAtMs = System.currentTimeMillis()
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+            deadReason = "phone par sunne wali seva nahi hai"
+            bellDead(ctx)
+            return
+        }
+        try {
+            val rec = recognizer
+                ?: SpeechRecognizer.createSpeechRecognizer(ctx)
+                    .also { recognizer = it }
+            rec.setRecognitionListener(listener)
+        } catch (ignored: Throwable) {
+            recognizer = null
+            deadReason = "sunne wali seva shuru nahi hui"
+            bellDead(ctx)
+            return
+        }
         listening = true
         beginListen()
     }
 
-    private fun stopLocked() {
+    private fun recreateLocked(ctx: Context) {
+        try {
+            recognizer?.cancel()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            recognizer?.destroy()
+        } catch (ignored: Throwable) {
+        }
+        recognizer = try {
+            SpeechRecognizer.createSpeechRecognizer(ctx)
+                .also { it.setRecognitionListener(listener) }
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+
+    private fun stopLocked(keepReason: Boolean = false) {
         listening = false
         main.removeCallbacksAndMessages(RESTART_TOKEN)
+        main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
         try {
             recognizer?.cancel()
         } catch (ignored: Throwable) {
@@ -126,6 +230,59 @@ object WakeWordEngine {
         } catch (ignored: Throwable) {
         }
         recognizer = null
+        if (!keepReason) {
+            deadReason = null
+            failStreak = 0
+            firstFailAtMs = 0L
+            errorStreak = 0
+        }
+    }
+
+    /** Seva asal me zinda hai — taiyaari/natija/no-match saboot. */
+    private fun markAlive() {
+        val wasFailing = failStreak > 0 || deadReason != null
+        lastReadyAtMs = System.currentTimeMillis()
+        readySeq = sessionSeq
+        failStreak = 0
+        firstFailAtMs = 0L
+        errorStreak = 0
+        deadReason = null
+        if (wasFailing) {
+            appContext?.let {
+                NewsStore.clearThrottle(it, "wake_word_dead")
+            }
+        }
+    }
+
+    private fun noteFail(reason: String) {
+        val now = System.currentTimeMillis()
+        if (failStreak == 0) firstFailAtMs = now
+        failStreak++
+        deadReason = reason
+        // Atki hui seva wahi recognizer baar-baar ghumane
+        // se nahi sudhregi — har teesri galti par naya.
+        if (failStreak % 3 == 0) {
+            appContext?.let { recreateLocked(it) }
+        }
+        if (failStreak >= 5 && now - firstFailAtMs >= 60_000L) {
+            appContext?.let { bellDead(it) }
+        }
+    }
+
+    private fun bellDead(ctx: Context) {
+        try {
+            NewsStore.addThrottled(
+                ctx,
+                "wake_word_dead",
+                "🔔",
+                "Wake word sun nahi pa raha",
+                "Naam lekar jagana abhi kaam nahi kar " +
+                    "raha. Settings me wake word band-" +
+                    "chalu karke dekho, mic anumati bhi " +
+                    "jaancho."
+            )
+        } catch (ignored: Throwable) {
+        }
     }
 
     private fun beginListen() {
@@ -144,8 +301,40 @@ object WakeWordEngine {
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             }
+            lastAttemptAtMs = System.currentTimeMillis()
+            val seq = ++sessionSeq
             recognizer?.startListening(intent)
+            // Session rakhwala: 30 second me taiyaari ka
+            // saboot na mile toh seva chup-chaap mari hui
+            // hai (mic kisi aur ke paas, seva gir gayi) —
+            // pehle koi restart hi nahi lagta tha aur
+            // haal hamesha "sun raha hai" rehta tha.
+            main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
+            main.postAtTime(
+                {
+                    try {
+                        if (listening && seq == sessionSeq &&
+                            readySeq < seq &&
+                            System.currentTimeMillis() >=
+                            pausedUntilMs
+                        ) {
+                            noteFail(
+                                "sunne wali seva jawab " +
+                                    "nahi de rahi"
+                            )
+                            appContext?.let {
+                                recreateLocked(it)
+                            }
+                            beginListen()
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                },
+                WATCHDOG_TOKEN,
+                android.os.SystemClock.uptimeMillis() + 30_000L
+            )
         } catch (ignored: Throwable) {
+            noteFail("sunne wali seva shuru nahi hui")
             scheduleRestart(backoffMs())
         }
     }
@@ -172,7 +361,7 @@ object WakeWordEngine {
                 val heard = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     .orEmpty()
-                errorStreak = 0
+                markAlive()
                 val ctx = appContext
                 if (ctx != null) {
                     for (text in heard) {
@@ -191,22 +380,56 @@ object WakeWordEngine {
         override fun onError(error: Int) {
             try {
                 when (error) {
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                        stopLocked()
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                        scheduleRestart(3_000L)
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        deadReason = "mic anumati nahi mili"
+                        stopLocked(keepReason = true)
+                    }
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        errorStreak = 0
+                        // Seva ne jawab diya, bas kuch suna
+                        // nahi — yeh zinda hone ka saboot hai.
+                        markAlive()
                         scheduleRestart(600L)
                     }
-                    else -> scheduleRestart(backoffMs())
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                        noteFail("mic kisi aur kaam me hai")
+                        scheduleRestart(3_000L)
+                    }
+                    else -> {
+                        // Pakki galtiyaan (internet nahi,
+                        // Hindi pack nahi, mic band) pehle
+                        // hamesha ke liye backoff me ghumti
+                        // thi aur haal "sun raha hai" rehta
+                        // tha. Ab wajah + bell dono imaandar.
+                        noteFail(
+                            when (error) {
+                                SpeechRecognizer.ERROR_NETWORK,
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                                SpeechRecognizer.ERROR_SERVER,
+                                SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
+                                    "internet/seva nahi mil rahi"
+                                SpeechRecognizer.ERROR_AUDIO ->
+                                    "mic se awaaz nahi aa rahi"
+                                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                                    "Hindi sunne ka pack nahi hai"
+                                else ->
+                                    "sunne wali seva atki hai"
+                            }
+                        )
+                        scheduleRestart(backoffMs())
+                    }
                 }
             } catch (ignored: Throwable) {
             }
         }
 
-        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onReadyForSpeech(params: Bundle?) {
+            try {
+                markAlive()
+            } catch (ignored: Throwable) {
+            }
+        }
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
@@ -223,10 +446,13 @@ object WakeWordEngine {
         } catch (ignored: Throwable) {
         }
         scheduleRestart(PAUSE_AFTER_WAKE_MS)
-        try {
-            if (command.isBlank()) {
+        if (command.isBlank()) {
+            try {
                 VoiceEngine.speak(ctx, "Haan, bolo")
+            } catch (ignored: Throwable) {
             }
+        }
+        try {
             val intent = Intent(ctx, JennaActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -238,8 +464,26 @@ object WakeWordEngine {
             }
             ctx.startActivity(intent)
         } catch (ignored: Throwable) {
-            // Peeche se screen khulna Android roke toh bhi awaaz
-            // se pata chal gaya; user app khol kar bol sakta hai.
+            // Peeche se screen khulna Android rok de toh
+            // suna hua kaam chup-chaap gayab nahi hoga —
+            // bell me khabar, tap karke Jenna khulegi.
+            try {
+                NewsStore.addThrottled(
+                    ctx,
+                    "wake_open_fail",
+                    "🔔",
+                    "Jenna ne sun liya",
+                    if (command.isBlank()) {
+                        "Screen nahi khul payi. Jenna " +
+                            "khol kar bolo."
+                    } else {
+                        "Tumhara kaam sun liya tha par " +
+                            "screen nahi khuli. Jenna " +
+                            "khol kar phir bolo."
+                    }
+                )
+            } catch (ignored2: Throwable) {
+            }
         }
     }
 
@@ -316,4 +560,5 @@ object WakeWordEngine {
 
     private const val PAUSE_AFTER_WAKE_MS = 20_000L
     private val RESTART_TOKEN = Any()
+    private val WATCHDOG_TOKEN = Any()
 }

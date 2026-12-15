@@ -35,6 +35,7 @@ class JobsActivity : Activity() {
     private lateinit var listBox: LinearLayout
     private lateinit var statusView: TextView
     private var jaanchChalRahi = false
+    private var engineView: TextView? = null
 
     override fun onResume() {
         super.onResume()
@@ -42,6 +43,9 @@ class JobsActivity : Activity() {
         // Peeche chala kaam / chat se laga kaam wapas aane par
         // dikhe — pehle suchi sirf screen banne par banti thi.
         if (::listBox.isInitialized) refresh()
+        // Engine haal (khaas kar wake word) purana snapshot
+        // na rahe — wapas aane par taaza banao.
+        engineView?.let { it.text = engineText() }
     }
 
     override fun onPause() {
@@ -155,7 +159,8 @@ class JobsActivity : Activity() {
             }
         })
 
-        root.addView(engineBox())
+        engineView = engineBox()
+        root.addView(engineView)
 
         val jaanchView = TextView(this).apply {
             textSize = 13f
@@ -198,6 +203,15 @@ class JobsActivity : Activity() {
     }
 
     private fun engineBox(): TextView {
+        return TextView(this).apply {
+            text = engineText()
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(0, 20, 0, 0)
+        }
+    }
+
+    private fun engineText(): String {
         val app = AssistantApp.from(this)
         val token = try {
             app.settings.gatewayToken()
@@ -205,8 +219,7 @@ class JobsActivity : Activity() {
             "(token nahi bana)"
         }
         val haal = if (GatewayServer.running) "chal raha hai" else "band hai"
-        return TextView(this).apply {
-            text = "Engine jaanch\n" +
+        return "Engine jaanch\n" +
                 "Gateway server: $haal — http://127.0.0.1:${GatewayServer.PORT}\n" +
                 "Token: $token\n" +
                 TelegramGateway.statusLine(this@JobsActivity) + "\n" +
@@ -219,10 +232,6 @@ class JobsActivity : Activity() {
                 (if (ScreenControlService.isRunning) "CHALU" else "band") +
                 "\n" +
                 "Model: ${app.settings.model.ifBlank { "(set nahi)" }}"
-            textSize = 13f
-            setTextColor(Theme.textMuted)
-            setPadding(0, 20, 0, 0)
-        }
     }
 
     private fun input(hintText: String): EditText = EditText(this).apply {

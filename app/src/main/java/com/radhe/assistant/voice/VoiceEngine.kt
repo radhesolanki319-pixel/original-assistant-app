@@ -89,6 +89,16 @@ object VoiceEngine {
                     "jaancho (Settings > Text-to-speech)."
             }
             failedAtMs = 0L
+            // Apni awaaz wake recognizer ko na jagaye aur
+            // bolte samay user ki baat bhi na khoye — pehle
+            // sirf jagte samay viram lagta tha, aam jawab
+            // ki awaaz recognizer sun sakta tha.
+            try {
+                WakeWordEngine.pauseFor(
+                    estimateSpeakMs(text) + 1_500L
+                )
+            } catch (ignored: Throwable) {
+            }
             val engine = tts
             if (engine != null && ready.get()) {
                 if (enqueue(engine, text, mood)) {

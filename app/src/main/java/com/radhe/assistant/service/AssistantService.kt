@@ -33,6 +33,9 @@ class AssistantService : Service() {
     @Volatile
     private var watchdogAlive = false
 
+    @Volatile
+    private var foregroundType = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -70,6 +73,7 @@ class AssistantService : Service() {
                             NOTIFICATION_ID, notification, attempt
                         )
                         foreground = true
+                        foregroundType = attempt
                         break
                     } catch (ignored: Throwable) {
                     }
@@ -225,6 +229,15 @@ class AssistantService : Service() {
                     WhatsAppGateway.flushOutboxAsync(appContext)
                 } catch (ignored: Throwable) {
                 }
+                // Wake word bhi rakhwale ke paas: anumati
+                // baad me mili ho, seva baad me aayi ho ya
+                // engine atak gaya ho — har minute refresh
+                // use jaga dega. Pehle band-pada wake app
+                // dobara khulne tak mara rehta tha.
+                try {
+                    WakeWordEngine.refresh(appContext)
+                } catch (ignored: Throwable) {
+                }
                 waitMs = if (allUp) {
                     60_000L
                 } else {
@@ -240,11 +253,56 @@ class AssistantService : Service() {
 
     override fun onDestroy() {
         watchdogAlive = false
+        // Mic foreground seva gayi toh sunna bhi band —
+        // pehle engine bina mic-seva ke chalta rehta tha.
+        try {
+            WakeWordEngine.stop()
+        } catch (ignored: Throwable) {
+        }
         super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Jenna dobara khulne / Settings save par service
+        // yahi aati hai: mic type taaza karo (wake baad me
+        // chalu hua ho toh Android 14 peeche mic band kar
+        // sakta tha) aur wake engine jaga do.
+        try {
+            ensureForegroundType()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            WakeWordEngine.refresh(this)
+        } catch (ignored: Throwable) {
+        }
         return START_STICKY
+    }
+
+    private fun ensureForegroundType() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        var desired = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        try {
+            val settings = AssistantApp.from(this).settings
+            if (settings.wakeWordEnabled &&
+                WakeWordEngine.hasMicPermission(this) &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+            ) {
+                desired = desired or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+        } catch (ignored: Throwable) {
+        }
+        if (desired == foregroundType) return
+        try {
+            createChannel()
+            startForeground(
+                NOTIFICATION_ID, buildNotification(), desired
+            )
+            foregroundType = desired
+        } catch (ignored: Throwable) {
+            // Type na badle toh purani foreground haalat
+            // waisi hi rakho — service girana nahi hai.
+        }
     }
 
     private fun createChannel() {

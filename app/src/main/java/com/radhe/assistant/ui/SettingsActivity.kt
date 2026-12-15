@@ -18,6 +18,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.providers.ModelCatalog
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ProviderProfiles
+import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.voice.WakeWordEngine
 
 /**
@@ -29,9 +30,42 @@ class SettingsActivity : Activity() {
     /** Anumati dabba sirf yeh screen saamne ho tabhi. */
     private val approvalUi = ApprovalUi(this)
 
+    private var wakeStatusView: TextView? = null
+    private var wakeToggleOn: Boolean? = null
+
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
+        updateWakeStatus()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode, permissions, grantResults
+        )
+        // Mic anumati ka jawab aate hi asal haalat dikhao —
+        // pehle mana karne par bhi ON save ho jata tha aur
+        // wajah kahin dikhti hi nahi thi.
+        if (requestCode == 88) updateWakeStatus()
+    }
+
+    private fun updateWakeStatus() {
+        val view = wakeStatusView ?: return
+        try {
+            var line = WakeWordEngine.statusLine(this)
+            val stored =
+                AssistantApp.from(this).settings.wakeWordEnabled
+            val toggle = wakeToggleOn
+            if (toggle != null && toggle != stored) {
+                line += " (badlav Save karne par lagega)"
+            }
+            view.text = line
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onPause() {
@@ -715,6 +749,7 @@ class SettingsActivity : Activity() {
         // Wake word: default band. Chalu karne par mic anumati
         // mangi jayegi. Battery lagegi — saaf likha hai.
         var wakeOn = settings.wakeWordEnabled
+        wakeToggleOn = wakeOn
         val wakeButton = Button(this).apply {
             text = if (wakeOn) "Wake word: ON" else "Wake word: OFF"
             setTextColor(Theme.textPrimary)
@@ -722,7 +757,9 @@ class SettingsActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 wakeOn = !wakeOn
+                wakeToggleOn = wakeOn
                 text = if (wakeOn) "Wake word: ON" else "Wake word: OFF"
+                updateWakeStatus()
                 if (wakeOn && !WakeWordEngine.hasMicPermission(
                         this@SettingsActivity
                     )
@@ -741,6 +778,15 @@ class SettingsActivity : Activity() {
             label("Wake word — say the name to wake (uses battery)")
         )
         advancedBox.addView(wakeButton)
+        // Asal haalat yahi dikhegi — sirf ON/OFF ka jhanda
+        // anumati/seva ki asal sthiti nahi batata tha.
+        wakeStatusView = TextView(this).apply {
+            text = WakeWordEngine.statusLine(this@SettingsActivity)
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(dp(2), dp(6), dp(2), dp(2))
+        }
+        advancedBox.addView(wakeStatusView)
         val wakePhraseField = field(
             "Wake phrase (empty = hey jenna)",
             settings.wakePhrase, secret = false
@@ -963,6 +1009,12 @@ class SettingsActivity : Activity() {
                     settings.skinId = Theme.skins[skinIndex].id
                     Theme.apply(settings.skinId)
                     WakeWordEngine.refresh(this@SettingsActivity)
+                    // Service ko bhi jagao taaki mic type
+                    // wake ke hisaab se taaza ho jaye.
+                    try {
+                        AssistantService.start(this@SettingsActivity)
+                    } catch (ignored: Throwable) {
+                    }
                     // Tijori wale token chup-chaap fail ho sakte
                     // hain — jo likha tha wahi wapas padhkar
                     // milao. Na mile toh "Saved" ka jhooth nahi:

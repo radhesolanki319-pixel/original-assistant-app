@@ -9474,3 +9474,62 @@ overlay design (user faisla + phone proof).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§228 fix agle bade
 build me jayenge.
+
+## 229. Wake word imaandar haalat + Library dots asal (2026-12-16 03:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(wake word + Library dots), pakke bug code se jaanch
+kar theek kiye. §228 ke dono bache point band.
+
+- **Wake "sun raha hai" asal saboot par:** pehle
+  listening jhanda iraada tha — atki seva, pakki galti
+  (internet/Hindi pack/mic band) ya mic kisi aur ke
+  paas ho, haal phir bhi "sun raha hai" aur refresh
+  bhi nahi jagata tha. Ab onReady/natija/no-match hi
+  zinda saboot; 30 second session rakhwala atki seva
+  par recognizer naya banata hai, har teesri galti par
+  bhi naya, lagatar fail (5 + 60 second) par bell
+  khabar (24-ghante throttle, theek hone par saaf).
+  Status imaandar: ruka hai / sun nahi pa raha (wajah)
+  / band pada hai — "shuru ho raha hai" hamesha nahi.
+- **Band-pada wake khud jagega:** service rakhwala har
+  minute wake refresh bhi karta hai (anumati baad me
+  mili ho toh bhi), Jenna khulne/Settings save par
+  onStartCommand mic foreground type taaza karta hai
+  (wake baad me chalu karne par Android 14 peeche mic
+  band kar sakta tha), service band ho toh engine bhi
+  band (naya refresh beech me aaya ho toh nahi marega).
+- **Settings/Jobs haalat taaza:** Settings me wake
+  button ke neeche asal haalat line (Save baki ho toh
+  woh bhi likha), mic anumati ke jawab par taaza;
+  Jobs engine box wapas aane par phir banta hai.
+- **Awaaz khud ko nahi jagayegi:** har boli par wake
+  utni der rukta hai; band haal me viram yaad nahi
+  rehta (chalu karte hi behra nahi), chalu viram
+  chhota nahi hota. Jagna sun liya par screen na
+  khule toh bell khabar, kaam chup-chaap gayab nahi.
+- **Library dots asal:** card ke ••• ka handler hi
+  nahi tha (dead click). Ab wahi sheet look me Open
+  (card wala hi khulna) / Ask Jenna / Not now — sab
+  card par ek delegated handler. Delete/Rename/Share
+  nahi diye, peeche unka asal raasta hai hi nahi.
+  Header ke dead •••/+ bhi jude: + asal New Space
+  sheet, ••• Library sheet (Spaces/Ask Jenna).
+
+**Jaanch:** saari 90 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava jar) compile — exit 0, 849 classes, sirf
+purani warnings. HTML script node --check pass.
+Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename ka asal bridge (bada kaam,
+user ke design faisle ke baad), chat mic ke baad
+wake 30 second pura rukta hai (jaldi resume).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§229 fix agle bade
+build me jayenge.

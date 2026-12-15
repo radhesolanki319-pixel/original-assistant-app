@@ -4177,6 +4177,107 @@
         if (phone._refreshLibrary) phone._refreshLibrary(false);
       }
       libPage._showView = showLibView;
+      /* Library card ke dots: pehle handler hi nahi tha —
+         guard card khulna rokta tha, phir click kahin
+         nahi jata tha (dead). Ab wahi sheet look me asal
+         vikalp: Open (card wala hi khulna) aur Ask Jenna.
+         Delete/Rename/Share nahi diye — peeche unka asal
+         raasta hai hi nahi, nakli button jhooth hota.
+         Upar ke header dots/+ bhi dead the: + asal New
+         Space sheet kholta hai, dots Library sheet. */
+      var libOptOverlay = null;
+      var libOptCard = null;
+      function openLibSheet(title, sub, card) {
+        if (!libOptOverlay) {
+          libOptOverlay = document.createElement('div');
+          libOptOverlay.className = 'spaceoverlay';
+          libOptOverlay.setAttribute('aria-hidden', 'true');
+          libOptOverlay.innerHTML =
+            '<div class="spacesheet" role="dialog" ' +
+            'aria-label="Library options">' +
+            '<h3 class="liboptt"></h3>' +
+            '<div class="spacesheetsub libopts"></div>' +
+            '<div class="spaceactions">' +
+            '<button class="spacecancel liboptnotnow" ' +
+            'type="button">Not now</button>' +
+            '<button class="spacecreate liboptopen" ' +
+            'type="button">Open</button></div>' +
+            '<div class="spaceactions">' +
+            '<button class="spacecancel liboptask" ' +
+            'type="button">Ask Jenna</button></div></div>';
+          phone.appendChild(libOptOverlay);
+          function closeLibSheet() {
+            libOptOverlay.classList.remove('open');
+            libOptOverlay.setAttribute('aria-hidden', 'true');
+            libOptCard = null;
+          }
+          libOptOverlay.addEventListener('click',
+            function (e) {
+              e.stopPropagation();
+              if (e.target === libOptOverlay) closeLibSheet();
+            });
+          libOptOverlay.querySelector('.liboptnotnow')
+            .addEventListener('click', function (e) {
+              e.stopPropagation(); closeLibSheet();
+            });
+          libOptOverlay.querySelector('.liboptopen')
+            .addEventListener('click', function (e) {
+              e.stopPropagation();
+              var card = libOptCard;
+              closeLibSheet();
+              if (card) card.click();
+              else showLibView('spaces');
+            });
+          libOptOverlay.querySelector('.liboptask')
+            .addEventListener('click', function (e) {
+              e.stopPropagation();
+              var t = libOptOverlay
+                .querySelector('.liboptt').textContent;
+              closeLibSheet();
+              showPage('main');
+              sendMessage('Library wali is cheez ke ' +
+                'baare me batao: ' + t);
+            });
+        }
+        libOptCard = card || null;
+        libOptOverlay.querySelector('.liboptt')
+          .textContent = title || 'Library';
+        libOptOverlay.querySelector('.libopts')
+          .textContent = sub || '';
+        libOptOverlay.querySelector('.liboptopen')
+          .textContent = card ? 'Open' : 'Spaces';
+        libOptOverlay.classList.add('open');
+        libOptOverlay.setAttribute('aria-hidden', 'false');
+      }
+      libPage.addEventListener('click', function (e) {
+        var dots = e.target.closest('.libcarddots');
+        if (dots) {
+          e.stopPropagation();
+          var card = dots.closest('.libcard');
+          var nameEl = card
+            ? card.querySelector('.libname') : null;
+          var subEl = card
+            ? card.querySelector('.libsub') : null;
+          openLibSheet(
+            nameEl ? nameEl.textContent.trim() : 'Library',
+            subEl ? subEl.textContent.trim() : '',
+            card);
+          return;
+        }
+        if (e.target.closest('.libplus')) {
+          e.stopPropagation();
+          showLibView('spaces');
+          var nsb = libPage.querySelector('.newspacebtn');
+          if (nsb) nsb.click();
+          return;
+        }
+        if (e.target.closest('.libdots')) {
+          e.stopPropagation();
+          openLibSheet('Library',
+            'Files, spaces, photos aur videos yahi hain.',
+            null);
+        }
+      });
       libPage.querySelectorAll('.libsegbtn').forEach(function (b) {
         b.addEventListener('click', function (e) {
           e.stopPropagation();
