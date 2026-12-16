@@ -79,22 +79,41 @@ class SkillStore(context: Context) {
         skills: Map<String, String>,
         markerText: String
     ) {
-        if (marker.exists()) return
+        // Skills folder hi symlink ho toh seed bahar likhega
+        // — bilkul nahi. Marker bhi nahi lagega.
+        if (isSymlink(dir)) return
+        // Marker symlink ho toh woh seeded hone ka saboot
+        // nahi — bahar ki file dikha kar buniyadi skills
+        // hamesha ke liye roki ja sakti thi. Seed aage
+        // badhega; aakhir me AtomicWrite ka rename link ko
+        // andar ki asal marker file se badal dega.
+        if (marker.exists() && !isSymlink(marker)) return
         var allReady = true
         for ((name, body) in skills) {
             val folder = File(dir, name)
             val file = File(folder, "SKILL.md")
+            // Folder ya SKILL.md symlink ho toh bahar ki
+            // file ko apni skill nahi manenge aur bahar
+            // likhenge bhi nahi. Marker nahi lagega — link
+            // hate toh agli baar seed ho jayega.
+            if (isSymlink(folder) || isSymlink(file)) {
+                allReady = false
+                continue
+            }
             if (file.isFile) continue
             // Folder ki jagah file padi ho ya likhai fail ho
             // toh marker nahi lagega — agli baar phir koshish.
             if (!folder.exists()) folder.mkdirs()
-            if (!folder.isDirectory ||
+            // Likhne se thik pehle dobara jaanch — beech me
+            // folder symlink ban gaya ho toh bahar nahi.
+            if (!folder.isDirectory || isSymlink(folder) ||
+                !canonicalInside(folder, dir) ||
                 !AtomicWrite.text(file, body) || !file.isFile
             ) {
                 allReady = false
             }
         }
-        if (allReady) {
+        if (allReady && !isSymlink(dir)) {
             try {
                 AtomicWrite.text(marker, markerText)
             } catch (ignored: Throwable) {
@@ -106,18 +125,31 @@ class SkillStore(context: Context) {
     fun list(): List<Pair<String, String>> {
         seedInBackground()
         return try {
+            // Skills folder hi symlink ho toh suchi bahar
+            // ki hogi — ek bhi nahi dikhayenge.
+            if (isSymlink(dir)) return emptyList()
             (dir.listFiles() ?: emptyArray())
                 // Khaali folder (mitayi skill ka bacha hua) seema
                 // ki jagah na khaye — pehle woh 200 me gin liye
                 // jate the aur asal skill suchi se gayab ho sakti thi.
-                .filter { it.isDirectory && File(it, "SKILL.md").isFile }
+                // Symlink folder/file ke paar ki skill suchi
+                // me nahi — woh skills folder ke bahar hai.
+                .filter {
+                    it.isDirectory && !isSymlink(it) &&
+                        File(it, "SKILL.md").isFile &&
+                        !isSymlink(File(it, "SKILL.md"))
+                }
                 .sortedBy { it.name }
                 // Hazaaron folder hon toh har ek ki file padhna
                 // suchi ko phasa dega — pehli seema-band suchi.
                 .take(MAX_LIST_SKILLS)
                 .mapNotNull { folder ->
                     val file = File(folder, "SKILL.md")
-                    if (!file.exists()) return@mapNotNull null
+                    // Padhne se thik pehle dobara jaanch.
+                    if (!file.exists() || isSymlink(folder) ||
+                        isSymlink(file) ||
+                        !canonicalInside(file, folder)
+                    ) return@mapNotNull null
                     val first = try {
                         BoundedRead.fileText(file, 8_192)
                             .lineSequence()
@@ -138,8 +170,16 @@ class SkillStore(context: Context) {
         val clean = name.trim().lowercase()
         if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) return null
         return try {
-            val file = File(File(dir, clean), "SKILL.md")
-            if (!file.exists()) {
+            val folder = File(dir, clean)
+            val file = File(folder, "SKILL.md")
+            // Root/folder/SKILL.md — koi bhi symlink ho toh
+            // asal file skills folder ke bahar hai, nahi
+            // padhenge. Canonical jaanch bhi saath hai.
+            if (!file.exists() || isSymlink(dir) ||
+                isSymlink(folder) || isSymlink(file) ||
+                !canonicalInside(folder, dir) ||
+                !canonicalInside(file, folder)
+            ) {
                 null
             } else {
                 BoundedRead.takeSafe(
@@ -168,7 +208,14 @@ class SkillStore(context: Context) {
      *  hi taale me, beech me koi aur nahi ghusega. */
     fun saveNew(name: String, body: String): String = synchronized(LOCK) {
         val clean = name.trim().lowercase()
+        // Symlink wali jagah par "pehle se hai" ki jaanch
+        // bahar dekh kar hoti thi — saveLocked ka symlink
+        // jaal hi asal jawab dega.
         if (clean.matches(Regex("[a-z0-9][a-z0-9_-]*")) &&
+            symlinkBlock(clean) != null
+        ) {
+            saveLocked(name, body)
+        } else if (clean.matches(Regex("[a-z0-9][a-z0-9_-]*")) &&
             File(File(dir, clean), "SKILL.md").exists()
         ) {
             "Skill pehle se hai: $clean — bahar wali se upar " +
@@ -191,10 +238,25 @@ class SkillStore(context: Context) {
             return "Skill bahut lambi hai (seema $MAX_SKILL_CHARS akshar)."
         }
         return try {
+            // Root/folder/SKILL.md symlink ho toh likhai
+            // skills folder ke bahar jayegi — mana hai.
+            // mkdirs se pehle jaanch, warna root link ke
+            // paar bahar folder ban jata tha.
+            symlinkBlock(clean)?.let { return it }
             val folder = File(dir, clean)
             if (!folder.exists()) folder.mkdirs()
             val target = File(folder, "SKILL.md")
             val existed = target.exists()
+            // Likhne se thik pehle dobara jaanch +
+            // canonical seema — beech me kuch badla ho
+            // toh bahar nahi likhenge.
+            symlinkBlock(clean)?.let { return it }
+            if (!canonicalInside(folder, dir) ||
+                !canonicalInside(target, folder)
+            ) {
+                return "Skill nahi likhi gayi: $clean " +
+                    "(raasta skills folder ke bahar hai)"
+            }
             if (!AtomicWrite.text(target, text + "\n")) {
                 return "Skill nahi likhi gayi."
             }
@@ -254,6 +316,38 @@ class SkillStore(context: Context) {
     } catch (ignored: Throwable) {
         true
     }
+
+    /**
+     * Likhai rokne wala symlink hai toh wajah, warna null.
+     * Link hatana skill_delete ka kaam hai (woh sirf link
+     * mitata hai, bahar ki file nahi chhuta).
+     */
+    private fun symlinkBlock(clean: String): String? {
+        val folder = File(dir, clean)
+        return when {
+            isSymlink(dir) ->
+                "Skill nahi likhi gayi: $clean " +
+                    "(skills folder symlink hai)"
+            isSymlink(folder) ->
+                "Skill nahi likhi gayi: $clean " +
+                    "(skill folder symlink hai — pehle " +
+                    "skill_delete se link hatao)"
+            isSymlink(File(folder, "SKILL.md")) ->
+                "Skill nahi likhi gayi: $clean " +
+                    "(SKILL.md symlink hai — pehle " +
+                    "skill_delete se link hatao)"
+            else -> null
+        }
+    }
+
+    /** Asal (canonical) raasta seedha [parent] ke andar
+     *  hai kya? Jaanch fail ho toh nahi maano. */
+    private fun canonicalInside(file: File, parent: File): Boolean =
+        try {
+            file.canonicalFile.parentFile == parent.canonicalFile
+        } catch (ignored: Throwable) {
+            false
+        }
 
     companion object {
         private val LOCK = Any()

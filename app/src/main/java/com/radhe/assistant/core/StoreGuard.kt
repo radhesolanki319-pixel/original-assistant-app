@@ -16,6 +16,22 @@ import java.io.File
 object StoreGuard {
 
     /**
+     * Symlink hai kya? Jaanch fail ho toh haan maano — shak
+     * par bahar ka raasta kholna surakshit nahi hai
+     * (Plugins wala hi pattern). Store ki file/folder
+     * symlink ho toh padhai bahar ka data (settings/key
+     * area tak) la sakti hai, aur folder symlink ho toh
+     * atomic likhai ka tmp+rename bahar ki file kuchal
+     * deta hai — isliye store symlink par imaandar mana
+     * karte hain, asal file kabhi chhuti nahi.
+     */
+    fun isSymlink(file: File): Boolean = try {
+        java.nio.file.Files.isSymbolicLink(file.toPath())
+    } catch (ignored: Throwable) {
+        true
+    }
+
+    /**
      * Kharab file ko alag naam se kinare rakho. True matlab
      * asal jagah ab khaali hai (file thi hi nahi, ya kinare
      * chali gayi) — naya store surakshit shuru ho sakta hai.

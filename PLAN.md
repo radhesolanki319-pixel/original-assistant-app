@@ -10686,3 +10686,68 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§247 fix agle bade
 build me jayenge.
+
+## 248. SkillStore + saare file-store symlink jaal (2026-12-16 14:33 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do fix agent
+lagaye, pakke bug harness/JVM test se sabit karke theek
+kiye. §247 ka SkillStore point band.
+
+- **SkillStore read/save/list/seed:** skill folder,
+  SKILL.md, skills root ya seed folder symlink ho toh
+  bahar ka SKILL.md padha/dikhaya/overwrite hota tha,
+  builtin skills + marker bahar ban jate the; marker
+  symlink seeding hamesha ke liye rok deta tha. Ab
+  root/folder/file symlink par read null, list khaali/
+  filter, save saaf wajah ke saath mana (skill_delete
+  se link hatane ka raasta), seed skip + marker nahi
+  (link hate toh agli baar seed); marker symlink ko
+  seeded ka saboot nahi mana. Likhne se thik pehle
+  dobara symlink + canonical seema jaanch; normal
+  skill/seed/marker niyam waisa hi.
+- **MemoryFiles:** memory/ folder ya MEMORY.md/USER.md
+  symlink par bahar ka data system prompt me jata,
+  append use pakka kar deta, folder symlink par bahar
+  ki file kuchal jati thi. Ab read/search khaali,
+  folder symlink par append/remove imaandar mana,
+  file symlink par link kinare (quarantine, bahar ki
+  file achhuti) taazi yaad.
+- **Goals/Kanban/LearningGraph:** store file symlink
+  par bahar ke goal/card/seekh prompt/tool me aakar
+  badlav par pakke ho jate the (likhai rename se link
+  hi badalti thi — sabit). Ab load symlink par null
+  (kharab-file raasta: badlav par link kinare, taazi
+  suchi), save se thik pehle dobara jaanch.
+- **CronJobs (sabse gambhir):** jobs.json symlink par
+  bahar ke kaam padh kar chal sakte the; cron/ folder
+  symlink par likhai/quarantine bahar ki file kuchal/
+  hata deti thi. Ab folder+file dono guard, folder
+  symlink par quarantine bhi mana, sirf file symlink
+  par link kinare.
+- Saajha `StoreGuard.isSymlink()` (fail-closed, §247
+  pattern). AtomicWrite/quarantine vyavhaar nahi
+  badla; user data kabhi nahi mit-ta, stored chunav
+  achhuta.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, 917 classes, sirf purani
+warnings. Saaf key grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): LibraryFiles
+skills scan + systemFile allowlist-target jaanch,
+baaki AtomicWrite store (Usage/NewsStore/Mcp/
+ReplyOutbox/FeedEngine/PowerTools/SessionTools)
+file-symlink read-follow, signing chaabi public repo
+(user faisla), screen session+overlay design (user
+faisla + phone proof), Library delete/rename (user
+faisla), notification shade me cron/proactive asal
+text (user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§248 fix agle bade
+build me jayenge.

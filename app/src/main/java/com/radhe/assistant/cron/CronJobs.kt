@@ -58,10 +58,26 @@ data class CronJob(
 /** Jobs ki file — app ke apne folder me, har kaam jaal me. */
 class CronStore(context: Context) {
 
-    private val file: File = File(
-        File(context.applicationContext.filesDir, "cron").apply { mkdirs() },
-        "jobs.json"
-    )
+    private val dir: File =
+        File(context.applicationContext.filesDir, "cron")
+            .apply { mkdirs() }
+
+    private val file: File = File(dir, "jobs.json")
+
+    /**
+     * Folder ya file symlink ho toh raasta bahar ka hai:
+     * padhai bahar ke kaam laakar chala sakti thi (cron
+     * prompt agent turn banta hai), aur folder symlink
+     * ho toh atomic likhai bahar ki jobs.json kuchal
+     * deti thi. Aisi haalat me suchi kharab wali (null),
+     * badlav imaandar mana — bahar ki file kabhi chhuti
+     * nahi. Sirf file symlink ho toh badlav par link
+     * kinare rakh kar taazi suchi shuru hoti hai
+     * (allForChangeLocked), folder symlink par woh bhi
+     * nahi — kinare rakhna bahar ki file hata deta.
+     */
+    private fun symlinkRaasta(): Boolean =
+        StoreGuard.isSymlink(dir) || StoreGuard.isSymlink(file)
 
     // Har jagah CronStore ka NAYA instance banta hai (tool, worker,
     // Jobs screen) — instance wala @Synchronized taala kisi ko
@@ -87,7 +103,9 @@ class CronStore(context: Context) {
      * alarm ki pehchan takrati thi.
      */
     private fun allLocked(): List<CronJob>? = try {
-        if (!file.exists()) {
+        if (symlinkRaasta()) {
+            null
+        } else if (!file.exists()) {
             emptyList()
         } else {
             val array = JSONArray(BoundedRead.fileText(file, 4_000_000))
@@ -124,7 +142,13 @@ class CronStore(context: Context) {
      *  Sirf LOCK ke andar bulana hai. */
     private fun allForChangeLocked(): List<CronJob>? =
         allLocked()
-            ?: if (StoreGuard.quarantine(file)) emptyList() else null
+            ?: if (!StoreGuard.isSymlink(dir) &&
+                StoreGuard.quarantine(file)
+            ) {
+                emptyList()
+            } else {
+                null
+            }
 
     /** Likhai fail ho toh false — jhoothi haan kabhi nahi. */
     fun save(job: CronJob): Boolean = synchronized(LOCK) {
@@ -214,7 +238,10 @@ class CronStore(context: Context) {
                         .put("createdAt", job.createdAt)
                 )
             }
-            AtomicWrite.text(file, array.toString())
+            // Likhne se thik pehle dobara jaanch: raasta
+            // beech me symlink ban gaya ho toh mana.
+            !symlinkRaasta() &&
+                AtomicWrite.text(file, array.toString())
         } catch (ignored: Throwable) {
             // File na likhe toh bhi app chalegi, par bulane
             // wala jhootha "lag gaya/hat gaya" nahi bolega.

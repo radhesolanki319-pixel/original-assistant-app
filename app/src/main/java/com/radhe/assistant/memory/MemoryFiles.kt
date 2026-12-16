@@ -4,6 +4,7 @@ import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SecretGuard
+import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import java.io.File
@@ -32,10 +33,21 @@ class MemoryFiles(context: Context) {
     private fun fileFor(kind: String): File =
         File(dir, if (kind == KIND_USER) "USER.md" else "MEMORY.md")
 
+    /**
+     * Folder ya file symlink ho toh raasta bahar ka hai:
+     * padhai bahar ka data (settings/key area tak) prompt
+     * me la sakti thi, aur folder symlink ho toh atomic
+     * likhai bahar ki MEMORY.md/USER.md kuchal deti thi.
+     * Aisi haalat me padhai khaali, likhai imaandar mana —
+     * bahar ki file kabhi chhuti nahi.
+     */
+    private fun symlinkRaasta(file: File): Boolean =
+        StoreGuard.isSymlink(dir) || StoreGuard.isSymlink(file)
+
     /** Ek file ka text, seema ke andar (aakhri hissa zyada taaza). */
     fun read(kind: String, maxChars: Int = MAX_PROMPT_CHARS): String = try {
         val file = fileFor(kind)
-        if (!file.exists()) {
+        if (symlinkRaasta(file) || !file.exists()) {
             ""
         } else {
             val text = BoundedRead.fileTailText(file, 262_144).trim()
@@ -71,6 +83,23 @@ class MemoryFiles(context: Context) {
         // Bina taale do likhai me ek baat chup-chaap kho sakti thi.
         return synchronized(LOCK) { try {
             val file = fileFor(kind)
+            // Folder symlink = likhai bahar jayegi: mana.
+            // File symlink = padhai bahar ki hogi aur woh
+            // data yaad me ghus jayega; link ko kinare rakh
+            // kar (StoreGuard, sirf link hatta hai, bahar
+            // ki file waisi ki waisi) taaza yaad shuru karo.
+            if (StoreGuard.isSymlink(dir)) {
+                return@synchronized "Yaad me nahi rakh paya: " +
+                    "yaad wala folder sahi nahi hai, " +
+                    "kuch badla nahi gaya."
+            }
+            if (StoreGuard.isSymlink(file) &&
+                !StoreGuard.quarantine(file)
+            ) {
+                return@synchronized "Yaad me nahi rakh paya: " +
+                    "yaad wali file sahi nahi hai, " +
+                    "kuch badla nahi gaya."
+            }
             val existing = if (file.exists()) {
                 // Aakhri hissa hi bachta hai (64k seema) —
                 // poori badi file memory me nahi aayegi.
@@ -93,7 +122,12 @@ class MemoryFiles(context: Context) {
             // khaali karta tha — beech me app mare toh poori
             // yaad ja sakti thi. Ab tmp + rename; fail ho toh
             // purani yaad waisi ki waisi, imaandar khabar.
-            if (!AtomicWrite.text(file, updated)) {
+            // Likhne se thik pehle dobara jaanch: beech me
+            // raasta symlink ban gaya ho toh bahar likhai
+            // nahi hogi.
+            if (symlinkRaasta(file) ||
+                !AtomicWrite.text(file, updated)
+            ) {
                 return@synchronized "Yaad me nahi rakh paya: " +
                     "file nahi likhi gayi, purani yaad surakshit hai."
             }
@@ -108,7 +142,11 @@ class MemoryFiles(context: Context) {
     /** File me aakhri baar kab likha gaya (0 = file nahi). */
     fun modifiedAt(kind: String): Long = try {
         val file = fileFor(kind)
-        if (file.exists()) file.lastModified() else 0L
+        if (!symlinkRaasta(file) && file.exists()) {
+            file.lastModified()
+        } else {
+            0L
+        }
     } catch (ignored: Throwable) {
         0L
     }
@@ -116,7 +154,7 @@ class MemoryFiles(context: Context) {
     /** Page ke liye ek file ki baatein (taaza aakhir me). */
     fun notes(kind: String): List<String> = try {
         val file = fileFor(kind)
-        if (!file.exists()) {
+        if (symlinkRaasta(file) || !file.exists()) {
             emptyList()
         } else {
             BoundedRead.fileTailText(file, 262_144)
@@ -137,7 +175,9 @@ class MemoryFiles(context: Context) {
         if (clean.isBlank()) return false
         return synchronized(LOCK) { try {
             val file = fileFor(kind)
-            if (!file.exists()) {
+            // Symlink raaste par na padhai, na likhai —
+            // bahar ki file se baat hatana/milana nahi hoga.
+            if (symlinkRaasta(file) || !file.exists()) {
                 false
             } else {
                 val lines = BoundedRead.fileTailText(file, 524_288)
@@ -151,11 +191,16 @@ class MemoryFiles(context: Context) {
                         true
                     }
                 }
-                removed && AtomicWrite.text(
-                    file,
-                    kept.joinToString("\n").trimEnd() +
-                        if (kept.any { it.isNotBlank() }) "\n" else ""
-                )
+                removed && !symlinkRaasta(file) &&
+                    AtomicWrite.text(
+                        file,
+                        kept.joinToString("\n").trimEnd() +
+                            if (kept.any { it.isNotBlank() }) {
+                                "\n"
+                            } else {
+                                ""
+                            }
+                    )
             }
         } catch (ignored: Throwable) {
             false
@@ -170,7 +215,7 @@ class MemoryFiles(context: Context) {
         for (kind in listOf(KIND_MEMORY, KIND_USER)) {
             try {
                 val file = fileFor(kind)
-                if (!file.exists()) continue
+                if (symlinkRaasta(file) || !file.exists()) continue
                 BoundedRead.fileTailText(file, 1_000_000)
                     .lineSequence().forEach { line ->
                     if (hits.size < limit &&

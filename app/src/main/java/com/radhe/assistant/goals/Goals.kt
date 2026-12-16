@@ -81,7 +81,14 @@ object GoalStore {
     @Synchronized
     private fun loadOrNull(context: Context): List<Goal>? = try {
         val f = file(context)
-        if (!f.exists()) {
+        // File symlink ho toh padhai bahar ki hogi (bahar
+        // ke goal prompt/tool me, aur badlav par woh data
+        // store me pakka ho jata). Kharab-file wala raasta:
+        // badlav par link kinare (sirf link hatta hai,
+        // bahar ki file waisi ki waisi), phir taaza suchi.
+        if (StoreGuard.isSymlink(f)) {
+            null
+        } else if (!f.exists()) {
             emptyList()
         } else {
             // Seema-band scan + field: restore/haath se bani badi
@@ -184,7 +191,13 @@ object GoalStore {
                 })
             }
         }
-        AtomicWrite.text(file(context), arr.toString())
+        // Likhne se thik pehle dobara jaanch: raasta
+        // beech me symlink ban gaya ho toh mana (rename
+        // link ko hi badalta, par bahar ka data store me
+        // pakka karna bhi nahi hai).
+        val target = file(context)
+        !StoreGuard.isSymlink(target) &&
+            AtomicWrite.text(target, arr.toString())
     } catch (ignored: Throwable) {
         false
     }
