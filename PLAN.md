@@ -11383,3 +11383,82 @@ faisla).
 quota par dusra raasta apne aap, login raaste ka
 asal jawab. Yeh §257-§259 fix agle bade build me
 jayenge.
+
+## 260. Cron restore jaal + khaali-credential par dusra raasta (2026-12-16 19:03 run)
+
+v163 ke baad ke fix — push/APK nahi, commit local,
+agle bade build ke saath jayenge. Design/persona
+bilkul nahi badla. Do fix agent lagaye, pakke bug
+code se sabit karke theek kiye.
+
+- **Cron restore LOCK ke andar:** backup restore
+  cron folder aam rename-swap se badalta tha,
+  CronStore.LOCK ke bahar — beech me worker ka
+  daawa/naya kaam purani suchi restored jobs.json
+  par likh kar restore chup-chaap ulta kar sakta
+  tha, ya purana data cron.old-restore me atak
+  sakta tha. Ab poora swap wahi LOCK ke andar,
+  swap se pehle/baad ke job id usi taale me;
+  symlink ho toh sirf link hat-ta hai, target
+  achhuta.
+- **Restore same-id stale alarm khatam:** restore
+  alarm chhuta hi nahi tha aur scheduleAll KEEP
+  par hai — same-id kaam ka purana alarm bana
+  rehta, restored samay saal bhar lagu nahi hota,
+  hata/band kaam ka alarm bhi bacha rehta. Ab
+  swap ke turant baad reconcileAfterRestore:
+  chalu kaam par REPLACE (taaza samay), hata/band
+  par cancel; chal raha worker kata nahi jata
+  (RUNNING/BLOCKED par APPEND_OR_REPLACE ya kuch
+  nahi, daawa-gate chain band karega). Har id ki
+  haalat taaza padhi jati hai taaki swap ke baad
+  ka toggle/delete na kuchle. Restored suchi
+  kharab ho toh purane alarm band + scheduleAll.
+  Restore jawab ki "app band karke kholo" hidayat
+  sach se badli.
+- **Khaali asal credential par dusra raasta:**
+  key khaali + login setup, ya logout + key setup
+  — setup wala dusra raasta hote hue turn bina
+  koshish fail hota tha (guard alternate tak
+  jaata hi nahi tha; subagent/MoA/aux me bhi).
+  Ab snapshot me asal khaali ho aur alternate
+  setup ho toh tasveer me alternate hi asal ban
+  kar jata hai — ek jagah ka fix chat/subagent/
+  MoA/aux sabko theek karta hai. Stored chunav
+  achhuta, fallback sirf us turn/call ka (§256
+  wala niyam); logout par login wapas nahi hota,
+  key raasta user ka apna setup hai. Seema: asal
+  key khaali + backup key rakhi ho toh login
+  raasta pehle, backup key us turn me nahi
+  ghumegi (pehle woh turn fail hi hota tha).
+- **Login quota par key-hint:** login raasta +
+  alternate nahi + quota/rate wajah ho toh
+  quota-key-hint nishan; Jenna ki boli me
+  Settings me Gemini key jodne ka ishara (key
+  quota par login-hint ka ulta, §256 pattern).
+  Login-purana/band wajah par nishan nahi, wahan
+  phir-login wali asal line sahi hai. Peeche
+  wali call par hint nahi (login-hint wali hi
+  seema). Raw angrezi chat me nahi jati.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + guava) compile — exit 0, error 0,
+943 classes, sirf purani warnings. Saaf key grep:
+0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): cron worker
+REPLACE asal bartav (phone proof), baaki backup
+hisso ke swap-taale (memory/skills/plugins),
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen session+overlay
+design (user faisla + phone proof), Library
+delete/rename (user faisla), notification shade
+me cron/proactive asal text (user faisla),
+backup-key ko asal banana (design faisla).
+
+**WAITING_USER:** v163 lagana user ki haan par hi
+(chalti Jenna bigadni nahi chahiye); phone proof:
+quota par dusra raasta apne aap, login raaste ka
+asal jawab, restore ke baad alarm taaza samay
+par, khaali-credential par dusra raasta. Yeh
+§257-§260 fix agle bade build me jayenge.

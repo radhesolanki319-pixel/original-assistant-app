@@ -1494,9 +1494,10 @@ class AssistantAgent(
      * ho toh Antigravity/Gemini dusra raasta khud aa jaye,
      * beech me user ko kuch na karna pade. Stored chunav
      * kabhi nahi badalta, fallback sirf is turn ka hai.
-     * Dusra raasta setup hi na ho aur asal key wala ho toh
-     * galti par nishan lagta hai taaki Jenna ki line Login
-     * with Google ka ishara de sake.
+     * Dusra raasta setup hi na ho toh galti par nishan
+     * lagta hai taaki Jenna ki line dusra raasta jodne
+     * ka ishara de sake — key wale par Login with
+     * Google, login wale par quota atke toh key.
      */
     private suspend fun streamWithBackupKey(
         snap: com.radhe.assistant.core.ProviderSnapshot,
@@ -1602,6 +1603,32 @@ class AssistantAgent(
                     throw ModelCallException(
                         "quota-login-hint: " + (error.message ?: "")
                     )
+                }
+                // Ulta bhi waisa hi: login wale par quota
+                // atke aur key setup na ho toh Jenna ki
+                // line me key jodne ka ishara jaye — pehle
+                // sirf "thodi bheed hai" aata tha, dusra
+                // raasta ban sakta hai yeh pata hi nahi
+                // chalta tha. Login purana/band wali wajah
+                // par yeh nishan nahi: wahan phir login /
+                // key wali asal line pehle se hai.
+                if (snap.kind == ProviderKind.GOOGLE_LOGIN) {
+                    val lower = (error.message ?: "").lowercase()
+                    val loginProblem = listOf(
+                        "google-login", "unsupported_client",
+                        "no longer supported"
+                    ).any { it in lower }
+                    val quotaProblem = listOf(
+                        "http 429", "resource_exhausted",
+                        "quota", "rate_limit", "rate limit",
+                        "too many requests"
+                    ).any { it in lower }
+                    if (!loginProblem && quotaProblem) {
+                        throw ModelCallException(
+                            "quota-key-hint: " +
+                                (error.message ?: "")
+                        )
+                    }
                 }
                 throw error
             }

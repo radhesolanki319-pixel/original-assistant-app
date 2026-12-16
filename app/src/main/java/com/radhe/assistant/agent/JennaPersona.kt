@@ -3386,6 +3386,16 @@ object JennaPersona {
                     "Login with Google kar lo na, fir " +
                     "quota full hone par dusra raasta " +
                     "apne aap chal jayega 😊"
+            // Ulta bhi waisa hi: login wale ka quota atka
+            // aur key setup hi nahi — ishara do ki key
+            // jod lo, fir quota full hone par dusra
+            // raasta apne aap chalega.
+            "quota-key-hint" in wajah ->
+                "arre, udhar ka quota ruk gaya hai 🥺 " +
+                    "Settings me sabse upar Google Gemini " +
+                    "par apni key paste karke Save kar do " +
+                    "na, fir quota full hone par dusra " +
+                    "raasta apne aap chal jayega 😊"
             // Purane Antigravity version par Google ki
             // rok — angrezi line kabhi chat me nahi.
             "no longer supported" in wajah ->

@@ -374,7 +374,7 @@ class SettingsStore(context: Context) {
             }
             else -> null
         }
-        ProviderSnapshot(
+        val primary = ProviderSnapshot(
             url = providerUrl,
             model = mainModel,
             apiKey = if (
@@ -404,6 +404,35 @@ class SettingsStore(context: Context) {
             videoModel = videoModel.trim(),
             alternate = alternate
         )
+        // Asal raasta khaali ho (key nahi / login nahi /
+        // pata-model nahi) par dusra raasta asal me setup
+        // ho toh tasveer me dusra raasta hi asal ban kar
+        // jayega — pehle har guard (chat/subagent/MoA)
+        // khaali asal par ruk jata tha, setup wala dusra
+        // raasta aazmaya hi nahi jata tha, turn bina
+        // koshish fail hota tha. Yeh sirf is tasveer ka
+        // hai: stored provider/model/key achhuta rehta
+        // hai, logout par login wapas nahi hota, key
+        // wala raasta user ka apna setup hai. Dusra
+        // raasta bhi atke toh usi ki wajah aage jati hai
+        // (quota par ulta hint bhi wahi se banta hai).
+        // MoA/tasveer wale naam asal tasveer se saath
+        // jate hain taaki woh kaam khaali na marein.
+        if (alternate != null &&
+            (primary.url.isBlank() ||
+                primary.model.isBlank() ||
+                primary.apiKey.isBlank())
+        ) {
+            alternate.copy(
+                moaModels = primary.moaModels,
+                imageModel = primary.imageModel,
+                transcriptionModel =
+                    primary.transcriptionModel,
+                videoModel = primary.videoModel
+            )
+        } else {
+            primary
+        }
     }
 
     /**
@@ -1395,14 +1424,28 @@ class SettingsStore(context: Context) {
             }
         }
 
-    /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
-    fun isConfigured(): Boolean =
-        providerUrl.isNotBlank() && model.isNotBlank() &&
-            if (providerKind() == ProviderKind.GOOGLE_LOGIN) {
+    /**
+     * Agent chal sakta hai ya nahi — asal raasta taiyaar
+     * ho, ya asal khaali ho par dusra Gemini raasta
+     * (key<->Google login) setup ho; tasveer me wahi
+     * asal ban kar jata hai (providerSnapshot dekho).
+     */
+    fun isConfigured(): Boolean {
+        val kind = providerKind()
+        val primaryReady = providerUrl.isNotBlank() &&
+            model.isNotBlank() &&
+            if (kind == ProviderKind.GOOGLE_LOGIN) {
                 googleRefreshToken().isNotBlank()
             } else {
                 apiKey.isNotBlank()
             }
+        return primaryReady || when (kind) {
+            ProviderKind.GEMINI ->
+                googleRefreshToken().isNotBlank()
+            ProviderKind.GOOGLE_LOGIN -> apiKey.isNotBlank()
+            else -> false
+        }
+    }
 
     /** Google login ka refresh token — sirf tijori me. */
     fun googleRefreshToken(): String =

@@ -1,6 +1,8 @@
 package com.radhe.assistant.tools
 
 import android.content.Context
+import com.radhe.assistant.cron.CronScheduler
+import com.radhe.assistant.cron.CronStore
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -25,7 +27,9 @@ import kotlinx.coroutines.withContext
  * - Zip-slip jaanch canonical raaste se; allowlist ke bahar
  *   ka hissa chup-chaap chhoda jata hai. Asal byte gin kar
  *   seema (zip ka likha size jhootha ho sakta hai).
- * Cron wapas aane par app dobara kholne se samay phir lagta hai.
+ * Cron wapas aane par uska folder CronStore ke taale me
+ * badalta hai aur alarm wahi phir lag jate hain — purana
+ * same-id alarm restored samay ko rokta nahi.
  */
 // Todo/usage/MCP-suchi/checkpoint pehle backup me jaate hi
 // nahi the — restore par woh data chup-chaap kho jata tha.
@@ -743,6 +747,8 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 }
                 val filesRoot = context.filesDir.canonicalPath
                 val failed = mutableListOf<String>()
+                var cronRestoreAttempted = false
+                var cronAlarmsOk = true
                 for (item in BACKUP_ITEMS) {
                     val fresh = File(staging, item)
                     if (!fresh.exists()) continue
@@ -773,16 +779,51 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             if (bad > 0) failed.add("workspace ($bad file)")
                         } else if (fresh.isDirectory) {
                             val old = File(context.filesDir, "$item.old-restore")
-                            deleteTreeNoFollow(old)
-                            if (live.exists() && !live.renameTo(old)) {
-                                failed.add(item)
-                            } else if (fresh.renameTo(live)) {
-                                deleteTreeNoFollow(old)
-                            } else {
-                                if (!live.exists() && old.exists()) {
-                                    old.renameTo(live)
+                            if (item == "cron") {
+                                // Cron folder aam rename se
+                                // nahi badlega: swap
+                                // CronStore ke taale me hoga
+                                // (beech me worker daawa/naya
+                                // kaam purani suchi restored
+                                // file par nahi likhega), aur
+                                // alarm wahi reconcile honge
+                                // — same-id ka purana alarm
+                                // restored samay ko saal bhar
+                                // rokta tha, hata/band kaam ka
+                                // alarm bacha rehta tha.
+                                cronRestoreAttempted = true
+                                val swap = CronStore(context)
+                                    .restoreSwap(fresh, old) {
+                                        deleteTreeNoFollow(it)
+                                    }
+                                if (!swap.swapped) {
+                                    failed.add(item)
                                 }
-                                failed.add(item)
+                                // Swap fail ho toh reconcile
+                                // purani suchi par chalta hai,
+                                // par jawab "alarm lag gaye"
+                                // nahi bolega — cron hissa
+                                // fail hua hai.
+                                cronAlarmsOk = swap.swapped &&
+                                    CronScheduler
+                                    .reconcileAfterRestore(
+                                        context.applicationContext,
+                                        swap.previousIds,
+                                        swap.restoredIds,
+                                        swap.restoredCorrupt
+                                    )
+                            } else {
+                                deleteTreeNoFollow(old)
+                                if (live.exists() && !live.renameTo(old)) {
+                                    failed.add(item)
+                                } else if (fresh.renameTo(live)) {
+                                    deleteTreeNoFollow(old)
+                                } else {
+                                    if (!live.exists() && old.exists()) {
+                                        old.renameTo(live)
+                                    }
+                                    failed.add(item)
+                                }
                             }
                         } else if (!atomicCopy(fresh, live, filesRoot)) {
                             failed.add(item)
@@ -801,8 +842,22 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 }
                 head +
                     if (skipped > 0) ", $skipped chhodi gayi" else "" +
-                    "). Cron ke samay ke liye app ek baar band karke " +
-                    "phir kholo. MCP server ke token backup me nahi " +
+                    "). " +
+                    // Alarm restore par hi phir lag gaye —
+                    // purani "app band karke kholo" hidayat
+                    // ab jhoothi hoti. Kuch alarm na lage
+                    // hon toh wahi imaandar baat bolo.
+                    when {
+                        !cronRestoreAttempted -> ""
+                        cronAlarmsOk ->
+                            "Samay wale kaam ke alarm phir " +
+                                "lag gaye. "
+                        else ->
+                            "Samay wale kaam ke kuch alarm " +
+                                "nahi lag paye — Jobs me " +
+                                "dekho. "
+                    } +
+                    "MCP server ke token backup me nahi " +
                     "hote — zaroorat ho toh dobara dalne padenge."
             } catch (error: Throwable) {
                 try {

@@ -15,6 +15,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.radhe.assistant.AssistantApp
@@ -217,6 +218,88 @@ class CronStore(context: Context) {
     fun find(id: String): CronJob? =
         all().firstOrNull { it.id == id }
 
+    /** Restore swap ka natija: swap hua ya nahi, swap se
+     *  pehle ke id, swap ke baad ke id, aur baad wali
+     *  suchi kharab hai kya — alarm reconcile ke liye. */
+    data class RestoreSwapResult(
+        val swapped: Boolean,
+        val previousIds: List<String>,
+        val restoredIds: List<String>,
+        val restoredCorrupt: Boolean
+    )
+
+    /**
+     * Backup restore ka cron folder badlav — wahi LOCK
+     * ke andar jo baaki saare badlav lete hain. Pehle
+     * restore folder ko taale ke bahar rename karta tha:
+     * beech me worker ka daawa ya naya kaam purani suchi
+     * padh kar swap ke baad wahi purani suchi restored
+     * jobs.json par likh sakta tha (restore chup-chaap
+     * ulta), ya beech wale pal me likhai cron folder
+     * dobara bana deti toh fresh rename aur rollback
+     * dono fail hokar purana data old-restore me atka
+     * reh jata tha. Pehle/baad ke id bhi usi taale me
+     * pakde jate hain, warna beech me bana kaam swap me
+     * kho kar bhi uska alarm bacha rehta tha.
+     * [deleteTree] symlink ke paar kabhi nahi jata
+     * (bulane wale ka no-follow wala hi).
+     */
+    fun restoreSwap(
+        fresh: File,
+        old: File,
+        deleteTree: (File) -> Unit
+    ): RestoreSwapResult = synchronized(LOCK) {
+        var previousIds: List<String> = emptyList()
+        var swapped = false
+        try {
+            // Kharab/symlink suchi par pehle ke id pata
+            // nahi chal sakte — khaali; unke bache alarm
+            // fire hokar daawa-gate par ruk jayenge.
+            previousIds = allLocked()?.map { it.id }
+                ?: emptyList()
+            deleteTree(old)
+            swapped = when {
+                // Live raasta symlink ho toh sirf link
+                // hatao (target chhua nahi jayega) —
+                // warna rename uspar fail hota tha aur
+                // store hamesha kharab-suchi haalat me
+                // atka rehta tha.
+                StoreGuard.isSymlink(dir) -> {
+                    deleteTree(dir)
+                    fresh.renameTo(dir)
+                }
+                dir.exists() && !dir.renameTo(old) -> false
+                fresh.renameTo(dir) -> {
+                    deleteTree(old)
+                    true
+                }
+                else -> {
+                    if (!dir.exists() &&
+                        !StoreGuard.isSymlink(dir) &&
+                        old.exists()
+                    ) {
+                        old.renameTo(dir)
+                    }
+                    false
+                }
+            }
+        } catch (ignored: Throwable) {
+            swapped = false
+        }
+        val restored = try {
+            allLocked()
+        } catch (ignored: Throwable) {
+            null
+        }
+        RestoreSwapResult(
+            swapped = swapped,
+            previousIds = previousIds,
+            restoredIds = restored?.map { it.id }
+                ?: emptyList(),
+            restoredCorrupt = restored == null
+        )
+    }
+
     companion object {
         private val LOCK = Any()
     }
@@ -393,6 +476,99 @@ object CronScheduler {
             WorkManager.getInstance(context.applicationContext)
                 .cancelUniqueWork(workName(id))
         } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Is id ka worker abhi chal raha hai ya kataar me
+     *  atka hai? Null = jaanch hi fail hui. Seema-band
+     *  intezaar — restore wala thread atka nahi rahega. */
+    private fun workActive(
+        context: Context,
+        id: String
+    ): Boolean? = try {
+        WorkManager.getInstance(context.applicationContext)
+            .getWorkInfosForUniqueWork(workName(id))
+            .get(500L, TimeUnit.MILLISECONDS)
+            .any { info ->
+                info.state == WorkInfo.State.RUNNING ||
+                    info.state == WorkInfo.State.BLOCKED
+            }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /**
+     * Restore ke baad alarm asal suchi se milao. Pehle
+     * restore alarm chhuta hi nahi tha aur scheduleAll
+     * KEEP policy par hai — isliye same-id kaam ka purana
+     * alarm (purana samay) bana rehta tha aur restored
+     * samay us purane alarm ke bajne tak, saal bhar bhi,
+     * lagu nahi hota tha; hata/band hue kaam ka alarm
+     * bhi bacha rehta tha. Ab chalu kaam par REPLACE
+     * (taaza samay), hata/band par cancel. Chal raha
+     * worker kata nahi jayega: chalu kaam par
+     * APPEND_OR_REPLACE (uska aakhri likhai taaza haalat
+     * se phir schedule karegi), hata/band par kuch nahi
+     * (daawa-gate chain wahi band kar dega). Har id ki
+     * haalat taaza padhi jati hai, taaki swap ke baad ka
+     * toggle/delete purani snapshot se na kuchle.
+     * True = saare chalu alarm lag gaye.
+     */
+    fun reconcileAfterRestore(
+        context: Context,
+        previousIds: List<String>,
+        restoredIds: List<String>,
+        restoredCorrupt: Boolean
+    ): Boolean {
+        try {
+            var queryBroken = false
+            fun active(id: String): Boolean {
+                if (queryBroken) return false
+                val result = workActive(context, id)
+                if (result == null) {
+                    // Jaanch ek baar fail ho toh baaki id
+                    // par intezaar mat karo — purana
+                    // bartav (REPLACE/cancel) hi chalega.
+                    queryBroken = true
+                    return false
+                }
+                return result
+            }
+            if (restoredCorrupt) {
+                // Restored suchi padhi hi nahi ja sakti:
+                // purane alarm band karo (warna woh fire
+                // hokar kharab file kinare rakh dete),
+                // khabar scheduleAll ki bell degi.
+                for (id in previousIds) {
+                    if (!active(id)) cancel(context, id)
+                }
+                scheduleAll(context)
+                return false
+            }
+            val store = CronStore(context)
+            var allOk = true
+            for (id in (previousIds + restoredIds).distinct()) {
+                val current = store.find(id)
+                if (current != null && current.enabled) {
+                    val policy = if (active(id)) {
+                        ExistingWorkPolicy.APPEND_OR_REPLACE
+                    } else {
+                        ExistingWorkPolicy.REPLACE
+                    }
+                    if (!schedule(context, current, policy)) {
+                        allOk = false
+                    }
+                } else if (!active(id)) {
+                    cancel(context, id)
+                }
+            }
+            return allOk
+        } catch (error: Throwable) {
+            CrashRecorder.record(
+                context, "CronScheduler.reconcileAfterRestore",
+                error
+            )
+            return false
         }
     }
 
