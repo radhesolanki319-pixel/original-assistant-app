@@ -9590,3 +9590,57 @@ se lamba khula rahe toh MIC viram badhana.
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§230 fix agle bade
 build me jayenge.
+
+## 231. Mic jhanda seema-band + subah retry asal + avatar/Shizuku imaandar (2026-12-16 06:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Pichle run ka adhoora kaam
+mila, do audit agenton se jaanch kar pakke bug theek
+kiye — audit ne adhoore kaam ke gambhir jaal pakde.
+
+- **Mic jhanda samay-seema ke saath:** lambi dictation
+  par wake dusra mic nahi kholega (300s viram + jhanda),
+  par jhanda ab seema ke saath hai — natija kho jaye
+  (activity mar jaye) toh wake hamesha behra nahi,
+  seema beetne par jhanda saaf. Band→chalu par bhi
+  saaf, purana resume naye session ka jhanda nahi
+  katega, haalat line mic khula hona bolti hai.
+- **Dohra mic band:** dohra tap dusra recognizer nahi
+  kholega (Jenna + purani chat dono), pehla natija
+  dusre khule dialog ke beech wake nahi jagayega.
+  Mic khulne me fail ho toh note asal wajah bolta hai
+  ("Mic khul nahi paya"), khulne se pehle "sun rahi
+  hu" ka jhooth nahi ("Mic khul raha hai").
+- **Subah retry asal me chalega:** pehle finally me
+  kal ka schedule REPLACE usi unique naam par chalte
+  worker/retry ko hi kaat deta tha — retry kabhi
+  chalta hi nahi. Ab retry chakkar me kal ka schedule
+  nahi lagta, retry seema-band (zyada se zyada 3,
+  sirf dopahar se pehle — raat ko "subah ho gayi"
+  nahi). Bell fail par shade notification gayi ho toh
+  khabar mili maani jati hai, dohra namaste nahi.
+- **Avatar look pakka save:** Voice page ka look
+  (classic/pink/cool/warm) ab restart ke baad bhi
+  rehta hai; disk likhai fail ho toh look save mana
+  nahi jata, purana look wapas dikhta hai.
+- **Shizuku imaandar:** Shizuku/ anumati dabba khul
+  na paye toh wajah wahi line me, wapas aane par
+  haalat taaza (purani "Not running" atki nahi).
+
+**Jaanch:** saari 90 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+851 classes, sirf purani warnings. HTML script
+node jaanch pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename asal bridge (user design
+faisla), app-lock awaaz/wake raaste se bypass
+(audit me mila, jaanch baki), pehle-message khuli
+chat me na dikhna (audit me mila, jaanch baki).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§231 fix agle bade
+build me jayenge.

@@ -84,6 +84,9 @@ class JennaActivity : Activity() {
     @Volatile private var pendingDraft: String? = null
     // Widget/shortcut/wake se awaaz: asal phone mic khulega.
     @Volatile private var pendingListen = false
+    // Mic dialog asal me khula hai — dohra tap dusra
+    // recognizer nahi kholega.
+    @Volatile private var micInFlight = false
     // App lock: peeche gaye kitni der hui (relock ke liye).
     @Volatile private var pausedAtMs = 0L
     @Volatile private var pageReady = false
@@ -644,9 +647,15 @@ class JennaActivity : Activity() {
                     // saaf ho jata tha aur mic kabhi khulta hi
                     // nahi tha.
                     if (!resumed) return@postDelayed
+                    // Dohra tap: pehla runnable pending kha
+                    // chuka, dusra dusra mic nahi kholega.
+                    if (!pendingListen || micInFlight) {
+                        return@postDelayed
+                    }
                     pendingListen = false
+                    micInFlight = true
                     WakeWordEngine.pauseFor(
-                        30_000L,
+                        300_000L,
                         WakeWordEngine.PauseReason.MIC
                     )
                     VoiceEngine.stop()
@@ -668,11 +677,20 @@ class JennaActivity : Activity() {
                     @Suppress("DEPRECATION")
                     startActivityForResult(intent, REQUEST_SPEECH)
                 } catch (ignored: Throwable) {
+                    micInFlight = false
                     // Mic na khule toh chat waisi hi saamne
                     // hai, aur wake 30 second behra nahi.
                     WakeWordEngine.resume(
                         WakeWordEngine.PauseReason.MIC, 300L
                     )
+                    try {
+                        web?.evaluateJavascript(
+                            "window.__jennaMicDone && " +
+                                "window.__jennaMicDone(true)",
+                            null
+                        )
+                    } catch (ignored2: Throwable) {
+                    }
                 }
             }, 600L)
         } catch (ignored: Throwable) {
@@ -703,11 +721,20 @@ class JennaActivity : Activity() {
                 return
             }
             if (requestCode != REQUEST_SPEECH) return
+            micInFlight = false
             // Mic band ho gaya (jawab/cancel/khaali, sab) —
             // wake abhi sunega, 30 second baad nahi.
             WakeWordEngine.resume(
                 WakeWordEngine.PauseReason.MIC, 700L
             )
+            try {
+                web?.evaluateJavascript(
+                    "window.__jennaMicDone && " +
+                        "window.__jennaMicDone()",
+                    null
+                )
+            } catch (ignored: Throwable) {
+            }
             // User ne khud band kiya toh nag nahi; par mic
             // khula aur kuch suna hi nahi toh Jenna apni
             // boli me dobara poochhegi — chup-chaap gayab
@@ -941,6 +968,16 @@ class JennaActivity : Activity() {
             )
         } catch (ignored: Throwable) {
         }
+        // Shizuku app se Start karke wapas aaye toh haalat
+        // taaza — pehle purani "Not running" atki rehti thi.
+        try {
+            web?.evaluateJavascript(
+                "window.__jennaSyncShizuku && " +
+                    "window.__jennaSyncShizuku()",
+                null
+            )
+        } catch (ignored: Throwable) {
+        }
         pausedAtMs = 0L
     }
 
@@ -954,6 +991,12 @@ class JennaActivity : Activity() {
 
     override fun onDestroy() {
         resumed = false
+        if (micInFlight) {
+            micInFlight = false
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.MIC, 300L
+            )
+        }
         // App band toh awaaz bhi band — peeche bolti nahi rahegi.
         try { VoiceEngine.stop() } catch (ignored: Throwable) {}
         try { approvalUi.detach() } catch (ignored: Throwable) {}
@@ -1181,15 +1224,18 @@ class JennaActivity : Activity() {
          * tha aur nakli jawab aata tha.
          */
         @JavascriptInterface
-        fun startListening(): Boolean = try {
-            pendingListen = true
-            runOnUiThread {
-                try { maybeStartListening() }
-                catch (ignored: Throwable) {}
+        fun startListening(): Boolean {
+            if (micInFlight) return true
+            return try {
+                pendingListen = true
+                runOnUiThread {
+                    try { maybeStartListening() }
+                    catch (ignored: Throwable) {}
+                }
+                true
+            } catch (ignored: Throwable) {
+                false
             }
-            true
-        } catch (ignored: Throwable) {
-            false
         }
 
         /**
@@ -1338,6 +1384,22 @@ class JennaActivity : Activity() {
             settings.voiceStyle = style.orEmpty()
             settings.voiceStyle ==
                 style?.trim()?.lowercase()
+        } catch (ignored: Throwable) {
+            false
+        }
+
+        @JavascriptInterface
+        fun avatarLook(): String = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.avatarLook
+        } catch (ignored: Throwable) {
+            "classic"
+        }
+
+        @JavascriptInterface
+        fun setAvatarLook(look: String?): Boolean = try {
+            AssistantApp.from(this@JennaActivity)
+                .settings.setAvatarLook(look.orEmpty())
         } catch (ignored: Throwable) {
             false
         }

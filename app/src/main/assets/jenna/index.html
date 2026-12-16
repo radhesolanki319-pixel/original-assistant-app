@@ -3560,12 +3560,20 @@
         if (window.JennaBridge && JennaBridge.shizukuState) {
           var st = 'not_running';
           try { st = JennaBridge.shizukuState(); } catch (e) {}
+          var acted = true;
           if (st === 'not_running') {
-            try { JennaBridge.openShizuku(); } catch (e) {}
+            try { acted = !!JennaBridge.openShizuku(); } catch (e) { acted = false; }
           } else if (st === 'no_permission') {
-            try { JennaBridge.requestShizukuPermission(); } catch (e) {}
+            try { acted = !!JennaBridge.requestShizukuPermission(); } catch (e) { acted = false; }
           }
           if (window.__jennaShizukuState) window.__jennaShizukuState(st);
+          if (shizukuStatus) {
+            if (!acted) shizukuStatus.textContent = st === 'no_permission'
+              ? 'Anumati ka dabba khul nahi paya \u00B7 phir try karo'
+              : 'Shizuku khul nahi paya \u00B7 phir try karo';
+            else if (st === 'not_installed') shizukuStatus.textContent = 'Not installed \u00B7 Shizuku app lagao';
+            else if (st === 'ready') shizukuStatus.textContent = 'Connected';
+          }
           return;
         }
         var willOn = !shizukuMaster.classList.contains('on');
@@ -3664,12 +3672,20 @@
       }
       var bigMic = voicePage.querySelector('.bigmic');
       var micNote = voicePage.querySelector('.micnote');
+      window.__jennaMicDone = function (failed) {
+        if (micNote) micNote.textContent = failed
+          ? 'Mic khul nahi paya \u00B7 phir try karo'
+          : 'Tap the mic and talk to Jenna';
+      };
       if (bigMic && micNote) {
         bigMic.addEventListener('click', function (e) {
           e.stopPropagation();
           if (window.JennaBridge && JennaBridge.startListening) {
-            try { JennaBridge.startListening(); } catch (err) {}
-            micNote.textContent = 'Sun rahi hu, bolo...';
+            var ok = false;
+            try { ok = !!JennaBridge.startListening(); } catch (err) {}
+            micNote.textContent = ok
+              ? 'Mic khul raha hai...'
+              : 'Mic khul nahi paya \u00B7 phir try karo';
             return;
           }
           var on = bigMic.classList.toggle('listening');
@@ -5575,6 +5591,11 @@
       phone._shizukuOn = on;
       if (window.__jennaRenderConnected) {
         try { window.__jennaRenderConnected(); } catch (e) {}
+      }
+    };
+    window.__jennaSyncShizuku = function () {
+      if (window.JennaBridge && JennaBridge.shizukuState) {
+        try { window.__jennaShizukuState(JennaBridge.shizukuState()); } catch (e) {}
       }
     };
     if (window.JennaBridge && JennaBridge.shizukuState) {
@@ -9222,17 +9243,32 @@
     phone.querySelectorAll('.avoption img').forEach(function (im) { if (av) im.src = av.src; });
     var lookFilter = { classic:'', pink:'hue-rotate(-18deg) saturate(1.35)',
       cool:'hue-rotate(28deg) saturate(1.15) brightness(1.04)', warm:'sepia(.38) saturate(1.25) brightness(1.05)' };
+    function applyLook(look) {
+      phone.classList.remove('look-pink', 'look-cool', 'look-warm');
+      if (look && look !== 'classic') phone.classList.add('look-' + look);
+      phone.querySelectorAll('.avoption').forEach(function (b) {
+        b.classList.toggle('selected',
+          b.getAttribute('data-look') === (look || 'classic'));
+      });
+    }
+    if (window.JennaBridge && JennaBridge.avatarLook) {
+      try { applyLook(JennaBridge.avatarLook()); } catch (e) {}
+    }
     phone.querySelectorAll('.avoption').forEach(function (btn) {
       var im = btn.querySelector('img');
       if (im) im.style.filter = lookFilter[btn.getAttribute('data-look')] || '';
       btn.addEventListener('click', function (e) {
         e.stopPropagation();
-        phone.classList.remove('look-pink', 'look-cool', 'look-warm');
         var look = btn.getAttribute('data-look');
-        if (look !== 'classic') phone.classList.add('look-' + look);
-        phone.querySelectorAll('.avoption').forEach(function (b) {
-          b.classList.toggle('selected', b === btn);
-        });
+        if (window.JennaBridge && JennaBridge.setAvatarLook) {
+          var ok = false;
+          try { ok = !!JennaBridge.setAvatarLook(look); } catch (err) {}
+          if (!ok) {
+            try { applyLook(JennaBridge.avatarLook()); } catch (err) {}
+            return;
+          }
+        }
+        applyLook(look);
       });
     });
     function setLiveState(state) {

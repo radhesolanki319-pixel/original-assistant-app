@@ -71,6 +71,7 @@ class ChatActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
+    @Volatile private var micInFlight = false
 
     /**
      * Chat badalna (nayi/purani/copy/clear/mitana) chal raha hai.
@@ -607,6 +608,12 @@ class ChatActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (micInFlight) {
+            micInFlight = false
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.MIC, 300L
+            )
+        }
         approvalUi.detach()
         // Sirf chat ka apna turn rukega — peeche chalta cron/
         // Telegram turn chat band hone se nahi marega.
@@ -1384,8 +1391,10 @@ class ChatActivity : Activity() {
                 )
                 return
             }
+            if (micInFlight) return
+            micInFlight = true
             WakeWordEngine.pauseFor(
-                30_000L,
+                300_000L,
                 WakeWordEngine.PauseReason.MIC
             )
             VoiceEngine.stop()
@@ -1400,6 +1409,7 @@ class ChatActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_SPEECH)
         } catch (error: Throwable) {
+            micInFlight = false
             WakeWordEngine.resume(
                 WakeWordEngine.PauseReason.MIC, 300L
             )
@@ -1428,6 +1438,7 @@ class ChatActivity : Activity() {
                 return
             }
             if (requestCode != REQUEST_SPEECH) return
+            micInFlight = false
             WakeWordEngine.resume(
                 WakeWordEngine.PauseReason.MIC, 700L
             )

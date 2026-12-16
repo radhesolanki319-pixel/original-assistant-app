@@ -166,16 +166,30 @@ object AutomationEngine {
         title: String,
         text: String,
         openUrl: String? = null
-    ): Boolean {
+    ): Boolean = notifyJennaDetailed(
+        context, id, title, text, openUrl
+    ).first
+
+    /** (bell pakki, shade notification gayi) alag-alag —
+     *  bell fail par shade gayi ho toh khabar mili hai,
+     *  retry se dohra namaste nahi jayega. */
+    fun notifyJennaDetailed(
+        context: Context,
+        id: Int,
+        title: String,
+        text: String,
+        openUrl: String? = null
+    ): Pair<Boolean, Boolean> {
         // Bell page ki asal khabar bhi yahi se judti hai.
         val bellOk = com.radhe.assistant.core.NewsStore.add(
             context, "🔔", title, text, "main", openUrl
         )
+        var shadeOk = false
         try {
             val ctx = context.applicationContext
             val manager = ctx.getSystemService(
                 NotificationManager::class.java
-            ) ?: return bellOk
+            ) ?: return bellOk to false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 manager.createNotificationChannel(
                     NotificationChannel(
@@ -223,9 +237,10 @@ object AutomationEngine {
                     .setPublicVersion(publicVersion)
                     .build()
             )
+            shadeOk = true
         } catch (ignored: Throwable) {
         }
-        return bellOk
+        return bellOk to shadeOk
     }
 
     fun notifiedBuild(context: Context): String = try {
@@ -508,6 +523,7 @@ class MorningWorker(
 
     override suspend fun doWork(): Result {
         val ctx = applicationContext
+        var failed = false
         try {
             // "Jenna messages first" band ho toh subah ka
             // haal bhi band — pehle yeh worker setting
@@ -520,7 +536,10 @@ class MorningWorker(
             } catch (ignored: Throwable) {
                 true
             }
-            if (!enabled) return Result.success()
+            if (!enabled) {
+                AutomationEngine.scheduleMorning(ctx)
+                return Result.success()
+            }
             val lines = mutableListOf<String>()
             try {
                 val endOfToday = Calendar.getInstance().apply {
@@ -580,20 +599,42 @@ class MorningWorker(
                 } else {
                     "Subah ho gayi ☀️ " + lines.joinToString(" ")
                 }
-                AutomationEngine.notifyJenna(
-                    ctx, NOTIFICATION_ID, "Jenna", text
-                )
-                com.radhe.assistant.service.ProactiveMessages
-                    .markMorningBriefSent(ctx)
+                val (bellOk, shadeOk) =
+                    AutomationEngine.notifyJennaDetailed(
+                        ctx, NOTIFICATION_ID, "Jenna", text
+                    )
+                val delivered = bellOk || shadeOk
+                // Khabar asal me gayi tabhi nishan — pehle
+                // fail par bhi "bhej diya" likh jata tha aur
+                // subah ka namaste bhi ruk jata tha.
+                if (delivered) {
+                    com.radhe.assistant.service.ProactiveMessages
+                        .markMorningBriefSent(ctx)
+                } else {
+                    throw IllegalStateException(
+                        "subah ka haal nahi gaya"
+                    )
+                }
             }
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
-        } finally {
-            // Kal subah ke liye phir laga do, chahe aaj fail ho.
+            failed = true
+        }
+        // Retry seema-band: zyada se zyada 3 koshish aur
+        // sirf dopahar se pehle — raat ko "subah ho gayi"
+        // nahi jayega. Retry wale chakkar me kal ka
+        // schedule NAHI lagta: REPLACE usi unique naam
+        // par chalte worker/retry ko hi kaat deta tha.
+        val hour = Calendar.getInstance()
+            .get(Calendar.HOUR_OF_DAY)
+        val willRetry = failed && runAttemptCount < 3 &&
+            hour in 5..11
+        if (!willRetry) {
             AutomationEngine.scheduleMorning(ctx)
         }
-        return Result.success()
+        return if (willRetry) Result.retry()
+        else Result.success()
     }
 
     companion object {

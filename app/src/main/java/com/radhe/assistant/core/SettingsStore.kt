@@ -540,6 +540,29 @@ class SettingsStore(context: Context) {
             }
         }
 
+    /** Avatar look (Voice page): classic/pink/cool/warm.
+     * Pehle sirf screen class badalti thi, restart par
+     * Classic wapas — jabki awaaz andaaz save hota tha. */
+    var avatarLook: String
+        get() = prefs.getString(KEY_AVATAR_LOOK, "classic")
+            ?.takeIf { it in AVATAR_LOOKS } ?: "classic"
+        set(value) {
+            setAvatarLook(value)
+        }
+
+    /** Disk par pakka likha tabhi true — commit fail
+     *  ho toh yaad-mein wala mulya jhootha saboot nahi. */
+    fun setAvatarLook(value: String): Boolean {
+        val clean = value.trim().lowercase()
+        if (clean !in AVATAR_LOOKS) return false
+        return try {
+            prefs.edit()
+                .putString(KEY_AVATAR_LOOK, clean).commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     /**
      * Feed me user ki apni pasand ke vishay (comma se
      * alag, zyada se zyada 2). Pehle Feed ka sawal-dabba
@@ -1039,6 +1062,9 @@ class SettingsStore(context: Context) {
             "surprise_opened_at"
         private const val KEY_FEED_LIKES = "feed_likes"
         private const val KEY_VOICE_STYLE = "voice_style"
+        private const val KEY_AVATAR_LOOK = "avatar_look"
+        private val AVATAR_LOOKS =
+            setOf("classic", "pink", "cool", "warm")
         private const val KEY_VOICE_SPEED = "voice_speed"
         private val VOICE_STYLES = setOf("warm", "bright", "calm")
         private const val KEY_BATTERY_SAVER = "battery_saver"

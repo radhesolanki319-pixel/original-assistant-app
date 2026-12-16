@@ -76,6 +76,19 @@ object WakeWordEngine {
 
     private val pauseLock = Any()
 
+    // Chat mic dialog khula hai — samay-andaze se nahi,
+    // asal jhande se. Lambi dictation 30s paar kare toh
+    // wake dusra mic kholkar takrata tha (busy fail +
+    // jhoothi bell). pauseFor(MIC) lagata hai,
+    // resume(MIC) hatata hai; cap safety-net hai.
+    @Volatile
+    private var micSessionOpen = false
+
+    // Jhanda samay-seema ke saath: natija kho jaye
+    // (activity mar jaye) toh wake hamesha behra nahi.
+    @Volatile
+    private var micSessionUntilMs = 0L
+
     @Volatile
     private var pausedUntilMs = 0L
 
@@ -132,6 +145,10 @@ object WakeWordEngine {
                 "Wake word: band (Settings se chalu karo)"
             !hasMicPermission(context) ->
                 "Wake word: mic anumati baki hai"
+            listening && micSessionOpen &&
+                now < micSessionUntilMs ->
+                "Wake word: thodi der ruka hai " +
+                    "(mic khula hai)"
             listening && now < pausedUntilMs ->
                 "Wake word: thodi der ruka hai " +
                     "(mic/awaaz ke kaaran)"
@@ -207,6 +224,11 @@ object WakeWordEngine {
         // rehta tha. Usi wajah ka chalu viram kabhi chhota
         // nahi hoga; dusri wajah ka viram alag rehta hai.
         val deadline: Long
+        if (reason == PauseReason.MIC) {
+            micSessionOpen = true
+            micSessionUntilMs =
+                System.currentTimeMillis() + ms
+        }
         synchronized(pauseLock) {
             if (!listening) return 0L
             val until = System.currentTimeMillis() + ms
@@ -251,14 +273,23 @@ object WakeWordEngine {
     ) {
         val now = System.currentTimeMillis()
         synchronized(pauseLock) {
-            if (!listening) return
             val current = deadlineOf(reason)
             if (onlyIfDeadline >= 0L &&
                 current != onlyIfDeadline
             ) {
                 return
             }
-            if (current <= now && !force) return
+            if (reason == PauseReason.MIC) {
+                micSessionOpen = false
+                micSessionUntilMs = 0L
+            }
+            if (!listening) return
+            // Deadline beet chuki ho tab bhi tail lagao:
+            // wake busy-backoff me atka ho toh mic band
+            // hone par turant sunna shuru kare, der se nahi.
+            if (current <= now && !force &&
+                reason != PauseReason.MIC
+            ) return
             setDeadline(reason, now + tailMs.coerceAtLeast(0L))
         }
         main.post {
@@ -330,6 +361,8 @@ object WakeWordEngine {
         listening = false
         // Band→chalu jaldi ho toh purana viram naye engine
         // ko behra na rakhe; purana session bhi bekaar.
+        micSessionOpen = false
+        micSessionUntilMs = 0L
         micPauseUntilMs = 0L
         ttsPauseUntilMs = 0L
         wakePauseUntilMs = 0L
@@ -415,6 +448,20 @@ object WakeWordEngine {
         if (VoiceEngine.isSpeaking()) {
             scheduleRestart(1_000L)
             return
+        }
+        // Chat mic khula ho toh dusra mic kabhi nahi —
+        // viram beet jaye tab bhi jhanda rokega.
+        if (micSessionOpen &&
+            System.currentTimeMillis() < micSessionUntilMs
+        ) {
+            scheduleRestart(1_000L)
+            return
+        }
+        if (micSessionOpen) {
+            // Seema beet gayi, natija kho gaya hoga —
+            // jhanda saaf karke sunna phir shuru.
+            micSessionOpen = false
+            micSessionUntilMs = 0L
         }
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
