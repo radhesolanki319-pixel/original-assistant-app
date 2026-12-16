@@ -140,42 +140,86 @@ class GeminiClient(
         tools: List<ToolSpec>,
         onDelta: (String) -> Unit
     ): ChatResult {
-        val accessToken = GoogleLogin.accessToken(refreshToken)
-        val project = GoogleLogin.projectId(accessToken)
-        val innerBody = try {
-            json.parseToJsonElement(
-                buildRequestBody(messages, tools)
-            )
-        } catch (ignored: Throwable) {
-            throw ModelCallException(
-                "invalid-request: request nahi ban payi"
-            )
+        // Stream par 401 aaye (access token beech me mar
+        // gaya ho) toh cache saaf karke taaza token se
+        // EK baar phir koshish — par sirf tab jab jawab
+        // ka koi text abhi chat me gaya hi na ho, warna
+        // dohra jawab banega. Dusri baar bhi 401 toh
+        // google-login-expired nishan, taaki Jenna ki
+        // boli me "phir login karo" wali line bane.
+        var emitted = false
+        val trackingDelta: (String) -> Unit = { piece ->
+            if (piece.isNotEmpty()) emitted = true
+            onDelta(piece)
         }
-        val wrapped = buildJsonObject {
-            put("model", cleanModel)
-            put("project", project)
-            put(
-                "user_prompt_id",
-                java.util.UUID.randomUUID().toString()
-            )
-            put("request", innerBody)
-        }.toString()
-        val request = Request.Builder()
-            .url(
-                GoogleLogin.BASE_URL +
-                    "/v1internal:streamGenerateContent?alt=sse"
-            )
-            .header("Authorization", "Bearer $accessToken")
-            .header("User-Agent", GoogleLogin.USER_AGENT)
-            .header("X-Goog-Api-Client", GoogleLogin.API_CLIENT)
-            .header(
-                "Client-Metadata", GoogleLogin.CLIENT_METADATA
-            )
-            .header("Content-Type", "application/json")
-            .header("Accept", "text/event-stream")
-            .post(wrapped.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-        return executeStream(request, cleanModel, onDelta)
+        var attempt = 0
+        while (true) {
+            try {
+                val accessToken =
+                    GoogleLogin.accessToken(refreshToken)
+                val project = GoogleLogin.projectId(
+                    accessToken, refreshToken
+                )
+                val innerBody = try {
+                    json.parseToJsonElement(
+                        buildRequestBody(messages, tools)
+                    )
+                } catch (ignored: Throwable) {
+                    throw ModelCallException(
+                        "invalid-request: request nahi ban payi"
+                    )
+                }
+                val wrapped = buildJsonObject {
+                    put("model", cleanModel)
+                    put("project", project)
+                    put(
+                        "user_prompt_id",
+                        java.util.UUID.randomUUID().toString()
+                    )
+                    put("request", innerBody)
+                }.toString()
+                val request = Request.Builder()
+                    .url(
+                        GoogleLogin.BASE_URL +
+                            "/v1internal:streamGenerateContent?alt=sse"
+                    )
+                    .header(
+                        "Authorization", "Bearer $accessToken"
+                    )
+                    .header(
+                        "User-Agent", GoogleLogin.USER_AGENT
+                    )
+                    .header(
+                        "X-Goog-Api-Client",
+                        GoogleLogin.API_CLIENT
+                    )
+                    .header(
+                        "Client-Metadata",
+                        GoogleLogin.CLIENT_METADATA
+                    )
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .post(
+                        wrapped.toRequestBody(JSON_MEDIA_TYPE)
+                    )
+                    .build()
+                return executeStream(
+                    request, cleanModel, trackingDelta
+                )
+            } catch (error: ModelCallException) {
+                val is401 =
+                    "HTTP 401" in (error.message ?: "")
+                if (!is401) throw error
+                if (attempt == 0 && !emitted) {
+                    attempt++
+                    GoogleLogin.clearCaches()
+                    continue
+                }
+                throw ModelCallException(
+                    "google-login-expired: login purana pad gaya"
+                )
+            }
+        }
     }
 
     /** Taiyaar request chalao, jawab stream padho. */

@@ -2,6 +2,8 @@ package com.radhe.assistant.service
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import rikka.shizuku.Shizuku
 
 /**
@@ -23,6 +25,56 @@ object ShizukuControl {
     private const val REQUEST_CODE = 7311
 
     enum class State { NOT_INSTALLED, NOT_RUNNING, NO_PERMISSION, READY }
+
+    // Ek samay par ek hi anumati listener: pehle har
+    // maang par naya listener judta tha — jawab na aaye
+    // (dabba band, binder mara) toh woh hamesha latka
+    // rehta aur baad me purana callback chal sakta tha.
+    private val pendingLock = Any()
+    private var pendingListener:
+        Shizuku.OnRequestPermissionResultListener? = null
+    private var pendingCallback: ((Boolean) -> Unit)? = null
+    private var pendingBinderDead:
+        Shizuku.OnBinderDeadListener? = null
+    private val timeoutHandler = Handler(Looper.getMainLooper())
+    private var pendingTimeout: Runnable? = null
+
+    /** Latka listener saaf karo; callback mile toh wahi do. */
+    private fun clearPending(): ((Boolean) -> Unit)? {
+        val listener: Shizuku
+            .OnRequestPermissionResultListener?
+        val binderDead: Shizuku.OnBinderDeadListener?
+        val timeout: Runnable?
+        val callback: ((Boolean) -> Unit)?
+        synchronized(pendingLock) {
+            listener = pendingListener
+            binderDead = pendingBinderDead
+            timeout = pendingTimeout
+            callback = pendingCallback
+            pendingListener = null
+            pendingBinderDead = null
+            pendingTimeout = null
+            pendingCallback = null
+        }
+        if (timeout != null) {
+            timeoutHandler.removeCallbacks(timeout)
+        }
+        if (listener != null) {
+            try {
+                Shizuku.removeRequestPermissionResultListener(
+                    listener
+                )
+            } catch (ignored: Throwable) {
+            }
+        }
+        if (binderDead != null) {
+            try {
+                Shizuku.removeBinderDeadListener(binderDead)
+            } catch (ignored: Throwable) {
+            }
+        }
+        return callback
+    }
 
     fun installed(context: Context): Boolean = try {
         context.packageManager.getPackageInfo(PACKAGE, 0)
@@ -71,18 +123,57 @@ object ShizukuControl {
                 onResult(true)
                 return true
             }
-            lateinit var listener: Shizuku.OnRequestPermissionResultListener
-            listener = Shizuku.OnRequestPermissionResultListener { code, result ->
-                if (code == REQUEST_CODE) {
-                    try {
-                        Shizuku.removeRequestPermissionResultListener(listener)
-                    } catch (ignored: Throwable) {
-                    }
-                    onResult(result == PackageManager.PERMISSION_GRANTED)
+            synchronized(pendingLock) {
+                if (pendingListener != null) {
+                    // Maang pehle se latki hai: naya listener
+                    // nahi judega, taaza callback wahi lagega.
+                    pendingCallback = onResult
+                    return true
                 }
             }
-            Shizuku.addRequestPermissionResultListener(listener)
-            Shizuku.requestPermission(REQUEST_CODE)
+            val listener =
+                Shizuku.OnRequestPermissionResultListener {
+                        code, result ->
+                    if (code == REQUEST_CODE) {
+                        val callback = clearPending()
+                        callback?.invoke(
+                            result ==
+                                PackageManager.PERMISSION_GRANTED
+                        )
+                    }
+                }
+            val binderDead =
+                Shizuku.OnBinderDeadListener {
+                    // Binder mar gaya: latka listener hatao,
+                    // maang nakam maano.
+                    clearPending()?.invoke(false)
+                }
+            val timeout = Runnable {
+                // Dabba jawab diye bina band ho gaya ho toh
+                // listener hamesha latka na rahe.
+                clearPending()?.invoke(false)
+            }
+            synchronized(pendingLock) {
+                if (pendingListener != null) {
+                    pendingCallback = onResult
+                    return true
+                }
+                pendingListener = listener
+                pendingBinderDead = binderDead
+                pendingTimeout = timeout
+                pendingCallback = onResult
+            }
+            try {
+                Shizuku.addRequestPermissionResultListener(
+                    listener
+                )
+                Shizuku.addBinderDeadListener(binderDead)
+                timeoutHandler.postDelayed(timeout, 60_000L)
+                Shizuku.requestPermission(REQUEST_CODE)
+            } catch (error: Throwable) {
+                clearPending()
+                throw error
+            }
             true
         } catch (ignored: Throwable) {
             false

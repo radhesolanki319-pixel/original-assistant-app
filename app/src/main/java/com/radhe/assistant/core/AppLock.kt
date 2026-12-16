@@ -26,6 +26,11 @@ object AppLock {
     private const val GRACE_MS = 60_000L
     private const val PBKDF2_ITERATIONS = 120_000
     private const val MAX_FAILS_BEFORE_WAIT = 5
+    private const val MAX_WAIT_MS = 600_000L
+
+    // verify/setPin/disable ek saath: do raaste ek hi
+    // samay fail_count/hash na kuchlein.
+    private val LOCK = Any()
 
     // Is process me PIN khul chuka hai ya nahi. Process
     // naya = tala band (PIN set ho toh).
@@ -39,10 +44,13 @@ object AppLock {
         context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    // Prefs padhna fail = tala laga maano (fail-closed):
+    // pehle galti par "lock hai hi nahi" ban jata tha aur
+    // har screen khul jati thi.
     fun isEnabled(context: Context): Boolean = try {
         prefs(context).contains("pin_hash")
     } catch (ignored: Throwable) {
-        false
+        true
     }
 
     /**
@@ -51,7 +59,13 @@ object AppLock {
      * koi screen purani "khula hai" haalat par nahi chalegi.
      */
     fun isLocked(context: Context): Boolean {
-        if (!isEnabled(context)) return false
+        val enabled = try {
+            prefs(context).contains("pin_hash")
+        } catch (ignored: Throwable) {
+            // Padh nahi paye toh khula kabhi nahi.
+            return true
+        }
+        if (!enabled) return false
         if (!unlockedInProcess) return true
         val bg = backgroundAtElapsed
         if (bg > 0L &&
@@ -96,10 +110,22 @@ object AppLock {
     }
 
     /** Naya PIN set karo (sirf jab lock band ho). */
-    fun setPin(context: Context, pin: String?): Boolean = try {
+    fun setPin(context: Context, pin: String?): Boolean =
+        synchronized(LOCK) { setPinLocked(context, pin) }
+
+    private fun setPinLocked(
+        context: Context, pin: String?
+    ): Boolean = try {
         val clean = pin?.trim().orEmpty()
+        // Hash hai ya nahi, yahi safal padh kar pakka karo:
+        // padhna fail ho toh purana hash overwrite kabhi
+        // nahi (isEnabled fail-closed hai, par yaha asal
+        // "hash nahi hai" ka saboot chahiye).
+        val existing = prefs(context)
+            .getString("pin_hash", null)
         if (!clean.matches(Regex("[0-9]{4}")) ||
-            isEnabled(context)
+            existing != null ||
+            prefs(context).contains("pin_hash")
         ) {
             false
         } else {
@@ -114,6 +140,7 @@ object AppLock {
                 .putString("pin_algo", "pbkdf2")
                 .remove("fail_count")
                 .remove("wait_until")
+                .remove("wait_until_elapsed")
                 .commit()
             if (saved) unlockedInProcess = true
             saved
@@ -129,7 +156,12 @@ object AppLock {
      * band karke kholne se nahi hatta. Sahi PIN par
      * tala khulta hai aur purana hash PBKDF2 ban jata hai.
      */
-    fun verify(context: Context, pin: String?): Boolean = try {
+    fun verify(context: Context, pin: String?): Boolean =
+        synchronized(LOCK) { verifyLocked(context, pin) }
+
+    private fun verifyLocked(
+        context: Context, pin: String?
+    ): Boolean = try {
         val clean = pin?.trim().orEmpty()
         val prefs = prefs(context)
         val salt = prefs.getString("pin_salt", null)
@@ -138,9 +170,7 @@ object AppLock {
             !clean.matches(Regex("[0-9]{4}"))
         ) {
             false
-        } else if (System.currentTimeMillis() <
-            prefs.getLong("wait_until", 0L)
-        ) {
+        } else if (waitRemainingMs(prefs) > 0L) {
             false
         } else {
             val algo = prefs.getString("pin_algo", null)
@@ -156,6 +186,7 @@ object AppLock {
             if (ok) {
                 val edit = prefs.edit()
                     .remove("fail_count").remove("wait_until")
+                    .remove("wait_until_elapsed")
                 if (algo != "pbkdf2") {
                     edit.putString("pin_hash", pbkdf2(salt, clean))
                         .putString("pin_algo", "pbkdf2")
@@ -170,11 +201,23 @@ object AppLock {
                 if (fails >= MAX_FAILS_BEFORE_WAIT) {
                     val over = fails - MAX_FAILS_BEFORE_WAIT
                     val waitMs = minOf(
-                        30_000L shl minOf(over, 5), 600_000L
+                        30_000L shl minOf(over, 5), MAX_WAIT_MS
                     )
+                    // Intezaar elapsedRealtime par bandha:
+                    // ghadi peeche karne se nahi katega,
+                    // process marne par bhi bacha rahega.
+                    // Seema imaandari se: phone reboot ho
+                    // toh elapsedRealtime shuru se chalta
+                    // hai, isliye wall-clock wala purana
+                    // nishan bhi saath rakha hai aur reboot
+                    // jaisi haalat me wahi (seema-band)
+                    // maana jata hai.
                     edit.putLong(
                         "wait_until",
                         System.currentTimeMillis() + waitMs
+                    ).putLong(
+                        "wait_until_elapsed",
+                        SystemClock.elapsedRealtime() + waitMs
                     )
                 }
                 edit.commit()
@@ -185,8 +228,54 @@ object AppLock {
         false
     }
 
+    /**
+     * Intezaar kitna bacha. Elapsed wala nishan mukhya hai
+     * (ghadi badalna bekaar); woh reboot ke baad ka lage
+     * (bacha samay seema se zyada) toh wall-clock wala
+     * seema-band maana jata hai. Purana sirf-wall wala
+     * nishan pehli baar elapsed me badal jata hai, zyada
+     * se zyada [MAX_WAIT_MS] — purana intezaar tootta nahi,
+     * ghadi peeche karke badhaya bhi nahi ja sakta.
+     */
+    private fun waitRemainingMs(
+        prefs: android.content.SharedPreferences
+    ): Long {
+        val elapsedUntil = prefs.getLong(
+            "wait_until_elapsed", 0L
+        )
+        if (elapsedUntil > 0L) {
+            val remaining = elapsedUntil -
+                SystemClock.elapsedRealtime()
+            if (remaining in 1..MAX_WAIT_MS) return remaining
+            if (remaining <= 0L) return 0L
+            // remaining seema se zyada: reboot (elapsed
+            // reset) ya chhed-chhad — wall par giro.
+        }
+        val wallRemaining = prefs.getLong("wait_until", 0L) -
+            System.currentTimeMillis()
+        if (wallRemaining <= 0L) return 0L
+        val capped = minOf(wallRemaining, MAX_WAIT_MS)
+        if (elapsedUntil <= 0L) {
+            // Purana nishan elapsed me badlo taaki aage
+            // ghadi badalna kaam na kare.
+            try {
+                prefs.edit().putLong(
+                    "wait_until_elapsed",
+                    SystemClock.elapsedRealtime() + capped
+                ).commit()
+            } catch (ignored: Throwable) {
+            }
+        }
+        return capped
+    }
+
     /** Sahi PIN par hi lock band hoga. */
-    fun disable(context: Context, pin: String?): Boolean = try {
+    fun disable(context: Context, pin: String?): Boolean =
+        synchronized(LOCK) { disableLocked(context, pin) }
+
+    private fun disableLocked(
+        context: Context, pin: String?
+    ): Boolean = try {
         if (!verify(context, pin)) {
             false
         } else {

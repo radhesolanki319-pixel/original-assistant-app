@@ -2,11 +2,14 @@ package com.radhe.assistant.voice
 
 import android.content.Context
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.AppLock
+import com.radhe.assistant.core.SecretGuard
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Awaaz (Phase 9) — phone ki apni TextToSpeech se jawab bolna.
@@ -32,7 +35,12 @@ object VoiceEngine {
     private val starting = AtomicBoolean(false)
 
     @Volatile
-    private var pending: Pair<String, String>? = null
+    private var pending: Triple<String, String, Long>? = null
+
+    // Boli ki peedhi: stop()/nayi boli purani peedhi ke
+    // bache tukde rok deti hai — pehle enqueue chalte
+    // samay stop aaye toh baaki tukde phir bhi jud jate the.
+    private val generation = AtomicLong(0L)
 
     /** Aakhri tukde ki pehchan — bolna khatam hua ya nahi,
      *  isSpeaking imaandari se yahi batata hai. */
@@ -78,6 +86,14 @@ object VoiceEngine {
     /** Jawab bolo. Engine taiyaar na ho toh peeche banega, phir bolega. */
     fun speak(context: Context, rawText: String): String {
         return try {
+            // Ek hi darwaza: tala laga ho toh awaaz se kuch
+            // bahar nahi jayega, chahe bulane wala koi bhi ho.
+            if (AppLock.isLocked(context)) {
+                return "Pehle tala kholo na, phir bolungi."
+            }
+            // Rahasya-aakar awaaz me kabhi nahi padha jayega.
+            val rawText = SecretGuard.scrub(rawText)
+            val gen = generation.incrementAndGet()
             try {
                 val settings = AssistantApp.from(context).settings
                 voiceStyle = settings.voiceStyle
@@ -115,7 +131,7 @@ object VoiceEngine {
             }
             val engine = tts
             if (engine != null && ready.get()) {
-                if (enqueue(engine, text, mood)) {
+                if (enqueue(engine, text, mood, gen)) {
                     "Bol rahi hu."
                 } else {
                     // Engine mara hua hai par ready jhanda
@@ -125,7 +141,7 @@ object VoiceEngine {
                         "jaancho (Settings > Text-to-speech)."
                 }
             } else {
-                pending = text to mood
+                pending = Triple(text, mood, gen)
                 startEngine(context.applicationContext)
                 "Awaaz taiyaar ho rahi hai, ek pal me bolungi."
             }
@@ -136,6 +152,7 @@ object VoiceEngine {
 
     fun stop() {
         try {
+            generation.incrementAndGet()
             pending = null
             speakingNow = false
             speakingUntilMs = 0L
@@ -202,7 +219,9 @@ object VoiceEngine {
                         val queued = pending
                         pending = null
                         if (queued != null &&
-                            queued.first.isNotBlank()
+                            queued.first.isNotBlank() &&
+                            queued.third == generation.get() &&
+                            !AppLock.isLocked(appContext)
                         ) {
                             // Engine der se bana ho toh pehla
                             // viram beet chuka ho sakta hai —
@@ -223,7 +242,7 @@ object VoiceEngine {
                             if (engine == null ||
                                 !enqueue(
                                     engine, queued.first,
-                                    queued.second
+                                    queued.second, queued.third
                                 )
                             ) {
                                 markFailed(engine)
@@ -382,7 +401,8 @@ object VoiceEngine {
     private fun enqueue(
         engine: TextToSpeech,
         text: String,
-        mood: String
+        mood: String,
+        gen: Long
     ): Boolean {
         val phrases = splitPhrases(text)
         if (phrases.isEmpty()) return false
@@ -400,6 +420,9 @@ object VoiceEngine {
         var first = true
         var anyQueued = false
         phrases.forEachIndexed { index, (phrase, pauseAfter) ->
+            // stop()/nayi boli aa gayi toh purane tukde yahi
+            // ruk jayein, queue me aur na judein.
+            if (gen != generation.get()) return anyQueued
             // Har tukda bilkul ek jaisa na lage: halka,
             // pakka (hash se) farak — be-tartib nahi.
             val wobble = ((phrase.hashCode() and 7) - 3) * 0.008f

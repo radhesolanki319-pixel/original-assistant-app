@@ -169,10 +169,13 @@ object ProactiveMessages {
             false
         }
         if (!saved) return null
-        settings.proactiveDay = day
-        settings.proactiveKindsToday =
-            (kindsToday + kind).joinToString(",")
-        settings.proactiveLastAt = now
+        // Nishan ek hi commit me, notification se pehle:
+        // process beech me mare toh dohra message nahi.
+        settings.markProactiveSent(
+            day,
+            (kindsToday + kind).joinToString(","),
+            now
+        )
         notify(ctx, message)
         return message
     }
@@ -212,11 +215,12 @@ object ProactiveMessages {
             } else {
                 emptySet()
             }
-            settings.proactiveDay = day
-            settings.proactiveKindsToday =
-                (kinds + "subah").joinToString(",")
-            settings.proactiveLastAt =
+            // Ek hi editor commit — aadha nishan kabhi nahi.
+            settings.markProactiveSent(
+                day,
+                (kinds + "subah").joinToString(","),
                 System.currentTimeMillis()
+            )
         } catch (ignored: Throwable) {
         }
     }

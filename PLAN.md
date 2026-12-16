@@ -10393,3 +10393,75 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§242 fix agle bade
 build me jayenge.
+
+## 243. Google-login cancel/logout + app-lock/awaaz/Library suraksha (2026-12-16 12:03 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do audit agent
+(GoogleLogin cancel + automation/lock/bridge) aur do
+fix agent lagaye, pakke bug code se jaanch kar theek
+kiye. §242 ka GoogleLogin cancellation point band.
+
+- **Login pehle ki call bhi rukegi:** accessToken/
+  projectId/executeJson ab suspend, cancel par OkHttp
+  call bhi band, onboard poll delay+ensureActive,
+  CancellationException network galti nahi banti.
+  Stop/timeout ab stream se pehle bhi asal me rukega.
+- **Logout pending login ko hara dega:** generation +
+  cancelLogin() loopback socket band karta hai, save
+  usi taale me generation-jaanch ke saath — logout ke
+  baad login chup-chaap wapas nahi aayega. Browser na
+  khule toh 180s intezaar nahi, turant wajah.
+- **Loopback seema:** kul 64KB padhai + deadline
+  jaanch — local app byte-byte bhej kar login hamesha
+  ke liye nahi atka sakti.
+- **Refresh/project takraav band:** Mutex + double-
+  check, project cache account (refresh hash) se
+  bandha, purani fetch logout ke baad cache wapas
+  nahi bharegi. Stream 401 par ek baar taaza token
+  se dobara (text aa chuka ho toh nahi), phir bhi
+  401 toh google-login-expired line — "key paste
+  karo" wali galat hidayat login mode me nahi.
+  Double-login mana jawab UI thread se, startLogin
+  asal Boolean deta hai.
+- **App-lock fail-closed:** prefs padh fail ho toh
+  tala laga maana jayega, purana PIN hash overwrite
+  nahi hoga. verify/setPin/disable ek taale me.
+  PIN intezaar elapsedRealtime par — ghadi badal kar
+  brute-force nahi (reboot seema comment me sach).
+- **Awaaz suraksha:** speak() tala lage par mana,
+  SecretGuard scrub ke baad hi bolti hai; stop/nayi
+  boli purane tukde rok deti hai.
+- **Library bandish:** resolve() backups/ aur chhupi
+  file mana, symlink bahar wali file suchi/preview
+  me nahi, text/preview scrub, audio seema-band
+  padhai.
+- **Baaki:** subah shade me rahasya-jaisi line aam
+  roop me, update-check body seema-band padhai +
+  tag milan consistent, maintenance symlink ke
+  paar delete nahi, voiceSpeed NaN reject, feed-
+  like/library-space taale me, proactive/subah
+  nishan ek commit me (dohra khabar band),
+  Shizuku permission ek pending listener + timeout.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava jar) compile — exit 0, error 0, 917 classes,
+sirf purani warnings. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): tala lage par
+chat history/crash note DOM me paint, wake command
+tala lage par baad me chalna, Shizuku bridge tala-
+guard, Feed refresh kataar seema, proactive schedule
+boot par, Library thumbnail lazy-load, signing
+chaabi public repo (user faisla), screen session+
+overlay design (user faisla + phone proof), Library
+delete/rename (user faisla), notification shade me
+cron/proactive asal text (user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§243 fix agle bade
+build me jayenge.

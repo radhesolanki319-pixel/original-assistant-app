@@ -676,25 +676,32 @@ class SettingsActivity : Activity() {
             ).apply { topMargin = dp(12) }
             setOnClickListener {
                 try {
-                    com.radhe.assistant.providers.GoogleLogin
-                        .startLogin(
-                            this@SettingsActivity, settings
-                        ) { ok, message ->
-                            Toast.makeText(
-                                this@SettingsActivity, message,
-                                Toast.LENGTH_LONG
-                            ).show()
-                            if (ok) {
-                                text = "Google login laga hai " +
-                                    "— phir login karo"
+                    val started =
+                        com.radhe.assistant.providers.GoogleLogin
+                            .startLogin(
+                                this@SettingsActivity, settings
+                            ) { ok, message ->
+                                Toast.makeText(
+                                    this@SettingsActivity, message,
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                if (ok) {
+                                    text = "Google login laga hai " +
+                                        "— phir login karo"
+                                }
                             }
-                        }
-                    Toast.makeText(
-                        this@SettingsActivity,
-                        "Browser me Google login karo, " +
-                            "phir Jenna par wapas aao",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    // Login pehle se chal raha ho toh
+                    // "browser me login karo" wala jhootha
+                    // sandesh nahi — asal wajah callback
+                    // se aayegi.
+                    if (started) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Browser me Google login karo, " +
+                                "phir Jenna par wapas aao",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 } catch (ignored: Throwable) {
                 }
             }
@@ -715,9 +722,15 @@ class SettingsActivity : Activity() {
                 ).apply { topMargin = dp(12) }
                 setOnClickListener {
                     try {
-                        if (settings.clearGoogleLogin()) {
-                            com.radhe.assistant.providers
-                                .GoogleLogin.clearCaches()
+                        // Chal raha login pehle roko, warna
+                        // woh logout ke baad khud save hokar
+                        // login wapas laga dega.
+                        com.radhe.assistant.providers
+                            .GoogleLogin.cancelLogin()
+                        val cleared = settings.clearGoogleLogin()
+                        com.radhe.assistant.providers
+                            .GoogleLogin.clearCaches()
+                        if (cleared) {
                             visibility = View.GONE
                             googleLoginButton.text =
                                 "Login with Google"

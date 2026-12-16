@@ -179,7 +179,8 @@ object AutomationEngine {
         id: Int,
         title: String,
         text: String,
-        openUrl: String? = null
+        openUrl: String? = null,
+        shadeGeneric: Boolean = false
     ): Pair<Boolean, Boolean> {
         // Bell page ki asal khabar bhi yahi se judti hai.
         val bellOk = com.radhe.assistant.core.NewsStore.add(
@@ -187,8 +188,19 @@ object AutomationEngine {
         )
         // Shade notification rahasya-saaf (bell wala jaal
         // yaha nahi tha). Asal khabar waisi hi dikhegi.
-        val safeTitle = SecretGuard.scrub(title)
-        val safeText = SecretGuard.scrub(text)
+        // shadeGeneric ho toh shade me sirf aam line —
+        // rahasya jaisi baat shade me aadhi-saaf hokar
+        // bhi nahi jayegi (bell/chat waisi hi rahegi).
+        val safeTitle = if (shadeGeneric) {
+            "Jenna"
+        } else {
+            SecretGuard.scrub(title)
+        }
+        val safeText = if (shadeGeneric) {
+            "Jenna ne kuch kaha hai"
+        } else {
+            SecretGuard.scrub(text)
+        }
         var shadeOk = false
         try {
             val ctx = context.applicationContext
@@ -378,10 +390,27 @@ class MaintenanceWorker(
         return true
     }
 
-    /** Purani cache (7 din) aur tmp (1 din) saaf, seema ke saath. */
+    /** Purani cache (7 din) aur tmp (1 din) saaf, seema ke saath.
+     *  Canonical bandish har jagah: symlink wala folder
+     *  kabhi nahi khulta aur bahar ki file kabhi nahi
+     *  mitti — pehle cache me symlink ho toh safai app ke
+     *  bahar tak ja sakti thi. */
     private fun cleanup(ctx: Context) {
         val now = System.currentTimeMillis()
         var visited = 0
+        fun isSymlink(file: File): Boolean = try {
+            file.canonicalPath != file.absolutePath
+        } catch (ignored: Throwable) {
+            true
+        }
+        fun contained(root: File, file: File): Boolean = try {
+            val rootPath = root.canonicalPath
+            val path = file.canonicalPath
+            path == rootPath ||
+                path.startsWith(rootPath + File.separator)
+        } catch (ignored: Throwable) {
+            false
+        }
         fun walk(root: File, maxAgeMs: Long) {
             val stack = ArrayDeque<File>()
             stack.add(root)
@@ -389,9 +418,16 @@ class MaintenanceWorker(
                 val file = stack.removeLast()
                 visited++
                 try {
+                    if (!contained(root, file)) continue
                     if (file.isDirectory) {
+                        // Symlink folder ke andar kabhi nahi.
+                        if (file != root && isSymlink(file)) {
+                            continue
+                        }
                         file.listFiles()?.forEach { stack.add(it) }
-                    } else if (now - file.lastModified() > maxAgeMs) {
+                    } else if (!isSymlink(file) &&
+                        now - file.lastModified() > maxAgeMs
+                    ) {
                         file.delete()
                     }
                 } catch (ignored: Throwable) {
@@ -404,23 +440,52 @@ class MaintenanceWorker(
         // asal file ho sakti hai, haath nahi lagega. Sirf
         // backups/ me apne backup-*.zip.tmp purane hatein.
         val workspace = File(ctx.filesDir, "workspace")
-        ctx.filesDir.walkTopDown()
-            .maxDepth(3)
-            .take(2_000)
-            .filter {
-                it.isFile && it.name.endsWith(".tmp") &&
-                    !it.path.startsWith(workspace.path + "/") &&
-                    now - it.lastModified() > 24 * 60 * 60_000L
-            }
-            .forEach { old ->
+        // Haath wala ghumav: walkTopDown symlink folder ke
+        // andar ghus sakta tha. Gehraai 3, seema 2,000,
+        // workspace ke andar kabhi nahi, symlink kabhi
+        // nahi, canonical bandish filesDir ke andar.
+        run {
+            val stack = ArrayDeque<Pair<File, Int>>()
+            stack.add(ctx.filesDir to 0)
+            var seen = 0
+            while (stack.isNotEmpty() && seen < 2_000) {
+                val (file, depth) = stack.removeLast()
+                seen++
                 try {
-                    old.delete()
+                    if (!contained(ctx.filesDir, file)) continue
+                    if (file.isDirectory) {
+                        if (depth >= 3) continue
+                        if (file != ctx.filesDir &&
+                            isSymlink(file)
+                        ) {
+                            continue
+                        }
+                        if (contained(workspace, file) &&
+                            file != ctx.filesDir
+                        ) {
+                            continue
+                        }
+                        file.listFiles()?.forEach {
+                            stack.add(it to depth + 1)
+                        }
+                    } else if (file.isFile &&
+                        !isSymlink(file) &&
+                        file.name.endsWith(".tmp") &&
+                        !contained(workspace, file) &&
+                        now - file.lastModified() >
+                        24 * 60 * 60_000L
+                    ) {
+                        file.delete()
+                    }
                 } catch (ignored: Throwable) {
                 }
             }
-        File(workspace, "backups").listFiles()
+        }
+        val backupsDir = File(workspace, "backups")
+        backupsDir.listFiles()
             ?.filter {
-                it.isFile &&
+                it.isFile && !isSymlink(it) &&
+                    contained(backupsDir, it) &&
                     it.name.startsWith("backup-") &&
                     it.name.endsWith(".zip.tmp") &&
                     now - it.lastModified() > 24 * 60 * 60_000L
@@ -483,7 +548,31 @@ class UpdateCheckWorker(
                         Result.success()
                     }
                 }
-                response.body?.string()?.take(2_000_000) ?: ""
+                // Seema-band padhai: pehle poora body
+                // memory me uthta tha, phir kat-ta tha —
+                // bada jawab memory phula sakta tha.
+                val stream = response.body?.byteStream()
+                if (stream == null) {
+                    ""
+                } else {
+                    stream.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8_192)
+                        var total = 0
+                        while (total < 2_000_000) {
+                            val read = input.read(
+                                buf, 0,
+                                minOf(buf.size, 2_000_000 - total)
+                            )
+                            if (read <= 0) break
+                            out.write(buf, 0, read)
+                            total += read
+                        }
+                        String(
+                            out.toByteArray(), Charsets.UTF_8
+                        )
+                    }
+                }
             }
             val json = JSONObject(body)
             val tag = json.optString("tag_name").trim()
@@ -554,8 +643,12 @@ class UpdateCheckWorker(
             // nahi — par "khabar mil gayi" tabhi likho jab
             // bell me asal me jud gayi ho; warna agle din
             // phir koshish hogi, khabar khoyegi nahi.
+            // Nishan 64 akshar tak kat kar rakha jata hai,
+            // milan bhi utna hi — pehle lamba tag kabhi
+            // milta hi nahi tha, khabar roz dohra jati thi.
             if (isNewer &&
-                tag != AutomationEngine.notifiedBuild(ctx)
+                tag.take(64) !=
+                AutomationEngine.notifiedBuild(ctx)
             ) {
                 val delivered = AutomationEngine.notifyJenna(
                     ctx,
@@ -700,32 +793,44 @@ class MorningWorker(
                         } else {
                             "Subah ho gayi ☀️ " + lines.joinToString(" ")
                         }
-                        val (bellOk, shadeOk) =
-                            AutomationEngine.notifyJennaDetailed(
-                                ctx, NOTIFICATION_ID, "Jenna", text
-                            )
-                        val delivered = bellOk || shadeOk
-                        // Khabar asal me gayi tabhi nishan — pehle
-                        // fail par bhi "bhej diya" likh jata tha aur
-                        // subah ka namaste bhi ruk jata tha.
-                        if (delivered) {
-                            // Subah ka haal chat me bhi bulbula
-                            // bane — pehle sirf bell/notification
-                            // tha, chat kholne par bhi kabhi nahi
-                            // dikhta tha, aur subah wala namaste
-                            // bhi iske nishan se ruk jata tha.
-                            try {
-                                val app = com.radhe.assistant
-                                    .AssistantApp.from(ctx)
+                        // Pehle chat me pakka save, phir dohra-
+                        // rok nishan ek commit me, uske baad
+                        // notification: process beech me mare
+                        // toh subah ka haal dohra nahi jayega.
+                        // Nishan pehle se ho (retry) toh save/
+                        // nishan dohra nahi, sirf khabar phir.
+                        if (!subahSent) {
+                            val app = com.radhe.assistant
+                                .AssistantApp.from(ctx)
+                            val saved = try {
                                 app.sessions.saveMessage(
                                     app.sessions.currentSessionId(),
                                     "assistant", text
                                 )
                             } catch (ignored: Throwable) {
+                                false
                             }
-                            com.radhe.assistant.service.ProactiveMessages
+                            if (!saved) {
+                                throw IllegalStateException(
+                                    "subah ka haal save nahi hua"
+                                )
+                            }
+                            com.radhe.assistant.service
+                                .ProactiveMessages
                                 .markMorningBriefSent(ctx)
-                        } else {
+                        }
+                        // Rahasya jaisi line (kaam/goal/khabar
+                        // ke naam me) shade me nahi jayegi —
+                        // shade me sirf aam line, bell/chat
+                        // me asal haal waisa hi.
+                        val (bellOk, shadeOk) =
+                            AutomationEngine.notifyJennaDetailed(
+                                ctx, NOTIFICATION_ID, "Jenna",
+                                text,
+                                shadeGeneric = SecretGuard
+                                    .looksSecret("Jenna " + text)
+                            )
+                        if (!bellOk && !shadeOk) {
                             throw IllegalStateException(
                                 "subah ka haal nahi gaya"
                             )

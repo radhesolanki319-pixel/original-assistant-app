@@ -66,19 +66,47 @@ object LibraryFiles {
         null
     }
 
-    /** Raasta workspace ke andar band karke do; bahar jaye toh null. */
+    /**
+     * Raasta workspace ke andar band karke do; bahar jaye
+     * toh null. Suchi wala niyam yaha bhi: backups/ aur
+     * chhupi/tmp/aadhi file seedha raasta dekar bhi nahi
+     * khulegi — pehle suchi me chhupa backup seedhe path
+     * se khul jata tha.
+     */
     fun resolve(context: Context, path: String?): File? {
         val clean = path?.trim()?.trimStart('/').orEmpty()
         if (clean.isEmpty()) return null
+        val segments = clean.split('/').filter {
+            it.isNotEmpty() && it != "."
+        }
+        if (segments.isEmpty() || segments.any {
+                it == ".." || it.lowercase() == "backups" ||
+                    skipName(it)
+            }
+        ) {
+            return null
+        }
         return try {
             val base = root(context) ?: return null
             val target = File(base, clean).canonicalFile
-            if (target.path.startsWith(base.path + File.separator) &&
-                target.isFile
+            if (!target.path.startsWith(
+                    base.path + File.separator
+                ) || !target.isFile
             ) {
-                target
-            } else {
+                return null
+            }
+            // Symlink andar se backups/chhupi jagah ki taraf
+            // ishara kare toh asal (canonical) hisse bhi
+            // wahi jaanch se guzrein.
+            val relSegments = target.relativeTo(base).path
+                .split(File.separator)
+            if (relSegments.any {
+                    it.lowercase() == "backups" || skipName(it)
+                }
+            ) {
                 null
+            } else {
+                target
             }
         } catch (ignored: Throwable) {
             null
@@ -117,7 +145,7 @@ object LibraryFiles {
                 val read = input.read(buf)
                 if (read <= 0) "" else String(buf, 0, read, Charsets.UTF_8)
             }
-            cleanLines(raw)
+            SecretGuard.scrub(cleanLines(raw))
                 .replace(Regex("\\s+"), " ")
                 .trim()
                 .take(MAX_PREVIEW_CHARS)
@@ -151,6 +179,21 @@ object LibraryFiles {
             var scanCapped = false
             fun walk(dir: File, depth: Int) {
                 if (depth > MAX_DEPTH) return
+                // Canonical bandish: symlink wala folder
+                // workspace ke bahar le jaye toh andar
+                // kabhi nahi ghusenge.
+                val dirCanonical = try {
+                    dir.canonicalFile
+                } catch (ignored: Throwable) {
+                    return
+                }
+                if (dirCanonical.path != base.path &&
+                    !dirCanonical.path.startsWith(
+                        base.path + File.separator
+                    )
+                ) {
+                    return
+                }
                 if (scanned >= MAX_SCAN) {
                     scanCapped = true
                     return
@@ -167,12 +210,30 @@ object LibraryFiles {
                     }
                     scanned++
                     if (skipName(child.name)) continue
+                    // Symlink bahar ki taraf ho toh file ho
+                    // ya folder, suchi me kabhi nahi.
+                    val childCanonical = try {
+                        child.canonicalFile
+                    } catch (ignored: Throwable) {
+                        continue
+                    }
+                    if (!childCanonical.path.startsWith(
+                            base.path + File.separator
+                        )
+                    ) {
+                        continue
+                    }
                     if (child.isDirectory) {
-                        // Backup Library me kabhi nahi.
-                        if (depth == 0 && child.name == "backups") continue
+                        // Backup Library me kabhi nahi,
+                        // kisi bhi gehraai par.
+                        if (child.name.lowercase() ==
+                            "backups"
+                        ) {
+                            continue
+                        }
                         walk(child, depth + 1)
                     } else if (child.isFile) {
-                        found.add(child)
+                        found.add(childCanonical)
                     }
                 }
             }
@@ -260,7 +321,8 @@ object LibraryFiles {
                 }
                 String(out.toByteArray(), Charsets.UTF_8)
             }
-            cleanLines(raw).take(MAX_TEXT_CHARS)
+            SecretGuard.scrub(cleanLines(raw))
+                .take(MAX_TEXT_CHARS)
         } catch (ignored: Throwable) {
             ""
         }
@@ -286,8 +348,27 @@ object LibraryFiles {
             else -> return ""
         }
         return try {
+            // Seema-band padhai: length jaanch ke baad file
+            // badh jaye (ya symlink badal jaye) toh bhi
+            // seema+1 se zyada memory me nahi uthega.
+            val cap = 12_000_000
+            val bytes = file.inputStream().use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8_192)
+                var total = 0
+                while (total <= cap) {
+                    val read = input.read(
+                        buf, 0,
+                        minOf(buf.size, cap + 1 - total)
+                    )
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    total += read
+                }
+                if (total > cap) null else out.toByteArray()
+            } ?: return ""
             "data:$mime;base64," + Base64.encodeToString(
-                file.readBytes(), Base64.NO_WRAP
+                bytes, Base64.NO_WRAP
             )
         } catch (ignored: Throwable) {
             ""

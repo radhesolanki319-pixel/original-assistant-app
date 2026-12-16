@@ -734,8 +734,15 @@ class SettingsStore(context: Context) {
         emptyList()
     }
 
-    /** Dil badlo; natija taaza suchi, fail par null. */
-    fun toggleFeedLike(key: String): List<String>? = try {
+    /** Dil badlo; natija taaza suchi, fail par null.
+     *  Padh-badal-likh ek hi taale me — do dabav ek saath
+     *  aayein toh ek ka dil dusre ko na kuchle. */
+    fun toggleFeedLike(key: String): List<String>? =
+        synchronized(SHARED_LOCK) { toggleFeedLikeLocked(key) }
+
+    private fun toggleFeedLikeLocked(
+        key: String
+    ): List<String>? = try {
         val clean = key.trim().take(600)
         if (clean.isBlank() ||
             SecretGuard.looksSecret(clean)
@@ -781,9 +788,16 @@ class SettingsStore(context: Context) {
         emptyList()
     }
 
-    /** Naya Space; dohra naam / kharab naam par false. */
+    /** Naya Space; dohra naam / kharab naam par false.
+     *  Padh-badal-likh ek hi taale me. */
     fun addLibrarySpace(name: String, colour: String): Boolean =
-        try {
+        synchronized(SHARED_LOCK) {
+            addLibrarySpaceLocked(name, colour)
+        }
+
+    private fun addLibrarySpaceLocked(
+        name: String, colour: String
+    ): Boolean = try {
             val clean = name.replace(Regex("\\s+"), " ")
                 .trim().take(40)
             val cleanColour = colour.trim()
@@ -818,9 +832,18 @@ class SettingsStore(context: Context) {
 
     /** Bolne ki raftaar (Voice page slider, 0.5x-1.5x). */
     var voiceSpeed: Float
-        get() = prefs.getFloat(KEY_VOICE_SPEED, 1.0f)
-            .coerceIn(0.5f, 1.5f)
+        get() {
+            val stored = prefs.getFloat(KEY_VOICE_SPEED, 1.0f)
+            // NaN/Infinity kabhi raftaar nahi banege —
+            // coerceIn NaN ko waisa hi chhod deta hai.
+            return if (stored.isNaN() || stored.isInfinite()) {
+                1.0f
+            } else {
+                stored.coerceIn(0.5f, 1.5f)
+            }
+        }
         set(value) {
+            if (value.isNaN() || value.isInfinite()) return
             prefs.edit()
                 .putFloat(KEY_VOICE_SPEED, value.coerceIn(0.5f, 1.5f))
                 .apply()
@@ -1117,6 +1140,29 @@ class SettingsStore(context: Context) {
         set(value) {
             prefs.edit().putLong(KEY_PROACTIVE_LAST_AT, value).apply()
         }
+
+    /**
+     * Pehle-message ka dohra-rok nishan ek hi editor
+     * commit me: pehle teen alag apply() the — process
+     * beech me mare toh aadha nishan bachta aur wahi
+     * message dohra ja sakta tha. Commit pakka hone ke
+     * baad hi bulane wala notification bhejta hai.
+     */
+    fun markProactiveSent(
+        day: Int, kinds: String, lastAt: Long
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            prefs.edit()
+                .putInt(KEY_PROACTIVE_DAY, day)
+                .putString(
+                    KEY_PROACTIVE_KINDS, kinds.take(64)
+                )
+                .putLong(KEY_PROACTIVE_LAST_AT, lastAt)
+                .commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
 
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
     var jennaMood: String

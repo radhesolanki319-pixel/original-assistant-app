@@ -1933,7 +1933,7 @@ class JennaActivity : Activity() {
             return try {
                 val settings =
                     AssistantApp.from(this@JennaActivity).settings
-                com.radhe.assistant.providers.GoogleLogin
+                return com.radhe.assistant.providers.GoogleLogin
                     .startLogin(
                         this@JennaActivity, settings
                     ) { ok, message ->
@@ -1950,7 +1950,6 @@ class JennaActivity : Activity() {
                         } catch (ignored: Throwable) {
                         }
                     }
-                true
             } catch (ignored: Throwable) {
                 false
             }
@@ -1965,12 +1964,15 @@ class JennaActivity : Activity() {
         fun googleLogout(): Boolean {
             if (locked()) return false
             return try {
+                // Chal raha login pehle roko, warna woh
+                // logout ke baad khud save hokar login
+                // wapas laga dega.
+                com.radhe.assistant.providers.GoogleLogin
+                    .cancelLogin()
                 val ok = AssistantApp.from(this@JennaActivity)
                     .settings.clearGoogleLogin()
-                if (ok) {
-                    com.radhe.assistant.providers.GoogleLogin
-                        .clearCaches()
-                }
+                com.radhe.assistant.providers.GoogleLogin
+                    .clearCaches()
                 ok
             } catch (ignored: Throwable) {
                 false
