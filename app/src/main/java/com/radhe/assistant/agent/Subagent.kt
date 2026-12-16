@@ -75,6 +75,8 @@ private fun clientFor(snap: ProviderSnapshot): ModelClient =
         ProviderKind.OPENAI_COMPAT -> OpenAiClient()
         ProviderKind.ANTHROPIC -> AnthropicClient()
         ProviderKind.GEMINI -> GeminiClient()
+        ProviderKind.GOOGLE_LOGIN ->
+            GeminiClient(loginMode = true)
     }
 
 class DelegateTaskTool(

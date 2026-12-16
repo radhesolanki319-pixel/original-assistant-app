@@ -36,6 +36,8 @@ private fun moaClientFor(snap: ProviderSnapshot): ModelClient =
         ProviderKind.OPENAI_COMPAT -> OpenAiClient()
         ProviderKind.ANTHROPIC -> AnthropicClient()
         ProviderKind.GEMINI -> GeminiClient()
+        ProviderKind.GOOGLE_LOGIN ->
+            GeminiClient(loginMode = true)
     }
 
 class AskModelsTool(private val settings: SettingsStore) : Tool {

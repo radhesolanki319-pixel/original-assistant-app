@@ -72,11 +72,15 @@ class AssistantAgent(
     private val openAiClient: ModelClient by lazy { OpenAiClient() }
     private val anthropicClient: ModelClient by lazy { AnthropicClient() }
     private val geminiClient: ModelClient by lazy { GeminiClient() }
+    private val googleLoginClient: ModelClient by lazy {
+        GeminiClient(loginMode = true)
+    }
 
     private fun clientFor(kind: ProviderKind): ModelClient = when (kind) {
         ProviderKind.OPENAI_COMPAT -> openAiClient
         ProviderKind.ANTHROPIC -> anthropicClient
         ProviderKind.GEMINI -> geminiClient
+        ProviderKind.GOOGLE_LOGIN -> googleLoginClient
     }
 
     /** Ek samay par ek hi turn — chat, cron aur gateway takrayein nahi. */
@@ -323,10 +327,20 @@ class AssistantAgent(
             // Key/provider hi nahi hai toh technical boli
             // nahi — Jenna ki boli me seedha ishara ki
             // Settings me Google Gemini key daalni hai.
-            val hint = "arre, abhi meri chaabi lagi hi nahi " +
-                "hai 🥺 Settings me sabse upar Google Gemini " +
-                "par apni key paste karke Save kar do na, " +
-                "phir main asal jawab dungi 😊"
+            val hint = if (
+                snap.kind == ProviderKind.GOOGLE_LOGIN
+            ) {
+                "arre, mera Google login laga hi nahi " +
+                    "hai 🥺 Settings me Google Gemini khol " +
+                    "kar Login with Google kar do na, phir " +
+                    "main asal jawab dungi 😊"
+            } else {
+                "arre, abhi meri chaabi lagi hi nahi " +
+                    "hai 🥺 Settings me sabse upar Google " +
+                    "Gemini par apni key paste karke Save " +
+                    "kar do na, phir main asal jawab " +
+                    "dungi 😊"
+            }
             onDelta(hint)
             return hint
         }

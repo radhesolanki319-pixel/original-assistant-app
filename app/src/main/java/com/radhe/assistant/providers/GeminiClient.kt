@@ -41,7 +41,17 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * URL me kabhi nahi (Google ka purana ?key= tareeka mana hai).
  * Kata stream = jo text aaya wohi natija.
  */
-class GeminiClient : ModelClient {
+class GeminiClient(
+    /**
+     * true = Google login wala raasta: apiKey khane me
+     * refresh token aata hai, call Code Assist backend
+     * (daily-cloudcode-pa) par lapete hue body se jati
+     * hai. Request banana aur jawab padhna wahi jaal
+     * hai jo key wale raaste ka hai — sirf darwaza
+     * alag hai. GoogleLogin.kt dekho.
+     */
+    private val loginMode: Boolean = false
+) : ModelClient {
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -87,6 +97,13 @@ class GeminiClient : ModelClient {
             .substringAfterLast('/')
             .substringBefore(':')
             .filterNot { it.isWhitespace() }
+        if (loginMode) {
+            // Stored pata jo bhi ho, login token sirf
+            // Google ke Code Assist pate par jayega.
+            loginStream(
+                cleanModel, apiKey, messages, tools, onDelta
+            )
+        } else {
         val url = "$base/models/$cleanModel:streamGenerateContent?alt=sse"
         val body = buildRequestBody(messages, tools)
         val request = try {
@@ -104,6 +121,69 @@ class GeminiClient : ModelClient {
             )
         }
 
+        executeStream(request, model, onDelta)
+        }
+    }
+
+    /**
+     * Google login wali call: refresh token se access
+     * token + account project, phir wahi request body
+     * Code Assist ke lapete {model, project,
+     * user_prompt_id, request} me. Jawab bhi lapeta
+     * {response:{...}} aata hai — readStream use khol
+     * deta hai, baaki jaal ek hi hai.
+     */
+    private suspend fun loginStream(
+        cleanModel: String,
+        refreshToken: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>,
+        onDelta: (String) -> Unit
+    ): ChatResult {
+        val accessToken = GoogleLogin.accessToken(refreshToken)
+        val project = GoogleLogin.projectId(accessToken)
+        val innerBody = try {
+            json.parseToJsonElement(
+                buildRequestBody(messages, tools)
+            )
+        } catch (ignored: Throwable) {
+            throw ModelCallException(
+                "invalid-request: request nahi ban payi"
+            )
+        }
+        val wrapped = buildJsonObject {
+            put("model", cleanModel)
+            put("project", project)
+            put(
+                "user_prompt_id",
+                java.util.UUID.randomUUID().toString()
+            )
+            put("request", innerBody)
+        }.toString()
+        val request = Request.Builder()
+            .url(
+                GoogleLogin.BASE_URL +
+                    "/v1internal:streamGenerateContent?alt=sse"
+            )
+            .header("Authorization", "Bearer $accessToken")
+            .header("User-Agent", GoogleLogin.USER_AGENT)
+            .header("X-Goog-Api-Client", GoogleLogin.API_CLIENT)
+            .header(
+                "Client-Metadata", GoogleLogin.CLIENT_METADATA
+            )
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .post(wrapped.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return executeStream(request, cleanModel, onDelta)
+    }
+
+    /** Taiyaar request chalao, jawab stream padho. */
+    private suspend fun executeStream(
+        request: Request,
+        model: String,
+        onDelta: (String) -> Unit
+    ): ChatResult {
         val call = http.newCall(request)
         // Rukna asal me network bhi band kare: blocking read
         // sirf coroutine cancel se nahi rukta, warna naya
@@ -113,11 +193,17 @@ class GeminiClient : ModelClient {
             ?.invokeOnCompletion { cause ->
                 if (cause != null) try { call.cancel() } catch (ignored: Throwable) {}
             }
-        try {
+        return try {
             call.execute().use { response ->
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
+                    // Login token purana pad gaya ho toh
+                    // cache saaf — agli koshish taaza token
+                    // layegi, wahi mara token nahi ghumega.
+                    if (loginMode && response.code == 401) {
+                        GoogleLogin.clearCaches()
+                    }
                     val preview = try {
                         BoundedRead.text(responseBody, 8_192).take(4_000)
                     } catch (ignored: Throwable) {
@@ -221,11 +307,16 @@ class GeminiClient : ModelClient {
             if (data == "[DONE]") { sawDone = true; break }
             sawAnyData = true
 
-            val root = try {
+            val parsedRoot = try {
                 json.parseToJsonElement(data).jsonObject
             } catch (ignored: Throwable) {
                 continue
             }
+            // Login raaste ka jawab lapeta aata hai:
+            // {response:{candidates...}, traceId} —
+            // andar wala hi asal jawab hai.
+            val root = (parsedRoot["response"] as? JsonObject)
+                ?: parsedRoot
 
             root["error"]?.let {
                 // Sirf message nahi, wajah ke code bhi
@@ -328,13 +419,15 @@ class GeminiClient : ModelClient {
 
         if (!sawAnyData && plainJson.isNotBlank()) {
             // Saada (bina-stream) JSON jawab.
-            val root = try {
+            val parsedPlain = try {
                 json.parseToJsonElement(
                     plainJson.toString()
                 ).jsonObject
             } catch (ignored: Throwable) {
                 null
             }
+            val root = (parsedPlain?.get("response")
+                as? JsonObject) ?: parsedPlain
             if (root != null) {
                 sawAnyData = true
                 sawDone = true

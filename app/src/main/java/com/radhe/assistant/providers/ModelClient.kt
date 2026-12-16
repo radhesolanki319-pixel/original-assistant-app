@@ -285,7 +285,12 @@ fun usageInt(element: kotlinx.serialization.json.JsonElement?): Int? {
 enum class ProviderKind(val id: String, val label: String) {
     OPENAI_COMPAT("openai", "OpenAI-compatible"),
     ANTHROPIC("anthropic", "Anthropic (Claude)"),
-    GEMINI("gemini", "Google Gemini");
+    GEMINI("gemini", "Google Gemini"),
+    // Google login wala raasta (Antigravity jaisa): key
+    // nahi, user ke Google account login se Gemini.
+    // Snapshot ke apiKey khane me refresh token aata hai
+    // aur sirf GoogleLogin/GeminiClient use chhuta hai.
+    GOOGLE_LOGIN("google-login", "Google login");
 
     companion object {
         fun fromId(id: String): ProviderKind? =

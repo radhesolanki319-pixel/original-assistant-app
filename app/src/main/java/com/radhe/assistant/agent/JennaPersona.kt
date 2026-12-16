@@ -3341,6 +3341,12 @@ object JennaPersona {
             // bani hui aati hai — wahi rakho.
             "tasveer" in wajah && "settings" in wajah ->
                 (rawMessage ?: "").trim()
+            "google-login" in wajah ||
+                "unsupported_client" in wajah ->
+                "arre, mera Google login purana pad gaya " +
+                    "hai 🥺 Settings me Google Gemini khol " +
+                    "kar ek baar phir Login with Google " +
+                    "kar do na, phir main jawab dungi 😊"
             "malformed-tool-call" in wajah ->
                 "arre, mera ek kaam atak gaya 🥺 wahi baat " +
                     "ek baar phir bolo na, is baar kar dungi"

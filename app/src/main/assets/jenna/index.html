@@ -3009,6 +3009,9 @@
             <input class="geminikey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste your Gemini API key" aria-label="Gemini API key">
             <button class="geminisave" type="button">Save Gemini key</button>
             <button class="geminisave geminiremove" type="button" style="display:none;background:transparent;border:1px solid rgba(128,128,128,.45);color:inherit">Remove key</button>
+            <div class="gemininote googleloginnote">Ya bina key ke — apne Google account se login karo, Jenna usi se jawab degi.</div>
+            <button class="geminisave googleloginbtn" type="button">Login with Google</button>
+            <button class="geminisave googlelogoutbtn" type="button" style="display:none;background:transparent;border:1px solid rgba(128,128,128,.45);color:inherit">Logout Google</button>
             <div class="geminimsg" aria-live="polite"></div>
           </div>
           <button class="setitem notifrow" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="setname">Notifications</span><span class="switch on notifswitch"></span></button>
@@ -3430,13 +3433,32 @@
     var geminiSave = phone.querySelector('.geminisave');
     var geminiRemove = phone.querySelector('.geminiremove');
     var geminiMsg = phone.querySelector('.geminimsg');
+    var googleLoginBtn = phone.querySelector('.googleloginbtn');
+    var googleLogoutBtn = phone.querySelector('.googlelogoutbtn');
+    var googleLoginNote = phone.querySelector('.googleloginnote');
     function refreshGeminiState() {
       if (!geminiVal) return;
       try {
         if (window.JennaBridge && JennaBridge.geminiState) {
           var st = JSON.parse(JennaBridge.geminiState() || '{}');
-          geminiVal.textContent = st.isGemini && st.keySet
-            ? 'Key set' : (st.keySet ? st.provider : 'Add key');
+          geminiVal.textContent = st.isGoogleLogin && st.googleLoggedIn
+            ? 'Google login' : (st.isGemini && st.keySet
+            ? 'Key set' : (st.keySet ? st.provider : 'Add key'));
+          if (googleLoginBtn) {
+            googleLoginBtn.textContent = st.googleLoggedIn
+              ? 'Login again with Google' : 'Login with Google';
+          }
+          if (googleLogoutBtn) {
+            googleLogoutBtn.style.display =
+              st.googleLoggedIn ? 'block' : 'none';
+          }
+          if (googleLoginNote) {
+            googleLoginNote.textContent = st.googleLoggedIn
+              ? ('Google login laga hai' + (st.googleEmail
+                  ? ' (' + st.googleEmail + ')' : '') +
+                  '. Jenna bina key ke jawab degi.')
+              : 'Ya bina key ke \u2014 apne Google account se login karo, Jenna usi se jawab degi.';
+          }
           if (geminiRemove) {
             geminiRemove.style.display =
               st.keySet ? 'block' : 'none';
@@ -3509,6 +3531,56 @@
         refreshGeminiState();
       });
     }
+    if (googleLoginBtn) {
+      googleLoginBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var ok = false;
+        try {
+          ok = !!(window.JennaBridge &&
+            JennaBridge.startGoogleLogin &&
+            JennaBridge.startGoogleLogin());
+        } catch (err) { ok = false; }
+        if (geminiMsg) {
+          geminiMsg.textContent = ok
+            ? 'Browser me Google login karo, phir Jenna par wapas aao.'
+            : 'Login shuru nahi hua, phir try karo.';
+        }
+      });
+    }
+    if (googleLogoutBtn) {
+      var googleLogoutArmed = false;
+      googleLogoutBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (!googleLogoutArmed) {
+          googleLogoutArmed = true;
+          googleLogoutBtn.textContent =
+            'Pakka? Logout ho jayega \u2014 phir dabao';
+          setTimeout(function () {
+            googleLogoutArmed = false;
+            googleLogoutBtn.textContent = 'Logout Google';
+          }, 4000);
+          return;
+        }
+        googleLogoutArmed = false;
+        googleLogoutBtn.textContent = 'Logout Google';
+        var ok = false;
+        try {
+          ok = !!(window.JennaBridge &&
+            JennaBridge.googleLogout &&
+            JennaBridge.googleLogout());
+        } catch (err) { ok = false; }
+        if (geminiMsg) {
+          geminiMsg.textContent = ok
+            ? 'Google logout ho gaya.'
+            : 'Logout nahi hua, phir try karo.';
+        }
+        refreshGeminiState();
+      });
+    }
+    window.__jennaGoogleLogin = function (ok, message) {
+      if (geminiMsg) geminiMsg.textContent = message || '';
+      refreshGeminiState();
+    };
     if (setBtn && setPage) {
       setBtn.addEventListener('click', function (e) {
         e.stopPropagation();

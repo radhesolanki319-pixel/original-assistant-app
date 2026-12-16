@@ -296,12 +296,30 @@ class SettingsStore(context: Context) {
      * Likhne wale setter bhi wahi taala lete hain.
      */
     fun providerSnapshot(): ProviderSnapshot = synchronized(SHARED_LOCK) {
+        val kind = providerKind()
         ProviderSnapshot(
             url = providerUrl,
             model = model,
-            apiKey = apiKey,
-            kind = providerKind(),
-            backupKeys = backupApiKeys(),
+            apiKey = if (
+                kind == ProviderKind.GOOGLE_LOGIN
+            ) {
+                // Login raasta: apiKey khane me refresh
+                // token, sirf GoogleLogin client ke liye.
+                googleRefreshToken()
+            } else {
+                apiKey
+            },
+            kind = kind,
+            // Login raaste par backup key kabhi nahi
+            // ghumegi — woh dusre provider ki chaabi hai,
+            // Google login par bhejna galat hoga.
+            backupKeys = if (
+                kind == ProviderKind.GOOGLE_LOGIN
+            ) {
+                emptyList()
+            } else {
+                backupApiKeys()
+            },
             auxModel = auxModelOrMain(),
             moaModels = moaModelList(),
             imageModel = imageModel.trim(),
@@ -1255,7 +1273,97 @@ class SettingsStore(context: Context) {
 
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =
-        providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
+        providerUrl.isNotBlank() && model.isNotBlank() &&
+            if (providerKind() == ProviderKind.GOOGLE_LOGIN) {
+                googleRefreshToken().isNotBlank()
+            } else {
+                apiKey.isNotBlank()
+            }
+
+    /** Google login ka refresh token — sirf tijori me. */
+    fun googleRefreshToken(): String =
+        vault.get(KeyVault.SLOT_GOOGLE_LOGIN)
+
+    fun googleLoginEmail(): String =
+        prefs.getString(KEY_GOOGLE_LOGIN_EMAIL, "") ?: ""
+
+    fun isGoogleLoggedIn(): Boolean =
+        googleRefreshToken().isNotBlank()
+
+    /**
+     * Google login pakka karo — sirf user ke login
+     * pura karne par. Refresh token tijori me, provider
+     * prakar google-login, pata Code Assist ka. Model:
+     * user ka saaf chuna Gemini model waisa hi, warna
+     * taiyaar model. Stored API key ko haath nahi lagta
+     * — key wala raasta waisa ka waisa bacha rehta hai.
+     * Token tijori me pakka na ho toh kuch nahi badalta.
+     */
+    fun saveGoogleLogin(
+        refreshToken: String,
+        email: String,
+        baseUrl: String,
+        defaultModel: String
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            val clean = refreshToken.trim()
+            if (clean.isBlank()) return@synchronized false
+            val oldToken = vault.get(KeyVault.SLOT_GOOGLE_LOGIN)
+            if (!(vault.put(clean, KeyVault.SLOT_GOOGLE_LOGIN) &&
+                    vault.get(KeyVault.SLOT_GOOGLE_LOGIN) == clean)
+            ) {
+                return@synchronized false
+            }
+            val currentModel = model.trim()
+                .removePrefix("models/")
+                .substringBefore(':').trim()
+            val editor = prefs.edit()
+                .putString(KEY_PROVIDER_URL, baseUrl)
+                .putString(
+                    KEY_PROVIDER_KIND,
+                    ProviderKind.GOOGLE_LOGIN.id
+                )
+                .putString(
+                    KEY_GOOGLE_LOGIN_EMAIL,
+                    email.trim().take(128)
+                )
+            if (!currentModel.startsWith(
+                    "gemini", ignoreCase = true
+                ) || currentModel.any { it.isWhitespace() }
+            ) {
+                editor.putString(KEY_MODEL, defaultModel)
+            } else if (currentModel != model) {
+                editor.putString(KEY_MODEL, currentModel)
+            }
+            if (editor.commit()) {
+                true
+            } else {
+                // Prefs pakki nahi hui — purana token
+                // wapas, aadhi haalat nahi bachegi.
+                if (oldToken.isNotBlank()) {
+                    vault.put(oldToken, KeyVault.SLOT_GOOGLE_LOGIN)
+                } else {
+                    vault.clear(KeyVault.SLOT_GOOGLE_LOGIN)
+                }
+                false
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Google logout — sirf user ke dabane par. Token
+     * mitao; provider/model/key waisi ki waisi (stored
+     * chunav apne aap nahi badalta). Login raasta chuna
+     * raha toh Jenna phir login karne ko kahegi.
+     */
+    fun clearGoogleLogin(): Boolean =
+        synchronized(SHARED_LOCK) {
+            val ok = vault.clear(KeyVault.SLOT_GOOGLE_LOGIN)
+            prefs.edit().remove(KEY_GOOGLE_LOGIN_EMAIL).commit()
+            ok && vault.get(KeyVault.SLOT_GOOGLE_LOGIN).isBlank()
+        }
 
     /**
      * Kuch bhi pehle se stored hai kya. Koi seed/default nahi hai —
@@ -1308,6 +1416,8 @@ class SettingsStore(context: Context) {
         private const val KEY_API_KEY_PLAIN_OLD = "api_key"
         private const val KEY_GATEWAY_TOKEN = "gateway_token"
         private const val KEY_PROVIDER_KIND = "provider_kind"
+        private const val KEY_GOOGLE_LOGIN_EMAIL =
+            "google_login_email"
         private const val KEY_TELEGRAM_CHAT = "telegram_chat_id"
         private const val KEY_TELEGRAM_OFFSET = "telegram_offset"
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"

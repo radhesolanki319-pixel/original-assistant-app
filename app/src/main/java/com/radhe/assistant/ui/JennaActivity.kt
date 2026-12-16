@@ -1826,6 +1826,16 @@ class JennaActivity : Activity() {
                         .ProviderKind.GEMINI
                 )
                 .put("keySet", settings.apiKey.isNotBlank())
+                .put(
+                    "isGoogleLogin",
+                    kind == com.radhe.assistant.providers
+                        .ProviderKind.GOOGLE_LOGIN
+                )
+                .put(
+                    "googleLoggedIn",
+                    settings.isGoogleLoggedIn()
+                )
+                .put("googleEmail", settings.googleLoginEmail())
                 .put("model", settings.model)
                 .toString()
         } catch (ignored: Throwable) {
@@ -1903,6 +1913,63 @@ class JennaActivity : Activity() {
             return try {
                 AssistantApp.from(this@JennaActivity)
                     .settings.clearApiKey()
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * Google login shuru karo (Antigravity jaisa
+         * raasta): browser me Google login, code phone
+         * ke andar wapas, refresh token tijori me.
+         * Natija page ko __jennaGoogleLogin se; token
+         * page ko kabhi nahi jata. Tala laga ho toh band.
+         */
+        @JavascriptInterface
+        fun startGoogleLogin(): Boolean {
+            if (locked()) return false
+            return try {
+                val settings =
+                    AssistantApp.from(this@JennaActivity).settings
+                com.radhe.assistant.providers.GoogleLogin
+                    .startLogin(
+                        this@JennaActivity, settings
+                    ) { ok, message ->
+                        try {
+                            val quotedOk = if (ok) "true" else "false"
+                            val quotedMsg =
+                                JSONObject.quote(message)
+                            web?.evaluateJavascript(
+                                "window.__jennaGoogleLogin && " +
+                                    "window.__jennaGoogleLogin(" +
+                                    "$quotedOk,$quotedMsg)",
+                                null
+                            )
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                true
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * Google logout — sirf user ke dabane par.
+         * Token mitao, cache saaf; provider/model/key
+         * waisi ki waisi rehti hai.
+         */
+        @JavascriptInterface
+        fun googleLogout(): Boolean {
+            if (locked()) return false
+            return try {
+                val ok = AssistantApp.from(this@JennaActivity)
+                    .settings.clearGoogleLogin()
+                if (ok) {
+                    com.radhe.assistant.providers.GoogleLogin
+                        .clearCaches()
+                }
+                ok
             } catch (ignored: Throwable) {
                 false
             }

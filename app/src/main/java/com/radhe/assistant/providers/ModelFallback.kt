@@ -161,7 +161,9 @@ private fun normalizedModelName(
     raw: String
 ): String {
     val cleaned = cleanModelName(raw)
-    return if (kind == ProviderKind.GEMINI) {
+    return if (kind == ProviderKind.GEMINI ||
+        kind == ProviderKind.GOOGLE_LOGIN
+    ) {
         cleaned.removePrefix("models/")
             .substringAfterLast('/')
             .substringBefore(':')

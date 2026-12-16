@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Settings
 import android.os.Bundle
 import android.text.InputType
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -578,7 +579,10 @@ class SettingsActivity : Activity() {
             background = Theme.rounded(Theme.surface, dpF(14f))
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
-                val order = listOf("", "openai", "anthropic", "gemini")
+                val order = listOf(
+                    "", "openai", "anthropic", "gemini",
+                    "google-login"
+                )
                 val next = (order.indexOf(chosenKindId) + 1) % order.size
                 chosenKindId = order[next]
                 text = kindLabel()
@@ -650,6 +654,85 @@ class SettingsActivity : Activity() {
             }
         }
         mainBox.addView(geminiButton)
+
+        // Google login wala raasta (Antigravity jaisa):
+        // key nahi, Google account login se Gemini.
+        // Stored key/provider ko haath nahi lagta; login
+        // pura ho tabhi provider login wala banta hai.
+        val googleLoginButton = Button(this).apply {
+            text = if (settings.isGoogleLoggedIn()) {
+                "Google login laga hai — phir login karo"
+            } else {
+                "Login with Google"
+            }
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                try {
+                    com.radhe.assistant.providers.GoogleLogin
+                        .startLogin(
+                            this@SettingsActivity, settings
+                        ) { ok, message ->
+                            Toast.makeText(
+                                this@SettingsActivity, message,
+                                Toast.LENGTH_LONG
+                            ).show()
+                            if (ok) {
+                                text = "Google login laga hai " +
+                                    "— phir login karo"
+                            }
+                        }
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "Browser me Google login karo, " +
+                            "phir Jenna par wapas aao",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        mainBox.addView(googleLoginButton)
+        if (settings.isGoogleLoggedIn()) {
+            val googleLogoutButton = Button(this).apply {
+                text = "Logout Google"
+                isAllCaps = false
+                textSize = 16f
+                setTextColor(Theme.textPrimary)
+                background =
+                    Theme.rounded(Theme.surface, dpF(14f))
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12) }
+                setOnClickListener {
+                    try {
+                        if (settings.clearGoogleLogin()) {
+                            com.radhe.assistant.providers
+                                .GoogleLogin.clearCaches()
+                            visibility = View.GONE
+                            googleLoginButton.text =
+                                "Login with Google"
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                "Google logout ho gaya",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            mainBox.addView(googleLogoutButton)
+        }
 
 
         // Telegram darwaza (Phase 6): BotFather se bot banao, token

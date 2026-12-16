@@ -47,7 +47,16 @@ object Diagnostics {
                 ", chhota: ${app.settings.auxModelOrMain()}"
         }
         check("API key") {
-            if (app.settings.apiKey.isBlank()) "nahi hai — Settings me dalo"
+            if (app.settings.providerKind() ==
+                com.radhe.assistant.providers.ProviderKind
+                    .GOOGLE_LOGIN
+            ) {
+                if (app.settings.isGoogleLoggedIn()) {
+                    "Google login laga hai (key nahi chahiye)"
+                } else {
+                    "Google login nahi hai — Settings me login karo"
+                }
+            } else if (app.settings.apiKey.isBlank()) "nahi hai — Settings me dalo"
             else "hai (tijori me)" +
                 if (app.settings.backupApiKey.isBlank()) ""
                 else ", backup bhi hai"

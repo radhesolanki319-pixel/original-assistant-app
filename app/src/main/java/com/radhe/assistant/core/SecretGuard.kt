@@ -84,7 +84,9 @@ object SecretGuard {
                     "github_pat_[A-Za-z0-9_]{20,}|" +
                     "xox[baprs]-[A-Za-z0-9-]{10,}|" +
                     "AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|" +
-                    "EAA[A-Za-z0-9]{20,})\\b"
+                    "EAA[A-Za-z0-9]{20,}|" +
+                    "ya29\\.[A-Za-z0-9_-]{10,}|" +
+                    "1//[A-Za-z0-9_-]{20,})\\b"
             ), "***"
         )
         s = s.replace(

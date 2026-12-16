@@ -10194,3 +10194,83 @@ cron/proactive asal text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§240 fix agle bade
 build me jayenge.
+
+## 241. Google login wala model raasta — Antigravity jaisa, bina key (2026-12-16, user order)
+
+User order: "Jenna ke ander Antigravity daal do" →
+chuna "Antigravity ka model Jenna ka dimag bane" →
+haan "Google login wala raasta banao". v161 phone
+test abhi WAITING_USER hai — yeh push/APK nahi,
+commit local, §205-§240 ke saath agle bade build me
+ek saath jayega.
+
+**Research se pakka raasta:** Antigravity ka apna
+model nahi hai; woh Google OAuth login se Code
+Assist backend (daily-cloudcode-pa.googleapis.com
+/v1internal) par Gemini chalata hai. Public Gemini
+API (generativelanguage) OAuth token nahi leti
+(403 scope) — woh sirf API key ki hai. Gemini CLI
+wala client personal free-tier par Google ne
+Antigravity ki ore dhakel diya hai
+(UNSUPPORTED_CLIENT ki khabrein), isliye Antigravity
+installed-app OAuth client + daily host chuna gaya.
+Scopes: cloud-platform, userinfo.email/profile,
+cclog, experimentsandconfigs. Seema sach: yeh
+Google ka andar wala v1internal raasta hai, public
+API nahi — Google kabhi bhi band/badal sakta hai.
+Isliye key wala raasta waisa hi rakha hai.
+
+**Kya bana:**
+- `providers/GoogleLogin.kt` (naya): PKCE + loopback
+  (127.0.0.1:51121) login — browser me Google login,
+  code phone ke andar wapas; refresh token Keystore
+  tijori me (naya slot google_login), access token
+  sirf yaad-cache me, kabhi log/chat/HTML me nahi.
+  loadCodeAssist (prod host) se project, na mile toh
+  onboardUser free-tier (daily host) + operation
+  poll. Login mar jaye (invalid_grant) toh
+  google-login-expired nishan — Jenna ki boli me
+  "phir Login with Google kar do" wali line, error
+  code kabhi nahi. SecretGuard me ya29./1// token
+  aakar bhi scrub.
+- Naya provider prakar `google-login`: snapshot ke
+  apiKey khane me refresh token (sirf login client
+  ke liye), backup key is raaste par kabhi nahi
+  ghumti. Stored provider/model/key kabhi override
+  nahi — login sirf user ke pura karne par banta
+  hai, saaf chuna Gemini model waisa hi rehta hai,
+  stored API key ko haath nahi lagta. Logout sirf
+  token mitata hai, chunav waisa hi.
+- `GeminiClient(loginMode=true)`: wahi request/
+  parse/tool/thought jaal, sirf darwaza alag —
+  daily-cloudcode-pa/v1internal:streamGenerateContent
+  ?alt=sse, Bearer token, lapeta body {model,
+  project, user_prompt_id, request}, lapeta jawab
+  {response:{...}} readStream khol deta hai. 401 par
+  token cache saaf. Agent/subagent/MoA/aux sab isi
+  client se — backup/retry/scrub jaal wahi.
+- UI design bilkul nahi badla: Settings > Google
+  Gemini dabbe ke andar "Login with Google" /
+  "Login again with Google" + "Logout Google" +
+  login haalat (email samet) wahi purane aakar me.
+  Native Settings me bhi wahi button. Bridge:
+  startGoogleLogin/googleLogout, geminiState me
+  isGoogleLogin/googleLoggedIn/googleEmail; token
+  page ko kabhi nahi jata, tala laga ho toh band.
+  (jenna-chat-html design file me Gemini dabba hai
+  hi nahi — asal app assets hi live hai, wahi badla.)
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, error 0, 908 classes;
+baad ke SecretGuard/Diagnostics badlav alag se bhi
+compile exit 0. HTML script node --check pass.
+Saaf key grep: asal key/token 0 hits (sirf scrub
+regex ke aakar).
+
+**Phone par test baki (WAITING_USER):** agle bade
+build ke baad — Settings > Google Gemini > Login
+with Google dabakar asal Google login pura hona,
+loopback code wapas aana, "Hi" par bina key asal
+jawab, tool wala kaam, logout, aur login purana
+padne par sahi line. Tab tak "ho gaya" nahi kehna.

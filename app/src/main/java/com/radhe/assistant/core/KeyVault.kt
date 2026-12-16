@@ -161,6 +161,7 @@ class KeyVault(context: Context) {
         const val SLOT_TELEGRAM_PAIR = "telegram_pair"
         const val SLOT_DISCORD_PAIR = "discord_pair"
         const val SLOT_SLACK_PAIR = "slack_pair"
+        const val SLOT_GOOGLE_LOGIN = "google_login"
         private const val PREFS_NAME = "assistant_vault"
         private const val KEY_CIPHER_TEXT = "api_key_cipher"
         private const val KEY_IV = "api_key_iv"
