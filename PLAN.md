@@ -10751,3 +10751,69 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§248 fix agle bade
 build me jayenge.
+
+## 249. LibraryFiles + baaki saare store symlink jaal (2026-12-16 15:03 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do fix agent
+lagaye, pakke bug harness se sabit karke theek kiye.
+§248 ke saare non-user-faisla audit point band.
+
+- **LibraryFiles:** systemFile sirf canonical seema
+  jaanchta tha — allowlist naam symlink hokar filesDir
+  ke andar ki settings/key-area file padh deta tha;
+  skills scan canonical root se shuru hota tha, bahar
+  ke skill ke naam/size suchi me dikhte the. Ab raaste
+  ka har hissa symlink ho toh null/skip, padhne se
+  thik pehle dobara jaanch, canonical seema waisi hi.
+- **Usage/NewsStore/FeedEngine/PowerTools-Todo:**
+  store file symlink par bahar ka hisaab/khabar/cache/
+  kaam tool/Feed me aakar badlav par pakka ho jata
+  tha. Ab load symlink par kharab-file raasta (link
+  kinare, bahar ki file achhuti, taazi suchi), save
+  se thik pehle dobara jaanch.
+- **Mcp server store (sabse gambhir):** servers.json
+  symlink par bahar ke server bina anumati tool ban
+  kar prompt me aate the; mcp/ folder symlink par
+  likhai/quarantine bahar ki file kuchal/hata deti
+  thi. Ab folder+file dono guard, folder symlink par
+  quarantine bhi mana.
+- **ReplyOutbox:** bahar ki entryein padhi jati aur
+  bahar ka text darwaze (Telegram/Discord/Slack/
+  WhatsApp) par bhej diya jata. Ab symlink par link
+  kinare + khaali suchi, save dobara jaanch.
+- **PowerTools checkpoints:** checkpoints/ folder ya
+  checkpoint file symlink par copy bahar banti, prune
+  bahar ki file mitata, rollback bahar ka data
+  workspace me laata. Ab folder symlink par snapshot/
+  prune/list mana, symlink checkpoint suchi se bahar,
+  rollback me padhne se pehle dobara jaanch.
+- **SessionTools:** andar ke link canonical jaanch se
+  pehle se band the, par workspace root khud symlink
+  ho toh export baatcheet bahar likhta, import bahar
+  se padhta. Ab root symlink par imaandar mana
+  (preview bhi nahi), likhne/padhne se pehle canonical
+  tulna dobara.
+- Latka (dangling) link save guard se guzarta hai —
+  rename sirf link badalta hai, bahar file nahi banti
+  (harness sabit); warna store hamesha band ho jata.
+  User data kahin nahi mita, stored chunav achhuta.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, 917 classes, sirf purani
+warnings (dono agent, dusre ke badlav samet). Saaf key
+grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): sirf user-faisla
+wale — signing chaabi public repo, screen session+
+overlay design (phone proof), Library delete/rename,
+notification shade me cron/proactive asal text.
+Symlink-jaal audit shrinkhala §246-§249 me puri.
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§249 fix agle bade
+build me jayenge.

@@ -3,6 +3,7 @@ package com.radhe.assistant.tools
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.StoreGuard
 
 import com.radhe.assistant.memory.SessionStore
 import java.io.File
@@ -49,6 +50,15 @@ class SessionExportTool(
         } else {
             path
         }
+        // Workspace folder khud symlink ho toh copy bahar
+        // jayegi — dabbe me saaf kaho, haan par bhi nahi
+        // hoga. (Andar ke file/folder link canonical
+        // jaanch se pehle se band hain.)
+        if (StoreGuard.isSymlink(workspace.root)) {
+            return "Poori baatcheet ki copy file me rakhna hai" +
+                "\n\n(Workspace folder symlink hai — copy " +
+                "nahi banegi.)"
+        }
         return if (path.isBlank()) {
             "Poori baatcheet ki copy file me rakhna hai"
         } else {
@@ -74,6 +84,11 @@ class SessionExportTool(
             // ek saath wahi file na badal de.
             synchronized(WorkspaceFileLock.lock) {
                 try {
+                    if (StoreGuard.isSymlink(workspace.root)) {
+                        return@synchronized "Workspace folder " +
+                            "symlink hai — copy bahar nahi " +
+                            "bhejenge, export mana hai."
+                    }
                     val file = if (requested.isNotBlank()) {
                         workspace.resolve(requested)
                             ?: return@synchronized "Raasta workspace ke " +
@@ -103,6 +118,20 @@ class SessionExportTool(
                             workspace.relative(file)
                     }
                     file.parentFile?.mkdirs()
+                    // Likhne se thik pehle dobara jaanch:
+                    // raasta beech me symlink se bahar ghum
+                    // gaya ho (canonical badal gaya) toh
+                    // baatcheet bahar nahi likhenge.
+                    val recheck = workspace.resolve(
+                        workspace.relative(file)
+                    )
+                    if (StoreGuard.isSymlink(workspace.root) ||
+                        recheck == null ||
+                        recheck.path != file.path
+                    ) {
+                        return@synchronized "Raasta badal gaya " +
+                            "hai — copy nahi likhi gayi."
+                    }
                     if (!AtomicWrite.text(file, json)) {
                         // Naam pakka karne wali khaali file chhod
                         // dena jhoothi copy lagega — saaf karo.
@@ -170,6 +199,15 @@ class SessionImportTool(
         }
         pinnedPath = null
         pinnedStamp = null
+        // Workspace folder khud symlink ho toh padhai
+        // bahar ki hogi — preview bhi nahi padhenge.
+        // (Andar ke file/folder link canonical jaanch se
+        // pehle se band hain.)
+        if (StoreGuard.isSymlink(workspace.root)) {
+            return "Is file se purani baatcheet laani hai: $shown" +
+                "\n\n(Workspace folder symlink hai — import " +
+                "nahi hoga.)"
+        }
         val file = try {
             workspace.resolve(path.trim())
         } catch (ignored: Throwable) {
@@ -248,6 +286,10 @@ class SessionImportTool(
     override suspend fun run(argsJson: String): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path").trim()
         if (path.isBlank()) return "path khaali hai — kaunsi file lau?"
+        if (StoreGuard.isSymlink(workspace.root)) {
+            return "Workspace folder symlink hai — bahar se " +
+                "import mana hai."
+        }
         val file = workspace.resolve(path)
             ?: return "Raasta workspace ke bahar hai, mana hai: $path"
         // Dabbe ke baad file badli ho toh purani haan par
@@ -266,6 +308,16 @@ class SessionImportTool(
         }
         if (file.length() > MAX_IMPORT_FILE_BYTES) {
             return "File bahut badi hai (seema 5 MB) — import nahi hua."
+        }
+        // Padhne se thik pehle dobara jaanch: raasta
+        // beech me symlink se bahar ghum gaya ho
+        // (canonical badal gaya) toh bahar ka data
+        // import nahi hoga.
+        val recheck = workspace.resolve(path)
+        if (StoreGuard.isSymlink(workspace.root) ||
+            recheck == null || recheck.path != file.path
+        ) {
+            return "Raasta badal gaya hai — import nahi hua."
         }
         val text = withContext(Dispatchers.IO) {
             try {

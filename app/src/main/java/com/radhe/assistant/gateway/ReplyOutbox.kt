@@ -4,6 +4,7 @@ import android.content.Context
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.NewsStore
+import com.radhe.assistant.core.StoreGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -231,6 +232,18 @@ object ReplyOutbox {
 
     private fun load(context: Context): MutableList<Entry> {
         val target = file(context)
+        // File symlink ho toh bahar ki entryein padhi
+        // jati — guard mil jaye toh bahar ka text darwaze
+        // par bhej bhi diya jata, aur badlav par woh data
+        // store me pakka ho jata. Kharab-file wala raasta:
+        // link kinare (sirf link hatta hai, bahar ki file
+        // achhuti), taazi khaali suchi. Kinare na rakhe
+        // toh bhi khaali — save() ki dobara jaanch likhai
+        // rok degi, enqueue imaandari se false dega.
+        if (StoreGuard.isSymlink(target)) {
+            StoreGuard.quarantine(target)
+            return mutableListOf()
+        }
         if (!target.exists()) return mutableListOf()
         // Seema-band padhai: 30 entry x 20k akshar ki asal
         // file isse chhoti rehti hai; isse badi file kharab/
@@ -295,7 +308,13 @@ object ReplyOutbox {
                     .put("createdMs", entry.createdMs)
             )
         }
-        return AtomicWrite.text(file(context), array.toString())
+        // Likhne se thik pehle dobara symlink jaanch;
+        // latka (dangling) link chalega — rename link
+        // ko hi badalta hai, bahar file banti nahi.
+        val target = file(context)
+        return (!StoreGuard.isSymlink(target) ||
+            !target.exists()) &&
+            AtomicWrite.text(target, array.toString())
     }
 
     private const val MAX_ENTRIES = 30

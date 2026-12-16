@@ -55,7 +55,14 @@ object NewsStore {
     @Synchronized
     private fun loadOrNull(context: Context): List<Item>? = try {
         val f = file(context)
-        if (!f.exists()) {
+        // File symlink ho toh bahar ki khabar bell me
+        // dikhegi aur badlav par store me pakki ho jayegi.
+        // Kharab-file wala raasta: badlav par link kinare
+        // (sirf link hatta hai, bahar ki file achhuti),
+        // phir taazi suchi.
+        if (StoreGuard.isSymlink(f)) {
+            null
+        } else if (!f.exists()) {
             emptyList()
         } else {
             val arr = JSONArray(BoundedRead.fileText(f, 500_000))
@@ -137,7 +144,12 @@ object NewsStore {
                         .put("url", item.url)
                 )
             }
-            AtomicWrite.text(file(context), arr.toString())
+            // Likhne se thik pehle dobara symlink jaanch;
+            // latka (dangling) link chalega — rename link
+            // ko hi badalta hai, bahar file banti nahi.
+            val target = file(context)
+            (!StoreGuard.isSymlink(target) || !target.exists()) &&
+                AtomicWrite.text(target, arr.toString())
         } catch (ignored: Throwable) {
             false
         }

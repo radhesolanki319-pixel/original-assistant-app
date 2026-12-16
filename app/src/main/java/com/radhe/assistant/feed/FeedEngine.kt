@@ -11,6 +11,7 @@ import androidx.work.WorkerParameters
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.goals.GoalStore
@@ -445,7 +446,13 @@ object FeedEngine {
         context: Context
     ): Pair<List<JSONObject>, Long> = try {
         val f = file(context)
-        if (!f.exists()) {
+        // File symlink ho toh bahar ki khabar Feed/brief
+        // me dikhegi aur refresh par cache me pakki ho
+        // jayegi — bahar ka data nahi padhenge, khaali
+        // cache (save par link kinare jayega).
+        if (StoreGuard.isSymlink(f)) {
+            emptyList<JSONObject>() to 0L
+        } else if (!f.exists()) {
             emptyList<JSONObject>() to 0L
         } else {
             val root = JSONObject(
@@ -473,7 +480,21 @@ object FeedEngine {
             val root = JSONObject()
                 .put("updatedAt", updatedAt)
                 .put("items", JSONArray(items))
-            AtomicWrite.text(file(context), root.toString())
+            // Likhne se thik pehle dobara symlink jaanch:
+            // link ho toh pehle kinare (sirf link hatta
+            // hai, bahar ki file achhuti) phir taaza cache;
+            // kinare na rakhe toh likhai mana. Latka
+            // (dangling) link rename se badal jata hai,
+            // bahar file banti nahi.
+            val target = file(context)
+            if (StoreGuard.isSymlink(target) && target.exists()) {
+                StoreGuard.quarantine(target)
+            }
+            if (!StoreGuard.isSymlink(target) ||
+                !target.exists()
+            ) {
+                AtomicWrite.text(target, root.toString())
+            }
         } catch (ignored: Throwable) {
         }
     }

@@ -105,7 +105,14 @@ object UsageStore {
     /** Null = file hai par kharab/na-padh-sakne wali. */
     private fun readOrNull(context: Context): JSONObject? = try {
         val target = file(context)
-        if (target.exists()) {
+        // File symlink ho toh padhai bahar ki hogi (bahar
+        // ka hisaab report/tool me, aur add par woh data
+        // store me pakka ho jata). Kharab-file wala raasta:
+        // badlav par link kinare (sirf link hatta hai,
+        // bahar ki file waisi ki waisi), phir taaza hisaab.
+        if (StoreGuard.isSymlink(target)) {
+            null
+        } else if (target.exists()) {
             JSONObject(BoundedRead.fileText(target, 1_000_000))
         } else {
             JSONObject()
@@ -117,7 +124,14 @@ object UsageStore {
     private fun write(context: Context, root: JSONObject) {
         // Rename fail ho toh purana hisaab surakshit; is baar
         // ka hisaab chhod diya jata hai, jawab nahi rukta.
-        AtomicWrite.text(file(context), root.toString())
+        // Likhne se thik pehle dobara symlink jaanch: padhai
+        // ke baad link aa gaya ho toh bahar ka data pakka
+        // nahi hoga. Latka (dangling) link chalega — rename
+        // link ko hi badalta hai, bahar file banti nahi.
+        val target = file(context)
+        if (!StoreGuard.isSymlink(target) || !target.exists()) {
+            AtomicWrite.text(target, root.toString())
+        }
     }
 
     /** Saaf hisaab text — aaj + pichhle 7 din + kul. */

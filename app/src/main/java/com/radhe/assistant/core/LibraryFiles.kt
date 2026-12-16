@@ -621,14 +621,37 @@ object LibraryFiles {
         context: Context,
         rel: String
     ): File? = try {
-        val base = context.filesDir.canonicalFile
-        val target = File(base, rel).canonicalFile
-        if (target.path.startsWith(base.path + File.separator) &&
-            target.isFile
-        ) {
-            target
-        } else {
+        // Allowlist naam par hai, isliye raaste ka har
+        // hissa (folder + file) symlink nahi hona chahiye:
+        // memory/MEMORY.md ya skills/<naam>/SKILL.md
+        // symlink hokar filesDir ke andar ki settings/key
+        // file ki taraf ishara kare toh canonical jaanch
+        // (sirf filesDir ke andar) use rok nahi pati thi
+        // aur allowlist ke bahar ki file khul jati thi.
+        // Symlink par imaandar mana — asal file achhuti.
+        var cursor = context.filesDir
+        var linked = false
+        for (segment in rel.split('/')) {
+            if (segment.isEmpty() || segment == ".") continue
+            cursor = File(cursor, segment)
+            if (StoreGuard.isSymlink(cursor)) {
+                linked = true
+                break
+            }
+        }
+        if (linked) {
             null
+        } else {
+            val base = context.filesDir.canonicalFile
+            val target = File(base, rel).canonicalFile
+            if (target.path.startsWith(
+                    base.path + File.separator
+                ) && target.isFile
+            ) {
+                target
+            } else {
+                null
+            }
         }
     } catch (ignored: Throwable) {
         null
@@ -651,21 +674,50 @@ object LibraryFiles {
             )
         }
         // Skills: skills/<naam>/SKILL.md, taaza pehle,
-        // kul suchi seema ke andar.
-        val skillsDir = try {
-            File(context.filesDir, "skills").canonicalFile
-        } catch (ignored: Throwable) {
-            null
-        }
-        if (skillsDir != null && skillsDir.isDirectory) {
-            val skillFiles = (skillsDir.listFiles()
-                ?: emptyArray())
-                .filter { it.isDirectory && !skipName(it.name) }
-                .mapNotNull { dir ->
-                    val f = File(dir, "SKILL.md")
-                    if (f.isFile) dir.name to f else null
-                }
-                .sortedByDescending { it.second.lastModified() }
+        // kul suchi seema ke andar. Root/folder/SKILL.md
+        // symlink ho toh suchi me nahi — pehle canonical
+        // skills folder ke paar bahar ke skill ke naam,
+        // size aur tareekh Library me dikh jate the, aur
+        // SKILL.md symlink andar ki settings file ka size
+        // dikha deta tha. Canonical se pehle asal raaste
+        // par symlink jaanch (canonical link chhupa deta
+        // hai); canonical seema bhi saath rakhi hai.
+        val skillsDir = File(context.filesDir, "skills")
+        if (!StoreGuard.isSymlink(skillsDir) &&
+            skillsDir.isDirectory
+        ) {
+            val skillsCanonical = try {
+                skillsDir.canonicalFile
+            } catch (ignored: Throwable) {
+                null
+            }
+            val skillFiles = (if (skillsCanonical == null) {
+                emptyList()
+            } else {
+                (skillsDir.listFiles() ?: emptyArray())
+                    .filter {
+                        it.isDirectory && !skipName(it.name) &&
+                            !StoreGuard.isSymlink(it)
+                    }
+                    .mapNotNull { dir ->
+                        val f = File(dir, "SKILL.md")
+                        val inside = try {
+                            f.canonicalFile.path.startsWith(
+                                skillsCanonical.path +
+                                    File.separator
+                            )
+                        } catch (ignored: Throwable) {
+                            false
+                        }
+                        if (f.isFile &&
+                            !StoreGuard.isSymlink(f) && inside
+                        ) {
+                            dir.name to f
+                        } else {
+                            null
+                        }
+                    }
+            }).sortedByDescending { it.second.lastModified() }
             for ((name, file) in skillFiles) {
                 if (array.length() >= MAX_ENTRIES) break
                 array.put(
@@ -697,7 +749,12 @@ object LibraryFiles {
         val file = systemFile(context, clean) ?: return ""
         if (file.length() > MAX_TEXT_BYTES) return ""
         return try {
-            val raw = file.inputStream().use { input ->
+            // Padhne se thik pehle dobara jaanch — beech me
+            // raasta symlink ban gaya ho toh bahar/allowlist
+            // ke bahar ki file nahi padhenge.
+            val checked = systemFile(context, clean)
+                ?: return ""
+            val raw = checked.inputStream().use { input ->
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(8_192)
                 var total = 0L

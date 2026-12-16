@@ -80,11 +80,33 @@ object McpStore {
         }
     }
 
+    private fun dir(context: Context): File =
+        File(context.filesDir, "mcp")
+
     private fun file(context: Context): File {
-        val dir = File(context.filesDir, "mcp")
-        if (!dir.exists()) dir.mkdirs()
+        val dir = dir(context)
+        // Folder symlink ho toh mkdirs/likhai/quarantine
+        // bahar ki file bana/kuchal/hata sakte hain —
+        // symlink folder par kuch nahi banayenge.
+        if (!dir.exists() && !StoreGuard.isSymlink(dir)) {
+            dir.mkdirs()
+        }
         return File(dir, "servers.json")
     }
+
+    /**
+     * Folder ya file symlink hai kya? File symlink par
+     * bahar ke server bina anumati tool ban kar prompt
+     * me aate aur badlav par pakke ho jate; folder
+     * symlink par likhai/quarantine bahar ki file
+     * kuchal/hata deti. Dono par bahar ka data nahi
+     * padhenge; sirf file symlink par link kinare
+     * rakha ja sakta hai, folder symlink par woh bhi
+     * mana (kinare rakhna bahar ki file hata deta).
+     */
+    private fun symlinkRaasta(context: Context): Boolean =
+        StoreGuard.isSymlink(dir(context)) ||
+            StoreGuard.isSymlink(file(context))
 
     fun load(context: Context): List<McpServer> =
         loadOrNull(context) ?: emptyList()
@@ -99,7 +121,9 @@ object McpStore {
     @Synchronized
     fun loadForChange(context: Context): List<McpServer>? =
         loadOrNull(context)
-            ?: if (StoreGuard.quarantine(file(context))) {
+            ?: if (!StoreGuard.isSymlink(dir(context)) &&
+                StoreGuard.quarantine(file(context))
+            ) {
                 emptyList()
             } else {
                 null
@@ -109,7 +133,9 @@ object McpStore {
     @Synchronized
     private fun loadOrNull(context: Context): List<McpServer>? = try {
         val f = file(context)
-        if (!f.exists()) {
+        if (symlinkRaasta(context)) {
+            null
+        } else if (!f.exists()) {
             emptyList()
         } else {
             // Seema-band scan + field (restore/haath se bani badi
@@ -205,7 +231,16 @@ object McpStore {
             }
             // Fail ho toh purani suchi aur uske token waisi
             // ke waisi bache rahenge — sach bolna hai.
-            AtomicWrite.text(file(context), arr.toString())
+            // Likhne se thik pehle dobara symlink jaanch:
+            // folder symlink par likhai bahar kuchalti hai,
+            // file symlink par bahar ka data pakka hota hai.
+            // Latka (dangling) file-link chalega — rename
+            // link ko hi badalta hai, bahar file banti nahi.
+            val target = file(context)
+            !StoreGuard.isSymlink(dir(context)) &&
+                (!StoreGuard.isSymlink(target) ||
+                    !target.exists()) &&
+                AtomicWrite.text(target, arr.toString())
         } catch (ignored: Throwable) {
             false
         }

@@ -36,7 +36,18 @@ private class TodoStore(context: Context) {
      *  purane kaam nahi mitayega. */
     private fun loadOrNull(): JSONArray? = synchronized(LOCK) {
         try {
-            if (file.isFile) JSONArray(BoundedRead.fileText(file, 4_000_000)) else JSONArray()
+            // File symlink ho toh bahar ke kaam suchi/tool
+            // me aayenge aur badlav par pakke ho jayenge.
+            // Kharab-file wala raasta: badlav par link
+            // kinare (sirf link hatta hai, bahar ki file
+            // achhuti), phir taazi suchi.
+            if (StoreGuard.isSymlink(file)) {
+                null
+            } else if (file.isFile) {
+                JSONArray(BoundedRead.fileText(file, 4_000_000))
+            } else {
+                JSONArray()
+            }
         } catch (ignored: Throwable) {
             null
         }
@@ -52,7 +63,11 @@ private class TodoStore(context: Context) {
     /** Atomic likhai (tmp + rename); fail ho toh sach batao, jhoothi haan nahi. */
     fun save(items: JSONArray): Boolean = synchronized(LOCK) {
         try {
-            AtomicWrite.text(file, items.toString())
+            // Likhne se thik pehle dobara symlink jaanch;
+            // latka (dangling) link chalega — rename link
+            // ko hi badalta hai, bahar file banti nahi.
+            (!StoreGuard.isSymlink(file) || !file.exists()) &&
+                AtomicWrite.text(file, items.toString())
         } catch (ignored: Throwable) {
             false
         }
@@ -256,7 +271,14 @@ object Checkpoints {
     private const val MAX_KEEP = 30
 
     private fun dir(context: Context): File =
-        File(context.filesDir, "checkpoints").apply { mkdirs() }
+        File(context.filesDir, "checkpoints").apply {
+            // Folder symlink ho toh copy bahar banti,
+            // prune bahar ki file mitata aur rollback
+            // bahar ka data workspace me laata — symlink
+            // folder par kuch nahi banayenge, aur neeche
+            // har raasta use mana karega.
+            if (!StoreGuard.isSymlink(this)) mkdirs()
+        }
 
     /** Badlav se pehle file ki copy bacha lo; copy ka naam wapas.
      *  [protectName] wali copy prune me kabhi nahi mitegi
@@ -272,7 +294,9 @@ object Checkpoints {
         // par rakh deta.
         var partial: File? = null
         return try {
-        if (!file.isFile || file.length() > 2_000_000L) {
+        if (StoreGuard.isSymlink(dir(context)) ||
+            !file.isFile || file.length() > 2_000_000L
+        ) {
             null
         } else {
             val stamp = System.currentTimeMillis()
@@ -331,8 +355,12 @@ object Checkpoints {
         keepName: String? = null,
     ) {
         try {
+            // Folder symlink par bahar ki file kabhi nahi
+            // mitayenge; checkpoint file khud symlink ho
+            // toh woh ginati/mitane me nahi aayegi.
+            if (StoreGuard.isSymlink(dir(context))) return
             val files = dir(context).listFiles()
-                ?.filter { it.isFile }
+                ?.filter { it.isFile && !StoreGuard.isSymlink(it) }
                 ?.sortedBy { it.lastModified() } ?: return
             if (files.size > MAX_KEEP) {
                 // Taaza copy aur surakshit copy kabhi nahi —
@@ -347,8 +375,16 @@ object Checkpoints {
     }
 
     fun list(context: Context): List<File> = try {
-        dir(context).listFiles()?.filter { it.isFile }
-            ?.sortedByDescending { it.lastModified() } ?: emptyList()
+        // Folder ya checkpoint file symlink ho toh bahar
+        // ki file suchi/rollback me nahi aayegi.
+        if (StoreGuard.isSymlink(dir(context))) {
+            emptyList()
+        } else {
+            dir(context).listFiles()
+                ?.filter { it.isFile && !StoreGuard.isSymlink(it) }
+                ?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+        }
     } catch (ignored: Throwable) {
         emptyList()
     }
@@ -439,7 +475,14 @@ class CheckpointRollbackTool(
                         "nahi bani (file badi hai ya jagah nahi) — " +
                         "wapas nahi rakha, asal file surakshit hai."
                 }
-                if (!copy.isFile) {
+                // Padhne se thik pehle dobara jaanch: copy ya
+                // uska folder beech me symlink ban gaya ho
+                // toh bahar ka data workspace me nahi aayega.
+                if (!copy.isFile || StoreGuard.isSymlink(copy) ||
+                    copy.parentFile?.let {
+                        StoreGuard.isSymlink(it)
+                    } == true
+                ) {
                     return@withContext "Yeh checkpoint nahi mila — checkpoint_list dekho."
                 }
                 target.parentFile?.mkdirs()
