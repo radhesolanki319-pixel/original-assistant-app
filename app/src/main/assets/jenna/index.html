@@ -3889,15 +3889,35 @@
           return;
         }
         var list;
-        try { list = JSON.parse(json); } catch (err) { return; }
-        if (!Array.isArray(list)) return;
+        var corrupt = false;
+        try {
+          var parsed = JSON.parse(json);
+          /* Kharab yaad par bridge bell page wala
+             {items:[...],corrupt:true} bhejta hai —
+             khaali suchi wala "Nothing saved yet"
+             jhooth nahi. Dusri file ki asal yaad
+             items me saath aati hai. */
+          if (Array.isArray(parsed)) list = parsed;
+          else if (parsed && Array.isArray(parsed.items)) {
+            list = parsed.items;
+            corrupt = !!parsed.corrupt;
+          } else return;
+        } catch (err) { return; }
         var box = memoryPage.querySelector('.memlist');
         box.querySelectorAll('.memitem').forEach(function (i) { i.remove(); });
+        if (corrupt) {
+          var damaged = document.createElement('div');
+          damaged.className = 'memitem';
+          damaged.innerHTML = '<span class="powicon">&#129504;</span><span class="powtext"><h3>Memory is damaged</h3><p>Some saved memories can\'t be read. Restore from backup, or save them again — a new save can set the damaged file aside and old memories won\'t show.</p></span>';
+          box.appendChild(damaged);
+        }
         if (!list.length) {
-          var empty = document.createElement('div');
-          empty.className = 'memitem';
-          empty.innerHTML = '<span class="powicon">&#129504;</span><span class="powtext"><h3>Nothing saved yet</h3><p>Tell Jenna in chat and she will save it here.</p></span>';
-          box.appendChild(empty);
+          if (!corrupt) {
+            var empty = document.createElement('div');
+            empty.className = 'memitem';
+            empty.innerHTML = '<span class="powicon">&#129504;</span><span class="powtext"><h3>Nothing saved yet</h3><p>Tell Jenna in chat and she will save it here.</p></span>';
+            box.appendChild(empty);
+          }
           return;
         }
         list.forEach(function (m) {

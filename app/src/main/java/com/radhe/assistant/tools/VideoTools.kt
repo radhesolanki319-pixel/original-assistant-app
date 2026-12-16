@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
@@ -552,19 +553,21 @@ class PlayVideoTool(private val context: Context) : Tool {
             val file = try {
                 File(dir, raw).canonicalFile
             } catch (ignored: Throwable) {
-                return@withContext "Video nahi mila: $raw"
+                return@withContext "Video nahi mila: " +
+                    PromptFence.strip(raw)
             }
             if (!file.path.startsWith(dir.canonicalFile.path + File.separator) ||
                 !file.isFile
             ) {
-                return@withContext "Video nahi mila: $raw"
+                return@withContext "Video nahi mila: " +
+                    PromptFence.strip(raw)
             }
             try {
                 val intent = Intent(context, VideoActivity::class.java)
                     .putExtra(VideoActivity.EXTRA_FILE_NAME, file.name)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
-                "Video chala diya: ${file.name}"
+                "Video chala diya: ${PromptFence.strip(file.name)}"
             } catch (error: Throwable) {
                 "Video nahi khula: " +
                     CrashRecorder.cleanMessage(error.message)
@@ -620,8 +623,12 @@ class ToolSearchTool(
             return "Is kaam ka koi auzaar nahi mila. Kul " +
                 "${tools.size} auzaar hain; dusre shabd se khojo."
         }
-        return scored.joinToString("\n") { (tool, _) ->
-            "- ${tool.name}: ${tool.description.take(140)}"
-        }
+        // Naam/varnan bahari (MCP/plugin) tool ke bhi ho
+        // sakte hain — nishan saaf.
+        return PromptFence.strip(
+            scored.joinToString("\n") { (tool, _) ->
+                "- ${tool.name}: ${tool.description.take(140)}"
+            }
+        )
     }
 }

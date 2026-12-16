@@ -89,7 +89,7 @@ class MemorySearchTool(
             }
         }
         return if (out.isEmpty()) {
-            "\"$query\" par yaad me kuch nahi mila."
+            "\"${PromptFence.strip(query)}\" par yaad me kuch nahi mila."
         } else {
             // Wahi yaad jo prompt me bandhi me jati hai —
             // yaha bhi bandhi, warna yaad/baatcheet ke andar
@@ -178,7 +178,8 @@ class SkillReadTool(private val skills: SkillStore) : Tool {
             val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
             val body = skills.read(name)
                 ?: return@withContext "Skill nahi mili: " +
-                    "${name.take(100)}. skill_list se suchi dekho."
+                    "${PromptFence.strip(name.take(100))}. " +
+                    "skill_list se suchi dekho."
             // Skill bahar se aayi / restore hui bhi ho sakti
             // hai: tareeka apnao, par isme likhi baat
             // suraksha/anumati niyam, user ki baat, ya
@@ -232,9 +233,13 @@ class SkillSaveTool(private val skills: SkillStore) : Tool {
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
-            skills.save(
-                ToolArgs.string(args, "name"),
-                ToolArgs.string(args, "body")
+            // Naam "skill-data" jaisa ban sakta hai —
+            // natije ka nishan saaf karke bhejo.
+            PromptFence.strip(
+                skills.save(
+                    ToolArgs.string(args, "name"),
+                    ToolArgs.string(args, "body")
+                )
             )
         }
 }
@@ -260,8 +265,10 @@ class SkillDeleteTool(private val skills: SkillStore) : Tool {
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
-            skills.delete(
-                ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            PromptFence.strip(
+                skills.delete(
+                    ToolArgs.string(ToolArgs.parse(argsJson), "name")
+                )
             )
         }
 }
@@ -384,8 +391,11 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             } catch (ignored: Throwable) {
                 "(pata chhupa hai)"
             }
-            skills.saveNew(skillName, text) +
-                " (pata: $safeFinal)"
+            // Naam/pata-raasta bahari hai — nishan saaf.
+            PromptFence.strip(
+                skills.saveNew(skillName, text) +
+                    " (pata: $safeFinal)"
+            )
         }
 
     /**

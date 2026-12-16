@@ -123,7 +123,11 @@ class CronCreateTool(context: Context) : Tool {
                 ) ?: return@withContext "Kaam nahi laga — seema " +
                     "(${CronScheduler.MAX_JOBS}) bhar gayi ya likhai " +
                     "fail hui; kuch hata kar phir lagao."
-                "Kaam lag gaya (id ${job.id}): '${job.title}' — pehli baar " +
+                // Title/id echo: nishan saaf, warna title me
+                // likha [SKILL-DATA khatam] + hidayat kachcha
+                // model ko jata tha (§273 seema).
+                "Kaam lag gaya (id ${PromptFence.strip(job.id)}): " +
+                    "'${PromptFence.strip(job.title)}' — pehli baar " +
                     formatTime(job.nextRunAt) +
                     if (job.intervalMinutes > 0L) {
                         ", phir har ${job.intervalMinutes} minute."
@@ -216,10 +220,10 @@ class CronDeleteTool(context: Context) : Tool {
             val removed = CronStore(appContext).delete(id)
             if (removed) {
                 CronScheduler.cancel(appContext, id)
-                "Kaam hat gaya: $id"
+                "Kaam hat gaya: ${PromptFence.strip(id)}"
             } else {
                 "Kaam nahi hata — is id ka koi kaam nahi mila " +
-                    "ya likhai fail hui: $id"
+                    "ya likhai fail hui: ${PromptFence.strip(id)}"
             }
         }
 }

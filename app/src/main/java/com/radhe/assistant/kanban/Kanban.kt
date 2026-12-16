@@ -306,7 +306,8 @@ class KanbanAddTool(context: Context) : Tool {
         if (columnArg.isNotBlank() &&
             !KanbanStore.isKnownColumn(columnArg)
         ) {
-            return "Khana samajh nahi aaya: '${columnArg.take(40)}' — " +
+            return "Khana samajh nahi aaya: " +
+                "'${PromptFence.strip(columnArg.take(40))}' — " +
                 "todo, doing ya done likho."
         }
         val card = KanbanStore.add(
@@ -316,7 +317,9 @@ class KanbanAddTool(context: Context) : Tool {
         ) ?: return "Card nahi laga — board bhar gaya hai (500 card, " +
             "koi pura card bhi nahi) ya likhai fail hui; " +
             "kuch card hata kar phir lagao."
-        return "Card lag gaya (id ${card.id}): '${card.title}' — " +
+        // Title echo: nishan saaf (§273 seema).
+        return "Card lag gaya (id ${card.id}): " +
+            "'${PromptFence.strip(card.title)}' — " +
             KanbanStore.columnLabel(card.column) + "."
     }
 }
@@ -371,14 +374,15 @@ class KanbanMoveTool(context: Context) : Tool {
         val id = ToolArgs.long(args, "id", 0L)
         val columnArg = ToolArgs.string(args, "column")
         if (!KanbanStore.isKnownColumn(columnArg)) {
-            return "Khana samajh nahi aaya: '${columnArg.take(40)}' — " +
+            return "Khana samajh nahi aaya: " +
+                "'${PromptFence.strip(columnArg.take(40))}' — " +
                 "todo, doing ya done likho; card wahi raha."
         }
         val moved = KanbanStore.move(
             appContext, id, columnArg
         ) ?: return "Card nahi badla — id $id wala card nahi mila " +
             "ya likhai fail hui."
-        return "'${moved.title}' ab " +
+        return "'${PromptFence.strip(moved.title)}' ab " +
             KanbanStore.columnLabel(moved.column) + " me hai."
     }
 }

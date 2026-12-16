@@ -59,6 +59,34 @@ class MemoryFiles(context: Context) {
     private fun symlinkRaasta(file: File): Boolean =
         StoreGuard.isSymlink(dir) || StoreGuard.isSymlink(file)
 
+    /**
+     * Kharab yaad-file kinare rakho + bell khabar. Sirf
+     * badlav (appendNote) par bulao — screen kholne/padhne
+     * par kabhi nahi. Kinare gayi file mit-ti nahi, par
+     * purani baatein yaad me dikhengi nahi, isliye bell
+     * (goals/cron wala hi tareeka, §270-271). True matlab
+     * asal jagah khaali hai, taazi yaad shuru ho sakti hai.
+     */
+    private fun kinareRakho(file: File): Boolean {
+        if (!StoreGuard.quarantine(file)) return false
+        try {
+            com.radhe.assistant.core.NewsStore
+                .addThrottled(
+                    appContext,
+                    "memory_store_quarantined",
+                    "🔔",
+                    "Yaad wali file sahi nahi thi",
+                    "Purani yaad wali file kinare " +
+                        "rakh di hai, isliye purani " +
+                        "baatein ab yaad me nahi " +
+                        "dikhenge. Zaroori baat " +
+                        "dobara bata do."
+                )
+        } catch (ignored: Throwable) {
+        }
+        return true
+    }
+
     /** Ek file ka text, seema ke andar (aakhri hissa zyada taaza). */
     fun read(kind: String, maxChars: Int = MAX_PROMPT_CHARS): String = try {
         val file = fileFor(kind)
@@ -109,37 +137,46 @@ class MemoryFiles(context: Context) {
                     "kuch badla nahi gaya."
             }
             if (StoreGuard.isSymlink(file)) {
-                if (!StoreGuard.quarantine(file)) {
+                if (!kinareRakho(file)) {
                     return@synchronized "Yaad me nahi rakh paya: " +
                         "yaad wali file sahi nahi hai, " +
                         "kuch badla nahi gaya."
                 }
-                // Link kinare gaya, taazi yaad shuru hogi —
-                // purani yaad suchi se gayab lagegi, isliye
-                // bell khabar (goals/cron wala hi tareeka,
-                // §270-271). Pehle yeh chup-chaap hota tha.
-                try {
-                    com.radhe.assistant.core.NewsStore
-                        .addThrottled(
-                            appContext,
-                            "memory_store_quarantined",
-                            "🔔",
-                            "Yaad wali file sahi nahi thi",
-                            "Purani yaad wali file kinare " +
-                                "rakh di hai, isliye purani " +
-                                "baatein ab yaad me nahi " +
-                                "dikhenge. Zaroori baat " +
-                                "dobara bata do."
-                        )
-                } catch (ignored: Throwable) {
-                }
             }
-            val existing = if (file.exists()) {
-                // Aakhri hissa hi bachta hai (64k seema) —
-                // poori badi file memory me nahi aayegi.
-                BoundedRead.fileTailText(file, 524_288)
-            } else {
-                ""
+            // File hai par padhi nahi ja sakti (folder ban
+            // gayi, anumati band, padhai fail): pehle
+            // appendNote sirf mana karta tha aur Memory
+            // screen khaali "Nothing saved yet" bolti thi —
+            // purani yaad bina khabar chhupi rehti thi.
+            // Ab badlav par hi (screen kholne par kabhi
+            // nahi) kharab file kinare + bell, taazi yaad
+            // shuru (goals/cron wala hi tareeka, §272-273);
+            // kinare na jaye toh imaandar mana, kuch
+            // badla nahi.
+            val existing: String = when {
+                !file.exists() -> ""
+                !file.isFile -> {
+                    if (!kinareRakho(file)) {
+                        return@synchronized "Yaad me nahi " +
+                            "rakh paya: yaad wali file sahi " +
+                            "nahi hai, kuch badla nahi gaya."
+                    }
+                    ""
+                }
+                else -> try {
+                    // Aakhri hissa hi bachta hai (64k seema) —
+                    // poori badi file memory me nahi aayegi.
+                    BoundedRead.fileTailText(file, 524_288)
+                } catch (ignored: Throwable) {
+                    // Beech me file gayab ho gayi ho toh
+                    // kharab nahi hai — bell jhooth hogi.
+                    if (file.exists() && !kinareRakho(file)) {
+                        return@synchronized "Yaad me nahi " +
+                            "rakh paya: yaad wali file sahi " +
+                            "nahi hai, kuch badla nahi gaya."
+                    }
+                    ""
+                }
             }
             if (existing.lineSequence().any { it.trim() == "- $clean" }) {
                 return@synchronized "Yeh baat pehle se yaad me hai."
@@ -186,12 +223,31 @@ class MemoryFiles(context: Context) {
     }
 
     /** Page ke liye ek file ki baatein (taaza aakhir me). */
-    fun notes(kind: String): List<String> = try {
+    fun notes(kind: String): List<String> =
+        notesOrNull(kind) ?: emptyList()
+
+    /**
+     * Page ke liye baatein, kharab haal alag pehchan ke
+     * saath: file hi nahi hai toh asal khaali suchi;
+     * symlink raasta, file ki jagah folder, ya padhai
+     * fail ho toh null — yeh "koi yaad nahi" nahi hai,
+     * purani yaad chhupi hai. Pehle notes() teeno haal
+     * me khaali deta tha aur Memory screen "Nothing
+     * saved yet" jhooth bolti thi (Goals screen wala hi
+     * jaal, §273 me yeh screen bachi thi). Sirf padhai
+     * hai — quarantine/bell yahan kabhi nahi, woh
+     * badlav (appendNote) par hi hota hai.
+     */
+    fun notesOrNull(kind: String): List<String>? = try {
         val file = fileFor(kind)
-        if (symlinkRaasta(file) || !file.exists()) {
-            emptyList()
-        } else {
-            BoundedRead.fileTailText(file, 262_144)
+        when {
+            symlinkRaasta(file) -> null
+            // Folder ki jagah file ho toh andar ki yaad
+            // tak raasta hi nahi — khaali nahi, kharab hai.
+            dir.exists() && !dir.isDirectory -> null
+            !file.exists() -> emptyList()
+            !file.isFile -> null
+            else -> BoundedRead.fileTailText(file, 262_144)
                 .lineSequence()
                 .map { it.trim() }
                 .filter { it.startsWith("- ") }
@@ -200,7 +256,7 @@ class MemoryFiles(context: Context) {
                 .toList().takeLast(100)
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        null
     }
 
     /** Ek baat asal me mitao; baaki file waisi ki waisi. */

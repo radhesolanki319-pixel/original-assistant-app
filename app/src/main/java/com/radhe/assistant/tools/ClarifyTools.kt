@@ -1,6 +1,7 @@
 package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.PromptFence
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -59,7 +60,7 @@ class AskUserTool : Tool {
                 "samay khatam, ya user screen ke saamne nahi " +
                 "hai). Andaza mat lagao — chat me batao kya " +
                 "atka hai aur ruk jao."
-        return "User ne chuna: $chosen"
+        return "User ne chuna: ${PromptFence.strip(chosen)}"
     }
 
     /**

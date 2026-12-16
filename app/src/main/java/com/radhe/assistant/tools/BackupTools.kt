@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UsageStore
@@ -985,9 +986,13 @@ class BackupListTool(private val context: Context) : Tool {
                     val base = if (files.isEmpty()) {
                         "Abhi koi backup nahi hai."
                     } else {
-                        files.take(20).joinToString("\n") {
-                            "${it.name} (${it.length() / 1024} KB)"
-                        }
+                        // Naam bahar se rakhi zip ka bhi ho
+                        // sakta hai — nishan saaf.
+                        PromptFence.strip(
+                            files.take(20).joinToString("\n") {
+                                "${it.name} (${it.length() / 1024} KB)"
+                            }
+                        )
                     }
                     val note = AutoBackupState.failureNote(
                         context,
@@ -1275,7 +1280,8 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         "hai — purana data achhuta hai."
                 }
                 if (!zipFile.isFile) {
-                    return@withContext "Backup nahi mila: $raw"
+                    return@withContext "Backup nahi mila: " +
+                        PromptFence.strip(raw)
                 }
                 deleteTreeNoFollow(staging)
                 staging.mkdirs()

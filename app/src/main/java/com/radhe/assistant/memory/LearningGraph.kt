@@ -387,7 +387,7 @@ class LearningAddTool(private val context: Context) : Tool {
             ToolArgs.string(args, "related").split(",")
         ) ?: return "Seekh nahi rakhi gayi — vishay/seekh khaali tha, " +
             "rahasya jaisi baat thi, ya likhai fail hui."
-        return "Seekh rakhi gayi: " + describe(item)
+        return "Seekh rakhi gayi: " + PromptFence.strip(describe(item))
     }
 }
 
@@ -468,6 +468,6 @@ class LearningDeleteTool(private val context: Context) : Tool {
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
         val item = LearningStore.delete(context, query)
             ?: return "Woh seekh nahi mili — pehle learning_list se jaancho."
-        return "Seekh hatayi gayi: " + describe(item)
+        return "Seekh hatayi gayi: " + PromptFence.strip(describe(item))
     }
 }

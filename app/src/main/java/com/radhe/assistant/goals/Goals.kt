@@ -420,7 +420,9 @@ class GoalAddTool(private val context: Context) : Tool {
         ) ?: return "Goal nahi rakha gaya — naam khaali tha, " +
             "30 chalu goal ki seema bhar gayi (koi pura karke " +
             "ya hata kar jagah banao), ya likhai fail hui."
-        return "Goal rakha gaya: " + describe(goal)
+        // Title/detail echo: nishan saaf (§273 seema).
+        return "Goal rakha gaya: " +
+            PromptFence.strip(describe(goal))
     }
 }
 
@@ -465,7 +467,8 @@ class GoalProgressTool(private val context: Context) : Tool {
             context, ToolArgs.string(args, "goal"),
             ToolArgs.string(args, "note")
         ) ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
-        return "Pragati likhi gayi: " + describe(goal)
+        return "Pragati likhi gayi: " +
+            PromptFence.strip(describe(goal))
     }
 }
 
@@ -481,7 +484,8 @@ class GoalCompleteTool(private val context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val goal = GoalStore.complete(context, ToolArgs.string(args, "goal"))
             ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
-        return "Badhaai, goal pura: " + describe(goal)
+        return "Badhaai, goal pura: " +
+            PromptFence.strip(describe(goal))
     }
 }
 
@@ -515,6 +519,7 @@ class GoalDeleteTool(private val context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val goal = GoalStore.delete(context, ToolArgs.string(args, "goal"))
             ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
-        return "Goal hataya gaya: " + goal.title
+        return "Goal hataya gaya: " +
+            PromptFence.strip(goal.title)
     }
 }

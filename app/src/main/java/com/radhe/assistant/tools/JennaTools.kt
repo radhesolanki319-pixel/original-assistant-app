@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SettingsStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -115,7 +116,8 @@ class JennaTools(context: Context) {
                 val text = ToolArgs.string(args, "text").trim()
                 if (kind !in ALLOWED_KINDS) {
                     return@withContext "Ye kind allowlist me nahi hai: " +
-                        kind.take(40) + ". Sirf ye chalenge: " +
+                        PromptFence.strip(kind.take(40)) +
+                        ". Sirf ye chalenge: " +
                         ALLOWED_KINDS.joinToString(", ")
                 }
                 if (text.length > MAX_BRIDGE_TEXT_CHARS) {

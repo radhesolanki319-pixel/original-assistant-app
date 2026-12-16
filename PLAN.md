@@ -12523,3 +12523,86 @@ imaandar line, cron/kanban/mcp suchi me nakli
 bandhi hidayat na bane. Yeh §257-§273 fix
 agle bade build me jayenge; push/APK main
 agent ki haan se.
+
+## 274. Memory screen kharab-yaad line + ek-naam echo bandhi-saaf (2026-12-17 01:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye (§273 bache point).
+
+- **Memory screen kharab yaad (§273 bacha
+  point):** notes() symlink/missing/padhai-fail
+  teeno me khaali suchi deta tha — screen
+  "Nothing saved yet" bolti thi, ek file kharab
+  ho toh uski yaad bina khabar chhupi. Ab
+  notesOrNull: file nahi = asal khaali; symlink/
+  folder-bani/padhai-fail = null. Screen par
+  maujooda card me imaandar damaged line, dusri
+  file ki asal yaad saath dikhti hai. Sirf screen
+  kholne se quarantine/bell nahi; appendNote
+  na-padh-sakne wali file ko badlav par hi kinare
+  + bell karke taazi yaad shuru karta hai, kinare
+  na jaye toh imaandar mana. Seema: line me "can
+  set aside" — USER.md kharab + screen-save
+  MEMORY.md me jaye toh usi save se kinare nahi
+  jayegi, card tab tak dikhega. Markdown ke andar
+  ka kachra ab bhi khaali (element-level pattern).
+- **Ek-naam echo bandhi-saaf (§273 seema):**
+  cron/kanban/goal/todo/learning/skill/memory-
+  search/backup/image/video/open_url/open_app/
+  clipboard-action/ask_user/download/bridge/
+  checkpoint/tool_search ke natije me bahari
+  title/naam/url kachcha jata tha — nakli
+  [SKILL-DATA khatam] + hidayat ghus sakti thi.
+  Ab sab PromptFence.strip se; todo_list apni
+  [TODO-DATA] bandhi me (nishan PromptFence me
+  juda). Approval dabbe achhute (user ko dikhte
+  hain). Safe nikle: mcp naam sanitize se nishan
+  ban hi nahi sakta, memory_save echo hi nahi,
+  phone tools natije me echo nahi.
+- Seema: strip sirf nishan hatata hai, echo ke
+  andar likhi hidayat-text waisi rehti hai (model
+  use tool-natija samjhe). File-raasta echo,
+  web/file/browser/terminal/clipboard-read/
+  bridge_check/cloud_run/screen/transcribe/
+  javascript/MCP-remote natija + error.message
+  echo ab bhi kachche — bada-faisla seema.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+649 classes, sirf purani warnings (main agent
+ne poora tree dobara compile karke sabit
+kiya). HTML script node --check pass,
+renderMemory 6 haalatein node harness pass
+(agent report). Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): toota
+symlink quarantine bell jhooth (StoreGuard
+exists=false par true, link kinare nahi jata),
+element-level kharab entry chup (jaan-bujh kar
+pattern), session Room DB kharab par Android
+default handler chup-chaap mita sakta hai
+(design faisla), web/file/browser + MCP remote
+natija + file-raasta/error.message echo bandhi
+me nahi (bada badlav, faisla), cron claim ke
+baad process maut par khabar (design),
+.old-restore recovery (design), workspace
+restore merge hai exact replace nahi (design),
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen session+
+overlay (user faisla + phone proof), Library
+delete/rename (user faisla), notification
+shade me cron/proactive asal text (user
+faisla), OPENAI/ANTHROPIC khaali url/model
+par login alternate (design), query/fragment
+wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — kharab yaad par Memory screen
+imaandar line, title/naam me nakli bandhi
+hidayat na bane. Yeh §257-§274 fix agle bade
+build me jayenge; push/APK main agent ki haan se.

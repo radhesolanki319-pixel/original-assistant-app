@@ -2749,13 +2749,37 @@ class JennaActivity : Activity() {
                 com.radhe.assistant.memory.MemoryFiles.KIND_USER,
                 com.radhe.assistant.memory.MemoryFiles.KIND_MEMORY
             ).sortedByDescending { memory.modifiedAt(it) }
+            // Ek bhi yaad-file kharab/na-padh-sakne wali
+            // ho toh woh khaali suchi nahi hai — pehle
+            // notes() khaali dekar screen "Nothing saved
+            // yet" bolti thi aur purani yaad bina khabar
+            // chhupe rehti thi (Goals screen wala hi
+            // niyam, §273 me yeh screen bachi thi). Bell
+            // page wala corrupt flag: page wahi card par
+            // imaandar line dikhayega, dusri file ki asal
+            // yaad saath me dikhegi. Sirf screen kholne
+            // se quarantine/bell nahi — nayi yaad lagne
+            // par kharab file kinare jayegi aur bell
+            // khabar degi (MemoryFiles ka badlav wala
+            // raasta aisa hi hai).
+            var corrupt = false
             for (kind in kinds) {
-                for (note in memory.notes(kind).asReversed()) {
-                    arr.put(JSONObject()
-                        .put("kind", kind).put("text", note))
+                val notes = memory.notesOrNull(kind)
+                if (notes == null) {
+                    corrupt = true
+                } else {
+                    for (note in notes.asReversed()) {
+                        arr.put(JSONObject()
+                            .put("kind", kind).put("text", note))
+                    }
                 }
             }
-            return arr.toString()
+            return if (corrupt) {
+                JSONObject().put("items", arr)
+                    .put("corrupt", true).toString()
+            } else {
+                arr.toString()
+            }
         }
 
         @JavascriptInterface
@@ -2763,7 +2787,9 @@ class JennaActivity : Activity() {
             if (locked()) "[]" else try {
             memoryJson()
         } catch (ignored: Throwable) {
-            "[]"
+            // Padhai hi fail ho toh bhi "koi yaad nahi"
+            // ka jhooth nahi — wahi corrupt haal.
+            "{\"items\":[],\"corrupt\":true}"
         }
 
         @JavascriptInterface

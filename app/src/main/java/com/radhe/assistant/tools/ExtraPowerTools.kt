@@ -18,6 +18,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -612,8 +613,10 @@ class DownloadFileTool(private val context: Context) : Tool {
             if (!url.startsWith("https://", ignoreCase = true)) {
                 return@withContext "Sirf https pata chalega — " +
                     "yeh pata surakshit nahi hai: " +
-                    BoundedRead.takeSafe(
-                        CrashRecorder.cleanMessage(url), 200
+                    PromptFence.strip(
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(url), 200
+                        )
                     )
             }
             val workspace = Workspace(context)
@@ -641,8 +644,10 @@ class DownloadFileTool(private val context: Context) : Tool {
                     if (!UrlGuard.isPublicHttpUrl(url)) {
                         finalText = "Yeh pata ghar/local network " +
                             "ka lagta hai — download mana hai: " +
-                            BoundedRead.takeSafe(
-                                CrashRecorder.cleanMessage(url), 200
+                            PromptFence.strip(
+                                BoundedRead.takeSafe(
+                                    CrashRecorder.cleanMessage(url), 200
+                                )
                             )
                         break
                     }
@@ -850,9 +855,13 @@ class DownloadFileTool(private val context: Context) : Tool {
                 val type = BoundedRead.takeSafe(
                     body.contentType()?.toString() ?: "unknown", 100
                 )
-                return null to "Download ho gaya: " +
-                    "${workspace.relative(target)} " +
-                    "(${total / 1024} KB, $type)."
+                // Raasta/content-type bahari data se bante
+                // hain — nishan saaf.
+                return null to PromptFence.strip(
+                    "Download ho gaya: " +
+                        "${workspace.relative(target)} " +
+                        "(${total / 1024} KB, $type)."
+                )
             } finally {
                 if (!renamed) {
                     try { part.delete() } catch (ignored: Throwable) { }

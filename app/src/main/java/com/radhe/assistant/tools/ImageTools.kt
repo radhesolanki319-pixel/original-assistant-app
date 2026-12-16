@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.providers.ProviderKind
@@ -443,19 +444,22 @@ class ShowImageTool(private val context: Context) : Tool {
             val file = try {
                 File(dir, raw).canonicalFile
             } catch (ignored: Throwable) {
-                return@withContext "Tasveer nahi mili: $raw"
+                return@withContext "Tasveer nahi mili: " +
+                    PromptFence.strip(raw)
             }
             if (!file.path.startsWith(dir.canonicalFile.path + File.separator) ||
                 !file.isFile
             ) {
-                return@withContext "Tasveer nahi mili: $raw"
+                return@withContext "Tasveer nahi mili: " +
+                    PromptFence.strip(raw)
             }
             try {
                 val intent = Intent(context, ImageActivity::class.java)
                     .putExtra(ImageActivity.EXTRA_FILE_NAME, file.name)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
-                "Tasveer screen par dikha di: ${file.name}"
+                "Tasveer screen par dikha di: " +
+                    PromptFence.strip(file.name)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {

@@ -11,6 +11,7 @@ import android.os.Build
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -113,7 +114,7 @@ class OpenUrlTool(private val context: Context) : Tool {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            "Link khol diya: $url"
+            "Link khol diya: ${PromptFence.strip(url)}"
         } catch (error: Throwable) {
             "Link nahi khula: ${error.message ?: error.javaClass.simpleName}"
         }
@@ -187,13 +188,16 @@ class OpenAppTool(private val context: Context) : Tool {
                 if (pkg == null || lbl == null) null else lbl to pkg
             } else {
                 resolveApp(wanted)
-            } ?: return@withContext "Is naam ka app phone par nahi mila: $wanted"
+            } ?: return@withContext "Is naam ka app phone par " +
+                "nahi mila: ${PromptFence.strip(wanted)}"
             val (label, packageName) = resolved
             val launch = context.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return@withContext "App mila par khulne ka raasta nahi: $label"
+                ?: return@withContext "App mila par khulne ka " +
+                    "raasta nahi: ${PromptFence.strip(label)}"
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launch)
-            "App khol diya: $label"
+            // Label laga-hua app deta hai — nishan saaf.
+            "App khol diya: ${PromptFence.strip(label)}"
         } catch (error: Throwable) {
             "App nahi khula: ${error.message ?: error.javaClass.simpleName}"
         }
@@ -273,7 +277,8 @@ class ClipboardTool(private val context: Context) : Tool {
                     clipboard.setPrimaryClip(ClipData.newPlainText("assistant", text))
                     "Clipboard par rakh diya (${text.length} akshar)"
                 }
-                else -> "action sirf read ya write hoga, mila: $action"
+                else -> "action sirf read ya write hoga, mila: " +
+                    PromptFence.strip(action)
             }
         } catch (error: Throwable) {
             "Clipboard kaam fail: ${error.message ?: error.javaClass.simpleName}"
