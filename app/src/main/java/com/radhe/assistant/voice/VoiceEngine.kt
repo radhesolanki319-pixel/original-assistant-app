@@ -37,6 +37,9 @@ object VoiceEngine {
     @Volatile
     private var pending: Triple<String, String, Long>? = null
 
+    @Volatile
+    private var pendingSinceMs = 0L
+
     // Boli ki peedhi: stop()/nayi boli purani peedhi ke
     // bache tukde rok deti hai — pehle enqueue chalte
     // samay stop aaye toh baaki tukde phir bhi jud jate the.
@@ -93,7 +96,6 @@ object VoiceEngine {
             }
             // Rahasya-aakar awaaz me kabhi nahi padha jayega.
             val rawText = SecretGuard.scrub(rawText)
-            val gen = generation.incrementAndGet()
             try {
                 val settings = AssistantApp.from(context).settings
                 voiceStyle = settings.voiceStyle
@@ -118,6 +120,11 @@ object VoiceEngine {
                     "jaancho (Settings > Text-to-speech)."
             }
             failedAtMs = 0L
+            // Peedhi sirf asal boli par badhe: pehle khaali/
+            // fail wali speak() bhi peedhi badha deti thi aur
+            // engine bante-bante queued boli chup-chaap gir
+            // jati thi (gen milta hi nahi tha).
+            val gen = generation.incrementAndGet()
             // Apni awaaz wake recognizer ko na jagaye aur
             // bolte samay user ki baat bhi na khoye — pehle
             // sirf jagte samay viram lagta tha, aam jawab
@@ -142,6 +149,7 @@ object VoiceEngine {
                 }
             } else {
                 pending = Triple(text, mood, gen)
+                pendingSinceMs = System.currentTimeMillis()
                 startEngine(context.applicationContext)
                 "Awaaz taiyaar ho rahi hai, ek pal me bolungi."
             }
@@ -154,6 +162,7 @@ object VoiceEngine {
         try {
             generation.incrementAndGet()
             pending = null
+            pendingSinceMs = 0L
             speakingNow = false
             speakingUntilMs = 0L
             lastUtteranceId = null
@@ -169,6 +178,18 @@ object VoiceEngine {
     }
 
     fun isSpeaking(): Boolean = try {
+        if (pending != null && pendingSinceMs > 0L &&
+            System.currentTimeMillis() - pendingSinceMs >
+            PENDING_TIMEOUT_MS
+        ) {
+            // TTS init callback kabhi aaya hi nahi (seva
+            // mari hui): pending+starting hamesha latke
+            // rehte, isSpeaking hamesha sach aur wake mic
+            // hamesha behra rehta tha. Atka engine band,
+            // retry samay ke baad apne aap hoga.
+            markFailed(tts)
+            starting.set(false)
+        }
         if (speakingNow && speakingUntilMs > 0L &&
             System.currentTimeMillis() > speakingUntilMs &&
             tts?.isSpeaking != true
@@ -212,12 +233,14 @@ object VoiceEngine {
                 try {
                     if (status != TextToSpeech.SUCCESS) {
                         pending = null
+            pendingSinceMs = 0L
                         markFailed(tts)
                     } else {
                         pickLanguage()
                         ready.set(true)
                         val queued = pending
                         pending = null
+            pendingSinceMs = 0L
                         if (queued != null &&
                             queued.first.isNotBlank() &&
                             queued.third == generation.get() &&
@@ -259,6 +282,7 @@ object VoiceEngine {
             // warna isSpeaking hamesha sach dikhata aur
             // wake-word apni hi awaaz samajh kar atka rehta.
             pending = null
+            pendingSinceMs = 0L
             markFailed(tts)
             starting.set(false)
         }
@@ -282,6 +306,7 @@ object VoiceEngine {
         speakingUntilMs = 0L
         lastUtteranceId = null
         pending = null
+            pendingSinceMs = 0L
         ready.set(false)
         if (tts === engine) tts = null
         try { engine?.shutdown() } catch (ignored: Throwable) {}
@@ -571,4 +596,5 @@ object VoiceEngine {
     private const val MAX_CHUNK = 1200
     private const val MAX_SPEAK_CHARS = 6000
     private const val RETRY_AFTER_MS = 60_000L
+    private const val PENDING_TIMEOUT_MS = 30_000L
 }

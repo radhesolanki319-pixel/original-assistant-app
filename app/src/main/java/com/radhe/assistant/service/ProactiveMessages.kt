@@ -158,11 +158,19 @@ object ProactiveMessages {
             emptySet()
         }
         if (kindsToday.size >= MAX_PER_DAY) return null
-        if (now - settings.proactiveLastAt < MIN_GAP_MS) {
+        // Ghadi aage karke peeche kar di gayi ho toh
+        // nishan bhavishya me atka rehta tha aur pehle-
+        // message dinon band rehta tha. Hadd se zyada
+        // aage wala nishan bekaar maano; seema ke andar
+        // wala aage-nishan ab bhi rokega (dohra nahi).
+        val lastProactiveAt = settings.proactiveLastAt
+            .takeIf { it <= now + MIN_GAP_MS } ?: 0L
+        if (now - lastProactiveAt < MIN_GAP_MS) {
             return null
         }
 
         val lastChat = settings.lastUserChatAt
+            .takeIf { it <= now + RECENT_CHAT_MS } ?: 0L
         if (lastChat > 0L && now - lastChat < RECENT_CHAT_MS) {
             return null
         }

@@ -102,7 +102,14 @@ object WhatsAppGateway {
             if (params["hub.mode"] != "subscribe") return null
             val expected = AssistantApp.from(context)
                 .settings.whatsappVerifyToken()
-            if (params["hub.verify_token"] != expected) return null
+            val given = params["hub.verify_token"] ?: return null
+            if (!java.security.MessageDigest.isEqual(
+                    given.toByteArray(StandardCharsets.UTF_8),
+                    expected.toByteArray(StandardCharsets.UTF_8)
+                )
+            ) {
+                return null
+            }
             params["hub.challenge"]?.takeIf { it.isNotBlank() }
         } catch (ignored: Throwable) {
             null
@@ -178,12 +185,21 @@ object WhatsAppGateway {
                 bellIncompleteConfig(appContext)
                 return 503
             }
+            // Ek saath seema-band batch thread: pehle har
+            // webhook apna thread khada karta tha — signed
+            // bheed (Meta dobara-bhejna / tunnel) hazaaron
+            // thread kataar me khade kar sakti thi, har ek
+            // 10-minute turn ke intezaar me. Jagah na ho
+            // toh daawa kiye bina 503 — Meta dobara bhejega.
+            if (!batchSlots.tryAcquire()) return 503
+            var slotHeld = true
+            try {
             // Dohra rok: pura hue id yaad me hain, chalte hue
             // ka daawa memory me. Daawa pehle (dohra webhook
             // beech me aaye toh dusra turn nahi), pakki yaad
             // handle ke BAAD (process beech me mare toh Meta
             // ka dohra message khoya nahi jayega).
-            val fresh = synchronized(claimLock) {
+            val claimed = synchronized(claimLock) {
                 val done = recentIds(settings).toSet()
                 val seen = mutableSetOf<String>()
                 // Nishan hash me rakha jata hai (500 tak
@@ -197,13 +213,22 @@ object WhatsAppGateway {
                     key !in done && it.id !in done &&
                         key !in claimedIds && seen.add(key)
                 }
-                picked.forEach { claimedIds.add(dedupeKey(it)) }
-                picked
+                // Ek batch me seema-band message: 200KB body
+                // me hazaar chhote message aa sakte the aur
+                // ek thread unhe ghanton chalata rehta.
+                // Baaki daawa kiye bina chhodo, 503 par Meta
+                // dobara bhejega aur woh agle batch me aayenge.
+                val batch = picked.take(MAX_BATCH_MESSAGES)
+                batch.forEach { claimedIds.add(dedupeKey(it)) }
+                batch to (picked.size > batch.size)
             }
+            val (fresh, batchTruncated) = claimed
             if (fresh.isEmpty()) {
                 return if (truncated) 503 else 200
             }
+            try {
             Thread {
+              try {
                 for (incoming in fresh) {
                     var handled = false
                     try {
@@ -212,7 +237,9 @@ object WhatsAppGateway {
                         // dono fail ho toh Meta ka dobara
                         // message phir chal sakega (jawab
                         // khoyega nahi).
-                        handled = handleMessage(appContext, incoming.text)
+                        handled = handleMessage(
+                            appContext, incoming.text, incoming.from
+                        )
                     } catch (error: Throwable) {
                         CrashRecorder.record(
                             appContext, "WhatsAppGateway.handle", error
@@ -226,11 +253,30 @@ object WhatsAppGateway {
                         }
                     }
                 }
+              } finally {
+                batchSlots.release()
+              }
             }.apply { isDaemon = true; start() }
-            // Scan seema paar hui ho toh peeche chhupa
+            } catch (ignored: Throwable) {
+                // Thread na uthe toh daawa kholo — pehle
+                // claimedIds me nishan hamesha ke liye atka
+                // rehta tha aur Meta ka dobara message bhi
+                // dohra samajh kar kho jata tha.
+                synchronized(claimLock) {
+                    fresh.forEach {
+                        claimedIds.remove(dedupeKey(it))
+                    }
+                }
+                return 503
+            }
+            slotHeld = false
+            // Scan/batch seema paar hui ho toh peeche chhupa
             // malik-message dobara mangao; jo chal chuke
             // hain woh dohra-rok se phir nahi chalenge.
-            if (truncated) 503 else 200
+            if (truncated || batchTruncated) 503 else 200
+            } finally {
+                if (slotHeld) batchSlots.release()
+            }
         } catch (ignored: Throwable) {
             200 // kharab body par bhi Meta ko atkao mat
         }
@@ -397,8 +443,13 @@ object WhatsAppGateway {
         return out to false
     }
 
-    /** true = jawab gaya ya outbox me rakha gaya. */
-    private fun handleMessage(context: Context, text: String): Boolean {
+    /** true = jawab gaya ya outbox me rakha gaya.
+     *  [to] wahi number hai jisne bheja tha — turn chalte
+     *  Settings me malik number badal jaye toh jawab naye
+     *  number par nahi jayega. */
+    private fun handleMessage(
+        context: Context, text: String, to: String
+    ): Boolean {
         val app = AssistantApp.from(context)
         val answer = try {
             runBlocking {
@@ -414,7 +465,7 @@ object WhatsAppGateway {
         }
         val reply = answer?.trim().takeUnless { it.isNullOrBlank() }
             ?: "Jawab nahi ban paya — app khol kar dekho."
-        return sendReply(context, reply)
+        return sendReply(context, reply, to)
     }
 
     /**
@@ -422,11 +473,16 @@ object WhatsAppGateway {
      * rakho. true = gaya ya rakha gaya; false = dono fail
      * (ya setting adhoori hai — tab bhi id yaad nahi hoga).
      */
-    private fun sendReply(context: Context, reply: String): Boolean {
+    private fun sendReply(
+        context: Context, reply: String, to: String
+    ): Boolean {
         val settings = AssistantApp.from(context).settings
         val token = settings.whatsappToken
         val phoneId = settings.whatsappPhoneNumberId
-        val owner = settings.whatsappOwnerNumber
+        // Jawab bhejne wale ko hi jayega, Settings ke
+        // taaza number ko nahi (turn ke beech badlav par
+        // niji jawab galat number par ja sakta tha).
+        val owner = to
         // Phone-number id sirf ank: seedha Graph pate me
         // judta hai, "../" wala id token ko dusre raaste
         // par le ja sakta tha.
@@ -524,7 +580,18 @@ object WhatsAppGateway {
             } finally {
                 flushing.set(false)
             }
-        }.apply { isDaemon = true; name = "whatsapp-outbox"; start() }
+        }.apply {
+            isDaemon = true
+            name = "whatsapp-outbox"
+            try {
+                start()
+            } catch (ignored: Throwable) {
+                // Thread na uthe toh nishan kholo — warna
+                // flushing hamesha true rehta aur outbox
+                // kabhi phir bheja hi nahi jata tha.
+                flushing.set(false)
+            }
+        }
     }
 
     private fun postMessage(
@@ -630,7 +697,13 @@ object WhatsAppGateway {
             if (pair.isBlank()) continue
             val key = pair.substringBefore("=")
             val value = pair.substringAfter("=", "")
-            result[URLDecoder.decode(key, "UTF-8")] =
+            val decodedKey = URLDecoder.decode(key, "UTF-8")
+            // Dohra khana (hub.verify_token do baar) —
+            // aakhri wala chup-chaap jeet jata tha
+            // (tunnel/proxy smuggling jaal). Mana karo:
+            // khaali map par jaanch waise hi fail hogi.
+            if (decodedKey in result) return emptyMap()
+            result[decodedKey] =
                 URLDecoder.decode(value, "UTF-8")
         }
         return result
@@ -643,4 +716,7 @@ object WhatsAppGateway {
     private const val MAX_MESSAGE_AGE_SEC = 7L * 24 * 3600
     private const val MAX_MESSAGE_FUTURE_SEC = 24L * 3600
     private const val TURN_TIMEOUT_MS = 10 * 60 * 1000L
+    private const val MAX_BATCH_MESSAGES = 20
+    private val batchSlots =
+        java.util.concurrent.Semaphore(4)
 }

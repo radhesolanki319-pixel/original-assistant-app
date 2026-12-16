@@ -95,7 +95,8 @@ object DiscordGateway {
         val settings = AssistantApp.from(context).settings
         when {
             settings.discordBotToken.isBlank() ||
-                settings.discordChannelId.isBlank() ->
+                !settings.discordChannelId
+                    .matches(Regex("[0-9]{5,25}")) ->
                 "Discord: band (Settings me token + channel id dalo)"
             failWatch.isFailing() ->
                 "Discord: atka hai ($lastError)"
@@ -121,15 +122,22 @@ object DiscordGateway {
     fun start(context: Context) {
         if (!running.compareAndSet(false, true)) return
         val appContext = context.applicationContext
-        Thread {
-            try {
-                pollLoop(appContext)
-            } catch (error: Throwable) {
-                CrashRecorder.record(appContext, "DiscordGateway", error)
-            } finally {
-                running.set(false)
-            }
-        }.apply { isDaemon = true; name = "discord-gateway"; start() }
+        try {
+            Thread {
+                try {
+                    pollLoop(appContext)
+                } catch (error: Throwable) {
+                    CrashRecorder.record(appContext, "DiscordGateway", error)
+                } finally {
+                    running.set(false)
+                }
+            }.apply { isDaemon = true; name = "discord-gateway"; start() }
+        } catch (ignored: Throwable) {
+            // Thread na uthe toh daawa kholo — warna running
+            // hamesha true rehta aur rakhwala darwaza kabhi
+            // dobara utha hi nahi pata tha.
+            running.set(false)
+        }
     }
 
     private fun pollLoop(context: Context) {
@@ -140,7 +148,14 @@ object DiscordGateway {
             try {
                 val token = settings.discordBotToken
                 val channel = settings.discordChannelId
-                if (token.isBlank() || channel.isBlank()) {
+                // Channel id pate me seedha judta hai —
+                // "../" ya "#" wala id bot token ko dusre
+                // Discord raaste par le ja sakta tha
+                // (WhatsApp phone id wala hi jaal). Sirf
+                // ank wala snowflake chalega.
+                if (token.isBlank() ||
+                    !channel.matches(Regex("[0-9]{5,25}"))
+                ) {
                     failWatch.onSuccess()
                     failWatch.onSendReset()
                     lastError = ""
@@ -250,11 +265,22 @@ object DiscordGateway {
                         // warna malik ka pehla message ("/pair
                         // CODE") bhi purani baat samajh kar
                         // chhod diya jata tha.
-                        sorted.lastOrNull()?.let {
+                        val baselineId =
+                            sorted.lastOrNull()
+                                ?.optString("id", "") ?: ""
+                        if (baselineId.isNotBlank()) {
                             settings.discordLastMessageId =
-                                it.optString("id", "")
+                                baselineId
                         }
-                        settings.discordBaselineDone = true
+                        // Khaali id par jaanch ka nishan bhi
+                        // nahi: cursor khaali + nishan laga ho
+                        // toh agla chakkar wahi purane message
+                        // phir chala deta tha.
+                        if (sorted.isEmpty() ||
+                            baselineId.isNotBlank()
+                        ) {
+                            settings.discordBaselineDone = true
+                        }
                     } else {
                         for (message in sorted) {
                             var consumed = true
@@ -274,8 +300,16 @@ object DiscordGateway {
                             // outbox me rakhna dono fail ho toh
                             // cursor rukta hai, batch bhi.
                             if (consumed) {
-                                settings.discordLastMessageId =
-                                    message.optString("id", last)
+                                // Khaali id cursor ko khaali
+                                // karke poora batch dohra
+                                // chala deta tha — sirf asal
+                                // id par hi aage badho.
+                                val mid =
+                                    message.optString("id", "")
+                                if (mid.isNotBlank()) {
+                                    settings.discordLastMessageId =
+                                        mid
+                                }
                             } else {
                                 lastError = "jawab bhejna/rakhna fail"
                                 break
@@ -535,15 +569,22 @@ object SlackGateway {
     fun start(context: Context) {
         if (!running.compareAndSet(false, true)) return
         val appContext = context.applicationContext
-        Thread {
-            try {
-                pollLoop(appContext)
-            } catch (error: Throwable) {
-                CrashRecorder.record(appContext, "SlackGateway", error)
-            } finally {
-                running.set(false)
-            }
-        }.apply { isDaemon = true; name = "slack-gateway"; start() }
+        try {
+            Thread {
+                try {
+                    pollLoop(appContext)
+                } catch (error: Throwable) {
+                    CrashRecorder.record(appContext, "SlackGateway", error)
+                } finally {
+                    running.set(false)
+                }
+            }.apply { isDaemon = true; name = "slack-gateway"; start() }
+        } catch (ignored: Throwable) {
+            // Thread na uthe toh daawa kholo — warna running
+            // hamesha true rehta aur rakhwala darwaza kabhi
+            // dobara utha hi nahi pata tha.
+            running.set(false)
+        }
     }
 
     private fun pollLoop(context: Context) {
@@ -635,10 +676,17 @@ object SlackGateway {
                     // nishan lagao; channel khaali ho toh
                     // jaanch ka nishan hi kaafi hai taaki
                     // pehla "/pair CODE" gayab na ho.
-                    sorted.lastOrNull()?.let {
-                        settings.slackLastTs = it.optString("ts", "")
+                    val baselineTs =
+                        sorted.lastOrNull()
+                            ?.optString("ts", "") ?: ""
+                    if (baselineTs.isNotBlank()) {
+                        settings.slackLastTs = baselineTs
                     }
-                    settings.slackBaselineDone = true
+                    if (sorted.isEmpty() ||
+                        baselineTs.isNotBlank()
+                    ) {
+                        settings.slackBaselineDone = true
+                    }
                 } else {
                     for (message in sorted) {
                         var consumed = true
@@ -656,8 +704,10 @@ object SlackGateway {
                         // me rakhna dono fail ho toh cursor
                         // rukta hai, batch bhi.
                         if (consumed) {
-                            settings.slackLastTs =
-                                message.optString("ts", last)
+                            val mts = message.optString("ts", "")
+                            if (mts.isNotBlank()) {
+                                settings.slackLastTs = mts
+                            }
                         } else {
                             lastError = "jawab bhejna/rakhna fail"
                             break
@@ -838,7 +888,11 @@ object SlackGateway {
                 return null
             }
             if (!parsed.optBoolean("ok", false)) {
+                // Server ki di galti status line me dikhti
+                // hai — seema-band rakho, poora jawab waha
+                // kabhi nahi aayega.
                 lastError = parsed.optString("error", "API mana")
+                    .take(64)
                 // Token/channel wali galti khud theek nahi
                 // hogi; ratelimited aadi pal-bhar ki hai.
                 lastFailKind = if (lastError in setOf(

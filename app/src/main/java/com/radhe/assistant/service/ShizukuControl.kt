@@ -33,28 +33,33 @@ object ShizukuControl {
     private val pendingLock = Any()
     private var pendingListener:
         Shizuku.OnRequestPermissionResultListener? = null
-    private var pendingCallback: ((Boolean) -> Unit)? = null
+    // Ek se zyada maang ek saath aaye toh sabke callback
+    // rakho: pehle naya callback purane ko mita deta tha
+    // aur pehle bulane wale ko jawab kabhi milta hi nahi
+    // tha (uska UI latka rehta tha).
+    private val pendingCallbacks =
+        mutableListOf<(Boolean) -> Unit>()
     private var pendingBinderDead:
         Shizuku.OnBinderDeadListener? = null
     private val timeoutHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
 
     /** Latka listener saaf karo; callback mile toh wahi do. */
-    private fun clearPending(): ((Boolean) -> Unit)? {
+    private fun clearPending(): List<(Boolean) -> Unit> {
         val listener: Shizuku
             .OnRequestPermissionResultListener?
         val binderDead: Shizuku.OnBinderDeadListener?
         val timeout: Runnable?
-        val callback: ((Boolean) -> Unit)?
+        val callbacks: List<(Boolean) -> Unit>
         synchronized(pendingLock) {
             listener = pendingListener
             binderDead = pendingBinderDead
             timeout = pendingTimeout
-            callback = pendingCallback
+            callbacks = pendingCallbacks.toList()
             pendingListener = null
             pendingBinderDead = null
             pendingTimeout = null
-            pendingCallback = null
+            pendingCallbacks.clear()
         }
         if (timeout != null) {
             timeoutHandler.removeCallbacks(timeout)
@@ -73,7 +78,7 @@ object ShizukuControl {
             } catch (ignored: Throwable) {
             }
         }
-        return callback
+        return callbacks
     }
 
     fun installed(context: Context): Boolean = try {
@@ -126,8 +131,8 @@ object ShizukuControl {
             synchronized(pendingLock) {
                 if (pendingListener != null) {
                     // Maang pehle se latki hai: naya listener
-                    // nahi judega, taaza callback wahi lagega.
-                    pendingCallback = onResult
+                    // nahi judega, callback suchi me jud jayega.
+                    pendingCallbacks.add(onResult)
                     return true
                 }
             }
@@ -135,33 +140,38 @@ object ShizukuControl {
                 Shizuku.OnRequestPermissionResultListener {
                         code, result ->
                     if (code == REQUEST_CODE) {
-                        val callback = clearPending()
-                        callback?.invoke(
-                            result ==
-                                PackageManager.PERMISSION_GRANTED
-                        )
+                        clearPending().forEach { callback ->
+                            try {
+                                callback(
+                                    result ==
+                                        PackageManager
+                                            .PERMISSION_GRANTED
+                                )
+                            } catch (ignored: Throwable) {
+                            }
+                        }
                     }
                 }
             val binderDead =
                 Shizuku.OnBinderDeadListener {
                     // Binder mar gaya: latka listener hatao,
                     // maang nakam maano.
-                    clearPending()?.invoke(false)
+                    clearPending().forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
                 }
             val timeout = Runnable {
                 // Dabba jawab diye bina band ho gaya ho toh
                 // listener hamesha latka na rahe.
-                clearPending()?.invoke(false)
+                clearPending().forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
             }
             synchronized(pendingLock) {
                 if (pendingListener != null) {
-                    pendingCallback = onResult
+                    pendingCallbacks.add(onResult)
                     return true
                 }
                 pendingListener = listener
                 pendingBinderDead = binderDead
                 pendingTimeout = timeout
-                pendingCallback = onResult
+                pendingCallbacks.add(onResult)
             }
             try {
                 Shizuku.addRequestPermissionResultListener(

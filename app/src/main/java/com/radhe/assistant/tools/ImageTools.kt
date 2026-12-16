@@ -16,6 +16,9 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -132,18 +135,32 @@ class ImageGenerateTool(
                 if (key.isNotEmpty()) {
                     builder.header("Authorization", "Bearer $key")
                 }
-                val bytes = http.newCall(builder.build()).execute().use { response ->
+                var serverError: String? = null
+                val bytes = executeCancellable(
+                    http.newCall(builder.build())
+                ) { response ->
                     val text = BoundedRead.text(response.body, 24_000_000)
                     if (!response.isSuccessful) {
                         // Server galti me key/token ghuma kar
                         // aa sakta hai — rahasya-saaf jaal.
-                        return@withContext "Server ne ${response.code} diya: " +
-                            BoundedRead.takeSafe(
-                                CrashRecorder.cleanMessage(text), 300
-                            )
+                        serverError =
+                            "Server ne ${response.code} diya: " +
+                                BoundedRead.takeSafe(
+                                    CrashRecorder.cleanMessage(text),
+                                    300
+                                )
+                        null
+                    } else {
+                        extractImageBytes(text)
                     }
-                    extractImageBytes(text)
-                } ?: return@withContext "Server ke jawab me tasveer nahi mili."
+                }
+                if (serverError != null) {
+                    return@withContext serverError.orEmpty()
+                }
+                if (bytes == null) {
+                    return@withContext "Server ke jawab me " +
+                        "tasveer nahi mili."
+                }
                 if (bytes.size > MAX_IMAGE_BYTES) {
                     return@withContext "Tasveer hadd se badi aayi, nahi rakhi."
                 }
@@ -164,6 +181,9 @@ class ImageGenerateTool(
                     }
                     file = File(dir, "img-$stamp-${suffix++}.$ext")
                 }
+                // Ruka turn kharcha lagi tasveer bhi file
+                // bankar nahi chhodega.
+                currentCoroutineContext().ensureActive()
                 try {
                     file.writeBytes(bytes)
                 } catch (error: Throwable) {
@@ -175,14 +195,40 @@ class ImageGenerateTool(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                // Cancel par call band hokar IOException
+                // aata hai — woh nakami nahi, rukna hai.
+                currentCoroutineContext().ensureActive()
                 "Tasveer nahi bani: " +
                     CrashRecorder.cleanMessage(error.message)
                         .ifBlank { error.javaClass.simpleName }
             }
         }
 
+    /**
+     * Blocking execute() turn rukne par bhi band ho —
+     * pehle cancel ke baad bhi call 300 second tak chalti
+     * rehti thi aur tasveer bankar file me aa sakti thi
+     * (video wala hi jaal, §252).
+     */
+    private suspend inline fun <T> executeCancellable(
+        call: okhttp3.Call,
+        block: suspend (okhttp3.Response) -> T
+    ): T {
+        val handle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    try { call.cancel() } catch (ignored: Throwable) {}
+                }
+            }
+        return try {
+            call.execute().use { response -> block(response) }
+        } finally {
+            try { handle?.dispose() } catch (ignored: Throwable) {}
+        }
+    }
+
     /** Jawab se tasveer ke byte: b64_json pehle, warna https url. */
-    private fun extractImageBytes(text: String): ByteArray? {
+    private suspend fun extractImageBytes(text: String): ByteArray? {
         val data = JSONObject(text).optJSONArray("data") ?: return null
         if (data.length() == 0) return null
         val first = data.optJSONObject(0) ?: return null
@@ -211,32 +257,54 @@ class ImageGenerateTool(
             ) {
                 return null
             }
+            currentCoroutineContext().ensureActive()
             val request = Request.Builder().url(url).get().build()
-            val redirect = publicHttp.newCall(request)
-                .execute().use { response ->
-                    if (response.code in 300..399) {
+            // Natija: (redirect pata, tasveer byte) — dono
+            // khaali matlab nakami.
+            val outcome = executeCancellable(
+                publicHttp.newCall(request)
+            ) { response ->
+                when {
+                    response.code in 300..399 -> {
                         val location = response.header("Location")
-                            ?.trim() ?: return null
-                        return@use try {
-                            java.net.URI(url).resolve(location)
-                                .toString()
-                        } catch (ignored: Throwable) {
-                            location
+                            ?.trim()
+                        if (location == null) {
+                            null to null
+                        } else {
+                            (try {
+                                java.net.URI(url).resolve(location)
+                                    .toString()
+                            } catch (ignored: Throwable) {
+                                location
+                            }) to null
                         }
                     }
-                    if (!response.isSuccessful) return null
-                    val stream = response.body?.byteStream()
-                        ?: return null
-                    val buffer = ByteArray(64 * 1024)
-                    val out = java.io.ByteArrayOutputStream()
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read < 0) break
-                        out.write(buffer, 0, read)
-                        if (out.size() > MAX_IMAGE_BYTES) return null
+                    !response.isSuccessful -> null to null
+                    else -> {
+                        val stream = response.body?.byteStream()
+                        if (stream == null) {
+                            null to null
+                        } else {
+                            val buffer = ByteArray(64 * 1024)
+                            val out = java.io.ByteArrayOutputStream()
+                            var tooBig = false
+                            while (true) {
+                                val read = stream.read(buffer)
+                                if (read < 0) break
+                                out.write(buffer, 0, read)
+                                if (out.size() > MAX_IMAGE_BYTES) {
+                                    tooBig = true
+                                    break
+                                }
+                            }
+                            if (tooBig) null to null
+                            else null to out.toByteArray()
+                        }
                     }
-                    return out.toByteArray()
                 }
+            }
+            if (outcome.second != null) return outcome.second
+            val redirect = outcome.first ?: return null
             if (++hops > 5) return null
             url = redirect
         }

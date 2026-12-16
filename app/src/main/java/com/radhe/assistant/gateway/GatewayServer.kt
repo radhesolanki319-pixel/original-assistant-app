@@ -60,9 +60,12 @@ object GatewayServer {
             generation = ++startGeneration
         }
         val appContext = context.applicationContext
+        try {
         Thread {
+            var ownSocket: ServerSocket? = null
             try {
                 val socket = ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))
+                ownSocket = socket
                 synchronized(this@GatewayServer) {
                     if (generation != startGeneration) {
                         try { socket.close() } catch (ignored: Throwable) {}
@@ -84,15 +87,24 @@ object GatewayServer {
                         try { client.close() } catch (ignored: Throwable) {}
                         continue
                     }
-                    Thread {
-                        try {
-                            handle(appContext, client)
-                        } finally {
-                            connectionSlots.release()
+                    try {
+                        Thread {
+                            try {
+                                handle(appContext, client)
+                            } finally {
+                                connectionSlots.release()
+                            }
+                        }.apply {
+                            isDaemon = true
+                            start()
                         }
-                    }.apply {
-                        isDaemon = true
-                        start()
+                    } catch (ignored: Throwable) {
+                        // Thread na uthe (memory dabav) toh slot
+                        // aur socket dono latke rehte the, aur
+                        // galti accept loop ko maar kar server
+                        // hamesha ke liye band kar deti thi.
+                        connectionSlots.release()
+                        try { client.close() } catch (ignored2: Throwable) {}
                     }
                 }
             } catch (error: Throwable) {
@@ -110,11 +122,27 @@ object GatewayServer {
                         serverSocket = null
                     }
                 }
+                // Apna socket hamesha band karo: pehle accept
+                // loop marne par socket bandha rehta tha —
+                // port ghira rehta, rakhwale ki har nayi
+                // koshish bind par girti aur gateway process
+                // marne tak mara rehta tha.
+                try { ownSocket?.close() } catch (ignored: Throwable) {}
             }
         }.apply {
             isDaemon = true
             name = "gateway-server"
             start()
+        }
+        } catch (ignored: Throwable) {
+            // Thread hi na uthe toh daawa kholo — warna
+            // startClaimed hamesha true rehta aur rakhwala
+            // kabhi dobara koshish hi nahi kar pata.
+            synchronized(this) {
+                if (generation == startGeneration) {
+                    startClaimed = false
+                }
+            }
         }
     }
 
@@ -128,7 +156,9 @@ object GatewayServer {
         // watchdog socket band kar deta hai; band socket par
         // atki likhai turant girti hai aur slot khulta hai.
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
-        val watchdog = Thread {
+        var watchdog: Thread? = null
+        try {
+        watchdog = Thread {
             try {
                 Thread.sleep(CONNECTION_DEADLINE_MS)
                 if (!finished.get()) {
@@ -141,6 +171,13 @@ object GatewayServer {
             isDaemon = true
             name = "gateway-watchdog"
             start()
+        }
+        } catch (ignored: Throwable) {
+            // Watchdog thread na uthe toh client socket yahi
+            // band karo — pehle galti handle se bahar jaati
+            // thi aur socket khula latka rehta tha.
+            try { client.close() } catch (ignored2: Throwable) {}
+            return
         }
         try {
             client.soTimeout = 30_000
@@ -318,7 +355,7 @@ object GatewayServer {
             // Ek kharab connection server ko nahi girayega.
         } finally {
             finished.set(true)
-            try { watchdog.interrupt() } catch (ignored: Throwable) {}
+            try { watchdog?.interrupt() } catch (ignored: Throwable) {}
             try {
                 client.close()
             } catch (ignored: Throwable) {
@@ -688,9 +725,21 @@ object GatewayServer {
     /** Token tulna samay se rahasya na khule (constant-time). */
     private fun tokenMatches(authorization: String, token: String): Boolean {
         if (token.isEmpty()) return false
+        // Auth scheme ka naam case-insensitive hota hai
+        // (RFC 7235) — "bearer <token>" bhejne wala sahi
+        // client pehle 401 khata tha. Token ki tulna phir
+        // bhi constant-time hi hai.
+        val split = authorization.indexOf(' ')
+        if (split <= 0) return false
+        if (!authorization.substring(0, split)
+                .equals("Bearer", ignoreCase = true)
+        ) {
+            return false
+        }
+        val given = authorization.substring(split + 1).trim()
         return java.security.MessageDigest.isEqual(
-            authorization.toByteArray(StandardCharsets.UTF_8),
-            ("Bearer " + token).toByteArray(StandardCharsets.UTF_8)
+            given.toByteArray(StandardCharsets.UTF_8),
+            token.toByteArray(StandardCharsets.UTF_8)
         )
     }
 

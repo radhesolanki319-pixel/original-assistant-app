@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.ui.BrowserActivity
 import kotlinx.coroutines.CancellationException
@@ -196,7 +197,9 @@ object BrowserBridge {
             "(pata chhupa hai)"
         }
         return "Browser me khula hai: " +
-            "${currentTitle.take(200).ifBlank { "(bina naam)" }} — $safeUrl"
+            SecretGuard.scrub(
+                currentTitle.take(200).ifBlank { "(bina naam)" }
+            ) + " — $safeUrl"
     }
 
     /**
@@ -533,7 +536,10 @@ class BrowserReadTool : Tool {
                      '\n\n'+text+'\n\nCLICK KARNE LAYAK:\n'+items.join('\n');
             })()
         """.trimIndent()
-        return BrowserBridge.eval(js)
+        // Page ke text me key-aakar rahasya ho sakta hai
+        // (provider dashboard aadi) — model/itihaas tak
+        // jaane se pehle wahi scrub jo chat par lagta hai.
+        return BrowserBridge.eval(js)?.let { SecretGuard.scrub(it) }
             ?: "Page padh nahi paya (page abhi load ho raha hoga). Thodi der baad phir dekho."
     }
 }
@@ -1129,7 +1135,17 @@ private val JS_TYPE_FINDER = """
     }
     function jennaSensitive(el){
       var hint = jennaFieldHint(el);
-      var sensitive = /(password|passwd|passcode|one[-_ ]?time|otp|cvv|cvc|credit[-_ ]?card|card[-_ ]?(number|no|expiry)|cc[-_ ](number|csc|exp)|verification[-_ ]?code|secret|token|expiry|(^|[\s_-])pin([\s_-]|$))/.test(hint);
+      // CamelCase naam ("pinCode", "upiPin", "authCode")
+      // chhota hokar "pincode"/"upipin" ban jata tha aur
+      // shabd-seema wala jaal use pakadta hi nahi tha —
+      // asal (bade-akshar wale) hint ko tod kar bhi jaancho.
+      var rawHint = ((el.placeholder||'')+' '+(el.name||'')+' '+
+        (el.id||'')+' '+(el.getAttribute('aria-label')||'')+' '+
+        (el.getAttribute('autocomplete')||'')+' '+
+        jennaLabelText(el))
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+      var re = /(password|passwd|passcode|one[-_ ]?time|otp|cvv|cvc|credit[-_ ]?card|card[-_ ]?(number|no|expiry)|cc[-_ ](number|csc|exp)|verification[-_ ]?code|secret|token|expiry|mpin|pincode|upipin|(^|[\s_-])(pin|auth)([\s_-]|$))/;
+      var sensitive = re.test(hint) || re.test(rawHint);
       return (el.type||'').toLowerCase() === 'password' ||
         sensitive;
     }

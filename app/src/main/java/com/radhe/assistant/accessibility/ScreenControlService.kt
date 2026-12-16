@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -57,7 +58,16 @@ class ScreenControlService : AccessibilityService() {
             try { node.viewIdResourceName } catch (ignored: Throwable) { null },
             node.contentDescription?.toString()
         ).joinToString(" ")
-        return SENSITIVE_MARK.containsMatchIn(marks)
+        // CamelCase id ("pinView", "passCode", "etPin",
+        // "secretKey") shabd-seema wale jaal se nikal jate
+        // the — bade akshar se pehle jagah daal kar wahi
+        // jaanch chalao, warna aise dabbe me type bhi ho
+        // jata tha aur text bhi dikh jata tha.
+        val split = marks.replace(
+            Regex("(?<=[a-z0-9])(?=[A-Z])"), " "
+        )
+        return SENSITIVE_MARK.containsMatchIn(marks) ||
+            SENSITIVE_MARK.containsMatchIn(split)
     }
 
     /** Screen par likha OTP/code jaisa rahasya model tak nahi jayega. */
@@ -266,26 +276,31 @@ class ScreenControlService : AccessibilityService() {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
                 .build()
-            suspendCancellableCoroutine { cont ->
-                val ok = dispatchGesture(
-                    gesture,
-                    object : GestureResultCallback() {
-                        override fun onCompleted(
-                            description: GestureDescription?
-                        ) {
-                            if (cont.isActive) cont.resume(true)
-                        }
+            // Seva beech me mar jaye toh callback kabhi
+            // nahi aata tha aur tool hamesha latka rehta
+            // tha — seema ke baad imaandar nakami.
+            withTimeoutOrNull(GESTURE_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    val ok = dispatchGesture(
+                        gesture,
+                        object : GestureResultCallback() {
+                            override fun onCompleted(
+                                description: GestureDescription?
+                            ) {
+                                if (cont.isActive) cont.resume(true)
+                            }
 
-                        override fun onCancelled(
-                            description: GestureDescription?
-                        ) {
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    },
-                    null
-                )
-                if (!ok && cont.isActive) cont.resume(false)
-            }
+                            override fun onCancelled(
+                                description: GestureDescription?
+                            ) {
+                                if (cont.isActive) cont.resume(false)
+                            }
+                        },
+                        null
+                    )
+                    if (!ok && cont.isActive) cont.resume(false)
+                }
+            } ?: false
         } catch (ignored: Throwable) {
             false
         }
@@ -319,6 +334,13 @@ class ScreenControlService : AccessibilityService() {
                 focused.text?.toString().orEmpty()
             } else {
                 ""
+            }
+            if (old.length + text.length > MAX_SET_TEXT_CHARS) {
+                // Purana text lakhon akshar ka ho toh poora
+                // bundle bana kar bhejna transaction seema
+                // par girta tha — imaandar mana, kata nahi.
+                return "Dabbe me pehle se bahut lamba text " +
+                    "hai — append nahi hoga, user khud jode."
             }
             val bundle = Bundle().apply {
                 putCharSequence(
@@ -388,26 +410,30 @@ class ScreenControlService : AccessibilityService() {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
                 .build()
-            val ok = suspendCancellableCoroutine { cont ->
-                val started = dispatchGesture(
-                    gesture,
-                    object : GestureResultCallback() {
-                        override fun onCompleted(
-                            description: GestureDescription?
-                        ) {
-                            if (cont.isActive) cont.resume(true)
-                        }
+            // Tap wala hi jaal: callback kho jaye toh
+            // scroll tool hamesha latka na rahe.
+            val ok = withTimeoutOrNull(GESTURE_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    val started = dispatchGesture(
+                        gesture,
+                        object : GestureResultCallback() {
+                            override fun onCompleted(
+                                description: GestureDescription?
+                            ) {
+                                if (cont.isActive) cont.resume(true)
+                            }
 
-                        override fun onCancelled(
-                            description: GestureDescription?
-                        ) {
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    },
-                    null
-                )
-                if (!started && cont.isActive) cont.resume(false)
-            }
+                            override fun onCancelled(
+                                description: GestureDescription?
+                            ) {
+                                if (cont.isActive) cont.resume(false)
+                            }
+                        },
+                        null
+                    )
+                    if (!started && cont.isActive) cont.resume(false)
+                }
+            } ?: false
             if (ok) "Screen ghum gayi." else "Screen ghum nahi payi."
         } catch (error: Throwable) {
             "Scroll me galti: ${error.message ?: "anjaan wajah"}"
@@ -447,23 +473,26 @@ class ScreenControlService : AccessibilityService() {
         private const val MAX_SEARCH_NODES = 2_000
         private const val MAX_DEPTH = 40
         private const val MAX_TYPE_CHARS = 4_000
+        private const val MAX_SET_TEXT_CHARS = 24_000
+        private const val GESTURE_TIMEOUT_MS = 5_000L
         private const val MAX_LINES = 160
         private const val MAX_CHARS = 9_000
 
         private val SENSITIVE_MARK = Regex(
-            "(?i)(password|passwd|one[\\s_-]?time|otp|cvv|cvc|" +
+            "(?i)(password|passwd|passcode|one[\\s_-]?time|otp|cvv|cvc|" +
                 "credit[\\s_-]?card|cardnumber|cardno|verification|security|" +
+                "secret|token|mpin|pincode|upipin|" +
                 "(^|[\\s_/-])card($|[\\s_/-])|" +
-                "(^|[\\s_/-])(pin|code)($|[\\s_/-]))"
+                "(^|[\\s_/-])(pin|code|auth)($|[\\s_/-]))"
         )
         // Rahasya shabd ank se pehle bhi aata hai ("Your code
         // is 482913") aur baad me bhi ("482913 is your OTP")
         // — dono kram pakdo. Sirf "code"/"pin" bhi kaafi hai.
         private val SECRET_TEXT = Regex(
             "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
-                "code|pin|cvv|cvc|password)\\b[^0-9]{0,40}[0-9]{3,8}" +
+                "code|pin|cvv|cvc|password|passcode)\\b[^0-9]{0,40}[0-9]{3,8}" +
                 "|[0-9]{3,8}[^0-9]{0,40}\\b(otp|one[\\s-]?time|" +
-                "verification|security|code|pin|cvv|cvc)\\b)"
+                "verification|security|code|pin|cvv|cvc|passcode)\\b)"
         )
         private val EDITABLE_DIGITS = Regex("^\\d{1,8}$")
         // Sirf ank wala chhota text (OTP dabbe ka "482913") aur

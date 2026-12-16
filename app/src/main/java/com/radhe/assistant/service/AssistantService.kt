@@ -36,6 +36,9 @@ class AssistantService : Service() {
     @Volatile
     private var foregroundType = 0
 
+    @Volatile
+    private var foregroundFailed = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -102,6 +105,7 @@ class AssistantService : Service() {
                 "AssistantService.foreground",
                 RuntimeException("startForeground har raaste par fail")
             )
+            foregroundFailed = true
             notifyTapToOpen(this)
             try { stopSelf() } catch (ignored: Throwable) {}
             return
@@ -162,7 +166,10 @@ class AssistantService : Service() {
      * report ka dher na lage. Agent yaha bhi nahi chhuta.
      */
     private fun startWatchdog() {
-        watchdogAlive = true
+        synchronized(this) {
+            if (watchdogAlive) return
+            watchdogAlive = true
+        }
         val appContext = applicationContext
         Thread {
             var waitMs = 60_000L
@@ -247,7 +254,14 @@ class AssistantService : Service() {
         }.apply {
             isDaemon = true
             name = "gateway-watchdog"
-            start()
+            try {
+                start()
+            } catch (ignored: Throwable) {
+                // Thread na uthe toh nishan kholo, taaki
+                // agla onStartCommand phir koshish kare —
+                // pehle watchdogAlive true atka rehta tha.
+                watchdogAlive = false
+            }
         }
     }
 
@@ -263,6 +277,18 @@ class AssistantService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (foregroundFailed) {
+            // Foreground bana hi nahi aur stopSelf ho chuka
+            // hai — START_STICKY dene par system service
+            // ko baar-baar uthata rehta, har baar wahi fail
+            // aur wahi khabar. Jenna khulne par taazi
+            // koshish hogi.
+            return START_NOT_STICKY
+        }
+        // Watchdog thread kabhi na utha ho / mar gaya ho
+        // toh yahi se phir lagao (daawa andar pakka hai,
+        // dohra kabhi nahi).
+        if (!watchdogAlive) startWatchdog()
         // Jenna dobara khulne / Settings save par service
         // yahi aati hai: mic type taaza karo (wake baad me
         // chalu hua ho toh Android 14 peeche mic band kar

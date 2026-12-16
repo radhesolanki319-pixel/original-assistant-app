@@ -11030,3 +11030,73 @@ ho toh purana hatana padega, data (chat/yaad/key)
 jayega, naye me key/Google login dobara; chalti
 Jenna tab tak waisi hi. Yeh §252-§253 fix agle
 bade build me jayenge.
+
+## 254. Gateway/cron/service + voice/screen/browser jaal (2026-12-16 17:03 run)
+
+v162 APK taiyaar hai par phone par chalte Antigravity
+APK se signing alag hai — lagana user ki haan par hi
+(WAITING_USER waisa hi). Yeh fix push/APK nahi, commit
+local, agle bade build ke saath jayenge. Design/
+persona bilkul nahi badla. Do fix agent lagaye.
+
+- **Rahasya dabba camelCase bypass band (sabse
+  gambhir):** screen/browser jaal shabd-seema par atka
+  tha — pinView/passCode/etPin/secretKey/upiPin/mpin/
+  authCode jaise PIN dabbe me type ho sakta tha aur
+  unka text padha ja sakta tha. Ab camelCase tod kar
+  jaanch; keemat: postal pincode dabba bhi mana
+  (suraksha taraf ka faisla). Browser page ka text/
+  title ab scrub hokar model tak jata hai; open_url
+  par uljha local pata (0x7f000001) mana + chetaavni.
+- **Image cancel asal:** generation/download blocking
+  the — turn rukne par bhi 300s chalte, cancel ke baad
+  file ban sakti thi. Ab call band, likhne se pehle
+  jaanch, .part saaf. TTS init latakne par 30s seema +
+  retry; khaali speak queued boli nahi girayegi.
+  Screen gesture callback latakne par 5s seema;
+  typeText kul 24k seema. Shizuku doosri anumati
+  pehle callback ko nahi mitayegi.
+- **Gateway hamesha-mara band:** accept loop marne par
+  socket band nahi hota tha, port ghira rehta aur
+  rakhwala kabhi dobara nahi utha pata tha. Ab socket
+  hamesha band, thread na uthe toh daawa khulta hai
+  (Telegram/Discord/Slack darwaze bhi). Bearer scheme
+  case-insensitive (token tulna constant-time waisi).
+  Discord channel id sirf ank wala (path jaal band);
+  khaali message id par cursor dohra nahi chalega.
+- **WhatsApp seema + sahi number:** ek saath 4 batch
+  thread, batch me 20 message (baaki 503, Meta dobara
+  bhejega); thread na uthe toh daawa khulta hai, message
+  khoya nahi. Jawab bhejne wale number ko hi jayega,
+  Settings ke taaza number ko nahi. Verify token
+  constant-time, dohra khana mana. FailWatch me token
+  ki jagah sirf SHA-256 ungli-nishan.
+- **Cron/service/proactive:** restore file ke ajeeb
+  nextRunAt par grid overflow se kaam turant dohra
+  chalta tha — ab BigInteger, natija hamesha aage.
+  Foreground fail par START_NOT_STICKY (system baar-
+  baar nahi uthayega); watchdog nishan khulta hai.
+  Ghadi aage-peeche karne par proactive nishan
+  bhavishya me atka nahi rahega. CaptureProvider
+  cache folder symlink par mana.
+
+**Jaanch:** saari 93 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, error 0, 935 classes, sirf
+purani warnings. Saaf key grep: 0 hits. git diff
+--check saaf. JS rahasya jaal node se chala kar jaancha.
+Bache audit point (agle run ke liye): cron worker
+REPLACE bartav (phone proof), gateway streaming
+client katne par turn rokna (agent callback jaanch),
+BrowserActivity close-receiver API<33 exported
+(sirf band, leak nahi), clipboard scrub (user faisla),
+signing chaabi public repo (user faisla), screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v162 lagana hai ya nahi — lagana
+ho toh purana hatana padega, data (chat/yaad/key)
+jayega, naye me key/Google login dobara; chalti
+Jenna tab tak waisi hi. Yeh §252-§254 fix agle
+bade build me jayenge.

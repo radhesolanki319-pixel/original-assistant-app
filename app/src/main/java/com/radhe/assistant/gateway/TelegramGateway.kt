@@ -70,15 +70,22 @@ object TelegramGateway {
     fun start(context: Context) {
         if (!running.compareAndSet(false, true)) return
         val appContext = context.applicationContext
-        Thread {
-            try {
-                pollLoop(appContext)
-            } catch (error: Throwable) {
-                CrashRecorder.record(appContext, "TelegramGateway", error)
-            } finally {
-                running.set(false)
-            }
-        }.apply { isDaemon = true; name = "telegram-gateway"; start() }
+        try {
+            Thread {
+                try {
+                    pollLoop(appContext)
+                } catch (error: Throwable) {
+                    CrashRecorder.record(appContext, "TelegramGateway", error)
+                } finally {
+                    running.set(false)
+                }
+            }.apply { isDaemon = true; name = "telegram-gateway"; start() }
+        } catch (ignored: Throwable) {
+            // Thread na uthe toh daawa kholo — warna running
+            // hamesha true rehta aur rakhwala darwaza kabhi
+            // dobara utha hi nahi pata tha.
+            running.set(false)
+        }
     }
 
     private fun pollLoop(context: Context) {

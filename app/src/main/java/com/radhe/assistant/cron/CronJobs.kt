@@ -525,11 +525,11 @@ class CronWorker(
                     // jata tha aur roz wala kaam roz khisakta
                     // tha. Chhooti baariyan skip, burst nahi.
                     val step = current.intervalMinutes * 60_000L
-                    var next = current.nextRunAt + step
-                    if (next <= claimNow) {
-                        next += ((claimNow - next) / step + 1) * step
-                    }
-                    current.copy(nextRunAt = next)
+                    current.copy(
+                        nextRunAt = nextGridAfter(
+                            current.nextRunAt, step, claimNow
+                        )
+                    )
                 }
                 else -> current.copy(enabled = false)
             }
@@ -629,9 +629,17 @@ class CronWorker(
                         // taaki turant dohra burst na chale.
                         val step =
                             current.intervalMinutes * 60_000L
-                        var next = current.nextRunAt
-                        if (next <= now) {
-                            next += ((now - next) / step + 1) * step
+                        // Grid wala samay abhi aage ho toh
+                        // wahi; nikal gaya ho toh grid par
+                        // agla. nextGridAfter scheduled+step
+                        // se shuru karta hai, isliye yaha
+                        // scheduled-step dekar wahi natija.
+                        val next = if (current.nextRunAt > now) {
+                            current.nextRunAt
+                        } else {
+                            nextGridAfter(
+                                current.nextRunAt - step, step, now
+                            )
                         }
                         current.copy(
                             lastRunAt = now,
@@ -720,6 +728,34 @@ class CronWorker(
     }
 
     companion object {
+        /**
+         * Grid par agla samay: [scheduled] ke baad wala
+         * grid bindu jo [now] se aage ho. Restore file me
+         * nextRunAt Long.MIN jaisa ho toh seedha ghataav/
+         * guna overflow karke agla samay peeche aa jata
+         * tha aur kaam turn ke baad turant dohra chal
+         * padta tha — hisaab bade ank (BigInteger) se,
+         * natija hamesha now se aage aur seema ke andar.
+         */
+        internal fun nextGridAfter(
+            scheduled: Long, step: Long, now: Long
+        ): Long {
+            if (step <= 0L) return now + 60_000L
+            val base = java.math.BigInteger.valueOf(scheduled)
+            val stepBig = java.math.BigInteger.valueOf(step)
+            val nowBig = java.math.BigInteger.valueOf(now)
+            var next = base.add(stepBig)
+            if (next <= nowBig) {
+                val missed = nowBig.subtract(next)
+                    .divide(stepBig).add(java.math.BigInteger.ONE)
+                next = next.add(missed.multiply(stepBig))
+            }
+            val cap = nowBig.add(stepBig)
+                .add(java.math.BigInteger.valueOf(60_000L))
+            if (next > cap) next = cap
+            return next.toLong()
+        }
+
         const val KEY_JOB_ID = "job_id"
         private const val CHANNEL_ID = "assistant_cron"
         private const val TURN_TIMEOUT_MS = 10 * 60_000L

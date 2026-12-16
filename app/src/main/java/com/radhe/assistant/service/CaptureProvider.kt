@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import com.radhe.assistant.core.StoreGuard
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -30,6 +31,13 @@ class CaptureProvider : ContentProvider() {
             throw FileNotFoundException("bad name")
         }
         val dir = File(ctx.cacheDir, "attach")
+        // Folder symlink ho toh canonical jaanch use
+        // resolved raaste se mila kar pass kar deti thi
+        // aur camera ki likhai cache ke bahar ja sakti
+        // thi — folder symlink par saaf mana.
+        if (StoreGuard.isSymlink(dir)) {
+            throw FileNotFoundException("bad dir")
+        }
         val file = File(dir, name)
         if (file.canonicalPath !=
             File(dir.canonicalPath, name).canonicalPath
@@ -45,6 +53,14 @@ class CaptureProvider : ContentProvider() {
     ): ParcelFileDescriptor {
         val file = fileFor(uri)
         file.parentFile?.mkdirs()
+        // mkdirs ke baad dobara jaanch: beech me folder
+        // ya file symlink ban gaya ho toh kholo mat.
+        val dir = file.parentFile
+        if (dir == null || StoreGuard.isSymlink(dir) ||
+            StoreGuard.isSymlink(file)
+        ) {
+            throw FileNotFoundException("bad path")
+        }
         val parcelMode = ParcelFileDescriptor.parseMode(mode)
         return ParcelFileDescriptor.open(file, parcelMode)
     }

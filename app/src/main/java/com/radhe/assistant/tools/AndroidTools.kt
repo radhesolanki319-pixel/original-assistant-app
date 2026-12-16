@@ -76,11 +76,25 @@ class OpenUrlTool(private val context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
-        return if (url.length > 2048 || UrlGuard.parseHttp(url) == null) {
+        val parsed = UrlGuard.parseHttp(url)
+        return if (url.length > 2048 || parsed == null ||
+            UrlGuard.isObfuscatedNumericHost(parsed.host.orEmpty())
+        ) {
+            // Uljha ank-pata (0x7f000001) browser_open me
+            // band tha par yaha khul jata tha — dabbe me
+            // ek manzil, asal me local pata.
             "Browser me link kholna hai (sahi http/https pata nahi lagta):\n\n" +
                 url.take(2048)
         } else {
-            "Browser me link kholna hai:\n\n" + url
+            "Browser me link kholna hai:\n\n" + url +
+                if (UrlGuard.isLiteralPrivateHost(
+                        parsed.host.orEmpty()
+                    )
+                ) {
+                    "\n\nYeh LOCAL / ghar ke network ka pata hai."
+                } else {
+                    ""
+                }
         }
     }
 
@@ -88,7 +102,10 @@ class OpenUrlTool(private val context: Context) : Tool {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
         // Host lazmi, userinfo wala jaal mana, seema-band —
         // dabbe me jo dikha wahi khulega.
-        if (url.length > 2048 || UrlGuard.parseHttp(url) == null) {
+        val parsed = UrlGuard.parseHttp(url)
+        if (url.length > 2048 || parsed == null ||
+            UrlGuard.isObfuscatedNumericHost(parsed.host.orEmpty())
+        ) {
             return@withContext "Sirf sahi http/https link khulega " +
                 "(host ke saath, 2048 akshar seema)."
         }

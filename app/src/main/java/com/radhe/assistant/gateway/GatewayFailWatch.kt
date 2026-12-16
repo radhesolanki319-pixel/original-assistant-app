@@ -60,8 +60,14 @@ class GatewayFailWatch(private val name: String) {
      *  config par nahi chadhegi. Badlav hua toh true. */
     @Synchronized
     fun onConfig(config: String): Boolean {
-        if (config == lastConfig) return false
-        lastConfig = config
+        // Config me bot token hota hai — asal value heap
+        // me pakde mat rakho, sirf ungli-nishan (hash).
+        val fingerprint = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(config.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        if (fingerprint == lastConfig) return false
+        lastConfig = fingerprint
         reset()
         resetSend()
         return true
