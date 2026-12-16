@@ -2599,9 +2599,22 @@ class JennaActivity : Activity() {
         // waisa ka waisa rehta hai.
 
         private fun goalsJson(): String {
+            // Kharab suchi khaali suchi nahi hai — pehle
+            // load() khaali dekar Goals screen "No goals
+            // yet" dikhati thi aur purane goal bina khabar
+            // chhupe rehte the (Jobs/BOARD screen wala hi
+            // niyam, §272 me yeh screen bachi thi). Bell
+            // page wala corrupt flag: page wahi khaali
+            // card par imaandar line dikhayega. Sirf
+            // screen kholne se quarantine/bell nahi —
+            // naya goal lagne par kharab file kinare
+            // jayegi aur bell khabar degi (GoalStore
+            // ka badlav wala raasta pehle se aisa hai).
+            val goals = com.radhe.assistant.goals.GoalStore
+                .loadOrNull(this@JennaActivity)
+                ?: return "{\"items\":[],\"corrupt\":true}"
             val arr = JSONArray()
-            for (goal in com.radhe.assistant.goals.GoalStore
-                .load(this@JennaActivity)) {
+            for (goal in goals) {
                 arr.put(JSONObject()
                     .put("id", goal.id.toString())
                     .put("title", goal.title)
@@ -2677,7 +2690,9 @@ class JennaActivity : Activity() {
             if (locked()) "[]" else try {
             goalsJson()
         } catch (ignored: Throwable) {
-            "[]"
+            // Padhai hi fail ho toh bhi "koi goal nahi"
+            // ka jhooth nahi — wahi corrupt haal.
+            "{\"items\":[],\"corrupt\":true}"
         }
 
         @JavascriptInterface

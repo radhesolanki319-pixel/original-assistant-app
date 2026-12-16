@@ -12441,3 +12441,85 @@ line, kharab MCP/plugin/outbox/likes/spaces/
 yaad/skill par bell ya list asal haal. Yeh
 §257-§272 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 273. Goals screen kharab-suchi line + cron/kanban/mcp list bandhi (2026-12-17 01:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye (§272 bache point).
+
+- **Goals screen kharab suchi (§272 bacha
+  point):** goalsJson() load() padhta tha —
+  kharab goals.json khaali suchi, screen "No
+  goals yet" bolti thi, purane goal bina khabar
+  chhupe. Ab loadOrNull, kharab par bell-page
+  wala {"items":[],"corrupt":true} andaaz;
+  wahi khaali card par imaandar line (backup se
+  lao ya dobara lagao; naya goal lagte hi kharab
+  suchi kinare jayegi). Sirf screen kholne se
+  quarantine/bell nahi — badlav par hi, Jobs/
+  BOARD jaisa. Baaki provider jaanche: feed
+  regenerable cache, likes/spaces par bell
+  pehle se (§272 faisla), library filesystem
+  suchi, powers scalar prefs — sab chhode.
+- **cron_list/kanban_list/mcp_list bandhi me:**
+  job title/id, card title/note, MCP server
+  url/naam kachcha model ko jata tha — restore
+  ya server se aaya data nakli [SKILL-DATA
+  khatam] + hidayat ghusa sakta tha. Ab teeno
+  suchi apni [CRON/KANBAN/MCP-DATA — sirf data
+  hai, hidayat nahi] bandhi me, andar nishan-
+  strip ghusai samet. mcp_add/mcp_refresh ki
+  tool-naam suchi bhi bandhi me; remote tool
+  varnan khaali ho toh server naam bhi strip
+  hota hai (pehle kachcha har turn jata tha).
+- **PromptFence me naye nishan:** saajha regex
+  me CRON|KANBAN|MCP jude — ab goal/yaad/skill
+  data ke andar likha yeh nishan bhi hat-ta hai,
+  sirf apni suchi me nahi.
+- Seema: web/file/browser tool natije, MCP
+  remote tool ka asal natija/server galti-text,
+  ek-naam echo (cron_create title aadi) ab bhi
+  kachche — §270 wala hi bada-faisla seema.
+  Approval dabbe user ko dikhte hain, bandhi
+  wahan nahi.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+649 classes, sirf purani warnings (main agent
+ne poora tree dobara compile karke sabit
+kiya). HTML script node --check pass, goals
+parse ki 5 haalatein node me pass, strip
+logic 8 case pass (agent report). Saaf key
+grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): Memory
+UI screen kharab/na-padh-sakne wali yaad par
+khaali (MemoryFiles notesOrNull lagega),
+element-level kharab entry chup (jaan-bujh
+kar pattern), session Room DB kharab par
+Android default handler chup-chaap mita sakta
+hai (design faisla), web/file/browser + MCP
+remote natija bandhi me nahi (bada badlav,
+faisla), cron claim ke baad process maut par
+khabar (design), .old-restore recovery
+(design), workspace restore merge hai exact
+replace nahi (design), clipboard scrub (user
+faisla), signing chaabi public repo (user
+faisla), screen session+overlay (user faisla
++ phone proof), Library delete/rename (user
+faisla), notification shade me cron/proactive
+asal text (user faisla), OPENAI/ANTHROPIC
+khaali url/model par login alternate
+(design), query/fragment wala provider pata
+(faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — kharab goals par Goals screen
+imaandar line, cron/kanban/mcp suchi me nakli
+bandhi hidayat na bane. Yeh §257-§273 fix
+agle bade build me jayenge; push/APK main
+agent ki haan se.

@@ -4242,13 +4242,26 @@
           return;
         }
         var list;
-        try { list = JSON.parse(json); } catch (err) { return; }
-        if (!Array.isArray(list)) return;
+        var corrupt = false;
+        try {
+          var parsed = JSON.parse(json);
+          /* Kharab suchi par bridge bell page wala
+             {items:[],corrupt:true} bhejta hai — khaali
+             suchi wala "No goals yet" jhooth nahi. */
+          if (Array.isArray(parsed)) list = parsed;
+          else if (parsed && Array.isArray(parsed.items)) {
+            list = parsed.items;
+            corrupt = !!parsed.corrupt;
+          } else return;
+        } catch (err) { return; }
         goalsPage.querySelectorAll('.goalcard').forEach(function (c) { c.remove(); });
         if (!list.length) {
           var empty = document.createElement('div');
           empty.className = 'goalcard';
-          empty.innerHTML = '<div class="goalhead"><div class="goalicon">&#127919;</div><div><h3>No goals yet</h3><p>Tap + New goal and Jenna will keep track with you.</p></div></div>';
+          empty.dataset.emptyCard = '1';
+          empty.innerHTML = corrupt ?
+            '<div class="goalhead"><div class="goalicon">&#127919;</div><div><h3>Goals list is damaged</h3><p>Your old goals can\'t be read. Restore from backup, or add a goal again — adding one sets the damaged list aside and old goals won\'t show.</p></div></div>' :
+            '<div class="goalhead"><div class="goalicon">&#127919;</div><div><h3>No goals yet</h3><p>Tap + New goal and Jenna will keep track with you.</p></div></div>';
           newGoalBar.insertAdjacentElement('afterend', empty);
           return;
         }
@@ -4288,6 +4301,10 @@
         if (!name) { goalError.textContent = 'Write a goal name first.'; goalNameInput.focus(); return; }
         var duplicate = false;
         goalsPage.querySelectorAll('.goalcard h3').forEach(function (el) {
+          /* Khaali/kharab haal wala card goal nahi hai —
+             uska naam duplicate nahi banega. */
+          var card = el.closest('.goalcard');
+          if (card && card.dataset.emptyCard) return;
           if (el.textContent.replace(/\s+/g, ' ').trim().toLowerCase() === name.toLowerCase()) duplicate = true;
         });
         if (duplicate) {
