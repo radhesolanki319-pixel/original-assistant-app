@@ -3578,6 +3578,10 @@
       });
     }
     window.__jennaGoogleLogin = function (ok, message) {
+      /* Login ka natija tala lagne ke baad aaye toh
+         Settings DOM me nahi paint hoga — PIN khulne
+         par haalat taaza refresh hoti hai. */
+      if (__jennaNativeLocked()) return;
       if (geminiMsg) geminiMsg.textContent = message || '';
       refreshGeminiState();
     };
@@ -4471,6 +4475,9 @@
           .replace(/^-|-$/g, '') || 'my-pdf';
       }
       function addPdfToLibrary(doc) {
+        /* PDF timer tala lagne ke baad chale toh card
+           scrub hue Library DOM me wapas nahi judega. */
+        if (__jennaNativeLocked()) return false;
         var view = libPage.querySelector('.libview[data-view="documents"]');
         if (!view) return false;
         var slug = pdfSlug(doc.title);
@@ -5879,6 +5886,11 @@
        aur app ki pehchan tab tak badalti nahi thi. */
     var __userSentCount = 0;
     window.__jennaDelta = function (text) {
+      /* Chalta jawab: tala lag jaye toh tukde DOM me
+         paint bilkul nahi (relock kataar saaf karta
+         hai, yeh usse pehle ki daud bhi rokta hai).
+         PIN khulne par poora jawab DB se paint hoga. */
+      if (__jennaNativeLocked()) return;
       if (!__pendingRow) return;
       var b = __pendingRow.querySelector('.msgbubble');
       if (b) { b.dataset.streamed='1'; b.textContent = String(text || '').replace(/\[mood:[^\]]{0,40}\]\s*/gi, ''); scrollChat(); }
@@ -5925,6 +5937,9 @@
        aur typing kataar paint hoti hai — jawab aam
        __jennaDone se aayega. */
     window.__jennaAttach = function (json) {
+      /* Tala par attach bulbula bhi DOM me nahi —
+         asal cheez PIN khulne par DB se paint hogi. */
+      if (__jennaNativeLocked()) return 0;
       try {
         var d = JSON.parse(json || '{}');
         if (!chatBox) return;
@@ -5967,6 +5982,15 @@
       } catch (e) {}
     };
     window.__jennaDone = function (text) {
+      /* Jawab tala lagne ke baad pura ho toh bulbula
+         parda ke peeche DOM me nahi banege — jawab DB
+         me hai, PIN khulne par wahi se paint hoga. */
+      if (__jennaNativeLocked()) {
+        if (__pendingRow) {
+          __pendingRow.remove(); __pendingRow = null;
+        }
+        return;
+      }
       if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
       var bhaav = bhaavFromText(text);
       if (bhaav) window.__jennaMood(bhaav);
@@ -6084,7 +6108,9 @@
     };
     window.__jennaStatus = function (text) {
       /* Jawab aane tak sirf typing wale bindu — "soch rahi
-         hai" jaisa shabd wala dikhawa nahi (user order). */
+         hai" jaisa shabd wala dikhawa nahi (user order).
+         Tala par yeh bhi DOM me nahi. */
+      if (__jennaNativeLocked()) return;
       if (!__pendingRow) return;
       var b = __pendingRow.querySelector('.msgbubble');
       if (b && !b.dataset.streamed)
@@ -6263,6 +6289,14 @@
       return post;
     }
     window.__jennaFeed = function (json) {
+      /* Peeche taaza khabar tala lagne ke baad aaye toh
+         Feed/Ideas/brief DOM me paint bilkul nahi —
+         ulta purana pada data bhi scrub. PIN khulne
+         par taaza refresh hoga. */
+      if (__jennaNativeLocked()) {
+        scrubLockedDom();
+        return 0;
+      }
       try {
         var data = JSON.parse(json || '{}');
         /* Subah wali brief: asal tareekh, asal reminder,
@@ -8635,6 +8669,166 @@
         d.classList.toggle('filled', i < pinEntered.length);
       });
     }
+    /* Tala lagte hi saara niji DOM scrub: sirf chat
+       nahi — Library file/space naam aur thumbnail,
+       Feed khabar + subah brief (reminder/goal),
+       Ideas, Goals, Memory yaad, Settings me Google
+       email aur paste ki hui key, Search natije,
+       Notifications, khula viewer/sheet aur likhe
+       hue dabbe bhi parda ke peeche nahi bachenge.
+       Design/layout waisa hi: sirf data wale hisse
+       khaali hote hain, PIN khulne par
+       refreshAfterUnlock taaza data phir paint
+       karta hai (purana scrub hua wapas nahi aata). */
+    function scrubLockedDom() {
+      try {
+        if (chatBox) chatBox.innerHTML = '';
+        __paintedIds = {};
+        __pendingRow = null;
+        __userSentCount = 0;
+        phone.classList.remove('chatting');
+        /* Library: har view ke data card/row/tile saaf,
+           'Recent' heading aur New Space patti waisi
+           hi (refresh unhe wapas nahi banata). */
+        phone.querySelectorAll('.libview').forEach(
+          function (view) {
+            Array.prototype.slice.call(view.children)
+              .forEach(function (child) {
+                if (!child.classList.contains('librecent') &&
+                    !child.classList.contains('newspacebar')) {
+                  child.remove();
+                }
+              });
+          });
+        /* Khula document/photo viewer + Space page */
+        phone.querySelectorAll(
+          '.libviewer, .spacepage').forEach(function (el) {
+          el.classList.remove('open');
+          el.setAttribute('aria-hidden', 'true');
+        });
+        phone.querySelectorAll(
+          '.libviewertitle, .libviewersub, .libviewerbody, ' +
+          '.spacepagetitle, .spacepagename').forEach(
+          function (el) { el.textContent = ''; });
+        /* Feed khabar + brief ki niji katarein;
+           surprise card namuna hai, waisa hi. */
+        phone.querySelectorAll(
+          '.feedpage .post:not(.feedsurprise)').forEach(
+          function (post) { post.remove(); });
+        phone.querySelectorAll(
+          '.morningbrief .morningrow p').forEach(
+          function (p) { p.textContent = ''; });
+        /* Ideas / Goals / Memory asal katarein */
+        phone.querySelectorAll(
+          '[data-page="ideas"] .ideasection, ' +
+          '[data-page="ideas"] .idearow, ' +
+          '[data-page="goals"] .goalcard, ' +
+          '.memorypage .memitem').forEach(
+          function (el) { el.remove(); });
+        /* Settings: Google email wali line, login
+           sandesh, phone-status dabba. Key wala dabba
+           neeche input safai me hai. */
+        phone.querySelectorAll(
+          '.googleloginnote, .geminimsg').forEach(
+          function (el) { el.textContent = ''; });
+        var psBox = phone.querySelector('.phonestatusbox');
+        if (psBox) {
+          psBox.innerHTML = '';
+          psBox.classList.remove('open');
+          psBox.setAttribute('aria-hidden', 'true');
+        }
+        /* Search natije + khabar page band aur khaali;
+           ghanti par ginti bhi nahi bachegi. */
+        var searchResults =
+          phone.querySelector('.searchresults');
+        if (searchResults) searchResults.innerHTML = '';
+        phone.querySelectorAll(
+          '.searchpage, .notifpage, .emaildetail, ' +
+          '.talkscreen, .callscreen, .callbar, ' +
+          '.menu, .attachmenu').forEach(function (el) {
+          el.classList.remove('open');
+          el.setAttribute('aria-hidden', 'true');
+        });
+        var notifGroup = phone.querySelector('.notifgroup');
+        if (notifGroup) notifGroup.innerHTML = '';
+        var bell = phone.querySelector('.bellbtn');
+        if (bell) {
+          bell.classList.remove('hasnew');
+          bell.setAttribute('aria-label', 'Notifications');
+        }
+        /* Email detail (namuna) + reply draft text */
+        phone.querySelectorAll(
+          '.emaildsubject, .emaildfrom h3, ' +
+          '.emaildfrom p, .emaildbody, ' +
+          '.emailreplysent p').forEach(function (el) {
+          el.textContent = '';
+        });
+        /* Saari sheet band; unke title/galti text saaf
+           (goal/yaad/space/idea/library sheet). */
+        phone.querySelectorAll('.spaceoverlay').forEach(
+          function (el) {
+            el.classList.remove('open');
+            el.setAttribute('aria-hidden', 'true');
+          });
+        phone.querySelectorAll(
+          '.spaceerror, .ideacheett, .ideacheets, ' +
+          '.liboptt, .libopts').forEach(function (el) {
+          el.textContent = '';
+        });
+        /* Likhe hue niji dabbe: chat draft, paste ki
+           key, feed vishay, yaad/goal/space naam,
+           search shabd, email reply. Skill/connector/
+           email khoj dabbe static suchi ke hain, unki
+           chhanti hui suchi se mail khane ke liye
+           waisi hi chhodi hai. */
+        phone.querySelectorAll(
+          '.msginput, .geminikey, .feedaskinput, ' +
+          '.meminput, .goalnameinput, .goaldescinput, ' +
+          '.spaceinput, .searchinput, ' +
+          '.emailreplytext').forEach(function (input) {
+          input.value = '';
+        });
+      } catch (e) {}
+    }
+    /* PIN khulne par scrub hue page taaza data se
+       phir paint — purana DOM wapas nahi aata, har
+       hissa bridge se naya padhta hai. Tala asal me
+       band ho tabhi (unlock animation ke baad). */
+    function refreshAfterUnlock() {
+      if (__jennaNativeLocked()) return;
+      try { refreshGeminiState(); } catch (e) {}
+      if (window.__jennaRefreshMemory) {
+        try { window.__jennaRefreshMemory(); } catch (e) {}
+      }
+      if (window.__jennaRefreshGoals) {
+        try { window.__jennaRefreshGoals(); } catch (e) {}
+      }
+      if (window.__jennaRefreshFeed) {
+        try { window.__jennaRefreshFeed(); } catch (e) {}
+      }
+      if (phone._refreshLibrary) {
+        try { phone._refreshLibrary(true); } catch (e) {}
+      }
+      if (phone._refreshSpaces) {
+        try { phone._refreshSpaces(); } catch (e) {}
+      }
+      if (window.__jennaSyncNews) {
+        try { window.__jennaSyncNews(); } catch (e) {}
+      }
+      if (window.__jennaSyncNotif) {
+        try { window.__jennaSyncNotif(); } catch (e) {}
+      }
+      /* Feed vishay dabba scrub hua tha — asal vishay
+         bridge se wapas (tala par bridge khaali deta
+         hai, isliye upar tala-jaanch pehle hai). */
+      try {
+        var askInput = phone.querySelector('.feedaskinput');
+        if (askInput && window.JennaBridge &&
+            JennaBridge.feedTopics) {
+          askInput.value = JennaBridge.feedTopics() || '';
+        }
+      } catch (e) {}
+    }
     function openAppLock(message, fromChat) {
       pinEntered = ''; lockBusy = false; lockFromChat = !!fromChat;
       pinDots.classList.remove('error', 'shake');
@@ -8663,6 +8857,9 @@
           addJenna('Khul gaya \u{1F513} App lock on hai, chat ab surakshit hai.');
         }
         lockFromChat = false;
+        /* Scrub hue page taaza data se paint — parda
+           band hone ke baad hi, tala ke peeche nahi. */
+        refreshAfterUnlock();
       }, 650);
     }
     function pressPinDigit(d) {
@@ -8820,19 +9017,14 @@
       window.__jennaRelock = function () {
         try {
           if (JennaBridge.appLockOn()) {
-            /* Tala lagte hi chat DOM scrub: purani
-               baatcheet, crash wajah aur likha draft
-               parda ke peeche bhi nahi bachega. PIN
-               khulne par app history/crash note phir
-               paint karega, isliye pehchan bhi saaf. */
-            try {
-              if (chatBox) chatBox.innerHTML = '';
-              __paintedIds = {};
-              __pendingRow = null;
-              __userSentCount = 0;
-              if (msgInput) msgInput.value = '';
-              phone.classList.remove('chatting');
-            } catch (e) {}
+            /* Tala lagte hi saara niji DOM scrub: chat,
+               crash wajah, draft ke saath Library/Feed/
+               Ideas/Goals/Memory/Settings/Search/
+               Notifications ka data bhi parda ke peeche
+               nahi bachega. PIN khulne par app history/
+               crash note aur page taaza paint karega,
+               isliye pehchan bhi saaf. */
+            scrubLockedDom();
             /* Parda pehle se khula ho (lock band karne ya
                naya PIN banane wala) tab bhi purana matlab
                khatam: peeche jaane par tala lag chuka hai,

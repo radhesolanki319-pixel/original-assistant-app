@@ -1815,9 +1815,16 @@ class JennaActivity : Activity() {
             try {
                 AssistantApp.from(this@JennaActivity)
                     .settings.proactiveMessagesEnabled = enabled
-                if (enabled) {
-                    ProactiveMessages.schedule(this@JennaActivity)
-                }
+                // Dono taraf turant: chalu par ghante wali
+                // jaanch lage, band par purana kaam usi pal
+                // hate. Pehle band par schedule() bulta hi
+                // nahi tha — cancel agle boot/service tak
+                // atka rehta tha aur band haalat me bhi
+                // ghante-ghante jaanch uthti rehti thi.
+                // schedule() stored chunav padh kar khud
+                // faisla karta hai; chunav yahan sirf user
+                // ke dabane se badla hai.
+                ProactiveMessages.schedule(this@JennaActivity)
             } catch (ignored: Throwable) {
             }
         }

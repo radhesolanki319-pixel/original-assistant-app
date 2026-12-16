@@ -780,6 +780,21 @@ class MorningWorker(
             // padh-badal-likh "yaad" ko nahi kuchlega.
             com.radhe.assistant.service.ProactiveMessages
                 .withSendLock {
+                    // Taale ke andar toggle dobara jaancho:
+                    // upar wali jaanch ke baad haal banne me
+                    // samay lagta hai, beech me user band kar
+                    // de toh band haalat me haal nahi jayega.
+                    // Kal ka schedule neeche wale raaste se
+                    // phir lagega, ON karte hi chalu rahega.
+                    val stillEnabled = try {
+                        com.radhe.assistant.AssistantApp.from(ctx)
+                            .settings.proactiveMessagesEnabled
+                    } catch (ignored: Throwable) {
+                        true
+                    }
+                    if (!stillEnabled) {
+                        return@withSendLock
+                    }
                     // Subah ka namaste pehle-message se ja chuka ho
                     // aur haal me kuch asal na ho, toh dusra namaste
                     // nahi jayega. Asal kaam/goal/khabar ho toh haal

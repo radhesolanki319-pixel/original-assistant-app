@@ -10533,3 +10533,53 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§244 fix agle bade
 build me jayenge.
+
+## 245. Tala par saare page DOM scrub + proactive toggle turant (2026-12-16 13:03 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do fix agent
+(HTML DOM scrub + Kotlin proactive) lagaye, pakke bug
+code se jaanch kar theek kiye. §244 ke saare
+non-user-faisla audit point band.
+
+- **Tala par sab page saaf:** relock sirf chat DOM
+  scrub karta tha — Library (file naam/preview/
+  thumbnail), Feed khabar+brief, Ideas, Goals, Memory,
+  Settings email+paste ki key dabba, Search,
+  Notifications, khula viewer/sheet overlay ke peeche
+  DOM me pada rehta tha. Ab scrubLockedDom() sab saaf/
+  band karta hai; PIN khulne par refreshAfterUnlock()
+  bridge se taaza paint (purana scrub data wapas nahi).
+- **Streaming paint guard:** __jennaDone tala ke peeche
+  poora jawab paint kar deta tha; __jennaFeed async
+  callback, attach, Google-login, PDF card bhi bina
+  guard the. Ab sab tala par rukte hain, jawab unlock
+  par DB se paint hoga.
+- **Proactive toggle turant:** band karne par
+  schedule() bulta hi nahi tha — ghante wali jaanch
+  agle boot/service tak chalti rehti thi. Ab dono
+  taraf schedule() (stored chunav padh kar band par
+  usi pal cancelUniqueWork). Subah wale worker me
+  bhejne se pehle taale ke andar toggle dobara jaanch
+  — beech me band karne par subah ka haal nahi jayega.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava jar) compile — exit 0, error 0, 917 classes,
+sirf purani warnings. HTML script node --check pass.
+Saaf key grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): JS closure me
+data (notif/feed-like/thumbnail path — DOM me nahi),
+Library audio relock par band, signing chaabi public
+repo (user faisla), screen session+overlay design
+(user faisla + phone proof), Library delete/rename
+(user faisla), notification shade me cron/proactive
+asal text (user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§245 fix agle bade
+build me jayenge.
