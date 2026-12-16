@@ -5611,20 +5611,46 @@
       addJenna(text);
       return 1; /* app ko "mil gaya" — warna note pending rehta hai */
     };
-    /* Purani baatcheet wapas: app dobara khulne par wahi
-       bulbule, wahi design — khaali chat se shuru nahi. */
-    window.__jennaHistory = function (json) {
-      if (__userSentCount > 0) return;
+    /* Purani baatcheet wapas + peeche se aaye naye bulbule.
+       Pehchan (message id) se dohra rukta hai. User beech
+       me message bhej chuka ho toh purani baatcheet uske
+       bulbule ke UPAR sahi kram me judti hai — pehle poori
+       history chhod di jati thi aur pehle-message khuli
+       chat me kabhi dikhta hi nahi tha. */
+    var __paintedIds = {};
+    function paintDbRows(json, isHistory) {
       try {
         var rows = JSON.parse(json || '[]');
-        if (!rows.length) return;
-        phone.classList.add('chatting');
+        if (!rows.length || !chatBox) return 0;
+        var anchor = null;
+        if (isHistory && __userSentCount > 0) {
+          anchor = chatBox.querySelector('.msgrow.me');
+        }
+        var painted = 0;
         rows.forEach(function (r) {
           if (!r || !r.text) return;
-          if (r.role === 'user') addMe(r.text); else addJenna(r.text);
+          if (r.id && __paintedIds[r.id]) return;
+          if (r.id) __paintedIds[r.id] = 1;
+          if (r.role === 'user') addMe(r.text);
+          else addJenna(r.text);
+          var row = chatBox.lastElementChild;
+          if (anchor && row && row !== anchor) {
+            chatBox.insertBefore(row, anchor);
+          }
+          painted++;
         });
-        scrollChat();
-      } catch (e) {}
+        if (painted) {
+          phone.classList.add('chatting');
+          scrollChat();
+        }
+        return 1;
+      } catch (e) { return 0; }
+    }
+    window.__jennaHistory = function (json) {
+      return paintDbRows(json, true);
+    };
+    window.__jennaNewMessages = function (json) {
+      return paintDbRows(json, false);
     };
     window.__jennaStatus = function (text) {
       /* Jawab aane tak sirf typing wale bindu — "soch rahi
@@ -8346,7 +8372,16 @@
     }
     if (realLock) {
       setAppLock(phone._appLockOn);
-      if (phone._appLockOn) {
+      /* Tala asal me native haalat se lagega: is process
+         me PIN khul chuka ho toh naya page phir PIN nahi
+         maangega; band ho toh parda khulega. */
+      var nativeLocked = phone._appLockOn;
+      try {
+        if (JennaBridge.appLockLocked) {
+          nativeLocked = !!JennaBridge.appLockLocked();
+        }
+      } catch (e) {}
+      if (nativeLocked) {
         lockMode = 'unlock'; lockPendingOff = false;
         openAppLock('Enter PIN', false);
       }
@@ -8486,12 +8521,16 @@
     /* Wake word se suna kaam: wahi aam chat raasta, design waisa hi */
     window.__jennaWake = function (text) {
       if (!text) return 0;
+      /* Tala laga ho toh command pending rahega (app ko
+         0 = "mila nahi"), PIN khulte hi chalega. */
+      if (lockOverlay.classList.contains('open')) return 0;
       sendMessage(text);
       return 1; /* app ko "mil gaya" — warna command pending rehta hai */
     };
     /* Share/prefill draft: Message dabbe me taiyaar, bhejna user ke haath me */
     window.__jennaDraft = function (text) {
       if (!msgInput || !text) return 0;
+      if (lockOverlay.classList.contains('open')) return 0;
       var old = msgInput.value || '';
       msgInput.value = old.trim() ? (old.replace(/\s+$/, '') + '\n' + text) : text;
       msgInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -8528,6 +8567,8 @@
     function sendMessage(text) {
       text = (text || '').trim();
       if (!text || !chatBox) return;
+      /* Tala ke peeche se message nahi jayega. */
+      if (lockOverlay.classList.contains('open')) return;
       __userSentCount++;
       phone.classList.add('chatting');
       addMe(text);

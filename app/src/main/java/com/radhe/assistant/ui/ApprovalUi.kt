@@ -2,6 +2,7 @@ package com.radhe.assistant.ui
 
 import android.app.Activity
 import android.app.AlertDialog
+import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.AskUserGate
 import kotlinx.coroutines.CompletableDeferred
@@ -59,6 +60,12 @@ class ApprovalUi(private val activity: Activity) {
         }
 
     fun attach() {
+        // Tala laga ho toh anumati dabba kisi ke saamne
+        // nahi khulega — handler hi nahi lagega, jawab na.
+        if (AppLock.isLocked(activity)) {
+            attached = false
+            return
+        }
         attached = true
         try {
             ApprovalGate.handler = handler
@@ -98,7 +105,8 @@ class ApprovalUi(private val activity: Activity) {
         options: List<String>,
         multiSelect: Boolean = false
     ): String? = withContext(Dispatchers.Main) {
-        if (!attached || activity.isFinishing ||
+        if (!attached || AppLock.isLocked(activity) ||
+            activity.isFinishing ||
             activity.isDestroyed
         ) {
             return@withContext null
@@ -159,7 +167,8 @@ class ApprovalUi(private val activity: Activity) {
      */
     private suspend fun ask(title: String, detail: String): Boolean =
         withContext(Dispatchers.Main) {
-            if (!attached || activity.isFinishing ||
+            if (!attached || AppLock.isLocked(activity) ||
+            activity.isFinishing ||
                 activity.isDestroyed
             ) {
                 return@withContext false

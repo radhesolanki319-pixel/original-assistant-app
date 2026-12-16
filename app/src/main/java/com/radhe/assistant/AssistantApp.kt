@@ -1,14 +1,19 @@
 package com.radhe.assistant
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.os.Bundle
 import com.radhe.assistant.agent.AgentEngine
 import com.radhe.assistant.agent.AssistantAgent
+import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.core.UsageRecorder
 import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.tools.BuiltinToolRegistry
+import com.radhe.assistant.ui.JennaActivity
 import com.radhe.assistant.ui.Theme
 
 /**
@@ -49,8 +54,97 @@ class AssistantApp : Application() {
         )
     }
 
+    // Saamne wali screenon ki ginati: zero = app peeche
+    // gaya (app-lock ki ghadi yahi se chalti hai). Screen
+    // ke andar idhar-udhar jaane par ginati zero nahi hoti.
+    private var startedActivities = 0
+
     override fun onCreate() {
         super.onCreate()
+        try {
+            registerActivityLifecycleCallbacks(
+                object : ActivityLifecycleCallbacks {
+                    override fun onActivityStarted(
+                        activity: Activity
+                    ) {
+                        if (startedActivities == 0) {
+                            AppLock.onAppForeground(activity)
+                        }
+                        startedActivities++
+                    }
+
+                    override fun onActivityStopped(
+                        activity: Activity
+                    ) {
+                        startedActivities =
+                            maxOf(0, startedActivities - 1)
+                        if (startedActivities == 0) {
+                            AppLock.onAppBackground()
+                        }
+                    }
+
+                    override fun onActivityResumed(
+                        activity: Activity
+                    ) {
+                        try {
+                            // Recents tasveer me chat/settings
+                            // nahi dikhega (screenshot band
+                            // nahi hota, sirf recents wala).
+                            if (android.os.Build.VERSION.SDK_INT >=
+                                33
+                            ) {
+                                activity.setRecentsScreenshotEnabled(
+                                    false
+                                )
+                            }
+                            // Tala laga ho toh Jenna ke alawa
+                            // koi screen saamne nahi aayegi —
+                            // widget/recents/process-restore
+                            // sab yahi rukte hain, PIN wali
+                            // screen khulti hai.
+                            if (activity !is JennaActivity &&
+                                AppLock.isLocked(activity)
+                            ) {
+                                activity.startActivity(
+                                    Intent(
+                                        activity,
+                                        JennaActivity::class.java
+                                    ).addFlags(
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                    )
+                                )
+                                activity.finish()
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+
+                    override fun onActivityCreated(
+                        activity: Activity,
+                        state: Bundle?
+                    ) {
+                    }
+
+                    override fun onActivityPaused(
+                        activity: Activity
+                    ) {
+                    }
+
+                    override fun onActivitySaveInstanceState(
+                        activity: Activity,
+                        state: Bundle
+                    ) {
+                    }
+
+                    override fun onActivityDestroyed(
+                        activity: Activity
+                    ) {
+                    }
+                }
+            )
+        } catch (ignored: Throwable) {
+        }
         // Har kadam alag jaal me: ek atke (class load ki galti
         // samet) toh bhi app khulegi aur baaki kadam chalenge.
         // Pehle yeh do bulave jaal ke bahar the — startup par

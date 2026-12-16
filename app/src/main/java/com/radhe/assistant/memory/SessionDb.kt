@@ -85,6 +85,17 @@ interface SessionDao {
     )
     suspend fun recentMessages(sessionId: Long, limit: Int): List<MessageEntity>
 
+    /** Ek pehchan ke baad wale naye message — khuli chat taaza karne ke liye. */
+    @Query(
+        "SELECT * FROM messages WHERE sessionId = :sessionId " +
+            "AND id > :afterId ORDER BY id ASC LIMIT :limit"
+    )
+    suspend fun messagesAfter(
+        sessionId: Long,
+        afterId: Long,
+        limit: Int
+    ): List<MessageEntity>
+
     /** Dikh rahe sabse purane message se pehle wale — upar scroll par. */
     @Query(
         "SELECT * FROM messages WHERE sessionId = :sessionId " +

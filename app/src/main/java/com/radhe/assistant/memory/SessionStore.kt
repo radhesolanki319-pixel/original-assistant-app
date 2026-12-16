@@ -222,8 +222,12 @@ class SessionStore(context: Context) {
      * har baar girti. Chat me dikha poora jawab waisa hi
      * rehta hai; kata sirf yaad wala hissa hai.
      */
-    suspend fun saveMessage(sessionId: Long?, role: String, content: String) {
-        if (sessionId == null || content.isBlank()) return
+    suspend fun saveMessage(
+        sessionId: Long?,
+        role: String,
+        content: String
+    ): Boolean {
+        if (sessionId == null || content.isBlank()) return false
         val stored = if (content.length > MAX_STORED_CONTENT_CHARS) {
             content.take(MAX_STORED_CONTENT_CHARS) +
                 "\n\n[Note: yeh jawab bahut lamba tha, yaad me " +
@@ -231,7 +235,10 @@ class SessionStore(context: Context) {
         } else {
             content
         }
-        quietly {
+        // Sach batao: save hua ya nahi. Pehle fail chup
+        // jata tha aur pehle-message "bhej diya" man liya
+        // jata tha, bulbula kabhi banta hi nahi tha.
+        return quietly {
             // Chat beech me mit gayi ho (peeche ka turn chal
             // raha tha) toh anath message nahi bachega —
             // woh khoj me miti baat wapas la deta tha.
@@ -242,8 +249,23 @@ class SessionStore(context: Context) {
                     )
                 )
                 dao.touchSession(sessionId, System.currentTimeMillis())
+                true
+            } else {
+                false
             }
-        }
+        } ?: false
+    }
+
+    /** [afterId] ke baad ke naye message, purane-se-naye kram me. */
+    suspend fun messagesAfter(
+        sessionId: Long?,
+        afterId: Long,
+        limit: Int
+    ): List<MessageEntity> {
+        if (sessionId == null) return emptyList()
+        return quietly {
+            dao.messagesAfter(sessionId, afterId, limit)
+        } ?: emptyList()
     }
 
     /** Session ke taaza message, purane-se-naye kram me. */

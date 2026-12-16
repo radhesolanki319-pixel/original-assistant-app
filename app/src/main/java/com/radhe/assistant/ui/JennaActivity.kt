@@ -15,6 +15,7 @@ import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.agent.JennaPersona
+import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.core.LibraryFiles
@@ -87,8 +88,10 @@ class JennaActivity : Activity() {
     // Mic dialog asal me khula hai — dohra tap dusra
     // recognizer nahi kholega.
     @Volatile private var micInFlight = false
-    // App lock: peeche gaye kitni der hui (relock ke liye).
-    @Volatile private var pausedAtMs = 0L
+    // Khuli chat me peeche se aaye naye bulbule: is
+    // pehchan ke baad wale message hi paint honge.
+    @Volatile private var lastPaintedMessageId = 0L
+    @Volatile private var chatSyncInFlight = false
     @Volatile private var pageReady = false
     // Purani baatcheet + crash note is page par ek hi baar.
     // Renderer marne par naya page = taaza DOM, phir se paint.
@@ -343,9 +346,14 @@ class JennaActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleWakeIntent(intent)
-        deliverWakeCommand()
-        deliverDraft()
-        maybeStartListening()
+        // Tala laga ho toh wake/draft/mic pending rahenge,
+        // PIN khulte hi jayenge — tala ke peeche nahi.
+        if (!AppLock.isLocked(this)) {
+            deliverWakeCommand()
+            deliverDraft()
+            maybeStartListening()
+            syncChatFromDb()
+        }
     }
 
     /**
@@ -417,7 +425,6 @@ class JennaActivity : Activity() {
      * me iske baad jayenge, DB atke toh 5 second par aage.
      */
     private fun deliverHistoryThenPending() {
-        val generationAtStart = turnGeneration.get()
         val pageAtStart = pageGeneration.get()
         scope.launch {
             try {
@@ -428,10 +435,19 @@ class JennaActivity : Activity() {
                         app.sessions.recentMessages(sessionId, 30)
                     }
                 }.orEmpty()
+                // User beech me message bhej de tab bhi
+                // purani baatcheet paint hogi (page use
+                // bheje hue bulbule ke upar sahi kram me
+                // rakhta hai, pehchan se dohra rokta hai) —
+                // pehle poori history chup-chaap chhod di
+                // jati thi aur is page par kabhi nahi aati.
                 if (rows.isNotEmpty() &&
-                    generationAtStart == turnGeneration.get() &&
                     pageAtStart == pageGeneration.get() && pageReady
                 ) {
+                    lastPaintedMessageId = maxOf(
+                        lastPaintedMessageId,
+                        rows.maxOf { it.id }
+                    )
                     val array = JSONArray()
                     for (row in rows) {
                         if (row.role != "user" &&
@@ -492,6 +508,7 @@ class JennaActivity : Activity() {
                                         row.role
                                     }
                                 )
+                                .put("id", row.id)
                                 .put("text", text.take(6_000))
                         )
                     }
@@ -585,6 +602,7 @@ class JennaActivity : Activity() {
     }
 
     private fun deliverDraft() {
+        if (AppLock.isLocked(this)) return
         synchronized(this) {
             val draft = pendingDraft ?: return
             if (!pageReady || !historySettled) return
@@ -632,6 +650,7 @@ class JennaActivity : Activity() {
 
     /** Widget/shortcut/wake awaaz: phone ka asal mic. */
     private fun maybeStartListening() {
+        if (AppLock.isLocked(this)) return
         if (!pendingListen || !resumed) return
         try {
             window.decorView.postDelayed({
@@ -649,7 +668,9 @@ class JennaActivity : Activity() {
                     if (!resumed) return@postDelayed
                     // Dohra tap: pehla runnable pending kha
                     // chuka, dusra dusra mic nahi kholega.
-                    if (!pendingListen || micInFlight) {
+                    if (!pendingListen || micInFlight ||
+                        AppLock.isLocked(this@JennaActivity)
+                    ) {
                         return@postDelayed
                     }
                     pendingListen = false
@@ -894,6 +915,7 @@ class JennaActivity : Activity() {
     }
 
     private fun deliverWakeCommand() {
+        if (AppLock.isLocked(this)) return
         synchronized(this) {
             val command = pendingWakeCommand ?: return
             // History paint se pehle wake nahi jayega, warna
@@ -920,11 +942,166 @@ class JennaActivity : Activity() {
         }
     }
 
+
+    /**
+     * Peeche se aaye naye bulbule (pehle-message, subah
+     * haal, samay wala kaam, Telegram) khuli chat me bhi
+     * dikhen — pehle woh DB me save hokar bhi is page par
+     * kabhi paint nahi hote the, sirf app dobara kholne
+     * par dikhte the. Pehchan (message id) se dohra
+     * rukta hai; apna chalta turn ho toh ruk jao, uske
+     * khatm hone par nishan aage badhega (apne bulbule
+     * pehle se paint hain, dohre nahi aayenge).
+     */
+    private fun syncChatFromDb() {
+        if (!resumed || !pageReady || !historySettled) return
+        if (AppLock.isLocked(this)) return
+        if (turnJob?.isActive == true) return
+        synchronized(this) {
+            if (chatSyncInFlight) return
+            chatSyncInFlight = true
+        }
+        val pageAtStart = pageGeneration.get()
+        scope.launch {
+            try {
+                val rows = withTimeoutOrNull(5_000L) {
+                    withContext(Dispatchers.IO) {
+                        val app = AssistantApp.from(
+                            this@JennaActivity
+                        )
+                        app.sessions.messagesAfter(
+                            app.sessions.currentSessionId(),
+                            lastPaintedMessageId, 50
+                        )
+                    }
+                }.orEmpty()
+                if (rows.isEmpty() ||
+                    pageAtStart != pageGeneration.get() ||
+                    !pageReady || AppLock.isLocked(
+                        this@JennaActivity
+                    )
+                ) {
+                    return@launch
+                }
+                val array = JSONArray()
+                for (row in rows) {
+                    if (row.role != "user" &&
+                        row.role != "assistant" &&
+                        row.role != "note"
+                    ) continue
+                    val text = if (row.role == "assistant") {
+                        JennaPersona.cleanForChat(
+                            row.content.replace(
+                                Regex(
+                                    """\[(?:Jawab|Pichla turn) beech me ruk[^\]]*\]"""
+                                ),
+                                ""
+                            )
+                        ).trim()
+                    } else {
+                        row.content.trim()
+                    }
+                    if (text.isEmpty()) continue
+                    array.put(
+                        JSONObject()
+                            .put("role", row.role)
+                            .put("id", row.id)
+                            .put("text", text.take(6_000))
+                    )
+                }
+                // Nishan tabhi aage jab paint asal me gaya.
+                val maxId = rows.maxOf { it.id }
+                if (array.length() == 0) {
+                    lastPaintedMessageId = maxOf(
+                        lastPaintedMessageId, maxId
+                    )
+                    return@launch
+                }
+                val quoted = JSONObject.quote(array.toString())
+                runOnUiThread {
+                    try {
+                        web?.evaluateJavascript(
+                            "(window.__jennaNewMessages && " +
+                                "window.__jennaNewMessages(" +
+                                quoted + ")) ? '1' : '0'"
+                        ) { result ->
+                            if (result == "\"1\"") {
+                                lastPaintedMessageId = maxOf(
+                                    lastPaintedMessageId, maxId
+                                )
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+            } finally {
+                synchronized(this@JennaActivity) {
+                    chatSyncInFlight = false
+                }
+            }
+        }
+    }
+
+    // Khuli chat har 15 second me peeche ke naye bulbule
+    // dekhti hai — sirf saamne + tala khula ho tab.
+    private val chatSyncPoll = object : Runnable {
+        override fun run() {
+            try {
+                syncChatFromDb()
+                if (resumed) {
+                    window.decorView.postDelayed(this, 15_000L)
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** PIN khul gaya: atki cheezein ab jayengi. */
+    private fun onAppUnlocked() {
+        runOnUiThread {
+            try {
+                if (resumed) {
+                    try { approvalUi.attach() }
+                    catch (ignored: Throwable) {}
+                    deliverWakeCommand()
+                    deliverDraft()
+                    deliverCrashNote()
+                    maybeStartListening()
+                    syncChatFromDb()
+                    web?.evaluateJavascript(
+                        "window.__jennaSyncNews && " +
+                            "window.__jennaSyncNews()",
+                        null
+                    )
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
-        try { approvalUi.attach() } catch (ignored: Throwable) {}
         try { web?.onResume() } catch (ignored: Throwable) {}
+        if (AppLock.isLocked(this)) {
+            // Tala pehle: wake/draft/mic/anumati kuch nahi
+            // chalega jab tak PIN na khule. Pehle yeh sab
+            // relock se pehle chal jata tha.
+            try { approvalUi.detach() } catch (ignored: Throwable) {}
+            try { VoiceEngine.stop() } catch (ignored: Throwable) {}
+            try {
+                web?.evaluateJavascript(
+                    "window.__jennaRelock && window.__jennaRelock()",
+                    null
+                )
+            } catch (ignored: Throwable) {
+            }
+            return
+        }
+        try { approvalUi.attach() } catch (ignored: Throwable) {}
         // Atki hui pending cheezein (wake/draft/crash wajah)
         // screen wapas aane par phir koshish — ack na mila ho
         // toh woh chup-chaap pending hi reh jati thi.
@@ -932,19 +1109,11 @@ class JennaActivity : Activity() {
         deliverDraft()
         deliverCrashNote()
         maybeStartListening()
-        // App lock on ho aur app ek minute se zyada peeche
-        // raha ho toh wapas aane par tala phir lagega.
-        // Mic/consent dabbe ke chhote pause par nahi.
+        // Peeche aaye naye bulbule + ghanti taaza.
+        syncChatFromDb()
         try {
-            val away = System.currentTimeMillis() - pausedAtMs
-            if (pausedAtMs > 0L && away > 60_000L &&
-                appLockPrefs().contains("pin_hash")
-            ) {
-                web?.evaluateJavascript(
-                    "window.__jennaRelock && window.__jennaRelock()",
-                    null
-                )
-            }
+            window.decorView.removeCallbacks(chatSyncPoll)
+            window.decorView.postDelayed(chatSyncPoll, 15_000L)
         } catch (ignored: Throwable) {
         }
         // System settings se notification on/off karke wapas
@@ -958,8 +1127,6 @@ class JennaActivity : Activity() {
             )
         } catch (ignored: Throwable) {
         }
-        // Peeche aayi nayi khabar (samay wala kaam, subah
-        // haal) ghanti ke dot/page par bhi taaza dikhe.
         try {
             web?.evaluateJavascript(
                 "window.__jennaSyncNews && " +
@@ -978,12 +1145,14 @@ class JennaActivity : Activity() {
             )
         } catch (ignored: Throwable) {
         }
-        pausedAtMs = 0L
     }
 
     override fun onPause() {
         resumed = false
-        pausedAtMs = System.currentTimeMillis()
+        try {
+            window.decorView.removeCallbacks(chatSyncPoll)
+        } catch (ignored: Throwable) {
+        }
         try { approvalUi.detach() } catch (ignored: Throwable) {}
         try { web?.onPause() } catch (ignored: Throwable) {}
         super.onPause()
@@ -1084,16 +1253,6 @@ class JennaActivity : Activity() {
         }
     }
 
-    private fun appLockPrefs() =
-        getSharedPreferences("app_lock", MODE_PRIVATE)
-
-    private fun appLockHash(salt: String, pin: String): String {
-        val digest = java.security.MessageDigest
-            .getInstance("SHA-256")
-            .digest((salt + ":" + pin).toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
-    }
-
     inner class Bridge {
         /** Shizuku app phone me hai ya nahi — asal haalat. */
         @JavascriptInterface
@@ -1159,6 +1318,7 @@ class JennaActivity : Activity() {
         /** HTML se aam chat message — asal dimag ko. */
         @JavascriptInterface
         fun send(text: String?) {
+            if (AppLock.isLocked(this@JennaActivity)) return
             // Bridge binder thread par chalta hai: do message
             // ek saath aayein toh pehchan/cancel/launch ek hi
             // taale me — warna purana turn naye ko kaat sakta
@@ -1175,6 +1335,7 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun sendScreen(text: String?) {
+            if (AppLock.isLocked(this@JennaActivity)) return
             runOnUiThread {
                 try { requestScreenVision(text) }
                 catch (ignored: Throwable) {}
@@ -1192,6 +1353,9 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun clearChat(): Boolean = synchronized(this@JennaActivity) {
+            if (AppLock.isLocked(this@JennaActivity)) {
+                return@synchronized false
+            }
             try {
                 turnGeneration.incrementAndGet()
                 turnJob?.cancel()
@@ -1225,6 +1389,9 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun startListening(): Boolean {
+            if (AppLock.isLocked(this@JennaActivity)) {
+                return false
+            }
             if (micInFlight) return true
             return try {
                 pendingListen = true
@@ -1240,71 +1407,40 @@ class JennaActivity : Activity() {
 
         /**
          * App lock asal haalat: PIN set hai ya nahi.
-         * PIN khud kabhi rakha nahi jata — namak ke saath
-         * SHA-256 hash hi prefs me rehta hai.
+         * Haalat native AppLock ke paas hai — page sirf
+         * parda hai, tala asal me wahi lagta/khulta hai.
          */
         @JavascriptInterface
-        fun appLockOn(): Boolean = try {
-            appLockPrefs().contains("pin_hash")
-        } catch (ignored: Throwable) {
-            false
-        }
+        fun appLockOn(): Boolean =
+            AppLock.isEnabled(this@JennaActivity)
+
+        /** Tala abhi laga hai ya nahi (page khulte hi). */
+        @JavascriptInterface
+        fun appLockLocked(): Boolean =
+            AppLock.isLocked(this@JennaActivity)
 
         /** Naya PIN set karo (sirf jab lock band ho). */
         @JavascriptInterface
-        fun setAppLockPin(pin: String?): Boolean = try {
-            val clean = pin?.trim().orEmpty()
-            if (!clean.matches(Regex("[0-9]{4}")) ||
-                appLockPrefs().contains("pin_hash")
-            ) {
-                false
-            } else {
-                val saltBytes = ByteArray(16)
-                java.security.SecureRandom().nextBytes(saltBytes)
-                val salt = saltBytes.joinToString("") {
-                    "%02x".format(it)
-                }
-                appLockPrefs().edit()
-                    .putString("pin_salt", salt)
-                    .putString(
-                        "pin_hash", appLockHash(salt, clean)
-                    )
-                    .commit()
-            }
-        } catch (ignored: Throwable) {
-            false
+        fun setAppLockPin(pin: String?): Boolean {
+            val ok = AppLock.setPin(this@JennaActivity, pin)
+            if (ok) onAppUnlocked()
+            return ok
         }
 
-        /** PIN sahi hai ya nahi (hash milan). */
+        /** PIN sahi hai ya nahi — sahi par tala khulta hai. */
         @JavascriptInterface
-        fun verifyAppLockPin(pin: String?): Boolean = try {
-            val clean = pin?.trim().orEmpty()
-            val prefs = appLockPrefs()
-            val salt = prefs.getString("pin_salt", null)
-            val hash = prefs.getString("pin_hash", null)
-            if (salt == null || hash == null) {
-                false
-            } else {
-                java.security.MessageDigest.isEqual(
-                    appLockHash(salt, clean)
-                        .toByteArray(Charsets.UTF_8),
-                    hash.toByteArray(Charsets.UTF_8)
-                )
-            }
-        } catch (ignored: Throwable) {
-            false
+        fun verifyAppLockPin(pin: String?): Boolean {
+            val ok = AppLock.verify(this@JennaActivity, pin)
+            if (ok) onAppUnlocked()
+            return ok
         }
 
         /** Sahi PIN par hi lock band hoga. */
         @JavascriptInterface
-        fun disableAppLock(pin: String?): Boolean = try {
-            if (!verifyAppLockPin(pin)) {
-                false
-            } else {
-                appLockPrefs().edit().clear().commit()
-            }
-        } catch (ignored: Throwable) {
-            false
+        fun disableAppLock(pin: String?): Boolean {
+            val ok = AppLock.disable(this@JennaActivity, pin)
+            if (ok) onAppUnlocked()
+            return ok
         }
 
         /**
@@ -2754,7 +2890,10 @@ class JennaActivity : Activity() {
                     jsCall("__jennaDone", reply, generation)
                     try {
                         if (generation == turnGeneration.get() &&
-                            resumed && app.settings.voiceReply
+                            resumed &&
+                            !AppLock.isLocked(
+                                this@JennaActivity
+                            ) && app.settings.voiceReply
                         ) {
                             VoiceEngine.speak(this@JennaActivity, reply)
                             // Avatar ke honth awaaz jitni der
@@ -2790,6 +2929,36 @@ class JennaActivity : Activity() {
                     // nahi jayegi (screenshot 2026-12-15).
                     val line = JennaPersona.errorLine(error.message)
                     jsCall("__jennaDone", line, generation)
+                } finally {
+                    // Apne turn ke bulbule paint ho chuke —
+                    // nishan unke aage badha do taaki khuli
+                    // chat wala sync unhe dohra na paint
+                    // kare. Peeche ke naye bulbule iske baad
+                    // sync se aayenge.
+                    try {
+                        if (generation == turnGeneration.get()) {
+                            val app = AssistantApp.from(
+                                this@JennaActivity
+                            )
+                            val rows = withContext(
+                                Dispatchers.IO
+                            ) {
+                                app.sessions.messagesAfter(
+                                    app.sessions
+                                        .currentSessionId(),
+                                    lastPaintedMessageId, 50
+                                )
+                            }
+                            if (rows.isNotEmpty()) {
+                                lastPaintedMessageId = maxOf(
+                                    lastPaintedMessageId,
+                                    rows.maxOf { it.id }
+                                )
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                    syncChatFromDb()
                 }
             }
         }

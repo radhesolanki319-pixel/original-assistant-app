@@ -608,6 +608,20 @@ class MorningWorker(
                 // fail par bhi "bhej diya" likh jata tha aur
                 // subah ka namaste bhi ruk jata tha.
                 if (delivered) {
+                    // Subah ka haal chat me bhi bulbula
+                    // bane — pehle sirf bell/notification
+                    // tha, chat kholne par bhi kabhi nahi
+                    // dikhta tha, aur subah wala namaste
+                    // bhi iske nishan se ruk jata tha.
+                    try {
+                        val app = com.radhe.assistant
+                            .AssistantApp.from(ctx)
+                        app.sessions.saveMessage(
+                            app.sessions.currentSessionId(),
+                            "assistant", text
+                        )
+                    } catch (ignored: Throwable) {
+                    }
                     com.radhe.assistant.service.ProactiveMessages
                         .markMorningBriefSent(ctx)
                 } else {

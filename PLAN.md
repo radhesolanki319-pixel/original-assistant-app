@@ -9644,3 +9644,63 @@ chat me na dikhna (audit me mila, jaanch baki).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§231 fix agle bade
 build me jayenge.
+
+## 232. App-lock asal native + pehle-message khuli chat me (2026-12-16 06:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(app-lock bypass + pehle-message), pakke bug code se
+jaanch kar theek kiye. §231 ke dono bache point band.
+
+- **App-lock asal native (`core/AppLock.kt`):** pehle
+  tala sirf HTML parda tha — widget se Settings, wake/
+  mic, dusri screens, anumati dabbe bina PIN khul jate
+  the. Ab haalat native hai: process naya = tala band,
+  app 60 second se zyada peeche (elapsedRealtime, ghadi
+  badalne se chhoot nahi) = phir tala. Tala laga ho toh
+  Jenna ke alawa koi screen saamne nahi (widget/recents/
+  process-restore sab PIN screen par), wake/draft/mic/
+  send/awaaz pending rehte hain aur PIN khulte hi
+  chalte hain, anumati dabba handler hi nahi lagta
+  (jawab na). Recents tasveer band (Android 13+,
+  screenshot band nahi). PIN PBKDF2 hash (purana
+  SHA-256 sahi PIN par apne aap badal jata hai), 5 galat
+  koshish par intezaar (30s se dugna, 10 minute seema,
+  prefs me — restart se nahi hatta), app_lock.xml
+  backup/transfer se bahar.
+- **Pehle-message khuli chat me:** peeche wale bulbule
+  (pehle-message, subah haal, samay wala kaam, Telegram)
+  DB me save hokar bhi khuli chat me kabhi paint nahi
+  hote the. Ab message-id nishan se sync: wapas aane,
+  notification tap, PIN khulne aur har 15 second
+  (saamne + tala khula) par naye bulbule judte hain,
+  pehchan se dohra rukta hai, apne turn ke bulbule
+  dohre nahi aate. History paint beech me message
+  bhejne par bhi nahi chhodti — purani baatcheet bheje
+  bulbule ke upar sahi kram me judti hai.
+- **Subah/cron natija chat me:** subah ka haal ab chat
+  bulbula bhi banta hai (pehle sirf bell, aur namaste
+  bhi ruk jata tha); cron timeout/rukna/fail ka natija
+  bhi chat me judta hai (pehle akela note reh jata tha).
+- **Pehle-message save pakka:** save fail ho toh nishan
+  nahi lagta aur notification nahi jata (agle ghante
+  phir koshish); dohra rok mutex se. saveMessage ab
+  sach batata hai (Boolean).
+
+**Jaanch:** saari 91 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+864 classes, sirf purani warnings. HTML script node
+jaanch pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename asal bridge (user design
+faisla), notification shade me cron/proactive asal
+text (tala laga ho toh bhi padha jata hai — user
+faisla chahiye ki band karein ya nahi).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§232 fix agle bade
+build me jayenge.

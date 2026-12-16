@@ -17,6 +17,8 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.ui.JennaActivity
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Jenna khud pehle message kare (user order 2026-12-14:
@@ -42,6 +44,10 @@ import java.util.concurrent.TimeUnit
  * rukti nahi.
  */
 object ProactiveMessages {
+
+    // Ek samay par ek hi jaanch: do worker saath uthen
+    // toh dohra pehle-message nahi jayega.
+    private val sendMutex = Mutex()
 
     private const val CHANNEL_ID = "jenna_messages"
     private const val NOTIFICATION_ID = 1003
@@ -78,7 +84,12 @@ object ProactiveMessages {
      * Bheja toh message, warna null. Worker aur jaanch
      * dono yahi bulate hain.
      */
-    suspend fun maybeSend(context: Context): String? {
+    suspend fun maybeSend(context: Context): String? =
+        sendMutex.withLock { maybeSendLocked(context) }
+
+    private suspend fun maybeSendLocked(
+        context: Context
+    ): String? {
         val ctx = context.applicationContext
         val app = AssistantApp.from(ctx)
         val settings = app.settings
@@ -131,20 +142,24 @@ object ProactiveMessages {
         }
 
         val message = pickLine(kind, day, settings.jennaMood)
-        // Pehle haalat pakki karo, taaki do worker ek saath
-        // uthen toh bhi dohra message na jaye.
+        // Pehle chat me pakka save, phir nishan. Pehle
+        // nishan pehle lagta tha aur save fail chup jata
+        // tha — notification aata, bulbula kabhi nahi,
+        // aur woh tarah din bhar ke liye kharch ho jata.
+        // Dohra rok ab sendMutex se hai.
+        val saved = try {
+            val sessionId = app.sessions.currentSessionId()
+            app.sessions.saveMessage(
+                sessionId, "assistant", message
+            )
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!saved) return null
         settings.proactiveDay = day
         settings.proactiveKindsToday =
             (kindsToday + kind).joinToString(",")
         settings.proactiveLastAt = now
-
-        // Chat me bhi jud jaye — app khulne par purani
-        // baatcheet me yahi bulbula dikhega.
-        try {
-            val sessionId = app.sessions.currentSessionId()
-            app.sessions.saveMessage(sessionId, "assistant", message)
-        } catch (ignored: Throwable) {
-        }
         notify(ctx, message)
         return message
     }

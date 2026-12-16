@@ -508,6 +508,7 @@ class CronWorker(
         }
 
         var resultText: String
+        var agentSavedAnswer = false
         try {
             val app = AssistantApp.from(applicationContext)
             val answer = withTimeoutOrNull(TURN_TIMEOUT_MS) {
@@ -521,6 +522,7 @@ class CronWorker(
                         job.title
                 ) { }
             }
+            agentSavedAnswer = answer != null
             resultText = answer ?: "Kaam samay par pura nahi hua (10 minute seema)."
         } catch (error: CancellationException) {
             // Worker khud roka gaya ho (system) toh wahi
@@ -540,6 +542,21 @@ class CronWorker(
                     .errorLine(error.message)
         }
 
+        // Timeout/rukna/fail par natija chat me bhi
+        // bulbula bane — pehle sirf bell/notification
+        // tha aur history me akela note reh jata tha.
+        // Aadha jawab save hua ho toh yeh fail-line uske
+        // baad alag bulbule me imaandari se judti hai.
+        if (!agentSavedAnswer) {
+            try {
+                val app = AssistantApp.from(applicationContext)
+                app.sessions.saveMessage(
+                    app.sessions.currentSessionId(),
+                    "assistant", resultText
+                )
+            } catch (ignored: Throwable) {
+            }
+        }
         val now = System.currentTimeMillis()
         try {
             // Kaam chalte-chalte (10 minute tak) user use hata
