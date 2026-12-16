@@ -10913,7 +10913,7 @@ provider/model/key override nahi hota (code jaanch §241).
 Phone proof baki: login pura hona, bina key jawab,
 chhota natural jawab, tool kaam, logout.
 
-## 251. Anumati taiyaari fallback + video cancel + process kill pushti (2026-12-16 16:03 run)
+## 252. Anumati taiyaari fallback + video cancel + process kill pushti (2026-12-16 16:03 run)
 
 Phone par user ka Antigravity-wala chalta APK hai
 (alag signing) — yeh fix push/APK nahi, commit local,
@@ -10969,3 +10969,64 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§251 fix agle bade
 build me jayenge.
+
+## 253. JS sandbox network band + reply() race band (2026-12-16 16:33 run)
+
+v162 APK (versionCode 162) jaancha: package
+com.radhe.assistant pakka, signing phone par chalte
+Antigravity APK se alag (apksigner pushti) — v162
+seedha upar install nahi hoga, yeh kadam user ki
+haan ke bina nahi. Yeh fix push/APK nahi, commit
+local, agle bade build ke saath jayenge. Design/
+persona bilkul nahi badla. Do fix agent lagaye.
+(§251 do baar likha gaya tha — dusra ab §252 hai.)
+
+- **JS sandbox asal me network-band:** anumati dabba
+  "no network" kehta tha, par WebSocket
+  shouldInterceptRequest ko dikhta hi nahi aur CSP
+  tha hi nahi — sandbox code wss:// se bahar jud
+  kar data bhej sakta tha; WebRTC ICE/STUN bhi.
+  Ab CSP meta (connect/frame/worker/form/base
+  'none'), wrapper me network constructor band
+  (WebSocket/RTC/EventSource/Worker/XHR/fetch/
+  sendBeacon/WebTransport, configurable:false),
+  navigation poori band, bridge done() par hi 12k
+  kataav, renderer crash par sirf sandbox band
+  (app nahi girti), file-URL/database/geolocation
+  band, cache band, windows band.
+- **reply() race band:** turn-pehchan atomic nahi
+  thi — background turn (cron/Telegram/gateway)
+  sweep se bach kar chat se aage kataar me khada
+  hokar chat atka sakta tha, chalta background turn
+  kabhi rukta hi nahi tha, aur cancel galat (naye
+  foreground) turn ko maar sakta tha. Ab chhota
+  turnGate lock: pehchan/flag/waiting/foreground-
+  pending sirf uske andar, cancel pakdi pehchan par
+  lock ke bahar. Foreground ke rehte aaya background
+  turn kataar me ghusta hi nahi (wahi
+  CancellationException jo sweep par milta tha —
+  bulane wale pehle se sambhalte hain); foreground
+  chal padne ke baad aaya background pehle ki tarah
+  kataar me khada hota hai.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, error 0, 930 classes,
+sirf purani warnings. Wrapper JS node --check +
+chala kar jaancha. git diff --check saaf.
+Bache audit point (agle run ke liye): sandbox CSP/
+iframe-realm asal bartav (phone test), kataar me
+intezaar ke dauraan session badlav (design faisla),
+taiyaar jawab par cancel (design trade-off), tala
+ke peeche delta/done paint (WebView DOM, dikhta
+nahi), signing chaabi public repo (user faisla),
+screen session+overlay design (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla).
+
+**WAITING_USER:** v162 lagana hai ya nahi — lagana
+ho toh purana hatana padega, data (chat/yaad/key)
+jayega, naye me key/Google login dobara; chalti
+Jenna tab tak waisi hi. Yeh §252-§253 fix agle
+bade build me jayenge.

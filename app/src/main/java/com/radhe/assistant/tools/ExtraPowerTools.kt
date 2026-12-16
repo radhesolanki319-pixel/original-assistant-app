@@ -8,8 +8,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.ByteArrayInputStream
@@ -41,10 +43,15 @@ import okhttp3.Request
 
 /**
  * JavaScript chalana — chhupa WebView sandbox.
- * Network band (har request roki jati hai), file/content
- * access band, koi storage nahi. Code async function ke
- * andar chalta hai: `return` se natija, console.log
- * pakda jata hai. Samay seema par WebView band.
+ * Network band: CSP connect-src 'none' (WebSocket/fetch/
+ * XHR/EventSource/beacon sab), blockNetworkLoads +
+ * shouldInterceptRequest (http/https resource), navigation
+ * band, network constructor prelude me band (WebRTC CSP se
+ * nahi rukta). Sirf intercept/blockNetworkLoads par bharosa
+ * galat tha — WebSocket un dono ko dikhta hi nahi.
+ * File/content access band, koi storage nahi. Code async
+ * function ke andar chalta hai: `return` se natija,
+ * console.log pakda jata hai. Samay seema par WebView band.
  */
 class JavascriptRunTool(private val context: Context) : Tool {
     override val name = "javascript_run"
@@ -114,6 +121,41 @@ class JavascriptRunTool(private val context: Context) : Tool {
                   __logChars += line.length;
                   __logs.push(line);
                 };
+              // Network darwaze band (CSP ke upar dusri parat):
+              // WebRTC CSP connect-src se nahi rukta, isliye
+              // constructor hi hata diye. Galti saaf shabdon me.
+              try {
+                var __noNet = function() {
+                  throw new Error(
+                    'Network is disabled in this sandbox');
+                };
+                ['WebSocket', 'RTCPeerConnection',
+                 'webkitRTCPeerConnection', 'EventSource',
+                 'Worker', 'SharedWorker', 'XMLHttpRequest',
+                 'WebTransport'].forEach(function(k) {
+                  try {
+                    Object.defineProperty(window, k, {
+                      value: __noNet, writable: false,
+                      configurable: false
+                    });
+                  } catch (e) {}
+                });
+                try {
+                  Object.defineProperty(window, 'fetch', {
+                    value: function() {
+                      return Promise.reject(new Error(
+                        'Network is disabled in this sandbox'));
+                    },
+                    writable: false, configurable: false
+                  });
+                } catch (e) {}
+                try {
+                  Object.defineProperty(navigator, 'sendBeacon', {
+                    value: function() { return false; },
+                    writable: false, configurable: false
+                  });
+                } catch (e) {}
+              } catch (e) {}
               try {
                 var __result = await (async function() {
             $code
@@ -152,16 +194,23 @@ class JavascriptRunTool(private val context: Context) : Tool {
         val evaluated = AtomicBoolean(false)
         var webView: WebView? = null
 
-        fun finish(text: String) {
-            if (!finished.compareAndSet(false, true)) return
+        fun destroyView() {
             mainHandler.post {
                 try {
                     webView?.stopLoading()
+                    webView?.removeJavascriptInterface(
+                        "AndroidBridge"
+                    )
                     webView?.destroy()
                 } catch (ignored: Throwable) {
                 }
                 webView = null
             }
+        }
+
+        fun finish(text: String) {
+            if (!finished.compareAndSet(false, true)) return
+            destroyView()
             if (cont.isActive) cont.resume(text)
         }
 
@@ -176,14 +225,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
         cont.invokeOnCancellation {
             mainHandler.removeCallbacks(timeout)
             if (finished.compareAndSet(false, true)) {
-                mainHandler.post {
-                    try {
-                        webView?.stopLoading()
-                        webView?.destroy()
-                    } catch (ignored: Throwable) {
-                    }
-                    webView = null
-                }
+                destroyView()
             }
         }
 
@@ -194,19 +236,69 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 view.settings.javaScriptEnabled = true
                 view.settings.allowFileAccess = false
                 view.settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                view.settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                view.settings.allowUniversalAccessFromFileURLs =
+                    false
                 view.settings.domStorageEnabled = false
+                view.settings.databaseEnabled = false
+                view.settings.setGeolocationEnabled(false)
                 view.settings.blockNetworkLoads = true
+                view.settings.blockNetworkImage = true
+                view.settings.cacheMode =
+                    WebSettings.LOAD_NO_CACHE
+                view.settings.mixedContentMode =
+                    WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                view.settings.javaScriptCanOpenWindowsAutomatically =
+                    false
+                view.settings.setSupportMultipleWindows(false)
                 view.addJavascriptInterface(
                     object {
                         @JavascriptInterface
                         fun done(text: String) {
                             mainHandler.removeCallbacks(timeout)
-                            finish(text)
+                            // Kataav yahi, bridge par: code
+                            // AndroidBridge.done seedha bula kar
+                            // wrapper ke 12k kataav ko bypass
+                            // karke bada text la sakta tha.
+                            finish(
+                                BoundedRead.takeSafe(text, 12_000)
+                            )
                         }
                     },
                     "AndroidBridge"
                 )
                 view.webViewClient = object : WebViewClient() {
+                    // Navigation poori band: location/form se
+                    // bahar jaana bhi network hai, aur bridge
+                    // navigation ke baad wale page ko bhi milta
+                    // rehta. Sandbox ko kahin jaana hi nahi.
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?, url: String?
+                    ): Boolean = true
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean = true
+
+                    // Renderer crash/OOM (bhaari code) par
+                    // default me poori app band ho jati hai.
+                    // Yaha sirf sandbox band, imaandar wajah.
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        mainHandler.removeCallbacks(timeout)
+                        finish(
+                            "JavaScript sandbox band ho gaya " +
+                                "(renderer crash ya memory khatam) " +
+                                "— halka code karke dobara chalao."
+                        )
+                        return true
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest?
@@ -237,8 +329,30 @@ class JavascriptRunTool(private val context: Context) : Tool {
                         }
                     }
                 }
+                // CSP asal network jaal hai: connect-src
+                // 'none' WebSocket/fetch/XHR/EventSource/
+                // beacon rokta hai (intercept WebSocket ko
+                // dekhta hi nahi). script-src me unsafe-inline/
+                // eval isliye ki code khud anumati se chalta
+                // hai — CSP ka kaam sirf bahar jaana rokna hai.
+                // data:/blob: tasveer/media sthaniya kaam ke
+                // liye khule hain, network nahi.
                 view.loadDataWithBaseURL(
-                    "about:blank", "<html><body></body></html>",
+                    "about:blank",
+                    "<html><head><meta http-equiv=" +
+                        "\"Content-Security-Policy\" content=\"" +
+                        "default-src 'none'; " +
+                        "script-src 'unsafe-inline' " +
+                        "'unsafe-eval' 'wasm-unsafe-eval'; " +
+                        "connect-src 'none'; " +
+                        "img-src data: blob:; " +
+                        "media-src data: blob:; " +
+                        "font-src data:; " +
+                        "style-src 'unsafe-inline'; " +
+                        "frame-src 'none'; worker-src 'none'; " +
+                        "object-src 'none'; form-action 'none'; " +
+                        "base-uri 'none'\">" +
+                        "</head><body></body></html>",
                     "text/html", "utf-8", null
                 )
             } catch (error: Throwable) {

@@ -61,12 +61,33 @@ class AssistantAgent(
     private val pluginsBlock: () -> String = { "" }
 ) : AgentEngine {
 
-    @Volatile
+    /**
+     * Turn-pehchan ka chhota tala. currentJob,
+     * currentBackground, waitingBackgroundJobs aur
+     * foregroundPending sirf iske andar badalte/padhe
+     * jate hain — pehle yeh alag-alag @Volatile the aur
+     * beech ki chhoti khidki me race hota tha (neeche
+     * reply() me vistaar). Iske andar kabhi suspension
+     * ya cancel nahi hota, sirf pehchan ka hisaab —
+     * isliye tala kabhi atkega nahi.
+     */
+    private val turnGate = Any()
+
+    /** turnGate ke andar hi padho/badlo. */
     private var currentJob: Job? = null
 
-    /** Chal raha turn peeche wala hai kya (cron/gateway). */
-    @Volatile
+    /** Chal raha turn peeche wala hai kya (cron/gateway).
+     *  turnGate ke andar hi padho/badlo. */
     private var currentBackground: Boolean = false
+
+    /**
+     * Saamne wale chat turn jo aa chuke hain par taala
+     * (turnMutex) abhi nahi mila. Inke rehte naya peeche
+     * wala turn kataar me ghus hi nahi sakta — warna woh
+     * chat se aage khada hokar poora chal jata tha aur
+     * chat atki rehti thi. turnGate ke andar hi hisaab.
+     */
+    private var foregroundPending: Int = 0
 
     // Har prakar ka client lazy — jo lagega wahi banega.
     private val openAiClient: ModelClient by lazy { OpenAiClient() }
@@ -141,8 +162,16 @@ class AssistantAgent(
     @Volatile private var summaryFailSession: Long? = null
 
     override fun cancelCurrent() {
+        // Pehchan tala ke andar pakdo, cancel bahar karo:
+        // pehle currentJob padhne aur cancel karne ke
+        // beech purana turn khatm hokar naya (saamne wala)
+        // turn currentJob ban sakta tha aur cancel galat
+        // turn ko maar deta tha. Pakdi hui pehchan khatm
+        // ho chuki ho toh cancel bekaar jayega, nuksaan
+        // nahi.
+        val target = synchronized(turnGate) { currentJob }
         try {
-            currentJob?.cancel()
+            target?.cancel()
         } catch (ignored: Throwable) {
         }
     }
@@ -171,34 +200,89 @@ class AssistantAgent(
         // CancellationException milta hai jo chalte turn
         // rukne par milta tha, aur har bulane wala use
         // pehle se sambhalta hai.
+        val job = currentCoroutineContext()[Job]
+        // Saamne wala turn apni "aa gaya hu" pehchan
+        // (foregroundPending) aur rokne walo ki suchi ek
+        // hi tala-pakad me leta hai. Pehle sweep aur
+        // mutex-maang ke beech chhoti khidki thi: usi pal
+        // aaya peeche wala turn sweep se bach kar kataar
+        // me chat se aage khada ho jata tha aur poora
+        // chal kar chat ko atkaye rakhta tha — wahi haal
+        // jise rokne ke liye sweep bana tha. Ab peeche
+        // wala ya toh sweep me aayega, ya use
+        // foregroundPending dikhega aur woh kataar me
+        // ghusega hi nahi (wahi CancellationException,
+        // wahi "busy/ruka" natija jo sweep par milta
+        // tha — bulane wale pehle se sambhalte hain).
+        var foregroundClaimed = false
         if (!background) {
-            for (waiting in waitingBackgroundJobs) {
+            val toCancel = synchronized(turnGate) {
+                foregroundPending++
+                foregroundClaimed = true
+                val targets = waitingBackgroundJobs.toList()
+                val running = currentJob
+                if (currentBackground && running != null) {
+                    targets + running
+                } else {
+                    targets
+                }
+            }
+            // Cancel tala ke bahar: pehchan pakki pakdi
+            // hai, beech me turn badal bhi jaye toh cancel
+            // sirf pakde hue peeche wale ko hi lagega,
+            // naye saamne wale ko kabhi nahi.
+            for (target in toCancel) {
                 try {
-                    waiting.cancel()
+                    target.cancel()
                 } catch (ignored: Throwable) {
                 }
             }
-            if (currentBackground) {
-                cancelCurrent()
+        } else {
+            val foregroundArriving = synchronized(turnGate) {
+                if (foregroundPending > 0) {
+                    true
+                } else {
+                    if (job != null) {
+                        waitingBackgroundJobs.add(job)
+                    }
+                    false
+                }
             }
-        }
-        val job = currentCoroutineContext()[Job]
-        if (background && job != null) {
-            waitingBackgroundJobs.add(job)
+            if (foregroundArriving) {
+                throw CancellationException(
+                    "Saamne wala chat turn aa gaya hai — " +
+                        "peeche wala turn kataar me nahi gaya."
+                )
+            }
         }
         // currentJob sirf mutex ke andar set hota hai: intezaar
         // karta turn chalte turn ki pehchan nahi chheenega,
-        // warna cancel galat turn ko maarta tha.
+        // warna cancel galat turn ko maarta tha. Pehchan
+        // (job + background) ek hi tala-pakad me badalti
+        // hai — pehle job pehle aur background baad me
+        // set hota tha, usi pal aaya chat turn
+        // currentBackground=false dekh kar chalte peeche
+        // wale ko rokta hi nahi tha aur kataar me atak
+        // jata tha.
         try {
             return turnMutex.withLock {
                 // Taala mil gaya — ab yeh intezaar wala nahi,
                 // chal raha turn hai (use currentBackground
-                // wala raasta rokega).
-                if (job != null) {
-                    waitingBackgroundJobs.remove(job)
+                // wala raasta rokega). Saamne wala apni
+                // "aa gaya" pehchan yahi chhodta hai: iske
+                // baad aaya peeche wala aam kataar me
+                // khada hoga, jaise pehle hota tha.
+                synchronized(turnGate) {
+                    if (job != null) {
+                        waitingBackgroundJobs.remove(job)
+                    }
+                    if (foregroundClaimed) {
+                        foregroundPending--
+                        foregroundClaimed = false
+                    }
+                    currentJob = job
+                    currentBackground = background
                 }
-                currentJob = job
-                currentBackground = background
                 if (background) {
                     ApprovalGate.backgroundTurns.incrementAndGet()
                 }
@@ -212,16 +296,30 @@ class AssistantAgent(
                     if (background) {
                         ApprovalGate.backgroundTurns.decrementAndGet()
                     }
-                    if (currentJob === job) {
-                        currentJob = null
-                        currentBackground = false
+                    synchronized(turnGate) {
+                        if (currentJob === job) {
+                            currentJob = null
+                            currentBackground = false
+                        }
                     }
                 }
             }
         } finally {
-            // Intezaar me ruka ho toh bhi darj naam hat jaye.
-            if (job != null) {
-                waitingBackgroundJobs.remove(job)
+            // Intezaar me ruka ho toh bhi darj naam hat
+            // jaye, aur saamne wale ki "aa gaya" pehchan
+            // bhi — warna peeche wale turn hamesha ke
+            // liye kataar se bahar rehte. Pehchan ek hi
+            // baar utarti hai (taala milne par upar utar
+            // chuki ho toh yaha foregroundClaimed false
+            // milega).
+            synchronized(turnGate) {
+                if (job != null) {
+                    waitingBackgroundJobs.remove(job)
+                }
+                if (foregroundClaimed) {
+                    foregroundPending--
+                    foregroundClaimed = false
+                }
             }
         }
     }
