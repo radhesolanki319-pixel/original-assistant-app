@@ -2,6 +2,7 @@ package com.radhe.assistant.agent
 
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.ProviderSnapshot
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
@@ -9,6 +10,7 @@ import com.radhe.assistant.providers.GeminiClient
 import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.coroutines.CancellationException
@@ -94,11 +96,21 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             "--- Model: $model ---\n" + text.take(MAX_ANSWER_CHARS)
         }
         val synthesis = synthesize(snap, question, joined)
+        // Kuch model mare hon toh aadhi rai ko poori toli
+        // hui rai mat batao — ginati saaf bolo.
+        val partialNote = if (good.size < models.size) {
+            "\n\n(${models.size} me se ${models.size - good.size} " +
+                "model jawab nahi de paye; upar wali rai bache " +
+                "${good.size} modelon ki hai.)"
+        } else {
+            ""
+        }
         return if (synthesis.isNullOrBlank()) {
             "Modelon ke jawab (antim jod nahi ban paya, kachche jawab " +
-                "hi de rahi hu):\n\n" + joined.take(MAX_JOINED_CHARS)
+                "hi de rahi hu):\n\n" + joined.take(MAX_JOINED_CHARS) +
+                partialNote
         } else {
-            synthesis.take(MAX_ANSWER_CHARS)
+            synthesis.take(MAX_ANSWER_CHARS) + partialNote
         }
     }
 
@@ -114,8 +126,8 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 val text = try {
                     withTimeoutOrNull(MODEL_TIMEOUT_MS) {
                         val builder = StringBuilder()
-                        client.streamChat(
-                            snap.url, snap.apiKey, model,
+                        streamWithKeyPool(
+                            client, snap, model,
                             listOf(
                                 ChatMessage(
                                     role = "system",
@@ -124,7 +136,10 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                                         "jawab do; jahan pakka na ho wahan " +
                                         "saaf bolo. Sawaal ki bhasha me jawab do."
                                 ),
-                                ChatMessage(role = "user", content = question)
+                                ChatMessage(
+                                    role = "user",
+                                    content = SecretGuard.scrub(question)
+                                )
                             ),
                             emptyList()
                         ) { piece -> builder.append(piece) }
@@ -155,8 +170,8 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         try {
             withTimeoutOrNull(SYNTH_TIMEOUT_MS) {
                 val builder = StringBuilder()
-                moaClientFor(snap).streamChat(
-                    snap.url, snap.apiKey, snap.model,
+                streamWithKeyPool(
+                    moaClientFor(snap), snap, snap.model,
                     listOf(
                         ChatMessage(
                             role = "user",
@@ -167,7 +182,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                                 "saaf batao ki alag rai hai aur kyun. Kisi " +
                                 "model ka naam lene ki zaroorat nahi. Sawaal " +
                                 "ki bhasha me jawab do.\n\nSawaal: " +
-                                question.take(2_000) + "\n\nJawab:\n" +
+                                SecretGuard.scrub(question).take(2_000) + "\n\nJawab:\n" +
                                 joined.take(MAX_JOINED_CHARS)
                         )
                     ),

@@ -4,6 +4,7 @@ import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.ProviderSnapshot
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
@@ -11,6 +12,7 @@ import com.radhe.assistant.providers.GeminiClient
 import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
@@ -158,8 +160,12 @@ class DelegateTaskTool(
             ),
             ChatMessage(
                 role = "user",
-                content = task +
-                    (if (context.isBlank()) "" else "\n\nPeeche ki baat:\n$context")
+                // Kaam/context me chipki key provider ko
+                // kabhi nahi (asal chat wala hi jaal).
+                content = SecretGuard.scrub(task) +
+                    (if (context.isBlank()) ""
+                    else "\n\nPeeche ki baat:\n" +
+                        SecretGuard.scrub(context))
             )
         )
         val client = clientFor(snap)
@@ -167,9 +173,8 @@ class DelegateTaskTool(
         while (true) {
             round++
             val text = StringBuilder()
-            val result = client.streamChat(
-                snap.url, snap.apiKey, snap.model,
-                messages, toolSpecs
+            val result = streamWithKeyPool(
+                client, snap, snap.model, messages, toolSpecs
             ) { piece -> text.append(piece) }
             if (result.toolCalls.isEmpty() || round >= MAX_ROUNDS) {
                 // Raw text (mood tag/soch/code-naam) main
@@ -235,7 +240,11 @@ class DelegateTaskTool(
                 messages.add(
                     ChatMessage(
                         role = "tool",
-                        content = if (!call.argumentsValid) {
+                        // Tool natije me rahasya ho sakta hai
+                        // (file/web se) — agle round me saaf
+                        // hokar hi jayega, asal loop ki tarah.
+                        content = SecretGuard.scrub(
+                            if (!call.argumentsValid) {
                             // Yeh chhoti wajah bhi budget ke
                             // andar — lamba tool naam use
                             // phula sakta tha.
@@ -256,7 +265,8 @@ class DelegateTaskTool(
                                 tools, call.name,
                                 call.argumentsJson, perResultCap
                             )
-                        },
+                            }
+                        ),
                         toolCallId = call.id
                     )
                 )
@@ -380,8 +390,8 @@ class MakePlanTool(
         val plan = try {
             withTimeoutOrNull(TIMEOUT_MS) {
                 val text = StringBuilder()
-                clientFor(snap).streamChat(
-                    snap.url, snap.apiKey, snap.auxModel,
+                streamWithKeyPool(
+                    clientFor(snap), snap, snap.auxModel,
                     listOf(
                         ChatMessage(
                             role = "user",
@@ -391,7 +401,8 @@ class MakePlanTool(
                                 "(file/web/browser/cron/kanban), aur " +
                                 "kahan user ki anumati lagegi. Aakhir me " +
                                 "ek line me khatra/seema. Usi bhasha me " +
-                                "likho jis me kaam likha hai.\n\nKaam: $goal"
+                                "likho jis me kaam likha hai.\n\nKaam: " +
+                                SecretGuard.scrub(goal)
                         )
                     ),
                     emptyList()
@@ -428,7 +439,11 @@ class MakePlanTool(
             file = File(dir, "plan-$stamp-${suffix++}.md")
         }
         try {
-            file.writeText("# Yojana\n\nKaam: $goal\n\n$plan\n")
+            file.writeText(
+                "# Yojana\n\nKaam: " +
+                    SecretGuard.scrub(goal) +
+                    "\n\n" + SecretGuard.scrub(plan) + "\n"
+            )
         } catch (error: Throwable) {
             try { file.delete() } catch (ignored: Throwable) { }
             throw error

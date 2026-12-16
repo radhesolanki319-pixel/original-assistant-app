@@ -33,6 +33,11 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
+            // Wahi pakki chaabi jo debug par thi — signature
+            // ek jaisi, purane ke upar install hoga, par
+            // build debuggable nahi hoga (adb run-as se
+            // data nahi khulega).
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

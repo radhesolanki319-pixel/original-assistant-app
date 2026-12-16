@@ -17,6 +17,7 @@ import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.providers.retryAfterSeconds
+import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.EmptyToolRegistry
 import com.radhe.assistant.tools.ToolRegistry
@@ -129,6 +130,11 @@ class AssistantAgent(
      *  session-id se apne aap bekaar ho jata hai). */
     @Volatile private var cachedSummaryFirstId: Long = -1L
     @Volatile private var cachedSummaryMark: String = ""
+    /** Saar ki koshish fail hui toh kuch der dobara nahi:
+     *  bina iske mari aux key par har turn jawab se pehle
+     *  poori 30s seema khata tha, hamesha ke liye. */
+    @Volatile private var summaryFailAtMs: Long = 0L
+    @Volatile private var summaryFailSession: Long? = null
 
     override fun cancelCurrent() {
         try {
@@ -972,6 +978,37 @@ class AssistantAgent(
             return listOf(ContextCompressor.Turn("system", summary)) + parts.recent
         }
 
+        // Haal me saar fail hua ho toh Tier 1 se seedha
+        // aage badho — har turn 30s ki der nahi.
+        if (summaryFailSession == sessionId &&
+            System.currentTimeMillis() - summaryFailAtMs <
+            SUMMARY_FAIL_COOLDOWN_MS
+        ) {
+            val fallback = if (cacheValid) {
+                if (gapMessages.isEmpty()) {
+                    cachedSummary
+                } else {
+                    cachedSummary + "\n" +
+                        ContextCompressor.tier1Summary(
+                            gapMessages.map {
+                                ContextCompressor.Turn(
+                                    if (it.role == ROLE_NOTE) {
+                                        ROLE_USER
+                                    } else {
+                                        it.role
+                                    },
+                                    it.content
+                                )
+                            }
+                        )
+                }
+            } else {
+                ContextCompressor.tier1Summary(older)
+            }
+            return listOf(
+                ContextCompressor.Turn("system", fallback)
+            ) + parts.recent
+        }
         onStatus("purani baat yaad kar rahi hu…")
         // Taaza saar: cache sahi ho toh purana saar + seema ke
         // baad ki baat (khidki se bahar gayi baat saar se
@@ -1013,6 +1050,8 @@ class AssistantAgent(
             }
         }
         if (modelSummary.isNullOrBlank()) {
+            summaryFailAtMs = System.currentTimeMillis()
+            summaryFailSession = sessionId
             // Saar na bane toh purana cache + Tier 1 gap —
             // khidki se bahar ki baat phir bhi yaad rahegi.
             val fallback = if (cacheValid) {
@@ -1064,6 +1103,21 @@ class AssistantAgent(
     }
 
     /**
+     * Peeche ki chhoti call asal turn ke saath ek hi key par
+     * nahi takrayegi: turn chal raha ho toh thoda intezaar,
+     * phir bhi chale toh chhota kaam chhod do (naam/review
+     * optional hain, jawab nahi rukna chahiye).
+     */
+    private suspend fun waitForTurnIdle(): Boolean {
+        var waitedMs = 0L
+        while (turnMutex.isLocked && waitedMs < 60_000L) {
+            delay(500L)
+            waitedMs += 500L
+        }
+        return !turnMutex.isLocked
+    }
+
+    /**
      * Pehle jawab ke baad peeche session ka chhota naam banao.
      * Turn khatm ho chuka hota hai; fail ho toh auto-naam
      * (pehle message wala) waisa hi rehta hai.
@@ -1075,10 +1129,13 @@ class AssistantAgent(
         snap: com.radhe.assistant.core.ProviderSnapshot
     ) {
         if (sessionId == null) return
+        if (!titleRunning.compareAndSet(false, true)) return
         try {
             backgroundScope.launch {
+                try {
                 auxMutex.withLock {
                 try {
+                    if (!waitForTurnIdle()) return@withLock
                     val title = auxCall(
                         snap,
                         "Is baatcheet ka chhota naam banao — adhiktam 6 " +
@@ -1095,10 +1152,21 @@ class AssistantAgent(
                     // Naam na bane toh auto-naam hi sahi hai.
                 }
                 }
+                } finally {
+                    titleRunning.set(false)
+                }
             }
         } catch (ignored: Throwable) {
+            titleRunning.set(false)
         }
     }
+
+    /** Ek samay par ek hi session-naam — kataar nahi.
+     *  Provider atka ho toh har naye session ka naam-job
+     *  auxMutex ke peeche khada hokar review ko bhi
+     *  rokta tha; naam chhodna auto-naam se theek hai. */
+    private val titleRunning =
+        java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Ek samay par ek hi background review — bheed nahi. */
     private val reviewRunning =
@@ -1130,6 +1198,7 @@ class AssistantAgent(
             backgroundScope.launch {
                 auxMutex.withLock {
                 try {
+                    if (!waitForTurnIdle()) return@withLock
                     val extracted = auxCall(
                         snap,
                         "Neeche ek baatcheet hai. Us me se sirf woh " +
@@ -1258,8 +1327,11 @@ class AssistantAgent(
             withTimeoutOrNull(timeoutMs) {
                 val client = clientFor(snap.kind)
                 val text = StringBuilder()
-                client.streamChat(
-                    snap.url, snap.apiKey, snap.auxModel,
+                // Chhoti call par bhi backup key + retry —
+                // asal key mari ho toh saar/naam/review
+                // chup-chaap marte the, chat chalti rehti thi.
+                streamWithKeyPool(
+                    client, snap, snap.auxModel,
                     listOf(
                         ChatMessage(
                             role = ROLE_USER,
@@ -1656,6 +1728,7 @@ class AssistantAgent(
         private const val MAX_TOOL_ROUND_CHARS = 48_000
         private const val MAX_PARTIAL_CHARS = 100_000
         private const val SUMMARY_TIMEOUT_MS = 30_000L
+        private const val SUMMARY_FAIL_COOLDOWN_MS = 10 * 60_000L
         private const val TITLE_TIMEOUT_MS = 30_000L
         private const val SUMMARY_REFRESH_GROWTH = 8
         private const val SUMMARY_INPUT_CHARS = 24_000

@@ -451,13 +451,38 @@ class UpdateCheckWorker(
                         Result.success()
                     }
                 }
-                response.body?.string()?.take(200_000) ?: ""
+                response.body?.string()?.take(2_000_000) ?: ""
             }
             val json = JSONObject(body)
             val tag = json.optString("tag_name").trim()
-            val page = json.optString("html_url").trim()
+            val rawPage = json.optString("html_url").trim()
+            // Tap par sirf GitHub ka https pata khulega —
+            // API se aaya pata bina jaanche intent me
+            // nahi jayega.
+            val page = rawPage.takeIf {
+                it.startsWith("https://github.com/")
+            } ?: ""
             val published = parseTime(json.optString("published_at"))
             if (tag.isBlank() || published <= 0L) return Result.success()
+            // APK asal me release me hai ya nahi — khaali/
+            // aadhi release par "dabakar le lo" jhooth hai.
+            val assets = json.optJSONArray("assets")
+            var hasApk = false
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i)
+                        ?: continue
+                    if (asset.optString("name")
+                            .endsWith(".apk", true) &&
+                        asset.optLong("size") > 0L &&
+                        asset.optString("state") == "uploaded"
+                    ) {
+                        hasApk = true
+                        break
+                    }
+                }
+            }
+            if (!hasApk) return Result.success()
             val info = try {
                 ctx.packageManager
                     .getPackageInfo(ctx.packageName, 0)
@@ -465,15 +490,34 @@ class UpdateCheckWorker(
                 null
             }
             val installedAt = info?.lastUpdateTime ?: 0L
-            // Naya build samay se pehchano: release tag
-            // "build-<run_number>" hai aur versionCode haath
-            // se badhta hai — dono ank alag ginati hain
-            // (build-165 ke andar versionCode 156 tha).
-            // Ank milane par purane build ki "naya roop"
-            // khabar jati aur install downgrade par rukta.
-            // Isliye publish-samay > install-samay hi
-            // pakka saboot hai; tag sirf dohra-rok ke liye.
-            val isNewer = published > installedAt
+            val installedCode = if (info == null) {
+                0L
+            } else if (
+                android.os.Build.VERSION.SDK_INT >=
+                android.os.Build.VERSION_CODES.P
+            ) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            // Workflow release notes me asal versionCode
+            // likhta hai — wahi pakka milan hai. Sirf samay
+            // milane se wahi versionCode wala naya release
+            // bhi "naya roop" lagta tha, aur purana APK
+            // baad me install ho toh asal update kabhi
+            // dikhta hi nahi tha. Purani release (notes me
+            // ank nahi) par samay wala purana tareeka.
+            val releaseCode = Regex("versionCode:\\s*(\\d+)")
+                .find(json.optString("body"))
+                ?.groupValues?.getOrNull(1)?.toLongOrNull()
+            val isNewer = if (releaseCode != null &&
+                installedCode > 0L
+            ) {
+                releaseCode > installedCode
+            } else {
+                published > installedAt
+            }
             // Ek build ki khabar ek hi baar, baar-baar tang
             // nahi — par "khabar mil gayi" tabhi likho jab
             // bell me asal me jud gayi ho; warna agle din

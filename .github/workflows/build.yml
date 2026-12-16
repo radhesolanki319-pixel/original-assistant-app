@@ -8,6 +8,12 @@ on:
 permissions:
   contents: write
 
+# Ek samay par ek hi build — purana build der se khatm
+# hokar "latest" release na ban jaye (downgrade khabar).
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,12 +30,16 @@ jobs:
           gradle-version: "8.7"
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.7
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --no-daemon
       - name: Publish APK to Release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk --title "Build ${{ github.run_number }}" --notes "Auto build Original Assistant debug APK" || gh release upload "$TAG" app/build/outputs/apk/debug/app-debug.apk --clobber
+          VCODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -1)
+          VNAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          NOTES="Jenna v$VNAME
+          versionCode: $VCODE"
+          gh release create "$TAG" app/build/outputs/apk/release/app-release.apk --title "Jenna v$VNAME (build ${{ github.run_number }})" --notes "$NOTES" || { gh release upload "$TAG" app/build/outputs/apk/release/app-release.apk --clobber && gh release edit "$TAG" --title "Jenna v$VNAME (build ${{ github.run_number }})" --notes "$NOTES"; }

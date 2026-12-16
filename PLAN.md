@@ -10071,3 +10071,64 @@ text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§238 fix agle bade
 build me jayenge.
+
+## 239. Backup-key sab raaston par + update versionCode milan (2026-12-16 10:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(delegate/MoA/aux + update checker), pakke bug code se
+jaanch kar theek kiye. §238 ke teeno bache point band.
+
+- **Backup key + retry sab raaston par:** pehle sirf asal
+  chat turn backup key aazmata tha; delegate_task,
+  make_plan, ask_models (har model + jod) aur chhoti aux
+  call (saar/naam/review) mari asal key par seedha fail
+  hoti thi. Ab saajha `streamWithKeyPool`
+  (providers/ModelFallback.kt): key-problem par backup
+  key ek-ek karke, server bheed/network par dobara
+  koshish, text aa chuka ho toh kabhi dobara nahi.
+- **Rahasya jaal pura:** subagent ke tool natije, task/
+  context, MoA sawaal aur plan goal/file ab scrub hokar
+  jate hain — file se aayi key subagent ke agle round me
+  provider ko ja sakti thi.
+- **Saar fail par 30s ki saza band:** saar fail ho toh
+  10 minute dobara koshish nahi (Tier 1 seedha) — mari
+  aux key par har jawab se pehle 30s der hoti thi.
+  Session-naam ki kataar band (ek samay par ek, baaki
+  chhod), naam/review asal turn chalte samay ek hi key
+  par nahi takrayenge (60s intezaar, phir chhod).
+- **MoA aadhi rai imaandar:** kuch model mare hon toh
+  natije me ginati saaf ("4 me se 2 jawab nahi de paye").
+- **Update jaanch asal versionCode se:** workflow release
+  notes me versionCode/versionName likhta hai, checker
+  wahi installed versionCode se milata hai (purani
+  release par samay wala tareeka). Wahi versionCode wala
+  release ab "naya roop" nahi lagega, purana APK baad me
+  install ho toh asal update dikhega. APK asset asal me
+  uploaded ho tabhi khabar; tap pata sirf
+  https://github.com/ wala. Workflow me concurrency —
+  purana build der se "latest" nahi banega; re-run par
+  notes bhi taaza.
+- **Build ab release (debuggable nahi):** wahi pakki
+  chaabi, signature ek jaisi, purane ke upar install
+  hoga — par adb run-as se data nahi khulega.
+
+**Jaanch:** saari 92 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+894 classes, sirf purani warnings. Saaf key grep:
+0 hits.
+Bache audit point (agle run ke liye): signing chaabi
+public repo me hai — koi bhi wahi signature wala nakli
+APK bana sakta hai; nayi private chaabi matlab app
+hatakar install + data jayega, yeh user ka faisla hai.
+Galat aux model naam par asal model fallback, screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§239 fix agle bade
+build me jayenge.
