@@ -12,6 +12,8 @@ import com.radhe.assistant.ui.BrowserActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -95,10 +97,19 @@ object BrowserBridge {
             // usi host ke tukde chal sakte hain.
             approvedHost = h
             pendingHost = ""
-        } else if (approvedHost.isNotEmpty() &&
-            h != approvedHost
-        ) {
+        } else {
+            // Alag host ka page shuru hua — purani
+            // anumati (approved) ke saath pending bhi
+            // khatam. Pehle pending atka rehta tha:
+            // anumati wala local page redirect hokar
+            // public par jaye toh pending=local bina
+            // seema bacha rehta, aur baad me koi public
+            // page ghuma kar usi local pate par bina
+            // nayi anumati ja sakta tha (onPageStarted
+            // pending dekh kar rokta hi nahi, ulta
+            // approved me badal deta tha).
             approvedHost = ""
+            pendingHost = ""
         }
     }
 
@@ -109,6 +120,20 @@ object BrowserBridge {
 
     @Volatile
     private var loadWaiter: CompletableDeferred<Boolean>? = null
+
+    /**
+     * Navigation wale kaam (open/click/back) ek-ek karke.
+     * Anumati dabba kataar me hai, par run kataar me nahi
+     * tha: chat aur MCP ke do browser_open ek saath chalein
+     * toh dusra pendingHost badal deta (pehle ki anumati
+     * wala local page 403/block) aur loadWaiter ek-slot
+     * hone se pehla waiter anath reh jata (page load ho
+     * jane par bhi poori 30s seema tak atka). Ab dusra
+     * navigation pehle ke khatam hone ke baad hi chalega;
+     * taiyaari (pin) beech me ho jaye toh pin jaanch
+     * badle page par fail-closed rokegi.
+     */
+    private val navMutex = Mutex()
 
     fun attach(webView: WebView) {
         webViewRef = WeakReference(webView)
@@ -165,54 +190,100 @@ object BrowserBridge {
      * Browser screen kholo aur page load ka intezaar karo.
      * Screen pehle se khuli ho toh wahi naye pate par jati hai.
      */
-    suspend fun open(context: Context, url: String): String {
-        noteApprovedHost(UrlGuard.parseHttp(url)?.host.orEmpty())
-        val existing = webView()
-        if (existing != null) {
+    suspend fun open(context: Context, url: String): String =
+        navMutex.withLock {
+            val host = UrlGuard.parseHttp(url)?.host
+                .orEmpty().lowercase().trimEnd('.')
             val waiter = CompletableDeferred<Boolean>()
             loadWaiter = waiter
-            main.post {
+            // Kataav/seema par open laut jaye aur main
+            // thread wala loadUrl uske baad chale toh
+            // pending phir se lagkar atka reh jata —
+            // chhoda hua kaam page nahi kholega.
+            val abandoned =
+                java.util.concurrent.atomic.AtomicBoolean(false)
+            try {
+                val existing = webView()
+                if (existing != null) {
+                    main.post {
+                        if (abandoned.get()) {
+                            return@post
+                        }
+                        try {
+                            // Pending main thread par loadUrl
+                            // se theek pehle: pehle tool thread
+                            // par lagta tha, isliye purane page
+                            // ka redirect beech me aakar ya toh
+                            // anumati utha sakta tha ya nayi
+                            // notePageHost safai use mita deti.
+                            noteApprovedHost(host)
+                            existing.loadUrl(url)
+                        } catch (ignored: Throwable) {
+                            // Load shuru hi nahi hua —
+                            // pending atka na rahe.
+                            if (pendingHost == host) {
+                                pendingHost = ""
+                            }
+                            waiter.complete(false)
+                        }
+                    }
+                    withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                        waiter.await()
+                    }
+                    return@withLock describe()
+                }
+                noteApprovedHost(host)
                 try {
-                    existing.loadUrl(url)
-                } catch (ignored: Throwable) {
-                    waiter.complete(false)
+                    val intent = Intent(
+                        context, BrowserActivity::class.java
+                    ).apply {
+                        putExtra(BrowserActivity.EXTRA_URL, url)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                } catch (error: Throwable) {
+                    // Screen khuli hi nahi — pending safai
+                    // finally me hai (sirf apna host).
+                    return@withLock "Browser nahi khula: " +
+                        PromptFence.strip(
+                            com.radhe.assistant.core.CrashRecorder
+                                .cleanMessage(error.message)
+                        )
+                            .ifBlank {
+                                error.javaClass.simpleName
+                            } + ". " +
+                        "App saamne ho tabhi browser khul sakta hai."
+                }
+                val loaded = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                    waiter.await()
+                }
+                if (!isOpen()) {
+                    return@withLock "Browser screen nahi khuli (Android ne peeche se kholna roka hoga). " +
+                        "User ko app saamne lane ko kaho."
+                }
+                if (loaded == true) describe()
+                else "Page load me samay lag raha hai. " +
+                    describe() +
+                    " Thodi der baad browser_read se dekho."
+            } catch (error: CancellationException) {
+                // Sirf kataav par chhoda hua loadUrl
+                // roko; aam lautne par der se chala
+                // post anumati wala page hi kholta hai.
+                abandoned.set(true)
+                throw error
+            } finally {
+                if (loadWaiter === waiter) loadWaiter = null
+                // Apna pending ab bhi atka hai toh page
+                // shuru hi nahi hua (seema/kataav/screen
+                // nahi khuli) — anumati yahin khatam, baad
+                // ka koi page use nahi uthayega. Page shuru
+                // ho chuka ho toh pending approved me badal
+                // chuka hota hai, yeh use nahi chhuta.
+                if (host.isNotEmpty() && pendingHost == host) {
+                    pendingHost = ""
                 }
             }
-            withTimeoutOrNull(LOAD_TIMEOUT_MS) { waiter.await() }
-            if (loadWaiter === waiter) loadWaiter = null
-            return describe()
         }
-        val waiter = CompletableDeferred<Boolean>()
-        loadWaiter = waiter
-        try {
-            val intent = Intent(context, BrowserActivity::class.java).apply {
-                putExtra(BrowserActivity.EXTRA_URL, url)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (error: Throwable) {
-            if (loadWaiter === waiter) loadWaiter = null
-            // Screen khuli hi nahi — pending anumati atki
-            // na rahe, warna baad ka koi page use utha lega.
-            pendingHost = ""
-            return "Browser nahi khula: " +
-                PromptFence.strip(
-                    com.radhe.assistant.core.CrashRecorder
-                        .cleanMessage(error.message)
-                )
-                    .ifBlank { error.javaClass.simpleName } + ". " +
-                "App saamne ho tabhi browser khul sakta hai."
-        }
-        val loaded = withTimeoutOrNull(LOAD_TIMEOUT_MS) { waiter.await() }
-        if (loadWaiter === waiter) loadWaiter = null
-        if (!isOpen()) {
-            return "Browser screen nahi khuli (Android ne peeche se kholna roka hoga). " +
-                "User ko app saamne lane ko kaho."
-        }
-        return if (loaded == true) describe()
-        else "Page load me samay lag raha hai. " + describe() +
-            " Thodi der baad browser_read se dekho."
-    }
 
     fun describe(): String {
         // Query/fragment me login/reset token ho sakta hai —
@@ -267,49 +338,64 @@ object BrowserBridge {
     }
 
     /** Click ke baad naya page aaye toh uska intezaar karo. */
-    suspend fun clickAndWait(js: String): String? {
-        val before = currentUrl
-        val waiter = CompletableDeferred<Boolean>()
-        loadWaiter = waiter
-        val clicked = eval(js)
-        if (clicked == null || clicked.startsWith("NAHI")) {
-            if (loadWaiter === waiter) loadWaiter = null
-            return clicked
-        }
-        // Kuch click page nahi badalte (menu khulna aadi) — chhota intezaar.
-        withTimeoutOrNull(CLICK_LOAD_TIMEOUT_MS) { waiter.await() }
-        if (loadWaiter === waiter) loadWaiter = null
-        return if (currentUrl != before) {
-            PromptFence.strip(clicked) + "\n" + describe()
-        } else {
-            PromptFence.strip(clicked)
-        }
-    }
-
-    suspend fun goBack(): String {
-        val view = webView() ?: return CLOSED_MSG
-        val waiter = CompletableDeferred<Boolean>()
-        loadWaiter = waiter
-        var moved = false
-        val done = CompletableDeferred<Unit>()
-        main.post {
+    suspend fun clickAndWait(js: String): String? =
+        navMutex.withLock {
+            val before = currentUrl
+            val waiter = CompletableDeferred<Boolean>()
+            loadWaiter = waiter
             try {
-                if (view.canGoBack()) {
-                    moved = true
-                    view.goBack()
+                val clicked = eval(js)
+                if (clicked == null ||
+                    clicked.startsWith("NAHI")
+                ) {
+                    return@withLock clicked
                 }
-            } catch (ignored: Throwable) {
+                // Kuch click page nahi badalte (menu khulna
+                // aadi) — chhota intezaar.
+                withTimeoutOrNull(CLICK_LOAD_TIMEOUT_MS) {
+                    waiter.await()
+                }
+                if (currentUrl != before) {
+                    PromptFence.strip(clicked) + "\n" +
+                        describe()
+                } else {
+                    PromptFence.strip(clicked)
+                }
+            } finally {
+                // Kataav par bhi purana waiter atka na rahe
+                // — warna agli load-puri use pura karke
+                // asal waiter ko anath chhod deti thi.
+                if (loadWaiter === waiter) loadWaiter = null
             }
-            done.complete(Unit)
         }
-        withTimeoutOrNull(2_000) { done.await() }
-        if (!moved) {
+
+    suspend fun goBack(): String = navMutex.withLock {
+        val view = webView() ?: return@withLock CLOSED_MSG
+        val waiter = CompletableDeferred<Boolean>()
+        loadWaiter = waiter
+        try {
+            var moved = false
+            val done = CompletableDeferred<Unit>()
+            main.post {
+                try {
+                    if (view.canGoBack()) {
+                        moved = true
+                        view.goBack()
+                    }
+                } catch (ignored: Throwable) {
+                }
+                done.complete(Unit)
+            }
+            withTimeoutOrNull(2_000) { done.await() }
+            if (!moved) {
+                return@withLock "Peeche koi page nahi hai. " +
+                    describe()
+            }
+            withTimeoutOrNull(LOAD_TIMEOUT_MS) { waiter.await() }
+            describe()
+        } finally {
             if (loadWaiter === waiter) loadWaiter = null
-            return "Peeche koi page nahi hai. " + describe()
         }
-        withTimeoutOrNull(LOAD_TIMEOUT_MS) { waiter.await() }
-        if (loadWaiter === waiter) loadWaiter = null
-        return describe()
     }
 
     fun close(context: Context): String {

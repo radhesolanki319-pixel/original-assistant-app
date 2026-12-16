@@ -12928,3 +12928,91 @@ taiyaari aaye toh pehli haan dabbe wale
 host/app/file par hi chale. Yeh §257-§278 fix
 agle bade build me jayenge; push/APK main
 agent ki haan se.
+
+## 279. BrowserBridge pendingHost jaal + TerminalTools saaf (2026-12-17 04:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Ek fix
+agent ne pakka bug sabit karke theek kiya, dusre
+ne TerminalTools jaancha — wahan race nahi mila,
+andaaz badlav nahi kiya (§278 bache point).
+
+- **Stale pendingHost = bina-seema local
+  whitelist:** notePageHost alag host shuru hone
+  par sirf approvedHost saaf karta tha,
+  pendingHost nahi. Anumati wala local page
+  redirect hokar public par jaye toh pending
+  atka rehta; baad me koi public page redirect
+  se usi local pate par aaye toh bina nayi
+  anumati local page allowed ho jata tha. Ab
+  alag host par pending bhi saaf.
+- **Concurrent navigation race:** anumati gate
+  sirf dabba serial karta hai, run nahi. Chat +
+  MCP ek saath browser_open karein toh dusra
+  pendingHost badal deta, ek-slot loadWaiter
+  overwrite hokar pehla 30s atka rehta, pehli
+  safai dusre ki pending mita sakti thi; kataav
+  par safai hoti hi nahi thi. Ab navMutex se
+  open/clickAndWait/goBack ek-ek karke, pending
+  main thread par loadUrl se theek pehle lagta
+  hai, finally me sirf apna atka pending saaf
+  (page shuru ho chuka ho toh approved me badal
+  chuka, achhuta), kataav par der se chala
+  loadUrl page nahi kholta. Dabbe ka text
+  shabd-shabd waisa. Seema: dusra navigation
+  pehle ke load (adhiktam 30s) tak kataar me;
+  local page 30s me shuru na ho toh nayi
+  anumati lagegi (fail-closed).
+- **TerminalTools jaanch saaf:** backupOrRestore
+  Active + activeShells ek hi lock me (jaanch +
+  lagana atomic, end sirf darwaza lene wala
+  finally me), nextId @Synchronized start ke
+  andar, id recycle nahi. Baaki saajha haal
+  (volatile exit, synchronized output, taala-
+  kram ek disha) bhi saaf. Koi badlav nahi.
+  Bacha chhota point: thread-start fail (sirf
+  OOM jaisi haalat) par gate atak sakta hai —
+  design faisla.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+sirf purani warnings (main agent ne poora tree
+dobara compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye):
+onPageFinished/onNavigationBlocked bina URL
+jaanche waiter pura (manual/redirect load-puri
+galat page ka describe de sakti hai), awaitLoad
+dead code loadWaiter overwrite karta hai,
+BrowserActivity standard launchMode/onNewIntent
+nahi (dusra open stack, attach dobara nahi),
+eval raaste navMutex ke bahar (read purana page,
+host-jaanch-eval beech redirect TOCTOU),
+about:blank par approvedHost saaf nahi,
+terminal thread-start fail gate (design),
+element-level kharab entry chup (jaan-bujh kar
+pattern), session Room DB kharab par Android
+default handler chup-chaap mita sakta hai
+(design faisla), web/file/browser + MCP remote
+natija bandhi me nahi (bada badlav, faisla),
+cron claim ke baad process maut par khabar
+(design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla),
+signing chaabi public repo (user faisla),
+screen session+overlay (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali url/
+model par login alternate (design), query/
+fragment wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — local page redirect ke baad bina
+anumati local na khule, chat+MCP ek saath
+browser kaam par waiter na atke. Yeh §257-§279
+fix agle bade build me jayenge; push/APK main
+agent ki haan se.
