@@ -1902,7 +1902,7 @@ class AssistantAgent(
             tools.find(name)
         } catch (ignored: Throwable) {
             null
-        } ?: return "Tool '$name' abhi uplabdh nahi hai."
+        } ?: return "Tool '${PromptFence.strip(name)}' abhi uplabdh nahi hai."
         var prepared: com.radhe.assistant.tools.PreparedApproval? =
             null
         // Taiyaari ki safai (browser pin/screen pin) har
@@ -2001,8 +2001,8 @@ class AssistantAgent(
             throw error
         } catch (error: Throwable) {
             discardQuietly()
-            return "Tool '$name' fail hua: " +
-                CrashRecorder.cleanMessage(error.message)
+            return "Tool '${PromptFence.strip(name)}' fail hua: " +
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         } finally {
             try {

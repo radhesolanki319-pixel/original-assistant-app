@@ -342,7 +342,7 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                 fetchLimited(url)
             } catch (error: Throwable) {
                 return@withContext "Skill nahi aayi: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
             }
             if (text.isBlank()) {
                 return@withContext "Us pate par khaali file mili, " +

@@ -189,10 +189,12 @@ class ImageGenerateTool(
                             serverError =
                                 "Server ne ${response.code} " +
                                     "diya: " +
-                                    BoundedRead.takeSafe(
-                                        CrashRecorder
-                                            .cleanMessage(text),
-                                        300
+                                    PromptFence.strip(
+                                        BoundedRead.takeSafe(
+                                            CrashRecorder
+                                                .cleanMessage(text),
+                                            300
+                                        )
                                     )
                             null
                         } else {
@@ -252,7 +254,7 @@ class ImageGenerateTool(
                 // aata hai — woh nakami nahi, rukna hai.
                 currentCoroutineContext().ensureActive()
                 "Tasveer nahi bani: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
             }
         }
@@ -464,7 +466,7 @@ class ShowImageTool(private val context: Context) : Tool {
                 throw error
             } catch (error: Throwable) {
                 "Tasveer nahi khuli: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
             }
         }

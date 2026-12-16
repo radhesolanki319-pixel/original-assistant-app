@@ -181,7 +181,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
             throw error
         } catch (error: Throwable) {
             "JavaScript nahi chala: " +
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         }
     }
@@ -321,8 +321,10 @@ class JavascriptRunTool(private val context: Context) : Tool {
                             mainHandler.removeCallbacks(timeout)
                             finish(
                                 "JavaScript nahi chala: " +
-                                    CrashRecorder.cleanMessage(
-                                        error.message
+                                    PromptFence.strip(
+                                        CrashRecorder.cleanMessage(
+                                            error.message
+                                        )
                                     ).ifBlank {
                                         error.javaClass.simpleName
                                     }
@@ -360,7 +362,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 mainHandler.removeCallbacks(timeout)
                 finish(
                     "JavaScript sandbox nahi khula: " +
-                        CrashRecorder.cleanMessage(error.message)
+                        PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                             .ifBlank { error.javaClass.simpleName }
                 )
             }
@@ -557,7 +559,7 @@ class RecordAudioTool(private val context: Context) : Tool {
             part.delete()
             target.delete()
             "Recording nahi hui: " +
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         }
     }
@@ -684,7 +686,7 @@ class DownloadFileTool(private val context: Context) : Tool {
                 throw error
             } catch (error: Throwable) {
                 "Download nahi hua: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
             }
         }

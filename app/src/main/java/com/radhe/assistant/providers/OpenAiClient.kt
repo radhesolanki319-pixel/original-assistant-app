@@ -1,6 +1,7 @@
 package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UsageRecorder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -73,7 +74,7 @@ data class ToolCall(
 ) {
     /** Kharab-args maang ka tool-natija (model ke liye). */
     fun invalidArgsResult(): String =
-        "Tool '$name' nahi chalaya gaya: uske arguments poora " +
+        "Tool '${PromptFence.strip(name)}' nahi chalaya gaya: uske arguments poora " +
             "JSON object nahi the (aadha ya kharab JSON aaya). " +
             "Wahi tool sahi, poore JSON arguments ke saath " +
             "dobara bulao."

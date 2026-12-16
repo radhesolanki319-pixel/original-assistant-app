@@ -2,6 +2,7 @@ package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.tools.Tool
 import kotlinx.coroutines.CancellationException
@@ -130,8 +131,10 @@ object ModelCatalog {
                             lastError = IllegalStateException(
                                 "Server ne ${response.code} " +
                                     "diya: " +
-                                    CrashRecorder.cleanMessage(
-                                        text.take(200)
+                                    PromptFence.strip(
+                                        CrashRecorder.cleanMessage(
+                                            text.take(200)
+                                        )
                                     )
                             )
                             null
@@ -219,7 +222,7 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
             throw error
         } catch (error: Throwable) {
             return "Model suchi nahi aayi: " +
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         }
         if (models.isEmpty()) return "Server ne koi model nahi bataya."
@@ -231,9 +234,9 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
                 // ho sakta hai; client use saaf karke
                 // bhejta hai, isliye milan bhi saaf roop se
                 // — warna "suchi me NAHI hai" jhootha alarm.
-                "Chuna model '$chosen' suchi me hai."
+                "Chuna model '${PromptFence.strip(chosen)}' suchi me hai."
             } else {
-                "Chuna model '$chosen' suchi me NAHI hai — " +
+                "Chuna model '${PromptFence.strip(chosen)}' suchi me NAHI hai — " +
                     "yahi jawab na aane ki wajah ho sakti hai."
             }
         // Ginati filter ke BAAD ki: pehle filter se mile 2
@@ -241,7 +244,8 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
         val matched = models
             .filter { filter.isEmpty() || filter in it.lowercase() }
         val shown = matched.take(MAX_SHOWN)
-        return head + "\n" + shown.joinToString("\n") +
+        return head + "\n" +
+            PromptFence.strip(shown.joinToString("\n")) +
             if (shown.size < matched.size) {
                 "\n... (aur ${matched.size - shown.size}; filter lagao)"
             } else {

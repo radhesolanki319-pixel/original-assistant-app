@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -193,7 +194,7 @@ class ScreenControlService : AccessibilityService() {
                     .take(MAX_CHARS)
             }
         } catch (error: Throwable) {
-            "Screen padhne me galti: ${error.message ?: "anjaan wajah"}"
+            "Screen padhne me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
         }
     }
 
@@ -240,7 +241,7 @@ class ScreenControlService : AccessibilityService() {
             }
             walk(root, 0)
             if (found.isEmpty()) {
-                return "\"$target\" screen par nahi mila — pehle screen_read karo."
+                return "\"${PromptFence.strip(target)}\" screen par nahi mila — pehle screen_read karo."
             }
             // Sabse chhota (sabse theek) match pehle.
             val best = found.minByOrNull {
@@ -252,19 +253,19 @@ class ScreenControlService : AccessibilityService() {
                 if (node.isClickable &&
                     node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 ) {
-                    return "\"$target\" par click ho gaya."
+                    return "\"${PromptFence.strip(target)}\" par click ho gaya."
                 }
                 node = node.parent
             }
             val bounds = Rect()
             best.getBoundsInScreen(bounds)
             if (tapAt(bounds.centerX(), bounds.centerY())) {
-                "\"$target\" par tap ho gaya."
+                "\"${PromptFence.strip(target)}\" par tap ho gaya."
             } else {
-                "\"$target\" mila par click nahi ho paya."
+                "\"${PromptFence.strip(target)}\" mila par click nahi ho paya."
             }
         } catch (error: Throwable) {
-            "Click me galti: ${error.message ?: "anjaan wajah"}"
+            "Click me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
         }
     }
 
@@ -357,7 +358,7 @@ class ScreenControlService : AccessibilityService() {
                 "Text likh nahi paya — app ne mana kiya."
             }
         } catch (error: Throwable) {
-            "Type karne me galti: ${error.message ?: "anjaan wajah"}"
+            "Type karne me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
         }
     }
 
@@ -436,7 +437,7 @@ class ScreenControlService : AccessibilityService() {
             } ?: false
             if (ok) "Screen ghum gayi." else "Screen ghum nahi payi."
         } catch (error: Throwable) {
-            "Scroll me galti: ${error.message ?: "anjaan wajah"}"
+            "Scroll me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
         }
     }
 
@@ -447,7 +448,7 @@ class ScreenControlService : AccessibilityService() {
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
-            else -> return "Ajnabi action: $name " +
+            else -> return "Ajnabi action: ${PromptFence.strip(name)} " +
                 "(back/home/recents/notifications me se ek do)."
         }
         return try {
@@ -457,7 +458,7 @@ class ScreenControlService : AccessibilityService() {
                 "$name nahi ho paya."
             }
         } catch (error: Throwable) {
-            "$name me galti: ${error.message ?: "anjaan wajah"}"
+            "$name me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
         }
     }
 

@@ -200,7 +200,7 @@ object UsageStore {
                     prompt += entry.optLong("prompt")
                     completion += entry.optLong("completion")
                     models.add(
-                        "$model: ${entry.optInt("calls")} call, " +
+                        "${PromptFence.strip(model)}: ${entry.optInt("calls")} call, " +
                             "${entry.optLong("prompt")} bheje + " +
                             "${entry.optLong("completion")} aaye token"
                     )
@@ -230,7 +230,7 @@ object UsageStore {
             builder.toString().trim()
         } catch (error: Throwable) {
             "Usage hisaab padhna fail hua: " +
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         }
     }
@@ -250,7 +250,7 @@ class UsageReportTool(private val context: Context) : Tool {
         UsageStore.report(context)
     } catch (error: Throwable) {
         "Usage hisaab fail hua: " +
-            CrashRecorder.cleanMessage(error.message)
+            PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                 .ifBlank { error.javaClass.simpleName }
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import com.radhe.assistant.core.PromptFence
 import rikka.shizuku.Shizuku
 
 /**
@@ -229,12 +230,12 @@ object ShizukuControl {
                 append("Chalne wala: $who. ")
                 append("Service version: $version.")
                 if (selinux.isNotBlank()) {
-                    append(" SELinux: $selinux.")
+                    append(" SELinux: ${PromptFence.strip(selinux)}.")
                 }
             }
         } catch (error: Throwable) {
             "Shizuku se haalat nahi mili: " +
-                (error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(error.message ?: error.javaClass.simpleName)
         }
     }
 }

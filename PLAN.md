@@ -12606,3 +12606,87 @@ wala provider pata (faisla).
 imaandar line, title/naam me nakli bandhi
 hidayat na bane. Yeh §257-§274 fix agle bade
 build me jayenge; push/APK main agent ki haan se.
+
+## 275. Toota symlink quarantine asal + file-raasta/error echo bandhi-saaf (2026-12-17 02:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye (§274 bache point).
+
+- **Toota symlink quarantine bell jhooth (§274
+  bacha point):** StoreGuard.quarantine me
+  `!file.exists()` par true laut jata tha — toote
+  symlink par exists=false par link disk par hai,
+  kinare gaya hi nahi, caller bell me "kinare
+  rakh di" jhooth bolta tha; kuch store (goals/
+  cron/yaad) symlink par likhai mana karte hain,
+  isliye har badlav par bell-jhooth + likhai fail
+  dohrata rehta tha. Ab toota link asal me rename
+  se kinare jata hai (sirf link hatta hai, paar
+  ki file achhuti — zinda symlink wala hi raasta);
+  kinare wali jagah par toota link pada ho toh
+  woh naam chhodta hai; aakhri jaanch exists +
+  isSymlink dono. Wahi jaal do aur jagah: toota-
+  symlink plugin.json suchi se chup gayab tha
+  (presentNoFollow se jaanch), toota-symlink
+  SKILL.md delete "mili hi nahi" keh kar link
+  chhod deta tha aur save hamesha atka rehta tha.
+  Seema: parent folder khud symlink ho toh
+  quarantine usi ke andar rename karega (pehle
+  ka vyavhaar); isSymlink jaanch-fail par
+  imaandar false (phone par sabit nahi).
+- **File-raasta + error.message echo bandhi-saaf
+  (§274 seema):** tool natijon ke chhote echo —
+  file raasta/naam, error/server-error line, tool
+  naam, query/url/title/label, model naam, status
+  — ab PromptFence.strip se (error par
+  CrashRecorder.cleanMessage ke upar lapeta;
+  woh sirf secret saaf karta hai, nishan nahi).
+  Approval dabbe achhute (user ko dikhte hain).
+  Surakshit nikle: plugin/MCP naam sanitize se
+  nishan ban hi nahi sakta, samay-se-bane naam,
+  enum/sabit string. Seema: bada asal content
+  (web/file/browser/terminal/clipboard-read/
+  bridge/cloud/screen/transcript/JS/MCP-remote
+  natija) ab bhi kachcha — bada-faisla seema;
+  MCP-server/ACP endpoint ke echo bahari client
+  ko jate hain, model ko nahi, chhode; provider/
+  chat error raasta boli se juda, nahi chhua;
+  naya tool likhte waqt strip yaad rakhna hoga.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 988 classes,
+sirf purani warnings (main agent ne poora tree
+dobara compile karke sabit kiya). Rename ka
+vyavhaar shell par sabit (toota link kinare,
+target nahi bana). Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): element-
+level kharab entry chup (jaan-bujh kar pattern),
+session Room DB kharab par Android default
+handler chup-chaap mita sakta hai (design
+faisla), web/file/browser + MCP remote natija
+bandhi me nahi (bada badlav, faisla), cron claim
+ke baad process maut par khabar (design),
+.old-restore recovery (design), workspace
+restore merge hai exact replace nahi (design),
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen session+
+overlay (user faisla + phone proof), Library
+delete/rename (user faisla), notification
+shade me cron/proactive asal text (user
+faisla), OPENAI/ANTHROPIC khaali url/model
+par login alternate (design), query/fragment
+wala provider pata (faisla), parent-folder
+symlink quarantine, MCP-server/ACP echo.
+
+**WAITING_USER:** phone proof agle build
+(165+) par — kharab store par bell sach bole
+(toota link asal kinare), raasta/error me nakli
+bandhi hidayat na bane. Yeh §257-§275 fix agle
+bade build me jayenge; push/APK main agent ki
+haan se.

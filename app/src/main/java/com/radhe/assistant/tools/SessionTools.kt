@@ -3,6 +3,7 @@ package com.radhe.assistant.tools
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.StoreGuard
 
 import com.radhe.assistant.memory.SessionStore
@@ -124,7 +125,7 @@ class SessionExportTool(
                     val file = if (requested.isNotBlank()) {
                         workspace.resolve(requested)
                             ?: return@synchronized "Raasta workspace ke " +
-                                "bahar hai, mana hai: $requested"
+                                "bahar hai, mana hai: ${PromptFence.strip(requested)}"
                     } else {
                         // Samay-naam takraye toh purani copy par
                         // upar nahi likhenge — -2/-3 se nayi file
@@ -147,7 +148,7 @@ class SessionExportTool(
                     }
                     if (file.isDirectory) {
                         return@synchronized "Yeh folder hai, file nahi: " +
-                            workspace.relative(file)
+                            PromptFence.strip(workspace.relative(file))
                     }
                     file.parentFile?.mkdirs()
                     // Likhne se thik pehle dobara jaanch:
@@ -176,7 +177,7 @@ class SessionExportTool(
                         return@synchronized "Copy file nahi likhi gayi."
                     }
                     "Baatcheet ki copy rakh di: " +
-                        "${workspace.relative(file)} " +
+                        "${PromptFence.strip(workspace.relative(file))} " +
                         "(${file.length()} bytes). Isme key/setting nahi hai." +
                         // Seema par kuch purani baat chhodi gayi ho
                         // toh imaandari se batao, chup nahi.
@@ -188,8 +189,11 @@ class SessionExportTool(
                         }
                 } catch (error: Throwable) {
                     "Copy nahi bani: " +
-                        CrashRecorder.cleanMessage(
-                            error.message ?: error.javaClass.simpleName
+                        PromptFence.strip(
+                            CrashRecorder.cleanMessage(
+                                error.message
+                                    ?: error.javaClass.simpleName
+                            )
                         )
                 }
             }
@@ -323,7 +327,7 @@ class SessionImportTool(
                 "import mana hai."
         }
         val file = workspace.resolve(path)
-            ?: return "Raasta workspace ke bahar hai, mana hai: $path"
+            ?: return "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
         // Dabbe ke baad file badli ho toh purani haan par
         // nayi file import nahi hogi — phir se poochho.
         val stamp = pinnedStamp
@@ -336,7 +340,7 @@ class SessionImportTool(
                 " dikha kar poochhungi."
         }
         if (!file.exists() || file.isDirectory) {
-            return "File nahi mili: $path"
+            return "File nahi mili: ${PromptFence.strip(path)}"
         }
         if (file.length() > MAX_IMPORT_FILE_BYTES) {
             return "File bahut badi hai (seema 5 MB) — import nahi hua."
@@ -357,7 +361,7 @@ class SessionImportTool(
             } catch (ignored: Throwable) {
                 null
             }
-        } ?: return "File nahi padhi gayi: $path"
+        } ?: return "File nahi padhi gayi: ${PromptFence.strip(path)}"
         val result = sessions.importJson(text)
             ?: return "Yeh is app ki baatcheet copy nahi lagti — import nahi hua."
         val (sessionCount, messageCount) = result

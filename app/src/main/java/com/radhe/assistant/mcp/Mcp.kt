@@ -744,7 +744,7 @@ class McpRemoteTool(
                 // bandhi wala bada badlav alag hai.
                 "MCP tool '${mcpFenceStrip(spec.originalName)}' " +
                     "fail hua: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    mcpFenceStrip(error.message ?: error.javaClass.simpleName)
             }
         }
 }
@@ -958,7 +958,7 @@ class McpAddTool(context: Context) : Tool {
                     }
                 } catch (error: Throwable) {
                     "MCP server nahi juda: " +
-                        (error.message ?: error.javaClass.simpleName)
+                        mcpFenceStrip(error.message ?: error.javaClass.simpleName)
                 }
             }
         }
@@ -1140,7 +1140,7 @@ class McpRefreshTool(context: Context) : Tool {
                     ) + "\n[MCP-DATA khatam]"
             } catch (error: Throwable) {
                 "Taaza suchi nahi aayi (purani suchi waisi hi hai): " +
-                    (error.message ?: error.javaClass.simpleName)
+                    mcpFenceStrip(error.message ?: error.javaClass.simpleName)
             }
         }
 }

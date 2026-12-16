@@ -3,6 +3,7 @@ package com.radhe.assistant.tools
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
@@ -102,12 +103,12 @@ class TranscribeFileTool(
             val file = Workspace(context).resolve(path)
                 ?: return@withContext "File workspace ke bahar hai, mana hai."
             if (!file.isFile) {
-                return@withContext "File nahi mili: $path"
+                return@withContext "File nahi mili: ${PromptFence.strip(path)}"
             }
             val ext = file.extension.lowercase()
             val mime = MIME_BY_EXT[ext]
                 ?: return@withContext "Yeh audio file nahi lagti " +
-                    "($ext). mp3/m4a/wav/ogg/webm/flac chalta hai."
+                    "(${PromptFence.strip(ext)}). mp3/m4a/wav/ogg/webm/flac chalta hai."
             if (file.length() > MAX_AUDIO_BYTES) {
                 return@withContext "Audio file hadd se badi hai " +
                     "(${file.length() / (1024 * 1024)} MB, seema " +
@@ -166,8 +167,10 @@ class TranscribeFileTool(
                                 )
                                 "Server ne ${response.code} " +
                                     "diya: " +
-                                    CrashRecorder.cleanMessage(
-                                        text.take(300)
+                                    PromptFence.strip(
+                                        CrashRecorder.cleanMessage(
+                                            text.take(300)
+                                        )
                                     )
                             } else {
                                 val transcript = try {
@@ -218,7 +221,7 @@ class TranscribeFileTool(
                 throw error
             } catch (error: Throwable) {
                 "Awaaz-likhai fail hui: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
             }
         }

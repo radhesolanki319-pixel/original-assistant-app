@@ -561,7 +561,7 @@ class CheckpointRollbackTool(
             try {
                 if (target.isDirectory) {
                     return@withContext "Yeh folder hai, file nahi: " +
-                        workspace.relative(target)
+                        PromptFence.strip(workspace.relative(target))
                 }
                 // Wapas rakhne se pehle maujuda halat bacha lo;
                 // copy na bane (badi file/jagah) toh asal file
@@ -619,9 +619,9 @@ class CheckpointRollbackTool(
                     try { tmp.delete() } catch (ignored: Throwable) { }
                     throw error
                 }
-                "Wapas rakh diya: ${workspace.relative(target)}"
+                "Wapas rakh diya: ${PromptFence.strip(workspace.relative(target))}"
             } catch (error: Throwable) {
-                "Wapas nahi rakh paya: ${error.message ?: error.javaClass.simpleName}"
+                "Wapas nahi rakh paya: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
             }
         }
     }
@@ -709,9 +709,9 @@ class PatchFileTool(
             return@withContext "new_text hadd se bada hai (20000 akshar seema) — tukdo me badlo."
         }
         val file = workspace.resolve(path)
-            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
-        if (!file.isFile) return@withContext "File nahi mili: $path"
-        if (file.length() > 2_000_000L) return@withContext "File bahut badi hai patch ke liye: $path"
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+        if (!file.isFile) return@withContext "File nahi mili: ${PromptFence.strip(path)}"
+        if (file.length() > 2_000_000L) return@withContext "File bahut badi hai patch ke liye: ${PromptFence.strip(path)}"
         // Padh-badal-likh ek taale me: dusra tool beech me
         // file badle toh uska badlav patch se nahi mitega.
         synchronized(WorkspaceFileLock.lock) {
@@ -720,10 +720,10 @@ class PatchFileTool(
             // badh gayi ho toh bhi memory nahi phulegi.
             val bytes = BoundedRead.fileBytes(file, 2_000_001)
             if (bytes.size > 2_000_000) {
-                return@withContext "File bahut badi hai patch ke liye: $path"
+                return@withContext "File bahut badi hai patch ke liye: ${PromptFence.strip(path)}"
             }
             if (bytes.any { it == 0.toByte() }) {
-                return@withContext "Yeh text file nahi lagti — patch mana hai: $path"
+                return@withContext "Yeh text file nahi lagti — patch mana hai: ${PromptFence.strip(path)}"
             }
             val content = String(bytes, Charsets.UTF_8)
             // Overlap wala milan bhi gino: split("aa") "aaa"
@@ -759,8 +759,12 @@ class PatchFileTool(
                                 tmp.delete()
                                 "Patch nahi ho paya — asal file surakshit hai."
                             } else {
-                                "Badlav ho gaya: ${workspace.relative(file)}" +
-                                    (snap?.let { " (purani copy: $it)" } ?: "")
+                                "Badlav ho gaya: " +
+                                    PromptFence.strip(workspace.relative(file)) +
+                                    (snap?.let {
+                                        " (purani copy: " +
+                                            PromptFence.strip(it) + ")"
+                                    } ?: "")
                             }
                         } catch (error: Throwable) {
                             try { tmp.delete() } catch (ignored: Throwable) { }
@@ -770,7 +774,7 @@ class PatchFileTool(
                 }
             }
         } catch (error: Throwable) {
-            "Patch nahi ho paya: ${error.message ?: error.javaClass.simpleName}"
+            "Patch nahi ho paya: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
         }
         }
     }
@@ -815,7 +819,7 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                         .lineSequence().forEachIndexed { index, line ->
                             if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
                                 hits.add(
-                                    "${workspace.relative(file)}:${index + 1}: " +
+                                    "${PromptFence.strip(workspace.relative(file))}:${index + 1}: " +
                                         line.trim().take(160)
                                 )
                             }
@@ -827,7 +831,7 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
         } catch (ignored: Throwable) {
         }
         if (hits.isEmpty()) {
-            "\"$query\" kisi file me nahi mila."
+            "\"${PromptFence.strip(query)}\" kisi file me nahi mila."
         } else {
             hits.joinToString("\n")
         }

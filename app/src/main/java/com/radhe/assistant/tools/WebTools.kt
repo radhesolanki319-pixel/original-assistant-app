@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import java.io.ByteArrayOutputStream
 import java.net.URI
@@ -147,10 +148,10 @@ class WebTools {
                     results = parseBingResults(html)
                 }
                 if (results.isEmpty()) {
-                    "Khoj par kuch nahi mila: $query"
+                    "Khoj par kuch nahi mila: ${PromptFence.strip(query)}"
                 } else {
                     buildString {
-                        append("Khoj natije: ").append(query).append('\n')
+                        append("Khoj natije: ").append(PromptFence.strip(query)).append('\n')
                         results.take(MAX_RESULTS).forEachIndexed { index, result ->
                             append(index + 1).append(". ").append(result.title).append('\n')
                             append("   ").append(result.url).append('\n')
@@ -163,7 +164,7 @@ class WebTools {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                "Khoj fail hui: " + CrashRecorder.cleanMessage(error.message)
+                "Khoj fail hui: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
             }
         }
@@ -185,7 +186,7 @@ class WebTools {
             }
             // Pata jaisa hai waisa wapas nahi — query me
             // token/key ho sakta hai.
-            val shownUrl = CrashRecorder.cleanMessage(url)
+            val shownUrl = PromptFence.strip(CrashRecorder.cleanMessage(url))
             if (UrlGuard.parseHttp(url) == null) {
                 return@withContext "Sirf sahi http/https link chalega: $shownUrl"
             }
@@ -213,7 +214,7 @@ class WebTools {
                 throw error
             } catch (error: Throwable) {
                 "Page nahi padh paya: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
             }
         }

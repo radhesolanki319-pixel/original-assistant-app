@@ -1,6 +1,7 @@
 package com.radhe.assistant.tools
 
 import android.content.Context
+import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -130,7 +131,7 @@ class TerminalRunTool(context: Context) : Tool {
                 "try karo."
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
-                (error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(error.message ?: error.javaClass.simpleName)
         }
 
         // Input band — command kuch puche toh atke nahi, EOF mile.
@@ -747,7 +748,7 @@ object ProcessRegistry {
                 "try karo."
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
-                (error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(error.message ?: error.javaClass.simpleName)
         }
         try {
             process.outputStream.close()
@@ -840,7 +841,7 @@ object ProcessRegistry {
             } else {
                 "pura, exit code ${entry.exitCode ?: "?"}"
             }
-            "#${entry.id} [$state] ${entry.command.take(80)}"
+            "#${entry.id} [$state] ${PromptFence.strip(entry.command.take(80))}"
         }
     }
 

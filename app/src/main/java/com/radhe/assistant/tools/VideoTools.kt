@@ -197,10 +197,12 @@ class VideoGenerateTool(
                 val id = created.optString("id").trim()
                 if (id.isEmpty()) {
                     return@withContext "Server ne video id nahi di: " +
-                        BoundedRead.takeSafe(
-                            CrashRecorder.cleanMessage(
-                                created.toString()
-                            ), 300
+                        PromptFence.strip(
+                            BoundedRead.takeSafe(
+                                CrashRecorder.cleanMessage(
+                                    created.toString()
+                                ), 300
+                            )
                         )
                 }
                 // Id seedha provider pate me judta hai — server
@@ -219,7 +221,8 @@ class VideoGenerateTool(
                 while (status != "completed" && status != "failed") {
                     if (waitedMs >= MAX_WAIT_MS) {
                         return@withContext "Video abhi taiyaar nahi " +
-                            "(id: $id, haal: ${status.ifBlank { "?" }}). " +
+                            "(id: ${PromptFence.strip(id)}, haal: " +
+                                "${PromptFence.strip(status.ifBlank { "?" })}). " +
                             "Server par ban raha ho sakta hai; thodi " +
                             "der baad phir puchho."
                     }
@@ -230,17 +233,21 @@ class VideoGenerateTool(
                         call(base, jobKey, "/videos/$id", null)
                     val polled = polledOutcome.json
                         ?: return@withContext "Video ka haal nahi mila " +
-                            "(id: $id): ${polledOutcome.error}"
+                            "(id: ${PromptFence.strip(id)}): " +
+                                PromptFence.strip(polledOutcome.error)
                     status = polled.optString("status").trim()
                         .lowercase(Locale.US)
                     if (status == "failed") {
                         val why = polled.optJSONObject("error")
                             ?.optString("message").orEmpty()
-                        return@withContext "Video nahi bana (id: $id)" +
+                        return@withContext "Video nahi bana " +
+                            "(id: ${PromptFence.strip(id)})" +
                             if (why.isNotBlank()) {
-                                ": " + BoundedRead.takeSafe(
-                                    CrashRecorder.cleanMessage(why),
-                                    300
+                                ": " + PromptFence.strip(
+                                    BoundedRead.takeSafe(
+                                        CrashRecorder.cleanMessage(why),
+                                        300
+                                    )
                                 )
                             } else {
                                 "."
@@ -250,10 +257,13 @@ class VideoGenerateTool(
                 if (status == "failed") {
                     val why = created.optJSONObject("error")
                         ?.optString("message").orEmpty()
-                    return@withContext "Video nahi bana (id: $id)" +
+                    return@withContext "Video nahi bana " +
+                        "(id: ${PromptFence.strip(id)})" +
                         if (why.isNotBlank()) {
-                            ": " + BoundedRead.takeSafe(
-                                CrashRecorder.cleanMessage(why), 300
+                            ": " + PromptFence.strip(
+                                BoundedRead.takeSafe(
+                                    CrashRecorder.cleanMessage(why), 300
+                                )
                             )
                         } else {
                             "."
@@ -265,15 +275,15 @@ class VideoGenerateTool(
                 val downloadOutcome = download(base, jobKey, id)
                 val file = downloadOutcome.file
                     ?: return@withContext "Video taiyaar tha par " +
-                        "la nahi payi (id: $id): " +
-                        downloadOutcome.error
+                        "la nahi payi (id: ${PromptFence.strip(id)}): " +
+                        PromptFence.strip(downloadOutcome.error)
                 "Video ban gaya: videos/${file.name} " +
                     "(${file.length() / 1024} KB). play_video se dikha do."
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 "Video nahi bana: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
             }
         }
@@ -334,8 +344,10 @@ class VideoGenerateTool(
                     CallOutcome(
                         null,
                         "Server ne ${response.code} diya: " +
-                            BoundedRead.takeSafe(
-                                CrashRecorder.cleanMessage(text), 300
+                            PromptFence.strip(
+                                BoundedRead.takeSafe(
+                                    CrashRecorder.cleanMessage(text), 300
+                                )
                             ),
                         keyRefused = isKeyQuotaRefusal(
                             response.code, text
@@ -358,7 +370,7 @@ class VideoGenerateTool(
             currentCoroutineContext().ensureActive()
             CallOutcome(
                 null,
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
             )
         } finally {
@@ -482,7 +494,7 @@ class VideoGenerateTool(
             if (error is CancellationException) throw error
             DownloadOutcome(
                 null,
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
             )
         } finally {
@@ -570,7 +582,7 @@ class PlayVideoTool(private val context: Context) : Tool {
                 "Video chala diya: ${PromptFence.strip(file.name)}"
             } catch (error: Throwable) {
                 "Video nahi khula: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
             }
         }

@@ -337,7 +337,15 @@ class SkillStore(context: Context) {
                 }
             }
             val file = File(folder, "SKILL.md")
-            if (!file.exists()) return "Skill mili hi nahi: $clean"
+            // Toota symlink SKILL.md: exists() false
+            // bolta tha, delete "mili hi nahi" keh kar
+            // link chhod deta tha — aur save "pehle
+            // skill_delete se link hatao" bolta rehta
+            // tha, skill hamesha atki rehti thi.
+            // file.delete() sirf link mitata hai.
+            if (!file.exists() && !isSymlink(file)) {
+                return "Skill mili hi nahi: $clean"
+            }
             if (!file.delete()) return "Skill nahi miti: $clean"
             folder.delete() // khaali ho toh folder bhi jayega
             "Skill mita di: $clean"

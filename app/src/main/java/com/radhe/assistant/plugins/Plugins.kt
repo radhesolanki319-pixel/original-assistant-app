@@ -131,7 +131,12 @@ object PluginStore {
                 return@mapNotNull null
             }
             val specFile = File(folder, "plugin.json")
-            if (!specFile.exists()) {
+            // Toota symlink plugin.json bhi toota hai,
+            // khaali folder nahi — exists() use gayab
+            // bolta tha aur neeche wali symlink jaanch
+            // tak baat pahunchti hi nahi thi, suchi use
+            // chup-chaap chhod deti thi.
+            if (!presentNoFollow(specFile)) {
                 return@mapNotNull null
             }
             try {
@@ -505,7 +510,7 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
                 }
             }
         } catch (error: Throwable) {
-            "Plugin nahi chala: ${error.message ?: error.javaClass.simpleName}"
+            "Plugin nahi chala: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
         }
     }
 
@@ -611,7 +616,7 @@ class PluginInstallTool(context: Context) : Tool {
             }
         } catch (error: Throwable) {
             return "Plugin laane me galti: " +
-                (error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(error.message ?: error.javaClass.simpleName)
         }
         val spec = PluginStore.parse(raw)
             ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
@@ -635,10 +640,10 @@ class PluginInstallTool(context: Context) : Tool {
         }
         collision.sameNameElsewhere.firstOrNull()?.let { folder ->
             return "'${spec.name}' naam ka plugin pehle se " +
-                "dusre folder ('$folder') me juda hai. Naya " +
+                "dusre folder ('${PromptFence.strip(folder)}') me juda hai. Naya " +
                 "jodne se woh chhupa reh jayega aur kaun sa " +
                 "chalega pakka nahi rahega, isliye nahi joda. " +
-                "Pehle plugin_remove se '$folder' hatao, " +
+                "Pehle plugin_remove se '${PromptFence.strip(folder)}' hatao, " +
                 "phir dobara jodo."
         }
         val old = collision.targetSpec
@@ -787,7 +792,7 @@ class PluginInstallTool(context: Context) : Tool {
             }
         } catch (error: Throwable) {
             "Plugin rakhne me galti: " +
-                (error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(error.message ?: error.javaClass.simpleName)
         }
     }
 }
@@ -834,7 +839,7 @@ class PluginRemoveTool(context: Context) : Tool {
             }
         } catch (error: Throwable) {
             "Plugin hatane me galti: " +
-                (error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(error.message ?: error.javaClass.simpleName)
         }
     }
 }

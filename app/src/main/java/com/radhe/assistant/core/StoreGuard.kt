@@ -37,7 +37,16 @@ object StoreGuard {
      * chali gayi) — naya store surakshit shuru ho sakta hai.
      */
     fun quarantine(file: File): Boolean = try {
-        if (!file.exists()) {
+        // Toota (dangling) symlink: exists() false bolta
+        // hai par link disk par hai. Use "file thi hi
+        // nahi" maan kar true lautane se caller bell me
+        // "kinare rakh diya" jhooth bolta tha, link wahi
+        // rehta tha, aur save par symlink jaanch wale
+        // store (goals/cron/memory) har baar atak jate
+        // the. Link bhi asal file ki tarah kinare jayega:
+        // rename sirf link hatata hai, uske paar ki file
+        // kabhi nahi chhuti.
+        if (!file.exists() && !isSymlink(file)) {
             true
         } else {
             val parent = file.parentFile
@@ -46,12 +55,16 @@ object StoreGuard {
             while (!moved && attempt < 5) {
                 val stamp = System.currentTimeMillis() + attempt
                 val aside = File(parent, file.name + ".corrupt-" + stamp)
-                if (!aside.exists()) {
+                // Kinare wali jagah par toota symlink pada
+                // ho toh exists() use bhi gayab bolta hai
+                // aur rename use kuchal deta — woh naam
+                // chhodo, agla lo.
+                if (!aside.exists() && !isSymlink(aside)) {
                     moved = file.renameTo(aside)
                 }
                 attempt++
             }
-            moved && !file.exists()
+            moved && !file.exists() && !isSymlink(file)
         }
     } catch (ignored: Throwable) {
         false

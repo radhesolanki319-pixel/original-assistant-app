@@ -28,7 +28,7 @@ object Diagnostics {
                     "✓ $label: ${block()}"
                 } catch (error: Throwable) {
                     "✗ $label: fail — " +
-                        (error.message ?: error.javaClass.simpleName)
+                        PromptFence.strip(error.message ?: error.javaClass.simpleName)
                 }
             )
         }
@@ -40,11 +40,12 @@ object Diagnostics {
             // (?key=… ya user:pass@) toh woh yaha se bahar
             // nahi jayega — sirf host + raasta dikhega.
             val url = safeUrlForReport(s.providerUrl)
-            "$url, prakar ${s.providerKind().label}"
+            "${PromptFence.strip(url)}, prakar ${s.providerKind().label}"
         }
         check("Model") {
-            app.settings.model.ifBlank { "(set nahi)" } +
-                ", chhota: ${app.settings.auxModelOrMain()}"
+            PromptFence.strip(app.settings.model.ifBlank { "(set nahi)" }) +
+                ", chhota: " +
+                PromptFence.strip(app.settings.auxModelOrMain())
         }
         check("API key") {
             if (app.settings.providerKind() ==
@@ -70,7 +71,8 @@ object Diagnostics {
                 val shown = if (count > 200) "200+" else "$count"
                 "✓ Baatcheet DB: $shown baatcheet rakhi hain"
             } catch (error: Throwable) {
-                "✗ Baatcheet DB: fail — ${error.message}"
+                "✗ Baatcheet DB: fail — " +
+                    PromptFence.strip(error.message ?: "")
             }
         )
         check("Yaad") {
@@ -155,6 +157,6 @@ class SelfTestTool(private val context: Context) : Tool {
     override suspend fun run(argsJson: String): String = try {
         Diagnostics.run(context)
     } catch (error: Throwable) {
-        "Jaanch fail hui: ${error.message ?: error.javaClass.simpleName}"
+        "Jaanch fail hui: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
     }
 }

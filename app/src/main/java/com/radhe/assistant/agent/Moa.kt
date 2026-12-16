@@ -1,6 +1,7 @@
 package com.radhe.assistant.agent
 
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
@@ -83,7 +84,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             throw error
         } catch (error: Throwable) {
             return "Modelon se puchna fail hua: " +
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         }
         val good = answers.filter { it.second.isNotBlank() }
@@ -91,7 +92,8 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             return "Kisi model ka jawab nahi aaya. Model naam Settings me jaancho."
         }
         if (good.size == 1) {
-            return "Sirf ek model (${good[0].first}) ka jawab aaya:\n" +
+            return "Sirf ek model (${PromptFence.strip(good[0].first)}) " +
+                "ka jawab aaya:\n" +
                 good[0].second.take(MAX_ANSWER_CHARS)
         }
         // Har model ko barabar hissa: pehle har jawab
@@ -106,7 +108,8 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             MAX_JOINED_CHARS / good.size.coerceAtLeast(1) - 64
         )
         val joined = good.joinToString("\n\n") { (model, text) ->
-            "--- Model: $model ---\n" + text.take(perModelCap)
+            "--- Model: ${PromptFence.strip(model)} ---\n" +
+                text.take(perModelCap)
         }
         val synthesis = synthesize(snap, question, joined)
         // Kuch model mare hon toh aadhi rai ko poori toli

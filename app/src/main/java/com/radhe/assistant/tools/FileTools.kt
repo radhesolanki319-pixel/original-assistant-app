@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
@@ -194,24 +195,24 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
         val dir = workspace.resolve(path)
-            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
-        if (!dir.exists()) return@withContext "Folder nahi mila: ${path.ifBlank { "." }}"
-        if (!dir.isDirectory) return@withContext "Yeh folder nahi, file hai: $path"
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+        if (!dir.exists()) return@withContext "Folder nahi mila: ${PromptFence.strip(path.ifBlank { "." })}"
+        if (!dir.isDirectory) return@withContext "Yeh folder nahi, file hai: ${PromptFence.strip(path)}"
         val entries = try {
             dir.listFiles()?.sortedWith(
                 compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }
             ) ?: emptyList()
         } catch (error: Throwable) {
-            return@withContext "Suchi nahi mili: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
+            return@withContext "Suchi nahi mili: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
         }
-        if (entries.isEmpty()) return@withContext "Folder khaali hai: ${path.ifBlank { "." }}"
+        if (entries.isEmpty()) return@withContext "Folder khaali hai: ${PromptFence.strip(path.ifBlank { "." })}"
         buildString {
-            append("Folder: ").append(path.ifBlank { "." }).append('\n')
+            append("Folder: ").append(PromptFence.strip(path.ifBlank { "." })).append('\n')
             for (entry in entries.take(MAX_LIST_ENTRIES)) {
                 if (entry.isDirectory) {
-                    append("[folder] ").append(entry.name).append("/\n")
+                    append("[folder] ").append(PromptFence.strip(entry.name)).append("/\n")
                 } else {
-                    append(entry.name).append(" (").append(entry.length()).append(" bytes)\n")
+                    append(PromptFence.strip(entry.name)).append(" (").append(entry.length()).append(" bytes)\n")
                 }
             }
             if (entries.size > MAX_LIST_ENTRIES) {
@@ -234,9 +235,9 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
         if (path.isBlank()) return@withContext "path khaali hai — kaunsi file padhu?"
         val file = workspace.resolve(path)
-            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
-        if (!file.exists()) return@withContext "File nahi mili: $path"
-        if (file.isDirectory) return@withContext "Yeh folder hai, file nahi: $path"
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+        if (!file.exists()) return@withContext "File nahi mili: ${PromptFence.strip(path)}"
+        if (file.isDirectory) return@withContext "Yeh folder hai, file nahi: ${PromptFence.strip(path)}"
         try {
             // Seema padhte samay: 40k akshar ke liye 256 KB
             // kaafi hai (sabse bhaari akshar 4 byte).
@@ -248,7 +249,7 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
                 text.ifEmpty { "[file khaali hai]" }
             }
         } catch (error: Throwable) {
-            "File nahi padh paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
+            "File nahi padh paya: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
         }
     }
 }
@@ -330,8 +331,8 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         val append = ToolArgs.bool(args, "append")
         if (path.isBlank()) return@withContext "path khaali hai — file kahan likhu?"
         val file = workspace.resolve(path)
-            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
-        if (file.isDirectory) return@withContext "Yeh folder hai, ispar nahi likh sakta: $path"
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+        if (file.isDirectory) return@withContext "Yeh folder hai, ispar nahi likh sakta: ${PromptFence.strip(path)}"
         if (content.length > MAX_WRITE_CHARS) {
             return@withContext "Content hadd se bada hai ($MAX_WRITE_CHARS akshar seema) — tukdo me likho."
         }
@@ -345,7 +346,7 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         synchronized(WorkspaceFileLock.lock) {
             try {
                 if (file.isDirectory) {
-                    return@withContext "Yeh folder hai, ispar nahi likh sakta: $path"
+                    return@withContext "Yeh folder hai, ispar nahi likh sakta: ${PromptFence.strip(path)}"
                 }
                 val nowBytes = if (append && file.isFile) {
                     file.length() + contentBytes
@@ -376,9 +377,9 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
                         throw error
                     }
                 }
-                "File likh di: ${workspace.relative(file)} (${file.length()} bytes)"
+                "File likh di: ${PromptFence.strip(workspace.relative(file))} (${file.length()} bytes)"
             } catch (error: Throwable) {
-                "File nahi likh paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
+                "File nahi likh paya: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
             }
         }
     }
@@ -479,39 +480,39 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
                     val link = linkFile(path)
                     when {
                         link == null ->
-                            "Link nahi mita (raasta badal gaya): $path"
+                            "Link nahi mita (raasta badal gaya): ${PromptFence.strip(path)}"
                         link.delete() ->
-                            "Sirf link mita diya: $path " +
+                            "Sirf link mita diya: ${PromptFence.strip(path)} " +
                                 "(asal file achhuti hai)"
-                        else -> "Link nahi mita: $path"
+                        else -> "Link nahi mita: ${PromptFence.strip(path)}"
                     }
                 } catch (error: Throwable) {
-                    "Link nahi mita paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
+                    "Link nahi mita paya: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
                 }
             }
         }
         // Link hai par parent bandish ke bahar — target
         // mitane wale raaste par kabhi nahi girenge.
         if (finalIsSymlink(path)) {
-            return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
+            return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
         }
         val file = workspace.resolve(path)
-            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
-        if (!file.exists()) return@withContext "File hai hi nahi: $path"
-        if (file.isDirectory) return@withContext "Folder mitana mana hai: $path"
+            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+        if (!file.exists()) return@withContext "File hai hi nahi: ${PromptFence.strip(path)}"
+        if (file.isDirectory) return@withContext "Folder mitana mana hai: ${PromptFence.strip(path)}"
         synchronized(WorkspaceFileLock.lock) {
             try {
                 if (!file.exists()) {
-                    "File hai hi nahi: $path"
+                    "File hai hi nahi: ${PromptFence.strip(path)}"
                 } else if (file.isDirectory) {
-                    "Folder mitana mana hai: $path"
+                    "Folder mitana mana hai: ${PromptFence.strip(path)}"
                 } else if (file.delete()) {
-                    "File mita di: $path"
+                    "File mita di: ${PromptFence.strip(path)}"
                 } else {
-                    "File nahi miti: $path"
+                    "File nahi miti: ${PromptFence.strip(path)}"
                 }
             } catch (error: Throwable) {
-                "File nahi mita paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
+                "File nahi mita paya: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
             }
         }
     }

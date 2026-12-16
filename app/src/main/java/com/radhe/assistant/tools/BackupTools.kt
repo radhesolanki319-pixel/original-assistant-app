@@ -948,7 +948,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                     } + "). Key/settings isme nahi hai."
             } catch (error: Throwable) {
                 "Backup nahi bana: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
             } finally {
                 ShellBackupGate.endBackupOrRestore()
             }
@@ -1002,7 +1002,7 @@ class BackupListTool(private val context: Context) : Tool {
                 }
             } catch (error: Throwable) {
                 "Suchi nahi mili: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
             }
         }
 }
@@ -1695,7 +1695,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 } catch (ignored: Throwable) {
                 }
                 "Restore nahi hua: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
             } finally {
                 ShellBackupGate.endBackupOrRestore()
             }

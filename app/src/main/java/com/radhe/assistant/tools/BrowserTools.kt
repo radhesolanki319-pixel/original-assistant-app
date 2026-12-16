@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.ui.BrowserActivity
@@ -195,8 +196,10 @@ object BrowserBridge {
             // na rahe, warna baad ka koi page use utha lega.
             pendingHost = ""
             return "Browser nahi khula: " +
-                com.radhe.assistant.core.CrashRecorder
-                    .cleanMessage(error.message)
+                PromptFence.strip(
+                    com.radhe.assistant.core.CrashRecorder
+                        .cleanMessage(error.message)
+                )
                     .ifBlank { error.javaClass.simpleName } + ". " +
                 "App saamne ho tabhi browser khul sakta hai."
         }
@@ -227,9 +230,11 @@ object BrowserBridge {
             "(pata chhupa hai)"
         }
         return "Browser me khula hai: " +
-            SecretGuard.scrub(
-                currentTitle.take(200).ifBlank { "(bina naam)" }
-            ) + " — $safeUrl"
+            PromptFence.strip(
+                SecretGuard.scrub(
+                    currentTitle.take(200).ifBlank { "(bina naam)" }
+                )
+            ) + " — ${PromptFence.strip(safeUrl)}"
     }
 
     /**
@@ -274,7 +279,11 @@ object BrowserBridge {
         // Kuch click page nahi badalte (menu khulna aadi) — chhota intezaar.
         withTimeoutOrNull(CLICK_LOAD_TIMEOUT_MS) { waiter.await() }
         if (loadWaiter === waiter) loadWaiter = null
-        return if (currentUrl != before) "$clicked\n" + describe() else clicked
+        return if (currentUrl != before) {
+            PromptFence.strip(clicked) + "\n" + describe()
+        } else {
+            PromptFence.strip(clicked)
+        }
     }
 
     suspend fun goBack(): String {

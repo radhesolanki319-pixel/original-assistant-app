@@ -3,6 +3,7 @@ package com.radhe.assistant.agent
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
@@ -132,7 +133,7 @@ class DelegateTaskTool(
             throw error
         } catch (error: Throwable) {
             return "Subagent fail hua: " +
-                CrashRecorder.cleanMessage(error.message)
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         } finally {
             subagentDepth.set(0)
@@ -287,7 +288,7 @@ class DelegateTaskTool(
         resultCap: Int = MAX_TOOL_RESULT_CHARS
     ): String {
         val tool = tools.firstOrNull { it.name == name }
-            ?: return "Tool '$name' subagent ke liye uplabdh nahi hai."
+            ?: return "Tool '${PromptFence.strip(name)}' subagent ke liye uplabdh nahi hai."
         var prepared: com.radhe.assistant.tools.PreparedApproval? =
             null
         // Taiyaari ki safai har raaste par (main loop
@@ -377,8 +378,8 @@ class DelegateTaskTool(
             throw error
         } catch (error: Throwable) {
             discardQuietly()
-            "Tool '$name' fail hua: " +
-                CrashRecorder.cleanMessage(error.message)
+            "Tool '${PromptFence.strip(name)}' fail hua: " +
+                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         }
     }

@@ -205,7 +205,7 @@ class MemoryFiles(context: Context) {
             "Yaad me rakh liya."
         } catch (error: Throwable) {
             "Yaad me nahi rakh paya: " +
-                    CrashRecorder.cleanMessage(error.message)
+                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
         } }
     }
