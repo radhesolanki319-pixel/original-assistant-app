@@ -95,9 +95,15 @@ object GoogleLogin {
         "http://localhost:51121/oauth-callback"
     private const val CALLBACK_PORT = 51121
 
-    // Code Assist backend in header par sakht hai —
-    // jaanche hue (probed) mulya hi bhejo.
-    const val USER_AGENT = "antigravity/1.11.5 windows/amd64"
+    // Code Assist backend in header par sakht hai.
+    // 1.11.5 par Google ne rok laga di hai — phone par
+    // 2026-12-16 ko seedha "This version of Antigravity
+    // is no longer supported." jawab aaya. Isliye taaza
+    // Antigravity App version (2.41.1, 2026-12-15)
+    // bhejo. Phone par asal jawab se pushti baki hai;
+    // Google phir roke toh JennaPersona wali line
+    // angrezi galti ko chat me aane nahi degi.
+    const val USER_AGENT = "antigravity/2.41.1 windows/amd64"
     const val API_CLIENT =
         "google-cloud-sdk vscode_cloudshelleditor/0.1"
     const val CLIENT_METADATA =

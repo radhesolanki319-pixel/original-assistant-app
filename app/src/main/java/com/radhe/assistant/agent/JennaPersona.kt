@@ -513,6 +513,21 @@ object JennaPersona {
     }
 
     fun cleanForChat(text: String): String {
+        // Provider kabhi galti ko safal jawab bana kar
+        // bhej deta hai (phone screenshot 2026-12-16:
+        // "This version of Antigravity is no longer
+        // supported." seedha Jenna ke bubble me aaya).
+        // Aisi pehchani hui angrezi rok-line jawab nahi
+        // hai — Jenna ki boli wali line hi jayegi.
+        val lowerText = text.lowercase()
+        if ("antigravity" in lowerText &&
+            "no longer supported" in lowerText
+        ) {
+            return "arre, mera purana raasta udhar se " +
+                "band ho gaya hai 🥺 Settings me Google " +
+                "Gemini wali key Save kar do na, phir " +
+                "main asal jawab dungi 😊"
+        }
         // Soch wala hissa chat me kabhi nahi: kuch model
         // <think>...</think> ke andar ki soch jawab ke saath
         // bhej dete hain (band na ho toh aakhir tak soch hi
@@ -3341,6 +3356,23 @@ object JennaPersona {
             // bani hui aati hai — wahi rakho.
             "tasveer" in wajah && "settings" in wajah ->
                 (rawMessage ?: "").trim()
+            // Key ka quota/key atka aur dusra raasta
+            // (Google login) setup hi nahi — ishara do
+            // ki login kar lo, fir quota full hone par
+            // dusra raasta apne aap chalega.
+            "quota-login-hint" in wajah ->
+                "arre, udhar ka quota ruk gaya hai 🥺 " +
+                    "Settings me Google Gemini khol kar " +
+                    "Login with Google kar lo na, fir " +
+                    "quota full hone par dusra raasta " +
+                    "apne aap chal jayega 😊"
+            // Purane Antigravity version par Google ki
+            // rok — angrezi line kabhi chat me nahi.
+            "no longer supported" in wajah ->
+                "arre, mera purana raasta udhar se band " +
+                    "ho gaya hai 🥺 Settings me Google " +
+                    "Gemini wali key Save kar do na, phir " +
+                    "main asal jawab dungi 😊"
             "google-login" in wajah ||
                 "unsupported_client" in wajah ->
                 "arre, mera Google login purana pad gaya " +

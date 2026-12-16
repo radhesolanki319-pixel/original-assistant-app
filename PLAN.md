@@ -11100,3 +11100,37 @@ ho toh purana hatana padega, data (chat/yaad/key)
 jayega, naye me key/Google login dobara; chalti
 Jenna tab tak waisi hi. Yeh §252-§254 fix agle
 bade build me jayenge.
+
+## 255. Antigravity purana-version rok + angrezi leak band (2026-12-16 shaam)
+
+§254 wala WAITING_USER ab purana hai: user ne
+Antigravity keystore file bhej di, v162 usi mohar se
+re-sign hokar phone par purane Jenna ke upar install
+ho gaya, chat bachi, nakhre wale asal jawab aaye
+(screenshot 2026-12-16 ~17:28 IST). Uske baad quota
+line aur phir raw angrezi "This version of
+Antigravity is no longer supported." Jenna ke bubble
+me aaya.
+
+Wajah pakki: GoogleLogin USER_AGENT
+"antigravity/1.11.5" par Google ne server-side rok
+laga di hai. Sudhaar:
+- USER_AGENT taaza Antigravity App version
+  2.41.1 (2026-12-15) par. Phone par asal jawab se
+  pushti baki — Google phir roke toh key wala raasta
+  hi pakka hai, daawa mat karo ki login raasta chal
+  gaya.
+- JennaPersona.cleanForChat: provider galti ko safal
+  jawab bana kar bheje toh pehchani hui
+  "antigravity ... no longer supported" line Jenna
+  ki boli wali line se badal jayegi, angrezi chat me
+  nahi jayegi.
+- JennaPersona.errorLine: wahi rok galti ke roop me
+  aaye toh bhi wahi Jenna-boli line.
+
+Jaanch: saari 93 Kotlin file standalone kotlinc
+compile exit 0, error 0, git diff --check saaf.
+Push/APK nahi — §252-§255 fix ek agle bade build me,
+usi Antigravity mohar se sign karke, taaki seedha
+upar install ho aur data bache. Keystore password
+chat me aaya tha, kahin record nahi hai.
