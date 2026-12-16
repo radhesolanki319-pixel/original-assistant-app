@@ -569,12 +569,9 @@ class ChatActivity : Activity() {
                     input.setSelection(input.text.length)
                 }
             } else if (listen) {
-                // Mic sirf apne raaste se khulega. Launcher
-                // shortcut (ACTION_VIEW, user ka apna tap) bhi
-                // chalega — mic screen dikhai deti hai, chhupa
-                // recording kabhi nahi. Bahar ki app ka seedha
-                // extra mic nahi kholega.
-                if (trusted || intent.action == Intent.ACTION_VIEW) {
+                // Mic sirf apne token wale raaste se
+                // khulega — ACTION_VIEW nakli ban sakta hai.
+                if (trusted) {
                     // "Haan, bolo" ki awaaz ka chhota viram.
                     input.postDelayed({ startListening() }, 900L)
                 } else {

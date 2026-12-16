@@ -107,8 +107,35 @@ private suspend fun streamWithKeyPoolOnce(
                     throw error
                 }
                 // Key ki galti: agli backup key, isi par
-                // dobara koshish bekaar hai.
-                if (isKeyProblem(message)) break
+                // dobara koshish bekaar hai. Par aakhri/
+                // akeli key par bheed (429) ho toh asal
+                // chat wala jaal yaha bhi: server ke kahe
+                // samay (<=20s) ruk kar isi key par dobara
+                // — pehle aux/subagent/MoA chhote 429 par
+                // turant marte the, Google-login par backup
+                // key hoti hi nahi.
+                if (isKeyProblem(message)) {
+                    val rateLimit = listOf(
+                        "http 429", "resource_exhausted",
+                        "rate_limit", "rate limit",
+                        "too many requests"
+                    ).any { it in message }
+                    if (!rateLimit ||
+                        keyIndex != keys.lastIndex ||
+                        attempt > 2
+                    ) break
+                    val serverWait = retryAfterSeconds(message)
+                    if (serverWait != null && serverWait > 20) {
+                        throw error
+                    }
+                    delay(
+                        maxOf(
+                            if (attempt == 1) 2_000L else 5_000L,
+                            (serverWait ?: 0) * 1_000L
+                        )
+                    )
+                    continue
+                }
                 // Server bheed/network: isi key par 2 baar
                 // aur, phir haar (backup key server ki
                 // gadbad ka ilaaj nahi hai).
@@ -121,7 +148,20 @@ private suspend fun streamWithKeyPoolOnce(
                     "internal error"
                 ).any { it in message }
                 if (!retryable) throw error
-                delay(if (attempt == 1) 2_000L else 5_000L)
+                // 503/529 par bhi server ka rukne ka samay
+                // maano — usse pehle dobara call wahi
+                // bheed phir layegi; 20s se zyada rukna
+                // peeche wale kaam ko phansa dega.
+                val serverWait = retryAfterSeconds(message)
+                if (serverWait != null && serverWait > 20) {
+                    throw error
+                }
+                delay(
+                    maxOf(
+                        if (attempt == 1) 2_000L else 5_000L,
+                        (serverWait ?: 0) * 1_000L
+                    )
+                )
             }
         }
         // Agli key hai hi nahi toh aakhri galti hi jawab hai.
@@ -181,5 +221,6 @@ private fun isKeyProblem(lowerMessage: String): Boolean =
         "api_key_expired", "permission_denied",
         "permission denied", "authentication_error",
         "insufficient_quota", "billing",
-        "resource_exhausted", "quota"
+        "resource_exhausted", "quota", "rate_limit",
+        "rate limit", "too many requests"
     ).any { it in lowerMessage }

@@ -10335,3 +10335,61 @@ cron/proactive asal text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§241 fix agle bade
 build me jayenge.
+
+## 242. 429 retry-after sab raaston par + mic nakli-intent band + login loopback mazboot (2026-12-16 11:33 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do audit agent
+(ModelFallback/provider + manifest/gateway) lagaye,
+pakke bug code se jaanch kar theek kiye. §241 ka
+ModelFallback 429 point band.
+
+- **Aakhri key par 429 ruk-kar-dobara:** peeche wali
+  call (aux/subagent/MoA/plan) chhote 429 par turant
+  marti thi; Google-login par backup key hoti hi nahi.
+  Ab asal chat wala jaal: server wait <=20s ruk kar
+  isi key par dobara (max 2), >20s par haar; backup
+  ho toh turant agli key waisa hi. 503/529 par bhi
+  server wait maana jata hai.
+- **rate_limit pehchan:** HTTP 200 ke andar aaya
+  rate_limit/rate limit/too many requests ab backup
+  rotation + last-key retry dono me ginna hai (pehle
+  user ko "bheed hai" milta tha par backup aazmaya
+  hi nahi gaya tha).
+- **Tool-only stream ki asal galti bachi:** teeno
+  client beech-stream error ko phenk kar network
+  galti bana dete the — quota/429 par backup key
+  kabhi nahi ghumti thi. Ab asal server wajah wahi
+  jati hai.
+- **Retry-After date roop:** HTTP-date (RFC 9110) aur
+  fractional/bada second bhi parse hota hai; body ka
+  retry_after: 29.5 bhi.
+- **Mic nakli intent band:** koi bhi app ACTION_VIEW
+  + wake_listen extra bhej kar mic khulwa sakti thi
+  (suna hua seedha command banta tha). Ab mic sirf
+  apne token wale raaste (widget/wake word) se;
+  launcher shortcut sirf app kholega, mic tap se.
+- **Google login loopback:** ek hi accept tha — dusri
+  local app pehle jud kar kachra bhej de toh login
+  mar jata tha, line bina-seema thi. Ab state na
+  mile toh agla judav, deadline 180s, line 8k seema.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava jar) compile — exit 0, error 0, 908 classes,
+sirf purani warnings. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): GoogleLogin
+wait me cancellation (poll delay/ensureActive +
+call-cancel), signing chaabi public repo (user
+faisla), screen session+overlay design (user faisla
++ phone proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§242 fix agle bade
+build me jayenge.

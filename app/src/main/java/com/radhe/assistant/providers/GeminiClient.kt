@@ -258,6 +258,7 @@ class GeminiClient(
         // Stream kata / error aaya toh aage ke tool call
         // chhoote ho sakte hain — aadhi yojana nahi chalegi.
         var streamCut = false
+        var serverError: String? = null
         // Antim nishan: finishReason (ya [DONE]). Dono ke
         // bina EOF ho toh jawab aadha hai, pura nahi.
         var sawDone = false
@@ -326,6 +327,9 @@ class GeminiClient(
                 if (text.isEmpty() && toolCalls.isEmpty()) {
                     throw ModelCallException("Server galti: $message")
                 }
+                // Asal wajah bacha rakho (sirf tool aaya
+                // ho toh neeche yahi jayegi).
+                serverError = message
                 streamCut = true
             }
             if (streamCut) break
@@ -556,6 +560,9 @@ class GeminiClient(
             val hadTools = toolCalls.isNotEmpty()
             toolCalls.clear()
             if (hadTools && text.isEmpty()) {
+                serverError?.let {
+                    throw ModelCallException("Server galti: $it")
+                }
                 throw ModelCallException(
                     "Network galti: stream beech me kat gaya, " +
                         "aadha tool kaam nahi chalaya gaya"

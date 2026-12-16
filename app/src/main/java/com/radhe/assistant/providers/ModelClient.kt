@@ -407,7 +407,11 @@ object ProviderErrorText {
                         val value = (source[field]
                             as? JsonPrimitive)?.contentOrNull
                         retryAfter = parseRetryDelay(value)
-                            ?: value?.trim()?.toIntOrNull()
+                            ?: value?.trim()?.toDoubleOrNull()
+                                ?.takeIf { it >= 0 }
+                                ?.let {
+                                    kotlin.math.ceil(it).toInt()
+                                }
                         if (retryAfter != null) break
                     }
                     if (retryAfter != null) break
@@ -474,9 +478,28 @@ fun httpErrorMessage(
     val base = "Server galti HTTP $code: " +
         ProviderErrorText.extract(preview)
     if ("retry-after:" in base) return base
-    val seconds = retryAfterHeader?.trim()?.toIntOrNull()
-        ?.coerceIn(0, 3600) ?: return base
-    return base + " [retry-after:${seconds}s]"
+    // Retry-After ke dono roop: second (29 / 29.5 / bada
+    // ank) aur HTTP-date (RFC 9110, CDN/proxy bhej sakte
+    // hain) — pehle date roop chup-chaap gir jata tha aur
+    // dobara call server ke kahe samay se pehle jaati thi.
+    val raw = retryAfterHeader?.trim().orEmpty()
+    val seconds = raw.toDoubleOrNull()
+        ?.takeIf { it >= 0 }
+        ?.let { kotlin.math.ceil(it).toLong() }
+        ?: try {
+            val whenMs = java.time.ZonedDateTime.parse(
+                raw,
+                java.time.format.DateTimeFormatter
+                    .RFC_1123_DATE_TIME
+            ).toInstant().toEpochMilli()
+            val diffMs = whenMs - System.currentTimeMillis()
+            if (diffMs <= 0) 0L
+            else (diffMs + 999) / 1000
+        } catch (ignored: Throwable) {
+            null
+        }
+    val capped = seconds?.coerceIn(0L, 3600L) ?: return base
+    return base + " [retry-after:${capped}s]"
 }
 
 /** Taiyaar provider profile — Settings me ek tap me bharne ke liye. */

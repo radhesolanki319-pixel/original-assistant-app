@@ -248,6 +248,7 @@ class OpenAiClient : ModelClient {
         // Stream beech me kata / server error aaya toh tool
         // maang aadhi ho sakti hai — woh kabhi nahi chalegi.
         var streamCut = false
+        var serverError: String? = null
         // Antim nishan: [DONE] ya finish_reason. Dono ke
         // bina stream band ho (EOF) toh jawab aadha hai —
         // pehle woh pura maan liya jata tha, aadhi tool
@@ -318,6 +319,11 @@ class OpenAiClient : ModelClient {
                 }
                 // Error ke baad aayi tool maang poori maanna
                 // surakshit nahi — text rakho, tool chhodo.
+                // Asal wajah bacha rakho: sirf tool aaya ho
+                // toh neeche yahi galti jayegi, warna quota/
+                // 429 network galti bankar backup key kabhi
+                // aazmayi hi nahi jati thi.
+                serverError = message
                 streamCut = true
             }
             if (streamCut) break
@@ -574,6 +580,9 @@ class OpenAiClient : ModelClient {
             val hadTools = toolCalls.isNotEmpty()
             toolCalls.clear()
             if (hadTools && text.isEmpty() && reasoning.isBlank()) {
+                serverError?.let {
+                    throw ModelCallException("Server galti: $it")
+                }
                 throw ModelCallException(
                     "Network galti: stream beech me kat gaya, " +
                         "aadha tool kaam nahi chalaya gaya"

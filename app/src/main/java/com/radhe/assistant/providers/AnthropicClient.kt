@@ -148,6 +148,7 @@ class AnthropicClient : ModelClient {
         // Stream kata / error aaya toh tool block aadha ho
         // sakta hai — woh kabhi nahi chalega.
         var streamCut = false
+        var serverError: String? = null
         // Antim nishan: message_stop ya stop_reason. Dono
         // ke bina EOF ho toh jawab aadha hai, pura nahi.
         var sawStop = false
@@ -353,6 +354,9 @@ class AnthropicClient : ModelClient {
                     if (text.isEmpty() && toolBlocks.isEmpty()) {
                         throw ModelCallException("Server galti: $message")
                     }
+                    // Asal wajah bacha rakho (sirf tool aaya
+                    // ho toh neeche yahi jayegi).
+                    serverError = message
                     streamCut = true
                 }
             }
@@ -480,6 +484,9 @@ class AnthropicClient : ModelClient {
                         "context_length_exceeded: baat " +
                             "bahut lambi ho gayi"
                     )
+                }
+                serverError?.let {
+                    throw ModelCallException("Server galti: $it")
                 }
                 throw ModelCallException(
                     "Network galti: stream beech me kat gaya, " +

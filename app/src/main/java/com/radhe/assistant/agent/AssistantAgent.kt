@@ -1430,7 +1430,8 @@ class AssistantAgent(
                     // Beech-stream error event me HTTP code
                     // hota hi nahi, sirf status aata hai —
                     // quota waha bhi backup key ka kaam hai.
-                    "resource_exhausted", "quota"
+                    "resource_exhausted", "quota", "rate_limit",
+                    "rate limit", "too many requests"
                 ).any { it in m }
             }
             if (streamedAny || !keyProblem(error) || pool.isEmpty()) {
@@ -1512,6 +1513,10 @@ class AssistantAgent(
                                 // Beech-stream quota error me
                                 // HTTP code nahi hota.
                                 "resource_exhausted" in
+                                lowerRetry ||
+                                "rate_limit" in lowerRetry ||
+                                "rate limit" in lowerRetry ||
+                                "too many requests" in
                                 lowerRetry)) ||
                         // 529 overloaded (Anthropic) aur 408
                         // timeout bhi wahi bheed/gadbad hai —

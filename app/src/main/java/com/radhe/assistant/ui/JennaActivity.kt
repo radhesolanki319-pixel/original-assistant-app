@@ -431,11 +431,13 @@ class JennaActivity : Activity() {
                     pendingDraft = command.trim().take(8_000)
                 !prefill.isNullOrBlank() ->
                     pendingDraft = prefill.trim().take(8_000)
-                // Mic sirf apne raaste (widget/wake, token wala)
-                // ya launcher shortcut (ACTION_VIEW, user ka
-                // apna tap) se khulega. Ajnabi extra se nahi.
-                listen && (trusted ||
-                    intent.action == Intent.ACTION_VIEW) ->
+                // Mic sirf apne token wale raaste (widget/
+                // wake word) se khulega. ACTION_VIEW wala
+                // launcher shortcut koi bhi app nakli bana
+                // sakti hai (action+extra dono jaane hue) —
+                // usse mic apne aap nahi khulega, shortcut
+                // sirf app kholega, mic user ke tap se.
+                listen && trusted ->
                     pendingListen = true
             }
         } catch (ignored: Throwable) {

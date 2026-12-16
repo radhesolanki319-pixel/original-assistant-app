@@ -211,53 +211,100 @@ object GoogleLogin {
         }
     }
 
-    /** Loopback par Google ka code pakdo; state jaancho. */
+    /** Loopback par Google ka code pakdo; state jaancho.
+     *  Ek hi accept par rukna nahi: login khidki me koi
+     *  dusri local app pehle jud kar kachra bhej de toh
+     *  asal callback bhi mar jata tha. State na mile toh
+     *  woh judav chhod kar deadline tak agla intezaar;
+     *  line seema-band (bina-seema line yaad bhar sakti
+     *  thi). State+PKCE jaal waisa hi — nakli code kabhi
+     *  kaam ka nahi banta. */
     private fun awaitCallback(
         server: ServerSocket,
         expectedState: String
     ): String {
-        server.accept().use { socket ->
-            socket.soTimeout = 30_000
-            val reader = BufferedReader(
-                InputStreamReader(socket.getInputStream())
-            )
-            val requestLine = reader.readLine().orEmpty()
-            // Baaki header padh kar chhod do (seema-band).
-            var guard = 0
-            while (guard++ < 50) {
-                val line = reader.readLine() ?: break
-                if (line.isEmpty()) break
+        val deadline = System.currentTimeMillis() + 180_000L
+        while (true) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) {
+                throw IllegalStateException("login-timeout")
             }
-            val target = requestLine.split(' ')
-                .getOrNull(1).orEmpty()
-            val uri = Uri.parse("http://localhost$target")
-            val code = uri.getQueryParameter("code").orEmpty()
-            val state = uri.getQueryParameter("state").orEmpty()
-            val ok = code.isNotBlank() && state == expectedState
-            val page = if (ok) {
-                "<html><body style=\"font-family:sans-serif;" +
-                    "text-align:center;padding:40px\">" +
-                    "<h2>Ho gaya 😊</h2><p>Jenna par wapas " +
-                    "jao, login lag gaya hai.</p></body></html>"
-            } else {
-                "<html><body style=\"font-family:sans-serif;" +
-                    "text-align:center;padding:40px\">" +
-                    "<h2>Login nahi hua 🥺</h2><p>Jenna par " +
-                    "wapas jaakar phir try karo.</p></body></html>"
+            server.soTimeout = remaining.coerceAtMost(180_000L)
+                .toInt()
+            val socket = server.accept()
+            try {
+                socket.soTimeout = 30_000
+                val reader = BufferedReader(
+                    InputStreamReader(socket.getInputStream())
+                )
+                val requestLine = readLineCapped(reader, 8_192)
+                    .orEmpty()
+                var guard = 0
+                while (guard++ < 50) {
+                    val line = readLineCapped(reader, 8_192)
+                        ?: break
+                    if (line.isEmpty()) break
+                }
+                val target = requestLine.split(' ')
+                    .getOrNull(1).orEmpty()
+                val uri = Uri.parse("http://localhost$target")
+                val code = uri.getQueryParameter("code").orEmpty()
+                val state = uri.getQueryParameter("state").orEmpty()
+                val ok = code.isNotBlank() &&
+                    state == expectedState
+                if (state != expectedState) {
+                    // Kachra/nakli judav — asal callback
+                    // ka intezaar jaari rakho, nakli code
+                    // login bhi nahi marega.
+                    continue
+                }
+                val page = if (ok) {
+                    "<html><body style=\"font-family:sans-serif;" +
+                        "text-align:center;padding:40px\">" +
+                        "<h2>Ho gaya 😊</h2><p>Jenna par wapas " +
+                        "jao, login lag gaya hai.</p></body></html>"
+                } else {
+                    "<html><body style=\"font-family:sans-serif;" +
+                        "text-align:center;padding:40px\">" +
+                        "<h2>Login nahi hua 🥺</h2><p>Jenna par " +
+                        "wapas jaakar phir try karo.</p></body></html>"
+                }
+                val bytes = page.toByteArray(Charsets.UTF_8)
+                val out = socket.getOutputStream()
+                out.write(
+                    ("HTTP/1.1 200 OK\r\nContent-Type: " +
+                        "text/html; charset=utf-8\r\n" +
+                        "Content-Length: ${bytes.size}\r\n" +
+                        "Connection: close\r\n\r\n")
+                        .toByteArray(Charsets.UTF_8)
+                )
+                out.write(bytes)
+                out.flush()
+                if (!ok) throw IllegalStateException("login-code")
+                return code
+            } finally {
+                try { socket.close() } catch (ignored: Throwable) {}
             }
-            val bytes = page.toByteArray(Charsets.UTF_8)
-            val out = socket.getOutputStream()
-            out.write(
-                ("HTTP/1.1 200 OK\r\nContent-Type: " +
-                    "text/html; charset=utf-8\r\n" +
-                    "Content-Length: ${bytes.size}\r\n" +
-                    "Connection: close\r\n\r\n")
-                    .toByteArray(Charsets.UTF_8)
-            )
-            out.write(bytes)
-            out.flush()
-            if (!ok) throw IllegalStateException("login-code")
-            return code
+        }
+    }
+
+    /** Seema-band line: seema paar par baaki line padh
+     *  kar chhod do, yaad me sirf seema tak rakho. */
+    private fun readLineCapped(
+        reader: BufferedReader,
+        cap: Int
+    ): String? {
+        val builder = StringBuilder()
+        while (true) {
+            val ch = reader.read()
+            if (ch < 0) {
+                return if (builder.isEmpty()) null
+                else builder.toString()
+            }
+            if (ch == '\n'.code) {
+                return builder.toString().trimEnd('\r')
+            }
+            if (builder.length < cap) builder.append(ch.toChar())
         }
     }
 
