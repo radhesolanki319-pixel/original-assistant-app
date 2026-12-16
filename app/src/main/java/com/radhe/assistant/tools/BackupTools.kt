@@ -652,7 +652,8 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 fun atomicCopy(
                     from: File,
                     to: File,
-                    rootPath: String
+                    rootPath: String,
+                    protectedRoot: String? = null
                 ): Boolean {
                     var tmpFile: File? = null
                     return try {
@@ -681,12 +682,37 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         ) {
                             return false
                         }
+                        // Bacha hua hissa (workspace/backups)
+                        // symlink alias se bhi nahi chhuega:
+                        // entry "workspace/link/x.zip" staging
+                        // ki backups-rok se bach jata tha, par
+                        // link backups ki taraf ho toh restore
+                        // asal backup file kuchal deta tha.
+                        // Asal (canonical) raasta hi jaancho,
+                        // mkdirs se pehle bhi — warna alias ke
+                        // paar backups me folder ban jata.
+                        if (protectedRoot != null &&
+                            (existingPath == protectedRoot ||
+                                existingPath.startsWith(
+                                    protectedRoot + File.separator
+                                ))
+                        ) {
+                            return false
+                        }
                         parent.mkdirs()
                         val realParent = parent.canonicalFile
                         if (realParent.path != rootPath &&
                             !realParent.path.startsWith(
                                 rootPath + File.separator
                             )
+                        ) {
+                            return false
+                        }
+                        if (protectedRoot != null &&
+                            (realParent.path == protectedRoot ||
+                                realParent.path.startsWith(
+                                    protectedRoot + File.separator
+                                ))
                         ) {
                             return false
                         }
@@ -726,12 +752,19 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             var bad = 0
                             val workspaceRoot =
                                 filesRoot + File.separator + "workspace"
+                            // Backups ka asal raasta — woh khud
+                            // symlink ho toh bhi usi jagah ki
+                            // hifazat hogi jahan backup rehte hain.
+                            val backupsRoot = File(
+                                workspaceRoot, "backups"
+                            ).canonicalPath
                             fresh.walkTopDown().filter { it.isFile }
                                 .forEach { file ->
                                     val rel = file.relativeTo(fresh).path
                                     if (!atomicCopy(
                                             file, File(live, rel),
-                                            workspaceRoot
+                                            workspaceRoot,
+                                            protectedRoot = backupsRoot
                                         )
                                     ) {
                                         bad++

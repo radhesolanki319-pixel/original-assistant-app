@@ -10640,3 +10640,49 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§246 fix agle bade
 build me jayenge.
+
+## 247. Plugin/skill symlink jaal + restore backups alias band (2026-12-16 14:03 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do fix agent
+lagaye, pakke bug code se jaanch kar theek kiye.
+§246 ka Plugins point band.
+
+- **Plugin delete symlink ke paar nahi:** plugin_remove
+  ka deleteRecursively symlink folder ke andar ghus kar
+  bahar ka data mita deta tha (chala kar sabit). Ab
+  deleteTreeNoFollow — folder symlink ho toh sirf link,
+  root symlink ho toh saaf mana. list/installCollision
+  bahar ka plugin.json nahi padhte; install manzil/root
+  symlink par mana, likhne ke thik pehle LOCK ke andar
+  dobara jaanch (anumati ke beech symlink bana ho toh
+  bhi bahar likhai nahi).
+- **Skill delete wahi jaal:** skill folder symlink ho
+  toh bahar wale folder ka SKILL.md mit jata tha. Ab
+  sirf link mit-ta hai, root symlink par mana.
+- **Restore backups alias bypass band:** rok sirf naam
+  par thi — workspace me link->backups symlink + zip
+  entry workspace/link/backup-x.zip asal backup file
+  kuchal deta tha. Ab atomicCopy canonical protected
+  raasta jaanchta hai (mkdirs se pehle aur baad dono).
+  PowerTools search aur backup_create canonical jaanch
+  se pehle se surakshit mile, code nahi badla.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, 917 classes, sirf purani
+warnings. Saaf key grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): SkillStore
+read/save/list symlink-jaal, signing chaabi public
+repo (user faisla), screen session+overlay design
+(user faisla + phone proof), Library delete/rename
+(user faisla), notification shade me cron/proactive
+asal text (user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§247 fix agle bade
+build me jayenge.

@@ -44,6 +44,10 @@ import java.util.concurrent.TimeUnit
  *   seema-band. Toota plugin chup-chaap chhod diya jata hai,
  *   app kabhi nahi girti. Startup par kuch nahi padha jata —
  *   suchi pehle message par banti hai.
+ * - Symlink ke paar kabhi nahi: plugins folder, plugin
+ *   folder ya plugin.json symlink ho toh bahar ka plugin
+ *   na padha jayega, na bahar likha/mitaya jayega — hatane
+ *   par sirf link mit-ta hai, target chhua nahi jata.
  */
 
 data class PluginToolSpec(
@@ -77,9 +81,17 @@ object PluginStore {
         File(context.applicationContext.filesDir, "plugins")
 
     /** Saare sahi plugin — toote wale chhod diye jate hain. */
-    fun list(context: Context): List<PluginSpec> = try {
+    fun list(context: Context): List<PluginSpec> {
+        return try {
         val root = dir(context)
-        val folders = root.listFiles { file -> file.isDirectory }
+        // Root hi symlink ho toh saare plugin bahar ke
+        // honge — ek bhi nahi padhenge.
+        if (isSymlink(root)) return emptyList()
+        val folders = root.listFiles { file ->
+            // Symlink folder ke paar ka plugin.json nahi
+            // padhna — woh plugins folder ke bahar hai.
+            file.isDirectory && !isSymlink(file)
+        }
             ?.sortedBy { it.name }
             .orEmpty()
         // Seema sahi pluginon par hai, folderon par nahi:
@@ -89,16 +101,21 @@ object PluginStore {
         folders.take(MAX_SCAN_FOLDERS).mapNotNull { folder ->
             try {
                 val specFile = File(folder, "plugin.json")
+                // plugin.json symlink ho toh bahar ki file
+                // padhna mana hai.
                 // Badi file memory me laane se pehle hi mana —
                 // parse ki 64k seema padhne ke baad lagti thi.
-                if (specFile.length() > 262_144L) null
+                if (isSymlink(specFile) ||
+                    specFile.length() > 262_144L
+                ) null
                 else parse(BoundedRead.fileText(specFile, 262_144))
             } catch (ignored: Throwable) {
                 null
             }
         }.distinctBy { it.name }.take(MAX_PLUGINS)
-    } catch (ignored: Throwable) {
-        emptyList()
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
     }
 
     /** Ek plugin.json ka text jaancho; galat ho toh null. */
@@ -194,6 +211,17 @@ object PluginStore {
         name: String
     ): InstallCollision {
         val root = dir(context)
+        // Root symlink ho toh manzil bahar hai — takraav
+        // wali haalat do taaki install aage na badhe, aur
+        // bahar ka kuch padha bhi na jaye.
+        if (isSymlink(root)) {
+            return InstallCollision(
+                sameNameElsewhere = emptyList(),
+                targetSpec = null,
+                targetHasFile = true,
+                fingerprint = mapOf(name to "<symlink-root>")
+            )
+        }
         val scanned = root.listFiles { file -> file.isDirectory }
             ?.sortedBy { it.name }
             .orEmpty()
@@ -212,6 +240,20 @@ object PluginStore {
         val fingerprint = mutableMapOf<String, String>()
         for (folder in folders) {
             val specFile = File(folder, "plugin.json")
+            // Symlink folder/file ke paar ka plugin.json
+            // nahi padhna. Manzil par symlink ho toh woh
+            // toote plugin jaisi rukawat hai: pehle
+            // plugin_remove se link hatao, phir jodo.
+            // Dusre folder ka symlink plugin suchi me bhi
+            // nahi aata, isliye takraav bhi nahi hai.
+            if (isSymlink(folder) || isSymlink(specFile)) {
+                if (folder.name == name) {
+                    targetHasFile = true
+                    targetSpec = null
+                    fingerprint[folder.name] = "<symlink>"
+                }
+                continue
+            }
             if (!specFile.isFile) continue
             val (mark, spec) = readSpecFile(specFile)
             if (folder.name == name) {
@@ -271,6 +313,60 @@ object PluginStore {
         }
     } catch (ignored: Throwable) {
         ""
+    }
+}
+
+/**
+ * Symlink hai kya? Jaanch fail ho toh haan maano — shak
+ * par bahar ka raasta kholna surakshit nahi hai.
+ */
+private fun isSymlink(file: File): Boolean = try {
+    java.nio.file.Files.isSymbolicLink(file.toPath())
+} catch (ignored: Throwable) {
+    true
+}
+
+/** Toota (dangling) symlink bhi maujood hai — exists()
+ *  uske liye jhooth bolta hai. */
+private fun presentNoFollow(file: File): Boolean = try {
+    java.nio.file.Files.exists(
+        file.toPath(),
+        java.nio.file.LinkOption.NOFOLLOW_LINKS
+    )
+} catch (ignored: Throwable) {
+    file.exists() || isSymlink(file)
+}
+
+/**
+ * Ped mitao par symlink ke paar kabhi nahi (BackupTools
+ * wala hi pattern). Kotlin ka deleteRecursively symlink
+ * folder ke andar ghus kar uske asal (bahar wale) data
+ * ko mita deta tha — plugin folder ya uske andar ka koi
+ * folder symlink ho toh plugin_remove kisi aur folder
+ * ka data uda sakta tha. Yaha symlink sirf link ke roop
+ * me mit-ta hai, uska target chhua nahi jata.
+ * Sab kuch mit jaye tabhi true.
+ */
+private fun deleteTreeNoFollow(file: File): Boolean {
+    return try {
+        if (isSymlink(file)) {
+            return file.delete() && !presentNoFollow(file)
+        }
+        var ok = true
+        if (file.isDirectory) {
+            val children = file.listFiles()
+            if (children == null) {
+                ok = false
+            } else {
+                for (child in children) {
+                    if (!deleteTreeNoFollow(child)) ok = false
+                }
+            }
+        }
+        val deleted = file.delete()
+        deleted && ok && !presentNoFollow(file)
+    } catch (ignored: Throwable) {
+        false
     }
 }
 
@@ -463,6 +559,13 @@ class PluginInstallTool(context: Context) : Tool {
         }
         val spec = PluginStore.parse(raw)
             ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
+        // Plugins folder hi symlink ho toh likhai bahar
+        // jayegi — saaf mana karo (manzil folder/file ka
+        // symlink neeche takraav-jaanch rokegi).
+        if (isSymlink(PluginStore.dir(appContext))) {
+            return "Plugin folder ka raasta symlink hai, " +
+                "suraksha ke liye plugin nahi joda."
+        }
         // Naam/folder takraav anumati se pehle jaancho:
         // pehle do plugin ek hi naam/folder par aate toh
         // dusra pehle ko chup-chaap mita deta tha — dabbe
@@ -587,8 +690,27 @@ class PluginInstallTool(context: Context) : Tool {
                         "${PluginStore.MAX_PLUGINS} plugin jud " +
                         "sakte hain. Pehle ek hatao."
                 }
-                val folder = File(PluginStore.dir(appContext), spec.name)
+                val root = PluginStore.dir(appContext)
+                val folder = File(root, spec.name)
+                // Likhne ke thik pehle, taale ke andar dobara
+                // jaancho: anumati ke beech root/folder/
+                // plugin.json symlink ban gaya ho toh
+                // AtomicWrite bahar likh deta (aur purane
+                // tmp saaf karne me bahar ki file bhi
+                // mita sakta tha).
+                if (isSymlink(root) || isSymlink(folder) ||
+                    isSymlink(File(folder, "plugin.json"))
+                ) {
+                    return@synchronized "Plugin '${spec.name}' " +
+                        "nahi juda: uske raaste me symlink hai. " +
+                        "Pehle plugin_remove se '${spec.name}' " +
+                        "hatao, phir dobara jodo."
+                }
                 folder.mkdirs()
+                if (!folder.isDirectory || isSymlink(folder)) {
+                    return@synchronized "Plugin '${spec.name}' " +
+                        "nahi juda: file nahi likhi gayi."
+                }
                 // Atomic likhai: pehle asthayi file, phir naam
                 // badlo. Fail ho toh purana plugin bacha rahe,
                 // seedha likhkar use khaali nahi karenge.
@@ -636,12 +758,18 @@ class PluginRemoveTool(context: Context) : Tool {
         if (name.isBlank()) return "Plugin ka naam batao."
         return try {
             synchronized(PluginStore.LOCK) {
-                val folder = File(PluginStore.dir(appContext), name)
-                if (!folder.exists()) {
+                val root = PluginStore.dir(appContext)
+                val folder = File(root, name)
+                if (isSymlink(root)) {
+                    // Root symlink ho toh folder asal me
+                    // bahar hai — use haath nahi lagayenge.
+                    "Plugin folder ka raasta symlink hai, " +
+                        "suraksha ke liye '$name' nahi hataya."
+                } else if (!presentNoFollow(folder)) {
                     "Is naam ka plugin nahi hai."
-                } else if (folder.deleteRecursively() &&
-                    !folder.exists()
-                ) {
+                } else if (deleteTreeNoFollow(folder)) {
+                    // Folder symlink tha toh sirf link gaya,
+                    // bahar ka data chhua nahi gaya.
                     "Plugin '$name' hat gaya."
                 } else {
                     // Mitna fail ho toh "hat gaya" jhooth hoga.

@@ -216,6 +216,25 @@ class SkillStore(context: Context) {
         }
         return try {
             val folder = File(dir, clean)
+            // Skills folder hi symlink ho toh folder asal
+            // me bahar hai — bahar ka SKILL.md nahi
+            // mitayenge.
+            if (isSymlink(dir)) {
+                return "Skill nahi miti: $clean " +
+                    "(skills folder symlink hai)"
+            }
+            // Skill folder symlink ho toh sirf link mitao;
+            // pehle uske paar jaakar bahar wale folder ka
+            // SKILL.md mit jata tha. Target chhua nahi
+            // jayega. (SKILL.md khud symlink ho toh
+            // file.delete() pehle se sirf link mitata hai.)
+            if (isSymlink(folder)) {
+                return if (folder.delete()) {
+                    "Skill mita di: $clean"
+                } else {
+                    "Skill nahi miti: $clean"
+                }
+            }
             val file = File(folder, "SKILL.md")
             if (!file.exists()) return "Skill mili hi nahi: $clean"
             if (!file.delete()) return "Skill nahi miti: $clean"
@@ -226,6 +245,14 @@ class SkillStore(context: Context) {
                 CrashRecorder.cleanMessage(error.message)
                     .ifBlank { error.javaClass.simpleName }
         }
+    }
+
+    /** Symlink hai kya? Jaanch fail ho toh haan maano —
+     *  shak par bahar ka raasta kholna surakshit nahi. */
+    private fun isSymlink(file: File): Boolean = try {
+        java.nio.file.Files.isSymbolicLink(file.toPath())
+    } catch (ignored: Throwable) {
+        true
     }
 
     companion object {
