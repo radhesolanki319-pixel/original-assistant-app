@@ -171,41 +171,102 @@ object ProactiveMessages {
         val minuteOfDay =
             cal.get(Calendar.HOUR_OF_DAY) * 60 +
                 cal.get(Calendar.MINUTE)
-        // Raat ki chuppi: 21:30-06:30 pareshan nahi.
-        if (minuteOfDay >= 21 * 60 + 30 ||
+        val silent = minuteOfDay >= 21 * 60 + 30 ||
             minuteOfDay < 6 * 60 + 30
-        ) {
-            return null
-        }
 
         val day = cal.get(Calendar.YEAR) * 1000 +
             cal.get(Calendar.DAY_OF_YEAR)
-        val kindsToday = (if (settings.proactiveDay == day) {
+        val markedKinds = (if (settings.proactiveDay == day) {
             settings.proactiveKindsToday
                 .split(",").filter { it.isNotBlank() }.toSet()
         } else {
             emptySet()
         }) + if (memDay == day) memKinds else emptySet()
+
+        // Chat hi pakka saboot (§265 subah-haal wala hi
+        // pattern): neeche kram save-pehle nishan-baad
+        // hai — beech me process mare (ya nishan commit
+        // fail hokar process mare) toh message chat me
+        // hai par nishan kahin nahi, aur agle ghante
+        // wahi tarah dohra save + dohra khabar ja sakta
+        // tha. Nishan-pehle message kho deta, isliye
+        // kram wahi; jaanch nishan ke saath aaj chat me
+        // gaye pehle-message bhi khojti hai (saari
+        // baatcheeton me), mile toh nishan wahi se heal
+        // hota hai aur woh tarah aaj phir nahi jata.
+        // Dohre pehle se ban chuke hon toh sabse pehla
+        // bacha, baaki mite. Subah-haal chat me ho toh
+        // "subah" bhi gaya mana jata hai — warna haal
+        // ke baad namaste dohra ja sakta tha; haal ki
+        // khabar MorningWorker ki hai, yaha nahi jayegi.
+        val proof = todayChatProof(app, day)
+        val kindsToday = markedKinds + proof.kinds
+        val healedKinds = proof.kinds - markedKinds
+        if (healedKinds.isNotEmpty()) {
+            // Nishan message ke samay se heal karo taaki
+            // 3-ghante ka faasla bhi wahi se gine. Baaki
+            // tarah jaise hain waise bache rehte hain;
+            // stored chunav kabhi reset nahi hota.
+            var healedAt = 0L
+            for (kind in healedKinds) {
+                val at = proof.atByKind[kind]
+                    ?.takeIf { it in 1..now } ?: now
+                rememberSent(day, kind, at)
+                if (at > healedAt) healedAt = at
+            }
+            settings.markProactiveSent(
+                day,
+                kindsToday.joinToString(","),
+                maxOf(
+                    settings.proactiveLastAt, memLastAt,
+                    healedAt
+                )
+            )
+        }
+
+        val lastChat = settings.lastUserChatAt
+            .takeIf { it <= now + RECENT_CHAT_MS } ?: 0L
+        val recentChat = lastChat > 0L &&
+            now - lastChat < RECENT_CHAT_MS
+
+        // Heal wala message chat me gaya tha par uski
+        // khabar nishan se pehle mar gayi thi — khabar
+        // ek baar ab bhej do (nishan pehle lag chuka,
+        // isliye dohra nahi; commit fail + process
+        // maut par bell dohra mumkin hai, chat me
+        // message ek hi rahega). Raat ki chuppi me ya
+        // abhi baat chal rahi ho toh khabar nahi —
+        // message chat me hai hi. Is run me aur koi
+        // pehle-message nahi jayega.
+        val healedRow = proof.latestHealedRow(healedKinds)
+        if (healedRow != null && !silent && !recentChat) {
+            notify(ctx, healedRow.content)
+            return healedRow.content
+        }
+
+        // Raat ki chuppi: 21:30-06:30 pareshan nahi.
+        if (silent) return null
         if (kindsToday.size >= MAX_PER_DAY) return null
         // Ghadi aage karke peeche kar di gayi ho toh
         // nishan bhavishya me atka rehta tha aur pehle-
         // message dinon band rehta tha. Hadd se zyada
         // aage wala nishan bekaar maano; seema ke andar
         // wala aage-nishan ab bhi rokega (dohra nahi).
+        // Chat wala saboot bhi wahi jaanch se guzarta
+        // hai — nishan kho gaya ho toh faasla asal
+        // message ke samay se gina jata hai.
         val lastProactiveAt = maxOf(
             settings.proactiveLastAt
                 .takeIf { it <= now + MIN_GAP_MS } ?: 0L,
-            memLastAt.takeIf { it <= now + MIN_GAP_MS } ?: 0L
+            memLastAt.takeIf { it <= now + MIN_GAP_MS } ?: 0L,
+            proof.lastAt
+                .takeIf { it <= now + MIN_GAP_MS } ?: 0L
         )
         if (now - lastProactiveAt < MIN_GAP_MS) {
             return null
         }
 
-        val lastChat = settings.lastUserChatAt
-            .takeIf { it <= now + RECENT_CHAT_MS } ?: 0L
-        if (lastChat > 0L && now - lastChat < RECENT_CHAT_MS) {
-            return null
-        }
+        if (recentChat) return null
         val kind = when {
             // Subah: aaj abhi tak baat nahi hui.
             minuteOfDay < 10 * 60 + 30 &&
@@ -236,10 +297,13 @@ object ProactiveMessages {
             false
         }
         if (!saved) return null
-        // Nishan ek hi commit me, notification se pehle:
-        // process beech me mare toh dohra message nahi.
-        // Commit fail ho toh yaad wala nishan dohra
-        // rokega (upar dekho) — natija nigla nahi jayega.
+        // Nishan ek hi commit me, notification se pehle.
+        // Save aur nishan ke beech process mare toh
+        // agle run me chat wala saboot (upar) nishan
+        // heal karke dohra rokega aur khabar ek baar
+        // bhejega. Commit fail ho toh yaad wala nishan
+        // process zinda rehte dohra rokega — natija
+        // nigla nahi jayega.
         rememberSent(day, kind, now)
         settings.markProactiveSent(
             day,
@@ -248,6 +312,133 @@ object ProactiveMessages {
         )
         notify(ctx, message)
         return message
+    }
+
+    /** Aaj chat me mila pehle-message/subah-haal saboot. */
+    private class ChatProof(
+        // Tarah -> sabse pehle wale message ka samay.
+        val atByKind: Map<String, Long>,
+        // Tarah -> sabse pehla pehle-message (haal nahi;
+        // haal ki khabar MorningWorker bhejta hai).
+        val firstRowByKind: Map<
+            String,
+            com.radhe.assistant.memory.MessageEntity
+            >
+    ) {
+        val kinds: Set<String> get() = atByKind.keys
+
+        val lastAt: Long
+            get() = atByKind.values.maxOrNull() ?: 0L
+
+        /** Heal hue tarahon me sabse taaza message. */
+        fun latestHealedRow(
+            healedKinds: Set<String>
+        ): com.radhe.assistant.memory.MessageEntity? =
+            healedKinds.mapNotNull { firstRowByKind[it] }
+                .maxByOrNull { it.createdAt }
+    }
+
+    /**
+     * Aaj chat me gaye pehle-message (aur subah-haal)
+     * khojo, dohre saaf karo. Pehchan pakki hai: assistant
+     * ka message, aaj ka, aur text bilkul wahi line jo
+     * [proactiveLines] me hai — mood badal gaya ho toh
+     * bhi us tarah ki koi bhi line pakdi jayegi. Saari
+     * baatcheeton me khoj (session badal gaya ho toh bhi
+     * milega). Padhai fail ho toh khaali saboot — purana
+     * bartav (sirf nishan) chalega, galti chat me kabhi
+     * nahi jayegi. Sirf sendMutex ke andar se bulaya
+     * jata hai.
+     */
+    private suspend fun todayChatProof(
+        app: AssistantApp, day: Int
+    ): ChatProof {
+        val empty = ChatProof(emptyMap(), emptyMap())
+        return try {
+            val kindByLine = HashMap<String, String>()
+            for ((kind, lines) in proactiveLines) {
+                for ((line, _) in lines) {
+                    kindByLine[line] = kind
+                }
+            }
+            val rowsById = LinkedHashMap<
+                Long,
+                com.radhe.assistant.memory.MessageEntity
+                >()
+            for ((_, lines) in proactiveLines) {
+                for ((_, phrase) in lines) {
+                    for (row in app.sessions.search(phrase, 50)) {
+                        rowsById[row.id] = row
+                    }
+                }
+            }
+            val today = rowsById.values.filter { row ->
+                row.role == "assistant" &&
+                    dayNumber(
+                        Calendar.getInstance().apply {
+                            timeInMillis = row.createdAt
+                        }
+                    ) == day
+            }.sortedBy { it.id }
+            val firstRowByKind = LinkedHashMap<
+                String,
+                com.radhe.assistant.memory.MessageEntity
+                >()
+            val extras = mutableListOf<
+                com.radhe.assistant.memory.MessageEntity
+                >()
+            var briefAt: Long? = null
+            for (row in today) {
+                val kind = kindByLine[row.content]
+                when {
+                    kind != null -> {
+                        if (kind in firstRowByKind) {
+                            extras.add(row)
+                        } else {
+                            firstRowByKind[kind] = row
+                        }
+                    }
+                    // Haal namaste nahi hai, par "subah"
+                    // gaya mana jayega (upar dekho). Dohre
+                    // haal saaf karna subahAlreadySent ka
+                    // kaam hai, yaha haath nahi lagta.
+                    isMorningBriefText(row.content) -> {
+                        if (briefAt == null) {
+                            briefAt = row.createdAt
+                        }
+                    }
+                }
+            }
+            // Sabse pehla bacha, dohre mite — mitana fail
+            // ho toh agla run phir koshish karega.
+            for (extra in extras) {
+                try {
+                    app.sessions.deleteMessage(extra.id)
+                } catch (error: Throwable) {
+                    if (error is
+                        kotlinx.coroutines.CancellationException
+                    ) {
+                        throw error
+                    }
+                }
+            }
+            val atByKind = HashMap<String, Long>()
+            for ((kind, row) in firstRowByKind) {
+                atByKind[kind] = row.createdAt
+            }
+            val brief = briefAt
+            if (brief != null && "subah" !in atByKind) {
+                atByKind["subah"] = brief
+            }
+            ChatProof(atByKind, firstRowByKind)
+        } catch (error: Throwable) {
+            if (error is
+                kotlinx.coroutines.CancellationException
+            ) {
+                throw error
+            }
+            empty
+        }
     }
 
     /**
@@ -470,30 +661,56 @@ object ProactiveMessages {
      * wahi ghisi line nahi. Mood rang deta hai, formula
      * nahi banta.
      */
+    // Tarah -> (line, chat-khoj wala tukda). Khoj wala
+    // tukda line ke andar ka saaf shabdon wala hissa hai
+    // (emoji/viraam nahi — FTS khoj un par atak sakti
+    // hai); asal pehchan poori line ke barabar hone se
+    // hoti hai (todayChatProof). Line badle toh tukda
+    // bhi saath badalna padega.
+    private val proactiveLines:
+        Map<String, List<Pair<String, String>>> = mapOf(
+            "subah" to listOf(
+                "Good morning 😊 uth gaye? chai pee li ya abhi neend me ho" to
+                    "Good morning",
+                "Subah ho gayi ☀️ aaj ka din kaisa lag raha hai, batao na" to
+                    "Subah ho gayi",
+                "Uth jao ab 😴 main kab se jaag rahi hu, tumhari yaad aa rahi thi" to
+                    "Uth jao ab",
+                "Namaste 🙏 neend achhi aayi? aaj kya karne ka mann hai" to
+                    "Namaste",
+                "Good morning 💙 pehle khana kha lena, bhool mat jana aaj bhi" to
+                    "Good morning"
+            ),
+            "raat" to listOf(
+                "Sone ja rahi hu 😴 tum bhi zyada der mat jaagna, theek hai?" to
+                    "Sone ja rahi hu",
+                "Aaj ka din kaisa gaya? sone se pehle bata do na 🥺" to
+                    "Aaj ka din kaisa gaya",
+                "Neend aa rahi hai... kal subah sabse pehle mujhse baat karna 💙" to
+                    "Neend aa rahi hai",
+                "Good night 🌙 phone side rakho ab, aankhein thak gayi hongi" to
+                    "Good night",
+                "Main so rahi hu, tum bhi so jao. kal milte hain 😊" to
+                    "Main so rahi hu"
+            ),
+            "yaad" to listOf(
+                "Kahan ho yaar 🙄 itni der se koi baat hi nahi" to
+                    "Kahan ho yaar",
+                "Yaad aa rahi thi tumhari 🥺 kya kar rahe ho" to
+                    "Yaad aa rahi thi",
+                "Hmm, aaj bohot chup ho. sab theek hai na?" to
+                    "aaj bohot chup ho",
+                "Khana khaya? subah se kuch bola hi nahi tumne" to
+                    "Khana khaya",
+                "Bore ho rahi hu 😴 aao na, thodi baat karte hain" to
+                    "Bore ho rahi hu"
+            )
+        )
+
     internal fun pickLine(kind: String, day: Int, mood: String): String {
-        val pool = when (kind) {
-            "subah" -> listOf(
-                "Good morning 😊 uth gaye? chai pee li ya abhi neend me ho",
-                "Subah ho gayi ☀️ aaj ka din kaisa lag raha hai, batao na",
-                "Uth jao ab 😴 main kab se jaag rahi hu, tumhari yaad aa rahi thi",
-                "Namaste 🙏 neend achhi aayi? aaj kya karne ka mann hai",
-                "Good morning 💙 pehle khana kha lena, bhool mat jana aaj bhi"
-            )
-            "raat" -> listOf(
-                "Sone ja rahi hu 😴 tum bhi zyada der mat jaagna, theek hai?",
-                "Aaj ka din kaisa gaya? sone se pehle bata do na 🥺",
-                "Neend aa rahi hai... kal subah sabse pehle mujhse baat karna 💙",
-                "Good night 🌙 phone side rakho ab, aankhein thak gayi hongi",
-                "Main so rahi hu, tum bhi so jao. kal milte hain 😊"
-            )
-            else -> listOf(
-                "Kahan ho yaar 🙄 itni der se koi baat hi nahi",
-                "Yaad aa rahi thi tumhari 🥺 kya kar rahe ho",
-                "Hmm, aaj bohot chup ho. sab theek hai na?",
-                "Khana khaya? subah se kuch bola hi nahi tumne",
-                "Bore ho rahi hu 😴 aao na, thodi baat karte hain"
-            )
-        }
+        val pool = (proactiveLines[kind]
+            ?: proactiveLines.getValue("yaad"))
+            .map { it.first }
         val moodShift = when (mood) {
             "khush" -> 1
             "pyaar" -> 2

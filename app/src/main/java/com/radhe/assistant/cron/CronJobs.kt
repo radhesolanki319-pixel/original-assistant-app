@@ -381,7 +381,14 @@ object CronScheduler {
             // WorkManager aise kaam ko jagata jo file me hai
             // hi nahi, aur user ko jhoothi haan milti thi.
             if (CronStore(context).saveNew(job, MAX_JOBS)) {
-                if (schedule(context, job)) {
+                // Nayi id hai: usi naam ka purana (hata
+                // hue kaam ka bacha) worker chal raha ho
+                // toh use kaatna hi sahi hai, naye kaam ka
+                // alarm uske peeche nahi atkega.
+                if (schedule(
+                        context, job, replaceRunning = true
+                    )
+                ) {
                     return job
                 }
                 // Alarm usi pal fail ho toh kaam wapas hata
@@ -400,13 +407,39 @@ object CronScheduler {
         return null
     }
 
-    /** true = alarm lag gaya (ya kaam band hai).
-     *  Pehle fail chup-chaap nigla jata tha aur
-     *  bulane wala jhoothi "lag gaya" haan bolta tha. */
+    /**
+     * true = alarm lag gaya (ya kaam band hai).
+     * Pehle fail chup-chaap nigla jata tha aur
+     * bulane wala jhoothi "lag gaya" haan bolta tha.
+     *
+     * REPLACE chalte hue worker ko bhi cancel kar
+     * deta hai (scheduleAll wali seekh) — par bahar
+     * wala REPLACE raasta yahi istemal karta tha.
+     * Ek-baar wala kaam daave par band ho jata hai,
+     * isliye chalte hue (10 minute tak) Jobs screen
+     * par "CHALU KARO" dikhta hai; use dabane par
+     * REPLACE wahi chalta turn beech me kaat deta
+     * tha — natija/khabar gayab, aur naya alarm
+     * 60 second me wahi kaam dobara chala deta tha
+     * (tool ke asar do baar). Worker ki aakhri
+     * likhai is haalat ko bachaane ke liye bani thi,
+     * par turn wahan pahunchta hi nahi tha. Ab
+     * bahar wala REPLACE, worker chal raha ho toh,
+     * APPEND_OR_REPLACE ban jata hai: naya alarm
+     * chalte turn ke baad lagega, turn katega nahi,
+     * aur aakhri likhai taaza haalat se agla alarm
+     * pakka karke kataar saaf kar degi.
+     * [replaceRunning] sirf unke liye hai jinka
+     * kaatna hi sahi hai: naya kaam (create) aur
+     * worker khud apni aakhri likhai par (woh turn
+     * pura kar chuka hai; REPLACE kataar me atka
+     * purana alarm saaf karke agla pakka karta hai).
+     */
     fun schedule(
         context: Context,
         job: CronJob,
-        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
+        replaceRunning: Boolean = false
     ): Boolean {
         try {
             if (!job.enabled) return true
@@ -427,9 +460,20 @@ object CronScheduler {
                 )
                 .addTag(TAG)
                 .build()
+            val effectivePolicy = if (
+                policy == ExistingWorkPolicy.REPLACE &&
+                !replaceRunning &&
+                workRunning(context, job.id)
+            ) {
+                ExistingWorkPolicy.APPEND_OR_REPLACE
+            } else {
+                policy
+            }
             val operation = WorkManager
                 .getInstance(context.applicationContext)
-                .enqueueUniqueWork(workName(job.id), policy, request)
+                .enqueueUniqueWork(
+                    workName(job.id), effectivePolicy, request
+                )
             // enqueue async hai: asal galti throw nahi
             // hoti, future me dab jati thi — koi dekhta
             // hi nahi tha. Fail par record + bell (24
@@ -487,6 +531,27 @@ object CronScheduler {
                 .cancelUniqueWork(workName(id))
         } catch (ignored: Throwable) {
         }
+    }
+
+    /** Is id ka worker is pal asal me chal raha hai?
+     *  Sirf RUNNING — kataar me atka (BLOCKED) alarm
+     *  REPLACE se saaf hona hi chahiye, warna purana
+     *  samay kataar me bacha reh jata. Jaanch fail
+     *  ho toh false (purana REPLACE bartav); seema-
+     *  band intezaar, bulane wala thread atka nahi
+     *  rahega. */
+    private fun workRunning(
+        context: Context,
+        id: String
+    ): Boolean = try {
+        WorkManager.getInstance(context.applicationContext)
+            .getWorkInfosForUniqueWork(workName(id))
+            .get(500L, TimeUnit.MILLISECONDS)
+            .any { info ->
+                info.state == WorkInfo.State.RUNNING
+            }
+    } catch (ignored: Throwable) {
+        false
     }
 
     /** Is id ka worker abhi chal raha hai ya kataar me
@@ -878,7 +943,14 @@ class CronWorker(
                 }
             }
             if (updated != null && updated.enabled) {
-                CronScheduler.schedule(applicationContext, updated)
+                // Worker khud hai, turn pura ho chuka:
+                // REPLACE kataar me atka purana alarm
+                // (toggle/restore wala) saaf karke taaza
+                // haalat wala agla alarm pakka karega.
+                CronScheduler.schedule(
+                    applicationContext, updated,
+                    replaceRunning = true
+                )
             } else if (updated == null) {
                 // Natija-likhai fail hui par kaam chalu hai:
                 // agla alarm phir bhi pakka karo, warna
@@ -889,7 +961,8 @@ class CronWorker(
                 val current = store.find(jobId)
                 if (current != null && current.enabled) {
                     CronScheduler.schedule(
-                        applicationContext, current
+                        applicationContext, current,
+                        replaceRunning = true
                     )
                 }
             }

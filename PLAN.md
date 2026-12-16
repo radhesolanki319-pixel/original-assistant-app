@@ -11821,3 +11821,71 @@ roz-backup fail ki wajah backup suchi me,
 subah-haal process beech me marne par bhi ek
 hi baar. Yeh §257-§265 fix agle bade build me
 jayenge; push/APK main agent ki haan se.
+
+## 266. Pehle-message ek hi baar + cron CHALU KARO turn nahi kaatega (2026-12-16 21:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona bilkul nahi badla. Do fix agent
+lagaye, pakke bug code se sabit karke theek kiye.
+
+- **Pehle-message (namaste/yaad/raat) ek hi baar,
+  process mare tab bhi:** pehle message chat me
+  save hota, phir nishan, phir khabar — beech me
+  process mare toh nishan kahin nahi, agle ghante
+  wahi tarah dohra save + dohra khabar ja sakta
+  tha (§265 subah-haal wala hi kram). Ab §265
+  pattern: faisle se pehle aaj chat me gaya
+  pehle-message khoja jata hai (pool wali asal
+  line se pehchan, boli ek shabd nahi badli),
+  chat me mila par nishan me nahi toh nishan
+  message ke asal samay se heal, dohre hon toh
+  sabse pehla bacha baaki mite, khoyi khabar
+  ek baar (raat-chuppi/baat chal rahi ho toh
+  nahi). Subah-haal chat me ho toh "subah" gaya
+  mana jata hai. Seema: nishan lagatar fail +
+  process maut par bell dohra mumkin, chat me
+  ek hi rahega; Jenna aam baat me bilkul wahi
+  pool line bol de toh woh tarah gaya mana
+  jayega (sambhavna bohot kam).
+- **Cron "CHALU KARO" chalta turn nahi kaatega:**
+  ek-baar wala kaam daave par hi band ho jata
+  hai, isliye chalne ke pure samay (10 minute
+  tak) Jobs screen par "CHALU KARO" dikhta tha;
+  dabane par REPLACE chalte worker ko kaat deta
+  — natija/khabar gayab, aur naya alarm 60
+  second me wahi prompt dobara chala deta (tool
+  asar do baar). Ab bahar wala REPLACE worker
+  asal me chal raha ho toh APPEND_OR_REPLACE
+  ban jata hai: naya alarm turn ke baad, turn
+  katega nahi, worker ki aakhri likhai kataar
+  saaf kar degi. Kaatna sirf wahan jahan sahi
+  hai: naya kaam (nayi id) aur worker khud apni
+  aakhri likhai par. BAND KARO/HATAO chalta
+  turn ab bhi kaatta hai — user ka seedha order,
+  design faisla maankar achhuta. Seema: jaanch
+  (500ms seema-band) aur enqueue ke beech ka
+  pal-ka race bacha hai, khidki bohot chhoti;
+  tap par jhatka phone proof par dekhna hoga.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + guava) compile —
+exit 0, error 0, 974 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): clipboard
+scrub (user faisla), signing chaabi public repo
+(user faisla), screen session+overlay design
+(user faisla + phone proof), Library
+delete/rename (user faisla), notification shade
+me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design faisla).
+
+**WAITING_USER:** phone proof agle build (165+)
+par — pehle-message process beech me marne par
+bhi ek hi baar, ek-baar wala cron chalte hue
+"CHALU KARO" dabane par pehla turn pura aur
+kaam phir ek baar. Yeh §257-§266 fix agle bade
+build me jayenge; push/APK main agent ki haan se.
