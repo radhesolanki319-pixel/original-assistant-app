@@ -39,7 +39,13 @@ suspend fun streamWithKeyPool(
     try {
         return streamWithKeyPoolRoute(
             client, snap, model, messages, tools,
-            fallbackModel, trackingDelta
+            fallbackModel, trackingDelta,
+            // Dusra raasta khada ho toh 429 par isi
+            // raaste par ruk-ruk kar retry nahi — quota
+            // wahi jalta tha, dusra raasta der se aata
+            // tha (asal chat wala hi niyam). Akele
+            // raaste par retry waisa hi.
+            retryRateLimit = snap.alternate == null
         )
     } catch (error: CancellationException) {
         throw error
@@ -71,7 +77,16 @@ suspend fun streamWithKeyPool(
                     alternate.kind == ProviderKind.GOOGLE_LOGIN
             ),
             alternate, altModel, messages, tools,
-            fallbackModel = null,
+            // Chhota (aux) naam dusre raaste par na mile
+            // toh wahan ka asal model peeche khada rahe —
+            // pehle fallbackModel null tha, isliye galat
+            // aux naam dusre raaste par bhi wahi maarta
+            // tha jabki asal raaste par yeh jaal tha.
+            fallbackModel = if (altModel != alternate.model) {
+                alternate.model
+            } else {
+                null
+            },
             onDelta = trackingDelta
         )
     }
@@ -85,7 +100,8 @@ private suspend fun streamWithKeyPoolRoute(
     messages: List<ChatMessage>,
     tools: List<ToolSpec>,
     fallbackModel: String?,
-    onDelta: (String) -> Unit
+    onDelta: (String) -> Unit,
+    retryRateLimit: Boolean = true
 ): ChatResult {
     var streamedAny = false
     val trackingDelta: (String) -> Unit = { piece ->
@@ -96,7 +112,8 @@ private suspend fun streamWithKeyPoolRoute(
         return streamWithKeyPoolOnce(
             client, snap, model, messages, tools,
             stopOnModelNotFound = fallbackModel != null,
-            onDelta = trackingDelta
+            onDelta = trackingDelta,
+            retryRateLimit = retryRateLimit
         )
     } catch (error: CancellationException) {
         throw error
@@ -115,7 +132,8 @@ private suspend fun streamWithKeyPoolRoute(
         return streamWithKeyPoolOnce(
             client, snap, fallback, messages, tools,
             stopOnModelNotFound = false,
-            onDelta = trackingDelta
+            onDelta = trackingDelta,
+            retryRateLimit = retryRateLimit
         )
     }
 }
@@ -128,7 +146,8 @@ private suspend fun streamWithKeyPoolOnce(
     messages: List<ChatMessage>,
     tools: List<ToolSpec>,
     stopOnModelNotFound: Boolean,
-    onDelta: (String) -> Unit
+    onDelta: (String) -> Unit,
+    retryRateLimit: Boolean = true
 ): ChatResult {
     val keys = (listOf(snap.apiKey) + snap.backupKeys)
         .filter { it.isNotBlank() }
@@ -176,7 +195,11 @@ private suspend fun streamWithKeyPoolOnce(
                         "rate_limit", "rate limit",
                         "too many requests"
                     ).any { it in message }
-                    if (!rateLimit ||
+                    // Peeche dusra raasta khada ho
+                    // (retryRateLimit band) toh 429 par
+                    // yahi rukna nahi — agli key/dusra
+                    // raasta turant aazmayega.
+                    if (!retryRateLimit || !rateLimit ||
                         keyIndex != keys.lastIndex ||
                         attempt > 2
                     ) break

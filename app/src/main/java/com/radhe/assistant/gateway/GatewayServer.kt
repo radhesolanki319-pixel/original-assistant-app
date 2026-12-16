@@ -318,7 +318,7 @@ object GatewayServer {
                 method == "POST" && path == "/acp" ->
                     acp(context, client, input, authorization, body)
                 method == "POST" && path == "/mcp" ->
-                    mcp(context, client, authorization, body)
+                    mcp(context, client, input, authorization, body)
                 method == "GET" && path == "/whatsapp/webhook" -> {
                     val challenge =
                         WhatsAppGateway.verifyChallenge(context, query)
@@ -719,6 +719,7 @@ object GatewayServer {
     private fun mcp(
         context: Context,
         client: Socket,
+        input: BufferedInputStream,
         authorization: String,
         body: String
     ) {
@@ -730,8 +731,24 @@ object GatewayServer {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
         }
-        val reply = com.radhe.assistant.mcp.McpServerEndpoint
-            .handle(context, body)
+        // tools/call bhi client katne par ruke — endpoint
+        // call ka job yaha deta hai, rakhwala sirf usi ko
+        // rokta hai (anumati intezaar samet). Pehle kata
+        // client ka tool poora chalta tha, anumati dabba
+        // gayab client ke liye khula rehta tha aur
+        // connection jagah atki rehti thi. Chhote tareeke
+        // (ping/initialize/tools/list) par job bandhta hi
+        // nahi, koi asar nahi.
+        val watch = DisconnectWatch(client, input)
+        watch.start()
+        val reply = try {
+            com.radhe.assistant.mcp.McpServerEndpoint
+                .handle(context, body) { job ->
+                    if (job == null) watch.unbind() else watch.bind(job)
+                }
+        } finally {
+            watch.stop()
+        }
         // Notification par khaali jawab (202 jaisa vyavhaar).
         respond(client, if (reply.isEmpty()) 202 else 200, reply)
     }

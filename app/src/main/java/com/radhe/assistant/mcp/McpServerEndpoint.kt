@@ -7,7 +7,9 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,8 +70,20 @@ object McpServerEndpoint {
         emptyList()
     }
 
-    /** JSON-RPC jawab text; notification par khaali text. */
-    fun handle(context: Context, body: String): String {
+    /**
+     * JSON-RPC jawab text; notification par khaali text.
+     * onCallJob: tools/call ka kaam shuru hote hi uska job
+     * milta hai, khatm hote hi null — gateway ka kataav
+     * rakhwala client katne par sirf usi call ko rokta hai
+     * (anumati intezaar samet), saamne wala chat/cron ya
+     * dusra turn kabhi nahi. Chhote tareeke (ping/initialize/
+     * tools/list) par job bandhta hi nahi, koi asar nahi.
+     */
+    fun handle(
+        context: Context,
+        body: String,
+        onCallJob: ((Job?) -> Unit)? = null
+    ): String {
         val request = try {
             JSONObject(body)
         } catch (ignored: Throwable) {
@@ -98,7 +112,10 @@ object McpServerEndpoint {
                 "ping" -> result(id, JSONObject())
                 "tools/list" -> result(id, toolsList(context))
                 "tools/call" -> result(
-                    id, toolsCall(context, request.optJSONObject("params"))
+                    id, toolsCall(
+                        context, request.optJSONObject("params"),
+                        onCallJob
+                    )
                 )
                 else -> error(id, -32601, "Tareeka nahi mila: $method")
             }
@@ -136,7 +153,11 @@ object McpServerEndpoint {
         return JSONObject().put("tools", tools)
     }
 
-    private fun toolsCall(context: Context, params: JSONObject?): JSONObject {
+    private fun toolsCall(
+        context: Context,
+        params: JSONObject?,
+        onCallJob: ((Job?) -> Unit)? = null
+    ): JSONObject {
         val name = params?.optString("name").orEmpty()
         val tool = exposed(context).firstOrNull { it.name == name }
             ?: return callResult("Tool nahi mila: $name", isError = true)
@@ -179,6 +200,19 @@ object McpServerEndpoint {
                         throw error
                     } catch (ignored: Throwable) {
                     }
+                }
+                // Apna job gateway rakhwale ko do: client
+                // beech me kat jaye toh sirf yahi call rukegi
+                // — anumati dabba/kataar aur tool dono. Pehle
+                // kata client ka kaam poora chalta tha (anumati
+                // 3 min + tool 2 min), dabba gayab client ke
+                // liye khula rehta aur connection jagah atki
+                // rehti thi. Client pehle hi gaya ho toh
+                // bandhte hi cancel lag jata hai, tool shuru
+                // hi nahi hota.
+                try {
+                    onCallJob?.invoke(currentCoroutineContext()[Job])
+                } catch (ignored: Throwable) {
                 }
                 try {
                     if (tool.needsApproval) {
@@ -241,10 +275,20 @@ object McpServerEndpoint {
                     withContext(NonCancellable) { discardQuietly() }
                     throw error
                 } catch (error: Throwable) {
-                    discardQuietly()
+                    // Kataav ke baad tool dusri galti phenke
+                    // toh bhi safai poori ho — NonCancellable
+                    // bina discard khud kat sakta tha.
+                    withContext(NonCancellable) { discardQuietly() }
                     ("Tool fail hua: " +
                         CrashRecorder.cleanMessage(error.message)
                             .ifBlank { error.javaClass.simpleName }) to true
+                } finally {
+                    // Kaam khatm — rakhwala ab is job ko na
+                    // roke (jawab likhte waqt kataav bekaar hai).
+                    try {
+                        onCallJob?.invoke(null)
+                    } catch (ignored: Throwable) {
+                    }
                 }
             }
         } catch (error: CancellationException) {

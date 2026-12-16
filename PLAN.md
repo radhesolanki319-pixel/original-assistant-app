@@ -11265,3 +11265,62 @@ seedha upar install hoga. Parallel worker ki
 uncommitted files is build me nahi gayin.
 Phone proof baki: quota par dusra raasta apne
 aap, login raaste ka asal jawab.
+
+## 258. MCP kataav-cancel + peeche wali call ka quota-fallback pakka (2026-12-16 18:03 run)
+
+v163 build ke baad ke fix — push/APK nahi, commit
+local, agle bade build ke saath jayenge. Design/
+persona bilkul nahi badla. Do fix agent lagaye.
+
+- **MCP tool-call kataav par asal me rukega:**
+  §257 me gateway/ACP par kataav-cancel laga tha,
+  MCP darwaze (POST /mcp) par woh jaal tha hi nahi —
+  client kat jaye toh anumati intezaar (3 min) +
+  tool (2 min) pura chalta, side-effect wala kaam
+  kate client ke liye bhi ho jata, gateway jagah
+  atki rehti. Ab wahi DisconnectWatch + job-bandhan
+  (ACP wala tareeka): sirf usi request ka kaam
+  cancel, chat/cron/dusra turn kabhi nahi; client
+  pehle hi gaya ho toh tool shuru hi nahi hota;
+  kataav par anumati dabba band, pin safai
+  NonCancellable me. Seema wahi: blocking tool
+  apne agle suspension/timeout tak chal sakta hai.
+- **Peeche wali call (aux/subagent/MoA/plan) ka
+  quota-fallback:** §256 ka "dusra raasta khada ho
+  toh 429 par ruk-ruk kar retry nahi" asal chat me
+  tha, ModelFallback me nahi — 429 par 2 retry
+  (20s tak rukna) quota jalta aur aux timeout ke
+  andar dusra raasta aa hi nahi sakta tha. Ab asal
+  raaste par alternate ho toh turant agli key/
+  dusra raasta; aakhri raaste par retry waisa hi.
+  Saath me alternate raaste par model-naam safety
+  net (aux naam na mile toh alternate ka asal
+  model) jo pehle sirf asal raaste par tha.
+- Quota-fallback ka baaki audit saaf mila: loop/
+  dohra kharcha nahi, text ke baad dusra raasta
+  nahi, stored chunav achhuta, cancel par fallback
+  nahi, isRouteProblem asal galtiyaan pehchanta
+  hai. Bache design point: khaali asal credential
+  + alternate setup par guard alternate tak nahi
+  jata (logout case jaan-bujh kar), MoA jawab ka
+  naam asal model se ginna jata hai.
+
+**Jaanch:** saari 93 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, error 0, 941 classes,
+sirf purani warnings. Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): cron worker
+REPLACE bartav (phone proof), clipboard scrub
+(user faisla), signing chaabi public repo (user
+faisla), screen session+overlay design (user
+faisla + phone proof), Library delete/rename
+(user faisla), notification shade me cron/
+proactive asal text (user faisla), khaali-credential
++ alternate guard (design faisla).
+
+**WAITING_USER:** v163 lagana user ki haan par hi
+(chalti Jenna bigadni nahi chahiye); phone proof:
+quota par dusra raasta apne aap, login raaste ka
+asal jawab, MCP kataav par kaam rukna. Yeh
+§257-§258 fix agle bade build me jayenge.
