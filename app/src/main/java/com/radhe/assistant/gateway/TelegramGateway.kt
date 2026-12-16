@@ -4,6 +4,7 @@ import com.radhe.assistant.core.BoundedRead
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -252,6 +253,11 @@ object TelegramGateway {
                     ) { }
                 }
             } ?: "Jawab me der ho gayi (10 minute seema). Phir koshish karo."
+        } catch (error: CancellationException) {
+            // Chat turn ne peeche wala turn roka (chal raha
+            // ho ya kataar me) — yeh crash nahi hai, crash
+            // record me nahi jayega; imaandar wajah jayegi.
+            "Main abhi chat me busy hu — thodi der me phir bolo."
         } catch (error: Throwable) {
             CrashRecorder.record(context, "TelegramGateway.reply", error)
             com.radhe.assistant.agent.JennaPersona

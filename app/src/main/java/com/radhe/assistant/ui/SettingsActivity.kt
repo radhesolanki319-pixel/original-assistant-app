@@ -1122,19 +1122,23 @@ class SettingsActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 try {
-                    // Pehle key tijori me pakki, tabhi provider
-                    // badlo (Jenna wale Gemini row wala hi niyam).
-                    // Pehle URL/model badal jata tha aur key save
-                    // fail ho toh bhi "Saved" bolta tha — provider
-                    // naya, key purani, har jawab galat-key par
-                    // atakta tha aur wajah dikhti hi nahi thi.
-                    val keyText = keyField.text?.toString().orEmpty()
-                    val cleanKey =
-                        com.radhe.assistant.core.SecretClean
-                            .clean(keyText)
-                    if (cleanKey.isNotBlank() &&
-                        cleanKey != settings.apiKey &&
-                        !settings.saveApiKey(cleanKey)
+                    // Pata/model/prakar/key ek hi taale me
+                    // ek saath (saveProviderProfile). Pehle
+                    // key pehle tijori me jaati thi aur
+                    // pata/model baad me alag setter se
+                    // badalte the — beech me peeche chalta
+                    // turn nayi key purane host par bhej
+                    // sakta tha. Key pakki na ho toh kuch
+                    // nahi badalta aur "Saved" ka jhooth
+                    // bhi nahi. Khaali key dabba = purani
+                    // key waisi hi.
+                    if (!settings.saveProviderProfile(
+                            url = urlField.text?.toString().orEmpty(),
+                            modelName =
+                                modelField.text?.toString().orEmpty(),
+                            kindId = chosenKindId,
+                            key = keyField.text?.toString().orEmpty()
+                        )
                     ) {
                         Toast.makeText(
                             this@SettingsActivity,
@@ -1145,8 +1149,6 @@ class SettingsActivity : Activity() {
                         ).show()
                         return@setOnClickListener
                     }
-                    settings.providerUrl = urlField.text?.toString().orEmpty()
-                    settings.model = modelField.text?.toString().orEmpty()
                     settings.auxModel = auxModelField.text?.toString().orEmpty()
                     settings.moaModels = moaField.text?.toString().orEmpty()
                     settings.imageModel =
@@ -1157,9 +1159,9 @@ class SettingsActivity : Activity() {
                         videoModelField.text?.toString().orEmpty()
                     settings.personaInstruction =
                         personaField.text?.toString().orEmpty()
-                    // Asal key upar pehle hi pakki ho chuki hai.
+                    // Asal key/pata/model/prakar upar ek
+                    // saath pakke ho chuke hain.
                     settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
-                    settings.providerKindId = chosenKindId
                     settings.telegramBotToken =
                         telegramField.text?.toString().orEmpty()
                     settings.discordBotToken =

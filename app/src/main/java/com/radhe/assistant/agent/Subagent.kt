@@ -219,14 +219,43 @@ class DelegateTaskTool(
                     toolCalls = result.toolCalls
                 )
             )
+            // Poore round ka kul budget (main loop wala hi
+            // jaal): sirf har natije ki alag seema (8k) se
+            // 32 maangein ek round me 256k akshar bhar deti
+            // thi. Budget maangon me barabar bant-ta hai —
+            // ek se chaar maang par purani 8k seema hi
+            // rehti hai, usse zyada par har natija nishan
+            // ke saath chhota kata jayega.
+            val perResultCap = minOf(
+                MAX_TOOL_RESULT_CHARS,
+                MAX_TOOL_ROUND_CHARS /
+                    result.toolCalls.size.coerceAtLeast(1)
+            )
             for (call in result.toolCalls) {
                 messages.add(
                     ChatMessage(
                         role = "tool",
                         content = if (!call.argumentsValid) {
-                            call.invalidArgsResult()
+                            // Yeh chhoti wajah bhi budget ke
+                            // andar — lamba tool naam use
+                            // phula sakta tha.
+                            val invalid = call.invalidArgsResult()
+                            if (invalid.length > perResultCap) {
+                                invalid.take(
+                                    BoundedRead.chunkEnd(
+                                        invalid, 0, perResultCap
+                                    )
+                                ) + "\n... [natija lamba tha, " +
+                                    "kata gaya — $perResultCap " +
+                                    "akshar rakhe]"
+                            } else {
+                                invalid
+                            }
                         } else {
-                            runTool(tools, call.name, call.argumentsJson)
+                            runTool(
+                                tools, call.name,
+                                call.argumentsJson, perResultCap
+                            )
                         },
                         toolCallId = call.id
                     )
@@ -238,7 +267,10 @@ class DelegateTaskTool(
     private suspend fun runTool(
         tools: List<Tool>,
         name: String,
-        argsJson: String
+        argsJson: String,
+        // Is round ke budget se mila hissa; akele round
+        // me purani poori seema hi aati hai.
+        resultCap: Int = MAX_TOOL_RESULT_CHARS
     ): String {
         val tool = tools.firstOrNull { it.name == name }
             ?: return "Tool '$name' subagent ke liye uplabdh nahi hai."
@@ -284,12 +316,13 @@ class DelegateTaskTool(
             // hi jaal — aadha natija pura na lage).
             if (out.isBlank()) {
                 "(khaali natija)"
-            } else if (out.length > MAX_TOOL_RESULT_CHARS) {
+            } else if (out.length > resultCap) {
                 out.take(
                     BoundedRead.chunkEnd(
-                        out, 0, MAX_TOOL_RESULT_CHARS
+                        out, 0, resultCap
                     )
-                ) + "\n... [natija lamba tha, kata gaya]"
+                ) + "\n... [natija lamba tha, kata gaya — " +
+                    "$resultCap akshar rakhe]"
             } else {
                 out
             }
@@ -307,6 +340,9 @@ class DelegateTaskTool(
         const val MAX_ROUNDS = 6
         const val MAX_RESULT_CHARS = 8_000
         const val MAX_TOOL_RESULT_CHARS = 8_000
+        /** Ek round ke saare tool natijon ka kul budget
+         *  (akshar) — maangon me barabar bant-ta hai. */
+        const val MAX_TOOL_ROUND_CHARS = 32_000
         const val MAX_TASK_CHARS = 8_000
     }
 }

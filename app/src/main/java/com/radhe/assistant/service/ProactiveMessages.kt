@@ -87,6 +87,19 @@ object ProactiveMessages {
     suspend fun maybeSend(context: Context): String? =
         sendMutex.withLock { maybeSendLocked(context) }
 
+    /**
+     * Subah ka haal (MorningWorker) bhi wahi taala le:
+     * uski jaanch+bhejna+nishan pehle taale ke bahar tha —
+     * ghante wala worker aur subah wala worker ek saath
+     * uthen toh dono "subah abhi nahi gaya" padh kar do
+     * namaste bhej sakte the, aur markMorningBriefSent
+     * ka padh-badal-likh beech me aaye "yaad" nishan ko
+     * kuchal sakta tha. Taale ke andar dobara jaanch hi
+     * asal rok hai.
+     */
+    suspend fun <T> withSendLock(block: suspend () -> T): T =
+        sendMutex.withLock { block() }
+
     private suspend fun maybeSendLocked(
         context: Context
     ): String? {

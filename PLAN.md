@@ -10006,3 +10006,68 @@ shade me cron/proactive asal text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§237 fix agle bade
 build me jayenge.
+
+## 238. Turn/SSE/tool-seema + settings/restore/subah/WhatsApp pakke bug fix (2026-12-16 09:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(agent-loop/provider + backup/gateway/settings),
+pakke bug code se jaanch kar theek kiye.
+
+- **Kataar wala peeche-turn chat nahi rokega:** saamne
+  wala turn sirf chalta peeche-turn rokta tha; mutex
+  kataar me aage khada cron/gateway turn pura chalta
+  tha, chat atki rehti thi. Ab kataar wale peeche-turn
+  bhi rukte hain; Telegram/Discord/Slack par rukna ab
+  crash nahi ginna jata, imaandar "busy hu" jawab jata
+  hai.
+- **SSE seema:** adhoore data tukde bina seema judte
+  the (memory bharna + turn atka rehna). Ab 2M akshar
+  seema, paar par saaf IOException; pura hone ki jaanch
+  bhi halki (band-bracket bina dobara parse nahi).
+- **Tool natija kul seema:** ek round me 32 tool x 12k
+  = 384k akshar context phata sakte the, kaam hone ke
+  baad turn 400 par girta tha. Ab round kul seema
+  (main 48k, subagent 32k) call ginati me bant ti hai;
+  1-4 call par purani seema waisi hi, kata note sach
+  bolta hai kitna rakha.
+- **Settings save ek taale me:** nayi key pehle commit,
+  URL/model baad me — beech me peeche-turn nayi key
+  purane host par bhej sakta tha. Ab saveProviderProfile
+  ek hi SHARED_LOCK me sab badalta hai (snapshot wahi
+  taala leta hai), prefs commit pakki, key na bache toh
+  kuch nahi badalta. Khaali dabba = purana, niyam waisa.
+- **Restore symlink bandish:** workspace me symlink ho
+  toh restore bahar ki file overwrite kar sakta tha, aur
+  pakka .restore-tmp naam user ki file mita sakta tha.
+  Ab canonical raasta seema ke andar lazmi (bahar wali
+  fail gini jati hai), tmp uniqueTmp se.
+- **Subah dohra namaste band:** MorningWorker jaanch+
+  bhejna+nishan ab ProactiveMessages ke usi sendMutex
+  me hai — do worker saath uthen toh bhi ek hi namaste,
+  yaad nishan bhi nahi kuchlega.
+- **WhatsApp adhoori setting:** token/phone-id adhoora
+  ho toh pehle agent chal jata, jawab kho jata, Meta ko
+  200 mil chuka hota tha. Ab preflight pehle: adhoora
+  ho toh agent nahi chalta, 503 (Meta dobara bhejega) +
+  bell par din-me-ek imaandar khabar. Batch 20 wali
+  chup-chaap girawat bhi hati (malik ke saare message;
+  scan seema paar par 503).
+
+**Jaanch:** saari 91 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+889 classes, sirf purani warnings. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): delegate/MoA/aux
+backup-key pool + retry, auxMutex takraav (title/review
+naye turn par rukein), update checker versionCode milan
+(workflow me versionCode likhna), screen session+overlay
+design (user faisla + phone proof), Library delete/rename
+(user faisla), notification shade me cron/proactive asal
+text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§238 fix agle bade
+build me jayenge.

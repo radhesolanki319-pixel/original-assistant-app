@@ -48,7 +48,10 @@ import javax.crypto.spec.SecretKeySpec
  *   message bhi number+samay+text ke hash se rukta hai,
  *   aur hafta-bhar purana timestamp wala message mana
  *   hai — pakda hua purana webhook hamesha nahi chalega.
- * - Meta ko turant 200; agent turn peeche chalta hai.
+ * - Meta ko turant jawab; agent turn peeche chalta hai.
+ *   Setting adhoori ho (token/phone id/malik number) toh
+ *   agent chalaye bina 503 — Meta dobara bhejega, jawab
+ *   khoyega nahi. Status/ajnabi par hamesha 200.
  * - Khatarnak tool peeche anumati handler na hone se mana.
  * - Token sirf Authorization header me, URL me kabhi nahi.
  */
@@ -107,15 +110,18 @@ object WhatsAppGateway {
     }
 
     /**
-     * Webhook POST. Turant lautta hai (Meta ko 200), asal kaam
-     * peeche ke thread par. Signature galat ho toh false —
-     * bulane wala 403 dega.
+     * Webhook POST. Turant lautta hai, asal kaam peeche ke
+     * thread par. Natija HTTP ank hai: 200 = mil gaya
+     * (status/ajnabi bhi yahi — unpar Meta ko dobara
+     * bhejne ko nahi kehna), 403 = signature galat,
+     * 503 = setting adhoori ya scan seema paar, Meta
+     * dobara bheje toh message khoyega nahi.
      */
     fun onWebhook(
         context: Context,
         body: String,
         signatureHeader: String
-    ): Boolean {
+    ): Int {
         val appContext = context.applicationContext
         return try {
             val settings = AssistantApp.from(appContext).settings
@@ -126,17 +132,52 @@ object WhatsAppGateway {
             if (secret.isBlank() ||
                 !signatureOk(secret, body, signatureHeader)
             ) {
-                return false
+                return 403
             }
             flushOutboxAsync(appContext)
             val owner = settings.whatsappOwnerNumber
-            if (owner.isBlank()) return true
+            if (owner.isBlank()) {
+                // Malik number hi nahi dala: text message
+                // aaya ho toh 200 dekar use hamesha ke liye
+                // mat khao — 503 par Meta dobara bhejega,
+                // tab tak number dal jaye toh jawab jayega.
+                // Sirf status wali khabar par 200 hi sahi.
+                if (!hasTextMessage(body)) return 200
+                bellIncompleteConfig(appContext)
+                return 503
+            }
             // Malik ka filter scan ke andar hi: pehle kul 20
             // (ajnabi samet) uthakar baad me filter karne se
             // 21va malik-message chup-chaap kho jata tha aur
             // Meta ko 200 milne se dobara bhi nahi aata tha.
-            val mine = parseIncoming(body, owner)
-            if (mine.isEmpty()) return true // ajnabi: chup ignore
+            // Ab malik ke saare message uthte hain (body
+            // pehle hi 200KB band hai, aur signature+malik
+            // jaanch ke baad bheed sirf malik ki apni ho
+            // sakti hai); kul scan ki seema ajnabi bheed
+            // par ab bhi hai.
+            val (mine, truncated) = parseIncoming(body, owner)
+            if (mine.isEmpty()) {
+                // Ajnabi/status: chup ignore. Scan seema
+                // paar hui ho toh peeche malik ka message
+                // chhupa ho sakta hai — tab dobara mangao.
+                return if (truncated) 503 else 200
+            }
+            // Jawab ja hi nahi sakta (token khaali ya phone
+            // id ka aakar galat) toh daawa/agent chalana
+            // bekaar hai: pehle agent chalta, bhejna fail
+            // hota, aur 200 mil chuka hone se Meta dobara
+            // bhi nahi bhejta tha — jawab hamesha ke liye
+            // kho jata tha. Ab pehle jaanch, adhoori
+            // setting par 503 (Meta dobara bhejega) aur
+            // bell par imaandar khabar.
+            val token = settings.whatsappToken
+            val phoneId = settings.whatsappPhoneNumberId
+            if (token.isBlank() ||
+                !phoneId.matches(Regex("[0-9]{5,20}"))
+            ) {
+                bellIncompleteConfig(appContext)
+                return 503
+            }
             // Dohra rok: pura hue id yaad me hain, chalte hue
             // ka daawa memory me. Daawa pehle (dohra webhook
             // beech me aaye toh dusra turn nahi), pakki yaad
@@ -159,7 +200,9 @@ object WhatsAppGateway {
                 picked.forEach { claimedIds.add(dedupeKey(it)) }
                 picked
             }
-            if (fresh.isEmpty()) return true
+            if (fresh.isEmpty()) {
+                return if (truncated) 503 else 200
+            }
             Thread {
                 for (incoming in fresh) {
                     var handled = false
@@ -184,10 +227,67 @@ object WhatsAppGateway {
                     }
                 }
             }.apply { isDaemon = true; start() }
-            true
+            // Scan seema paar hui ho toh peeche chhupa
+            // malik-message dobara mangao; jo chal chuke
+            // hain woh dohra-rok se phir nahi chalenge.
+            if (truncated) 503 else 200
         } catch (ignored: Throwable) {
-            true // kharab body par bhi Meta ko atkao mat
+            200 // kharab body par bhi Meta ko atkao mat
         }
+    }
+
+    /** Adhoori WhatsApp setting ki bell khabar (din me
+     *  ek baar) — message dobara aayega, par setting
+     *  theek karna user ke haath me hai. */
+    private fun bellIncompleteConfig(context: Context) {
+        try {
+            com.radhe.assistant.core.NewsStore.addThrottled(
+                context,
+                "whatsapp_incomplete_config",
+                "🔔",
+                "WhatsApp jawab nahi ja sakta",
+                "WhatsApp message aaya par token, phone " +
+                    "number id ya malik ka number Settings " +
+                    "me adhoora hai. Theek kar do — message " +
+                    "dobara aayega, jawab tab jayega."
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Body me koi text message hai kya (status se alag).
+     *  Malik number na dala ho tab kaam aata hai. */
+    private fun hasTextMessage(body: String): Boolean = try {
+        val entries = JSONObject(body).optJSONArray("entry")
+        var found = false
+        var scanned = 0
+        if (entries != null) {
+            outer@ for (i in 0 until entries.length()) {
+                val changes = entries.optJSONObject(i)
+                    ?.optJSONArray("changes") ?: continue
+                for (j in 0 until changes.length()) {
+                    val messages = changes.optJSONObject(j)
+                        ?.optJSONObject("value")
+                        ?.optJSONArray("messages") ?: continue
+                    for (k in 0 until messages.length()) {
+                        if (++scanned > MAX_SCAN) break@outer
+                        val message =
+                            messages.optJSONObject(k) ?: continue
+                        if (message.optString("type") == "text" &&
+                            message.optJSONObject("text")
+                                ?.optString("body")
+                                ?.isNotBlank() == true
+                        ) {
+                            found = true
+                            break@outer
+                        }
+                    }
+                }
+            }
+        }
+        found
+    } catch (ignored: Throwable) {
+        false
     }
 
     private val claimLock = Any()
@@ -232,15 +332,24 @@ object WhatsAppGateway {
     )
 
     /**
-     * Webhook me malik ke text message (seema-band). Cap sirf
-     * malik ke message par hai; ajnabi scan me chhod diye
-     * jate hain taaki unki bheed malik ka message na khaye.
-     * Kul scan bhi seema-band hai (body pehle hi 200KB band).
+     * Webhook me malik ke saare text message. Malik par
+     * ginati ki cap nahi hai — pehle 20 ke baad wale
+     * chup-chaap kho jate the (200 milne se Meta dobara
+     * bhi nahi bhejta tha). Body 200KB band hai aur
+     * signature+malik jaanch ke baad bheed sirf malik ki
+     * apni ho sakti hai. Kul scan seema-band hai taaki
+     * ajnabi bheed CPU na khaye; seema paar ho toh dusra
+     * hissa true — bulane wala Meta ko dobara bhejne ko
+     * kahega, peeche chhupa malik-message khoyega nahi.
      */
-    private fun parseIncoming(body: String, owner: String): List<Incoming> {
+    private fun parseIncoming(
+        body: String,
+        owner: String
+    ): Pair<List<Incoming>, Boolean> {
         val out = mutableListOf<Incoming>()
         val root = JSONObject(body)
-        val entries = root.optJSONArray("entry") ?: return out
+        val entries = root.optJSONArray("entry")
+            ?: return out to false
         var scanned = 0
         for (i in 0 until entries.length()) {
             val changes = entries.optJSONObject(i)
@@ -250,8 +359,7 @@ object WhatsAppGateway {
                     ?.optJSONObject("value") ?: continue
                 val messages = value.optJSONArray("messages") ?: continue
                 for (k in 0 until messages.length()) {
-                    if (out.size >= MAX_BATCH) return out
-                    if (++scanned > MAX_SCAN) return out
+                    if (++scanned > MAX_SCAN) return out to true
                     val message = messages.optJSONObject(k) ?: continue
                     if (message.optString("type") != "text") continue
                     val from = message.optString("from")
@@ -286,7 +394,7 @@ object WhatsAppGateway {
                 }
             }
         }
-        return out
+        return out to false
     }
 
     /** true = jawab gaya ya outbox me rakha gaya. */
@@ -530,7 +638,6 @@ object WhatsAppGateway {
 
     private const val GRAPH_VERSION = "v21.0"
     private const val MAX_CHUNK = 4000
-    private const val MAX_BATCH = 20
     private const val MAX_SCAN = 2000
     private const val MAX_REMEMBERED_IDS = 500
     private const val MAX_MESSAGE_AGE_SEC = 7L * 24 * 3600

@@ -267,12 +267,23 @@ object GatewayServer {
                     }
                 }
                 method == "POST" && path == "/whatsapp/webhook" -> {
-                    val accepted =
-                        WhatsAppGateway.onWebhook(context, body, signature)
-                    if (accepted) {
-                        respond(client, 200, "{\"status\":\"ok\"}")
-                    } else {
-                        respond(client, 403, errorJson("Signature galat hai."))
+                    // 200 = mil gaya, 403 = signature galat,
+                    // 503 = setting adhoori/scan seema — Meta
+                    // dobara bheje, message khoye nahi.
+                    when (val code = WhatsAppGateway.onWebhook(
+                        context, body, signature
+                    )) {
+                        200 -> respond(
+                            client, 200, "{\"status\":\"ok\"}"
+                        )
+                        403 -> respond(
+                            client, 403,
+                            errorJson("Signature galat hai.")
+                        )
+                        else -> respond(
+                            client, code,
+                            errorJson("Abhi nahi — dobara bhejo.")
+                        )
                     }
                 }
                 else ->
@@ -633,6 +644,7 @@ object GatewayServer {
                 404 -> "Not Found"
                 408 -> "Request Timeout"
                 413 -> "Payload Too Large"
+                503 -> "Service Unavailable"
                 504 -> "Gateway Timeout"
                 else -> "OK"
             }

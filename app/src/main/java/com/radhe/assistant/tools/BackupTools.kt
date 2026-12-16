@@ -571,19 +571,83 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 // jo hissa na badle, uska naam jawab me aayega.
                 // File badlav tmp+rename se — beech me atke toh
                 // asal file aadhi kati nahi bachegi.
-                fun atomicCopy(from: File, to: File): Boolean = try {
-                    to.parentFile?.mkdirs()
-                    val tmpFile = File(to.parentFile, to.name + ".restore-tmp")
-                    from.copyTo(tmpFile, overwrite = true)
-                    if (tmpFile.renameTo(to)) {
-                        true
-                    } else {
-                        tmpFile.delete()
+                // Raasta jaanch canonical se: workspace ke
+                // andar koi symlink bahar ki taraf ishara
+                // kare toh restore usi ke paar likh deta tha
+                // (zip-slip jaanch sirf staging tak thi, asal
+                // jagah par nahi). Maa-folder ka asal
+                // (canonical) raasta seema ke andar ho tabhi
+                // likho, warna woh file fail gin kar chhodo.
+                // Tmp naam bhi pakka khaali (uniqueTmp) —
+                // pehle pakka ".restore-tmp" naam user ki
+                // usi naam wali file ko kuchal/mita sakta tha.
+                fun atomicCopy(
+                    from: File,
+                    to: File,
+                    rootPath: String
+                ): Boolean {
+                    var tmpFile: File? = null
+                    return try {
+                        val parent = to.parentFile ?: return false
+                        // mkdirs se pehle: jo hissa pehle se
+                        // hai uska asal raasta seema ke andar
+                        // ho, ya seema ka upar wala hissa ho
+                        // (seema abhi bani hi nahi). Symlink
+                        // bahar le jaye toh yahi ruk jao —
+                        // bahar folder bhi nahi banega.
+                        var existing: File? = parent
+                        while (existing != null &&
+                            !existing.exists()
+                        ) {
+                            existing = existing.parentFile
+                        }
+                        val existingPath =
+                            existing?.canonicalPath ?: return false
+                        if (existingPath != rootPath &&
+                            !existingPath.startsWith(
+                                rootPath + File.separator
+                            ) &&
+                            !rootPath.startsWith(
+                                existingPath + File.separator
+                            )
+                        ) {
+                            return false
+                        }
+                        parent.mkdirs()
+                        val realParent = parent.canonicalFile
+                        if (realParent.path != rootPath &&
+                            !realParent.path.startsWith(
+                                rootPath + File.separator
+                            )
+                        ) {
+                            return false
+                        }
+                        // Tmp aur asal dono asal folder me —
+                        // symlink wale raaste se likhai nahi.
+                        // Asal naam symlink ho toh rename use
+                        // hi badalta hai, uske paar nahi jata.
+                        val tmp = WorkspaceFileLock.uniqueTmp(
+                            realParent, to.name + ".restore"
+                        ) ?: return false
+                        tmpFile = tmp
+                        from.copyTo(tmp, overwrite = true)
+                        if (tmp.renameTo(File(realParent, to.name))) {
+                            tmpFile = null
+                            true
+                        } else {
+                            false
+                        }
+                    } catch (ignored: Throwable) {
                         false
+                    } finally {
+                        // Sirf apna banaya tmp saaf karo.
+                        try {
+                            tmpFile?.delete()
+                        } catch (ignored: Throwable) {
+                        }
                     }
-                } catch (ignored: Throwable) {
-                    false
                 }
+                val filesRoot = context.filesDir.canonicalPath
                 val failed = mutableListOf<String>()
                 for (item in BACKUP_ITEMS) {
                     val fresh = File(staging, item)
@@ -592,10 +656,16 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     try {
                         if (item == "workspace" && fresh.isDirectory) {
                             var bad = 0
+                            val workspaceRoot =
+                                filesRoot + File.separator + "workspace"
                             fresh.walkTopDown().filter { it.isFile }
                                 .forEach { file ->
                                     val rel = file.relativeTo(fresh).path
-                                    if (!atomicCopy(file, File(live, rel))) {
+                                    if (!atomicCopy(
+                                            file, File(live, rel),
+                                            workspaceRoot
+                                        )
+                                    ) {
                                         bad++
                                     }
                                 }
@@ -613,7 +683,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                                 }
                                 failed.add(item)
                             }
-                        } else if (!atomicCopy(fresh, live)) {
+                        } else if (!atomicCopy(fresh, live, filesRoot)) {
                             failed.add(item)
                         }
                     } catch (ignored: Throwable) {

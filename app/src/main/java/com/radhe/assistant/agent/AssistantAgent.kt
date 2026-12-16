@@ -81,6 +81,20 @@ class AssistantAgent(
     /** Ek samay par ek hi turn — chat, cron aur gateway takrayein nahi. */
     private val turnMutex = Mutex()
 
+    /**
+     * Taale ke intezaar me khade peeche wale (cron/gateway)
+     * turnon ke job. Saamne wala chat turn aate hi yeh bhi
+     * rukte hain — pehle sirf chal raha peeche wala turn
+     * rukta tha, kataar me aage khada peeche wala turn chat
+     * se pehle poora chal jata tha aur chat phir atki rehti
+     * thi. Job taala maangne se pehle darj hota hai, taala
+     * milte hi (ya rukte hi) hat jata hai.
+     */
+    private val waitingBackgroundJobs: MutableSet<Job> =
+        java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<Job, Boolean>()
+        )
+
     /** Peeche ke chhote kaam (session naam) — turn ko kabhi nahi rokte. */
     private val backgroundScope by lazy {
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -138,33 +152,66 @@ class AssistantAgent(
         // 10 minute tak "soch rahi hai" par atki rehti thi,
         // rokne ka koi raasta hi nahi tha. Peeche wala turn
         // apni jagah fail/natija notification me dega.
-        if (!background && currentBackground) {
-            cancelCurrent()
+        // Kataar me intezaar karte peeche wale turn bhi
+        // rukte hain, sirf chal raha wala nahi — warna
+        // kataar me aage khada peeche wala turn chat se
+        // pehle poora chal jata tha. Ruka intezaar wala
+        // taala kabhi leta hi nahi, isliye kataar/taala
+        // dusro ke liye kharab nahi hota; use wahi
+        // CancellationException milta hai jo chalte turn
+        // rukne par milta tha, aur har bulane wala use
+        // pehle se sambhalta hai.
+        if (!background) {
+            for (waiting in waitingBackgroundJobs) {
+                try {
+                    waiting.cancel()
+                } catch (ignored: Throwable) {
+                }
+            }
+            if (currentBackground) {
+                cancelCurrent()
+            }
+        }
+        val job = currentCoroutineContext()[Job]
+        if (background && job != null) {
+            waitingBackgroundJobs.add(job)
         }
         // currentJob sirf mutex ke andar set hota hai: intezaar
         // karta turn chalte turn ki pehchan nahi chheenega,
         // warna cancel galat turn ko maarta tha.
-        return turnMutex.withLock {
-            val job = currentCoroutineContext()[Job]
-            currentJob = job
-            currentBackground = background
-            if (background) {
-                ApprovalGate.backgroundTurns.incrementAndGet()
-            }
-            try {
-                runTurn(
-                    userText, onDelta, onStatus, imageBase64,
-                    attachmentName, attachmentText, background,
-                    storedLabel
-                )
-            } finally {
+        try {
+            return turnMutex.withLock {
+                // Taala mil gaya — ab yeh intezaar wala nahi,
+                // chal raha turn hai (use currentBackground
+                // wala raasta rokega).
+                if (job != null) {
+                    waitingBackgroundJobs.remove(job)
+                }
+                currentJob = job
+                currentBackground = background
                 if (background) {
-                    ApprovalGate.backgroundTurns.decrementAndGet()
+                    ApprovalGate.backgroundTurns.incrementAndGet()
                 }
-                if (currentJob === job) {
-                    currentJob = null
-                    currentBackground = false
+                try {
+                    runTurn(
+                        userText, onDelta, onStatus, imageBase64,
+                        attachmentName, attachmentText, background,
+                        storedLabel
+                    )
+                } finally {
+                    if (background) {
+                        ApprovalGate.backgroundTurns.decrementAndGet()
+                    }
+                    if (currentJob === job) {
+                        currentJob = null
+                        currentBackground = false
+                    }
                 }
+            }
+        } finally {
+            // Intezaar me ruka ho toh bhi darj naam hat jaye.
+            if (job != null) {
+                waitingBackgroundJobs.remove(job)
             }
         }
     }
@@ -702,6 +749,19 @@ class AssistantAgent(
                     toolCalls = result.toolCalls
                 )
             )
+            // Poore round ka kul budget: sirf har natije ki
+            // alag seema (12k) se 32 maangein ek round me
+            // 384k akshar context me bhar deti thi, aur 8
+            // round me woh aur badhta tha. Budget is round
+            // ki maangon me barabar bant-ta hai — ek maang
+            // par purani 12k seema hi rehti hai, chaar par
+            // bhi 12k-12k, usse zyada par har natija chhota
+            // kata jayega (nishan ke saath, chup-chaap nahi).
+            val perResultCap = minOf(
+                MAX_TOOL_RESULT_CHARS,
+                MAX_TOOL_ROUND_CHARS /
+                    result.toolCalls.size.coerceAtLeast(1)
+            )
             for (toolCall in result.toolCalls) {
                 // Kharab JSON args wali maang chalti nahi aur
                 // anumati bhi nahi maangti — model ko wajah
@@ -711,9 +771,21 @@ class AssistantAgent(
                 }
                 val toolResult = if (!toolCall.argumentsValid) {
                     onStatus("ruk, dekh rahi hu…")
-                    toolCall.invalidArgsResult()
+                    // Yeh chhoti wajah bhi budget ke andar —
+                    // lamba tool naam use phula sakta tha.
+                    val invalid = toolCall.invalidArgsResult()
+                    if (invalid.length > perResultCap) {
+                        BoundedRead.takeSafe(invalid, perResultCap) +
+                            "\n... [natija lamba tha, kata gaya — " +
+                            "$perResultCap akshar rakhe]"
+                    } else {
+                        invalid
+                    }
                 } else {
-                    runToolQuietly(toolCall.name, toolCall.argumentsJson, onStatus)
+                    runToolQuietly(
+                        toolCall.name, toolCall.argumentsJson,
+                        onStatus, perResultCap
+                    )
                 }
                 messages.add(
                     ChatMessage(
@@ -1392,7 +1464,10 @@ class AssistantAgent(
     private suspend fun runToolQuietly(
         name: String,
         argsJson: String,
-        onStatus: (String) -> Unit
+        onStatus: (String) -> Unit,
+        // Is round ke budget se mila hissa; akele round
+        // me purani poori seema hi aati hai.
+        resultCap: Int = MAX_TOOL_RESULT_CHARS
     ): String {
         val tool = try {
             tools.find(name)
@@ -1444,9 +1519,10 @@ class AssistantAgent(
             // (Anthropic/Gemini par yeh jaal pehle tha,
             // OpenAI-compat par nahi).
             if (result.isBlank()) return "(khaali natija)"
-            return if (result.length > MAX_TOOL_RESULT_CHARS) {
-                BoundedRead.takeSafe(result, MAX_TOOL_RESULT_CHARS) +
-                    "\n... [natija lamba tha, kata gaya]"
+            return if (result.length > resultCap) {
+                BoundedRead.takeSafe(result, resultCap) +
+                    "\n... [natija lamba tha, kata gaya — " +
+                    "$resultCap akshar rakhe]"
             } else {
                 result
             }
@@ -1575,6 +1651,9 @@ class AssistantAgent(
         private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8
         private const val MAX_TOOL_RESULT_CHARS = 12_000
+        /** Ek round ke saare tool natijon ka kul budget
+         *  (akshar) — maangon me barabar bant-ta hai. */
+        private const val MAX_TOOL_ROUND_CHARS = 48_000
         private const val MAX_PARTIAL_CHARS = 100_000
         private const val SUMMARY_TIMEOUT_MS = 30_000L
         private const val TITLE_TIMEOUT_MS = 30_000L

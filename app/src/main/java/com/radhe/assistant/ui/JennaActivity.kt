@@ -1855,32 +1855,37 @@ class JennaActivity : Activity() {
                         it.kind == com.radhe.assistant.providers
                             .ProviderKind.GEMINI
                     } ?: return false
-                // Pehle key tijori me pakki, phir provider
-                // badlo. Pehle ulta tha: key save fail ho
-                // toh provider Gemini ho jata tha par purani
-                // (dusre provider ki) key wahi rehti thi —
-                // "key daali, fark nahi pada" wali haalat.
-                if (!settings.saveApiKey(clean)) return false
-                settings.providerUrl = profile.baseUrl
                 // Dusre provider ka gemini-naam wala model
                 // (jaise "...:free" pichla hissa) Google par
                 // nahi chalta — saaf naam hi rakho, warna
                 // taiyaar model. User ka saaf chuna Gemini
-                // model waisa hi rehta hai.
+                // model waisa hi rehta hai (null = haath
+                // mat lagao).
                 val currentModel = settings.model.trim()
                     .removePrefix("models/")
                 val cleanModel = currentModel
                     .substringBefore(':').trim()
-                if (!cleanModel.startsWith(
+                val modelToSave = when {
+                    !cleanModel.startsWith(
                         "gemini", ignoreCase = true
-                    ) || cleanModel.any { it.isWhitespace() }
-                ) {
-                    settings.model = profile.exampleModel
-                } else if (cleanModel != settings.model) {
-                    settings.model = cleanModel
+                    ) || cleanModel.any { it.isWhitespace() } ->
+                        profile.exampleModel
+                    cleanModel != settings.model -> cleanModel
+                    else -> null
                 }
-                settings.providerKindId = profile.kind.id
-                true
+                // Key/pata/model/prakar ek hi taale me ek
+                // saath. Pehle key pehle tijori me jaati
+                // thi aur pata baad me badalta tha — beech
+                // me peeche chalta turn nayi Gemini key
+                // purane host par bhej sakta tha, aur key
+                // save fail ho toh bhi provider badal
+                // sakta tha ("key daali, fark nahi pada").
+                settings.saveProviderProfile(
+                    url = profile.baseUrl,
+                    modelName = modelToSave,
+                    kindId = profile.kind.id,
+                    key = clean
+                )
             } catch (ignored: Throwable) {
                 false
             }

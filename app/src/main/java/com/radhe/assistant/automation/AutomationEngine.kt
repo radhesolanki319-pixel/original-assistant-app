@@ -602,49 +602,56 @@ class MorningWorker(
                 }
             } catch (ignored: Throwable) {
             }
-            // Subah ka namaste pehle-message se ja chuka ho
-            // aur haal me kuch asal na ho, toh dusra namaste
-            // nahi jayega. Asal kaam/goal/khabar ho toh haal
-            // jayega, aur uske baad namaste dohra nahi hoga.
-            val subahSent =
-                com.radhe.assistant.service.ProactiveMessages
-                    .subahAlreadySent(ctx)
-            if (lines.isNotEmpty() || !subahSent) {
-                val text = if (lines.isEmpty()) {
-                    "Subah ho gayi ☀️ Aaj kya karna hai, batao na."
-                } else {
-                    "Subah ho gayi ☀️ " + lines.joinToString(" ")
-                }
-                val (bellOk, shadeOk) =
-                    AutomationEngine.notifyJennaDetailed(
-                        ctx, NOTIFICATION_ID, "Jenna", text
-                    )
-                val delivered = bellOk || shadeOk
-                // Khabar asal me gayi tabhi nishan — pehle
-                // fail par bhi "bhej diya" likh jata tha aur
-                // subah ka namaste bhi ruk jata tha.
-                if (delivered) {
-                    // Subah ka haal chat me bhi bulbula
-                    // bane — pehle sirf bell/notification
-                    // tha, chat kholne par bhi kabhi nahi
-                    // dikhta tha, aur subah wala namaste
-                    // bhi iske nishan se ruk jata tha.
-                    try {
-                        val app = com.radhe.assistant
-                            .AssistantApp.from(ctx)
-                        app.sessions.saveMessage(
-                            app.sessions.currentSessionId(),
-                            "assistant", text
-                        )
-                    } catch (ignored: Throwable) {
+            // Jaanch+bhejna+nishan pehle-message wale hi
+            // taale me: ghante wala worker saath uthe toh
+            // do namaste nahi jayenge, aur nishan ka
+            // padh-badal-likh "yaad" ko nahi kuchlega.
+            com.radhe.assistant.service.ProactiveMessages
+                .withSendLock {
+                    // Subah ka namaste pehle-message se ja chuka ho
+                    // aur haal me kuch asal na ho, toh dusra namaste
+                    // nahi jayega. Asal kaam/goal/khabar ho toh haal
+                    // jayega, aur uske baad namaste dohra nahi hoga.
+                    val subahSent =
+                        com.radhe.assistant.service.ProactiveMessages
+                            .subahAlreadySent(ctx)
+                    if (lines.isNotEmpty() || !subahSent) {
+                        val text = if (lines.isEmpty()) {
+                            "Subah ho gayi ☀️ Aaj kya karna hai, batao na."
+                        } else {
+                            "Subah ho gayi ☀️ " + lines.joinToString(" ")
+                        }
+                        val (bellOk, shadeOk) =
+                            AutomationEngine.notifyJennaDetailed(
+                                ctx, NOTIFICATION_ID, "Jenna", text
+                            )
+                        val delivered = bellOk || shadeOk
+                        // Khabar asal me gayi tabhi nishan — pehle
+                        // fail par bhi "bhej diya" likh jata tha aur
+                        // subah ka namaste bhi ruk jata tha.
+                        if (delivered) {
+                            // Subah ka haal chat me bhi bulbula
+                            // bane — pehle sirf bell/notification
+                            // tha, chat kholne par bhi kabhi nahi
+                            // dikhta tha, aur subah wala namaste
+                            // bhi iske nishan se ruk jata tha.
+                            try {
+                                val app = com.radhe.assistant
+                                    .AssistantApp.from(ctx)
+                                app.sessions.saveMessage(
+                                    app.sessions.currentSessionId(),
+                                    "assistant", text
+                                )
+                            } catch (ignored: Throwable) {
+                            }
+                            com.radhe.assistant.service.ProactiveMessages
+                                .markMorningBriefSent(ctx)
+                        } else {
+                            throw IllegalStateException(
+                                "subah ka haal nahi gaya"
+                            )
+                        }
                     }
-                    com.radhe.assistant.service.ProactiveMessages
-                        .markMorningBriefSent(ctx)
-                } else {
-                    throw IllegalStateException(
-                        "subah ka haal nahi gaya"
-                    )
-                }
             }
         } catch (error: CancellationException) {
             throw error

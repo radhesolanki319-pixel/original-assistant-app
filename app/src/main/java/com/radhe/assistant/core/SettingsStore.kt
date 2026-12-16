@@ -211,6 +211,86 @@ class SettingsStore(context: Context) {
     }
 
     /**
+     * Provider profile (pata/model/prakar/key) ek hi
+     * taale me ek saath badlo — sirf user ke Save dabane
+     * par. Pehle key tijori me pehle pakki hoti thi aur
+     * pata/model alag-alag setter se baad me badalte the:
+     * beech me peeche chalta turn snapshot le toh nayi
+     * key purane host par ja sakti thi, aur process mar
+     * jaye toh aadhi nayi aadhi purani haalat bachti thi.
+     * Ab snapshot wala hi taala poori badlav ko gher ta
+     * hai, aur prefs commit() se disk par pakki hoti hai.
+     *
+     * Niyam wahi purane: null matlab us hisse ko haath
+     * mat lagao; khaali pata/model/key purani value
+     * rakhta hai; prakar khaali matlab Auto (user ka
+     * chunav hai, isliye woh lagta hai). Nayi key tijori
+     * me pakki na ho toh kuch bhi nahi badalta. Natija
+     * sach: sab lag gaya tabhi true.
+     */
+    fun saveProviderProfile(
+        url: String?,
+        modelName: String?,
+        kindId: String?,
+        key: String?
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            val cleanKey = key?.let { SecretClean.clean(it) }
+                .orEmpty()
+            val oldKey = vault.get()
+            val keyChanged =
+                cleanKey.isNotBlank() && cleanKey != oldKey
+            if (keyChanged &&
+                !(vault.put(cleanKey) && vault.get() == cleanKey)
+            ) {
+                // Key pakki nahi hui — pata/model bhi mat
+                // badlo, purani jodi waisi ki waisi rahe.
+                return@synchronized false
+            }
+            val editor = prefs.edit()
+            if (!url.isNullOrBlank()) {
+                editor.putString(
+                    KEY_PROVIDER_URL, url.trim().take(2048)
+                )
+            }
+            if (!modelName.isNullOrBlank()) {
+                val cleanModel = com.radhe.assistant.providers
+                    .cleanModelName(modelName)
+                if (cleanModel.isNotBlank()) {
+                    editor.putString(
+                        KEY_MODEL, cleanModel.take(256)
+                    )
+                }
+            }
+            if (kindId != null) {
+                editor.putString(
+                    KEY_PROVIDER_KIND, kindId.trim().take(32)
+                )
+            }
+            if (editor.commit()) {
+                true
+            } else {
+                // Prefs disk par pakki nahi hui aur key
+                // badal chuki hai — purani key wapas rakho
+                // taaki nayi key purane host ki jodi na
+                // bane. Purani key thi hi nahi toh nayi
+                // mita do. Yeh bhi fail ho toh natija
+                // jhootha "save ho gaya" kabhi nahi.
+                if (keyChanged) {
+                    if (oldKey.isNotBlank()) {
+                        vault.put(oldKey)
+                    } else {
+                        vault.clear(KeyVault.SLOT_MAIN)
+                    }
+                }
+                false
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /**
      * Provider ki saari cheezein ek taale me ek saath —
      * aadhi purani aadhi nayi haalat kabhi nahi milegi.
      * Likhne wale setter bhi wahi taala lete hain.

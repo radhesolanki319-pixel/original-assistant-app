@@ -2,6 +2,7 @@ package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import kotlinx.serialization.json.Json
@@ -133,6 +134,14 @@ class SseReassemblingInputStream(
         if (!trimmed.startsWith("{") &&
             !trimmed.startsWith("[")
         ) return true
+        // Poora JSON band nishan par hi khatm hoga — aakhri
+        // akshar } ya ] na ho toh parse karke bhi adhura
+        // hi milega. Yeh jaanch pehle karne se har tukde
+        // par poora jama data dobara parse nahi hota
+        // (lamba kata data warna chaukor samay khata tha).
+        if (!trimmed.endsWith("}") &&
+            !trimmed.endsWith("]")
+        ) return false
         return try {
             Json.parseToJsonElement(trimmed)
             true
@@ -183,6 +192,13 @@ class SseReassemblingInputStream(
                 if (pending == null) {
                     if (isCompleteData(piece)) {
                         emit("data: " + piece)
+                    } else if (piece.length >
+                        MAX_PENDING_DATA_CHARS
+                    ) {
+                        throw IOException(
+                            "SSE data seema se bada hai " +
+                                "($MAX_PENDING_DATA_CHARS akshar)"
+                        )
                     } else {
                         pendingData = StringBuilder(piece)
                     }
@@ -191,7 +207,29 @@ class SseReassemblingInputStream(
                     // nahi, warna string ke andar kata
                     // hissa kharab ho jata.
                     pending.append(piece)
-                    if (isCompleteData(pending.toString())) {
+                    // Jama kata data seema-band: kharab/
+                    // dushman server adhure tukde bhejta
+                    // rahe toh yeh bina seema badhta tha
+                    // aur memory phul jati thi. Seema paar
+                    // ho toh wahi IOException jo lambi
+                    // stream line par aata hai — upar wala
+                    // jaal use saaf galti bana dega.
+                    if (pending.length > MAX_PENDING_DATA_CHARS) {
+                        pendingData = null
+                        throw IOException(
+                            "SSE data seema se bada hai " +
+                                "($MAX_PENDING_DATA_CHARS akshar)"
+                        )
+                    }
+                    // Poora hona tabhi mumkin hai jab tukda
+                    // band nishan par khatm ho — warna
+                    // poora jama data copy/parse hi mat
+                    // karo.
+                    val tail = piece.trimEnd()
+                    if ((tail.endsWith("}") ||
+                            tail.endsWith("]")) &&
+                        isCompleteData(pending.toString())
+                    ) {
                         flushPending()
                     }
                 }
@@ -222,6 +260,14 @@ class SseReassemblingInputStream(
 
     override fun close() {
         try { underlying.close() } catch (ignored: Throwable) {}
+    }
+
+    private companion object {
+        /** Jama kata SSE data ki seema (akshar). Ek asal
+         *  tukda isse kahin chhota hota hai; seema sirf
+         *  bina-ruke adhure tukdo wali bheed rokne ke
+         *  liye hai. */
+        const val MAX_PENDING_DATA_CHARS = 2_000_000
     }
 }
 
