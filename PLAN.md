@@ -11324,3 +11324,62 @@ proactive asal text (user faisla), khaali-credential
 quota par dusra raasta apne aap, login raaste ka
 asal jawab, MCP kataav par kaam rukna. Yeh
 §257-§258 fix agle bade build me jayenge.
+
+## 259. Cron/proactive jaal + beech-stream fallback pehchan (2026-12-16 18:33 run)
+
+v163 ke baad ke fix — push/APK nahi, commit local,
+agle bade build ke saath jayenge. Design/persona
+bilkul nahi badla. Do fix agent lagaye, pakke bug
+code se sabit karke theek kiye.
+
+- **Cron imaandar haan/na:** alarm lagana fail ho
+  toh job rollback + "nahi laga" (pehle jhoothi
+  "lag gaya" haan jaati thi). Claim/final likhai
+  fail par baari/chain chup-chaap nahi maregi —
+  seema-band retry ya current snapshot se agla
+  alarm. Ek-baar wale kaam ke beech user phir
+  chalu kare toh uska chalu-karna kuchla nahi
+  jayega.
+- **App khulne par scheduleAll:** sirf service
+  onCreate me tha — service zinda ho toh restore
+  ke naye job aur khoye alarm 12 ghante tak atke
+  rehte the. Ab onStartCommand me 5-minute
+  throttled background scheduleAll (KEEP —
+  chalta worker nahi katega).
+- **Proactive dohra band:** prefs commit fail ho
+  toh in-memory nishan dohra message rokega;
+  subah ka haal pehli koshish par chat me judna
+  pakka (retry par dohra save nahi).
+- **Beech-stream key/quota pehchan:** stream ke
+  beech aayi galti (invalid_api_key, credit
+  balance, permission_error, UNAUTHENTICATED,
+  FAILED_PRECONDITION) ab backup key / dusre
+  raaste (key<->Google login) ko aazmayegi —
+  pehle seedha error line jaati thi. Lapete hue
+  Google-login jawab ({response:{error}}) se
+  wajah-code aur retryDelay ab kat-te nahi,
+  isliye server ke kahe samay se pehle dobara
+  call karke quota nahi jalega.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + guava) compile — exit 0, error 0,
+941 classes, sirf purani warnings. Saaf key grep:
+0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): cron worker
+REPLACE asal bartav + restore same-id stale alarm
++ restore LOCK ke bahar swap (phone proof / bada
+fix), clipboard scrub (user faisla), signing
+chaabi public repo (user faisla), screen
+session+overlay design (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), khaali-credential + alternate
+guard aur login-quota par key-hint (design
+faisla).
+
+**WAITING_USER:** v163 lagana user ki haan par hi
+(chalti Jenna bigadni nahi chahiye); phone proof:
+quota par dusra raasta apne aap, login raaste ka
+asal jawab. Yeh §257-§259 fix agle bade build me
+jayenge.

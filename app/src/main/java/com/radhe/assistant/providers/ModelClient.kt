@@ -388,7 +388,15 @@ object ProviderErrorText {
     fun extract(raw: String): String {
         if (raw.isBlank()) return "koi wajah nahi mili"
         return try {
-            val root = json.parseToJsonElement(raw).jsonObject
+            val parsed = json.parseToJsonElement(raw).jsonObject
+            // Google login (Code Assist) ka jawab lapeta
+            // aata hai: {response:{error:{...}}} — andar
+            // wala hi asal galti hai. Na kholo toh wajah
+            // ke code aur RetryInfo.retryDelay dono kat
+            // jate the aur rukne ka samay maane bina
+            // dobara call quota aur jalati thi.
+            val root = (parsed["response"] as? JsonObject)
+                ?.takeIf { it["error"] != null } ?: parsed
             val error = root["error"]
             val errorObject = error as? JsonObject
             val message = (errorObject?.get("message")

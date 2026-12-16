@@ -3441,6 +3441,10 @@ object JennaPersona {
                 "api_key" in wajah ||
                 "authentication_error" in wajah ||
                 "permission_error" in wajah ||
+                // Beech-stream Google status, HTTP code
+                // bina — pehle aam "jawab atak gaya" me
+                // girta tha.
+                "unauthenticated" in wajah ||
                 "http 401" in wajah || "http 403" in wajah ->
                 "arre, meri chaabi nahi lag rahi 🥺 Settings me " +
                     "sabse upar Google Gemini par apni key ek " +

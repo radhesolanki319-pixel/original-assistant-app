@@ -49,6 +49,33 @@ object ProactiveMessages {
     // toh dohra pehle-message nahi jayega.
     private val sendMutex = Mutex()
 
+    // Yaad wala (in-memory) dohra-rok nishan:
+    // markProactiveSent commit ka natija (true/false)
+    // deta hai, par dono bulane wale use nigal rahe the.
+    // Commit fail ho (jagah bhari aadi) toh prefs me
+    // nishan lagta hi nahi tha aur wahi tarah ka message
+    // agle ghante phir ja sakta tha — din bhar dohra.
+    // Yeh nishan process zinda rehte dohra rokega;
+    // prefs wala nishan restart ke paar ka hai, dono
+    // mil kar padhe jate hain. Sirf sendMutex ke andar
+    // badalta hai (markMorningBriefSent bhi wahi taala
+    // lekar bulaya jata hai).
+    @Volatile
+    private var memDay: Int = 0
+
+    @Volatile
+    private var memKinds: Set<String> = emptySet()
+
+    @Volatile
+    private var memLastAt: Long = 0L
+
+    private fun rememberSent(day: Int, kind: String, at: Long) {
+        memKinds = if (memDay == day) memKinds + kind
+        else setOf(kind)
+        memDay = day
+        if (at > memLastAt) memLastAt = at
+    }
+
     private const val CHANNEL_ID = "jenna_messages"
     private const val NOTIFICATION_ID = 1003
     private const val MAX_PER_DAY = 3
@@ -151,20 +178,23 @@ object ProactiveMessages {
 
         val day = cal.get(Calendar.YEAR) * 1000 +
             cal.get(Calendar.DAY_OF_YEAR)
-        val kindsToday = if (settings.proactiveDay == day) {
+        val kindsToday = (if (settings.proactiveDay == day) {
             settings.proactiveKindsToday
                 .split(",").filter { it.isNotBlank() }.toSet()
         } else {
             emptySet()
-        }
+        }) + if (memDay == day) memKinds else emptySet()
         if (kindsToday.size >= MAX_PER_DAY) return null
         // Ghadi aage karke peeche kar di gayi ho toh
         // nishan bhavishya me atka rehta tha aur pehle-
         // message dinon band rehta tha. Hadd se zyada
         // aage wala nishan bekaar maano; seema ke andar
         // wala aage-nishan ab bhi rokega (dohra nahi).
-        val lastProactiveAt = settings.proactiveLastAt
-            .takeIf { it <= now + MIN_GAP_MS } ?: 0L
+        val lastProactiveAt = maxOf(
+            settings.proactiveLastAt
+                .takeIf { it <= now + MIN_GAP_MS } ?: 0L,
+            memLastAt.takeIf { it <= now + MIN_GAP_MS } ?: 0L
+        )
         if (now - lastProactiveAt < MIN_GAP_MS) {
             return null
         }
@@ -206,6 +236,9 @@ object ProactiveMessages {
         if (!saved) return null
         // Nishan ek hi commit me, notification se pehle:
         // process beech me mare toh dohra message nahi.
+        // Commit fail ho toh yaad wala nishan dohra
+        // rokega (upar dekho) — natija nigla nahi jayega.
+        rememberSent(day, kind, now)
         settings.markProactiveSent(
             day,
             (kindsToday + kind).joinToString(","),
@@ -229,11 +262,17 @@ object ProactiveMessages {
         val cal = Calendar.getInstance()
         val day = cal.get(Calendar.YEAR) * 1000 +
             cal.get(Calendar.DAY_OF_YEAR)
-        settings.proactiveDay == day &&
+        (settings.proactiveDay == day &&
             "subah" in settings.proactiveKindsToday
-                .split(",").filter { it.isNotBlank() }
+                .split(",").filter { it.isNotBlank() }) ||
+            (memDay == day && "subah" in memKinds)
     } catch (ignored: Throwable) {
-        false
+        // Prefs na padhe toh bhi yaad wala nishan
+        // dohra namaste rok sakta hai.
+        val cal = Calendar.getInstance()
+        val day = cal.get(Calendar.YEAR) * 1000 +
+            cal.get(Calendar.DAY_OF_YEAR)
+        memDay == day && "subah" in memKinds
     }
 
     fun markMorningBriefSent(context: Context) {
@@ -244,17 +283,21 @@ object ProactiveMessages {
             val cal = Calendar.getInstance()
             val day = cal.get(Calendar.YEAR) * 1000 +
                 cal.get(Calendar.DAY_OF_YEAR)
-            val kinds = if (settings.proactiveDay == day) {
+            val kinds = (if (settings.proactiveDay == day) {
                 settings.proactiveKindsToday
                     .split(",").filter { it.isNotBlank() }.toSet()
             } else {
                 emptySet()
-            }
+            }) + if (memDay == day) memKinds else emptySet()
             // Ek hi editor commit — aadha nishan kabhi nahi.
+            // Commit fail ho toh yaad wala nishan dohra
+            // namaste rokega.
+            val at = System.currentTimeMillis()
+            rememberSent(day, "subah", at)
             settings.markProactiveSent(
                 day,
                 (kinds + "subah").joinToString(","),
-                System.currentTimeMillis()
+                at
             )
         } catch (ignored: Throwable) {
         }

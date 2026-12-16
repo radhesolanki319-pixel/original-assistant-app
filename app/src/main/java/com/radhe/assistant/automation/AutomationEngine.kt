@@ -819,9 +819,21 @@ class MorningWorker(
                         // rok nishan ek commit me, uske baad
                         // notification: process beech me mare
                         // toh subah ka haal dohra nahi jayega.
-                        // Nishan pehle se ho (retry) toh save/
-                        // nishan dohra nahi, sirf khabar phir.
-                        if (!subahSent) {
+                        // Nishan pehle se ho toh do haalat hain:
+                        // (1) yahi worker retry par hai — save
+                        // dohra nahi, sirf khabar phir;
+                        // (2) pehli koshish hai aur nishan
+                        // pehle-message wale namaste ka hai —
+                        // haal (kaam/goal/khabar) namaste se
+                        // alag hai, pehle woh chat me judta
+                        // hi nahi tha, sirf notification aata
+                        // tha aur history me haal gayab rehta
+                        // tha. Pehli koshish par save hoga;
+                        // nishan wahi rahega (subah pehle se
+                        // hai), sirf aakhri-message samay
+                        // haal ke samay par aayega taaki
+                        // 3-ghante ka faasla haal se gine.
+                        if (!subahSent || runAttemptCount == 0) {
                             val app = com.radhe.assistant
                                 .AssistantApp.from(ctx)
                             val saved = try {

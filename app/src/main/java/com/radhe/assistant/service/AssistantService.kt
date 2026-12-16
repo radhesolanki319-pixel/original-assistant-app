@@ -131,6 +131,9 @@ class AssistantService : Service() {
             }
             try {
                 CronScheduler.scheduleAll(this)
+                lastCronScheduleAllAt.set(
+                    System.currentTimeMillis()
+                )
             } catch (ignored: Throwable) {
             }
             try {
@@ -289,6 +292,30 @@ class AssistantService : Service() {
         // toh yahi se phir lagao (daawa andar pakka hai,
         // dohra kabhi nahi).
         if (!watchdogAlive) startWatchdog()
+        // Jenna dobara khulne par samay wale kaam phir
+        // pakke karo (5 minute ki seema ke saath, peeche
+        // ke thread par): scheduleAll pehle sirf service
+        // ke onCreate me tha — service pehle se zinda ho
+        // toh app khulna use bulata hi nahi tha. Backup
+        // restore ke baad naye id wale kaam (restore wala
+        // sandesh khud kehta hai "app band karke phir
+        // kholo") aur khoya hua alarm, dono agle
+        // maintenance (12 ghante tak) atke rehte the.
+        // KEEP policy hai: chalta worker nahi katega,
+        // laga alarm dohra nahi hoga.
+        val nowMs = System.currentTimeMillis()
+        val lastMs = lastCronScheduleAllAt.get()
+        if (nowMs - lastMs >= 5 * 60_000L &&
+            lastCronScheduleAllAt.compareAndSet(lastMs, nowMs)
+        ) {
+            val appContext = applicationContext
+            Thread {
+                try {
+                    CronScheduler.scheduleAll(appContext)
+                } catch (ignored: Throwable) {
+                }
+            }.apply { isDaemon = true; start() }
+        }
         // Jenna dobara khulne / Settings save par service
         // yahi aati hai: mic type taaza karo (wake baad me
         // chalu hua ho toh Android 14 peeche mic band kar
@@ -368,6 +395,12 @@ class AssistantService : Service() {
     companion object {
         private const val CHANNEL_ID = "assistant_service"
         private const val NOTIFICATION_ID = 1001
+
+        // Aakhri scheduleAll (app khulne wala) kab hua —
+        // har onStartCommand par file/WorkManager na
+        // thoke, isliye 5 minute ki seema.
+        private val lastCronScheduleAllAt =
+            java.util.concurrent.atomic.AtomicLong(0L)
 
         fun start(context: Context) {
             val intent = Intent(context, AssistantService::class.java)

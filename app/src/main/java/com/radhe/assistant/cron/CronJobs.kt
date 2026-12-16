@@ -288,8 +288,20 @@ object CronScheduler {
             // WorkManager aise kaam ko jagata jo file me hai
             // hi nahi, aur user ko jhoothi haan milti thi.
             if (CronStore(context).saveNew(job, MAX_JOBS)) {
-                schedule(context, job)
-                return job
+                if (schedule(context, job)) {
+                    return job
+                }
+                // Alarm usi pal fail ho toh kaam wapas hata
+                // do: pehle schedule() ka false yaha nigla
+                // jata tha aur bulane wala "lag gaya, pehli
+                // baar <samay>" bolta tha, jabki alarm tha
+                // hi nahi (agle scheduleAll tak, 12 ghante
+                // tak late). Ab "nahi laga" imaandar hai,
+                // user phir koshish kar sakta hai. Bell
+                // schedule() pehle hi baja chuka hai.
+                CronStore(context).delete(job.id)
+                cancel(context, job.id)
+                return null
             }
         }
         return null
@@ -548,6 +560,20 @@ class CronWorker(
                     applicationContext, current,
                     ExistingWorkPolicy.APPEND_OR_REPLACE
                 )
+            } else if (current != null && current.enabled) {
+                // Chalu kaam, samay aa chuka, phir bhi daawa
+                // null: transform is haalat me null deta hi
+                // nahi, matlab daave ki likhai fail hui
+                // (jagah bhari aadi). Pehle yaha success
+                // laut jata tha — alarm kharch, baari chup-
+                // chaap gayab, na natija na khabar. Seema-
+                // band dobara koshish: likhai theek hote hi
+                // wahi baari chalegi; pakki gadbad par
+                // scheduleAll (maintenance/service) overdue
+                // kaam phir laga dega.
+                if (runAttemptCount < 3) {
+                    return Result.retry()
+                }
             }
             return Result.success()
         }
@@ -647,15 +673,39 @@ class CronWorker(
                             nextRunAt = next
                         )
                     }
+                    // Ek-baar wala: daave ne use band kiya
+                    // tha, isliye aam haalat me current band
+                    // hi milega aur band hi rahega. Par
+                    // current CHALU mile toh matlab user ne
+                    // chalte kaam ke beech use phir chalu
+                    // kiya (Jobs screen "CHALU KARO", agla
+                    // samay +60s) — pehle yaha bina shart
+                    // enabled=false likh jata tha aur user
+                    // ka phir-chalu chup-chaap kuchal jata
+                    // tha, uska alarm aakar band kaam paata
+                    // tha. Taaza haalat hi jeetegi: chalu
+                    // hai toh chalu aur usi ka samay bachega.
                     else -> current.copy(
                         lastRunAt = now,
-                        lastResult = resultText,
-                        enabled = false
+                        lastResult = resultText
                     )
                 }
             }
             if (updated != null && updated.enabled) {
                 CronScheduler.schedule(applicationContext, updated)
+            } else if (updated == null) {
+                // Natija-likhai fail hui par kaam chalu hai:
+                // agla alarm phir bhi pakka karo, warna
+                // dohrane wale kaam ki chain yahi mar jati
+                // thi (agle scheduleAll tak, 12 ghante tak
+                // chup). Hata/band kaam par find null/band
+                // milega — kuch nahi lagega.
+                val current = store.find(jobId)
+                if (current != null && current.enabled) {
+                    CronScheduler.schedule(
+                        applicationContext, current
+                    )
+                }
             }
         } catch (ignored: Throwable) {
         }

@@ -1665,7 +1665,14 @@ class AssistantAgent(
                     "insufficient_quota", "billing",
                     "resource_exhausted", "quota",
                     "rate_limit", "rate limit",
-                    "too many requests"
+                    "too many requests",
+                    // Beech-stream wali key/quota pehchan
+                    // (isKeyProblem wali hi) — warna
+                    // "unavailable" jaise aam shabd par
+                    // mari key dobara ghumti thi, backup/
+                    // dusra raasta der se aata tha.
+                    "credit balance", "failed_precondition",
+                    "permission_error", "unauthenticated"
                 ).any { it in lowerRetry }
                 val retryable = !streamedAny && attempt <= 2 &&
                     (retryRateLimit || !keyProblem) &&

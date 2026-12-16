@@ -313,5 +313,16 @@ private fun isKeyProblem(lowerMessage: String): Boolean =
         "permission denied", "authentication_error",
         "insufficient_quota", "billing",
         "resource_exhausted", "quota", "rate_limit",
-        "rate limit", "too many requests"
+        "rate limit", "too many requests",
+        // Beech-stream error event me HTTP code hota hi
+        // nahi, sirf code/status aata hai — yeh wahi
+        // pehchan hain jo errorLine pehle se quota/key
+        // maanti hai (OpenAI invalid_api_key, Anthropic
+        // credit balance/permission_error, Google
+        // UNAUTHENTICATED/FAILED_PRECONDITION). Pehle
+        // yaha na hone se aisi galti par backup key/
+        // dusra raasta aazmaya hi nahi jata tha.
+        "invalid_api_key", "credit balance",
+        "failed_precondition", "permission_error",
+        "unauthenticated"
     ).any { it in lowerMessage }
