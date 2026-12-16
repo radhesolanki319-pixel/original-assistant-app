@@ -155,22 +155,27 @@ object AutomationEngine {
     }
 
     /** Jenna ki boli me chhoti khabar; lock-screen par niji baat nahi. */
+    /**
+     * Natija: bell me khabar pakki judi ya pehle se thi.
+     * Notification band ho tab bhi bell bachi rehti hai,
+     * isliye "khabar mil gayi" ka saboot yahi hai.
+     */
     fun notifyJenna(
         context: Context,
         id: Int,
         title: String,
         text: String,
         openUrl: String? = null
-    ) {
+    ): Boolean {
         // Bell page ki asal khabar bhi yahi se judti hai.
-        com.radhe.assistant.core.NewsStore.add(
+        val bellOk = com.radhe.assistant.core.NewsStore.add(
             context, "🔔", title, text, "main", openUrl
         )
         try {
             val ctx = context.applicationContext
             val manager = ctx.getSystemService(
                 NotificationManager::class.java
-            ) ?: return
+            ) ?: return bellOk
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 manager.createNotificationChannel(
                     NotificationChannel(
@@ -220,6 +225,7 @@ object AutomationEngine {
             )
         } catch (ignored: Throwable) {
         }
+        return bellOk
     }
 
     fun notifiedBuild(context: Context): String = try {
@@ -235,7 +241,7 @@ object AutomationEngine {
             context.applicationContext
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString(KEY_NOTIFIED_BUILD, tag.take(64))
-                .apply()
+                .commit()
         } catch (ignored: Throwable) {
         }
     }
@@ -404,7 +410,27 @@ class UpdateCheckWorker(
                 .header("User-Agent", "JennaAutomation/1.0")
                 .build()
             val body = http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return Result.retry()
+                if (!response.isSuccessful) {
+                    // 404 = abhi koi release hi nahi (pakki
+                    // haalat) — retry ghumana bekaar hai.
+                    // Baaki 4xx bhi pakke; sirf 429/5xx aur
+                    // network par dobara koshish.
+                    val code = response.code
+                    // GitHub rate-limit 403 me bhi aata hai
+                    // (X-RateLimit-Remaining: 0) — woh pakki
+                    // mana nahi, dobara koshish wala hai.
+                    val rateLimited = code == 403 &&
+                        (response.header("X-RateLimit-Remaining")
+                            ?.trim() == "0" ||
+                            response.header("Retry-After") != null)
+                    return if (code == 429 || code >= 500 ||
+                        rateLimited
+                    ) {
+                        Result.retry()
+                    } else {
+                        Result.success()
+                    }
+                }
                 response.body?.string()?.take(200_000) ?: ""
             }
             val json = JSONObject(body)
@@ -412,19 +438,30 @@ class UpdateCheckWorker(
             val page = json.optString("html_url").trim()
             val published = parseTime(json.optString("published_at"))
             if (tag.isBlank() || published <= 0L) return Result.success()
-            val installedAt = try {
+            val info = try {
                 ctx.packageManager
                     .getPackageInfo(ctx.packageName, 0)
-                    .lastUpdateTime
             } catch (ignored: Throwable) {
-                0L
+                null
             }
-            // Install ke baad ka build hi naya hai; ek build ki
-            // khabar ek hi baar, baar-baar tang nahi.
-            if (published > installedAt &&
+            val installedAt = info?.lastUpdateTime ?: 0L
+            // Naya build samay se pehchano: release tag
+            // "build-<run_number>" hai aur versionCode haath
+            // se badhta hai — dono ank alag ginati hain
+            // (build-165 ke andar versionCode 156 tha).
+            // Ank milane par purane build ki "naya roop"
+            // khabar jati aur install downgrade par rukta.
+            // Isliye publish-samay > install-samay hi
+            // pakka saboot hai; tag sirf dohra-rok ke liye.
+            val isNewer = published > installedAt
+            // Ek build ki khabar ek hi baar, baar-baar tang
+            // nahi — par "khabar mil gayi" tabhi likho jab
+            // bell me asal me jud gayi ho; warna agle din
+            // phir koshish hogi, khabar khoyegi nahi.
+            if (isNewer &&
                 tag != AutomationEngine.notifiedBuild(ctx)
             ) {
-                AutomationEngine.notifyJenna(
+                val delivered = AutomationEngine.notifyJenna(
                     ctx,
                     NOTIFICATION_ID,
                     "Jenna",
@@ -433,7 +470,9 @@ class UpdateCheckWorker(
                         "aur sab kuch waisa hi bacha rahega.",
                     page.ifBlank { null }
                 )
-                AutomationEngine.markBuildNotified(ctx, tag)
+                if (delivered) {
+                    AutomationEngine.markBuildNotified(ctx, tag)
+                }
             }
             Result.success()
         } catch (error: CancellationException) {

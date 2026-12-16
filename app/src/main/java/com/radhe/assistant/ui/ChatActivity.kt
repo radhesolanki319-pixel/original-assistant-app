@@ -1384,7 +1384,10 @@ class ChatActivity : Activity() {
                 )
                 return
             }
-            WakeWordEngine.pauseFor(30_000L)
+            WakeWordEngine.pauseFor(
+                30_000L,
+                WakeWordEngine.PauseReason.MIC
+            )
             VoiceEngine.stop()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -1397,6 +1400,9 @@ class ChatActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_SPEECH)
         } catch (error: Throwable) {
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.MIC, 300L
+            )
             addBubble(
                 "Mic could not open — speech recognition (Google app) " +
                     "is needed. Reason: ${error.message}",
@@ -1421,7 +1427,11 @@ class ChatActivity : Activity() {
                 }
                 return
             }
-            if (requestCode != REQUEST_SPEECH || resultCode != RESULT_OK) return
+            if (requestCode != REQUEST_SPEECH) return
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.MIC, 700L
+            )
+            if (resultCode != RESULT_OK) return
             val heard = data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()?.trim().orEmpty()

@@ -182,8 +182,14 @@ object NewsStore {
                     // Dohra rok sirf 6 ghante ki khidki me —
                     // roz ek jaisa natija aaye toh nayi khabar
                     // hamesha ke liye nigal nahi jayegi.
+                    // Pata bhi mile tabhi dohra: naya build
+                    // wali khabar ka text ek jaisa hota hai,
+                    // sirf download pata badla hota hai —
+                    // pata alag ho toh nayi khabar judni
+                    // chahiye, purani par "mil gayi" nahi.
                     !it.read && it.title == cleanTitle &&
                         it.body == cleanBody &&
+                        it.url == cleanUrl &&
                         System.currentTimeMillis() - it.ts <
                             DEDUPE_WINDOW_MS
                 }

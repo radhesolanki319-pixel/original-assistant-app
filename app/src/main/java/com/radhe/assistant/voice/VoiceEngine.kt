@@ -53,6 +53,12 @@ object VoiceEngine {
     @Volatile
     private var voiceSpeed = 1.0f
 
+    // Chalu boli ke wake-viram ki deadline: resume sirf
+    // tabhi lage jab deadline wahi ho — purani boli ka
+    // onDone/stop nayi boli ka viram na kaat de.
+    @Volatile
+    private var ttsPauseDeadline = 0L
+
     /** Engine ek baar fail ho jaye toh wajah imaandari se batao,
      *  hamesha "taiyaar ho rahi hai" nahi. Par fail hamesha ke
      *  liye bhi nahi: user TTS setting theek kar le ya engine
@@ -94,8 +100,9 @@ object VoiceEngine {
             // sirf jagte samay viram lagta tha, aam jawab
             // ki awaaz recognizer sun sakta tha.
             try {
-                WakeWordEngine.pauseFor(
-                    estimateSpeakMs(text) + 1_500L
+                ttsPauseDeadline = WakeWordEngine.pauseFor(
+                    pauseEstimateMs(text),
+                    WakeWordEngine.PauseReason.TTS
                 )
             } catch (ignored: Throwable) {
             }
@@ -126,6 +133,12 @@ object VoiceEngine {
             speakingNow = false
             lastUtteranceId = null
             tts?.stop()
+            // Boli ruk gayi toh wake andaaz-wale pure samay
+            // behra nahi rahega.
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.TTS, 300L,
+                onlyIfDeadline = ttsPauseDeadline
+            )
         } catch (ignored: Throwable) {
         }
     }
@@ -141,6 +154,19 @@ object VoiceEngine {
     fun estimateSpeakMs(rawText: String): Long {
         val chars = cleanForSpeech(rawText).length
         return (900L + chars * 72L).coerceIn(1_200L, 45_000L)
+    }
+
+    /**
+     * Wake-viram ka andaaz: raftaar dheeri ho toh boli
+     * lambi chalegi, 45 second ki seema bhi yaha nahi —
+     * viram chhota pada toh apni awaaz khud ko jaga degi.
+     * (beginListen me isSpeaking jaanch dusri suraksha hai.)
+     */
+    private fun pauseEstimateMs(text: String): Long {
+        val chars = text.length
+        val rate = (voiceSpeed * 0.9f).coerceIn(0.4f, 1.5f)
+        return ((900L + chars * 72L) / rate).toLong()
+            .coerceIn(1_500L, 180_000L) + 1_500L
     }
 
     fun isReady(): Boolean = ready.get()
@@ -161,6 +187,21 @@ object VoiceEngine {
                         if (queued != null &&
                             queued.first.isNotBlank()
                         ) {
+                            // Engine der se bana ho toh pehla
+                            // viram beet chuka ho sakta hai —
+                            // boli shuru hone se pehle taaza
+                            // viram, warna apni awaaz jaga degi.
+                            try {
+                                ttsPauseDeadline =
+                                    WakeWordEngine.pauseFor(
+                                        pauseEstimateMs(
+                                            queued.first
+                                        ),
+                                        WakeWordEngine
+                                            .PauseReason.TTS
+                                    )
+                            } catch (ignored: Throwable) {
+                            }
                             val engine = tts
                             if (engine == null ||
                                 !enqueue(
@@ -189,6 +230,14 @@ object VoiceEngine {
 
     /** Fail ka nishan + purana engine saaf; retry samay ke baad. */
     private fun markFailed(engine: TextToSpeech?) {
+        // Boli hui hi nahi toh wake ka viram bhi nahi.
+        try {
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.TTS, 0L,
+                onlyIfDeadline = ttsPauseDeadline
+            )
+        } catch (ignored: Throwable) {
+        }
         failedAtMs = System.currentTimeMillis()
         ready.set(false)
         if (tts === engine) tts = null
@@ -224,6 +273,19 @@ object VoiceEngine {
                         override fun onDone(id: String?) {
                             if (id == lastUtteranceId) {
                                 speakingNow = false
+                                // Boli asal me khatm — wake
+                                // andaaz se pehle sunega.
+                                // force: andaaz beet chuka
+                                // ho tab bhi goonj ka chhota
+                                // viram bache.
+                                WakeWordEngine.resume(
+                                    WakeWordEngine
+                                        .PauseReason.TTS,
+                                    800L,
+                                    onlyIfDeadline =
+                                        ttsPauseDeadline,
+                                    force = true
+                                )
                             }
                         }
 
@@ -231,6 +293,13 @@ object VoiceEngine {
                         override fun onError(id: String?) {
                             if (id == lastUtteranceId) {
                                 speakingNow = false
+                                WakeWordEngine.resume(
+                                    WakeWordEngine
+                                        .PauseReason.TTS,
+                                    300L,
+                                    onlyIfDeadline =
+                                        ttsPauseDeadline
+                                )
                             }
                         }
                     }

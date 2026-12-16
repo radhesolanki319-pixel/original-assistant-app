@@ -9533,3 +9533,60 @@ wake 30 second pura rukta hai (jaldi resume).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§229 fix agle bade
 build me jayenge.
+
+## 230. Wake jaldi-resume + update khabar imaandar (2026-12-16 05:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Pichle run ka adhoora kaam
+(wake resume + update-check) mila, do audit agenton se
+jaanch kar pakke bug theek kiye — audit ne adhoore
+update-check me ek gambhir galti pakdi (neeche).
+
+- **Wake viram wajah-wise + jaldi resume:** pehle ek hi
+  deadline thi — mic 3 second me band ho tab bhi wake
+  pure 30 second behra, boli rukne par bhi andaaz-wala
+  pura samay. Ab MIC/TTS/WAKE alag deadline, mic band/
+  boli khatm/fail par sirf wahi wajah 0.3-0.8 second
+  tail ke saath hati hai. Deadline turant lagti hai
+  (main.post ka intezaar nahi), resume pehchan ke saath
+  (purani boli ka resume nayi boli ka viram nahi katega),
+  boli andaaz se lambi chale toh bhi goonj-viram bachta
+  hai aur beginListen boli ke beech sunna shuru nahi
+  karta (apni awaaz khud ko nahi jagayegi; viram
+  andaaz raftaar ke hisaab se, 45s seema nahi).
+- **Dohra jagna band:** wake viram 2.5 second me tabhi
+  hatta hai jab mic/boli ka viram asal me lag chuka ho;
+  kaam sochne me der lage toh har 2.5 second phir jaanch,
+  wake deadline tak. Purane session ka der se aaya
+  natija/galatii/taiyaari naye session ka bankar nahi
+  chalega (sessionActive jhanda).
+- **Update khabar ka ank-jaal (audit pakda):** adhoora
+  kaam tag ke ank (build-165 = run_number) ko
+  versionCode (161, haath se badhta hai; build-165 ke
+  andar 156 tha) se mila raha tha — purane build ki
+  "naya roop" khabar jati aur install downgrade par
+  rukta. Ab naya build sirf publish-samay > install-
+  samay se pehchana jata hai, tag sirf dohra-rok ke
+  liye. "Khabar mil gayi" tabhi likhta hai jab bell me
+  asal me jud gayi ho (notifyJenna Boolean, commit
+  pakka); bell dohra-rok ab pata bhi milata hai —
+  naya build ki khabar purane pate par "mil gayi"
+  nahi banti. 404/4xx par bekaar retry band, GitHub
+  rate-limit wala 403 retry me gaya.
+
+**Jaanch:** saari 90 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+851 classes, sirf purani warnings. Saaf key grep:
+0 hits.
+Bache audit point (agle run ke liye): screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename ka asal bridge (bada kaam,
+user ke design faisle ke baad), mic dialog 30 second
+se lamba khula rahe toh MIC viram badhana.
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§230 fix agle bade
+build me jayenge.

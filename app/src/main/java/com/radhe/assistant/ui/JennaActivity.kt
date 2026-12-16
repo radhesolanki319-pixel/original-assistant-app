@@ -645,7 +645,10 @@ class JennaActivity : Activity() {
                     // nahi tha.
                     if (!resumed) return@postDelayed
                     pendingListen = false
-                    WakeWordEngine.pauseFor(30_000L)
+                    WakeWordEngine.pauseFor(
+                        30_000L,
+                        WakeWordEngine.PauseReason.MIC
+                    )
                     VoiceEngine.stop()
                     val intent = Intent(
                         RecognizerIntent.ACTION_RECOGNIZE_SPEECH
@@ -665,7 +668,11 @@ class JennaActivity : Activity() {
                     @Suppress("DEPRECATION")
                     startActivityForResult(intent, REQUEST_SPEECH)
                 } catch (ignored: Throwable) {
-                    // Mic na khule toh chat waisi hi saamne hai.
+                    // Mic na khule toh chat waisi hi saamne
+                    // hai, aur wake 30 second behra nahi.
+                    WakeWordEngine.resume(
+                        WakeWordEngine.PauseReason.MIC, 300L
+                    )
                 }
             }, 600L)
         } catch (ignored: Throwable) {
@@ -696,6 +703,11 @@ class JennaActivity : Activity() {
                 return
             }
             if (requestCode != REQUEST_SPEECH) return
+            // Mic band ho gaya (jawab/cancel/khaali, sab) —
+            // wake abhi sunega, 30 second baad nahi.
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.MIC, 700L
+            )
             // User ne khud band kiya toh nag nahi; par mic
             // khula aur kuch suna hi nahi toh Jenna apni
             // boli me dobara poochhegi — chup-chaap gayab

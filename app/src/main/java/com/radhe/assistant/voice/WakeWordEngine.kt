@@ -67,8 +67,55 @@ object WakeWordEngine {
     private var sessionSeq = 0
     private var readySeq = 0
 
+    // Chalu session ka jhanda: cancel/viram/band par turant
+    // band. Purane session ka der se aaya natija/galatii
+    // naye session ka bankar nahi chalega (sessionSeq sirf
+    // watchdog dekhta tha, callback nahi).
+    @Volatile
+    private var sessionActive = false
+
+    private val pauseLock = Any()
+
     @Volatile
     private var pausedUntilMs = 0L
+
+    // Viram wajah-wise: mic khatm hone par sirf mic wala
+    // viram hate, boli (TTS) wala bana rahe — pehle ek hi
+    // deadline thi, resume ka raasta hi nahi tha, isliye
+    // mic 3 second me band ho tab bhi wake pure 30 second
+    // behra rehta tha. pausedUntilMs = teeno ka sabse bada.
+    enum class PauseReason { MIC, TTS, WAKE }
+
+    @Volatile
+    private var micPauseUntilMs = 0L
+
+    @Volatile
+    private var ttsPauseUntilMs = 0L
+
+    @Volatile
+    private var wakePauseUntilMs = 0L
+
+    private fun recomputePause() {
+        pausedUntilMs = maxOf(
+            micPauseUntilMs, ttsPauseUntilMs, wakePauseUntilMs
+        )
+    }
+
+    private fun deadlineOf(reason: PauseReason): Long =
+        when (reason) {
+            PauseReason.MIC -> micPauseUntilMs
+            PauseReason.TTS -> ttsPauseUntilMs
+            PauseReason.WAKE -> wakePauseUntilMs
+        }
+
+    private fun setDeadline(reason: PauseReason, until: Long) {
+        when (reason) {
+            PauseReason.MIC -> micPauseUntilMs = until
+            PauseReason.TTS -> ttsPauseUntilMs = until
+            PauseReason.WAKE -> wakePauseUntilMs = until
+        }
+        recomputePause()
+    }
 
     fun hasMicPermission(context: Context): Boolean = try {
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -145,22 +192,83 @@ object WakeWordEngine {
         }
     }
 
-    /** Kuch der chup — chat ka mic / apni awaaz khud ko na jagaye. */
-    fun pauseFor(ms: Long) {
+    /**
+     * Kuch der chup — chat ka mic / apni awaaz khud ko na
+     * jagaye. Deadline turant (usi pal) lagti hai, cancel/
+     * restart main par jata hai: pehle sab main.post me tha,
+     * main vyast ho toh mic/TTS shuru hone ke baad bhi wake
+     * sunta rehta tha. Natija: is wajah ki deadline (resume
+     * me pehchan ke liye — purani boli ka resume nayi boli
+     * ka viram na kaate).
+     */
+    fun pauseFor(ms: Long, reason: PauseReason): Long {
         // Band ho toh viram yaad mat rakho: baad me chalu
         // karne par engine "sun raha" dikhta par behra
-        // rehta tha. Chalu viram kabhi chhota bhi nahi hoga.
-        if (!listening) return
-        val until = System.currentTimeMillis() + ms
-        if (until > pausedUntilMs) pausedUntilMs = until
-        val remaining =
-            pausedUntilMs - System.currentTimeMillis()
+        // rehta tha. Usi wajah ka chalu viram kabhi chhota
+        // nahi hoga; dusri wajah ka viram alag rehta hai.
+        val deadline: Long
+        synchronized(pauseLock) {
+            if (!listening) return 0L
+            val until = System.currentTimeMillis() + ms
+            if (until > deadlineOf(reason)) {
+                setDeadline(reason, until)
+            }
+            deadline = deadlineOf(reason)
+            sessionActive = false
+            sessionSeq++
+        }
         main.post {
             try {
-                recognizer?.cancel()
+                main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
+                try {
+                    recognizer?.cancel()
+                } catch (ignored: Throwable) {
+                }
+                scheduleRestart(
+                    pausedUntilMs - System.currentTimeMillis()
+                )
             } catch (ignored: Throwable) {
             }
-            scheduleRestart(remaining)
+        }
+        return deadline
+    }
+
+    /**
+     * Ek wajah ka viram jaldi khatm karo (mic band ho gaya,
+     * boli khatm ho gayi). Sirf wahi wajah ghategi, dusri
+     * wajah ka viram bana rahega. tailMs goonj/mic-chhodne
+     * ka chhota samay hai. onlyIfDeadline diya ho toh viram
+     * tabhi ghatega jab deadline wahi ho (nayi boli ka
+     * viram purane resume se nahi katega). force ho toh
+     * deadline beet chuki ho tab bhi tail lagega (boli
+     * andaaz se lambi chali ho toh goonj ka viram bache).
+     */
+    fun resume(
+        reason: PauseReason,
+        tailMs: Long,
+        onlyIfDeadline: Long = -1L,
+        force: Boolean = false
+    ) {
+        val now = System.currentTimeMillis()
+        synchronized(pauseLock) {
+            if (!listening) return
+            val current = deadlineOf(reason)
+            if (onlyIfDeadline >= 0L &&
+                current != onlyIfDeadline
+            ) {
+                return
+            }
+            if (current <= now && !force) return
+            setDeadline(reason, now + tailMs.coerceAtLeast(0L))
+        }
+        main.post {
+            try {
+                scheduleRestart(
+                    (pausedUntilMs - System.currentTimeMillis())
+                        .coerceAtLeast(300L)
+                )
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -201,6 +309,7 @@ object WakeWordEngine {
     }
 
     private fun recreateLocked(ctx: Context) {
+        sessionActive = false
         try {
             recognizer?.cancel()
         } catch (ignored: Throwable) {
@@ -219,6 +328,14 @@ object WakeWordEngine {
 
     private fun stopLocked(keepReason: Boolean = false) {
         listening = false
+        // Band→chalu jaldi ho toh purana viram naye engine
+        // ko behra na rakhe; purana session bhi bekaar.
+        micPauseUntilMs = 0L
+        ttsPauseUntilMs = 0L
+        wakePauseUntilMs = 0L
+        recomputePause()
+        sessionSeq++
+        sessionActive = false
         main.removeCallbacksAndMessages(RESTART_TOKEN)
         main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
         try {
@@ -291,6 +408,14 @@ object WakeWordEngine {
             scheduleRestart(pausedUntilMs - System.currentTimeMillis())
             return
         }
+        // Boli andaaz se lambi chale (dheeri raftaar/lamba
+        // jawab) toh viram beet sakta hai — boli ke beech
+        // sunna shuru hua toh apni hi awaaz wake shabd
+        // bankar jaga degi. Boli khatm hone tak ruko.
+        if (VoiceEngine.isSpeaking()) {
+            scheduleRestart(1_000L)
+            return
+        }
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -303,6 +428,7 @@ object WakeWordEngine {
             }
             lastAttemptAtMs = System.currentTimeMillis()
             val seq = ++sessionSeq
+            sessionActive = true
             recognizer?.startListening(intent)
             // Session rakhwala: 30 second me taiyaari ka
             // saboot na mile toh seva chup-chaap mari hui
@@ -334,6 +460,7 @@ object WakeWordEngine {
                 android.os.SystemClock.uptimeMillis() + 30_000L
             )
         } catch (ignored: Throwable) {
+            sessionActive = false
             noteFail("sunne wali seva shuru nahi hui")
             scheduleRestart(backoffMs())
         }
@@ -358,10 +485,27 @@ object WakeWordEngine {
     private val listener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
             try {
+                // Cancel/band ke baad aaya in-flight natija
+                // na jagaye: pehle mic/TTS ke beech purana
+                // natija wake shabd pakad kar screen khol
+                // sakta tha, band engine bhi jag sakta tha.
+                if (!listening || !sessionActive) return
+                sessionActive = false
+                val nowMs = System.currentTimeMillis()
+                if (nowMs < pausedUntilMs) {
+                    scheduleRestart(pausedUntilMs - nowMs)
+                    return
+                }
                 val heard = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     .orEmpty()
                 markAlive()
+                // Boli chal rahi ho toh suna hua apni hi
+                // awaaz ho sakti hai — match mat karo.
+                if (VoiceEngine.isSpeaking()) {
+                    scheduleRestart(1_000L)
+                    return
+                }
                 val ctx = appContext
                 if (ctx != null) {
                     for (text in heard) {
@@ -379,6 +523,15 @@ object WakeWordEngine {
 
         override fun onError(error: Int) {
             try {
+                if (!listening || !sessionActive) return
+                sessionActive = false
+                val nowMs = System.currentTimeMillis()
+                if (nowMs < pausedUntilMs) {
+                    // Apne cancel ki galti fail-ginti me
+                    // nahi jayegi.
+                    scheduleRestart(pausedUntilMs - nowMs)
+                    return
+                }
                 when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         deadReason = "mic anumati nahi mili"
@@ -426,6 +579,9 @@ object WakeWordEngine {
 
         override fun onReadyForSpeech(params: Bundle?) {
             try {
+                // Purane session ki taiyaari naye session
+                // ke watchdog ko dhokha na de.
+                if (!sessionActive) return
                 markAlive()
             } catch (ignored: Throwable) {
             }
@@ -440,12 +596,54 @@ object WakeWordEngine {
 
     private fun onWake(ctx: Context, command: String) {
         // Apni awaaz / chat mic khud ko dobara na jagaye.
-        pausedUntilMs = System.currentTimeMillis() + PAUSE_AFTER_WAKE_MS
+        // Wake viram bhi wajah-wise aur kabhi chhota nahi:
+        // pehle seedha assignment lambi TTS pause ko kaat
+        // sakta tha, boli ke beech khud jagna mumkin tha.
+        val until =
+            System.currentTimeMillis() + PAUSE_AFTER_WAKE_MS
+        if (until > wakePauseUntilMs) {
+            setDeadline(PauseReason.WAKE, until)
+        }
+        sessionSeq++
+        sessionActive = false
+        main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
         try {
             recognizer?.cancel()
         } catch (ignored: Throwable) {
         }
-        scheduleRestart(PAUSE_AFTER_WAKE_MS)
+        scheduleRestart(
+            pausedUntilMs - System.currentTimeMillis()
+        )
+        // Screen khulne ke baad wake viram ka kaam khatm:
+        // mic khule toh mic-viram, jawab bole toh TTS-viram
+        // sambhalega. Warna mic jaldi band ho tab bhi wake
+        // 20 second behra rehta. Beech me naya wake viram
+        // laga ho toh use haath nahi lagega.
+        val wakeDeadline = wakePauseUntilMs
+        // Wake viram tabhi jaldi hate jab mic/boli ka viram
+        // asal me lag chuka ho. Kaam sochne me der lage aur
+        // koi viram na ho toh wake phir sunega aur dohra
+        // jagna chalta turn kaat dega — tab har 2.5 second
+        // phir jaancho, wake deadline tak.
+        fun checkWakeResume() {
+            main.postDelayed({
+                try {
+                    if (wakePauseUntilMs != wakeDeadline) {
+                        return@postDelayed
+                    }
+                    val now = System.currentTimeMillis()
+                    if (micPauseUntilMs > now ||
+                        ttsPauseUntilMs > now
+                    ) {
+                        resume(PauseReason.WAKE, 300L)
+                    } else if (now < wakeDeadline) {
+                        checkWakeResume()
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }, 2_500L)
+        }
+        checkWakeResume()
         if (command.isBlank()) {
             try {
                 VoiceEngine.speak(ctx, "Haan, bolo")
