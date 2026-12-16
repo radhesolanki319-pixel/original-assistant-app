@@ -9704,3 +9704,70 @@ faisla chahiye ki band karein ya nahi).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§232 fix agle bade
 build me jayenge.
+
+## 233. Rahasya band + Memory OFF asal + Library Spaces asal store (2026-12-16 07:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(secret exposure + Library/Feed/Goals/Memory), pakke
+bug code se jaanch kar theek kiye.
+
+- **Chat me chipki key band:** `SecretGuard.scrub` —
+  key-aakar (AIza/sk-/ghp/JWT/Bearer/Telegram/EAA/
+  labeled/URL-query) rakhi hui copy, session title,
+  model ko jaane wale text (history/attachment samet,
+  purani DB katarein bhi) aur export se kat-ta hai.
+  Screen par user ka bulbula waisa hi dikhta hai.
+  Crash report me bhi AIza/EAA aakar ab kat-ta hai.
+  Cron/automation shade notification rahasya-saaf
+  (bell me jaal pehle se tha, shade khula tha).
+- **Android backup se settings bahar:**
+  `assistant_settings.xml` cloud backup + device
+  transfer dono se bahar — purani saadi key/token
+  migration fail par wahi reh sakti thi. Chat backup
+  waisa hi. Native Settings ke rahasya dabbe ab
+  khaali rehte hain (hint "Already set — paste new
+  to change", autofill band); khaali save purana
+  rakhta hai, bartav waisa hi.
+- **Bridge tala-guard:** tala laga ho toh key/power/
+  goal/memory/feed/library/news badlav aur niji
+  suchi padhna bridge se band (pehle sirf send/
+  clearChat/mic par jaanch thi). Theme/awaaz jaisi
+  dikhawa-setting khuli, tala wala page sahi dikhe.
+- **Memory power OFF asal:** pehle sirf memory tools
+  band hote the — purani yaad har turn prompt me
+  jaati thi aur background review nayi yaad banata
+  rehta tha. Ab prompt yaad + seekh + background
+  review teeno OFF par band. Memory page se haath
+  se Add user ka seedha kaam hai, woh chalta rahega.
+- **Library Spaces asal store:** pehle teen namuna
+  Space asal app me hamesha dikhte the aur naya
+  Space sirf DOM me banta tha (restart par gayab).
+  Ab SettingsStore me pakka store (commit, dohra
+  naam/50 seema/rang whitelist), bridge
+  librarySpaces/createLibrarySpace — save pakka ho
+  tabhi card, fail par sheet me imaandar wajah.
+  Library tab khulne par file suchi + Spaces dono
+  taaza (tala khulne ke baad bhi asal Space dikhein).
+- **Goals settings button asal:** dead tha, ab wahi
+  Powers page kholta hai.
+
+**Jaanch:** saari 91 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+864 classes, sirf purani warnings. HTML script node
+jaanch pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): Library System
+files namuna data asal karna, Feed topics band karne
+ke baad badalne ka raasta + hataye topic ki purani
+khabar, naya Goal/Memory suchi me upar dikhna,
+screen session+overlay design (user faisla + phone
+proof), Library delete/rename (confirm-step +
+Images/Podcasts coverage user faisla), notification
+shade me cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§233 fix agle bade
+build me jayenge.

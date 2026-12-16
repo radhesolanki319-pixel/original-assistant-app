@@ -3527,6 +3527,15 @@
       if (name === 'feed' && window.__jennaRefreshFeed) {
         try { window.__jennaRefreshFeed(); } catch (err) {}
       }
+      /* Library tab seedha khulne par bhi taaza suchi —
+         pehle sirf sub-tab badalne par refresh hota tha,
+         chat me bani nayi file purani suchi me chhupti thi. */
+      if (name === 'library' && phone._refreshLibrary) {
+        try { phone._refreshLibrary(false); } catch (err) {}
+      }
+      if (name === 'library' && phone._refreshSpaces) {
+        try { phone._refreshSpaces(); } catch (err) {}
+      }
     }
     phone.querySelectorAll('.bottomtab').forEach(function (t) {
       t.addEventListener('click', function (e) {
@@ -3535,6 +3544,19 @@
       });
     });
 
+    /* Goals page ka upar-dahine wala button dead tha —
+       ab wahi Powers page kholta hai (goal ki taakat
+       wahi se band/chalu hoti hai). Design waisa hi. */
+    var goalsSetBtn = phone.querySelector(
+      '[data-page="goals"] [aria-label="Goals settings"]');
+    if (goalsSetBtn && powPage) {
+      goalsSetBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        closeMenu();
+        powPage.classList.add('open');
+        powPage.setAttribute('aria-hidden', 'false');
+      });
+    }
     var powBtn = phone.querySelector('.openpowers');
     if (powBtn && powPage) {
       powBtn.addEventListener('click', function (e) {
@@ -5006,6 +5028,62 @@
           });
         }
         spacesView.querySelectorAll('.libcard').forEach(bindSpaceCard);
+        function makeSpaceCard(name, colour) {
+          var card = document.createElement('div');
+          card.className = 'libcard';
+          card.innerHTML =
+            '<div class="libpreview ' + colour + '"><div class="pvicon">&#10024;</div>' +
+            '<div class="pvbig"></div><div class="pvsmall">Space</div></div>' +
+            '<div class="libfoot"><div class="libavatar">&#10024;</div>' +
+            '<div class="libmeta"><div class="libname"></div>' +
+            '<div class="libsub">Space</div></div>' +
+            '<button class="libcarddots" type="button" aria-label="More options">' +
+            '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/>' +
+            '<circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button></div>';
+          card.querySelector('.pvbig').textContent = name;
+          card.querySelector('.libname').textContent = name;
+          bindSpaceCard(card);
+          return card;
+        }
+        /* Asal app me namuna Space nahi — sirf user ke
+           banaye hue, store se. Pehle teen nakli Space
+           hamesha dikhte the aur naya Space restart par
+           gayab ho jata tha. Bina bridge namuna waisa hi. */
+        /* Tala laga khule toh bridge khaali suchi deta
+           hai — Library tab khulne par phir render hota
+           hai taaki PIN khulne ke baad asal Space dikhein. */
+        function renderStoredSpaces() {
+        var spaceBridge = libBridge();
+        if (spaceBridge && spaceBridge.librarySpaces) {
+          spacesView.querySelectorAll(
+            '.libcard, .libspaceempty').forEach(
+            function (c) { c.remove(); });
+          var storedSpaces = [];
+          try {
+            storedSpaces = JSON.parse(
+              spaceBridge.librarySpaces() || '[]');
+          } catch (err) { storedSpaces = []; }
+          if (!Array.isArray(storedSpaces) ||
+              !storedSpaces.length) {
+            var emptyNote = document.createElement('div');
+            emptyNote.className = 'librecent libspaceempty';
+            emptyNote.textContent =
+              'No Spaces yet. Tap + New Space to make one.';
+            spacesView.appendChild(emptyNote);
+          } else {
+            storedSpaces.slice().reverse().forEach(function (sp) {
+              if (!sp || !sp.name) return;
+              var colour = ['pvblue', 'pvgreen', 'pvwarm',
+                'pvpurple'].indexOf(sp.colour) >= 0
+                ? sp.colour : 'pvblue';
+              spacesView.appendChild(
+                makeSpaceCard(String(sp.name), colour));
+            });
+          }
+        }
+        }
+        phone._refreshSpaces = renderStoredSpaces;
+        renderStoredSpaces();
 
         function createSpace() {
           var name = spaceInput.value.replace(/\s+/g, ' ').trim();
@@ -5018,19 +5096,26 @@
             spaceError.textContent = 'This Space already exists. Pick another name.';
             spaceInput.focus(); spaceInput.select(); return;
           }
-          var card = document.createElement('div');
-          card.className = 'libcard';
-          card.innerHTML =
-            '<div class="libpreview ' + chosenColour + '"><div class="pvicon">&#10024;</div>' +
-            '<div class="pvbig"></div><div class="pvsmall">New Space</div></div>' +
-            '<div class="libfoot"><div class="libavatar">&#10024;</div>' +
-            '<div class="libmeta"><div class="libname"></div><div class="libsub">Space &middot; Today</div></div>' +
-            '<button class="libcarddots" type="button" aria-label="More options">' +
-            '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.9"/>' +
-            '<circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button></div>';
-          card.querySelector('.pvbig').textContent = name;
-          card.querySelector('.libname').textContent = name;
-          bindSpaceCard(card);
+          /* Asal app me pehle store me pakka save — fail
+             ho toh card nahi, imaandar wajah wahi sheet me.
+             Pehle card ban jata tha aur restart par gayab. */
+          var bridgeNow = libBridge();
+          if (bridgeNow && bridgeNow.createLibrarySpace) {
+            var savedSpace = false;
+            try {
+              savedSpace = !!bridgeNow.createLibrarySpace(
+                name, chosenColour);
+            } catch (err) { savedSpace = false; }
+            if (!savedSpace) {
+              spaceError.textContent =
+                'Space save nahi hua. Phir try karo.';
+              return;
+            }
+          }
+          var emptyOld = spacesView.querySelector(
+            '.libspaceempty');
+          if (emptyOld) emptyOld.remove();
+          var card = makeSpaceCard(name, chosenColour);
           newSpaceBar.insertAdjacentElement('afterend', card);
           spaceInput.value = '';
           spaceError.textContent = '';

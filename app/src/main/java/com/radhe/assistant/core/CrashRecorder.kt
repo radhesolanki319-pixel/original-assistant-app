@@ -71,6 +71,12 @@ object CrashRecorder {
             Regex("\\b(?:sk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{10,}\\b"),
             "***"
         )
+        // Gemini (AIza…) aur WhatsApp (EAA…) key ka aakar —
+        // asal provider yahi hai, pehle yahi chhuta tha.
+        s = s.replace(
+            Regex("\\b(?:AIza[A-Za-z0-9_-]{20,}|EAA[A-Za-z0-9]{20,})\\b"),
+            "***"
+        )
         return s.take(500)
     }
 

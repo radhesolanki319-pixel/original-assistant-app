@@ -42,6 +42,59 @@ object SecretGuard {
                 token.any { ch -> ch.isLetter() }
         }
     }
+
+    /**
+     * Chat me chipki key ka aakar mita do — rakhi hui copy,
+     * title, model ko jaane wala text aur export ke liye.
+     * Sirf pakke rahasya-aakar katein; aam vaakya, chhota
+     * code aur bina-naam wala ank waisa hi rahega. Screen
+     * par user ka bulbula isse nahi badalta.
+     */
+    fun scrub(text: String): String {
+        var s = text
+        s = s.replace(
+            Regex("(?i)(bearer\\s+)[A-Za-z0-9._-]{16,}"), "$1***"
+        )
+        s = s.replace(
+            Regex(
+                "(?i)((?:api[_-]?key|access[_-]?token|token|secret|" +
+                    "password|authorization|x-api-key|x-goog-api-key)" +
+                    "\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
+            ), "$1***"
+        )
+        s = s.replace(
+            Regex(
+                "(?i)([?&](?:key|token|secret|password|" +
+                    "access_token|api_key)=)[^&\\s\"']+"
+            ), "$1***"
+        )
+        s = s.replace(
+            Regex("(?i)(https?://)[^/\\s@]+@"), "$1***@"
+        )
+        s = s.replace(
+            Regex("(?i)bot\\d{6,}:[A-Za-z0-9_-]{20,}"), "bot***"
+        )
+        s = s.replace(
+            Regex("\\b\\d{6,}:[A-Za-z0-9_-]{20,}\\b"), "***"
+        )
+        s = s.replace(
+            Regex(
+                "\\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|" +
+                    "gh[pousr]_[A-Za-z0-9]{20,}|" +
+                    "github_pat_[A-Za-z0-9_]{20,}|" +
+                    "xox[baprs]-[A-Za-z0-9-]{10,}|" +
+                    "AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|" +
+                    "EAA[A-Za-z0-9]{20,})\\b"
+            ), "***"
+        )
+        s = s.replace(
+            Regex(
+                "\\beyJ[A-Za-z0-9_-]{10,}\\." +
+                    "[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b"
+            ), "***"
+        )
+        return s
+    }
 }
 
 /**

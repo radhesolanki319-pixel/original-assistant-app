@@ -3,6 +3,7 @@ package com.radhe.assistant.core
 import android.content.Context
 import com.radhe.assistant.providers.ProviderKind
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * User ki settings — provider, model, key.
@@ -645,6 +646,62 @@ class SettingsStore(context: Context) {
         null
     }
 
+    /**
+     * Library Spaces asal store (naam + rang). Pehle
+     * Space sirf page ke DOM me banta tha — restart par
+     * gayab, aur teen namuna Space asal app me hamesha
+     * dikhte the. Likhna commit se pakka; fail par card
+     * bhi nahi banega (jhootha "keep it here" nahi).
+     */
+    fun librarySpaces(): List<Pair<String, String>> = try {
+        val arr = JSONArray(
+            prefs.getString(KEY_LIBRARY_SPACES, "[]") ?: "[]"
+        )
+        (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = obj.optString("name").trim()
+            val colour = obj.optString("colour").trim()
+            if (name.isBlank()) null else name to colour
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    /** Naya Space; dohra naam / kharab naam par false. */
+    fun addLibrarySpace(name: String, colour: String): Boolean =
+        try {
+            val clean = name.replace(Regex("\\s+"), " ")
+                .trim().take(40)
+            val cleanColour = colour.trim()
+            if (clean.isBlank() ||
+                cleanColour !in SPACE_COLOURS ||
+                SecretGuard.looksSecret(clean) ||
+                librarySpaces().any {
+                    it.first.equals(clean, ignoreCase = true)
+                } ||
+                librarySpaces().size >= 50
+            ) {
+                false
+            } else {
+                val arr = JSONArray()
+                for ((n, c) in librarySpaces()) {
+                    arr.put(
+                        JSONObject().put("name", n)
+                            .put("colour", c)
+                    )
+                }
+                arr.put(
+                    JSONObject().put("name", clean)
+                        .put("colour", cleanColour)
+                )
+                prefs.edit()
+                    .putString(KEY_LIBRARY_SPACES, arr.toString())
+                    .commit()
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
     /** Bolne ki raftaar (Voice page slider, 0.5x-1.5x). */
     var voiceSpeed: Float
         get() = prefs.getFloat(KEY_VOICE_SPEED, 1.0f)
@@ -1061,6 +1118,9 @@ class SettingsStore(context: Context) {
         private const val KEY_SURPRISE_OPENED_AT =
             "surprise_opened_at"
         private const val KEY_FEED_LIKES = "feed_likes"
+        private const val KEY_LIBRARY_SPACES = "library_spaces"
+        private val SPACE_COLOURS =
+            setOf("pvblue", "pvgreen", "pvwarm", "pvpurple")
         private const val KEY_VOICE_STYLE = "voice_style"
         private const val KEY_AVATAR_LOOK = "avatar_look"
         private val AVATAR_LOOKS =

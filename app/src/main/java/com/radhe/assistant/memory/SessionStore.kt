@@ -1,6 +1,7 @@
 package com.radhe.assistant.memory
 
 import android.content.Context
+import com.radhe.assistant.core.SecretGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
@@ -360,7 +361,8 @@ class SessionStore(context: Context) {
                     .put("role", message.role)
                     .put(
                         "content",
-                        message.content.take(MAX_IMPORT_CONTENT_CHARS)
+                        SecretGuard.scrub(message.content)
+                            .take(MAX_IMPORT_CONTENT_CHARS)
                     )
                     .put("createdAt", message.createdAt)
                 if (message.content.length > MAX_IMPORT_CONTENT_CHARS) {
@@ -370,7 +372,7 @@ class SessionStore(context: Context) {
             }
             sessionArray.put(
                 JSONObject()
-                    .put("title", session.title)
+                    .put("title", SecretGuard.scrub(session.title))
                     .put("createdAt", session.createdAt)
                     .put("updatedAt", session.updatedAt)
                     .put("messages", messageArray)

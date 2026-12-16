@@ -2,6 +2,7 @@ package com.radhe.assistant.agent
 
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.memory.ContextCompressor
 import com.radhe.assistant.memory.MemoryFiles
@@ -182,6 +183,14 @@ class AssistantAgent(
         content: String,
         imageBase64: String? = null
     ) {
+        // Model ko jaane wala user text rahasya-saaf: chat me
+        // chipki key history/attachment se model tak kabhi
+        // nahi jayegi (purani DB katarein bhi yahi rukti hain).
+        val safeContent = if (role == ROLE_USER) {
+            SecretGuard.scrub(content)
+        } else {
+            content
+        }
         val last = messages.lastOrNull()
         // Fail hue turn ka user message history me reh
         // jata hai; user wahi "hi" phir bheje toh model
@@ -191,7 +200,7 @@ class AssistantAgent(
         if (role == ROLE_USER && imageBase64 == null &&
             last != null && last.role == role &&
             last.imageBase64 == null &&
-            last.content.split("\n\n").all { it == content }
+            last.content.split("\n\n").all { it == safeContent }
         ) {
             return
         }
@@ -199,14 +208,14 @@ class AssistantAgent(
             last.toolCalls.isEmpty() && last.toolCallId == null
         ) {
             messages[messages.lastIndex] = last.copy(
-                content = last.content + "\n\n" + content,
+                content = last.content + "\n\n" + safeContent,
                 // Tasveer merge me bhi na khoye.
                 imageBase64 = imageBase64 ?: last.imageBase64
             )
         } else {
             messages.add(
                 ChatMessage(
-                    role = role, content = content,
+                    role = role, content = safeContent,
                     imageBase64 = imageBase64
                 )
             )
@@ -274,12 +283,16 @@ class AssistantAgent(
         val history = sessions.recentMessages(sessionId, HISTORY_LIMIT)
         // Peeche wale turn ki hidayat ("[Samay wala kaam…]")
         // session ka naam nahi banegi.
-        if (!background) sessions.ensureTitle(sessionId, userText)
+        if (!background) sessions.ensureTitle(
+            sessionId, SecretGuard.scrub(userText)
+        )
         // Tasveer ka base64 aur file ka poora content history/
         // DB me kabhi nahi — sirf nishan, taaki baad ki baat me
         // pata rahe kya aaya tha, aur history halki rahe.
         val storedUserText = buildString {
-            append(userText)
+            // Rakhi hui copy rahasya-saaf — chipki key DB,
+            // history aur export me kabhi nahi bachegi.
+            append(SecretGuard.scrub(userText))
             if (imageBase64 != null) append("\n[Tasveer bheji thi]")
             if (!attachmentText.isNullOrBlank()) {
                 append("\n[File bheji thi: ")
@@ -304,8 +317,16 @@ class AssistantAgent(
         }
 
         val messages = mutableListOf<ChatMessage>()
+        // Memory power OFF = yaad jawab me use bhi nahi
+        // hogi (pehle sirf memory tools band hote the,
+        // purani yaad har turn prompt me jaati rehti thi).
+        val memoryOn = try {
+            settings.isPowerEnabled("memory")
+        } catch (ignored: Throwable) {
+            true
+        }
         val memoryBlock = try {
-            memory?.promptBlock() ?: ""
+            if (memoryOn) memory?.promptBlock() ?: "" else ""
         } catch (ignored: Throwable) {
             ""
         }
@@ -315,7 +336,7 @@ class AssistantAgent(
             ""
         }
         val learnings = try {
-            learningsBlock()
+            if (memoryOn) learningsBlock() else ""
         } catch (ignored: Throwable) {
             ""
         }
@@ -657,7 +678,10 @@ class AssistantAgent(
                     )
                 }
                 if (!background) {
-                    reviewInBackground(userText, finalText, snap)
+                    reviewInBackground(
+                        SecretGuard.scrub(userText),
+                        finalText, snap
+                    )
                 }
                 return finalText
             }
@@ -1021,6 +1045,9 @@ class AssistantAgent(
     ) {
         try {
             if (!settings.backgroundReview) return
+            // Memory power OFF par peeche nayi yaad bhi
+            // nahi banegi — OFF ka matlab wahi hai.
+            if (!settings.isPowerEnabled("memory")) return
             if (userText.trim().length < REVIEW_MIN_USER_CHARS) return
             if (!reviewRunning.compareAndSet(false, true)) return
             backgroundScope.launch {

@@ -19,6 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
@@ -184,6 +185,10 @@ object AutomationEngine {
         val bellOk = com.radhe.assistant.core.NewsStore.add(
             context, "🔔", title, text, "main", openUrl
         )
+        // Shade notification rahasya-saaf (bell wala jaal
+        // yaha nahi tha). Asal khabar waisi hi dikhegi.
+        val safeTitle = SecretGuard.scrub(title)
+        val safeText = SecretGuard.scrub(text)
         var shadeOk = false
         try {
             val ctx = context.applicationContext
@@ -225,10 +230,10 @@ object AutomationEngine {
             manager.notify(
                 id,
                 builder()
-                    .setContentTitle(title.take(80))
-                    .setContentText(text.take(160))
+                    .setContentTitle(safeTitle.take(80))
+                    .setContentText(safeText.take(160))
                     .setStyle(
-                        Notification.BigTextStyle().bigText(text.take(600))
+                        Notification.BigTextStyle().bigText(safeText.take(600))
                     )
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentIntent(tap)

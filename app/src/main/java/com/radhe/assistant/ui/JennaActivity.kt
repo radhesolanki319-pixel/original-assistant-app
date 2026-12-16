@@ -1254,6 +1254,18 @@ class JennaActivity : Activity() {
     }
 
     inner class Bridge {
+
+        /**
+         * Tala laga ho toh badlav/niji-data wale bridge
+         * raaste band. Pehle sirf send/clearChat/mic par
+         * jaanch thi — key badalna, power/memory/goal
+         * badalna aur niji suchi padhna tala ke peeche bhi
+         * khula tha (page parda tap rokta tha, bridge nahi).
+         * Theme/awaaz jaisi dikhawa-setting khuli rehti hai
+         * taaki tala wala page sahi dikhe.
+         */
+        private fun locked(): Boolean =
+            AppLock.isLocked(this@JennaActivity)
         /** Shizuku app phone me hai ya nahi — asal haalat. */
         @JavascriptInterface
         fun shizukuInstalled(): Boolean =
@@ -1303,6 +1315,7 @@ class JennaActivity : Activity() {
         /** Shizuku app kholo (chalu karne ke liye). */
         @JavascriptInterface
         fun openShizuku(): Boolean {
+            if (locked()) return false
             return try {
             val intent = packageManager.getLaunchIntentForPackage(
                 ShizukuControl.PACKAGE
@@ -1458,6 +1471,7 @@ class JennaActivity : Activity() {
 
         @JavascriptInterface
         fun setProactiveEnabled(enabled: Boolean) {
+            if (locked()) return
             try {
                 AssistantApp.from(this@JennaActivity)
                     .settings.proactiveMessagesEnabled = enabled
@@ -1492,6 +1506,7 @@ class JennaActivity : Activity() {
 
         @JavascriptInterface
         fun setVoiceReply(enabled: Boolean) {
+            if (locked()) return
             try {
                 AssistantApp.from(this@JennaActivity)
                     .settings.voiceReply = enabled
@@ -1514,7 +1529,8 @@ class JennaActivity : Activity() {
 
         /** Sach = likh gaya; page tick wahi dikhayega. */
         @JavascriptInterface
-        fun setVoiceStyle(style: String?): Boolean = try {
+        fun setVoiceStyle(style: String?): Boolean =
+            if (locked()) false else try {
             val settings =
                 AssistantApp.from(this@JennaActivity).settings
             settings.voiceStyle = style.orEmpty()
@@ -1533,7 +1549,8 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun setAvatarLook(look: String?): Boolean = try {
+        fun setAvatarLook(look: String?): Boolean =
+            if (locked()) false else try {
             AssistantApp.from(this@JennaActivity)
                 .settings.setAvatarLook(look.orEmpty())
         } catch (ignored: Throwable) {
@@ -1549,7 +1566,8 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun setVoiceSpeed(speed: Double): Boolean = try {
+        fun setVoiceSpeed(speed: Double): Boolean =
+            if (locked()) false else try {
             val settings =
                 AssistantApp.from(this@JennaActivity).settings
             settings.voiceSpeed = speed.toFloat()
@@ -1585,7 +1603,7 @@ class JennaActivity : Activity() {
         /** Sach = likh gaya; page switch waisa hi rangega. */
         @JavascriptInterface
         fun setPower(id: String?, enabled: Boolean): Boolean =
-            try {
+            if (locked()) false else try {
                 val clean = id?.trim().orEmpty()
                 if (clean !in KNOWN_POWERS) {
                     false
@@ -1611,6 +1629,7 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun pickAttach(kind: String?, question: String?) {
+            if (locked()) return
             runOnUiThread {
                 try {
                     pendingAttachQuestion =
@@ -1686,6 +1705,7 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun saveGeminiKey(key: String?): Boolean {
+            if (locked()) return false
             return try {
                 val clean = com.radhe.assistant.core
                     .SecretClean.clean(key.orEmpty())
@@ -1747,6 +1767,7 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun refreshFeed() {
+            if (locked()) return
             try {
                 FeedEngine.schedule(this@JennaActivity)
                 if (!FeedEngine.isStale(this@JennaActivity)) {
@@ -1791,7 +1812,8 @@ class JennaActivity : Activity() {
          * lao. Rahasya jaisi baat vishay nahi banegi.
          */
         @JavascriptInterface
-        fun setFeedTopics(text: String?): Boolean = try {
+        fun setFeedTopics(text: String?): Boolean =
+            if (locked()) false else try {
             val clean = text.orEmpty().trim().take(160)
             if (com.radhe.assistant.core.SecretGuard
                     .looksSecret(clean)
@@ -1837,7 +1859,8 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun dismissFeedAsk(): Boolean = try {
+        fun dismissFeedAsk(): Boolean =
+            if (locked()) false else try {
             val settings = AssistantApp
                 .from(this@JennaActivity).settings
             settings.feedAskDismissed = true
@@ -1863,7 +1886,8 @@ class JennaActivity : Activity() {
          * warna khaali (page purani haalat par rahega).
          */
         @JavascriptInterface
-        fun toggleFeedLike(key: String?): String = try {
+        fun toggleFeedLike(key: String?): String =
+            if (locked()) "" else try {
             val kept = AssistantApp.from(this@JennaActivity)
                 .settings.toggleFeedLike(key.orEmpty())
             if (kept == null) {
@@ -1887,7 +1911,8 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun markSurpriseOpened(): Boolean = try {
+        fun markSurpriseOpened(): Boolean =
+            if (locked()) false else try {
             val settings = AssistantApp
                 .from(this@JennaActivity).settings
             if (settings.surpriseOpenedAt <= 0L) {
@@ -1905,8 +1930,45 @@ class JennaActivity : Activity() {
          * tarah, size, tareekh, document preview.
          * Phone ki saari file kabhi nahi.
          */
+        /**
+         * Library Spaces asal suchi (JSON naam+rang).
+         * Pehle Space sirf page me banta tha, restart par
+         * gayab aur namuna Space asal app me dikhte the.
+         */
         @JavascriptInterface
-        fun libraryFiles(): String = try {
+        fun librarySpaces(): String =
+            if (locked()) "[]" else try {
+                val arr = JSONArray()
+                for ((name, colour) in AssistantApp
+                    .from(this@JennaActivity).settings
+                    .librarySpaces()) {
+                    arr.put(
+                        JSONObject().put("name", name)
+                            .put("colour", colour)
+                    )
+                }
+                arr.toString()
+            } catch (ignored: Throwable) {
+                "[]"
+            }
+
+        /** Naya Space pakka save; fail par false, card nahi. */
+        @JavascriptInterface
+        fun createLibrarySpace(
+            name: String?, colour: String?
+        ): Boolean =
+            if (locked()) false else try {
+                AssistantApp.from(this@JennaActivity).settings
+                    .addLibrarySpace(
+                        name.orEmpty(), colour.orEmpty()
+                    )
+            } catch (ignored: Throwable) {
+                false
+            }
+
+        @JavascriptInterface
+        fun libraryFiles(): String =
+            if (locked()) "[]" else try {
             LibraryFiles.listJson(this@JennaActivity)
         } catch (ignored: Throwable) {
             "[]"
@@ -1914,7 +1976,8 @@ class JennaActivity : Activity() {
 
         /** Document ka asal text; text na ho toh khaali. */
         @JavascriptInterface
-        fun libraryFileText(path: String?): String = try {
+        fun libraryFileText(path: String?): String =
+            if (locked()) "" else try {
             LibraryFiles.text(this@JennaActivity, path)
         } catch (ignored: Throwable) {
             ""
@@ -1922,7 +1985,8 @@ class JennaActivity : Activity() {
 
         /** Photo chhoti karke data URI me (tile/viewer). */
         @JavascriptInterface
-        fun libraryImage(path: String?, maxDim: Int): String = try {
+        fun libraryImage(path: String?, maxDim: Int): String =
+            if (locked()) "" else try {
             LibraryFiles.imageDataUri(this@JennaActivity, path, maxDim)
         } catch (ignored: Throwable) {
             ""
@@ -1930,7 +1994,8 @@ class JennaActivity : Activity() {
 
         /** Awaaz file data URI me, page ke andar bajne ke liye. */
         @JavascriptInterface
-        fun libraryAudio(path: String?): String = try {
+        fun libraryAudio(path: String?): String =
+            if (locked()) "" else try {
             LibraryFiles.audioDataUri(this@JennaActivity, path)
         } catch (ignored: Throwable) {
             ""
@@ -1943,6 +2008,7 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun openLibraryVideo(path: String?): Boolean {
+            if (locked()) return false
             return try {
                 val file = LibraryFiles.resolve(this@JennaActivity, path)
                     ?: return false
@@ -1989,7 +2055,8 @@ class JennaActivity : Activity() {
 
         /** Bell page ki asal khabar suchi (nayi pehle). */
         @JavascriptInterface
-        fun newsData(): String = try {
+        fun newsData(): String =
+            if (locked()) "[]" else try {
             com.radhe.assistant.core.NewsStore
                 .listJson(this@JennaActivity)
         } catch (ignored: Throwable) {
@@ -1998,7 +2065,8 @@ class JennaActivity : Activity() {
 
         /** Ek khabar padhi; natija taaza suchi ya khaali. */
         @JavascriptInterface
-        fun markNewsRead(id: String?): String = try {
+        fun markNewsRead(id: String?): String =
+            if (locked()) "" else try {
             val newsId = id?.trim()?.toLongOrNull()
             if (newsId == null) {
                 ""
@@ -2012,7 +2080,8 @@ class JennaActivity : Activity() {
 
         /** Saari khabar padhi; natija taaza suchi ya khaali. */
         @JavascriptInterface
-        fun markAllNewsRead(): String = try {
+        fun markAllNewsRead(): String =
+            if (locked()) "" else try {
             com.radhe.assistant.core.NewsStore
                 .markAllRead(this@JennaActivity)
         } catch (ignored: Throwable) {
@@ -2022,7 +2091,8 @@ class JennaActivity : Activity() {
         /** Bell khabar ka asal link (naya build) kholo —
          *  sirf jaancha hua public pata, andar ka kabhi nahi. */
         @JavascriptInterface
-        fun openNewsUrl(url: String?): Boolean = try {
+        fun openNewsUrl(url: String?): Boolean =
+            if (locked()) false else try {
             val clean = url?.trim().orEmpty()
             if (!com.radhe.assistant.core.UrlGuard
                     .isPublicHttpUrl(clean)
@@ -2042,7 +2112,8 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun goalsData(): String = try {
+        fun goalsData(): String =
+            if (locked()) "[]" else try {
             goalsJson()
         } catch (ignored: Throwable) {
             "[]"
@@ -2050,6 +2121,7 @@ class JennaActivity : Activity() {
 
         @JavascriptInterface
         fun addGoal(title: String?, detail: String?): String {
+            if (locked()) return ""
             return try {
                 val cleanTitle = title.orEmpty().trim()
                 val cleanDetail = detail.orEmpty().trim()
@@ -2073,6 +2145,7 @@ class JennaActivity : Activity() {
 
         @JavascriptInterface
         fun setGoalProgress(id: String?, pct: Int): String {
+            if (locked()) return ""
             return try {
                 val goalId = id?.trim()?.toLongOrNull() ?: return ""
                 if (com.radhe.assistant.goals.GoalStore.setProgress(
@@ -2108,7 +2181,8 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun memoryData(): String = try {
+        fun memoryData(): String =
+            if (locked()) "[]" else try {
             memoryJson()
         } catch (ignored: Throwable) {
             "[]"
@@ -2116,6 +2190,7 @@ class JennaActivity : Activity() {
 
         @JavascriptInterface
         fun addMemory(text: String?): String {
+            if (locked()) return ""
             return try {
                 val result = AssistantApp.from(this@JennaActivity)
                     .memory.appendNote(
@@ -2137,6 +2212,7 @@ class JennaActivity : Activity() {
 
         @JavascriptInterface
         fun deleteMemory(kind: String?, text: String?): String {
+            if (locked()) return ""
             return try {
                 val cleanKind = if (kind ==
                     com.radhe.assistant.memory.MemoryFiles.KIND_USER
@@ -2239,7 +2315,8 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun setBatterySaverOn(on: Boolean): Boolean = try {
+        fun setBatterySaverOn(on: Boolean): Boolean =
+            if (locked()) false else try {
             AssistantApp.from(this@JennaActivity).settings.batterySaver = on
             true
         } catch (ignored: Throwable) {
@@ -2262,7 +2339,8 @@ class JennaActivity : Activity() {
 
         /** Sach = likh gaya; page tabhi theme badlega. */
         @JavascriptInterface
-        fun setUiTheme(value: String?): Boolean = try {
+        fun setUiTheme(value: String?): Boolean =
+            if (locked()) false else try {
             val clean = value?.trim().orEmpty()
             if (!validUiTheme(clean)) {
                 false
@@ -2310,7 +2388,8 @@ class JennaActivity : Activity() {
          * ki apni setting screen khulegi, wahi asal jagah hai.
          */
         @JavascriptInterface
-        fun openNotificationSettings(): Boolean = try {
+        fun openNotificationSettings(): Boolean =
+            if (locked()) false else try {
             val intent = android.content.Intent(
                 android.provider.Settings
                     .ACTION_APP_NOTIFICATION_SETTINGS

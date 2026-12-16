@@ -111,8 +111,22 @@ class SettingsActivity : Activity() {
 
         fun field(hint: String, current: String, secret: Boolean): EditText =
             EditText(this).apply {
-                this.hint = hint
-                setText(current)
+                // Rahasya dabba khaali rehta hai: asal key/token
+                // view me baitha ho toh dusri accessibility
+                // seva use padh sakti hai. Khaali save purana
+                // rakhta hai (har setter ka niyam), isliye
+                // bartav waisa hi — hint haalat batata hai.
+                this.hint = if (secret && current.isNotBlank()) {
+                    "Already set — paste new to change"
+                } else {
+                    hint
+                }
+                if (!secret) setText(current)
+                if (secret) {
+                    importantForAutofill =
+                        android.view.View
+                            .IMPORTANT_FOR_AUTOFILL_NO
+                }
                 setHintTextColor(Theme.textMuted)
                 setTextColor(Theme.textPrimary)
                 background = Theme.rounded(Theme.surface, dpF(14f))

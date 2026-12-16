@@ -19,6 +19,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.ui.JennaActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -596,7 +597,12 @@ class CronWorker(
         return Result.success()
     }
 
-    private fun notifyResult(jobId: String, title: String, text: String) {
+    private fun notifyResult(jobId: String, rawTitle: String, rawText: String) {
+        // Shade notification me rahasya-aakar kabhi nahi
+        // (bell me NewsStore pehle se rokta tha, yeh raasta
+        // khula tha). Asal natija waisa hi dikhega.
+        val title = SecretGuard.scrub(rawTitle)
+        val text = SecretGuard.scrub(rawText)
         // Bell page ki asal khabar — notification band/
         // gayab ho jaye toh bhi natija ghanti me milega.
         com.radhe.assistant.core.NewsStore.add(
