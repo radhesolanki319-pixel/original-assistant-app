@@ -246,7 +246,7 @@ class BrowserActivity : Activity() {
                                 addressView.text =
                                     "Roka gaya: page local pate " +
                                         "($host) par ja raha tha"
-                                BrowserBridge.onNavigationBlocked()
+                                BrowserBridge.onNavigationBlocked(url ?: "")
                                 return
                             }
                             // Page asal me kisi aur host par

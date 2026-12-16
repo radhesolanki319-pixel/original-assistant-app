@@ -141,25 +141,37 @@ class TerminalRunTool(context: Context) : Tool {
         }
 
         val output = StringBuilder()
-        val reader = Thread {
-            try {
-                process.inputStream.bufferedReader().use { stream ->
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read < 0) break
-                        synchronized(output) {
-                            if (output.length < MAX_OUTPUT_CHARS) {
-                                output.append(buffer, 0, read)
+        val reader = try {
+            Thread {
+                try {
+                    process.inputStream.bufferedReader().use { stream ->
+                        val buffer = CharArray(4096)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            synchronized(output) {
+                                if (output.length < MAX_OUTPUT_CHARS) {
+                                    output.append(buffer, 0, read)
+                                }
                             }
                         }
                     }
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
+            }.also {
+                it.isDaemon = true
+                it.start()
             }
+        } catch (error: Throwable) {
+            // Reader dhaga shuru na ho (OOM jaisi haalat) toh
+            // shell bina nigrani chalta rehta aur gate me
+            // uska naam hamesha atka rehta — backup/restore
+            // phir kabhi nahi chalta. Ped samet roko, gate
+            // saaf karo, asal galti upar bhejo (safal mat
+            // dikhao).
+            ShellBackupGate.abandonShell(process)
+            throw error
         }
-        reader.isDaemon = true
-        reader.start()
 
         // Chalte samay bachcho ki pehchan (pid + shuru-samay)
         // yaad rakho: shell `exit` karke nikal jaye toh
@@ -582,13 +594,57 @@ internal object ShellBackupGate {
 
     private val lock = Any()
     private var backupOrRestoreActive = false
-    private val activeShells: MutableSet<Process> =
-        java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<Process, Boolean>()
-        )
+
+    /**
+     * Gate me darj shell ki chhodne-waali jaankari:
+     * yaad wale bachche + nigrani ki seema (30 minute).
+     * Null = shell abhi chal raha hai, chhodna darj nahi
+     * hua — aisi entry safai me kabhi nahi hategi, kyunki
+     * uske bachcho ki pehchan hi nahi hai (gate galti se
+     * khulna data ke liye khatra hai).
+     */
+    private class ReleaseInfo(
+        val remembered: Map<Int, Long>,
+        val deadlineMs: Long
+    )
+
+    private val activeShells: MutableMap<Process, ReleaseInfo?> =
+        java.util.IdentityHashMap()
+
+    /**
+     * Chhodna darj ho chuka ho aur shell + yaad wale
+     * bachche mar chuke hon (ya nigrani-seema nikal gayi
+     * ho — wahi seema jo nigrani dhaga lagata hai) toh
+     * naam hatao. Nigrani dhaga shuru hi na ho paya ho
+     * (OOM jaisi haalat) toh bhi gate marne ke baad khud
+     * khul jata hai, hamesha atka nahi rehta. Zinda ho
+     * toh naam rehta hai — backup imaandari se rukega.
+     * Sirf lock ke andar bulao.
+     */
+    private fun pruneDeadLocked() {
+        val now = System.currentTimeMillis()
+        val iterator = activeShells.entries.iterator()
+        while (iterator.hasNext()) {
+            val (process, info) = iterator.next()
+            if (info == null) continue
+            val shellAlive = try {
+                process.isAlive
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (now >= info.deadlineMs ||
+                (!shellAlive &&
+                    ProcessTreeKill.rememberedAlive(info.remembered)
+                        .isEmpty())
+            ) {
+                iterator.remove()
+            }
+        }
+    }
 
     /** Null = darwaza mil gaya; warna mana ki wajah. */
     fun tryBeginBackupOrRestore(): String? = synchronized(lock) {
+        pruneDeadLocked()
         when {
             backupOrRestoreActive ->
                 "ek backup/restore pehle se chal raha hai — " +
@@ -613,8 +669,10 @@ internal object ShellBackupGate {
     fun isBackupOrRestoreActive(): Boolean =
         synchronized(lock) { backupOrRestoreActive }
 
-    fun activeShellCount(): Int =
-        synchronized(lock) { activeShells.size }
+    fun activeShellCount(): Int = synchronized(lock) {
+        pruneDeadLocked()
+        activeShells.size
+    }
 
     /**
      * Shell shuru karke darwaze me naam likho, ek hi
@@ -626,11 +684,49 @@ internal object ShellBackupGate {
             if (backupOrRestoreActive) {
                 null
             } else {
-                ProcessTreeKill.startShell(builder).also {
-                    activeShells.add(it)
+                val process = ProcessTreeKill.startShell(builder)
+                try {
+                    activeShells[process] = null
+                } catch (error: Throwable) {
+                    // Naam darj na ho toh shell bina gate ke
+                    // chalta rehta — use rok kar asal galti
+                    // upar bhejo.
+                    try {
+                        ProcessTreeKill.kill(process)
+                    } catch (ignored: Throwable) {
+                    }
+                    throw error
                 }
+                process
             }
         }
+
+    /**
+     * Shuru hua shell bina nigrani ke chhodna pade (reader/
+     * watcher dhaga shuru na ho paya) toh ped samet roko
+     * aur gate me chhodna darj karo. Har kadam alag
+     * surakshit hai taaki safai ki galti asal galti ko na
+     * dabaye; bulane wala asal galti upar bhejta hai.
+     * Shell/bachche turant na marein toh naam gate me
+     * rehta hai aur marne par safai use hatati hai —
+     * zinda shell ke upar gate nahi khulta.
+     */
+    fun abandonShell(process: Process) {
+        val remembered = try {
+            ProcessTreeKill.snapshotDescendants(process)
+        } catch (ignored: Throwable) {
+            emptyMap()
+        }
+        try {
+            ProcessTreeKill.kill(process)
+        } catch (ignored: Throwable) {
+        }
+        try {
+            ProcessTreeKill.killRemembered(remembered)
+        } catch (ignored: Throwable) {
+        }
+        releaseWhenDead(process, remembered)
+    }
 
     /**
      * Shell aur uske yaad wale bachche mar jayein tab
@@ -644,38 +740,61 @@ internal object ShellBackupGate {
         process: Process,
         remembered: Map<Int, Long>
     ) {
-        fun dead(): Boolean {
-            val shellAlive = try {
-                process.isAlive
-            } catch (ignored: Throwable) {
-                false
-            }
-            return !shellAlive &&
-                ProcessTreeKill.rememberedAlive(remembered)
-                    .isEmpty()
-        }
-        if (dead()) {
-            synchronized(lock) { activeShells.remove(process) }
-            return
-        }
-        val watcher = Thread {
-            try {
-                val deadline = System.currentTimeMillis() +
-                    30L * 60_000L
-                while (!dead() &&
-                    System.currentTimeMillis() < deadline
-                ) {
-                    Thread.sleep(500L)
+        // Safai kabhi asal natije/cancellation ko na
+        // dabaye: nigrani dhaga shuru na ho paye (OOM jaisi
+        // haalat) toh bhi chhodna neeche darj ho chuka hota
+        // hai, aur marne/seema par pruneDeadLocked gate
+        // khol deta hai. Zinda rehte gate band hi rehta
+        // hai — jhoothi safalta nahi dikhti.
+        try {
+            fun dead(): Boolean {
+                val shellAlive = try {
+                    process.isAlive
+                } catch (ignored: Throwable) {
+                    false
                 }
-            } catch (ignored: Throwable) {
-            } finally {
-                synchronized(lock) {
-                    activeShells.remove(process)
+                return !shellAlive &&
+                    ProcessTreeKill.rememberedAlive(remembered)
+                        .isEmpty()
+            }
+            val deadline = System.currentTimeMillis() +
+                30L * 60_000L
+            synchronized(lock) {
+                if (activeShells.containsKey(process)) {
+                    val earlier = activeShells[process]
+                    activeShells[process] = ReleaseInfo(
+                        remembered =
+                            earlier?.remembered.orEmpty() +
+                                remembered,
+                        deadlineMs = minOf(
+                            earlier?.deadlineMs ?: deadline,
+                            deadline
+                        )
+                    )
                 }
             }
+            if (dead()) {
+                synchronized(lock) { activeShells.remove(process) }
+                return
+            }
+            val watcher = Thread {
+                try {
+                    while (!dead() &&
+                        System.currentTimeMillis() < deadline
+                    ) {
+                        Thread.sleep(500L)
+                    }
+                } catch (ignored: Throwable) {
+                } finally {
+                    synchronized(lock) {
+                        activeShells.remove(process)
+                    }
+                }
+            }
+            watcher.isDaemon = true
+            watcher.start()
+        } catch (ignored: Throwable) {
         }
-        watcher.isDaemon = true
-        watcher.start()
     }
 }
 
@@ -757,70 +876,84 @@ object ProcessRegistry {
         val entry = Entry(nextId++, command, process,
             System.currentTimeMillis())
         entries[entry.id] = entry
-        val reader = Thread {
-            try {
-                process.inputStream.bufferedReader().use { stream ->
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read < 0) break
-                        synchronized(entry.output) {
-                            entry.output.append(buffer, 0, read)
-                            if (entry.output.length > MAX_OUTPUT_CHARS) {
-                                entry.output.delete(
-                                    0,
-                                    entry.output.length - MAX_OUTPUT_CHARS
-                                )
+        try {
+            val reader = Thread {
+                try {
+                    process.inputStream.bufferedReader().use { stream ->
+                        val buffer = CharArray(4096)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            synchronized(entry.output) {
+                                entry.output.append(buffer, 0, read)
+                                if (entry.output.length > MAX_OUTPUT_CHARS) {
+                                    entry.output.delete(
+                                        0,
+                                        entry.output.length - MAX_OUTPUT_CHARS
+                                    )
+                                }
                             }
                         }
                     }
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
+                entry.exitCode = try {
+                    process.waitFor()
+                } catch (ignored: Throwable) {
+                    -1
+                }
             }
-            entry.exitCode = try {
-                process.waitFor()
-            } catch (ignored: Throwable) {
-                -1
-            }
-        }
-        reader.isDaemon = true
-        reader.start()
-        // Nigrani: chalte samay bachcho ki pehchan yaad
-        // rakho; shell nikal jaye (exit wala raasta) toh
-        // bache hue bachche roko — warna registry "pura"
-        // dikhati aur kaam chhup kar chalta rehta.
-        val watcher = Thread {
-            val remembered = HashMap<Int, Long>()
-            // Pakki deadline: peeche wala kaam hamesha ke liye
-            // nahi chalega (battery + 5 jagah band). Samay pura
-            // ho toh ped samet rukta hai.
-            val deadline = entry.startedAt +
-                MAX_BACKGROUND_MINUTES * 60_000L
-            try {
-                while (process.isAlive) {
-                    remembered.putAll(
-                        ProcessTreeKill.snapshotDescendants(process)
-                    )
-                    if (System.currentTimeMillis() > deadline) {
-                        entry.timedOut = true
-                        ProcessTreeKill.kill(process)
-                        break
+            reader.isDaemon = true
+            reader.start()
+            // Nigrani: chalte samay bachcho ki pehchan yaad
+            // rakho; shell nikal jaye (exit wala raasta) toh
+            // bache hue bachche roko — warna registry "pura"
+            // dikhati aur kaam chhup kar chalta rehta.
+            val watcher = Thread {
+                val remembered = HashMap<Int, Long>()
+                // Pakki deadline: peeche wala kaam hamesha ke liye
+                // nahi chalega (battery + 5 jagah band). Samay pura
+                // ho toh ped samet rukta hai.
+                val deadline = entry.startedAt +
+                    MAX_BACKGROUND_MINUTES * 60_000L
+                try {
+                    while (process.isAlive) {
+                        remembered.putAll(
+                            ProcessTreeKill.snapshotDescendants(process)
+                        )
+                        if (System.currentTimeMillis() > deadline) {
+                            entry.timedOut = true
+                            ProcessTreeKill.kill(process)
+                            break
+                        }
+                        Thread.sleep(300L)
                     }
-                    Thread.sleep(300L)
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
+                try {
+                    ProcessTreeKill.killRemembered(remembered)
+                } catch (ignored: Throwable) {
+                }
+                // Darwaze se naam tabhi hatega jab shell aur
+                // bachche sach me mare hon — tab tak
+                // backup/restore imaandari se rukega.
+                ShellBackupGate.releaseWhenDead(process, remembered)
             }
-            try {
-                ProcessTreeKill.killRemembered(remembered)
-            } catch (ignored: Throwable) {
-            }
-            // Darwaze se naam tabhi hatega jab shell aur
-            // bachche sach me mare hon — tab tak
-            // backup/restore imaandari se rukega.
-            ShellBackupGate.releaseWhenDead(process, remembered)
+            watcher.isDaemon = true
+            watcher.start()
+        } catch (error: Throwable) {
+            // Reader/watcher dhaga shuru na ho (OOM jaisi
+            // haalat) toh kaam bina nigrani chalta rehta,
+            // samay-seema kabhi na lagti aur gate me naam
+            // hamesha atka rehta (process_kill bhi gate
+            // nahi kholta — woh watcher ka kaam tha).
+            // Entry hatao, ped samet roko, gate saaf karo,
+            // asal galti upar bhejo — "shuru ho gaya"
+            // jhooth mat bolo.
+            entries.remove(entry.id)
+            ShellBackupGate.abandonShell(process)
+            throw error
         }
-        watcher.isDaemon = true
-        watcher.start()
         return "Kaam peeche shuru ho gaya, id ${entry.id} " +
             "(adhiktam $MAX_BACKGROUND_MINUTES minute). " +
             "Natija process_output(id=${entry.id}) se, rokna ho " +

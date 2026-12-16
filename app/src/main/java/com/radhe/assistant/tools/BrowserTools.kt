@@ -137,7 +137,16 @@ object BrowserBridge {
      */
     private class LoadWaiter(
         /** Peeche wala page about:blank/data: bhi ho sakta hai. */
-        val allowNonHttpStart: Boolean = false
+        val allowNonHttpStart: Boolean = false,
+        /**
+         * Manzil ka host jahan navigation ja raha hai
+         * (open ka target; back ke liye peeche wale page
+         * ka host goBack se theek pehle bharta hai; click
+         * ki manzil yaha aati hi nahi, khaali rehta hai).
+         * Roki gayi manzil started se pehle aaye toh sirf
+         * yahi host waiter pura karega.
+         */
+        initialExpectedHost: String = ""
     ) {
         val done = CompletableDeferred<Boolean>()
 
@@ -146,6 +155,9 @@ object BrowserBridge {
 
         @Volatile
         var started: Boolean = false
+
+        @Volatile
+        var expectedHost: String = initialExpectedHost
     }
 
     @Volatile
@@ -226,15 +238,34 @@ object BrowserBridge {
     }
 
     /** Roki gayi manzil page nahi bani — purana page hi chalu hai. */
-    fun onNavigationBlocked() {
-        // Blocked ka URL yaha aata hi nahi, isliye bandhan
-        // sirf initiated tak hai: hamare navigation se
-        // pehle ki roki gayi koshish waiter pura nahi
-        // karegi. Hamare navigation ke baad ki rok (jaise
-        // peeche local page, click-redirect local par)
-        // intezaar khatam karegi, warna poori seema atkegi.
+    fun onNavigationBlocked(blockedUrl: String) {
+        // Bandhan initiated ke aage bhi hai: pehle sirf
+        // initiated dekh kar waiter pura ho jata tha, isliye
+        // hamare navigation ke baad purane page ka der se
+        // aaya private-redirect (server redirect
+        // shouldOverrideUrlLoading se bachta hai) waiter
+        // jaldi pura karke purane page ka describe de sakta
+        // tha, asal page baad me bina intezaar load hota.
+        // Ab rok tabhi waiter pura karegi jab ya toh hamara
+        // page shuru ho chuka ho (started — uske baad ki
+        // main-frame rok usi page ki redirect hai, cross-
+        // host redirect bhi yahi se pura hota hai), ya roka
+        // gaya host wahi ho jahan hamara navigation ja raha
+        // tha (open ka target anumati katne par ruke, ya
+        // peeche wala local page — started wahan aata hi
+        // nahi, warna poori seema atkegi). Click ki manzil
+        // waiter ko pata nahi: started se pehle ruka click
+        // chhoti click-seema tak rukega (manzil pehle hi
+        // jaanchi hoti hai, yeh haal durlabh hai) —
+        // galat-jaldi describe se fail-closed behtar hai.
+        val blockedHost = UrlGuard.parseHttp(blockedUrl)?.host
+            ?.lowercase()?.trimEnd('.').orEmpty()
         val waiter = loadWaiter
-        if (waiter != null && waiter.initiated) {
+        if (waiter != null && waiter.initiated &&
+            (waiter.started ||
+                (blockedHost.isNotEmpty() &&
+                    blockedHost == waiter.expectedHost))
+        ) {
             waiter.done.complete(true)
             if (loadWaiter === waiter) loadWaiter = null
         }
@@ -262,7 +293,7 @@ object BrowserBridge {
         navMutex.withLock {
             val host = UrlGuard.parseHttp(url)?.host
                 .orEmpty().lowercase().trimEnd('.')
-            val waiter = LoadWaiter()
+            val waiter = LoadWaiter(initialExpectedHost = host)
             loadWaiter = waiter
             // Kataav/seema par open laut jaye aur main
             // thread wala loadUrl uske baad chale toh
@@ -464,6 +495,31 @@ object BrowserBridge {
                 try {
                     if (view.canGoBack()) {
                         moved = true
+                        // Peeche wale page ka host waiter me
+                        // goBack se theek pehle: woh local
+                        // page ho aur anumati kat chuki ho
+                        // toh onPageStarted use rokega aur
+                        // started kabhi aayega hi nahi — rok
+                        // ka host isse mile tabhi waiter pura
+                        // hoga, kisi aur rok par nahi.
+                        try {
+                            val history =
+                                view.copyBackForwardList()
+                            val previous =
+                                if (history.currentIndex > 0) {
+                                    history.getItemAtIndex(
+                                        history.currentIndex - 1
+                                    )
+                                } else {
+                                    null
+                                }
+                            waiter.expectedHost =
+                                UrlGuard.parseHttp(
+                                    previous?.url ?: ""
+                                )?.host?.lowercase()
+                                    ?.trimEnd('.').orEmpty()
+                        } catch (ignored: Throwable) {
+                        }
                         waiter.initiated = true
                         view.goBack()
                     }

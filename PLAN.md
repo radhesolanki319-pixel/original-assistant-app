@@ -13118,3 +13118,93 @@ baad read/close chale, purane page ki load-puri
 galat describe na de. Yeh §257-§280 fix agle
 bade build me jayenge; push/APK main agent ki
 haan se.
+
+## 281. Browser rok bandhan + Terminal gate thread-fail (2026-12-17 05:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne §280 bache point sabit karke
+theek kiye; teesra point design faisla chhoda.
+
+- **onNavigationBlocked bandhan:** caller ke paas
+  asal roka pata tha par pass nahi hota tha —
+  initiated ke baad purane page ka der se aaya
+  private-redirect waiter jaldi pura karke purane
+  page ka describe de sakta tha. Ab blockedUrl
+  pass hota hai; waiter tabhi pura jab initiated
+  ke saath started ho (cross-host redirect yahi
+  se pura, toota nahi) ya roka host waiter ke
+  expectedHost se mile (open ka target host,
+  goBack me peeche wale page ka host
+  copyBackForwardList se). Seema: click ki manzil
+  pata nahi, started se pehle ruka click 8s seema
+  tak rukega (fail-closed); open ka redirect kisi
+  onPageStarted se pehle ruk jaye toh 30s seema
+  par purane/blank describe — galat-jaldi nahi.
+- **Browser peeche ho toh open saamne nahi
+  laata:** badlav nahi, design faisla. Bridge
+  attached ho toh sirf loadUrl, intent nahi;
+  peeche wale page par onPause se JS/eval bhi
+  ruka. Fix jab user haan bole: bina-URL intent
+  REORDER_TO_FRONT + onNewIntent guard (bina
+  EXTRA_URL blank load/anumati saaf wala jaal
+  pehle band), singleTask upar-wali-screen
+  girne ka phone proof, background launch rok
+  ka faisla. WAITING_USER neeche.
+- **TerminalTools thread-start gate:** chaaro
+  thread-start jagah fail hon toh activeShells
+  naam hamesha atka — shell marne/kill ke baad
+  bhi backup/restore hamesha mana. Ab foreground/
+  background reader+watcher start try me, fail par
+  abandonShell (ped samet kill + gate saaf) aur
+  asal galti rethrow; activeShells IdentityHashMap
+  <Process, ReleaseInfo?> — null = chal raha
+  (safai me kabhi nahi hatega), release darj +
+  mare/seema-nikli entry pruneDeadLocked se
+  tryBeginBackupOrRestore/activeShellCount me
+  saaf, watcher start fail ho toh bhi prune gate
+  khol deta hai, safai asal natija/cancellation
+  nahi dabati. Aam raasta waisa hi (watcher 500ms
+  poll, 30-min seema wahi). Seema: background
+  rollback registry lock me /proc scan (list/output
+  kuch ms ruk sakte), thread se pehle allocation/
+  map-put par OOM ho toh gate surakshit disha me
+  atka reh sakta hai, snapshot fail par double-fork
+  purani seema waisi.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 987 classes,
+sirf purani warnings (main agent ne poora tree
+dobara compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye):
+browser peeche ho toh open saamne laana (user
+faisla, upar), rotation history/configChanges
+(faisla), element-level kharab entry chup
+(jaan-bujh kar pattern), session Room DB kharab
+par Android default handler chup-chaap mita
+sakta hai (design faisla), web/file/browser +
+MCP remote natija bandhi me nahi (bada badlav,
+faisla), cron claim ke baad process maut par
+khabar (design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla), signing
+chaabi public repo (user faisla), screen
+session+overlay (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design), query/fragment wala provider
+pata (faisla).
+
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — purane
+page ki rok galat describe na de, terminal
+thread-fail haal me backup gate na atke. Yeh
+§257-§281 fix agle bade build me jayenge;
+push/APK main agent ki haan se.
