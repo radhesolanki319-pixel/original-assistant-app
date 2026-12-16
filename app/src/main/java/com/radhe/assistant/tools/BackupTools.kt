@@ -74,6 +74,34 @@ private fun secretLike(name: String): Boolean {
 private fun backupDir(context: Context): File =
     File(context.filesDir, "workspace/backups").apply { mkdirs() }
 
+/** Raaste ke kisi bhi hisse ka naam rahasya-jaisa ho toh
+ *  roko — sirf file naam dekhne se "credentials/config.txt"
+ *  ya ".env/notes.txt" backup me chala jata tha. */
+private fun secretLikePath(relPath: String): Boolean =
+    relPath.split('/', '\\').any { secretLike(it) }
+
+/**
+ * Ped mitao par symlink ke paar kabhi nahi. Kotlin ka
+ * deleteRecursively symlink folder ke andar ghus kar uske
+ * asal (bahar wale) data ko mita deta tha — restore-staging
+ * ya "<item>.old-restore" symlink ho toh restore kisi aur
+ * folder ka data uda sakta tha. Yaha symlink sirf link ke
+ * roop me mit-ta hai, uska target chhua nahi jata.
+ */
+private fun deleteTreeNoFollow(file: File) {
+    try {
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+            file.delete()
+            return
+        }
+        if (file.isDirectory) {
+            file.listFiles()?.forEach { deleteTreeNoFollow(it) }
+        }
+        file.delete()
+    } catch (ignored: Throwable) {
+    }
+}
+
 /**
  * Zip entry ka raasta ek hi aakar me: khaali aur "." hisse
  * hatao, ".." wala poora entry mana. Bina iske
@@ -125,6 +153,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                 try {
                 ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
                     val filesBase = context.filesDir.canonicalFile
+                    val seenRel = HashSet<String>()
                     var visited = 0
                     for (item in BACKUP_ITEMS) {
                         // workspace ke andar backups khud na ghuse.
@@ -158,12 +187,40 @@ class BackupCreateTool(private val context: Context) : Tool {
                                 continue
                             }
                             val rel = canonical.relativeTo(filesBase).path
+                            // Aakar milna lazmi: symlink app folder
+                            // ke andar hi kisi aur hisse (settings/
+                            // shared_prefs/key-tijori) ki taraf
+                            // ishara kare toh canonical jaanch
+                            // (sirf filesDir ke andar) use paas kar
+                            // deti thi aur woh file backup zip me
+                            // apne asal naam se chali jati thi —
+                            // restore use chhodta tha, par zip
+                            // baantne par rahasya bahar jata tha.
+                            // File-hissa sirf wahi file, folder-
+                            // hissa sirf usi folder ke andar.
+                            val shapeOk = if (item in BACKUP_FILE_ITEMS) {
+                                rel == item
+                            } else {
+                                rel.startsWith(item + File.separator)
+                            }
+                            if (!shapeOk) {
+                                skipped++
+                                continue
+                            }
                             if (rel.startsWith("workspace/backups/") ||
                                 canonical.name.endsWith(".tmp")
                             ) {
                                 continue
                             }
-                            if (secretLike(canonical.name)) {
+                            if (secretLikePath(rel)) {
+                                skipped++
+                                continue
+                            }
+                            // Ek hi asal file do raaston se
+                            // (symlink/hardlink) do baar aaye toh
+                            // dusri copy zip me dohra entry bana
+                            // kar poora backup gira deti thi.
+                            if (!seenRel.add(rel)) {
                                 skipped++
                                 continue
                             }
@@ -190,6 +247,17 @@ class BackupCreateTool(private val context: Context) : Tool {
                                     val read = input.read(buffer)
                                     if (read < 0) break
                                     copied += read
+                                    // File padhte-padhte badhe toh
+                                    // ek-file seema bhi nahi
+                                    // tootegi (warna restore use
+                                    // chhod deta, backup jhootha
+                                    // "poora" lagta tha).
+                                    if (copied > MAX_ENTRY_BYTES) {
+                                        throw IllegalStateException(
+                                            "ek file backup seema se " +
+                                                "badi ho gayi"
+                                        )
+                                    }
                                     if (total + copied > MAX_BACKUP_BYTES) {
                                         throw IllegalStateException(
                                             "backup seema se bada ho gaya"
@@ -446,7 +514,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
             if (!zipFile.isFile) return@withContext "Backup nahi mila: $raw"
             val staging = File(context.filesDir, "restore-staging")
             try {
-                staging.deleteRecursively()
+                deleteTreeNoFollow(staging)
                 staging.mkdirs()
                 var entries = 0
                 var skipped = 0
@@ -506,7 +574,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         val allowed = !entry.isDirectory &&
                             top in BACKUP_ITEMS && shapeOk &&
                             !clean.startsWith("workspace/backups/") &&
-                            !secretLike(clean.substringAfterLast('/')) &&
+                            !secretLikePath(clean) &&
                             seenPaths.add(clean)
                         if (!allowed || entries >= MAX_ENTRIES) {
                             skipped++
@@ -560,7 +628,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     }
                 }
                 if (entries == 0) {
-                    staging.deleteRecursively()
+                    deleteTreeNoFollow(staging)
                     return@withContext "Backup me kaam ka kuch nahi mila."
                 }
                 // Hisso-hisso me badlo: pehle purana side, phir naya,
@@ -672,11 +740,11 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             if (bad > 0) failed.add("workspace ($bad file)")
                         } else if (fresh.isDirectory) {
                             val old = File(context.filesDir, "$item.old-restore")
-                            old.deleteRecursively()
+                            deleteTreeNoFollow(old)
                             if (live.exists() && !live.renameTo(old)) {
                                 failed.add(item)
                             } else if (fresh.renameTo(live)) {
-                                old.deleteRecursively()
+                                deleteTreeNoFollow(old)
                             } else {
                                 if (!live.exists() && old.exists()) {
                                     old.renameTo(live)
@@ -690,7 +758,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         failed.add(item)
                     }
                 }
-                staging.deleteRecursively()
+                deleteTreeNoFollow(staging)
                 val head = if (failed.isEmpty()) {
                     "Backup wapas aa gaya ($entries file"
                 } else {
@@ -705,7 +773,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     "hote — zaroorat ho toh dobara dalne padenge."
             } catch (error: Throwable) {
                 try {
-                    staging.deleteRecursively()
+                    deleteTreeNoFollow(staging)
                 } catch (ignored: Throwable) {
                 }
                 "Restore nahi hua: " +

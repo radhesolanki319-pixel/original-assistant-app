@@ -10583,3 +10583,60 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§245 fix agle bade
 build me jayenge.
+
+## 246. Tala closure saaf + backup/cron/gateway jaal (2026-12-16 13:33 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do fix agent
+(HTML closure + Kotlin audit) lagaye. §245 ke bache
+non-user-faisla point band.
+
+- **JS closure data tala par saaf:** relock sirf DOM
+  scrub karta tha — notifications suchi, feed-like
+  (khabar url/shirshak), thumbnail job path, expenses
+  hisaab, idea pending closure me pada rehta tha aur
+  async callback se wapas paint ho sakta tha. Ab
+  scrubber registry se library/notifications apna
+  closure khud saaf karte hain; feed-likes/expenses/
+  idea-pending scrub me khaali; thumbnail pump,
+  refreshLibrary, renderSearch/Memory/Goals,
+  notifications render/refresh par tala-guard.
+  Unlock par bridge se taaza refresh waisa hi.
+- **Library audio relock par band:** libAudioEl pause
+  + src hatao, DOM ke saare audio/video bhi band.
+- **Backup symlink rahasya band:** workspace ke andar
+  ka symlink settings/key-tijori ki taraf ho toh woh
+  file backup zip me ja sakti thi. Ab aakar-jaanch
+  lazmi, secretLikePath raaste ke har hisse par
+  (create+restore), dohra entry skip, copy ke
+  dauraan seema par abort.
+- **Restore delete symlink ke paar nahi:**
+  deleteTreeNoFollow() — link sirf link mit-ta hai,
+  target data surakshit (5 jagah).
+- **Cron id takraav:** 8-akshar id takrane par purana
+  kaam chup-chaap mit jata tha. Ab saveNew mana,
+  create nayi id se 8 baar koshish.
+- **Gateway likhai timeout:** jawab na padhne wala
+  client connection slot hamesha phasa sakta tha.
+  Ab har connection par 12-minute watchdog socket
+  band karta hai, slot khulta hai.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, error 0, sirf purani
+warnings. HTML script node --check pass. Saaf key
+grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): Plugins.kt
+deleteRecursively symlink-jaal, signing chaabi
+public repo (user faisla), screen session+overlay
+design (user faisla + phone proof), Library
+delete/rename (user faisla), notification shade me
+cron/proactive asal text (user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§246 fix agle bade
+build me jayenge.

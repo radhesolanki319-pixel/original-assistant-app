@@ -3406,6 +3406,17 @@
     var btn = btns[0];
     var menu = phone.querySelector('.menu');
     if (!btn || !menu) return;
+    /* Tala (app-lock) par closure me pada niji data saaf
+       karne wale kaam yaha judte hain — scrubLockedDom
+       tala lagte hi sabko bulata hai. DOM scrub akela
+       kaafi nahi tha: notifications suchi, thumbnail
+       kataar, library audio jaisi cheezein JS closure
+       me bachti thi aur koi callback unhe parda ke
+       peeche phir paint/baja sakta tha. PIN khulne par
+       refreshAfterUnlock bridge se taaza data lata hai,
+       isliye purana closure data rakhna zaroori nahi. */
+    var lockScrubbers = [];
+    function onLockScrub(fn) { lockScrubbers.push(fn); }
     btns.forEach(function (b) { b.addEventListener('click', function (e) {
       e.stopPropagation();
       var willOpen = !menu.classList.contains('open');
@@ -3870,6 +3881,13 @@
         memoryPage.querySelectorAll('.memitem').forEach(function (i) { i.classList.remove('showdelete'); });
       });
       function renderMemory(json) {
+        /* Tala par yaad paint nahi — purani katarein
+           bhi scrub jaisi saaf, PIN khulne par taaza. */
+        if (__jennaNativeLocked()) {
+          memoryPage.querySelectorAll('.memitem')
+            .forEach(function (i) { i.remove(); });
+          return;
+        }
         var list;
         try { list = JSON.parse(json); } catch (err) { return; }
         if (!Array.isArray(list)) return;
@@ -3899,6 +3917,7 @@
         });
       }
       window.__jennaRefreshMemory = function () {
+        if (__jennaNativeLocked()) return;
         if (window.JennaBridge && JennaBridge.memoryData) {
           try { renderMemory(JennaBridge.memoryData()); } catch (err) {}
         }
@@ -4217,6 +4236,11 @@
         });
       });
       function renderGoals(json) {
+        if (__jennaNativeLocked()) {
+          goalsPage.querySelectorAll('.goalcard')
+            .forEach(function (c) { c.remove(); });
+          return;
+        }
         var list;
         try { list = JSON.parse(json); } catch (err) { return; }
         if (!Array.isArray(list)) return;
@@ -4252,6 +4276,7 @@
       }
       window.__jennaRenderGoals = renderGoals;
       window.__jennaRefreshGoals = function () {
+        if (__jennaNativeLocked()) return;
         if (window.JennaBridge && JennaBridge.goalsData) {
           try { renderGoals(JennaBridge.goalsData()); } catch (err) {}
         }
@@ -4806,6 +4831,34 @@
       var libThumbObserver = null;
       var libThumbLoaders =
         (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+      /* Tala lagte hi library ka closure data saaf:
+         chalta audio band + src hatao (data URI closure
+         me na bache), thumbnail kataar/observer/map
+         khaali (job ke load closure me file path tha),
+         khuli sheet wala card chhodo. PIN khulne par
+         refreshLibrary taaza suchi + thumbnail banata
+         hai, isliye kuch wapas laana nahi padta. */
+      onLockScrub(function () {
+        if (libAudioEl) {
+          try { libAudioEl.pause(); } catch (e) {}
+          libAudioEl.onended = null;
+          libAudioEl.removeAttribute('src');
+          try { libAudioEl.load(); } catch (e) {}
+        }
+        libAudioPath = '';
+        libThumbGen++;
+        libThumbQueue = [];
+        if (libThumbObserver) {
+          try { libThumbObserver.disconnect(); } catch (e) {}
+          libThumbObserver = null;
+        }
+        if (libThumbLoaders &&
+            typeof WeakMap !== 'undefined') {
+          libThumbLoaders = new WeakMap();
+        }
+        libOptCard = null;
+        libLastRefresh = 0;
+      });
       function libThumbPump() {
         if (libThumbBusy) return;
         var job = libThumbQueue.shift();
@@ -4813,6 +4866,12 @@
         libThumbBusy = true;
         setTimeout(function () {
           try {
+            /* Tala lag gaya ho toh purana thumbnail
+               callback paint bilkul nahi karega. */
+            if (__jennaNativeLocked()) {
+              libThumbBusy = false;
+              return;
+            }
             var rect = job.el.getBoundingClientRect
               ? job.el.getBoundingClientRect() : null;
             var far = rect && (rect.bottom < -600 ||
@@ -4909,6 +4968,13 @@
         return view;
       }
       function refreshLibrary(force) {
+        /* Tala par library data bridge se bhi nahi
+           aayega aur paint bhi nahi hoga — DOM scrub
+           jaisa saaf rahega, PIN khulne par taaza. */
+        if (__jennaNativeLocked()) {
+          scrubLockedDom();
+          return;
+        }
         var bridge = libBridge();
         if (!bridge) return;
         var nowMs = Date.now();
@@ -5388,6 +5454,7 @@
            hai — Library tab khulne par phir render hota
            hai taaki PIN khulne ke baad asal Space dikhein. */
         function renderStoredSpaces() {
+        if (__jennaNativeLocked()) return;
         var spaceBridge = libBridge();
         if (spaceBridge && spaceBridge.librarySpaces) {
           spacesView.querySelectorAll(
@@ -5612,6 +5679,11 @@
       }
     }
     function renderSearch() {
+      /* Tala par search natije paint nahi honge. */
+      if (__jennaNativeLocked()) {
+        searchResults.innerHTML = '';
+        return;
+      }
       var query = searchInput.value.replace(/\s+/g, ' ').trim().toLowerCase();
       var words = query ? query.split(' ') : [];
       var all = searchItems();
@@ -8686,6 +8758,27 @@
         __paintedIds = {};
         __pendingRow = null;
         __userSentCount = 0;
+        /* Closure me pada niji data bhi saaf: feed dil
+           (key me khabar ka url/shirshak), khuli idea
+           sheet ka pending sujhav, kharche ki suchi aur
+           unke render closure. PIN khulne par feed dil
+           bridge se taaza aata hai; kharcha sirf is
+           session ka tha, tala ke baad purana hisaab
+           naye card me wapas nahi aayega. */
+        __feedLikes = null;
+        __ideaPending = null;
+        if (phone._expenses) phone._expenses = [];
+        if (phone._expenseRenders) {
+          phone._expenseRenders = [];
+        }
+        /* DOM me koi audio/video chal raha ho toh band
+           + src hatao — tala ke peeche awaaz nahi. */
+        phone.querySelectorAll('audio, video')
+          .forEach(function (el) {
+            try { el.pause(); } catch (e) {}
+            el.removeAttribute('src');
+            try { el.load(); } catch (e) {}
+          });
         phone.classList.remove('chatting');
         /* Library: har view ke data card/row/tile saaf,
            'Recent' heading aur New Space patti waisi
@@ -8745,7 +8838,8 @@
         phone.querySelectorAll(
           '.searchpage, .notifpage, .emaildetail, ' +
           '.talkscreen, .callscreen, .callbar, ' +
-          '.menu, .attachmenu').forEach(function (el) {
+          '.menu, .attachmenu, .photopick')
+          .forEach(function (el) {
           el.classList.remove('open');
           el.setAttribute('aria-hidden', 'true');
         });
@@ -8784,9 +8878,16 @@
         phone.querySelectorAll(
           '.msginput, .geminikey, .feedaskinput, ' +
           '.meminput, .goalnameinput, .goaldescinput, ' +
-          '.spaceinput, .searchinput, ' +
+          '.spaceinput, .searchinput, .pickquestion, ' +
           '.emailreplytext').forEach(function (input) {
           input.value = '';
+        });
+        /* Band closure wale hisse (library audio/
+           thumbnail, notifications suchi) apna data
+           khud saaf karte hain — ek fail ho toh baaki
+           phir bhi chalenge. */
+        lockScrubbers.forEach(function (fn) {
+          try { fn(); } catch (e) {}
         });
       } catch (e) {}
     }
@@ -10554,6 +10655,11 @@
         allBtn.style.display = items.length ? '' : 'none';
       }
       function render() {
+        /* Tala par khabar paint nahi hogi. */
+        if (__jennaNativeLocked()) {
+          group.innerHTML = '';
+          return;
+        }
         group.innerHTML = '';
         if (!items.length) {
           var empty = document.createElement('div');
@@ -10618,6 +10724,18 @@
         syncBell();
       }
       function refreshNews() {
+        /* Native tala ke peeche bhi sync bula sakta
+           hai — tab purani khabar closure se bhi saaf
+           aur ghanti par ginti bhi nahi. PIN khulne
+           par refreshAfterUnlock taaza khabar lata hai. */
+        if (__jennaNativeLocked()) {
+          if (realApp) { items = []; corrupt = false; }
+          group.innerHTML = '';
+          bellBtn.classList.remove('hasnew');
+          bellBtn.setAttribute('aria-label',
+            'Notifications');
+          return;
+        }
         if (!realApp) { render(); return; }
         try {
           applyNews(JennaBridge.newsData());
@@ -10625,6 +10743,11 @@
         render();
       }
       window.__jennaSyncNews = refreshNews;
+      /* Tala lagte hi khabar suchi closure se saaf
+         (namuna khabar design ki hai, woh rehti hai). */
+      onLockScrub(function () {
+        if (realApp) { items = []; corrupt = false; }
+      });
       function openNotif() {
         closeMenu(); refreshNews();
         page.classList.add('open');

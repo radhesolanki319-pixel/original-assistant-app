@@ -142,10 +142,17 @@ class CronStore(context: Context) {
         synchronized(LOCK) {
             val jobs = allForChangeLocked()
                 ?: return@synchronized false
-            if (jobs.none { it.id == job.id } && jobs.size >= maxJobs) {
+            // Id pehle se ho toh naya kaam purane ko chup-
+            // chaap badal deta tha (id sirf 8 akshar ki hai,
+            // takraav mumkin hai) — purana kaam aur uska
+            // alarm dono kho jate the. Ab mana; bulane wala
+            // nayi id se dobara koshish karega.
+            if (jobs.any { it.id == job.id } ||
+                jobs.size >= maxJobs
+            ) {
                 false
             } else {
-                writeAll(jobs.filter { it.id != job.id } + job)
+                writeAll(jobs + job)
             }
         }
 
@@ -236,20 +243,29 @@ object CronScheduler {
             else -> intervalMinutes.coerceAtMost(MAX_MINUTES)
         }
         val cleanPrompt = prompt.trim().take(MAX_PROMPT_CHARS)
-        val job = CronJob(
-            id = UUID.randomUUID().toString().take(8),
-            title = title.trim().take(MAX_TITLE_CHARS)
-                .ifBlank { cleanPrompt.take(40) },
-            prompt = cleanPrompt,
-            intervalMinutes = safeInterval,
-            nextRunAt = System.currentTimeMillis() + safeDelay * 60_000L
-        )
-        // Suchi me likha jaye tabhi alarm lagega — warna
-        // WorkManager aise kaam ko jagata jo file me hai hi
-        // nahi, aur user ko jhoothi haan milti thi.
-        if (!CronStore(context).saveNew(job, MAX_JOBS)) return null
-        schedule(context, job)
-        return job
+        // Id takraav par nayi id se dobara koshish — pehle
+        // takraav wala naya kaam purane ko badal deta tha.
+        // Suchi bhari/kharab ho toh koshishen jaldi khatm
+        // hoti hain aur null jata hai (jhoothi haan nahi).
+        repeat(8) {
+            val job = CronJob(
+                id = UUID.randomUUID().toString().take(8),
+                title = title.trim().take(MAX_TITLE_CHARS)
+                    .ifBlank { cleanPrompt.take(40) },
+                prompt = cleanPrompt,
+                intervalMinutes = safeInterval,
+                nextRunAt = System.currentTimeMillis() +
+                    safeDelay * 60_000L
+            )
+            // Suchi me likha jaye tabhi alarm lagega — warna
+            // WorkManager aise kaam ko jagata jo file me hai
+            // hi nahi, aur user ko jhoothi haan milti thi.
+            if (CronStore(context).saveNew(job, MAX_JOBS)) {
+                schedule(context, job)
+                return job
+            }
+        }
+        return null
     }
 
     /** true = alarm lag gaya (ya kaam band hai).

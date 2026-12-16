@@ -119,6 +119,29 @@ object GatewayServer {
     }
 
     private fun handle(context: Context, client: Socket) {
+        // Likhai par koi timeout nahi hota (soTimeout sirf
+        // padhai ka hai): jawab na padhne wala client socket
+        // buffer bhar kar likhai ko hamesha phasa sakta tha,
+        // aur uske saath connection slot bhi — 16 aise
+        // client poora gateway band kar dete the. Kul seema
+        // (padhai 60s + turn 10 min + likhai ki chhoot) par
+        // watchdog socket band kar deta hai; band socket par
+        // atki likhai turant girti hai aur slot khulta hai.
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Thread {
+            try {
+                Thread.sleep(CONNECTION_DEADLINE_MS)
+                if (!finished.get()) {
+                    try { client.close() } catch (ignored: Throwable) {}
+                }
+            } catch (ignored: Throwable) {
+                // Interrupt = kaam samay par khatm, kuch nahi.
+            }
+        }.apply {
+            isDaemon = true
+            name = "gateway-watchdog"
+            start()
+        }
         try {
             client.soTimeout = 30_000
             // Kul seema bhi: soTimeout har tukde par taaza ho
@@ -294,6 +317,8 @@ object GatewayServer {
         } catch (ignored: Throwable) {
             // Ek kharab connection server ko nahi girayega.
         } finally {
+            finished.set(true)
+            try { watchdog.interrupt() } catch (ignored: Throwable) {}
             try {
                 client.close()
             } catch (ignored: Throwable) {
@@ -675,6 +700,9 @@ object GatewayServer {
     private const val MAX_HEADER_LINES = 64
     private const val MAX_CONNECTIONS = 16
     private const val REQUEST_READ_DEADLINE_MS = 60_000L
+    // Padhai (60s) + sabse lamba turn (10 min) + likhai
+    // ki chhoot — isse aage connection watchdog band karega.
+    private const val CONNECTION_DEADLINE_MS = 12 * 60_000L
 
     private val connectionSlots =
         java.util.concurrent.Semaphore(MAX_CONNECTIONS)
