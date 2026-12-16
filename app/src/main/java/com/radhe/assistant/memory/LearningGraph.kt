@@ -53,6 +53,17 @@ object LearningStore {
     private fun file(context: Context): File =
         File(context.filesDir, "learnings.json")
 
+    /**
+     * Backup restore ka file-badlav isi monitor me hoga
+     * jo saare badlav (@Synchronized add/delete,
+     * background review samet) lete hain. Bahar ho toh
+     * beech me seekh purani suchi padh kar swap ke baad
+     * wahi purani suchi restored learnings.json par
+     * likh deti thi — restore chup-chaap ulta.
+     */
+    @Synchronized
+    fun <T> locked(block: () -> T): T = block()
+
     fun load(context: Context): List<Learning> =
         loadOrNull(context) ?: emptyList()
 

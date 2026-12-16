@@ -61,6 +61,17 @@ object KanbanStore {
     private fun file(context: Context): File =
         File(context.filesDir, "kanban.json")
 
+    /**
+     * Backup restore ka file-badlav isi monitor me hoga
+     * jo saare badlav (@Synchronized add/move/delete,
+     * UI samet) lete hain. Bahar ho toh beech me card
+     * badlav purani suchi padh kar swap ke baad wahi
+     * purani suchi restored kanban.json par likh deta
+     * tha — restore chup-chaap ulta.
+     */
+    @Synchronized
+    fun <T> locked(block: () -> T): T = block()
+
     fun load(context: Context): List<KanbanCard> =
         loadOrNull(context) ?: emptyList()
 

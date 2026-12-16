@@ -248,6 +248,98 @@ object McpStore {
 
     fun tokenSlot(serverName: String): String = "mcp_$serverName"
 
+    /**
+     * Backup restore ka folder-badlav isi monitor me
+     * hoga jo loadForChange/save lete hain. Bahar ho toh
+     * beech me server jodna mcp folder dobara bana deta
+     * tha — fresh rename aur rollback dono fail, purani
+     * suchi mcp.old-restore me atki; ya save swap ke
+     * baad purani suchi restored servers.json par likh
+     * deta tha.
+     */
+    @Synchronized
+    fun <T> locked(block: () -> T): T = block()
+
+    /**
+     * Server jodo/badlo — padh-badal-likh ek hi monitor
+     * me, taaza suchi par. Pehle tool loadForChange ke
+     * baad network jaanch (lambi) karke purani suchi par
+     * save karta tha: beech me restore ho jaye toh save
+     * restored suchi ko purani se kuchal deta tha.
+     * Seema bhi yahi taaza suchi par jaanchi jati hai.
+     * False = suchi kharab/kinare nahi gayi, seema paar,
+     * ya likhai fail — kuch nahi badla.
+     */
+    @Synchronized
+    fun addServer(context: Context, server: McpServer): Boolean {
+        val current = loadForChange(context) ?: return false
+        if (current.none { it.name == server.name } &&
+            current.size >= MAX_SERVERS
+        ) {
+            return false
+        }
+        return save(
+            context,
+            current.filter { it.name != server.name } + server
+        )
+    }
+
+    /**
+     * Add ke baad token kadam fail ho toh sirf usi server
+     * ko pehle wali haalat par lao — poori purani suchi
+     * wapas likhne se beech me aaya restore bhi ulta ho
+     * jata tha. [previous] null = server tha hi nahi,
+     * use hata do; baaki suchi taaza wali hi rahegi.
+     */
+    @Synchronized
+    fun revertServer(
+        context: Context,
+        name: String,
+        previous: McpServer?
+    ): Boolean {
+        val current = loadForChange(context) ?: return false
+        val restored = current.filter { it.name != name } +
+            listOfNotNull(previous)
+        return save(context, restored)
+    }
+
+    /** Server hatao — taaza suchi par, ek hi monitor me.
+     *  Null = suchi kharab aur kinare nahi gayi (kuch
+     *  nahi badla); false = server tha hi nahi ya likhai
+     *  fail; true = hat gaya. */
+    @Synchronized
+    fun removeServer(context: Context, name: String): Boolean? {
+        val current = loadForChange(context) ?: return null
+        if (current.none { it.name == name }) return false
+        return save(context, current.filter { it.name != name })
+    }
+
+    /**
+     * Taaza tool-suchi lagao — sirf tab jab server ab bhi
+     * wahi naam+wahi pate par ho. Network jaanch ke beech
+     * restore se suchi badal gayi ho toh purane pate ke
+     * tools nayi suchi par nahi chadhte, aur baaki
+     * server taaza suchi wale hi rehte hain.
+     */
+    @Synchronized
+    fun refreshTools(
+        context: Context,
+        name: String,
+        url: String,
+        tools: List<McpToolSpec>
+    ): Boolean {
+        val current = loadForChange(context) ?: return false
+        val server = current.firstOrNull { it.name == name }
+            ?: return false
+        if (server.url != url) return false
+        return save(
+            context,
+            current.map {
+                if (it.name == name) it.copy(tools = tools) else it
+            }
+        )
+    }
+
     const val MAX_SERVERS = 8
     const val MAX_URL_CHARS = 500
     const val MAX_TOOLS = 40
@@ -733,9 +825,14 @@ class McpAddTool(context: Context) : Tool {
                         // suchi fail hone par purane server ka
                         // token naye se badal chuka hota tha aur
                         // purana token wapas milta hi nahi tha.
-                        val updated = existing.filter { it.name != serverName } +
-                            McpServer(serverName, url, tools)
-                        if (!McpStore.save(appContext, updated)) {
+                        // Likhai taaza suchi par merge se —
+                        // jaanch ke beech restore aaya ho toh
+                        // restored suchi purani se nahi kuchlegi.
+                        if (!McpStore.addServer(
+                                appContext,
+                                McpServer(serverName, url, tools)
+                            )
+                        ) {
                             return@withContext "MCP server '$serverName' " +
                                 "nahi juda: suchi file me nahi likhi gayi, " +
                                 "token bhi nahi chhua."
@@ -757,8 +854,9 @@ class McpAddTool(context: Context) : Tool {
                                 false
                             }
                         ) {
-                            val rolledBack =
-                                McpStore.save(appContext, existing)
+                            val rolledBack = McpStore.revertServer(
+                                appContext, serverName, previous
+                            )
                             return@withContext "MCP server '$serverName' " +
                                 "nahi juda: pata badla hai par purana " +
                                 "token saaf nahi hua" +
@@ -775,7 +873,9 @@ class McpAddTool(context: Context) : Tool {
                             // Token nahi rakha gaya toh suchi bhi
                             // wapas purani — aadha juda server
                             // jhoothi haan ke saath nahi bachega.
-                            val rolledBack = McpStore.save(appContext, existing)
+                            val rolledBack = McpStore.revertServer(
+                                appContext, serverName, previous
+                            )
                             return@withContext "MCP server '$serverName' " +
                                 "nahi juda: token tijori me nahi rakha gaya" +
                                 if (rolledBack) {
@@ -846,24 +946,29 @@ class McpRemoveTool(context: Context) : Tool {
         val serverName = McpStore.sanitize(
             ToolArgs.string(ToolArgs.parse(argsJson), "name")
         )
-        val existing = McpStore.loadForChange(appContext)
+        // Padh-badal-likh ek hi monitor me taaza suchi
+        // par — beech me restore aaya ho toh purani suchi
+        // restored suchi ko kuchal kar wapas nahi aayegi.
+        val removed = McpStore.removeServer(appContext, serverName)
             ?: return "MCP server nahi hata: suchi ki file kharab " +
                 "hai aur kinare bhi nahi rakhi gayi — purane " +
                 "server bachane ke liye kuch nahi badla."
-        if (existing.none { it.name == serverName }) {
-            return "'$serverName' naam ka MCP server nahi hai."
+        if (!removed) {
+            // Server tha hi nahi, ya likhai fail — dono me
+            // token chhua nahi gaya. Padh kar sach batao.
+            return if (McpStore.load(appContext)
+                    .none { it.name == serverName }
+            ) {
+                "'$serverName' naam ka MCP server nahi hai."
+            } else {
+                "MCP server '$serverName' nahi hata: " +
+                    "suchi file me nahi likhi gayi, token bhi waisa hi hai."
+            }
         }
         // Pehle suchi se hatao; woh likha jaye tabhi token
         // saaf karo. Ulta kram server ko bina token chhod
         // deta, aur put("") toh khaali-value niyam se token
         // mitata hi nahi tha — dabbe ka vaada jhootha tha.
-        if (!McpStore.save(
-                appContext, existing.filter { it.name != serverName }
-            )
-        ) {
-            return "MCP server '$serverName' nahi hata: " +
-                "suchi file me nahi likhi gayi, token bhi waisa hi hai."
-        }
         val tokenCleared = try {
             KeyVault(appContext).clear(McpStore.tokenSlot(serverName))
         } catch (ignored: Throwable) {
@@ -923,15 +1028,11 @@ class McpRefreshTool(context: Context) : Tool {
                     ""
                 }
                 val tools = McpClient(server.url, token).discoverTools()
-                if (!McpStore.save(
-                        appContext,
-                        existing.map {
-                            if (it.name == serverName) {
-                                it.copy(tools = tools)
-                            } else {
-                                it
-                            }
-                        }
+                // Likhai taaza suchi par merge se — jaanch
+                // ke beech restore se suchi/pata badal gaya
+                // ho toh purani suchi wapas nahi chadhegi.
+                if (!McpStore.refreshTools(
+                        appContext, serverName, server.url, tools
                     )
                 ) {
                     return@withContext "Taaza suchi mili par file me " +

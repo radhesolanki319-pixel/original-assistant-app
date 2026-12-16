@@ -34,6 +34,18 @@ class MemoryFiles(context: Context) {
         File(dir, if (kind == KIND_USER) "USER.md" else "MEMORY.md")
 
     /**
+     * Backup restore ka folder-badlav isi taale me hoga jo
+     * appendNote/removeNote lete hain. Taale ke bahar swap
+     * ho toh background review purani yaad padh kar swap
+     * ke baad wahi purani yaad restored file par likh
+     * deta tha (restore chup-chaap ulta), ya beech wale
+     * pal me likhai memory folder dobara bana deti toh
+     * fresh rename aur rollback dono fail hokar purani
+     * yaad memory.old-restore me atki reh jati thi.
+     */
+    fun <T> locked(block: () -> T): T = synchronized(LOCK) { block() }
+
+    /**
      * Folder ya file symlink ho toh raasta bahar ka hai:
      * padhai bahar ka data (settings/key area tak) prompt
      * me la sakti thi, aur folder symlink ho toh atomic

@@ -49,6 +49,17 @@ object GoalStore {
         File(context.filesDir, "goals.json")
 
     /**
+     * Backup restore ka file-badlav isi monitor me hoga
+     * jo saare badlav (@Synchronized add/addNote/
+     * complete/setProgress/delete) lete hain. Bahar ho
+     * toh beech me goal progress purani suchi padh kar
+     * swap ke baad wahi purani suchi restored goals.json
+     * par likh deta tha — restore chup-chaap ulta.
+     */
+    @Synchronized
+    fun <T> locked(block: () -> T): T = block()
+
+    /**
      * Dikhane/prompt ke liye kram: chalu goal pehle, unme
      * naya sabse upar; pure hue neeche. Pehle naya goal
      * suchi ke sabse neeche dabta tha aur prompt ke pehle

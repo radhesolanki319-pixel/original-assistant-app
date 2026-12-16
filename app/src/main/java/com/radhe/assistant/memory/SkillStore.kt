@@ -30,6 +30,17 @@ class SkillStore(context: Context) {
         }
     }
 
+    /**
+     * Backup restore ka folder-badlav isi taale me hoga jo
+     * save/delete/seed lete hain. Taale ke bahar swap ho
+     * toh beech me skill_save/seed skills folder dobara
+     * bana deta tha — fresh rename aur rollback dono fail,
+     * purani skills skills.old-restore me atki; ya save
+     * swap ke baad purane folder me jaakar old-restore ke
+     * saath mit jata tha ("bana di" ke baad bhi gayab).
+     */
+    fun <T> locked(block: () -> T): T = synchronized(LOCK) { block() }
+
     /** Pehli baar background me buniyadi skills rakho. */
     fun seedInBackground() {
         // Kai instance bante hain (tools, diagnostics) — nishan

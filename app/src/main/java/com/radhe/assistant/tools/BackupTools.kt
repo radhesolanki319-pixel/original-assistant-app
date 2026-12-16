@@ -1,8 +1,17 @@
 package com.radhe.assistant.tools
 
 import android.content.Context
+import com.radhe.assistant.core.StoreGuard
+import com.radhe.assistant.core.UsageStore
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
+import com.radhe.assistant.goals.GoalStore
+import com.radhe.assistant.kanban.KanbanStore
+import com.radhe.assistant.mcp.McpStore
+import com.radhe.assistant.memory.LearningStore
+import com.radhe.assistant.memory.MemoryFiles
+import com.radhe.assistant.memory.SkillStore
+import com.radhe.assistant.plugins.PluginStore
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -30,6 +39,18 @@ import kotlinx.coroutines.withContext
  * Cron wapas aane par uska folder CronStore ke taale me
  * badalta hai aur alarm wahi phir lag jate hain — purana
  * same-id alarm restored samay ko rokta nahi.
+ * Baaki har hissa bhi apne store ke usi taale me badalta
+ * hai jo uske aam badlav lete hain (yaad/skills/plugins/
+ * MCP/checkpoint folder, goals/board/seekh/usage/todo
+ * file, workspace file-dar-file): taale ke bahar swap ho
+ * toh beech me chalta badlav (background review, skill
+ * save, plugin install, goal progress, usage hisaab)
+ * purana data padh kar swap ke baad restored data par
+ * wahi purana likh deta tha, ya beech wale pal me folder
+ * dobara bana kar fresh rename + rollback dono gira deta
+ * tha aur purana data "<item>.old-restore" me atak jata
+ * tha. Ek samay me ek hi taala — restore kabhi do taale
+ * ek saath nahi leta, isliye deadlock ka raasta nahi.
  */
 // Todo/usage/MCP-suchi/checkpoint pehle backup me jaate hi
 // nahi the — restore par woh data chup-chaap kho jata tha.
@@ -116,6 +137,45 @@ private fun deleteTreeNoFollow(file: File) {
  * dono yahi aakar dekhte hain — dabbe me jo dikha, wahi
  * hoga.
  */
+/**
+ * Ek folder-hisse ka rename-swap. Bulane wala us store
+ * ka taala pakde hue hoga (cron wala hi andaaz) — yaha
+ * sirf badlav ka kram hai: purana side, naya jagah par,
+ * safal ho toh purana saaf, fail ho toh purana wapas.
+ * Live raasta symlink ho toh sirf link hatta hai, uska
+ * target achhuta rehta hai — pehle latka (dangling) link
+ * exists() me false dikhta tha, fresh rename usi naam
+ * par fail hota tha aur woh hissa har restore par
+ * hamesha fail rehta tha. Old-restore symlink ho toh
+ * deleteTreeNoFollow sirf link mitata hai.
+ */
+private fun swapRestoreDir(fresh: File, live: File, old: File): Boolean =
+    try {
+        deleteTreeNoFollow(old)
+        when {
+            StoreGuard.isSymlink(live) -> {
+                deleteTreeNoFollow(live)
+                fresh.renameTo(live)
+            }
+            live.exists() && !live.renameTo(old) -> false
+            fresh.renameTo(live) -> {
+                deleteTreeNoFollow(old)
+                true
+            }
+            else -> {
+                if (!live.exists() &&
+                    !StoreGuard.isSymlink(live) &&
+                    old.exists()
+                ) {
+                    old.renameTo(live)
+                }
+                false
+            }
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
 private fun normalizeZipPath(name: String): String? {
     val parts = name.replace('\\', '/').split('/')
         .filter { it.isNotEmpty() && it != "." }
@@ -767,12 +827,29 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             fresh.walkTopDown().filter { it.isFile }
                                 .forEach { file ->
                                     val rel = file.relativeTo(fresh).path
-                                    if (!atomicCopy(
+                                    // File-dar-file wahi taala jo
+                                    // write/patch/delete lete hain:
+                                    // patch purani file padh kar
+                                    // restore ke baad wahi purana
+                                    // text restored file par likh
+                                    // deta tha. Poora workspace ek
+                                    // taale me nahi — badi copy ke
+                                    // beech saari likhai atak jati;
+                                    // file ke star par badlav ya
+                                    // toh restore se pehle (restore
+                                    // use badlega, yahi anumati
+                                    // thi) ya baad me (restored
+                                    // text par lagega).
+                                    val copied = synchronized(
+                                        WorkspaceFileLock.lock
+                                    ) {
+                                        atomicCopy(
                                             file, File(live, rel),
                                             workspaceRoot,
                                             protectedRoot = backupsRoot
                                         )
-                                    ) {
+                                    }
+                                    if (!copied) {
                                         bad++
                                     }
                                 }
@@ -813,20 +890,60 @@ class BackupRestoreTool(private val context: Context) : Tool {
                                         swap.restoredCorrupt
                                     )
                             } else {
-                                deleteTreeNoFollow(old)
-                                if (live.exists() && !live.renameTo(old)) {
-                                    failed.add(item)
-                                } else if (fresh.renameTo(live)) {
-                                    deleteTreeNoFollow(old)
-                                } else {
-                                    if (!live.exists() && old.exists()) {
-                                        old.renameTo(live)
+                                // Har folder apne store ke
+                                // taale me badlega — wajah
+                                // upar wale hisse me likhi hai.
+                                // Ek samay me ek taala hi.
+                                val swapped = when (item) {
+                                    "memory" -> MemoryFiles(context)
+                                        .locked {
+                                            swapRestoreDir(fresh, live, old)
+                                        }
+                                    "skills" -> SkillStore(context)
+                                        .locked {
+                                            swapRestoreDir(fresh, live, old)
+                                        }
+                                    "plugins" -> synchronized(
+                                        PluginStore.LOCK
+                                    ) {
+                                        swapRestoreDir(fresh, live, old)
                                     }
-                                    failed.add(item)
+                                    "mcp" -> McpStore.locked {
+                                        swapRestoreDir(fresh, live, old)
+                                    }
+                                    "checkpoints" -> Checkpoints.locked {
+                                        swapRestoreDir(fresh, live, old)
+                                    }
+                                    else -> swapRestoreDir(fresh, live, old)
                                 }
+                                if (!swapped) failed.add(item)
                             }
-                        } else if (!atomicCopy(fresh, live, filesRoot)) {
-                            failed.add(item)
+                        } else {
+                            // File-hissa bhi apne store ke
+                            // monitor me: beech me chalta
+                            // badlav purani suchi padh chuka
+                            // ho toh woh swap ke baad restored
+                            // file ko purani suchi se kuchal
+                            // deta tha.
+                            val copied = when (item) {
+                                "goals.json" -> GoalStore.locked {
+                                    atomicCopy(fresh, live, filesRoot)
+                                }
+                                "kanban.json" -> KanbanStore.locked {
+                                    atomicCopy(fresh, live, filesRoot)
+                                }
+                                "learnings.json" -> LearningStore.locked {
+                                    atomicCopy(fresh, live, filesRoot)
+                                }
+                                "usage.json" -> UsageStore.locked {
+                                    atomicCopy(fresh, live, filesRoot)
+                                }
+                                "jenna-todo.json" -> todoLocked(context) {
+                                    atomicCopy(fresh, live, filesRoot)
+                                }
+                                else -> atomicCopy(fresh, live, filesRoot)
+                            }
+                            if (!copied) failed.add(item)
                         }
                     } catch (ignored: Throwable) {
                         failed.add(item)

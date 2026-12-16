@@ -36,12 +36,13 @@ data class ProviderSnapshot(
      * Dusra Gemini raasta, sirf is turn ke fallback ke
      * liye: asal raasta key wala ho aur Google login
      * laga ho toh login wala, asal login wala ho aur
-     * key rakhi ho toh key wala. Quota/key/login par
-     * asal raasta atke toh dusra apne aap aazmaya
-     * jata hai (user order 2026-12-16). Stored chunav
-     * isse kabhi nahi badalta — fallback sirf turn ka
-     * hai. Dusre ke andar dusra nahi (alternate hamesha
-     * null), chakkar nahi banta.
+     * key (asal ya sirf backup) rakhi ho toh key wala.
+     * Quota/key/login par asal raasta atke toh dusra
+     * apne aap aazmaya jata hai (user order
+     * 2026-12-16). Stored chunav isse kabhi nahi
+     * badalta — fallback sirf turn ka hai. Dusre ke
+     * andar dusra nahi (alternate hamesha null),
+     * chakkar nahi banta.
      */
     val alternate: ProviderSnapshot? = null
 )
@@ -311,11 +312,17 @@ class SettingsStore(context: Context) {
         val kind = providerKind()
         val mainModel = model
         val aux = auxModelOrMain()
+        // Ek hi tasveer ke liye credential ek-ek baar:
+        // asal key, backup pool, login token.
+        val storedKey = apiKey
+        val storedBackupKeys = backupApiKeys()
+        val refreshToken = googleRefreshToken()
         // Dusra raasta sirf tab jab woh asal me setup ho:
         // key wale par login laga ho, ya login wale par
-        // key rakhi ho. Model Gemini wala hi chalega
-        // dusre raaste par — dusra naam ho toh taiyaar
-        // Gemini model, stored model ko haath nahi.
+        // key (asal ya sirf backup) rakhi ho. Model
+        // Gemini wala hi chalega dusre raaste par —
+        // dusra naam ho toh taiyaar Gemini model,
+        // stored model ko haath nahi.
         fun geminiModelOrDefault(raw: String): String {
             val clean = raw.trim().removePrefix("models/")
                 .substringBefore(':').trim()
@@ -330,8 +337,7 @@ class SettingsStore(context: Context) {
         }
         val alternate = when (kind) {
             ProviderKind.GEMINI -> {
-                val refresh = googleRefreshToken()
-                if (refresh.isBlank()) {
+                if (refreshToken.isBlank()) {
                     null
                 } else {
                     ProviderSnapshot(
@@ -341,7 +347,7 @@ class SettingsStore(context: Context) {
                         url = "https://daily-cloudcode-pa" +
                             ".googleapis.com",
                         model = geminiModelOrDefault(mainModel),
-                        apiKey = refresh,
+                        apiKey = refreshToken,
                         kind = ProviderKind.GOOGLE_LOGIN,
                         backupKeys = emptyList(),
                         auxModel = geminiModelOrDefault(aux),
@@ -353,17 +359,30 @@ class SettingsStore(context: Context) {
                 }
             }
             ProviderKind.GOOGLE_LOGIN -> {
-                val storedKey = apiKey
-                if (storedKey.isBlank()) {
+                // Key wala dusra raasta asal key se, woh
+                // khaali ho toh pehli backup key se banta
+                // hai, baaki backup pool me rehti hain —
+                // pehle sirf backup rakhi ho toh dusra
+                // raasta banta hi nahi tha: login quota
+                // par backup kabhi ghumti nahi thi, aur
+                // logout ke baad turn bina koshish fail
+                // hota tha jabki backup key rakhi thi.
+                // Sirf is tasveer ka hai, stored asal/
+                // backup key ko haath nahi lagta.
+                val keyRouteKeys = (listOf(storedKey) +
+                    storedBackupKeys)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                if (keyRouteKeys.isEmpty()) {
                     null
                 } else {
                     ProviderSnapshot(
                         url = "https://generativelanguage" +
                             ".googleapis.com/v1beta",
                         model = geminiModelOrDefault(mainModel),
-                        apiKey = storedKey,
+                        apiKey = keyRouteKeys.first(),
                         kind = ProviderKind.GEMINI,
-                        backupKeys = backupApiKeys(),
+                        backupKeys = keyRouteKeys.drop(1),
                         auxModel = geminiModelOrDefault(aux),
                         moaModels = emptyList(),
                         imageModel = "",
@@ -374,29 +393,53 @@ class SettingsStore(context: Context) {
             }
             else -> null
         }
+        // Asal key khaali ho par backup key rakhi ho toh
+        // pehli backup key is tasveer me asal ban kar
+        // chalegi, baaki pool me rahengi — pehle login
+        // setup ho toh §260 wala jaal login ko hi asal
+        // bana deta tha aur backup key us turn me
+        // ghumti hi nahi thi, login na ho toh khaali
+        // asal key par har guard (chat/subagent/MoA/
+        // plan) turn bina koshish rok deta tha jabki
+        // backup key rakhi thi. Login alternate setup
+        // ho toh woh fallback me bacha rehta hai:
+        // backup key quota par atke toh dusra raasta
+        // apne aap aazmaya jayega (§256 wala niyam).
+        // Yeh sirf is tasveer ka hai — stored asal/
+        // backup key, provider aur model achhute
+        // rehte hain, kuch save/reset nahi hota.
+        // Login raaste par yeh nahi lagta: waha backup
+        // key dusre (key wale) raaste ki hai, upar
+        // alternate me ja chuki hai, Google login par
+        // bhejna galat hoga.
+        val primaryKey: String
+        val primaryBackupKeys: List<String>
+        when {
+            kind == ProviderKind.GOOGLE_LOGIN -> {
+                // Login raasta: apiKey khane me refresh
+                // token, sirf GoogleLogin client ke liye.
+                primaryKey = refreshToken
+                primaryBackupKeys = emptyList()
+            }
+            storedKey.isNotBlank() -> {
+                primaryKey = storedKey
+                primaryBackupKeys = storedBackupKeys
+            }
+            storedBackupKeys.isNotEmpty() -> {
+                primaryKey = storedBackupKeys.first()
+                primaryBackupKeys = storedBackupKeys.drop(1)
+            }
+            else -> {
+                primaryKey = storedKey
+                primaryBackupKeys = storedBackupKeys
+            }
+        }
         val primary = ProviderSnapshot(
             url = providerUrl,
             model = mainModel,
-            apiKey = if (
-                kind == ProviderKind.GOOGLE_LOGIN
-            ) {
-                // Login raasta: apiKey khane me refresh
-                // token, sirf GoogleLogin client ke liye.
-                googleRefreshToken()
-            } else {
-                apiKey
-            },
+            apiKey = primaryKey,
             kind = kind,
-            // Login raaste par backup key kabhi nahi
-            // ghumegi — woh dusre provider ki chaabi hai,
-            // Google login par bhejna galat hoga.
-            backupKeys = if (
-                kind == ProviderKind.GOOGLE_LOGIN
-            ) {
-                emptyList()
-            } else {
-                backupApiKeys()
-            },
+            backupKeys = primaryBackupKeys,
             auxModel = aux,
             moaModels = moaModelList(),
             imageModel = imageModel.trim(),
@@ -418,6 +461,12 @@ class SettingsStore(context: Context) {
         // (quota par ulta hint bhi wahi se banta hai).
         // MoA/tasveer wale naam asal tasveer se saath
         // jate hain taaki woh kaam khaali na marein.
+        // Backup key asal bani ho toh apiKey khaali
+        // nahi rehti, isliye yeh jaal login ko asal
+        // nahi banata — login fallback me bacha rehta
+        // hai. Sirf pata/model hi khaali ho toh key
+        // wala raasta chal hi nahi sakta, tab setup
+        // wala dusra raasta hi asal jayega.
         if (alternate != null &&
             (primary.url.isBlank() ||
                 primary.model.isBlank() ||
@@ -1429,20 +1478,26 @@ class SettingsStore(context: Context) {
      * ho, ya asal khaali ho par dusra Gemini raasta
      * (key<->Google login) setup ho; tasveer me wahi
      * asal ban kar jata hai (providerSnapshot dekho).
+     * Asal key khaali par backup key rakhi ho toh bhi
+     * taiyaar hai — tasveer me backup key asal ban
+     * kar jati hai, login wale par woh key wale dusre
+     * raaste se aati hai.
      */
     fun isConfigured(): Boolean {
         val kind = providerKind()
+        val keyReady = apiKey.isNotBlank() ||
+            backupApiKeys().isNotEmpty()
         val primaryReady = providerUrl.isNotBlank() &&
             model.isNotBlank() &&
             if (kind == ProviderKind.GOOGLE_LOGIN) {
                 googleRefreshToken().isNotBlank()
             } else {
-                apiKey.isNotBlank()
+                keyReady
             }
         return primaryReady || when (kind) {
             ProviderKind.GEMINI ->
                 googleRefreshToken().isNotBlank()
-            ProviderKind.GOOGLE_LOGIN -> apiKey.isNotBlank()
+            ProviderKind.GOOGLE_LOGIN -> keyReady
             else -> false
         }
     }

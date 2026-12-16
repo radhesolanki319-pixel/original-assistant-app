@@ -95,6 +95,16 @@ private class TodoStore(context: Context) {
     }
 }
 
+/**
+ * Backup restore ka jenna-todo.json badlav TodoStore ke
+ * usi taale me hoga jo todo badlav lete hain. Bahar ho
+ * toh beech me todo_add purani suchi padh kar swap ke
+ * baad wahi purani suchi restored file par likh deta
+ * tha — restore chup-chaap ulta.
+ */
+fun <T> todoLocked(context: Context, block: () -> T): T =
+    TodoStore(context.applicationContext).locked(block)
+
 class TodoAddTool(context: Context) : Tool {
     private val store = TodoStore(context.applicationContext)
     override val name = "todo_add"
@@ -270,6 +280,23 @@ class TodoDeleteTool(context: Context) : Tool {
 object Checkpoints {
     private const val MAX_KEEP = 30
 
+    /**
+     * Copy banana/prune aur backup restore ka folder-
+     * badlav ek hi taale me. Pehle snapshot par koi
+     * taala nahi tha: restore ke beech patch ki copy
+     * checkpoints folder dobara bana deti thi — fresh
+     * rename aur rollback dono fail, purani copy
+     * checkpoints.old-restore me atki; ya copy purane
+     * folder me jaakar old-restore ke saath mit jati
+     * thi aur rollback ke liye bachi hi nahi rehti.
+     * (Patch/rollback WorkspaceFileLock ke andar se
+     * bulate hain — kram hamesha wahi, ulta kabhi nahi,
+     * restore dono taale ek saath nahi leta.)
+     */
+    private val LOCK = Any()
+
+    fun <T> locked(block: () -> T): T = synchronized(LOCK) { block() }
+
     private fun dir(context: Context): File =
         File(context.filesDir, "checkpoints").apply {
             // Folder symlink ho toh copy bahar banti,
@@ -284,6 +311,15 @@ object Checkpoints {
      *  [protectName] wali copy prune me kabhi nahi mitegi
      *  (rollback me wahi copy wapas rakhni hoti hai). */
     fun snapshot(
+        context: Context,
+        workspace: Workspace,
+        file: File,
+        protectName: String? = null,
+    ): String? = locked {
+        snapshotLocked(context, workspace, file, protectName)
+    }
+
+    private fun snapshotLocked(
         context: Context,
         workspace: Workspace,
         file: File,

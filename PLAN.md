@@ -11462,3 +11462,76 @@ quota par dusra raasta apne aap, login raaste ka
 asal jawab, restore ke baad alarm taaza samay
 par, khaali-credential par dusra raasta. Yeh
 §257-§260 fix agle bade build me jayenge.
+
+## 261. Restore swap-taale pure + backup key asal raasta (2026-12-16 19:33 run)
+
+v163 ke baad ke fix — push/APK nahi, commit local,
+agle bade build ke saath jayenge. Design/persona
+bilkul nahi badla. Do fix agent lagaye, pakke bug
+code se sabit karke theek kiye.
+
+- **Backup restore ke baaki hisse bhi taale me:**
+  §260 me cron restore LOCK ke andar gaya tha;
+  memory/skills/plugins/mcp/checkpoints ke folder
+  swap aur goals/board/seekh/usage/todo ki file
+  badli ab bhi taale ke bahar thi — restore ke
+  beech background review/goal progress/skill
+  save/plugin install purana data restored par
+  likh kar restore chup-chaap ulta kar sakta tha,
+  ya swap ke beech ke pal me likhai folder dobara
+  bana kar .old-restore atka sakti thi aur naya
+  badlav mit sakta tha. Ab har hissa apne store
+  ke taale/monitor me badalta hai (ek samay me
+  ek hi taala), workspace file-dar-file apne
+  taale me, latka symlink ho toh sirf link hatta
+  hai target achhuta. MCP add/remove/refresh ab
+  taaza suchi par padh-badal-likh ek monitor me
+  (lambi network jaanch ke baad purani suchi
+  restored ko kuchalti thi; token-rollback bhi
+  sirf usi server ko pehle wali haalat par, poori
+  suchi nahi). Checkpoints par pehle koi taala
+  hi nahi tha, ab hai. Padhai wale raaste jaan-
+  bujh kar bina taale (rename atomic, data nahi
+  bigadta; har turn ki prompt-padhai nahi atkegi).
+- **Khaali asal key par backup key asal raasta:**
+  §260 ki seema band. Asal key khaali + backup
+  rakhi ho toh pehli backup key usi turn/call ki
+  tasveer me asal ban kar chalegi, baaki pool me;
+  login setup ho toh woh fallback me rahega —
+  backup quota par atke toh baaki pool, phir
+  login apne aap (§256 niyam bana raha, chat aur
+  peeche wali call dono). Pehle login pehle
+  chalta aur backup ghumti hi nahi thi, ya login
+  na ho toh backup rakhi hote hue turn guard par
+  ruk jata tha. GOOGLE_LOGIN par sirf backup
+  rakhi ho toh key-wala alternate usi se banta
+  hai — login quota par backup fallback, logout
+  par wahi asal (§260 logout case waisa hi, login
+  wapas nahi hota). Stored chunav achhuta, sirf
+  tasveer hai. isConfigured bhi snapshot se milaya.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + guava) compile — exit 0, error 0,
+954 classes, sirf purani warnings. Saaf key
+grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): cron worker
+REPLACE asal bartav (phone proof), backup create
+ki cross-file consistency (hisson ke beech
+samay-mix), terminal/shell likhai restore taale
+se bahar, image/transcribe/video/catalog par
+backup pool rotation, url/model khaali + backup
++ login par key route ke default (design faisla),
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen session+overlay
+design (user faisla + phone proof), Library
+delete/rename (user faisla), notification shade
+me cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v163 phone install/login/quota-
+fallback proof pending (19:02 par poochha gaya,
+turant dobara nahi poochhna); phone proof: restore
+ke beech badlav restored data par lagna, khaali
+asal key + backup + login par backup pehle aur
+quota par login apne aap. Yeh §257-§261 fix agle
+bade build me jayenge.

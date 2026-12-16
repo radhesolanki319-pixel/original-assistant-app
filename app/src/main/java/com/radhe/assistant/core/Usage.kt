@@ -60,6 +60,17 @@ object UsageStore {
     private fun file(context: Context): File =
         File(context.filesDir, "usage.json")
 
+    /**
+     * Backup restore ka file-badlav isi monitor me hoga
+     * jo @Synchronized add leta hai. Bahar ho toh har
+     * model call ke baad aane wala hisaab purana jod
+     * padh kar swap ke baad wahi purana hisaab restored
+     * usage.json par likh deta tha — restore ulta, aur
+     * beech wala hisaab bhi ajeeb jagah judta tha.
+     */
+    @Synchronized
+    fun <T> locked(block: () -> T): T = block()
+
     private fun today(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
