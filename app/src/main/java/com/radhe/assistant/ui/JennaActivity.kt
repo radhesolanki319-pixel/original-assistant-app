@@ -1812,7 +1812,10 @@ class JennaActivity : Activity() {
          * value page ko kabhi wapas nahi jati.
          */
         @JavascriptInterface
-        fun geminiState(): String = try {
+        fun geminiState(): String = if (locked()) {
+            "{\"provider\":\"\",\"isGemini\":false," +
+                "\"keySet\":false,\"model\":\"\"}"
+        } else try {
             val settings = AssistantApp.from(this@JennaActivity).settings
             val kind = settings.providerKind()
             JSONObject()
@@ -1878,6 +1881,23 @@ class JennaActivity : Activity() {
                 }
                 settings.providerKindId = profile.kind.id
                 true
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * Settings se key mitana — sirf user ke Remove
+         * dabane par. Provider/model waisi ki waisi;
+         * khaali Save se key kabhi nahi mit ti thi, isliye
+         * alag saaf raasta. Tala laga ho toh band.
+         */
+        @JavascriptInterface
+        fun removeGeminiKey(): Boolean {
+            if (locked()) return false
+            return try {
+                AssistantApp.from(this@JennaActivity)
+                    .settings.clearApiKey()
             } catch (ignored: Throwable) {
                 false
             }
@@ -2119,10 +2139,30 @@ class JennaActivity : Activity() {
 
         @JavascriptInterface
         fun libraryFiles(): String =
-            if (locked()) "[]" else try {
+            if (locked()) {
+                "{\"items\":[],\"total\":0," +
+                    "\"truncated\":false," +
+                    "\"scanCapped\":false}"
+            } else try {
             LibraryFiles.listJson(this@JennaActivity)
         } catch (ignored: Throwable) {
-            "[]"
+            "{\"items\":[],\"total\":0," +
+                "\"truncated\":false," +
+                "\"scanCapped\":false}"
+        }
+
+        /** Video ki asal jhalak + lambai (JSON). Tala
+         *  laga ho toh khaali — frame bhi niji hai. */
+        @JavascriptInterface
+        fun libraryVideoThumb(
+            path: String?, maxDim: Int
+        ): String =
+            if (locked()) "" else try {
+            LibraryFiles.videoThumbJson(
+                this@JennaActivity, path, maxDim
+            )
+        } catch (ignored: Throwable) {
+            ""
         }
 
         /**

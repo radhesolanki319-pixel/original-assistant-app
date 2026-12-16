@@ -3008,6 +3008,7 @@
             <div class="gemininote">Apni Gemini API key yahan paste karo. Key sirf is phone me surakshit rehti hai, chat me kabhi mat bhejo.</div>
             <input class="geminikey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste your Gemini API key" aria-label="Gemini API key">
             <button class="geminisave" type="button">Save Gemini key</button>
+            <button class="geminisave geminiremove" type="button" style="display:none;background:transparent;border:1px solid rgba(128,128,128,.45);color:inherit">Remove key</button>
             <div class="geminimsg" aria-live="polite"></div>
           </div>
           <button class="setitem notifrow" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="setname">Notifications</span><span class="switch on notifswitch"></span></button>
@@ -3427,6 +3428,7 @@
     var geminiVal = phone.querySelector('.geminival');
     var geminiKey = phone.querySelector('.geminikey');
     var geminiSave = phone.querySelector('.geminisave');
+    var geminiRemove = phone.querySelector('.geminiremove');
     var geminiMsg = phone.querySelector('.geminimsg');
     function refreshGeminiState() {
       if (!geminiVal) return;
@@ -3435,6 +3437,10 @@
           var st = JSON.parse(JennaBridge.geminiState() || '{}');
           geminiVal.textContent = st.isGemini && st.keySet
             ? 'Key set' : (st.keySet ? st.provider : 'Add key');
+          if (geminiRemove) {
+            geminiRemove.style.display =
+              st.keySet ? 'block' : 'none';
+          }
           return;
         }
       } catch (e) {}
@@ -3469,6 +3475,36 @@
           geminiMsg.textContent = ok
             ? 'Ho gaya \u2713 Gemini key save ho gayi.'
             : 'Save nahi hua, key jaanch kar phir try karo.';
+        }
+        refreshGeminiState();
+      });
+    }
+    if (geminiRemove) {
+      var geminiRemoveArmed = false;
+      geminiRemove.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (!geminiRemoveArmed) {
+          geminiRemoveArmed = true;
+          geminiRemove.textContent =
+            'Pakka? Key mit jayegi — phir dabao';
+          setTimeout(function () {
+            geminiRemoveArmed = false;
+            geminiRemove.textContent = 'Remove key';
+          }, 4000);
+          return;
+        }
+        geminiRemoveArmed = false;
+        geminiRemove.textContent = 'Remove key';
+        var ok = false;
+        try {
+          ok = !!(window.JennaBridge &&
+            JennaBridge.removeGeminiKey &&
+            JennaBridge.removeGeminiKey());
+        } catch (err) { ok = false; }
+        if (geminiMsg) {
+          geminiMsg.textContent = ok
+            ? 'Key mit gayi. Jawab ke liye nayi key dalo.'
+            : 'Key nahi miti, phir try karo.';
         }
         refreshGeminiState();
       });
@@ -4724,9 +4760,37 @@
         if (!force && nowMs - libLastRefresh < 2000) return;
         libLastRefresh = nowMs;
         var items;
-        try { items = JSON.parse(bridge.libraryFiles() || '[]'); }
-        catch (e) { return; }
+        var libTruncated = false;
+        var libScanCapped = false;
+        try {
+          var parsed = JSON.parse(
+            bridge.libraryFiles() || '[]');
+          if (Array.isArray(parsed)) {
+            items = parsed;
+          } else {
+            items = parsed.items || [];
+            libTruncated = !!parsed.truncated;
+            libScanCapped = !!parsed.scanCapped;
+          }
+        } catch (e) { return; }
         if (!Array.isArray(items)) return;
+        var libTruncNote = libScanCapped
+          ? 'Showing some of your files — there are ' +
+            'too many to list all here. Older files ' +
+            'are still saved.'
+          : 'Showing the newest 200 files. Older ' +
+            'files are still saved.';
+        function libMaybeTruncNote(view, count) {
+          if (libTruncated && count > 0) {
+            libEmptyNote(view, libTruncNote);
+          }
+        }
+        function libEmptyText(kindLabel) {
+          return libTruncated
+            ? 'No ' + kindLabel + ' in the newest ' +
+              'files shown. Older files are still saved.'
+            : null;
+        }
         var docs = items.filter(function (i) { return i.kind === 'document'; });
         var images = items.filter(function (i) { return i.kind === 'image'; });
         var videos = items.filter(function (i) { return i.kind === 'video'; });
@@ -4736,7 +4800,7 @@
           libPage.querySelector('.libview[data-view="documents"]'));
         if (docView) {
           if (!docs.length) {
-            libEmptyNote(docView,
+            libEmptyNote(docView, libEmptyText('documents') ||
               'No documents yet. Ask Jenna to make a note or file.');
           }
           docs.forEach(function (item) {
@@ -4778,13 +4842,14 @@
             });
             docView.appendChild(card);
           });
+          libMaybeTruncNote(docView, docs.length);
         }
 
         var imgView = libClearView(
           libPage.querySelector('.libview[data-view="images"]'));
         if (imgView) {
           if (!images.length) {
-            libEmptyNote(imgView,
+            libEmptyNote(imgView, libEmptyText('images') ||
               'No images yet. Ask Jenna to make a photo.');
           } else {
             var grid = document.createElement('div');
@@ -4818,13 +4883,15 @@
             imgView.appendChild(grid);
             libGrid = grid;
           }
+          libMaybeTruncNote(imgView, images.length);
         }
 
         var vidView = libClearView(
           libPage.querySelector('.libview[data-view="videos"]'));
         if (vidView) {
           if (!videos.length) {
-            libEmptyNote(vidView, 'No videos yet.');
+            libEmptyNote(vidView,
+              libEmptyText('videos') || 'No videos yet.');
           }
           videos.forEach(function (item) {
             var card = document.createElement('div');
@@ -4833,6 +4900,42 @@
             thumbBox.className = 'libvidthumb pvblue';
             thumbBox.innerHTML = '\u{1F3AC}' +
               '<span class="libplaycircle">&#9654;</span>';
+            var vidThumb = '';
+            var vidDurMs = 0;
+            try {
+              if (bridge.libraryVideoThumb) {
+                var vt = JSON.parse(
+                  bridge.libraryVideoThumb(item.path, 480) ||
+                  '{}');
+                vidThumb = vt.thumb || '';
+                vidDurMs = vt.durationMs || 0;
+              }
+            } catch (err) { vidThumb = ''; }
+            if (vidThumb) {
+              thumbBox.innerHTML = '';
+              var vim = document.createElement('img');
+              vim.src = vidThumb;
+              vim.alt = item.name;
+              vim.style.width = '100%';
+              vim.style.height = '100%';
+              vim.style.objectFit = 'cover';
+              vim.style.display = 'block';
+              thumbBox.appendChild(vim);
+              var play = document.createElement('span');
+              play.className = 'libplaycircle';
+              play.innerHTML = '&#9654;';
+              thumbBox.appendChild(play);
+            }
+            if (vidDurMs > 0) {
+              var dur = document.createElement('span');
+              dur.className = 'libduration';
+              var totalSec = Math.round(vidDurMs / 1000);
+              var mins = Math.floor(totalSec / 60);
+              var secs = totalSec % 60;
+              dur.textContent = mins + ':' +
+                (secs < 10 ? '0' : '') + secs;
+              thumbBox.appendChild(dur);
+            }
             var foot = document.createElement('div');
             foot.className = 'libfoot';
             foot.innerHTML =
@@ -4857,13 +4960,15 @@
             });
             vidView.appendChild(card);
           });
+          libMaybeTruncNote(vidView, videos.length);
         }
 
         var podView = libClearView(
           libPage.querySelector('.libview[data-view="podcasts"]'));
         if (podView) {
           if (!audios.length) {
-            libEmptyNote(podView, 'No audio yet.');
+            libEmptyNote(podView,
+              libEmptyText('audio') || 'No audio yet.');
           }
           audios.forEach(function (item) {
             var row = document.createElement('div');
@@ -4916,6 +5021,7 @@
             });
             podView.appendChild(row);
           });
+          libMaybeTruncNote(podView, audios.length);
         }
         /* System files asal: pehle Soul/Memory/Identity/
            Preferences namuna row nakli tareekh ke saath

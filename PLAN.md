@@ -9946,3 +9946,63 @@ shade text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§236 fix agle bade
 build me jayenge.
+
+## 237. Library imaandar suchi + video jhalak + rahasya mitana (2026-12-16 09:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(Library cap/thumbnail + secret-delete), pakke bug code
+se jaanch kar theek kiye. §236 ke teeno bache point band.
+
+- **Library suchi imaandar:** 200 wali seema chup-chaap
+  kat ti thi — 200 naye document hon toh Images page
+  "No images yet" jhooth bolta tha jabki purani photo
+  saved thi; scan seema (2000) par taaza file bhi chhoot
+  sakti thi. Ab bridge {items,total,truncated,
+  scanCapped} deta hai, har view ke neeche saaf note
+  ("Showing the newest 200 files. Older files are still
+  saved." / scan par "too many to list all"), khaali
+  view ka note bhi seema ke hisaab se sach bolta hai.
+  Tala laga ho toh wahi khaali aakar.
+- **Video asal jhalak:** har video par ek jaisa neela
+  dabba + 🎬 tha. Ab MediaMetadataRetriever se asal
+  frame (rotation sambhala, chhota JPEG) + asal lambai
+  chip (.libduration pehle se styled tha) wahi card me;
+  frame na mile (codec) toh purana dabba. Cache sirf
+  yaad me (60, path+modified), disk par kabhi nahi;
+  tala laga ho toh frame banta hi nahi, resolve bandish
+  waisi hi.
+- **Rahasya mitane ka raasta:** khaali Save purana rakhta
+  hai (pakka niyam) isliye leak hua token/key app ke
+  andar se band hi nahi hota tha, aur "(empty = Telegram
+  off)" label jhooth tha — bot chalta rehta tha. Ab set
+  hue har secret (API key, backup keys, Telegram/
+  Discord/Slack/WhatsApp token, WhatsApp app secret,
+  bridge token/secret) ke neeche Remove button, pakki
+  haan ke baad mitta hai, natija sach; bot token mitne
+  par pairing/cursor bhi saaf; asal key ke saath purani
+  saadi copy bhi mit ti hai (migration wapas na laaye);
+  provider/model ko haath nahi. HTML Gemini box me bhi
+  "Remove key" (do-dabao pakki haan, tala-guard bridge),
+  geminiState bhi ab tala ke peeche. Gateway/WhatsApp
+  verify token auto-bante hain isliye unke liye Rotate
+  (Jobs me NEW GATEWAY TOKEN, Settings me naya verify
+  token; tijori pakka na ho toh purana chalta rahega,
+  jhootha "badal gaya" nahi). Galat "(empty = off)"
+  label hataye.
+
+**Jaanch:** saari 91 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+886 classes, sirf purani warnings. HTML script node
+jaanch pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§237 fix agle bade
+build me jayenge.

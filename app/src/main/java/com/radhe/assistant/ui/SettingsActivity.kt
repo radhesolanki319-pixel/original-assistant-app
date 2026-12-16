@@ -1,6 +1,7 @@
 package com.radhe.assistant.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.provider.Settings
 import android.os.Bundle
@@ -140,6 +141,78 @@ class SettingsActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             }
+
+        // Rahasya mitane ka saaf raasta: khaali Save purana
+        // rakhta hai (pakka niyam), isliye set hue secret
+        // ke neeche Remove button — pakki haan ke baad hi
+        // mitta hai, natija sach bolta hai. Pehle leak hua
+        // token app ke andar se band hi nahi hota tha.
+        fun removeSecretButton(
+            parent: LinearLayout,
+            name: String,
+            isSet: Boolean,
+            field: EditText,
+            emptyHint: String,
+            after: (() -> Unit)? = null,
+            clear: () -> Boolean
+        ) {
+            if (!isSet) return
+            val button = Button(this).apply {
+                text = "Remove $name"
+                isAllCaps = false
+                textSize = 14f
+                setTextColor(Theme.textPrimary)
+                background = Theme.rounded(Theme.surface, dpF(14f))
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            }
+            button.setOnClickListener {
+                try {
+                    AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("Remove $name?")
+                        .setMessage(
+                            "Yeh $name is phone se mit jayega " +
+                                "aur wapas nahi aayega. " +
+                                "Phir chahiye toh dobara " +
+                                "paste karna hoga."
+                        )
+                        .setPositiveButton("Remove") { _, _ ->
+                            val ok = try {
+                                clear()
+                            } catch (ignored: Throwable) {
+                                false
+                            }
+                            if (ok) {
+                                field.setText("")
+                                field.hint = emptyHint
+                                button.visibility =
+                                    android.view.View.GONE
+                                try { after?.invoke() }
+                                catch (ignored: Throwable) {}
+                                Toast.makeText(
+                                    this@SettingsActivity,
+                                    "$name removed",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    this@SettingsActivity,
+                                    "$name remove nahi hua — " +
+                                        "phir try karo",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } catch (ignored: Throwable) {
+                }
+            }
+            parent.addView(button)
+        }
 
         // Design (2026-12-11): ‹ Settings, neeche Jenna • version,
         // phir icon wali saaf suchi wala card.
@@ -470,14 +543,23 @@ class SettingsActivity : Activity() {
         mainBox.addView(label("API Key"))
         val keyField = field("Paste your key here", settings.apiKey, secret = true)
         mainBox.addView(keyField)
+        removeSecretButton(
+            mainBox, "API key", settings.apiKey.isNotBlank(),
+            keyField, "Paste your key here"
+        ) { settings.clearApiKey() }
 
         advancedBox.addView(label("Backup API Keys (comma separated, tried one by one)"))
         val backupKeyField = field(
-            "Backup keys (empty = none)",
+            "Paste backup keys",
             settings.backupApiKey,
             secret = true
         )
         advancedBox.addView(backupKeyField)
+        removeSecretButton(
+            advancedBox, "backup keys",
+            settings.backupApiKey.isNotBlank(),
+            backupKeyField, "Paste backup keys"
+        ) { settings.clearBackupApiKey() }
 
         // Provider prakar: Auto (URL se pehchan) ya haath se chuna.
         // Dabane par badlega; save par hi pakka hoga.
@@ -574,10 +656,15 @@ class SettingsActivity : Activity() {
         // yaha dalo, phir bot ko "/pair CODE" bhejo — wahi chat malik.
         advancedBox.addView(label("Telegram bot token (from BotFather)"))
         val telegramField = field(
-            "Bot token (empty = Telegram off)",
+            "Paste bot token",
             settings.telegramBotToken, secret = true
         )
         advancedBox.addView(telegramField)
+        removeSecretButton(
+            advancedBox, "Telegram token",
+            settings.telegramBotToken.isNotBlank(),
+            telegramField, "Paste bot token"
+        ) { settings.clearTelegramToken() }
 
         val pairNote = TextView(this).apply {
             text = if (settings.telegramAllowedChatId != 0L) {
@@ -617,10 +704,15 @@ class SettingsActivity : Activity() {
         // channel id. Message Content Intent chalu karna hoga.
         advancedBox.addView(label("Discord bot token"))
         val discordField = field(
-            "Bot token (empty = Discord off)",
+            "Paste bot token",
             settings.discordBotToken, secret = true
         )
         advancedBox.addView(discordField)
+        removeSecretButton(
+            advancedBox, "Discord token",
+            settings.discordBotToken.isNotBlank(),
+            discordField, "Paste bot token"
+        ) { settings.clearDiscordToken() }
         advancedBox.addView(label("Discord channel id"))
         val discordChannelField = field(
             "Channel id (empty = off)",
@@ -664,10 +756,15 @@ class SettingsActivity : Activity() {
         // Bot ko channel me bulana hoga.
         advancedBox.addView(label("Slack bot token"))
         val slackField = field(
-            "Bot token (empty = Slack off)",
+            "Paste bot token",
             settings.slackBotToken, secret = true
         )
         advancedBox.addView(slackField)
+        removeSecretButton(
+            advancedBox, "Slack token",
+            settings.slackBotToken.isNotBlank(),
+            slackField, "Paste bot token"
+        ) { settings.clearSlackToken() }
         advancedBox.addView(label("Slack channel id"))
         val slackChannelField = field(
             "Channel id (empty = off)",
@@ -713,10 +810,15 @@ class SettingsActivity : Activity() {
         // phone tak nahi aata.
         advancedBox.addView(label("WhatsApp token (Cloud API)"))
         val whatsappField = field(
-            "Token (empty = WhatsApp off)",
+            "Paste token",
             settings.whatsappToken, secret = true
         )
         advancedBox.addView(whatsappField)
+        removeSecretButton(
+            advancedBox, "WhatsApp token",
+            settings.whatsappToken.isNotBlank(),
+            whatsappField, "Paste token"
+        ) { settings.clearWhatsappToken() }
         advancedBox.addView(label("WhatsApp phone number id"))
         val whatsappPhoneIdField = field(
             "Phone number id (from Meta dashboard)",
@@ -731,10 +833,15 @@ class SettingsActivity : Activity() {
         advancedBox.addView(whatsappOwnerField)
         advancedBox.addView(label("WhatsApp app secret (for signature check)"))
         val whatsappSecretField = field(
-            "App secret (empty = signature check off)",
+            "Paste app secret",
             settings.whatsappAppSecret, secret = true
         )
         advancedBox.addView(whatsappSecretField)
+        removeSecretButton(
+            advancedBox, "WhatsApp app secret",
+            settings.whatsappAppSecret.isNotBlank(),
+            whatsappSecretField, "Paste app secret"
+        ) { settings.clearWhatsappAppSecret() }
         val whatsappNote = TextView(this).apply {
             text = "Webhook verify token (put in Meta dashboard): " +
                 settings.whatsappVerifyToken() +
@@ -744,6 +851,61 @@ class SettingsActivity : Activity() {
             setPadding(0, 16, 0, 8)
         }
         advancedBox.addView(whatsappNote)
+        advancedBox.addView(Button(this).apply {
+            text = "New WhatsApp verify token"
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            setOnClickListener {
+                try {
+                    AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("New verify token?")
+                        .setMessage(
+                            "Purana token turant bekaar ho " +
+                                "jayega. Naya token Meta " +
+                                "dashboard me bhi dalna hoga."
+                        )
+                        .setPositiveButton("Make new") { _, _ ->
+                            val fresh = try {
+                                settings
+                                    .rotateWhatsappVerifyToken()
+                            } catch (ignored: Throwable) {
+                                ""
+                            }
+                            if (fresh.isNotBlank()) {
+                                whatsappNote.text =
+                                    "Webhook verify token " +
+                                        "(put in Meta " +
+                                        "dashboard): " + fresh +
+                                        "\nAddress: send via " +
+                                        "tunnel to " +
+                                        "/whatsapp/webhook."
+                                Toast.makeText(
+                                    this@SettingsActivity,
+                                    "New verify token ready",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    this@SettingsActivity,
+                                    "Naya token nahi bana — " +
+                                        "purana hi chalega",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } catch (ignored: Throwable) {
+                }
+            }
+        })
 
         // Awaaz + skin (Phase 9): tap karke badlo, save par pakka.
         var voiceOn = settings.voiceReply
@@ -917,11 +1079,23 @@ class SettingsActivity : Activity() {
             settings.bridgeToken, secret = true
         )
         advancedBox.addView(bridgeTokenField)
+        removeSecretButton(
+            advancedBox, "bridge token",
+            settings.bridgeToken.isNotBlank(),
+            bridgeTokenField,
+            "Bridge token (fine-grained PAT, Contents RW)"
+        ) { settings.clearBridgeToken() }
         val bridgeSecretField = field(
             "Bridge secret (for HMAC signature)",
             settings.bridgeSecret, secret = true
         )
         advancedBox.addView(bridgeSecretField)
+        removeSecretButton(
+            advancedBox, "bridge secret",
+            settings.bridgeSecret.isNotBlank(),
+            bridgeSecretField,
+            "Bridge secret (for HMAC signature)"
+        ) { settings.clearBridgeSecret() }
         advancedBox.addView(
             label("Jenna cloud worker — heavy tasks on cloud")
         )
@@ -932,7 +1106,7 @@ class SettingsActivity : Activity() {
         advancedBox.addView(cloudUrlField)
 
         val note = TextView(this).apply {
-            text = "Empty key/token fields keep their old value. Other fields marked empty = off really turn off."
+            text = "Empty key/token fields keep their old value — use the Remove button under a set key/token to delete it. Other fields marked empty = off really turn off."
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(dp(2), dp(16), dp(2), dp(16))

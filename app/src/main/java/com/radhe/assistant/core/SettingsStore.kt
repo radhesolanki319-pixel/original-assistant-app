@@ -1069,6 +1069,110 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_SKIN, "") ?: ""
         set(value) { prefs.edit().putString(KEY_SKIN, value.trim().take(64)).apply() }
 
+    // ---- Rahasya mitana / badalna (sirf user ke dabane par) ----
+    // Khaali save purana rakhta hai (pakka niyam) — isliye
+    // mitane ka alag saaf raasta lazmi hai, warna chipka/
+    // leak hua token app ke andar se band hi nahi hota tha
+    // aur "(empty = off)" padhkar user samajhta tha band ho
+    // gaya jabki bot chalta rehta tha. Yeh methods sirf
+    // Settings ke Remove dabane par chalte hain; setter aur
+    // khaali-save bartav bilkul nahi badla.
+
+    private fun clearSecret(slot: String): Boolean =
+        synchronized(SHARED_LOCK) {
+            vault.clear(slot) && vault.get(slot).isBlank()
+        }
+
+    /** Asal API key mitao; purani saadi copy bhi, warna
+     *  migration use wapas tijori me le aata. Provider/
+     *  model waisi ki waisi rehti hain. */
+    fun clearApiKey(): Boolean = synchronized(SHARED_LOCK) {
+        val ok = vault.clear(KeyVault.SLOT_MAIN)
+        prefs.edit().remove(KEY_API_KEY_PLAIN_OLD).commit()
+        ok && vault.get().isBlank() &&
+            prefs.getString(KEY_API_KEY_PLAIN_OLD, null)
+                .isNullOrBlank()
+    }
+
+    fun clearBackupApiKey(): Boolean =
+        clearSecret(KeyVault.SLOT_BACKUP)
+
+    /** Bot token mitao = darwaza band. Pairing/cursor bhi
+     *  saaf, warna dusra bot jodne par purana malik/cursor
+     *  naye bot par chadh jata (token-badalne wala niyam). */
+    fun clearTelegramToken(): Boolean {
+        if (!clearSecret(KeyVault.SLOT_TELEGRAM)) return false
+        telegramOffset = 0L
+        resetTelegramPairing()
+        return telegramBotToken.isBlank()
+    }
+
+    fun clearDiscordToken(): Boolean {
+        if (!clearSecret(KeyVault.SLOT_DISCORD)) return false
+        discordLastMessageId = ""
+        discordBaselineDone = false
+        resetDiscordPairing()
+        return discordBotToken.isBlank()
+    }
+
+    fun clearSlackToken(): Boolean {
+        if (!clearSecret(KeyVault.SLOT_SLACK)) return false
+        slackLastTs = ""
+        slackBaselineDone = false
+        resetSlackPairing()
+        return slackBotToken.isBlank()
+    }
+
+    fun clearWhatsappToken(): Boolean =
+        clearSecret(KeyVault.SLOT_WHATSAPP)
+
+    /** App secret mitao = signature jaanch band (pehle ek
+     *  baar chalu ho toh band karne ka raasta hi nahi tha). */
+    fun clearWhatsappAppSecret(): Boolean =
+        clearSecret(KeyVault.SLOT_WHATSAPP_SECRET)
+
+    fun clearBridgeToken(): Boolean =
+        clearSecret(KeyVault.SLOT_BRIDGE_TOKEN)
+
+    fun clearBridgeSecret(): Boolean =
+        clearSecret(KeyVault.SLOT_BRIDGE_SECRET)
+
+    /** Gateway token naya banao (purana turant bekaar).
+     *  Mitana nahi — khaali slot par naya apne aap ban
+     *  jata, isliye sahi raasta rotate hai. Tijori me
+     *  pakka na ho toh purana hi chalta rahega, jhootha
+     *  "badal gaya" nahi. Khaali = fail. */
+    fun rotateGatewayToken(): String =
+        synchronized(SHARED_LOCK) {
+            val fresh = rotateVaultToken(
+                KeyVault.SLOT_GATEWAY, KEY_GATEWAY_TOKEN
+            ) { java.util.UUID.randomUUID().toString() }
+            if (vault.get(KeyVault.SLOT_GATEWAY) != fresh) {
+                ""
+            } else {
+                cachedGatewayToken = fresh
+                fresh
+            }
+        }
+
+    /** WhatsApp verify token naya banao; Meta dashboard
+     *  me bhi naya dalna hoga. Khaali = fail. */
+    fun rotateWhatsappVerifyToken(): String =
+        synchronized(SHARED_LOCK) {
+            val fresh = rotateVaultToken(
+                KeyVault.SLOT_WHATSAPP_VERIFY,
+                KEY_WHATSAPP_VERIFY
+            ) { java.util.UUID.randomUUID().toString() }
+            if (vault.get(KeyVault.SLOT_WHATSAPP_VERIFY) !=
+                fresh
+            ) {
+                ""
+            } else {
+                cachedWhatsappVerify = fresh
+                fresh
+            }
+        }
+
     /** Agent chal sakta hai ya nahi — teeno cheezein maujood hon. */
     fun isConfigured(): Boolean =
         providerUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()

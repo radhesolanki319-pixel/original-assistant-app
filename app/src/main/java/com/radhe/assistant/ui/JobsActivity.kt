@@ -1,6 +1,8 @@
 package com.radhe.assistant.ui
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.widget.Toast
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
@@ -161,6 +163,57 @@ class JobsActivity : Activity() {
 
         engineView = engineBox()
         root.addView(engineView)
+        // Gateway token leak ho jaye toh naya banane ka
+        // raasta — pehle rotate/delete kuch nahi tha.
+        root.addView(Button(this).apply {
+            text = "NEW GATEWAY TOKEN"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(28, 20, 28, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 10 }
+            setOnClickListener {
+                try {
+                    AlertDialog.Builder(this@JobsActivity)
+                        .setTitle("New gateway token?")
+                        .setMessage(
+                            "Purana token turant bekaar ho " +
+                                "jayega. Jo app purana token " +
+                                "use karti hai, usme naya " +
+                                "dalna hoga."
+                        )
+                        .setPositiveButton("Make new") { _, _ ->
+                            val fresh = try {
+                                AssistantApp.from(
+                                    this@JobsActivity
+                                ).settings.rotateGatewayToken()
+                            } catch (ignored: Throwable) {
+                                ""
+                            }
+                            if (fresh.isNotBlank()) {
+                                engineView?.text = engineText()
+                                Toast.makeText(
+                                    this@JobsActivity,
+                                    "New gateway token ready",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    this@JobsActivity,
+                                    "Naya token nahi bana — " +
+                                        "purana hi chalega",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } catch (ignored: Throwable) {
+                }
+            }
+        })
 
         val jaanchView = TextView(this).apply {
             textSize = 13f

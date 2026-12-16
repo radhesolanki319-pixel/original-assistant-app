@@ -3,6 +3,8 @@ package com.radhe.assistant.core
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -124,22 +126,45 @@ object LibraryFiles {
         }
     }
 
-    /** Workspace ki asal file suchi, sabse nayi pehle. */
-    fun list(context: Context): List<Entry> {
+    data class Listing(
+        val entries: List<Entry>,
+        val total: Int,
+        val truncated: Boolean,
+        val scanCapped: Boolean
+    )
+
+    /** Workspace ki asal file suchi, sabse nayi pehle.
+     *  Seema (200) lage toh truncated sach bolta hai —
+     *  pehle suchi chup-chaap kat ti thi aur page "No
+     *  images yet" jaisa jhooth bol sakta tha jabki purani
+     *  photo saved thi. Scan seema lage toh total sirf
+     *  kam-se-kam ginati hai. */
+    fun listing(context: Context): Listing {
         return try {
-            val base = root(context) ?: return emptyList()
-            if (!base.isDirectory) return emptyList()
+            val base = root(context)
+                ?: return Listing(emptyList(), 0, false, false)
+            if (!base.isDirectory) {
+                return Listing(emptyList(), 0, false, false)
+            }
             val found = ArrayList<File>()
             var scanned = 0
+            var scanCapped = false
             fun walk(dir: File, depth: Int) {
-                if (depth > MAX_DEPTH || scanned >= MAX_SCAN) return
+                if (depth > MAX_DEPTH) return
+                if (scanned >= MAX_SCAN) {
+                    scanCapped = true
+                    return
+                }
                 val children = try {
                     dir.listFiles()
                 } catch (ignored: Throwable) {
                     null
                 } ?: return
                 for (child in children) {
-                    if (scanned >= MAX_SCAN) return
+                    if (scanned >= MAX_SCAN) {
+                        scanCapped = true
+                        return
+                    }
                     scanned++
                     if (skipName(child.name)) continue
                     if (child.isDirectory) {
@@ -152,36 +177,46 @@ object LibraryFiles {
                 }
             }
             walk(base, 0)
-            found
-                .sortedByDescending { it.lastModified() }
-                .take(MAX_ENTRIES)
-                .map { file ->
-                    val rel = try {
-                        file.canonicalFile.relativeTo(base).path
-                    } catch (ignored: Throwable) {
-                        file.name
-                    }
-                    Entry(
-                        path = rel,
-                        name = file.name,
-                        kind = kindOf(file.name),
-                        size = file.length(),
-                        modified = file.lastModified(),
-                        preview = if (kindOf(file.name) == "document") {
-                            previewOf(file)
-                        } else {
-                            ""
-                        }
-                    )
+            val sorted = found.sortedByDescending {
+                it.lastModified()
+            }
+            val entries = sorted.take(MAX_ENTRIES).map { file ->
+                val rel = try {
+                    file.canonicalFile.relativeTo(base).path
+                } catch (ignored: Throwable) {
+                    file.name
                 }
+                Entry(
+                    path = rel,
+                    name = file.name,
+                    kind = kindOf(file.name),
+                    size = file.length(),
+                    modified = file.lastModified(),
+                    preview = if (kindOf(file.name) == "document") {
+                        previewOf(file)
+                    } else {
+                        ""
+                    }
+                )
+            }
+            Listing(
+                entries = entries,
+                total = found.size,
+                truncated = found.size > MAX_ENTRIES || scanCapped,
+                scanCapped = scanCapped
+            )
         } catch (ignored: Throwable) {
-            emptyList()
+            Listing(emptyList(), 0, false, false)
         }
     }
 
+    fun list(context: Context): List<Entry> =
+        listing(context).entries
+
     fun listJson(context: Context): String = try {
+        val listing = listing(context)
         val array = JSONArray()
-        for (entry in list(context)) {
+        for (entry in listing.entries) {
             array.put(
                 JSONObject()
                     .put("path", entry.path)
@@ -192,9 +227,15 @@ object LibraryFiles {
                     .put("preview", entry.preview)
             )
         }
-        array.toString()
+        JSONObject()
+            .put("items", array)
+            .put("total", listing.total)
+            .put("truncated", listing.truncated)
+            .put("scanCapped", listing.scanCapped)
+            .toString()
     } catch (ignored: Throwable) {
-        "[]"
+        "{\"items\":[],\"total\":0," +
+            "\"truncated\":false,\"scanCapped\":false}"
     }
 
     /**
@@ -303,6 +344,124 @@ object LibraryFiles {
             try {
                 if (scaled !== bitmap) scaled?.recycle()
                 bitmap?.recycle()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    // Video thumbnail yaad me hi cache (disk par kabhi
+    // nahi — tala ke peeche ki tasveer bahar nahi bachegi).
+    private val videoThumbCache =
+        LinkedHashMap<String, Pair<String, Long>>()
+
+    /**
+     * Video ki asal jhalak (frame) + lambai, JSON me:
+     * {"thumb": dataUri, "durationMs": n}. Pehle har video
+     * par ek jaisa neela dabba + 🎬 tha, video pehchanna
+     * mushkil tha. Frame na mile (codec) toh thumb khaali,
+     * page purana dabba dikhayega — nakli tasveer nahi.
+     */
+    fun videoThumbJson(
+        context: Context, path: String?, maxDim: Int
+    ): String {
+        val file = resolve(context, path) ?: return ""
+        if (kindOf(file.name) != "video") return ""
+        val dim = maxDim.coerceIn(64, 720)
+        val cacheKey = file.path + "|" + file.lastModified() +
+            "|" + dim
+        synchronized(videoThumbCache) {
+            videoThumbCache[cacheKey]?.let { (thumb, dur) ->
+                return JSONObject()
+                    .put("thumb", thumb)
+                    .put("durationMs", dur)
+                    .toString()
+            }
+        }
+        var retriever: MediaMetadataRetriever? = null
+        var frame: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            retriever = MediaMetadataRetriever()
+            retriever.setDataSource(file.path)
+            val durationMs = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val frameUs = if (durationMs > 0L) {
+                minOf(1_000_000L, durationMs * 500L)
+            } else {
+                0L
+            }
+            frame = retriever.getFrameAtTime(
+                frameUs,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            )
+            var thumb = ""
+            if (frame != null) {
+                val rotation = retriever.extractMetadata(
+                    MediaMetadataRetriever
+                        .METADATA_KEY_VIDEO_ROTATION
+                )?.toIntOrNull() ?: 0
+                var work = frame
+                if (rotation == 90 || rotation == 180 ||
+                    rotation == 270
+                ) {
+                    val matrix = Matrix().apply {
+                        postRotate(rotation.toFloat())
+                    }
+                    val rotated = Bitmap.createBitmap(
+                        frame, 0, 0, frame.width,
+                        frame.height, matrix, true
+                    )
+                    if (rotated !== frame) {
+                        frame.recycle()
+                        frame = rotated
+                        work = rotated
+                    }
+                }
+                val width = work.width
+                val height = work.height
+                scaled = if (width > dim || height > dim) {
+                    val ratio = dim.toFloat() /
+                        maxOf(width, height)
+                    Bitmap.createScaledBitmap(
+                        work,
+                        maxOf(1, (width * ratio).toInt()),
+                        maxOf(1, (height * ratio).toInt()),
+                        true
+                    )
+                } else {
+                    work
+                }
+                val out = ByteArrayOutputStream()
+                scaled.compress(
+                    Bitmap.CompressFormat.JPEG, 80, out
+                )
+                thumb = "data:image/jpeg;base64," +
+                    Base64.encodeToString(
+                        out.toByteArray(), Base64.NO_WRAP
+                    )
+            }
+            synchronized(videoThumbCache) {
+                if (videoThumbCache.size >= 60) {
+                    videoThumbCache.keys.firstOrNull()
+                        ?.let { videoThumbCache.remove(it) }
+                }
+                videoThumbCache[cacheKey] = thumb to durationMs
+            }
+            JSONObject()
+                .put("thumb", thumb)
+                .put("durationMs", durationMs)
+                .toString()
+        } catch (ignored: Throwable) {
+            ""
+        } finally {
+            try {
+                if (scaled !== frame) scaled?.recycle()
+                frame?.recycle()
+            } catch (ignored: Throwable) {
+            }
+            try {
+                retriever?.release()
             } catch (ignored: Throwable) {
             }
         }
