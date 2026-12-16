@@ -118,8 +118,38 @@ object BrowserBridge {
         pendingHost = ""
     }
 
+    /**
+     * Ek navigation ka intezaar, usi navigation se bandha.
+     * Pehle waiter sirf ek CompletableDeferred tha: koi bhi
+     * load-puri (purane page ka der se khatam hua load,
+     * manual/redirect) use pura kar deti thi, aur open/
+     * click/back galat (purane) page ka describe de deta
+     * tha jabki asal page abhi aa hi raha tha. Ab pura
+     * hona do shart maangta hai: initiated (hamara
+     * navigation asal me chala) aur started (uske baad
+     * naya page shuru hua). Host se sakht bandhan nahi:
+     * cross-host redirect me onPageStarted kabhi sirf
+     * aakhiri host dikhata hai, sakht jaanch sahi page
+     * par bhi waiter ko poori seema tak atka deti —
+     * initiated main thread par loadUrl/goBack se theek
+     * pehle lagta hai, isliye uske baad ka start hamare
+     * hi navigation ka hai.
+     */
+    private class LoadWaiter(
+        /** Peeche wala page about:blank/data: bhi ho sakta hai. */
+        val allowNonHttpStart: Boolean = false
+    ) {
+        val done = CompletableDeferred<Boolean>()
+
+        @Volatile
+        var initiated: Boolean = false
+
+        @Volatile
+        var started: Boolean = false
+    }
+
     @Volatile
-    private var loadWaiter: CompletableDeferred<Boolean>? = null
+    private var loadWaiter: LoadWaiter? = null
 
     /**
      * Navigation wale kaam (open/click/back) ek-ek karke.
@@ -146,13 +176,33 @@ object BrowserBridge {
             currentTitle = ""
             approvedHost = ""
             pendingHost = ""
-            loadWaiter?.complete(false)
+            loadWaiter?.done?.complete(false)
             loadWaiter = null
         }
     }
 
     fun onPageStarted(url: String) {
         currentUrl = url
+        // about:blank bhi ek alag page hai — purani local
+        // anumati wahan atki nahi rahegi. BrowserActivity
+        // about:blank ko anumati-safai se chhod deta tha,
+        // isliye router kholne ke baad page blank par jaye
+        // toh approvedHost bina seema bana rehta tha.
+        // Pending bhi saaf: blank ke baad aane wala local
+        // page nayi anumati maangega (fail-closed).
+        if (url == "about:blank" ||
+            url.startsWith("about:blank#") ||
+            url.startsWith("about:blank?")
+        ) {
+            clearApprovedHost()
+        }
+        val waiter = loadWaiter
+        if (waiter != null && waiter.initiated &&
+            (waiter.allowNonHttpStart ||
+                UrlGuard.parseHttp(url) != null)
+        ) {
+            waiter.started = true
+        }
     }
 
     /** Page ka naam — load pura hone ka saboot nahi hai. */
@@ -163,28 +213,46 @@ object BrowserBridge {
     fun onPageFinished(url: String, title: String) {
         currentUrl = url
         currentTitle = title
-        loadWaiter?.complete(true)
-        loadWaiter = null
+        // Sirf wahi load-puri waiter pura karegi jiska
+        // page hamare navigation ke baad shuru hua tha.
+        // Purane page ki der wali load-puri waiter ko
+        // chhuega bhi nahi — use saaf karne se asal
+        // waiter anath reh jata tha.
+        val waiter = loadWaiter
+        if (waiter != null && waiter.started) {
+            waiter.done.complete(true)
+            if (loadWaiter === waiter) loadWaiter = null
+        }
     }
 
     /** Roki gayi manzil page nahi bani — purana page hi chalu hai. */
     fun onNavigationBlocked() {
-        loadWaiter?.complete(true)
-        loadWaiter = null
+        // Blocked ka URL yaha aata hi nahi, isliye bandhan
+        // sirf initiated tak hai: hamare navigation se
+        // pehle ki roki gayi koshish waiter pura nahi
+        // karegi. Hamare navigation ke baad ki rok (jaise
+        // peeche local page, click-redirect local par)
+        // intezaar khatam karegi, warna poori seema atkegi.
+        val waiter = loadWaiter
+        if (waiter != null && waiter.initiated) {
+            waiter.done.complete(true)
+            if (loadWaiter === waiter) loadWaiter = null
+        }
     }
 
     fun isOpen(): Boolean = webViewRef?.get() != null
 
     private fun webView(): WebView? = webViewRef?.get()
 
-    /** Agla page load pura hone ka intezaar (seema ke saath). */
-    private suspend fun awaitLoad(timeoutMs: Long): Boolean {
-        val waiter = CompletableDeferred<Boolean>()
-        loadWaiter = waiter
-        val ok = withTimeoutOrNull(timeoutMs) { waiter.await() }
-        if (loadWaiter === waiter) loadWaiter = null
-        return ok == true
-    }
+    /**
+     * Navigation kataar ke andar kaam chalao. Sirf woh
+     * raaste jo navigation se takra sakte hain (browser_
+     * read) — eval() khud kataar nahi leta, kyunki
+     * clickAndWait kataar ke andar se hi eval bulata hai
+     * aur Mutex dobara nahi khulta (deadlock hota).
+     */
+    suspend fun <T> navLocked(block: suspend () -> T): T =
+        navMutex.withLock { block() }
 
     /**
      * Browser screen kholo aur page load ka intezaar karo.
@@ -194,7 +262,7 @@ object BrowserBridge {
         navMutex.withLock {
             val host = UrlGuard.parseHttp(url)?.host
                 .orEmpty().lowercase().trimEnd('.')
-            val waiter = CompletableDeferred<Boolean>()
+            val waiter = LoadWaiter()
             loadWaiter = waiter
             // Kataav/seema par open laut jaye aur main
             // thread wala loadUrl uske baad chale toh
@@ -217,6 +285,11 @@ object BrowserBridge {
                             // anumati utha sakta tha ya nayi
                             // notePageHost safai use mita deti.
                             noteApprovedHost(host)
+                            // Initiated loadUrl se theek
+                            // pehle, main thread par: isse
+                            // pehle khatam hua purana load
+                            // waiter pura nahi karega.
+                            waiter.initiated = true
                             existing.loadUrl(url)
                         } catch (ignored: Throwable) {
                             // Load shuru hi nahi hua —
@@ -224,14 +297,18 @@ object BrowserBridge {
                             if (pendingHost == host) {
                                 pendingHost = ""
                             }
-                            waiter.complete(false)
+                            waiter.done.complete(false)
                         }
                     }
                     withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-                        waiter.await()
+                        waiter.done.await()
                     }
                     return@withLock describe()
                 }
+                // Nayi screen: purana page hai hi nahi jo
+                // der se load-puri bhej sake, isliye
+                // initiated yahin se hai.
+                waiter.initiated = true
                 noteApprovedHost(host)
                 try {
                     val intent = Intent(
@@ -255,7 +332,7 @@ object BrowserBridge {
                         "App saamne ho tabhi browser khul sakta hai."
                 }
                 val loaded = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-                    waiter.await()
+                    waiter.done.await()
                 }
                 if (!isOpen()) {
                     return@withLock "Browser screen nahi khuli (Android ne peeche se kholna roka hoga). " +
@@ -341,9 +418,13 @@ object BrowserBridge {
     suspend fun clickAndWait(js: String): String? =
         navMutex.withLock {
             val before = currentUrl
-            val waiter = CompletableDeferred<Boolean>()
+            val waiter = LoadWaiter()
             loadWaiter = waiter
             try {
+                // Click JS chalne se pehle initiated: click
+                // se shuru hua page hi waiter pura karega,
+                // pehle se chal raha load khatam hokar nahi.
+                waiter.initiated = true
                 val clicked = eval(js)
                 if (clicked == null ||
                     clicked.startsWith("NAHI")
@@ -353,7 +434,7 @@ object BrowserBridge {
                 // Kuch click page nahi badalte (menu khulna
                 // aadi) — chhota intezaar.
                 withTimeoutOrNull(CLICK_LOAD_TIMEOUT_MS) {
-                    waiter.await()
+                    waiter.done.await()
                 }
                 if (currentUrl != before) {
                     PromptFence.strip(clicked) + "\n" +
@@ -371,7 +452,10 @@ object BrowserBridge {
 
     suspend fun goBack(): String = navMutex.withLock {
         val view = webView() ?: return@withLock CLOSED_MSG
-        val waiter = CompletableDeferred<Boolean>()
+        // Peeche wala page about:blank/data: bhi ho sakta
+        // hai — uska start bhi waiter bandhega, warna
+        // blank par wapas jaana poori seema atkega.
+        val waiter = LoadWaiter(allowNonHttpStart = true)
         loadWaiter = waiter
         try {
             var moved = false
@@ -380,6 +464,7 @@ object BrowserBridge {
                 try {
                     if (view.canGoBack()) {
                         moved = true
+                        waiter.initiated = true
                         view.goBack()
                     }
                 } catch (ignored: Throwable) {
@@ -391,7 +476,7 @@ object BrowserBridge {
                 return@withLock "Peeche koi page nahi hai. " +
                     describe()
             }
-            withTimeoutOrNull(LOAD_TIMEOUT_MS) { waiter.await() }
+            withTimeoutOrNull(LOAD_TIMEOUT_MS) { waiter.done.await() }
             describe()
         } finally {
             if (loadWaiter === waiter) loadWaiter = null
@@ -667,11 +752,32 @@ class BrowserReadTool : Tool {
         prepared: PreparedApproval
     ): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
-            return HOST_CHANGED_MSG
-        }
-        val js = """
+        // Navigation kataar ke andar: dusra browser_open/
+        // click/back beech me page badal kar purane page
+        // ka text nahi dega — kataar khulne par host
+        // jaanch badle page par fail-closed rokegi.
+        // Kataar page ke apne redirect ko nahi rok sakti,
+        // isliye asal host jaanch JS ke andar bhi hai:
+        // jaanch aur padhna ek hi pal me, beech me page
+        // dusre host par ghum jaye toh text nahi milega
+        // (pehle Kotlin jaanch ke baad redirect ho jaye
+        // toh naye host ka text purani haan par mil jata
+        // tha). Read JS navigation nahi karta, isliye
+        // kataar ke andar eval se deadlock nahi.
+        return BrowserBridge.navLocked {
+            if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
+                return@navLocked HOST_CHANGED_MSG
+            }
+            val wantHost = prepared.token.orEmpty()
+                .substringBefore("\n").lowercase().trimEnd('.')
+                .removePrefix("[").removeSuffix("]")
+            val js = """
             (function(){
+              var hereHost = (location.hostname || '')
+                .toLowerCase().replace(/\.$/, '')
+                .replace(/^\[|\]$/g, '');
+              if (hereHost !== ${jsQuote(wantHost)})
+                return 'NAHI_HOST_BADAL_GAYA';
               var text = (document.body ? document.body.innerText : '') || '';
               text = text.replace(/\n{3,}/g,'\n\n').slice(0,9000);
               var items = [];
@@ -696,11 +802,19 @@ class BrowserReadTool : Tool {
                      '\n\n'+text+'\n\nCLICK KARNE LAYAK:\n'+items.join('\n');
             })()
         """.trimIndent()
-        // Page ke text me key-aakar rahasya ho sakta hai
-        // (provider dashboard aadi) — model/itihaas tak
-        // jaane se pehle wahi scrub jo chat par lagta hai.
-        return BrowserBridge.eval(js)?.let { SecretGuard.scrub(it) }
-            ?: "Page padh nahi paya (page abhi load ho raha hoga). Thodi der baad phir dekho."
+            // Page ke text me key-aakar rahasya ho sakta hai
+            // (provider dashboard aadi) — model/itihaas tak
+            // jaane se pehle wahi scrub jo chat par lagta hai.
+            val raw = BrowserBridge.eval(js)
+            when {
+                // Sahi page ka jawab hamesha 'PAGE: ' se
+                // shuru hota hai, isliye yeh nishan page ke
+                // text se takra nahi sakta.
+                raw == "NAHI_HOST_BADAL_GAYA" -> HOST_CHANGED_MSG
+                raw != null -> SecretGuard.scrub(raw)
+                else -> "Page padh nahi paya (page abhi load ho raha hoga). Thodi der baad phir dekho."
+            }
+        }
     }
 }
 

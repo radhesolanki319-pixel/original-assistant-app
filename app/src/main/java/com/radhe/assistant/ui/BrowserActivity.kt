@@ -41,6 +41,23 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
+        // Dikhai dene wali screen hi bridge se bandhi ho.
+        // Upar wali copy band hone par neeche wali screen
+        // phir saamne aati thi, par bridge detach ho chuka
+        // hota tha — page dikhta, agent use padh/click
+        // nahi sakta tha aur browser_close bhi bekaar tha.
+        // Pata/naam bhi isi page se taaza karo; anumati
+        // (approvedHost) yaha wapas nahi banti, woh sirf
+        // browser_open ki haan se banti hai.
+        try {
+            webView?.let { view ->
+                BrowserBridge.attach(view)
+                currentInstance = java.lang.ref.WeakReference(this)
+                BrowserBridge.onPageStarted(view.url ?: "")
+                BrowserBridge.noteTitle(view.title ?: "")
+            }
+        } catch (ignored: Throwable) {
+        }
         try {
             webView?.onResume()
         } catch (ignored: Throwable) {
@@ -331,23 +348,51 @@ class BrowserActivity : Activity() {
             root.addView(view)
             setContentView(root)
 
-            BrowserBridge.attach(view)
-            currentInstance = java.lang.ref.WeakReference(this)
-
-            val url = intent?.getStringExtra(EXTRA_URL).orEmpty()
-            val parsed = UrlGuard.parseHttp(url)
-            if (parsed != null) {
-                BrowserBridge.noteApprovedHost(parsed.host.orEmpty())
-                view.loadUrl(url)
-            } else {
-                view.loadUrl("about:blank")
-            }
+            loadIntentUrl(intent)
         } catch (error: Throwable) {
             CrashRecorder.record(this, "BrowserActivity.onCreate", error)
             try {
                 finish()
             } catch (ignored: Throwable) {
             }
+        }
+    }
+
+    /**
+     * singleTask: browser pehle se khula ho aur naya
+     * browser_open intent aaye (bridge kata ho tabhi
+     * intent banta hai) toh nayi copy stack nahi hoti,
+     * yahi screen saamne aakar naya pata kholti hai.
+     * Pehle onNewIntent tha hi nahi aur standard mode
+     * me dusri copy ban jaati thi.
+     */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        try {
+            setIntent(intent)
+            loadIntentUrl(intent)
+        } catch (error: Throwable) {
+            CrashRecorder.record(this, "BrowserActivity.onNewIntent", error)
+            try {
+                finish()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** Bridge is screen se bandho aur intent wala pata kholo. */
+    private fun loadIntentUrl(source: Intent?) {
+        val view = webView ?: return
+        BrowserBridge.attach(view)
+        currentInstance = java.lang.ref.WeakReference(this)
+
+        val url = source?.getStringExtra(EXTRA_URL).orEmpty()
+        val parsed = UrlGuard.parseHttp(url)
+        if (parsed != null) {
+            BrowserBridge.noteApprovedHost(parsed.host.orEmpty())
+            view.loadUrl(url)
+        } else {
+            view.loadUrl("about:blank")
         }
     }
 

@@ -13016,3 +13016,105 @@ anumati local na khule, chat+MCP ek saath
 browser kaam par waiter na atke. Yeh §257-§279
 fix agle bade build me jayenge; push/APK main
 agent ki haan se.
+
+## 280. Browser waiter/eval bandhan + BrowserActivity singleTask (2026-12-17 04:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne §279 bache browser point
+sabit karke theek kiye.
+
+- **Waiter galat page par pura:** onPageFinished/
+  onNavigationBlocked bina shart waiter pura kar
+  dete the — purane page ki load-puri naye open
+  ke waiter ko pura karke purane page ka describe
+  de sakti thi, waiter saaf bhi ho jata tha. Ab
+  LoadWaiter initiated+started dono shart:
+  initiated main thread par loadUrl/goBack se
+  theek pehle, started initiated ke baad ke
+  http/https onPageStarted par (back ke liye
+  blank/data bhi). Stale load-puri waiter chhuti
+  nahi. Host se sakht bandhan jaan-bujh kar nahi
+  (cross-host redirect me sahi page par 30s atak
+  sakta tha). Seema: onPageFinished bina
+  onPageStarted aaye toh seema (30s/8s) tak ruk
+  kar asal page ka describe — fail-closed.
+- **awaitLoad dead code hataya:** private, koi
+  caller nahi, loadWaiter overwrite karta tha.
+- **browser_read eval bandhan:** host jaanch ke
+  baad bina kataar eval tha — dusra navigation
+  ya page redirect (TOCTOU) badle host ka text
+  purani haan par de sakta tha. Ab read navMutex
+  kataar me, host jaanch kataar ke andar, aur JS
+  khud location.hostname token wale host se
+  milata hai, na mile toh HOST_CHANGED_MSG.
+  eval() ke andar mutex nahi (clickAndWait kataar
+  se bulata hai, deadlock hota). Prepare/type/
+  scroll/discard jaanch kar bahar rakhe (pin
+  fail-closed / kataar 30s atkati). Vyavhaar:
+  about:blank/data page par read ab khaali text
+  ki jagah HOST_CHANGED_MSG — fail-closed.
+- **about:blank par approvedHost:** anumati bina
+  seema atki rehti thi (§279 stale-whitelist ki
+  jaat). Bridge onPageStarted me blank par
+  approved+pending dono saaf. Seema: open ke
+  beech blank ghum jaye toh nayi anumati lagegi.
+- **BrowserActivity singleTask:** aam haal me
+  dusra open intent bhejta hi nahi (usi WebView
+  par loadUrl), par bridge kata ho aur activity
+  record me ho (der se bani screen, rotation,
+  process-death) toh dusri copy stack hoti thi;
+  upar wali band hone par bridge pura saaf,
+  neeche wali screen dikhti par agent padh/click
+  nahi sakta tha, agla open teesri copy. Ab
+  launchMode singleTask + onNewIntent (onCreate
+  wala hi load raasta, saajha loadIntentUrl) +
+  onResume re-attach (approvedHost wapas nahi
+  banta, fail-closed). Seema: bridge-kate edge
+  me browser ke upar ki in-app screen band hokar
+  browser saamne aayega; rotation par intent
+  wala pata reload, history nahi bachta
+  (configChanges alag faisla); browser Jenna ke
+  neeche ho toh open page peeche load karta hai,
+  screen saamne nahi laata (purana haal).
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 986 classes,
+sirf purani warnings (main agent ne poora tree
+dobara compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye):
+onNavigationBlocked ke paas URL nahi (initiated
+ke baad unrelated rok waiter jaldi pura kar
+sakti hai, describe asal page ka hi),
+browser peeche ho toh open screen saamne nahi
+laata, rotation history/configChanges (faisla),
+terminal thread-start fail gate (design),
+element-level kharab entry chup (jaan-bujh kar
+pattern), session Room DB kharab par Android
+default handler chup-chaap mita sakta hai
+(design faisla), web/file/browser + MCP remote
+natija bandhi me nahi (bada badlav, faisla),
+cron claim ke baad process maut par khabar
+(design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla),
+signing chaabi public repo (user faisla),
+screen session+overlay (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali url/
+model par login alternate (design), query/
+fragment wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — browser khula rakh kar dusra
+browser_open wahi screen par naya page laaye,
+BAND ek baar me chat par wapas, rotation ke
+baad read/close chale, purane page ki load-puri
+galat describe na de. Yeh §257-§280 fix agle
+bade build me jayenge; push/APK main agent ki
+haan se.
