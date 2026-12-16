@@ -1589,9 +1589,24 @@ class AssistantAgent(
         } catch (ignored: Throwable) {
             null
         } ?: return "Tool '$name' abhi uplabdh nahi hai."
+        var prepared: com.radhe.assistant.tools.PreparedApproval? =
+            null
+        // Taiyaari ki safai (browser pin/screen pin) har
+        // raaste par: abort, na, kataav, fail, aur run ke
+        // baad bhi (run beech me ruke toh pin atka rehta
+        // tha — purani taiyaari baad me galat jagah lag
+        // sakti thi). Safai do baar chale toh bhi surakshit
+        // hai: pin ek baar ka hota hai, dusri baar khaali.
+        suspend fun discardQuietly() {
+            val prep = prepared ?: return
+            try {
+                tool.discardPrepared(prep)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+            }
+        }
         try {
-            var prepared: com.radhe.assistant.tools.PreparedApproval? =
-                null
             if (tool.needsApproval) {
                 if (!ApprovalGate.canRequest()) {
                     return "User ne anumati nahi di, isliye " +
@@ -1602,21 +1617,40 @@ class AssistantAgent(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (ignored: Throwable) {
-                    com.radhe.assistant.tools.PreparedApproval(
-                        dialogDetail = name
-                    )
+                    // Taiyaari gir gayi — asal baat (manzil/
+                    // text/app) dabbe me dikhi hi nahi. Sirf
+                    // tool-naam dikha kar haan lena jhoothi
+                    // anumati hai, aur purana atka pin us
+                    // haan par chal bhi sakta tha. Dabba
+                    // khulta hi nahi, kaam rukta hai; aadhi
+                    // taiyaari (pin) saaf karke imaandar
+                    // wajah wapas.
+                    try {
+                        tool.discardPrepared(
+                            com.radhe.assistant.tools
+                                .PreparedApproval(
+                                    dialogDetail = name
+                                )
+                        )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (ignored2: Throwable) {
+                    }
+                    return "Kaam ki asal baat anumati dabbe " +
+                        "ke liye taiyaar nahi ho payi, isliye " +
+                        "yeh kaam nahi hua. Dobara koshish karo."
                 }
                 prepared = prep
-                prep.abortResult?.let { return it }
+                prep.abortResult?.let {
+                    discardQuietly()
+                    return it
+                }
                 onStatus("tumhari haan ka intezaar hai…")
                 val allowed = ApprovalGate.request(
                         "Permission needed", prep.dialogDetail, toolKey = if (tool.rememberApproval) name else null
                     )
                 if (!allowed) {
-                    try {
-                        tool.discardPrepared(prep)
-                    } catch (ignored: Throwable) {
-                    }
+                    discardQuietly()
                     // Na par summary wapas nahi: usme page
                     // ki pehchan ho sakti hai.
                     return prep.denialDetail
@@ -1628,6 +1662,10 @@ class AssistantAgent(
             } else {
                 tool.run(argsJson)
             }
+            // Run pura — bachi taiyaari (pin) saaf. Run
+            // beech me ruka ho (browser band, text seema)
+            // toh pin yahin khatam, atka nahi rehta.
+            discardQuietly()
             // Khaali natija khaali content bankar jata tha —
             // sakht server 400 de sakta tha aur model ko
             // pata bhi nahi chalta tha kaam hua ya nahi
@@ -1642,8 +1680,13 @@ class AssistantAgent(
                 result
             }
         } catch (error: CancellationException) {
+            // Kataav me bhi safai — dabba khula ho ya run
+            // beech me kata ho, pin atka nahi rahega.
+            // NonCancellable bina discard khud kat jata.
+            withContext(NonCancellable) { discardQuietly() }
             throw error
         } catch (error: Throwable) {
+            discardQuietly()
             return "Tool '$name' fail hua: " +
                 CrashRecorder.cleanMessage(error.message)
                     .ifBlank { error.javaClass.simpleName }

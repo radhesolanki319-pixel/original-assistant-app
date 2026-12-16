@@ -10912,3 +10912,60 @@ key grep 0 hits. Settings me Google Gemini key khana +
 provider/model/key override nahi hota (code jaanch §241).
 Phone proof baki: login pura hona, bina key jawab,
 chhota natural jawab, tool kaam, logout.
+
+## 251. Anumati taiyaari fallback + video cancel + process kill pushti (2026-12-16 16:03 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do fix agent
+lagaye, pakke bug code se jaanch kar theek kiye.
+§250 ke bache non-user-faisla point band.
+
+- **Naam-wala anumati dabba band (sabse gambhir):**
+  browser/screen taiyaari (prepareApproval) girne par
+  agent/subagent catch sirf tool-naam wala dabba bana
+  deta tha — user asal manzil/text dekhe bina haan
+  dabata aur kaam chal padta tha (§250 ka Tool.kt
+  jaal yahi se bypass). Ab taiyaari gire toh dabba
+  khulta hi nahi, aadhi taiyaari (pin) saaf, imaandar
+  wajah wapas. Wahi chhed MCP server darwaze me bhi
+  band. discardPrepared har raaste par (abort/na/run-
+  ke-baad/fail/kataav NonCancellable) — pin 240s
+  atka nahi rahega. Browser/screen prepareApproval
+  ab exception phenkta hi nahi (pin saaf + abort),
+  HostPin/AppPin purana pin pehle saaf karte hain.
+- **Video cancel asal:** call/download blocking the —
+  turn rukne par bhi 300s tak chalte, cancel ke baad
+  bhi file ban sakti thi. Ab suspend + invokeOnCompletion
+  par OkHttp call band, har chunk/rename se pehle
+  ensureActive, cancel par .part saaf. Providers ke
+  paancho execute() raaste pehle se sahi mile.
+- **Video lastError race band:** saajha field hata,
+  per-call natija apni wajah laata hai; khaali body
+  par purani wajah dohra nahi jati.
+- **Process kill pushti:** SIGKILL bhej kar "rok diya"
+  ka jhootha daawa band. Bachcho ki pehchan (pid+
+  starttime) pehle snapshot, kill ke baad /proc se
+  pushti (zombie mara, pid-dohra begunah nahi gina),
+  na mare toh ek aur koshish, phir imaandar "abhi
+  zinda hai" + entry suchi me. Foreground terminal
+  timeout par bhi wahi pushti.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars + guava)
+compile — exit 0, error 0, 625 classes, sirf purani
+warnings. Saaf key grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): JS sandbox
+WebSocket/CSP (phone test), reply() chhoti race khidki
+(design faisla), signing chaabi public repo (user
+faisla), screen session+overlay design (user faisla
++ phone proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§251 fix agle bade
+build me jayenge.

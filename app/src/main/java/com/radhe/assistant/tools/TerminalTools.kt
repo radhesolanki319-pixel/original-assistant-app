@@ -175,6 +175,12 @@ class TerminalRunTool(context: Context) : Tool {
         }
         if (timedOut) killQuietly(process)
         ProcessTreeKill.killRemembered(remembered)
+        // Pushti: "rok diya" tabhi jab asal me mara ho.
+        // Aam haal me pehli jaanch me hi pakka ho jata
+        // hai; intezaar sirf atke process par lagta hai.
+        val verifiedDead = ProcessTreeKill.awaitDead(
+            process, remembered, 1_500L
+        )
         try {
             reader.join(2000L)
         } catch (ignored: Throwable) {
@@ -186,10 +192,22 @@ class TerminalRunTool(context: Context) : Tool {
         } else {
             text
         }
+        val aliveNote = if (verifiedDead) {
+            ""
+        } else {
+            "\n[Note: rokne ki koshish ke baad bhi process " +
+                "ya uske bachche zinda lag rahe hain — kaam " +
+                "puri tarah ruka nahi hai.]"
+        }
         return when {
-            timedOut ->
+            timedOut && verifiedDead ->
                 "Command $timeoutSec second me pura nahi hua, rok diya " +
                     "gaya.\n" + shown.ifBlank { "(koi output nahi aaya)" }
+            timedOut ->
+                "Command $timeoutSec second me pura nahi hua, rokne " +
+                    "ki koshish ki.\n" +
+                    shown.ifBlank { "(koi output nahi aaya)" } +
+                    aliveNote
             else -> {
                 val code = try {
                     process.exitValue()
@@ -197,7 +215,8 @@ class TerminalRunTool(context: Context) : Tool {
                     -1
                 }
                 "Exit code: $code\n" +
-                    shown.ifBlank { "(koi output nahi aaya)" }
+                    shown.ifBlank { "(koi output nahi aaya)" } +
+                    aliveNote
             }
         }
     }
@@ -328,6 +347,70 @@ internal object ProcessTreeKill {
             try {
                 android.os.Process.killProcess(pid)
             } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Yaad wala bachcha asal me zinda hai kya: pid +
+     * shuru-samay dono milein aur haal zombie (Z) / mara
+     * (X) na ho. Zombie mar chuka hai, sirf katai baki
+     * hai — use zinda kehna jhooth hoga, aur pid kisi
+     * naye process ko mila ho toh shuru-samay nahi milega.
+     */
+    fun rememberedAlive(remembered: Map<Int, Long>): List<Int> {
+        val ownPid = android.os.Process.myPid()
+        return remembered.entries.mapNotNull { (pid, started) ->
+            if (pid <= 1 || pid == ownPid) return@mapNotNull null
+            val stat = try {
+                java.io.File("/proc/$pid/stat")
+                    .readText(Charsets.UTF_8)
+            } catch (ignored: Throwable) {
+                return@mapNotNull null
+            }
+            val fields = stat.substringAfterLast(')').trim()
+                .split(Regex("\\s+"))
+            val state = fields.getOrNull(0)
+            val start = fields.getOrNull(19)?.toLongOrNull()
+            if (start == started && state != "Z" && state != "X") {
+                pid
+            } else {
+                null
+            }
+        }
+    }
+
+    /**
+     * Kill ke baad pushti: shell aur yaad wale bachche
+     * asal me mare ya nahi. Thodi der (seema-band) ruk
+     * kar jaancho; aam SIGKILL par pehli jaanch me hi
+     * mara milta hai, intezaar sirf atke process par
+     * lagta hai. true = sab mare, pakka.
+     */
+    fun awaitDead(
+        process: Process,
+        remembered: Map<Int, Long>,
+        timeoutMs: Long
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val shellAlive = try {
+                process.isAlive
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!shellAlive &&
+                rememberedAlive(remembered).isEmpty()
+            ) {
+                return true
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return false
+            }
+            try {
+                Thread.sleep(50L)
+            } catch (ignored: Throwable) {
+                return false
             }
         }
     }
@@ -471,6 +554,8 @@ object ProcessRegistry {
     private val entries = LinkedHashMap<Int, Entry>()
     private var nextId = 1
     const val MAX_BACKGROUND_MINUTES = 30
+    // Kill ke baad marne ki pushti ka intezaar (har koshish).
+    private const val KILL_VERIFY_MS = 1_500L
     private const val MAX_RUNNING = 5
     private const val MAX_KEPT = 10
     private const val MAX_OUTPUT_CHARS = 12_000
@@ -625,16 +710,65 @@ object ProcessRegistry {
             entry.command
     }
 
-    @Synchronized
     fun kill(id: Int): String {
-        val entry = entries[id]
+        // Taala sirf entry uthane tak: pushti ka intezaar
+        // taale ke andar rakha toh process_list/output
+        // bhi usi der tak atke rehte.
+        val entry = synchronized(this) { entries[id] }
             ?: return "Id $id wala kaam nahi mila. process_list dekho."
         if (!entry.process.isAlive) {
             return "Kaam #${entry.id} pehle se pura hai " +
                 "(exit code ${entry.exitCode ?: "?"})."
         }
+        // Pehle bachcho ki pehchan yaad karo: shell marne
+        // ke baad bachche naye malik ke ho jate hain aur
+        // ped se kho jate hain — bina pehchan ke pushti
+        // bhi nahi hogi aur bache hue bhi nahi marenge.
+        val remembered =
+            ProcessTreeKill.snapshotDescendants(entry.process)
         ProcessTreeKill.kill(entry.process)
-        return "Kaam #${entry.id} rok diya gaya."
+        ProcessTreeKill.killRemembered(remembered)
+        if (ProcessTreeKill.awaitDead(
+                entry.process, remembered, KILL_VERIFY_MS
+            )
+        ) {
+            return "Kaam #${entry.id} rok diya gaya."
+        }
+        // Ek aur koshish: pehle chakkar ke baad khade hue
+        // naye bachche is baar pakde jayenge.
+        val rememberedAgain = remembered +
+            ProcessTreeKill.snapshotDescendants(entry.process)
+        ProcessTreeKill.kill(entry.process)
+        ProcessTreeKill.killRemembered(rememberedAgain)
+        if (ProcessTreeKill.awaitDead(
+                entry.process, rememberedAgain, KILL_VERIFY_MS
+            )
+        ) {
+            return "Kaam #${entry.id} rok diya gaya."
+        }
+        // Imaandar natija: jhootha "rok diya" nahi.
+        // Entry suchi me rehti hai, haal waisa hi dikhega.
+        val shellAlive = try {
+            entry.process.isAlive
+        } catch (ignored: Throwable) {
+            false
+        }
+        val aliveChildren =
+            ProcessTreeKill.rememberedAlive(rememberedAgain)
+        // Seema ke turant baad mar gaya ho toh wahi sach.
+        if (!shellAlive && aliveChildren.isEmpty()) {
+            return "Kaam #${entry.id} rok diya gaya."
+        }
+        val who = when {
+            shellAlive && aliveChildren.isNotEmpty() ->
+                "shell aur ${aliveChildren.size} bachche"
+            shellAlive -> "shell"
+            else -> "${aliveChildren.size} bachche"
+        }
+        return "Kaam #${entry.id} rokne ki koshish ki, par " +
+            "$who abhi zinda hai — kaam ruka nahi hai. " +
+            "process_list se haal dekho; thodi der baad " +
+            "process_kill phir aazmao."
     }
 
     /** Pure hue purane kaam hatao — suchi phoolti nahi. */
@@ -682,6 +816,10 @@ class ProcessKillTool : Tool {
     }
     override suspend fun run(argsJson: String): String {
         val id = ToolArgs.int(ToolArgs.parse(argsJson), "id", -1)
-        return ProcessRegistry.kill(id)
+        // Kill me marne ki pushti ka seema-band intezaar
+        // hai — woh IO par, bulane wale thread par nahi.
+        return withContext(Dispatchers.IO) {
+            ProcessRegistry.kill(id)
+        }
     }
 }

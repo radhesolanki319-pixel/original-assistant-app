@@ -191,9 +191,14 @@ object McpServerEndpoint {
                         } catch (error: CancellationException) {
                             throw error
                         } catch (ignored: Throwable) {
-                            com.radhe.assistant.tools.PreparedApproval(
-                                dialogDetail = name
-                            )
+                            // Taiyaari giri toh sirf naam wala
+                            // dabba kabhi nahi — bina asal baat
+                            // dekhe haan nahi hogi. Kaam rukta
+                            // hai, imaandar wajah jati hai.
+                            return@runBlocking ("Kaam ki asal baat " +
+                                "anumati dabbe ke liye taiyaar " +
+                                "nahi ho payi, isliye kaam nahi " +
+                                "kiya. Dobara koshish karo.") to true
                         }
                         prepared = prep
                         prep.abortResult?.let {

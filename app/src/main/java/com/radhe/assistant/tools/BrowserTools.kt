@@ -7,7 +7,10 @@ import android.os.Looper
 import android.webkit.WebView
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.ui.BrowserActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.lang.ref.WeakReference
@@ -311,9 +314,17 @@ private class HostPin {
     // chal rahi hon toh ek ki haan dusre kaam par nahi
     // lagegi.
     fun capture(argsJson: String): String {
+        // Pehle purana pin saaf: host padhte-padhte galti
+        // aaye toh purana pin atka na rahe — wahi purani
+        // haan baad me galat jagah lag sakti thi.
+        pinned = null
         val host = currentPageHost()
         pinned = host to argsJson.hashCode()
         return host
+    }
+
+    fun clear() {
+        pinned = null
     }
 
     fun consumeMatchesCurrent(argsJson: String): Boolean {
@@ -485,6 +496,14 @@ class BrowserReadTool : Tool {
         "Khule browser page ka text padhu?\n\nPage: " +
             hostPin.capture(argsJson)
 
+    // Na/abort/kataav par pin saaf — pehle discardPrepared
+    // tha hi nahi, pin atka rehta tha.
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        hostPin.clear()
+    }
+
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
         if (!hostPin.consumeMatchesCurrent(argsJson)) return HOST_CHANGED_MSG
@@ -599,6 +618,16 @@ private const val PREFLIGHT_FAIL =
     "NAHI: page ki asal manzil jaanch nahi paya (page load " +
         "ho raha hoga ya browser peeche hai). Browser saamne " +
         "laakar browser_read se dekho, phir koshish karo."
+// Taiyaari bante-bante gir jaye toh dabba khulta hi
+// nahi — asal manzil user ne dekhi hi nahi, sirf
+// tool-naam par haan jhoothi anumati hai. prepareApproval
+// kabhi exception nahi phenkega (kataav chhod kar),
+// taaki koi bhi bulane wala (chat/subagent/MCP) naam-
+// wale dabbe par na gir sake.
+private const val PREPARE_FAIL_MSG =
+    "Kaam ki asal baat anumati dabbe ke liye taiyaar " +
+        "nahi ho payi, isliye yeh kaam nahi hua. " +
+        "Dobara koshish karo."
 private const val PIN_GONE_MSG =
     "NAHI: anumati ke beech page badal gaya, isliye purani " +
         "haan yahan nahi chalegi. browser_read se naya page " +
@@ -621,6 +650,18 @@ class BrowserClickTool : Tool {
     }
 
     override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        prepareClickApproval(argsJson)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name, abortResult = PREPARE_FAIL_MSG
+        )
+    }
+
+    private suspend fun prepareClickApproval(
         argsJson: String
     ): PreparedApproval {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
@@ -693,8 +734,22 @@ class BrowserClickTool : Tool {
               });
             })()
         """.trimIndent()
-        val raw = BrowserBridge.eval(js, timeoutMs = 4_000)
-            ?: return PreparedApproval(
+        // Kataav (turn ruka) eval ke beech aaye toh pin
+        // page par ban chuka ho sakta hai aur token yahin
+        // kho jata tha — pin 240s atka rehta tha. Kataav
+        // par pehle pin saaf, phir kataav aage.
+        val raw = try {
+            BrowserBridge.eval(js, timeoutMs = 4_000)
+        } catch (error: CancellationException) {
+            withContext(NonCancellable) {
+                discardPrepared(
+                    PreparedApproval(
+                        dialogDetail = "", token = token
+                    )
+                )
+            }
+            throw error
+        } ?: return PreparedApproval(
                 dialogDetail = approvalSummary(argsJson),
                 abortResult = PREFLIGHT_FAIL,
                 // Pin page par ban chuka ho sakta hai — token
@@ -828,6 +883,18 @@ class BrowserTypeTool : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
+    ): PreparedApproval = try {
+        prepareTypeApproval(argsJson)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name, abortResult = PREPARE_FAIL_MSG
+        )
+    }
+
+    private suspend fun prepareTypeApproval(
+        argsJson: String
     ): PreparedApproval {
         val args = ToolArgs.parse(argsJson)
         val field = ToolArgs.string(args, "field").trim()
@@ -885,8 +952,22 @@ class BrowserTypeTool : Tool {
               });
             })()
         """.trimIndent()
-        val raw = BrowserBridge.eval(js, timeoutMs = 4_000)
-            ?: return PreparedApproval(
+        // Kataav (turn ruka) eval ke beech aaye toh pin
+        // page par ban chuka ho sakta hai aur token yahin
+        // kho jata tha — pin 240s atka rehta tha. Kataav
+        // par pehle pin saaf, phir kataav aage.
+        val raw = try {
+            BrowserBridge.eval(js, timeoutMs = 4_000)
+        } catch (error: CancellationException) {
+            withContext(NonCancellable) {
+                discardPrepared(
+                    PreparedApproval(
+                        dialogDetail = "", token = token
+                    )
+                )
+            }
+            throw error
+        } ?: return PreparedApproval(
                 dialogDetail = approvalSummary(argsJson),
                 abortResult = PREFLIGHT_FAIL,
                 // Pin page par ban chuka ho sakta hai — token
@@ -1116,14 +1197,34 @@ class BrowserBackTool : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval = if (!BrowserBridge.isOpen()) {
-        // Browser band hai toh dabba kholna jhoothi anumati hai.
+    ): PreparedApproval = try {
+        if (!BrowserBridge.isOpen()) {
+            // Browser band hai toh dabba kholna jhoothi
+            // anumati hai. Pin bhi saaf — band haal me
+            // summary pin bandh deta tha.
+            hostPin.clear()
+            PreparedApproval(
+                dialogDetail = "",
+                abortResult = BrowserBridge.CLOSED_MSG
+            )
+        } else {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        hostPin.clear()
         PreparedApproval(
-            dialogDetail = approvalSummary(argsJson),
-            abortResult = BrowserBridge.CLOSED_MSG
+            dialogDetail = name, abortResult = PREPARE_FAIL_MSG
         )
-    } else {
-        PreparedApproval(dialogDetail = approvalSummary(argsJson))
+    }
+
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        hostPin.clear()
     }
 
     override suspend fun run(argsJson: String): String {
@@ -1151,13 +1252,31 @@ class BrowserCloseTool(private val context: Context) : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval = if (!BrowserBridge.isOpen()) {
+    ): PreparedApproval = try {
+        if (!BrowserBridge.isOpen()) {
+            hostPin.clear()
+            PreparedApproval(
+                dialogDetail = "",
+                abortResult = BrowserBridge.CLOSED_MSG
+            )
+        } else {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        hostPin.clear()
         PreparedApproval(
-            dialogDetail = approvalSummary(argsJson),
-            abortResult = BrowserBridge.CLOSED_MSG
+            dialogDetail = name, abortResult = PREPARE_FAIL_MSG
         )
-    } else {
-        PreparedApproval(dialogDetail = approvalSummary(argsJson))
+    }
+
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        hostPin.clear()
     }
 
     override suspend fun run(argsJson: String): String {

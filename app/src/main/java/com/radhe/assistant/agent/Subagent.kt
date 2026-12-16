@@ -18,6 +18,8 @@ import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -286,9 +288,21 @@ class DelegateTaskTool(
     ): String {
         val tool = tools.firstOrNull { it.name == name }
             ?: return "Tool '$name' subagent ke liye uplabdh nahi hai."
+        var prepared: com.radhe.assistant.tools.PreparedApproval? =
+            null
+        // Taiyaari ki safai har raaste par (main loop
+        // wala hi jaal): abort, na, kataav, fail, run
+        // ke baad bhi — pin atka nahi rehta.
+        suspend fun discardQuietly() {
+            val prep = prepared ?: return
+            try {
+                tool.discardPrepared(prep)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+            }
+        }
         return try {
-            var prepared: com.radhe.assistant.tools.PreparedApproval? =
-                null
             if (tool.needsApproval) {
                 if (!ApprovalGate.canRequest()) {
                     return "User ne anumati nahi di, isliye " +
@@ -299,22 +313,39 @@ class DelegateTaskTool(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (ignored: Throwable) {
-                    com.radhe.assistant.tools.PreparedApproval(
-                        dialogDetail = name
-                    )
+                    // Taiyaari giri — asal baat dabbe me
+                    // dikhi hi nahi, sirf tool-naam par
+                    // haan jhoothi anumati hai (purana
+                    // atka pin us par chal bhi sakta
+                    // tha). Dabba nahi khulega, aadhi
+                    // taiyaari saaf, imaandar wajah wapas.
+                    try {
+                        tool.discardPrepared(
+                            com.radhe.assistant.tools
+                                .PreparedApproval(
+                                    dialogDetail = name
+                                )
+                        )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (ignored2: Throwable) {
+                    }
+                    return "Kaam ki asal baat anumati dabbe " +
+                        "ke liye taiyaar nahi ho payi, isliye " +
+                        "yeh kaam nahi hua. Dobara koshish karo."
                 }
                 prepared = prep
-                prep.abortResult?.let { return it }
+                prep.abortResult?.let {
+                    discardQuietly()
+                    return it
+                }
                 if (!ApprovalGate.request(
                         "Anumati chahiye (subagent)",
                         prep.dialogDetail,
                         toolKey = if (tool.rememberApproval) name else null
                     )
                 ) {
-                    try {
-                        tool.discardPrepared(prep)
-                    } catch (ignored: Throwable) {
-                    }
+                    discardQuietly()
                     return prep.denialDetail
                 }
             }
@@ -323,6 +354,7 @@ class DelegateTaskTool(
             } else {
                 tool.run(argsJson)
             }
+            discardQuietly()
             // Khaali natija khaali content nahi banega;
             // kata natija nishan ke saath (main loop wala
             // hi jaal — aadha natija pura na lage).
@@ -339,8 +371,12 @@ class DelegateTaskTool(
                 out
             }
         } catch (error: CancellationException) {
+            // Kataav me bhi safai (NonCancellable bina
+            // discard khud kat jata) — pin atka nahi.
+            withContext(NonCancellable) { discardQuietly() }
             throw error
         } catch (error: Throwable) {
+            discardQuietly()
             "Tool '$name' fail hua: " +
                 CrashRecorder.cleanMessage(error.message)
                     .ifBlank { error.javaClass.simpleName }

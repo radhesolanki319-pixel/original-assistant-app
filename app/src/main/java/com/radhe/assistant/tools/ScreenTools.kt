@@ -1,6 +1,7 @@
 package com.radhe.assistant.tools
 
 import com.radhe.assistant.accessibility.ScreenControlService
+import kotlinx.coroutines.CancellationException
 
 /**
  * Screen control tools (computer_use) — user ki chalu ki hui
@@ -37,6 +38,10 @@ private class AppPin {
 
     /** Dabbe ke liye asal app wali line, aur pin bandh gaya. */
     fun capture(argsJson: String): String {
+        // Pehle purana pin saaf: app pehchante-pehchante
+        // galti aaye toh purana pin atka na rahe — wahi
+        // purani haan baad me galat jagah lag sakti thi.
+        pinned = null
         val service = serviceOrNull()
         if (service == null) {
             pinned = null
@@ -68,6 +73,11 @@ private class AppPin {
 }
 
 private const val OWN_PACKAGE = "com.radhe.assistant"
+
+private const val PREPARE_FAIL_MSG =
+    "Kaam ki asal baat anumati dabbe ke liye taiyaar " +
+        "nahi ho payi, isliye yeh kaam nahi hua. " +
+        "Dobara koshish karo."
 
 /**
  * Dabba khulne se pehle ki jaanch: seva band / app anjaan /
@@ -115,16 +125,25 @@ class ScreenReadTool : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval {
+    ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
             appPin.clear()
-            return PreparedApproval(
+            PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
+        } else {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
         }
-        return PreparedApproval(
-            dialogDetail = approvalSummary(argsJson)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        appPin.clear()
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = PREPARE_FAIL_MSG
         )
     }
 
@@ -174,16 +193,25 @@ class ScreenTapTool : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval {
+    ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
             appPin.clear()
-            return PreparedApproval(
+            PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
+        } else {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
         }
-        return PreparedApproval(
-            dialogDetail = approvalSummary(argsJson)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        appPin.clear()
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = PREPARE_FAIL_MSG
         )
     }
 
@@ -249,16 +277,25 @@ class ScreenTypeTool : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval {
+    ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
             appPin.clear()
-            return PreparedApproval(
+            PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
+        } else {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
         }
-        return PreparedApproval(
-            dialogDetail = approvalSummary(argsJson)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        appPin.clear()
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = PREPARE_FAIL_MSG
         )
     }
 
@@ -304,16 +341,25 @@ class ScreenScrollTool : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval {
+    ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
             appPin.clear()
-            return PreparedApproval(
+            PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
+        } else {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
         }
-        return PreparedApproval(
-            dialogDetail = approvalSummary(argsJson)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        appPin.clear()
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = PREPARE_FAIL_MSG
         )
     }
 
@@ -352,16 +398,25 @@ class ScreenGlobalTool : Tool {
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval {
+    ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = true)
         if (abort != null) {
             appPin.clear()
-            return PreparedApproval(
+            PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
+        } else {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
         }
-        return PreparedApproval(
-            dialogDetail = approvalSummary(argsJson)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        appPin.clear()
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = PREPARE_FAIL_MSG
         )
     }
 

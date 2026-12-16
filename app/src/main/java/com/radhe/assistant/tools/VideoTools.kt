@@ -14,6 +14,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -139,8 +140,10 @@ class VideoGenerateTool(
                     .put("size", size)
                     .toString()
                     .toRequestBody("application/json".toMediaType())
-                val created = call(base, snap.apiKey, "/videos", body)
-                    ?: return@withContext lastError
+                val createdOutcome =
+                    call(base, snap.apiKey, "/videos", body)
+                val created = createdOutcome.json
+                    ?: return@withContext createdOutcome.error
                 val id = created.optString("id").trim()
                 if (id.isEmpty()) {
                     return@withContext "Server ne video id nahi di: " +
@@ -173,9 +176,11 @@ class VideoGenerateTool(
                     delay(POLL_MS)
                     waitedMs += POLL_MS
                     currentCoroutineContext().ensureActive()
-                    val polled = call(base, snap.apiKey, "/videos/$id", null)
+                    val polledOutcome =
+                        call(base, snap.apiKey, "/videos/$id", null)
+                    val polled = polledOutcome.json
                         ?: return@withContext "Video ka haal nahi mila " +
-                            "(id: $id): $lastError"
+                            "(id: $id): ${polledOutcome.error}"
                     status = polled.optString("status").trim()
                         .lowercase(Locale.US)
                     if (status == "failed") {
@@ -204,9 +209,14 @@ class VideoGenerateTool(
                             "."
                         }
                 }
-                val file = download(base, snap.apiKey, id)
+                // Turn ruka ho toh taiyaar video bhi
+                // laane nahi jayenge.
+                currentCoroutineContext().ensureActive()
+                val downloadOutcome = download(base, snap.apiKey, id)
+                val file = downloadOutcome.file
                     ?: return@withContext "Video taiyaar tha par " +
-                        "la nahi payi (id: $id): $lastError"
+                        "la nahi payi (id: $id): " +
+                        downloadOutcome.error
                 "Video ban gaya: videos/${file.name} " +
                     "(${file.length() / 1024} KB). play_video se dikha do."
             } catch (error: CancellationException) {
@@ -218,44 +228,92 @@ class VideoGenerateTool(
             }
         }
 
-    @Volatile
-    private var lastError: String = "Server se jawab nahi aaya."
+    /**
+     * Ek call ka apna natija. Pehle wajah saajhe lastError
+     * khane me rehti thi: do video kaam saath chalein toh
+     * ek ki wajah dusre ke jawab me ja sakti thi, aur
+     * kuch raaston par (khaali body) purani wajah hi
+     * dohra jati thi. Ab har call apni wajah laati hai.
+     */
+    private class CallOutcome(
+        val json: JSONObject?,
+        val error: String = "Server se jawab nahi aaya."
+    )
 
-    /** Provider ke apne pate par call; key sirf header me. */
-    private fun call(
+    private class DownloadOutcome(
+        val file: File?,
+        val error: String = "Server se jawab nahi aaya."
+    )
+
+    /**
+     * Provider ke apne pate par call; key sirf header me.
+     * Turn ruke toh blocking execute() bhi band hota hai
+     * (providers wala hi jaal) — pehle cancel ke baad bhi
+     * call callTimeout tak chalti rehti thi aur poll/
+     * download aage badh sakta tha. Cancel network galti
+     * nahi banta, CancellationException waisa hi jata hai.
+     */
+    private suspend fun call(
         base: String,
         apiKey: String,
         path: String,
         body: okhttp3.RequestBody?
-    ): JSONObject? {
+    ): CallOutcome {
         val builder = Request.Builder().url(base + path)
         if (body != null) builder.post(body) else builder.get()
         val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
+        val httpCall = http.newCall(builder.build())
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    try { httpCall.cancel() } catch (ignored: Throwable) {}
+                }
+            }
         return try {
-            http.newCall(builder.build()).execute().use { response ->
+            val outcome = httpCall.execute().use { response ->
                 val text = BoundedRead.text(response.body, 2_000_000)
                 if (!response.isSuccessful) {
                     // Server galti me key ghuma kar aa sakti
                     // hai — rahasya-saaf jaal (tasveer wala hi).
-                    lastError = "Server ne ${response.code} diya: " +
-                        BoundedRead.takeSafe(
-                            CrashRecorder.cleanMessage(text), 300
-                        )
-                    null
+                    CallOutcome(
+                        null,
+                        "Server ne ${response.code} diya: " +
+                            BoundedRead.takeSafe(
+                                CrashRecorder.cleanMessage(text), 300
+                            )
+                    )
                 } else {
-                    JSONObject(text)
+                    CallOutcome(JSONObject(text))
                 }
             }
+            // Jawab aa gaya par turn ruk chuka hai toh
+            // aage poll/download nahi chalega.
+            currentCoroutineContext().ensureActive()
+            outcome
+        } catch (error: CancellationException) {
+            try { httpCall.cancel() } catch (ignored: Throwable) {}
+            throw error
         } catch (error: Throwable) {
-            lastError = CrashRecorder.cleanMessage(error.message)
-                .ifBlank { error.javaClass.simpleName }
-            null
+            // Cancel par call band hokar IOException aata
+            // hai — woh network galti nahi, rukna hai.
+            currentCoroutineContext().ensureActive()
+            CallOutcome(
+                null,
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
+            )
+        } finally {
+            try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
     /** Taiyaar video stream karke file me; seema-band, mp4 pehchan. */
-    private fun download(base: String, apiKey: String, id: String): File? {
+    private suspend fun download(
+        base: String,
+        apiKey: String,
+        id: String
+    ): DownloadOutcome {
         val builder = Request.Builder().url("$base/videos/$id/content").get()
         val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
@@ -263,19 +321,33 @@ class VideoGenerateTool(
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
         val file = File(dir, "vid-$stamp.mp4")
         val part = File(dir, "vid-$stamp.part")
-        return try {
-            http.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    lastError = "Server ne ${response.code} diya."
-                    return null
+        val httpCall = http.newCall(builder.build())
+        // Turn ruke toh download bhi band: blocking read
+        // sirf coroutine cancel se nahi rukta tha.
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    try { httpCall.cancel() } catch (ignored: Throwable) {}
                 }
-                val stream = response.body?.byteStream() ?: return null
+            }
+        return try {
+            httpCall.execute().use { response ->
+                if (!response.isSuccessful) {
+                    return DownloadOutcome(
+                        null, "Server ne ${response.code} diya."
+                    )
+                }
+                val stream = response.body?.byteStream()
+                    ?: return DownloadOutcome(
+                        null, "Server ne khaali jawab diya."
+                    )
                 var total = 0L
                 val head = ByteArray(12)
                 var headRead = 0
                 part.outputStream().use { out ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = stream.read(buffer)
                         if (read < 0) break
                         if (headRead < head.size) {
@@ -285,9 +357,11 @@ class VideoGenerateTool(
                         }
                         total += read
                         if (total > MAX_VIDEO_BYTES) {
-                            lastError = "Video hadd se bada aaya, nahi rakha."
                             part.delete()
-                            return null
+                            return DownloadOutcome(
+                                null,
+                                "Video hadd se bada aaya, nahi rakha."
+                            )
                         }
                         out.write(buffer, 0, read)
                     }
@@ -295,21 +369,33 @@ class VideoGenerateTool(
                 val isMp4 = headRead >= 8 &&
                     String(head, 4, 4, Charsets.US_ASCII) == "ftyp"
                 if (!isMp4 || total == 0L) {
-                    lastError = "Jo aaya woh mp4 video nahi lagta, nahi rakha."
                     part.delete()
-                    return null
+                    return DownloadOutcome(
+                        null,
+                        "Jo aaya woh mp4 video nahi lagta, nahi rakha."
+                    )
                 }
+                // Ruka turn aadha/taiyaar file nahi chhodega.
+                currentCoroutineContext().ensureActive()
                 if (!part.renameTo(file)) {
                     part.copyTo(file, overwrite = true)
                     part.delete()
                 }
-                file
+                DownloadOutcome(file)
             }
         } catch (error: Throwable) {
-            lastError = CrashRecorder.cleanMessage(error.message)
-                .ifBlank { error.javaClass.simpleName }
             try { part.delete() } catch (ignored: Throwable) { }
-            null
+            // Cancel (call band hone ki IOException samet)
+            // galti-wala natija nahi banta, waisa hi upar.
+            currentCoroutineContext().ensureActive()
+            if (error is CancellationException) throw error
+            DownloadOutcome(
+                null,
+                CrashRecorder.cleanMessage(error.message)
+                    .ifBlank { error.javaClass.simpleName }
+            )
+        } finally {
+            try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
