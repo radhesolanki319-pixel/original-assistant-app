@@ -162,8 +162,24 @@ class BrowserActivity : Activity() {
                             }
                             val host = uri.host?.lowercase()
                                 ?.trimEnd('.').orEmpty()
+                            // Chhoot sirf tab jab page asal me
+                            // anumati wale host par hai (tukde
+                            // usi ke hain), ya asal page khud
+                            // pending host par ja raha hai
+                            // (agent ka kholna). Purana public
+                            // page pending host par fetch karke
+                            // chhoot nahi utha sakta.
+                            val pageHost = UrlGuard.parseHttp(
+                                BrowserBridge.currentUrl
+                            )?.host?.lowercase()
+                                ?.trimEnd('.').orEmpty()
                             if (host.isEmpty() ||
-                                host == BrowserBridge.approvedHost
+                                (host == BrowserBridge
+                                    .approvedHost &&
+                                    pageHost == host) ||
+                                (request.isForMainFrame &&
+                                    host == BrowserBridge
+                                        .pendingHost)
                             ) {
                                 return null
                             }
@@ -206,7 +222,8 @@ class BrowserActivity : Activity() {
                                 ?.trimEnd('.').orEmpty()
                             if (host.isNotEmpty() &&
                                 UrlGuard.isLiteralPrivateHost(host) &&
-                                host != BrowserBridge.approvedHost
+                                host != BrowserBridge.approvedHost &&
+                                host != BrowserBridge.pendingHost
                             ) {
                                 view?.stopLoading()
                                 addressView.text =
@@ -285,6 +302,11 @@ class BrowserActivity : Activity() {
                             // user ne browser_open ke dabbe me wahi
                             // host dekh kar haan kahi ho — aur tab
                             // bhi sirf usi host ke andar ghumna hai.
+                            // Pending host yaha chhoot nahi deta:
+                            // agent ka loadUrl is raaste se aata
+                            // hi nahi, page ka JS/tap hi aata hai —
+                            // purana page pending local pate par
+                            // khud ghum kar anumati nahi utha sakta.
                             if (UrlGuard.isLiteralPrivateHost(host) &&
                                 host != BrowserBridge.approvedHost
                             ) {

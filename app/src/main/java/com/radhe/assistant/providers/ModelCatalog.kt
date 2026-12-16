@@ -16,6 +16,31 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
+ * Stored provider pata istemal ke samay saaf: chat wala
+ * OpenAiClient poora endpoint chipka ho
+ * (".../v1/chat/completions", aakhir me '/' samet bhi)
+ * toh use waisa hi chala leta hai, isliye wahi roop
+ * stored hone par chat chalti hai. Par suchi/tasveer/
+ * awaaz-likhai/video usi pate ke aage apna raasta
+ * jodte the (".../chat/completions/models") aur 404
+ * par fail hote the. Yahan sirf chat wala chipka
+ * endpoint peeche se kaat kar asal base rakha jata
+ * hai; stored choice kabhi badli/save nahi hoti.
+ * Query/fragment chat me bhi nahi chalta (waha bhi
+ * raasta query ke peeche jud jata hai), isliye use
+ * chhua nahi gaya — andaze se kaatna sahi query
+ * (jaise api-version) bhi uda sakta tha.
+ */
+fun cleanProviderBaseUrl(raw: String): String {
+    val base = raw.trim().trimEnd('/')
+    return if (base.endsWith("/chat/completions")) {
+        base.removeSuffix("/chat/completions").trimEnd('/')
+    } else {
+        base
+    }
+}
+
+/**
  * Provider ke modelon ki suchi — GET {base}/models.
  * Phone par parakh ke liye kaam ki: chuna model server par
  * asal me hai ya nahi, yahi se pata chalta hai. Key sirf
@@ -55,7 +80,7 @@ object ModelCatalog {
     ): Pair<List<String>, String> =
         withContext(Dispatchers.IO) {
             val snap = settings.providerSnapshot()
-            val base = snap.url.trim().trimEnd('/')
+            val base = cleanProviderBaseUrl(snap.url)
             require(base.isNotBlank()) { "Provider URL set nahi hai." }
             require(snap.kind == ProviderKind.OPENAI_COMPAT) {
                 "Model suchi sirf OpenAI-compatible provider par milti hai."

@@ -56,8 +56,27 @@ object BrowserBridge {
     var approvedHost: String = ""
         private set
 
+    /**
+     * Anumati wala host jiska page abhi shuru nahi hua.
+     * Pehle approvedHost open() ke pal hi lag jata tha:
+     * purana public page usi pal (loadUrl se pehle) us
+     * local host par fetch/POST kar sakta tha, kyunki
+     * tukda-jaal approvedHost ko bina shart chhod deta
+     * tha. Ab anumati do hisso me hai — pending sirf
+     * asal page (main frame) ko wahan jaane deta hai,
+     * tukdo ki chhoot tabhi jab page asal me usi host
+     * par shuru ho chuka ho (approvedHost).
+     */
+    @Volatile
+    var pendingHost: String = ""
+        private set
+
     fun noteApprovedHost(host: String) {
-        approvedHost = host.lowercase().trimEnd('.')
+        pendingHost = host.lowercase().trimEnd('.')
+        // Nayi anumati purani ko khatam karti hai: purana
+        // page naye pate ke load hote-hote purane local
+        // host ke tukde nahi mangwayega.
+        approvedHost = ""
     }
 
     /**
@@ -69,7 +88,13 @@ object BrowserBridge {
      */
     fun notePageHost(host: String) {
         val h = host.lowercase().trimEnd('.')
-        if (h.isNotEmpty() && approvedHost.isNotEmpty() &&
+        if (h.isEmpty()) return
+        if (h == pendingHost) {
+            // Anumati wala page asal me shuru hua — ab
+            // usi host ke tukde chal sakte hain.
+            approvedHost = h
+            pendingHost = ""
+        } else if (approvedHost.isNotEmpty() &&
             h != approvedHost
         ) {
             approvedHost = ""
@@ -78,6 +103,7 @@ object BrowserBridge {
 
     fun clearApprovedHost() {
         approvedHost = ""
+        pendingHost = ""
     }
 
     @Volatile
@@ -93,6 +119,7 @@ object BrowserBridge {
             currentUrl = ""
             currentTitle = ""
             approvedHost = ""
+            pendingHost = ""
             loadWaiter?.complete(false)
             loadWaiter = null
         }
@@ -164,6 +191,9 @@ object BrowserBridge {
             context.startActivity(intent)
         } catch (error: Throwable) {
             if (loadWaiter === waiter) loadWaiter = null
+            // Screen khuli hi nahi — pending anumati atki
+            // na rahe, warna baad ka koi page use utha lega.
+            pendingHost = ""
             return "Browser nahi khula: " +
                 com.radhe.assistant.core.CrashRecorder
                     .cleanMessage(error.message)
@@ -373,14 +403,24 @@ private val JS_PRIVATE_HOST = """
           /^fe[89ab][0-9a-f]*:/.test(h) ||
           /^f[cd][0-9a-f]*:/.test(h) ||
           h.indexOf('64:ff9b:') === 0) return true;
-      var mapped = h.match(/^::ffff:(\d+)\.(\d+)\.(\d+)\.(\d+)$/) ||
-        h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-      if (mapped) {
-        if (mapped[0].indexOf('.') >= 0)
-          return jennaPrivateHost(mapped.slice(1).join('.'));
-        var hi = parseInt(mapped[1], 16);
+      // IPv6 ke andar ghusa v4: mapped (::ffff:a.b.c.d),
+      // compatible (::a.b.c.d — Chromium ::7f00:1 roop
+      // deta hai, pehle yeh jaal se nikal jata tha) aur
+      // translated (::ffff:0:a.b.c.d). Poora v4 banao,
+      // sirf pehle do hisse nahi (198.51.100 jaisi jaanch
+      // teesra hissa bhi maangti hai).
+      var mapped = h.match(
+          /^::(?:ffff:(?:0:)?)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+      if (mapped)
+        return jennaPrivateHost(mapped.slice(1).join('.'));
+      var hex = h.match(
+          /^::(?:ffff:(?:0:)?)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hex) {
+        var hi = parseInt(hex[1], 16);
+        var lo = parseInt(hex[2], 16);
         return jennaPrivateHost(
-          (hi >> 8) + '.' + (hi & 255) + '.0.0');
+          (hi >> 8) + '.' + (hi & 255) + '.' +
+          (lo >> 8) + '.' + (lo & 255));
       }
       return false;
     }
@@ -611,6 +651,26 @@ private val JS_PIN_HELPERS = """
       if (!m) m = el.form ? 'get' : '';
       return (m || '').toLowerCase();
     }
+    // Form kahan khulega (target) aur kis roop me jayega
+    // (enctype) bhi pin me: dabba khula rehne me page
+    // target=_blank ya enctype badal de toh purani haan
+    // badle kaam par nahi chalegi (method wala hi jaal).
+    // Attribute se padho, property se nahi (clobbering).
+    function jennaFormTarget(el){
+      var t = el.getAttribute ? el.getAttribute('formtarget') : null;
+      if (!t && el.form && el.form.getAttribute)
+        t = el.form.getAttribute('target');
+      if (!t && el.tagName === 'A' && el.getAttribute)
+        t = el.getAttribute('target');
+      return (t || '').toLowerCase();
+    }
+    function jennaFormEnctype(el){
+      var e = el.getAttribute ?
+        el.getAttribute('formenctype') : null;
+      if (!e && el.form && el.form.getAttribute)
+        e = el.form.getAttribute('enctype');
+      return (e || '').toLowerCase();
+    }
     function jennaPin(token, el, snap){
       window.__jennaPins = window.__jennaPins || {};
       window.__jennaPins[token] = {
@@ -740,6 +800,10 @@ class BrowserClickTool : Tool {
                 // ya ping badal de — purani haan uspar
                 // nahi chalegi, yeh sab bhi pin me hai.
                 method: jennaFormMethod(chosen),
+                formTarget: jennaFormTarget(chosen),
+                formEnctype: jennaFormEnctype(chosen),
+                download: chosen.getAttribute ?
+                  (chosen.getAttribute('download') || '') : '',
                 btnType: (chosen.type || '').toLowerCase(),
                 btnName: (chosen.name || '').slice(0,200),
                 btnValue: (chosen.value || '').slice(0,500),
@@ -861,6 +925,9 @@ class BrowserClickTool : Tool {
                   jennaDestRaw(el) !== pin.snap.dest ||
                   location.origin + location.pathname !== pin.snap.page ||
                   jennaFormMethod(el) !== pin.snap.method ||
+                  jennaFormTarget(el) !== pin.snap.formTarget ||
+                  jennaFormEnctype(el) !== pin.snap.formEnctype ||
+                  (el.getAttribute ? (el.getAttribute('download') || '') : '') !== pin.snap.download ||
                   (el.type || '').toLowerCase() !== pin.snap.btnType ||
                   (el.name || '').slice(0,200) !== pin.snap.btnName ||
                   (el.value || '').slice(0,500) !== pin.snap.btnValue ||
@@ -968,7 +1035,9 @@ class BrowserTypeTool : Tool {
                 type: (chosen.type || 'text').toLowerCase(),
                 dest: jennaDestRaw(chosen),
                 page: location.origin + location.pathname,
-                method: jennaFormMethod(chosen)
+                method: jennaFormMethod(chosen),
+                formTarget: jennaFormTarget(chosen),
+                formEnctype: jennaFormEnctype(chosen)
               };
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
@@ -1096,7 +1165,9 @@ class BrowserTypeTool : Tool {
                   (chosen.type || 'text').toLowerCase() !== pin.snap.type ||
                   jennaDestRaw(chosen) !== pin.snap.dest ||
                   location.origin + location.pathname !== pin.snap.page ||
-                  jennaFormMethod(chosen) !== pin.snap.method)
+                  jennaFormMethod(chosen) !== pin.snap.method ||
+                  jennaFormTarget(chosen) !== pin.snap.formTarget ||
+                  jennaFormEnctype(chosen) !== pin.snap.formEnctype)
                 return ${jsQuote(PIN_GONE_MSG)};
               if (!jennaVisible(chosen) || jennaDisabled(chosen) ||
                   chosen.readOnly)

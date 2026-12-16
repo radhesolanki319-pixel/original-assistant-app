@@ -6,6 +6,7 @@ import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
 import com.radhe.assistant.providers.keyPoolOf
 import com.radhe.assistant.ui.VideoActivity
@@ -117,7 +118,7 @@ class VideoGenerateTool(
             // me Settings badle toh poll/download naye host
             // par purani key nahi le jayega.
             val snap = settings.providerSnapshot()
-            val base = snap.url.trim().trimEnd('/')
+            val base = cleanProviderBaseUrl(snap.url)
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
             }

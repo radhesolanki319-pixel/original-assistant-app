@@ -74,6 +74,28 @@ object UrlGuard {
         if (b.take(10).all { it == 0 } && b[10] == 0xFF && b[11] == 0xFF) {
             return isPrivateV4(b, 12)
         }
+        // IPv4-compatible (::a.b.c.d, jaise ::7f00:1 =
+        // 127.0.0.1) aur IPv4-translated (::ffff:0:a.b.c.d)
+        // par Java ki saari jaanch false aati hai (JDK par
+        // naapa) — pehle yeh roop private pehchane hi nahi
+        // jate the: browser_open ke dabbe me LOCAL chetaavni
+        // nahi aati thi aur naam-judav (rebinding) me bhi
+        // yahi pata nikal jata tha. Andar wala v4 jaancho.
+        if (b.take(12).all { it == 0 }) {
+            return isPrivateV4(b, 12)
+        }
+        if (b.take(8).all { it == 0 } && b[8] == 0xFF &&
+            b[9] == 0xFF && b[10] == 0 && b[11] == 0
+        ) {
+            return isPrivateV4(b, 12)
+        }
+        // 64:ff9b:1::/48 local-use NAT64 — andar ghusa v4
+        // local seva tak ja sakta hai, aam web ke liye nahi.
+        if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF &&
+            b[3] == 0x9B && b[4] == 0 && b[5] == 1
+        ) {
+            return true
+        }
         if (b[0] and 0xFE == 0xFC) return true // fc00::/7 ULA
         if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D &&
             b[3] == 0xB8
@@ -93,7 +115,18 @@ object UrlGuard {
     private fun isPrivateV4(b: IntArray, at: Int): Boolean {
         val a = b[at]
         val c = b[at + 1]
+        // Saare private hisse yahi likhe hain: seedhe v4 par
+        // Java ki jaanch (loopback/site/link-local) kuch
+        // hisse pehle pakad leti hai, par IPv6 ke andar
+        // ghuse v4 (mapped/compatible/translated) par woh
+        // jaanch false aati hai — pehle 127/10/172.16/
+        // 192.168/169.254 wale ghuse pate nikal jate the.
         return a == 0 || // 0.0.0.0/8 "is network"
+            a == 10 || // 10/8 private
+            a == 127 || // 127/8 loopback
+            (a == 172 && c in 16..31) || // 172.16/12 private
+            (a == 192 && c == 168) || // 192.168/16 private
+            (a == 169 && c == 254) || // 169.254/16 link-local
             (a == 100 && c in 64..127) || // 100.64/10 CGNAT
             (a == 192 && c == 0 && b[at + 2] == 0) || // 192.0.0/24
             (a == 192 && c == 0 && b[at + 2] == 2) || // TEST-NET-1

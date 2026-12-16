@@ -8,6 +8,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
 import com.radhe.assistant.providers.keyPoolOf
 import com.radhe.assistant.ui.ImageActivity
@@ -104,7 +105,7 @@ class ImageGenerateTool(
                     "chup-chaap kata nahi jayega."
             }
             val snap = settings.providerSnapshot()
-            val base = snap.url.trim().trimEnd('/')
+            val base = cleanProviderBaseUrl(snap.url)
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
             }

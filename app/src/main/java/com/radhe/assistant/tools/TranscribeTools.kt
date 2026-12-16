@@ -5,6 +5,7 @@ import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
 import com.radhe.assistant.providers.keyPoolOf
 import java.util.concurrent.TimeUnit
@@ -80,7 +81,7 @@ class TranscribeFileTool(
                 return@withContext "path hadd se lamba hai (1000 akshar seema)."
             }
             val snap = settings.providerSnapshot()
-            val base = snap.url.trim().trimEnd('/')
+            val base = cleanProviderBaseUrl(snap.url)
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
             }

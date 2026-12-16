@@ -12063,3 +12063,86 @@ file par dabbe me asal naam, GET→POST par click
 rukna, Jobs toggle alarm-fail khabar. Yeh
 §257-§268 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 269. Chipka chat-endpoint + ghusa-v4 private pehchan + pending anumati + pin target/enctype (2026-12-16 23:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye.
+
+- **Chipka chat-endpoint suchi/tasveer/awaaz/
+  video nahi todega (§268 bacha point):**
+  stored pate me poora `.../v1/chat/completions`
+  chipka ho toh chat chalti thi (OpenAiClient
+  use waisa hi chala leta hai), par list_models
+  `.../chat/completions/models` par 404 deta
+  tha; wahi jaal tasveer (`/images/generations`),
+  awaaz-likhai (`/audio/transcriptions`) aur
+  video (`/videos`) par bhi tha. Ab saajha
+  `cleanProviderBaseUrl` istemal ke samay
+  snapshot me chipka chat-endpoint kaat kar
+  asal base rakhta hai; stored choice kabhi
+  badli/save/reset nahi hoti. Query/fragment
+  wala pata chat me bhi nahi chalta, isliye
+  achhuta (kaatna sahi api-version uda sakta
+  tha — alag faisla).
+- **IPv6 ke andar ghusa private IPv4 ab
+  pehchana jata hai:** compatible (`::7f00:1`
+  = 127.0.0.1), translated (`::ffff:0:...`)
+  aur local-use NAT64 (`64:ff9b:1::/48`) roop
+  pehle private maane hi nahi jate the —
+  browser_open ke dabbe me LOCAL chetaavni
+  nahi aati thi, naam-judav me bhi nikal jate
+  the. `isPrivateV4` me ab saare private hisse
+  (127/10/172.16/192.168/169.254 samet) hain,
+  kyunki ghuse v4 par Java ki jaanch false
+  aati hai. Browser JS jaal me bhi teeno roop,
+  poora v4 bana kar jaanch.
+- **Approved local host ki chhoot page shuru
+  hone par hi:** pehle anumati open() ke pal
+  lag jati thi, purana public page usi pal
+  local host par fetch/POST kar sakta tha.
+  Ab pending/approved do hisse — pending sirf
+  asal page (main frame) ko jaane deta hai,
+  tukdo ki chhoot tabhi jab page asal me usi
+  host par ho; page ka JS/tap pending anumati
+  nahi utha sakta. Seema: purana page main-
+  frame navigation se khud wahan ja sakta hai
+  (dikhai dene wala badlav, chhupa fetch nahi).
+- **Click/type pin me form target/enctype
+  (+ anchor download):** dabba khula rehne me
+  page yeh badal de toh purani haan badle kaam
+  par nahi chalegi, nayi anumati lagegi
+  (§268 method-pin wala hi jaal).
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + guava) compile —
+exit 0, error 0, 983 classes, sirf purani
+warnings (dusre agent ki jaanch me pehle
+agent ke ModelCatalog badlav bhi shamil the).
+Browser JS node --check pass, private-host
+15/15 case pass. Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye):
+Goals/Learning/MemoryFiles prompt-fence me
+SKILL-DATA nishan, query/fragment wala
+provider pata (faisla), clipboard scrub
+(user faisla), signing chaabi public repo
+(user faisla), screen session+overlay design
+(user faisla + phone proof), Library
+delete/rename (user faisla), notification
+shade me cron/proactive asal text (user
+faisla), OPENAI/ANTHROPIC khaali url/model
+par login alternate (design faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — /chat/completions wala pata
+stored rakhkar list_models/tasveer/awaaz/
+video, ghuse-v4 pate par LOCAL chetaavni,
+local page chalna aur public page se local
+fetch rukna, form target badalne par click
+rukna. Yeh §257-§269 fix agle bade build me
+jayenge; push/APK main agent ki haan se.
