@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Looper
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -17,6 +18,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.ui.JennaActivity
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -255,44 +257,106 @@ object ProactiveMessages {
      * pakka ho jata hai; haal se pehle namaste ja chuka ho
      * toh khaali (bina kaam/goal/khabar wala) haal rukta hai.
      */
-    fun subahAlreadySent(context: Context): Boolean = try {
-        val settings = AssistantApp.from(
-            context.applicationContext
-        ).settings
-        val cal = Calendar.getInstance()
-        val day = cal.get(Calendar.YEAR) * 1000 +
-            cal.get(Calendar.DAY_OF_YEAR)
-        (settings.proactiveDay == day &&
-            "subah" in settings.proactiveKindsToday
-                .split(",").filter { it.isNotBlank() }) ||
-            (memDay == day && "subah" in memKinds)
-    } catch (ignored: Throwable) {
-        // Prefs na padhe toh bhi yaad wala nishan
-        // dohra namaste rok sakta hai.
-        val cal = Calendar.getInstance()
-        val day = cal.get(Calendar.YEAR) * 1000 +
-            cal.get(Calendar.DAY_OF_YEAR)
-        memDay == day && "subah" in memKinds
+    /**
+     * Subah gaya ya nahi — nishan ke saath chat ka saboot
+     * bhi. Asal chhed yahi tha: MorningWorker pehle haal
+     * chat me save karta hai, phir markMorningBriefSent
+     * nishan lagata hai. Beech me process mare (ya nishan
+     * commit fail hokar process mare) toh chat me haal
+     * hai par nishan kahin nahi — retry par worker
+     * "subah nahi gaya" samajh kar haal dohra save kar
+     * deta tha. Ulta kram (nishan pehle) haal kho deta,
+     * isliye kram wahi rakha; chat hi pakka saboot hai:
+     * aaj ka haal chat me mile toh nishan wahi se theek
+     * (heal) karke sach bolo — retry save chhod kar sirf
+     * khabar bhejega. Dohra haal pehle se ban chuka ho
+     * toh sabse pehla rakh kar baaki mita do.
+     *
+     * Dhyaan: yeh sirf worker ke sendMutex ke andar se
+     * bulaya jata hai (MorningWorker) aur chat jaanch
+     * ke liye thread rokta hai — main thread se kabhi
+     * mat bulao (waha jaanch chhod di jati hai, sirf
+     * nishan padha jata hai).
+     */
+    fun subahAlreadySent(context: Context): Boolean {
+        val day = dayNumber(Calendar.getInstance())
+        val marked = try {
+            val settings = AssistantApp.from(
+                context.applicationContext
+            ).settings
+            (settings.proactiveDay == day &&
+                "subah" in settings.proactiveKindsToday
+                    .split(",").filter { it.isNotBlank() }) ||
+                (memDay == day && "subah" in memKinds)
+        } catch (ignored: Throwable) {
+            // Prefs na padhe toh bhi yaad wala nishan
+            // dohra namaste rok sakta hai.
+            memDay == day && "subah" in memKinds
+        }
+        val briefs = todayMorningBriefs(context, day)
+        if (briefs.isEmpty()) return marked
+        deleteExtraMorningBriefs(context, briefs)
+        if (!marked) {
+            // Haal chat me hai, nishan kho gaya tha —
+            // haal ke samay se nishan theek kar do taaki
+            // 3-ghante ka faasla bhi haal se gine.
+            val now = System.currentTimeMillis()
+            val at = briefs.first().createdAt
+                .takeIf { it in 1..now } ?: now
+            healSubahMark(context, day, at)
+        }
+        return true
     }
 
     fun markMorningBriefSent(context: Context) {
         try {
+            val day = dayNumber(Calendar.getInstance())
+            // Pehle dohra saaf, phir nishan: taaza (attempt
+            // 0) worker nishan hote hue bhi haal save kar
+            // sakta hai (nishan namaste ka bhi ho sakta
+            // hai, worker dono me farq nahi kar sakta) —
+            // woh dohra yahi mitega, notification se pehle.
+            // Safai ke baad process mare toh agli baar
+            // subahAlreadySent chat se nishan theek kar
+            // lega; nishan ke baad safai rakhi hoti toh
+            // beech me marne par retry safai tak pahunchta
+            // hi nahi aur dohra bacha rehta.
+            deleteExtraMorningBriefs(
+                context, todayMorningBriefs(context, day)
+            )
+            healSubahMark(
+                context, day, System.currentTimeMillis()
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun dayNumber(cal: Calendar): Int =
+        cal.get(Calendar.YEAR) * 1000 +
+            cal.get(Calendar.DAY_OF_YEAR)
+
+    /**
+     * "Subah" nishan ek hi editor commit me — aadha
+     * nishan kabhi nahi. Commit fail ho toh yaad wala
+     * nishan process zinda rehte dohra rokega, aur
+     * process marne ke baad chat wala saboot
+     * (subahAlreadySent) nishan theek kar lega. Baaki
+     * tarah (yaad/raat) jaise hain waise bache rehte
+     * hain; stored chunav kabhi reset nahi hota.
+     */
+    private fun healSubahMark(
+        context: Context, day: Int, at: Long
+    ) {
+        try {
             val settings = AssistantApp.from(
                 context.applicationContext
             ).settings
-            val cal = Calendar.getInstance()
-            val day = cal.get(Calendar.YEAR) * 1000 +
-                cal.get(Calendar.DAY_OF_YEAR)
             val kinds = (if (settings.proactiveDay == day) {
                 settings.proactiveKindsToday
                     .split(",").filter { it.isNotBlank() }.toSet()
             } else {
                 emptySet()
             }) + if (memDay == day) memKinds else emptySet()
-            // Ek hi editor commit — aadha nishan kabhi nahi.
-            // Commit fail ho toh yaad wala nishan dohra
-            // namaste rokega.
-            val at = System.currentTimeMillis()
             rememberSent(day, "subah", at)
             settings.markProactiveSent(
                 day,
@@ -300,7 +364,96 @@ object ProactiveMessages {
                 at
             )
         } catch (ignored: Throwable) {
+            // Yaad wala nishan bhi na lage toh chat wala
+            // saboot agli baar phir koshish karega.
+            try {
+                rememberSent(day, "subah", at)
+            } catch (ignoredAgain: Throwable) {
+            }
         }
+    }
+
+    /**
+     * Aaj chat me jude subah-haal, purane-se-naye kram me.
+     * Saari baatcheeton me khoj (session badal gaya ho
+     * toh bhi milega). Padhai fail ho toh khaali — purana
+     * bartav (sirf nishan) chalega, galti chat me kabhi
+     * nahi jayegi.
+     */
+    private fun todayMorningBriefs(
+        context: Context, day: Int
+    ): List<com.radhe.assistant.memory.MessageEntity> =
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                emptyList()
+            } else {
+                val app = AssistantApp.from(
+                    context.applicationContext
+                )
+                // Worker thread par hain, sendMutex pakda
+                // hai; khoj IO par jati hai, taala kisi aur
+                // ko nahi chahiye — atakne ka raasta nahi.
+                runBlocking {
+                    app.sessions.search("Subah ho gayi", 50)
+                }.filter { row ->
+                    row.role == "assistant" &&
+                        isMorningBriefText(row.content) &&
+                        dayNumber(
+                            Calendar.getInstance().apply {
+                                timeInMillis = row.createdAt
+                            }
+                        ) == day
+                }.sortedBy { it.id }
+            }
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+
+    /** Sabse pehla haal rakho, uske baad ke dohre mitao. */
+    private fun deleteExtraMorningBriefs(
+        context: Context,
+        briefs: List<com.radhe.assistant.memory.MessageEntity>
+    ) {
+        if (briefs.size <= 1) return
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return
+            }
+            val app = AssistantApp.from(
+                context.applicationContext
+            )
+            runBlocking {
+                for (extra in briefs.drop(1)) {
+                    try {
+                        app.sessions.deleteMessage(extra.id)
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+            // Mitana fail ho toh agli subah-jaanch phir
+            // koshish karegi; chat me galti nahi jayegi.
+        }
+    }
+
+    /**
+     * Subah-haal ki pehchan. Haal ka text MorningWorker
+     * banata hai: "Subah ho gayi ☀️ " ke baad ya toh
+     * khaali-haal wali line, ya kaam/goal/khabar wali
+     * linein. Pehle-message wali namaste line ("Subah
+     * ho gayi ☀️ aaj ka din kaisa...") isme nahi aati.
+     * Haal ka text waha badle toh yeh pehchan bhi
+     * badalni padegi.
+     */
+    private fun isMorningBriefText(content: String): Boolean {
+        if (!content.startsWith("Subah ho gayi ☀️ ")) {
+            return false
+        }
+        return content ==
+            "Subah ho gayi ☀️ Aaj kya karna hai, batao na." ||
+            "Aaj ka kaam yaad hai: " in content ||
+            " wala kaam bhi chal raha hai." in content ||
+            "Ek khabar bhi hai: " in content
     }
 
     private fun startOfDay(cal: Calendar): Long {

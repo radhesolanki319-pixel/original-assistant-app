@@ -26,6 +26,7 @@ import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.goals.GoalStore
+import com.radhe.assistant.tools.AutoBackupState
 import com.radhe.assistant.tools.BackupCreateTool
 import com.radhe.assistant.tools.ShellBackupGate
 import com.radhe.assistant.ui.JennaActivity
@@ -365,40 +366,90 @@ class MaintenanceWorker(
      *  tha: na retry, na khabar, aur prune phir bhi
      *  purane surakshit backup mita deta tha. */
     private suspend fun autoBackup(ctx: Context): Boolean {
-        val dir = File(ctx.filesDir, "workspace/backups")
-        val backups = dir.listFiles()
-            ?.filter {
-                it.isFile && it.name.startsWith("backup-") &&
-                    it.name.endsWith(".zip") &&
-                    !StoreGuard.isSymlink(it)
-            }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
+        val workspace = File(ctx.filesDir, "workspace")
+        val dir = File(workspace, "backups")
+        // Folder khud link ho toh bahar ki taaza zip
+        // "roz ka backup ho gaya" ka jhooth bolti thi
+        // aur koshish hi nahi hoti thi — ab aisi haalat
+        // me backup banna baaki mana jayega, koshish
+        // par imaandar mana milega aur wajah record
+        // hogi (BackupTools ka saajha guard).
+        val dirIsLink = StoreGuard.isSymlink(workspace) ||
+            StoreGuard.isSymlink(dir)
+        val backups = if (dirIsLink) {
+            emptyList()
+        } else {
+            dir.listFiles()
+                ?.filter {
+                    it.isFile && it.name.startsWith("backup-") &&
+                        it.name.endsWith(".zip") &&
+                        !StoreGuard.isSymlink(it)
+                }
+                ?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+        }
         val newest = backups.firstOrNull()?.lastModified() ?: 0L
         var made = false
         val nowMs = System.currentTimeMillis()
+        // Mana/fail ki wajah pehle stored state me
+        // (backup_list me samay ke saath dikhegi), phir
+        // bell me wahi saaf wajah — pehle hamesha
+        // "jagah jaanch lo" aata tha, wajah shell/link/
+        // seema kuch bhi ho. Shade me yeh text nahi
+        // jata (bell-khabar hi hai, notification nahi).
+        // Wajah badli ho toh 24-ghante throttle saaf —
+        // nayi wajah purani khabar ke peeche nahi
+        // chhupegi.
+        fun reportFailure(line: String) {
+            val changed =
+                AutoBackupState.recordFailure(ctx, line)
+            try {
+                if (changed) {
+                    com.radhe.assistant.core.NewsStore
+                        .clearThrottle(ctx, "auto_backup_fail")
+                }
+                com.radhe.assistant.core.NewsStore
+                    .addThrottled(
+                        ctx,
+                        "auto_backup_fail",
+                        "🔔",
+                        "Roz ka backup nahi ban paya",
+                        "Wajah: $line Purane backup waise " +
+                            "ke waise rakhe hain."
+                    )
+            } catch (ignored: Throwable) {
+            }
+        }
         // Bhavishya wala samay (ghadi badli/file par aage
         // ka samay) roz-backup ko utne din rok deta tha.
         if (nowMs - newest > 24 * 60 * 60_000L ||
             newest > nowMs + 5 * 60_000L
         ) {
-            val result = BackupCreateTool(ctx).run("{}")
+            val result = try {
+                BackupCreateTool(ctx).run("{}")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+                // Tool aam taur par throw nahi karta;
+                // phir bhi galti aaye toh wajah chup
+                // nahi rahegi (raw galti record nahi
+                // hogi, saaf aam line jayegi).
+                reportFailure(AutoBackupState.failureLine(""))
+                return false
+            }
             made = result.startsWith("Backup ban gaya")
             if (!made) {
-                try {
-                    com.radhe.assistant.core.NewsStore
-                        .addThrottled(
-                            ctx,
-                            "auto_backup_fail",
-                            "🔔",
-                            "Roz ka backup nahi ban paya",
-                            "Phone me jagah jaanch lo. " +
-                                "Purane backup waise ke " +
-                                "waise rakhe hain."
-                        )
-                } catch (ignored: Throwable) {
-                }
+                reportFailure(
+                    AutoBackupState.failureLine(result)
+                )
                 return false
+            }
+            // Ban gaya — purani wajah haal nahi hai.
+            AutoBackupState.recordSuccess(ctx)
+            try {
+                com.radhe.assistant.core.NewsStore
+                    .clearThrottle(ctx, "auto_backup_fail")
+            } catch (ignored: Throwable) {
             }
         }
         // Prune sirf tab jab haal pakka ho: naya bana
@@ -412,6 +463,7 @@ class MaintenanceWorker(
         // Folder symlink ho toh bahar ki backup-*.zip
         // kabhi nahi mitegi.
         if ((made || backups.isNotEmpty()) &&
+            !StoreGuard.isSymlink(workspace) &&
             !StoreGuard.isSymlink(dir) &&
             ShellBackupGate.tryBeginBackupOrRestore() == null
         ) {

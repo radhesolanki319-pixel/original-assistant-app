@@ -108,8 +108,189 @@ private fun secretLike(name: String): Boolean {
         lower.endsWith(".p12") || lower.endsWith(".keystore")
 }
 
-private fun backupDir(context: Context): File =
-    File(context.filesDir, "workspace/backups").apply { mkdirs() }
+private const val BACKUP_DIR_REFUSAL =
+    "backup wali jagah sahi nahi hai — woh ek link " +
+        "(symlink) ya folder ki gadbad hai, isliye wahan " +
+        "backup likha/padha nahi jayega. Purane backup " +
+        "achhute hain; jagah theek karke phir try karo."
+
+/**
+ * Backup folder ka ek hi darwaza — create/list/peek/
+ * restore/prune sab yahi jaanch paar karke jayenge.
+ * Pehle backupDir() bina jaanch mkdirs() karta tha:
+ * workspace ya backups khud symlink ho toh naya backup
+ * link ke paar (app ke bahar) likha jata tha, suchi
+ * bahar ki zip dikhati thi, restore bahar ki zip padh
+ * kar data badal deta tha, aur roz-backup bahar ki
+ * taaza zip gin kar khud ko "ho gaya" maan leta tha.
+ * Prune pehle se band tha, baaki raaste khule the.
+ *
+ * Symlink mile toh imaandar mana hai, link chup-chaap
+ * hata kar naya khaali folder NAHI banta (§260/261 me
+ * latka link sirf isliye hatta tha kyunki woh ek
+ * hisse ka raasta tha aur target achhuta rehta tha):
+ * yaha purane asal backup link ke paar ho sakte hain —
+ * naya khaali folder unhe chhupa deta, suchi "koi
+ * backup nahi" ka jhooth bolti aur wajah bhi gayab
+ * ho jati. Mana par purana sab achhuta rehta hai aur
+ * wajah saaf dikhti hai; jagah theek karna user/agent
+ * ke haath me rehta hai.
+ */
+private fun checkedBackupDir(context: Context): File? = try {
+    val workspace = File(context.filesDir, "workspace")
+    val dir = File(workspace, "backups")
+    if (StoreGuard.isSymlink(workspace) ||
+        StoreGuard.isSymlink(dir)
+    ) {
+        null
+    } else {
+        dir.mkdirs()
+        // mkdirs ke baad dobara jaanch + asal raasta wahi
+        // hona chahiye jo hona chahiye (filesDir ka
+        // canonical roop Android par /data/data hota
+        // hai, isliye milan canonical se hi hai).
+        val expected = File(
+            context.filesDir.canonicalFile, "workspace/backups"
+        ).path
+        if (StoreGuard.isSymlink(workspace) ||
+            StoreGuard.isSymlink(dir) ||
+            !dir.isDirectory ||
+            dir.canonicalPath != expected
+        ) {
+            null
+        } else {
+            dir
+        }
+    }
+} catch (ignored: Throwable) {
+    null
+}
+
+/**
+ * Roz wale (auto) backup ki aakhri mana/fail wajah.
+ * Pehle BackupCreateTool ka natija phenk diya jata tha
+ * aur bell me hamesha "jagah jaanch lo" aata tha —
+ * wajah shell zinda hona, dusra backup, link wali
+ * jagah ya seema ho tab bhi wahi galat salah, aur
+ * 24-ghante throttle ke baad wajah kahin bachi hi
+ * nahi rehti thi. Ab wajah + samay stored state me
+ * rehta hai aur backup_list me saaf line dikhti hai.
+ * Raw galti/path kabhi store nahi hota — natija
+ * pehchani wajah ki ek saaf line me badal kar rakha
+ * jata hai, isliye rahasya/path leak ka raasta nahi.
+ * Shade notification me yeh text nahi jata (user
+ * faisla pending hai); bell wali purani khabar me
+ * wahi saaf wajah aati hai.
+ */
+internal object AutoBackupState {
+
+    private const val PREFS = "backup_state"
+    private const val KEY_ERROR = "last_auto_backup_error"
+    private const val KEY_ERROR_AT = "last_auto_backup_error_at"
+    private const val KEY_OK_AT = "last_auto_backup_ok_at"
+
+    /** BackupCreateTool ke natije se saaf wajah-line.
+     *  Pehchan na mile toh imaandar aam line — raw
+     *  galti (path samet) kabhi aage nahi jayegi. */
+    fun failureLine(result: String): String = when {
+        "terminal ka kaam" in result ->
+            "terminal ka kaam chal raha tha, isliye roz " +
+                "ka backup us baar nahi bana — kaam pura " +
+                "hote hi agli koshish me banega."
+        "ek backup/restore pehle se" in result ->
+            "ek dusra backup/restore pehle se chal raha " +
+                "tha, isliye roz ka backup us baar nahi " +
+                "bana — agli koshish me banega."
+        "link (symlink)" in result ->
+            "backup wali jagah ek link (symlink) hai, " +
+                "isliye roz ka backup wahan nahi likha " +
+                "gaya. Jagah theek karni padegi."
+        "asthayi jagah" in result ->
+            "backup ki asthayi jagah sahi nahi hai, " +
+                "isliye roz ka backup nahi bana."
+        "jagah jaancho" in result ||
+            "No space" in result ||
+            "seema se bad" in result ->
+            "phone me jagah kam hai ya data backup ki " +
+                "seema se bada hai, isliye roz ka backup " +
+                "nahi bana."
+        else ->
+            "roz ka backup nahi ban paya, pakki wajah " +
+                "nahi mili — purane backup achhute hain."
+    }
+
+    /** Wajah likho; natija: wajah pehle se badli ya
+     *  nahi (badli ho toh bell-throttle saaf karke
+     *  nayi wajah ki khabar ja sakti hai). Khaali
+     *  line purani wajah kabhi nahi mitayegi. */
+    fun recordFailure(context: Context, line: String): Boolean =
+        try {
+            val clean = line.trim().take(240)
+            if (clean.isBlank()) {
+                false
+            } else {
+                val prefs = context.applicationContext
+                    .getSharedPreferences(
+                        PREFS, Context.MODE_PRIVATE
+                    )
+                val changed =
+                    prefs.getString(KEY_ERROR, "") != clean
+                prefs.edit()
+                    .putString(KEY_ERROR, clean)
+                    .putLong(
+                        KEY_ERROR_AT,
+                        System.currentTimeMillis()
+                    )
+                    .commit()
+                changed
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+    /** Roz ka backup asal me ban gaya — purani wajah
+     *  ab haal nahi hai, saaf karo aur samay rakho. */
+    fun recordSuccess(context: Context) {
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_ERROR)
+                .remove(KEY_ERROR_AT)
+                .putLong(KEY_OK_AT, System.currentTimeMillis())
+                .commit()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * backup_list ke liye ek saaf line, ya khaali.
+     * Wajah ke baad koi naya backup ban gaya ho (haath
+     * se ya roz wala) toh purani wajah haal nahi hai —
+     * line nahi dikhegi.
+     */
+    fun failureNote(
+        context: Context,
+        newestBackupAt: Long
+    ): String = try {
+        val prefs = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val line = prefs.getString(KEY_ERROR, "")?.trim()
+            .orEmpty()
+        val at = prefs.getLong(KEY_ERROR_AT, 0L)
+        if (line.isBlank() || at <= 0L || newestBackupAt > at) {
+            ""
+        } else {
+            val whenText = SimpleDateFormat(
+                "d MMM, h:mm a", Locale.getDefault()
+            ).format(Date(at))
+            "Roz ka backup aakhri baar $whenText par nahi " +
+                "bana tha — $line"
+        }
+    } catch (ignored: Throwable) {
+        ""
+    }
+}
 
 /** Raaste ke kisi bhi hisse ka naam rahasya-jaisa ho toh
  *  roko — sirf file naam dekhne se "credentials/config.txt"
@@ -253,6 +434,8 @@ class BackupCreateTool(private val context: Context) : Tool {
     override fun approvalSummary(argsJson: String): String {
         val head = "Poora backup banana hai (key/settings nahi jayegi)"
         return when {
+            checkedBackupDir(context) == null ->
+                head + "\n\nNote: $BACKUP_DIR_REFUSAL"
             ShellBackupGate.isBackupOrRestoreActive() ->
                 head + "\n\nNote: ek backup/restore pehle se " +
                     "chal raha hai — haan ke baad bhi yeh abhi " +
@@ -278,6 +461,13 @@ class BackupCreateTool(private val context: Context) : Tool {
                 return@withContext "Backup nahi bana: $gateRefusal"
             }
             try {
+                // Darwaze ke andar hi jagah jaancho: shell
+                // beech me folder ko link se badal nahi
+                // sakta, aur link ho toh zip bahar likhne
+                // ke bajaye imaandar mana milega.
+                val dir = checkedBackupDir(context)
+                    ?: return@withContext "Backup nahi bana: " +
+                        BACKUP_DIR_REFUSAL
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
                     .format(Date())
                 // Ek hi second me dusra backup pehle ko na kaate
@@ -285,14 +475,25 @@ class BackupCreateTool(private val context: Context) : Tool {
                 var suffix = ""
                 var attempt = 1
                 while (File(
-                        backupDir(context), "backup-$stamp$suffix.zip"
+                        dir, "backup-$stamp$suffix.zip"
                     ).exists() && attempt < 100
                 ) {
                     attempt++
                     suffix = "-$attempt"
                 }
-                val target = File(backupDir(context), "backup-$stamp$suffix.zip")
-                val tmp = File(backupDir(context), "backup-$stamp$suffix.zip.tmp")
+                val target = File(dir, "backup-$stamp$suffix.zip")
+                val tmp = File(dir, "backup-$stamp$suffix.zip.tmp")
+                // Tmp naam par pehle se link pada ho toh
+                // outputStream link ke paar ki file kaat
+                // deta tha — sirf link hatao, target
+                // achhuta; link phir bhi bache toh mana.
+                if (StoreGuard.isSymlink(tmp)) {
+                    tmp.delete()
+                    if (StoreGuard.isSymlink(tmp)) {
+                        return@withContext "Backup nahi bana: " +
+                            BACKUP_DIR_REFUSAL
+                    }
+                }
                 // Ek hi pal ki tasveer yaha banti hai; zip
                 // isi se banta hai, zinda fileon se nahi.
                 // Rahasya-jaisi file tasveer me bhi nahi
@@ -506,7 +707,17 @@ class BackupCreateTool(private val context: Context) : Tool {
                     // Zip tasveer se banta hai — is dauran
                     // taale khule hain, likhai nahi atkegi,
                     // aur zinda file badle toh bhi zip ek
-                    // hi pal ka rehta hai.
+                    // hi pal ka rehta hai. Likhne se thik
+                    // pehle jagah dobara jaancho: beech me
+                    // folder link ban gaya ho toh zip link
+                    // ke paar nahi jayega.
+                    if (checkedBackupDir(context) == null ||
+                        StoreGuard.isSymlink(tmp)
+                    ) {
+                        throw IllegalStateException(
+                            BACKUP_DIR_REFUSAL
+                        )
+                    }
                     ZipOutputStream(tmp.outputStream().buffered())
                         .use { zip ->
                             val buffer = ByteArray(64 * 1024)
@@ -535,6 +746,11 @@ class BackupCreateTool(private val context: Context) : Tool {
                     // karo, safal ho ya fail.
                     deleteTreeNoFollow(staging)
                 }
+                if (checkedBackupDir(context) == null) {
+                    try { tmp.delete() } catch (ignored: Throwable) { }
+                    return@withContext "Backup nahi bana: " +
+                        BACKUP_DIR_REFUSAL
+                }
                 if (!tmp.renameTo(target)) {
                     tmp.delete()
                     return@withContext "Backup nahi bana — jagah jaancho."
@@ -562,16 +778,39 @@ class BackupListTool(private val context: Context) : Tool {
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
             try {
-                val files = backupDir(context).listFiles()
-                    ?.filter { it.isFile && it.name.endsWith(".zip") }
-                    ?.sortedByDescending { it.lastModified() }
-                    ?: emptyList()
-                if (files.isEmpty()) {
-                    "Abhi koi backup nahi hai."
+                // Link wali jagah ki suchi bahar ki zip
+                // dikhati thi — mana imaandar hai, aur
+                // roz-backup ki aakhri wajah bhi saath
+                // dikhegi taaki haal chhupa na rahe.
+                val dir = checkedBackupDir(context)
+                if (dir == null) {
+                    val note = AutoBackupState
+                        .failureNote(context, 0L)
+                    "Suchi nahi mili: $BACKUP_DIR_REFUSAL" +
+                        if (note.isBlank()) "" else "\n$note"
                 } else {
-                    files.take(20).joinToString("\n") {
-                        "${it.name} (${it.length() / 1024} KB)"
+                    // Link wali zip file bhi suchi me nahi
+                    // (prune/roz-backup wala hi niyam).
+                    val files = dir.listFiles()
+                        ?.filter {
+                            it.isFile &&
+                                it.name.endsWith(".zip") &&
+                                !StoreGuard.isSymlink(it)
+                        }
+                        ?.sortedByDescending { it.lastModified() }
+                        ?: emptyList()
+                    val base = if (files.isEmpty()) {
+                        "Abhi koi backup nahi hai."
+                    } else {
+                        files.take(20).joinToString("\n") {
+                            "${it.name} (${it.length() / 1024} KB)"
+                        }
                     }
+                    val note = AutoBackupState.failureNote(
+                        context,
+                        files.firstOrNull()?.lastModified() ?: 0L
+                    )
+                    if (note.isBlank()) base else "$base\n$note"
                 }
             } catch (error: Throwable) {
                 "Suchi nahi mili: " +
@@ -637,7 +876,18 @@ class BackupRestoreTool(private val context: Context) : Tool {
         val raw = rawName.trim()
             .substringAfterLast('/').substringAfterLast('\\')
         if (!raw.endsWith(".zip")) return ""
-        val zipFile = File(backupDir(context), raw)
+        // Link wali jagah/file ke paar ki zip dabbe me
+        // bhi nahi padhi jayegi — wajah dabbe me saaf
+        // dikhegi, "padh nahi paya" ka dhundla jawab
+        // nahi.
+        val dir = checkedBackupDir(context)
+            ?: return "Note: $BACKUP_DIR_REFUSAL"
+        val zipFile = File(dir, raw)
+        if (StoreGuard.isSymlink(zipFile)) {
+            return "Note: yeh backup file ek link " +
+                "(symlink) hai — restore nahi chalega, " +
+                "purana data achhuta rahega."
+        }
         if (!zipFile.isFile) return ""
         val plugins = sortedSetOf<String>()
         val skills = sortedSetOf<String>()
@@ -784,8 +1034,6 @@ class BackupRestoreTool(private val context: Context) : Tool {
             if (!raw.endsWith(".zip")) {
                 return@withContext "Backup ka naam .zip wala do."
             }
-            val zipFile = File(backupDir(context), raw)
-            if (!zipFile.isFile) return@withContext "Backup nahi mila: $raw"
             // Shell zinda ho ya dusra backup/restore chal
             // raha ho toh mana: shell kisi store-taale me
             // nahi chalta aur workspace se bahar nikal kar
@@ -801,6 +1049,24 @@ class BackupRestoreTool(private val context: Context) : Tool {
             }
             val staging = File(context.filesDir, "restore-staging")
             try {
+                // Jagah + zip file ki jaanch darwaze ke
+                // andar: shell beech me folder/file ko
+                // link se badal kar restore ko bahar ki
+                // zip nahi padha sakta. Mana par purana
+                // data bilkul achhuta (staging bhi nahi
+                // chhua gaya).
+                val dir = checkedBackupDir(context)
+                    ?: return@withContext "Restore nahi hua: " +
+                        BACKUP_DIR_REFUSAL
+                val zipFile = File(dir, raw)
+                if (StoreGuard.isSymlink(zipFile)) {
+                    return@withContext "Restore nahi hua: " +
+                        "yeh backup file ek link (symlink) " +
+                        "hai — purana data achhuta hai."
+                }
+                if (!zipFile.isFile) {
+                    return@withContext "Backup nahi mila: $raw"
+                }
                 deleteTreeNoFollow(staging)
                 staging.mkdirs()
                 var entries = 0

@@ -11738,3 +11738,86 @@ backup pehle aur quota par login apne aap, feed
 refresh, subah haal ek hi baar. Yeh §257-§264
 fix agle bade build me jayenge; push/APK main
 agent ki haan se.
+
+## 265. Backup link-jaal + auto-backup wajah + subah-haal ek hi baar (2026-12-16 21:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona bilkul nahi badla. Do fix agent
+lagaye, pakke bug code se sabit karke theek kiye.
+
+- **Backup folder link (symlink) jaal:**
+  `workspace` ya `backups` folder link ho toh
+  backup link ke paar app ke bahar likha jata,
+  suchi bahar ki zip dikhati, restore bahar ki
+  zip se data badal deta, aur bahar ki taaza zip
+  gin kar roz-backup ruk jata tha. Ab ek saajha
+  guard (`checkedBackupDir`) saare raaston par:
+  create (anumati-note, darwaze ke andar, likhne
+  aur rename se pehle dobara), list, restore
+  peek + asal restore, prune, auto-backup.
+  Link mile toh imaandar mana + saaf wajah —
+  chup-chaap naya khaali folder nahi, warna
+  link ke paar ke purane backup chhup jate aur
+  suchi "koi backup nahi" ka jhooth bolti.
+  Link wali zip suchi/restore me nahi; tmp naam
+  par link ho toh sirf link hatta hai, target
+  achhuta. §263 ShellBackupGate/snapshot taale
+  achhute. Seema: list/peek padhai wale raaste
+  darwaze ke bahar hain, jaanch-padhai ke beech
+  ka pal-ka race wahan bacha hai.
+- **Auto-backup mana ki asal wajah:** pehle
+  natija phenk diya jata tha, bell me hamesha
+  "jagah jaanch lo" aata tha wajah kuch bhi ho,
+  aur wajah kahin bachi nahi rehti thi. Ab
+  wajah + samay record hota hai (raw galti/
+  raasta kabhi store nahi — pehchani wajah ki
+  saaf Jenna-boli line: terminal chal raha /
+  dusra backup-restore / link wali jagah /
+  asthayi jagah / jagah-seema), backup_list me
+  "roz ka backup aakhri baar kab kyun nahi
+  bana" line, bell me asal wajah; safal hone
+  par wajah saaf, naye backup ke baad purani
+  line nahi dikhti. Shade notification me asal
+  text nahi dala (user faisla pending achhuta).
+- **Subah-haal ek hi baar, process mare tab
+  bhi:** kram save-pehle nishan-baad tha —
+  beech me process mare toh chat me haal hai
+  par nishan nahi, retry par dohra haal +
+  dohra khabar. Nishan-pehle haal kho deta,
+  isliye chat hi pakka saboot: jaanch nishan
+  ke saath aaj ka haal chat me bhi khojti hai
+  (saari baatcheeton me), mile toh nishan heal
+  karke save chhodti hai; nishan lagte samay
+  dohre haal saaf (sabse pehla bacha). Namaste
+  wali line haal nahi gini jati. Seema:
+  attempt-0 dohra safai se pehle kuch pal dikh
+  sakta hai; khabar ke baad nishan-commit fail
+  + process maut par bell dohra mumkin, chat
+  me haal ek hi rahega. Pehle-message
+  (namaste/yaad/raat) me wahi kram bacha hai —
+  agla audit point.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + guava) compile —
+exit 0, error 0, 971 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): cron
+worker REPLACE asal bartav (phone proof),
+pehle-message dohra process-maut par,
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen
+session+overlay design (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali
+url/model par login alternate (design faisla).
+
+**WAITING_USER:** phone proof agle build (165+)
+par — link wali backup jagah par imaandar mana,
+roz-backup fail ki wajah backup suchi me,
+subah-haal process beech me marne par bhi ek
+hi baar. Yeh §257-§265 fix agle bade build me
+jayenge; push/APK main agent ki haan se.
