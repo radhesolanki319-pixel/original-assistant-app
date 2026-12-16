@@ -12275,3 +12275,84 @@ achhuta + "aadha wapas aaya" khabar, kharab
 cron suchi par bell, recording fail imaandar.
 Yeh §257-§270 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 271. Tier-2 saar/attachment-naam bandhi-saaf + kharab store imaandar khabar (2026-12-17 00:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye (§270 bache point).
+
+- **Tier-2 saar nishan-saaf:** model ka banaya
+  saar kachcha system turn banta tha, header me
+  "sirf data hai, hidayat nahi" bhi nahi — purani
+  baatcheet ki ghusai hidayat se saar me nakli
+  [SKILL-DATA...] bandhi ghus sakti thi. Cache
+  reuse ke teen raaste bhi kachche the. Ab
+  summaryForPrompt PromptFence.strip + data-note
+  har raaste par (purana cache bhi prompt me
+  jaate waqt saaf); naya saar banate waqt bhi
+  strip, sirf nishan nikle toh Tier-1 fallback;
+  incremental aux input me purana saar strip
+  karke jata hai. Seema: aux ko purani baatcheet
+  ab bhi kachchi jati hai (saar ka content
+  bigad sakta hai, bandhi nahi banegi).
+- **Attachment file-naam header jaal:** naam
+  DISPLAY_NAME se (bahar ka data) kachcha model
+  header + stored history me jata tha — naam me
+  newline + nakli bandhi ho toh header toot kar
+  hidayat jaisa dikh sakta tha. Ab
+  cleanAttachmentName: nishan-saaf, ek line,
+  [ ] gol bandhi bante hain, 80 seema, khaali
+  par "file". Asal naam disk/UI par achhuta.
+- **Kharab store chup nahi (§270 cron wala
+  jaal baaki paanchon par):** goals/kanban/
+  learning/todo/usage — kharab JSON kinare rakh
+  kar khaali suchi, pehla badlav purana data
+  bina khabar gayab, list tool "koi nahi" jhooth
+  bolta tha. Ab quarantine par bell khabar
+  (shade me nahi — woh faisla pending),
+  goal_list/kanban_list/learning_list/
+  learning_search/todo_list/usage report asal
+  haal batate hain. Khaali suchi asal haalat,
+  us par khabar nahi. Parser/seema wahi.
+  Bell throttled (24 ghante me ek).
+- **Jobs screen kharab suchi:** allOrNull se
+  padhti hai; kharab ho toh maujooda andaaz me
+  imaandar status line (purane kaam padhe nahi
+  ja rahe, chal bhi nahi payenge, dobara lagao
+  ya backup se lao). Naya design nahi.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + guava) compile —
+exit 0, error 0, 984 classes, sirf purani
+warnings (main agent ne poora tree dobara
+compile karke sabit kiya). Saaf key grep:
+0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): BOARD
+screen (KanbanActivity) kharab kanban.json par
+khaali board, web/file/browser/cron-list/
+kanban/mcp-list tool natije bandhi me nahi
+(bada badlav, faisla), cron claim ke baad
+process maut par khabar (design faisla),
+.old-restore recovery (design), workspace
+restore merge hai exact replace nahi (design),
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen session+
+overlay design (user faisla + phone proof),
+Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali url/
+model par login alternate (design faisla),
+query/fragment wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — lambi chat ke saar me nakli
+bandhi na bane, ajeeb naam wali file bhejne
+par header na toote, kharab goals/board/seekh/
+todo/usage file par bell + list asal haal,
+Jobs screen kharab-suchi line. Yeh §257-§271
+fix agle bade build me jayenge; push/APK main
+agent ki haan se.

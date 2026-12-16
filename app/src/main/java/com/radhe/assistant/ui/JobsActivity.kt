@@ -302,7 +302,25 @@ class JobsActivity : Activity() {
     private fun refresh() {
         try {
             listBox.removeAllViews()
-            val jobs = CronStore(this).all()
+            // Kharab suchi khaali suchi nahi hai — pehle
+            // all() khaali dekar screen "koi kaam nahi"
+            // dikhati thi aur mare kaam chhupe rehte the
+            // (cron_list wala hi niyam, §270 me UI bacha
+            // tha). Neeche se naya kaam lagane par kharab
+            // file kinare jayegi aur bell khabar degi.
+            val jobs = CronStore(this).allOrNull()
+            if (jobs == null) {
+                listBox.addView(TextView(this).apply {
+                    text = "Samay wale kaam ki suchi kharab " +
+                        "hai — purane kaam padhe nahi ja " +
+                        "rahe, isliye woh chal bhi nahi " +
+                        "payenge. Neeche se kaam dobara " +
+                        "lagao, ya backup se wapas lao."
+                    setTextColor(Theme.textMuted)
+                    textSize = 15f
+                })
+                return
+            }
             if (jobs.isEmpty()) {
                 listBox.addView(TextView(this).apply {
                     text = "Abhi koi samay wala kaam nahi hai. " +

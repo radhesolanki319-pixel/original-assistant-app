@@ -70,7 +70,13 @@ object GoalStore {
      * dikha goal hi badalta/hat-ta hai.
      */
     fun load(context: Context): List<Goal> =
-        displayOrder(loadOrNull(context) ?: emptyList())
+        displayOrder(loadRawOrNull(context) ?: emptyList())
+
+    /** Null = file hai par kharab — goal_list ispar
+     *  "koi goal nahi" ka jhooth nahi bolega (cron_list
+     *  wala hi niyam). Khaali suchi asal haalat hai. */
+    fun loadOrNull(context: Context): List<Goal>? =
+        loadRawOrNull(context)?.let { displayOrder(it) }
 
     /** Dikhane wala kram — anumati dabba (find/load) aur
      *  asal badlav (addNote/complete/delete) dono yahi
@@ -91,7 +97,7 @@ object GoalStore {
      * warna note/pura/hata ek saath kai goalon ko lagta tha.
      */
     @Synchronized
-    private fun loadOrNull(context: Context): List<Goal>? = try {
+    private fun loadRawOrNull(context: Context): List<Goal>? = try {
         val f = file(context)
         // File symlink ho toh padhai bahar ki hogi (bahar
         // ke goal prompt/tool me, aur badlav par woh data
@@ -174,11 +180,29 @@ object GoalStore {
     }
 
     /** Badlav ke liye suchi; kharab file kinare rakh kar khaali,
-     *  kinare na rakhe toh null (badlav mana, data surakshit). */
+     *  kinare na rakhe toh null (badlav mana, data surakshit).
+     *  Kinare rakhte hi bell me imaandar khabar (cron wala
+     *  hi tareeka, §270) — pehle pehla badlav purane goals
+     *  bina khabar suchi se gayab kar deta tha. Shade me
+     *  nahi, woh faisla pending hai. */
     @Synchronized
     private fun loadForChange(context: Context): List<Goal>? =
-        loadOrNull(context)
+        loadRawOrNull(context)
             ?: if (StoreGuard.quarantine(file(context))) {
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            context,
+                            "goals_store_quarantined",
+                            "🔔",
+                            "Goals ki suchi kharab thi",
+                            "Purani suchi kinare rakh di hai, " +
+                                "isliye purane goals ab suchi " +
+                                "me nahi dikhenge. Chat me " +
+                                "goals dobara bata do."
+                        )
+                } catch (ignored: Throwable) {
+                }
                 emptyList()
             } else {
                 null
@@ -405,7 +429,12 @@ class GoalListTool(private val context: Context) : Tool {
     override val description = "User ke saare goals aur unki pragati dekho."
 
     override suspend fun run(argsJson: String): String {
-        val goals = GoalStore.load(context)
+        // Kharab suchi "koi goal nahi" nahi hai — pehle
+        // load() khaali dekar wahi jhooth bolta tha.
+        val goals = GoalStore.loadOrNull(context)
+            ?: return "Goals ki suchi kharab hai — purane " +
+                "goals padhe nahi ja rahe. Backup se wapas " +
+                "lao ya goals dobara lagao."
         if (goals.isEmpty()) return "Abhi koi goal rakha nahi hai."
         // Wahi goal jo prompt me bandhi me jata hai — yaha
         // bhi bandhi, warna goal ke andar ka nishan jhootha

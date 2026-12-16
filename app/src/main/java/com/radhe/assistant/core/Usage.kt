@@ -83,6 +83,24 @@ object UsageStore {
             // waisi ki waisi bachi rahegi.
             val root = readOrNull(context) ?: run {
                 if (!StoreGuard.quarantine(file(context))) return
+                // Kinare rakhte hi bell me imaandar khabar
+                // (cron wala hi tareeka, §270) — pehle
+                // pehla hisaab purani ginati bina khabar
+                // gayab kar deta tha. Shade me nahi, woh
+                // faisla pending hai.
+                try {
+                    NewsStore.addThrottled(
+                        context,
+                        "usage_store_quarantined",
+                        "🔔",
+                        "Usage hisaab ki file kharab thi",
+                        "Purana hisaab kinare rakh diya " +
+                            "hai, isliye purani token " +
+                            "ginati ab nahi dikhegi. Naya " +
+                            "hisaab yahi se shuru hoga."
+                    )
+                } catch (ignored: Throwable) {
+                }
                 JSONObject()
             }
             val day = today()
@@ -109,9 +127,6 @@ object UsageStore {
         } catch (ignored: Throwable) {
         }
     }
-
-    private fun read(context: Context): JSONObject =
-        readOrNull(context) ?: JSONObject()
 
     /** Null = file hai par kharab/na-padh-sakne wali. */
     private fun readOrNull(context: Context): JSONObject? = try {
@@ -149,7 +164,17 @@ object UsageStore {
     @Synchronized
     fun report(context: Context): String {
         return try {
-            val days = read(context).optJSONObject("days")
+            // Kharab file "koi hisaab nahi" nahi hai —
+            // pehle read() khaali dekar wahi jhooth bolta
+            // tha. Khaali hisaab asal haalat hai, uspar
+            // neeche wali saaf line hi aayegi.
+            val root = readOrNull(context)
+                ?: return "Usage hisaab ki file kharab hai — " +
+                    "purani token ginati padhi nahi ja " +
+                    "rahi. Backup se wapas lao; naya " +
+                    "hisaab agle jawab se phir judna " +
+                    "shuru hoga."
+            val days = root.optJSONObject("days")
                 ?: return "Abhi tak koi usage hisaab nahi hai. " +
                     "Kuch server token ginati bhejte hi nahi — " +
                     "ginati aayegi toh yaha judti jayegi."

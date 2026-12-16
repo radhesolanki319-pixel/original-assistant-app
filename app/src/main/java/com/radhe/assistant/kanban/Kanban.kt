@@ -77,9 +77,12 @@ object KanbanStore {
 
     /** Null = file hai par kharab; badlav use khaali maan kar
      *  purane card nahi mitayega. Dohre/khaali id yahi theek,
-     *  warna ek card badalna/hatana kai cardon ko lagta tha. */
+     *  warna ek card badalna/hatana kai cardon ko lagta tha.
+     *  Public hai taaki kanban_list kharab suchi par
+     *  "board khaali hai" ka jhooth na bole (cron_list
+     *  wala hi niyam). Khaali suchi asal haalat hai. */
     @Synchronized
-    private fun loadOrNull(context: Context): List<KanbanCard>? = try {
+    fun loadOrNull(context: Context): List<KanbanCard>? = try {
         val f = file(context)
         // File symlink ho toh padhai bahar ki hogi (bahar
         // ke card board/tool me, badlav par woh data store
@@ -144,10 +147,28 @@ object KanbanStore {
         null
     }
 
+    /** Kharab file kinare rakhte hi bell me imaandar khabar
+     *  (cron wala hi tareeka, §270) — pehle pehla badlav
+     *  purane card bina khabar board se gayab kar deta
+     *  tha. Shade me nahi, woh faisla pending hai. */
     @Synchronized
     private fun loadForChange(context: Context): List<KanbanCard>? =
         loadOrNull(context)
             ?: if (StoreGuard.quarantine(file(context))) {
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            context,
+                            "kanban_store_quarantined",
+                            "🔔",
+                            "Board ki suchi kharab thi",
+                            "Purani suchi kinare rakh di hai, " +
+                                "isliye purane card ab board " +
+                                "par nahi dikhenge. Card " +
+                                "dobara lagao."
+                        )
+                } catch (ignored: Throwable) {
+                }
                 emptyList()
             } else {
                 null
@@ -285,7 +306,12 @@ class KanbanListTool(context: Context) : Tool {
     override val parametersJson = "{\"type\":\"object\",\"properties\":{}}"
 
     override suspend fun run(argsJson: String): String {
-        val cards = KanbanStore.load(appContext)
+        // Kharab suchi "board khaali" nahi hai — pehle
+        // load() khaali dekar wahi jhooth bolta tha.
+        val cards = KanbanStore.loadOrNull(appContext)
+            ?: return "Board ki suchi kharab hai — purane " +
+                "card padhe nahi ja rahe. Backup se wapas " +
+                "lao ya card dobara lagao."
         if (cards.isEmpty()) return "Board khaali hai — koi card nahi."
         return KanbanStore.COLUMNS.joinToString("\n") { column ->
             val inColumn = cards.filter { it.column == column }

@@ -26,6 +26,7 @@ import org.json.JSONObject
 // ---------- Todo (Hermes todo_tool ka roop) ----------
 
 private class TodoStore(context: Context) {
+    private val appContext: Context = context.applicationContext
     private val file = File(context.filesDir, "jenna-todo.json")
 
     // Har tool ka apna TodoStore hai — taala sabke liye ek hi,
@@ -33,8 +34,11 @@ private class TodoStore(context: Context) {
     fun load(): JSONArray = loadOrNull() ?: JSONArray()
 
     /** Null = file hai par kharab; badlav use khaali maan kar
-     *  purane kaam nahi mitayega. */
-    private fun loadOrNull(): JSONArray? = synchronized(LOCK) {
+     *  purane kaam nahi mitayega. todo_list bhi yahi
+     *  padhega taaki kharab suchi par "suchi khaali hai"
+     *  ka jhooth na bole (cron_list wala hi niyam).
+     *  Khaali suchi asal haalat hai. */
+    fun loadOrNull(): JSONArray? = synchronized(LOCK) {
         try {
             // File symlink ho toh bahar ke kaam suchi/tool
             // me aayenge aur badlav par pakke ho jayenge.
@@ -54,10 +58,32 @@ private class TodoStore(context: Context) {
     }
 
     /** Badlav ke liye suchi; kharab file kinare (.corrupt-)
-     *  rakh kar khaali, kinare na rakhe toh null = badlav mana. */
+     *  rakh kar khaali, kinare na rakhe toh null = badlav mana.
+     *  Kinare rakhte hi bell me imaandar khabar (cron wala
+     *  hi tareeka, §270) — pehle pehla badlav purane kaam
+     *  bina khabar suchi se gayab kar deta tha. Shade me
+     *  nahi, woh faisla pending hai. */
     fun loadForChange(): JSONArray? = synchronized(LOCK) {
         loadOrNull()
-            ?: if (StoreGuard.quarantine(file)) JSONArray() else null
+            ?: if (StoreGuard.quarantine(file)) {
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            appContext,
+                            "todo_store_quarantined",
+                            "🔔",
+                            "Kaam ki suchi kharab thi",
+                            "Purani suchi kinare rakh di hai, " +
+                                "isliye purane kaam ab suchi " +
+                                "me nahi dikhenge. Kaam " +
+                                "dobara lagao."
+                        )
+                } catch (ignored: Throwable) {
+                }
+                JSONArray()
+            } else {
+                null
+            }
     }
 
     /** Atomic likhai (tmp + rename); fail ho toh sach batao, jhoothi haan nahi. */
@@ -162,7 +188,12 @@ class TodoListTool(context: Context) : Tool {
     override val description = "Kaam ki suchi dikhao — kya baaki hai, kya ho gaya."
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
-        val items = store.load()
+        // Kharab suchi "suchi khaali" nahi hai — pehle
+        // load() khaali dekar wahi jhooth bolta tha.
+        val items = store.loadOrNull()
+            ?: return@withContext "Kaam ki suchi kharab hai — " +
+                "purane kaam padhe nahi ja rahe. Backup se " +
+                "wapas lao ya kaam dobara lagao."
         if (items.length() == 0) return@withContext "Suchi khaali hai — koi kaam nahi."
         buildString {
             // File haath se/restore se badi ho toh bhi suchi
