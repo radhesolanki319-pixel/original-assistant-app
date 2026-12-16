@@ -42,6 +42,13 @@ object VoiceEngine {
     @Volatile
     private var speakingNow = false
 
+    // Boli ki andaaz-deadline: TTS callback kho jaye
+    // (tukda ERROR, engine mara) toh speakingNow hamesha
+    // atka rehta tha aur wake-word mic kabhi nahi khulta
+    // tha. Deadline beetne par jhanda khud saaf hoga.
+    @Volatile
+    private var speakingUntilMs = 0L
+
     @Volatile
     private var utteranceSeq = 0L
 
@@ -131,6 +138,7 @@ object VoiceEngine {
         try {
             pending = null
             speakingNow = false
+            speakingUntilMs = 0L
             lastUtteranceId = null
             tts?.stop()
             // Boli ruk gayi toh wake andaaz-wale pure samay
@@ -144,6 +152,15 @@ object VoiceEngine {
     }
 
     fun isSpeaking(): Boolean = try {
+        if (speakingNow && speakingUntilMs > 0L &&
+            System.currentTimeMillis() > speakingUntilMs &&
+            tts?.isSpeaking != true
+        ) {
+            // Callback kabhi aaya hi nahi — atka jhanda saaf.
+            speakingNow = false
+            speakingUntilMs = 0L
+            lastUtteranceId = null
+        }
         speakingNow || tts?.isSpeaking == true || pending != null
     } catch (ignored: Throwable) {
         false
@@ -239,6 +256,13 @@ object VoiceEngine {
         } catch (ignored: Throwable) {
         }
         failedAtMs = System.currentTimeMillis()
+        // Engine band ho raha hai, callback ab kabhi nahi
+        // aayega — speaking jhanda yahi saaf karo, warna
+        // wake-word hamesha behra rehta.
+        speakingNow = false
+        speakingUntilMs = 0L
+        lastUtteranceId = null
+        pending = null
         ready.set(false)
         if (tts === engine) tts = null
         try { engine?.shutdown() } catch (ignored: Throwable) {}
@@ -273,6 +297,7 @@ object VoiceEngine {
                         override fun onDone(id: String?) {
                             if (id == lastUtteranceId) {
                                 speakingNow = false
+                                speakingUntilMs = 0L
                                 // Boli asal me khatm — wake
                                 // andaaz se pehle sunega.
                                 // force: andaaz beet chuka
@@ -293,6 +318,7 @@ object VoiceEngine {
                         override fun onError(id: String?) {
                             if (id == lastUtteranceId) {
                                 speakingNow = false
+                                speakingUntilMs = 0L
                                 WakeWordEngine.resume(
                                     WakeWordEngine
                                         .PauseReason.TTS,
@@ -372,6 +398,7 @@ object VoiceEngine {
         val baseRate = (moodRate + styleRate) * voiceSpeed
         val basePitch = moodPitch + stylePitch
         var first = true
+        var anyQueued = false
         phrases.forEachIndexed { index, (phrase, pauseAfter) ->
             // Har tukda bilkul ek jaisa na lage: halka,
             // pakka (hash se) farak — be-tartib nahi.
@@ -401,24 +428,38 @@ object VoiceEngine {
                 params,
                 id
             )
-            if (first && result == TextToSpeech.ERROR) return false
+            if (result == TextToSpeech.ERROR) {
+                // Pehle sirf pehla tukda jaancha jata tha:
+                // baad wala tukda ERROR ho toh usi ka id
+                // aakhri ban jata tha, callback kabhi aata
+                // hi nahi aur speaking hamesha atka rehta.
+                if (first) return false
+                return@forEachIndexed
+            }
             first = false
+            anyQueued = true
             lastUtteranceId = id
             speakingNow = true
             if (pauseAfter > 0 && index < phrases.lastIndex) {
                 val pauseId = "jenna-pause-" + (++utteranceSeq)
                 try {
-                    engine.playSilentUtterance(
+                    val pauseResult = engine.playSilentUtterance(
                         pauseAfter.toLong(),
                         TextToSpeech.QUEUE_ADD,
                         pauseId
                     )
-                    lastUtteranceId = pauseId
+                    if (pauseResult != TextToSpeech.ERROR) {
+                        lastUtteranceId = pauseId
+                    }
                 } catch (ignored: Throwable) {
                 }
             }
         }
-        return true
+        if (anyQueued) {
+            speakingUntilMs = System.currentTimeMillis() +
+                pauseEstimateMs(text)
+        }
+        return anyQueued
     }
 
     /** Vaakya/alp-viraam par todo; har tukde ke baad kitna

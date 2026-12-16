@@ -69,8 +69,12 @@ class VideoActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val name = intent?.getStringExtra(EXTRA_FILE_NAME).orEmpty()
-            .substringAfterLast('/').substringAfterLast('\\')
+        // Naam (purana raasta: workspace/videos/<naam>) ya
+        // workspace-relative raasta (Library se) — dono.
+        val relPath = intent?.getStringExtra(EXTRA_FILE_NAME)
+            .orEmpty().trim().trimStart('/')
+        val name = relPath.substringAfterLast('/')
+            .substringAfterLast('\\')
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.background)
@@ -98,10 +102,18 @@ class VideoActivity : Activity() {
         root.addView(close)
         setContentView(root)
         try {
-            val dir = File(filesDir, "workspace/videos").canonicalFile
-            val file = File(dir, name).canonicalFile
+            val workspace = File(filesDir, "workspace").canonicalFile
+            // Raaste me "/" ho toh workspace-relative hai,
+            // warna purana videos/<naam> wala roop.
+            val file = if (relPath.contains('/')) {
+                File(workspace, relPath).canonicalFile
+            } else {
+                File(File(workspace, "videos"), name).canonicalFile
+            }
             if (name.isEmpty() ||
-                !file.path.startsWith(dir.path + File.separator) ||
+                !file.path.startsWith(
+                    workspace.path + File.separator
+                ) ||
                 !file.isFile
             ) {
                 title.text = "Video nahi mila: $name"

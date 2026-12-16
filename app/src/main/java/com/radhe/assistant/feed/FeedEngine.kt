@@ -16,6 +16,8 @@ import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.goals.GoalStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,6 +54,11 @@ import java.util.concurrent.TimeUnit
  * kataar, sirf namuna data ki jagah asal data.
  */
 object FeedEngine {
+
+    // Ek samay par ek hi refresh: pehle purana dheera
+    // refresh (purane vishay) naye force-refresh ke baad
+    // cache/screen overwrite kar deta tha.
+    private val refreshMutex = Mutex()
 
     private data class Topic(
         val icon: String,
@@ -138,6 +145,13 @@ object FeedEngine {
     suspend fun refresh(
         context: Context,
         force: Boolean = false
+    ): String = refreshMutex.withLock {
+        refreshLocked(context, force)
+    }
+
+    private suspend fun refreshLocked(
+        context: Context,
+        force: Boolean
     ): String = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         val (oldItems, updatedAt) = load(ctx)
@@ -179,7 +193,13 @@ object FeedEngine {
                 it.optString("topic") !in freshByTopic
         }
         val seen = mutableSetOf<String>()
-        val items = (freshByTopic.values.flatten() + keptOld)
+        // Taaza khabar bhi sirf chalu vishayon ki: refresh
+        // chalte-chalte vishay hataya gaya ho toh uski
+        // khabar cache me wapas nahi jayegi.
+        val freshKept = freshByTopic
+            .filterKeys { it in currentLabels }
+            .values.flatten()
+        val items = (freshKept + keptOld)
             .sortedByDescending { it.optLong("ts") }
             .filter { seen.add(it.optString("title").lowercase()) }
             .take(MAX_ITEMS)

@@ -2185,16 +2185,23 @@ class JennaActivity : Activity() {
             return try {
                 val file = LibraryFiles.resolve(this@JennaActivity, path)
                     ?: return false
-                if (!file.path.contains(
-                        java.io.File.separator + "videos" +
-                            java.io.File.separator
-                    )
-                ) {
-                    return false
+                // Pura workspace-relative raasta bhejo: pehle
+                // sirf naam jata tha, isliye videos/ ke bahar
+                // wali video khulti hi nahi thi aur nested
+                // video par usi naam ki dusri file chal
+                // sakti thi. Resolve workspace ke andar
+                // band hai, isliye raasta surakshit hai.
+                val rel = try {
+                    file.relativeTo(
+                        java.io.File(filesDir, "workspace")
+                            .canonicalFile
+                    ).path
+                } catch (ignored: Throwable) {
+                    file.name
                 }
                 val intent = Intent(
                     this@JennaActivity, VideoActivity::class.java
-                ).putExtra(VideoActivity.EXTRA_FILE_NAME, file.name)
+                ).putExtra(VideoActivity.EXTRA_FILE_NAME, rel)
                 runOnUiThread {
                     try { startActivity(intent) } catch (ignored: Throwable) {}
                 }

@@ -545,6 +545,17 @@ class MorningWorker(
                 AutomationEngine.scheduleMorning(ctx)
                 return Result.success()
             }
+            // Phone band/doze se 8 baje wala kaam dopahar
+            // ya raat ko uth sakta hai, aur retry bhi
+            // 11:50 fail hokar 12:20 chal sakta tha — tab
+            // "Subah ho gayi" jhooth hota. Subah ki khidki
+            // ke bahar haal mat bhejo, kal ka schedule lagao.
+            val startHour = Calendar.getInstance()
+                .get(Calendar.HOUR_OF_DAY)
+            if (startHour !in 5..11) {
+                AutomationEngine.scheduleMorning(ctx)
+                return Result.success()
+            }
             val lines = mutableListOf<String>()
             try {
                 val endOfToday = Calendar.getInstance().apply {

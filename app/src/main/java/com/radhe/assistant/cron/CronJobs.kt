@@ -359,7 +359,6 @@ object CronScheduler {
      */
     fun scheduleAll(context: Context): RescheduleResult {
         try {
-            val now = System.currentTimeMillis()
             val store = CronStore(context)
             val jobs = store.allOrNull()
             if (jobs == null) {
@@ -386,23 +385,16 @@ object CronScheduler {
             var ok = 0
             for (job in jobs) {
                 if (!job.enabled) continue
-                // Samay nikal gaya ho (phone band tha) toh jald chalao,
-                // par ek saath bheed na lage isliye thoda saans.
-                // Naya samay file me bhi likho: pehle sirf WorkManager
-                // ko milta tha, isliye har restart/app-khulne par
-                // 30 second phir se shuru ho jate the aur purana
-                // kaam aage hi aage dhakel sakta tha.
-                // Snapshot purana ho sakta hai: samay badalna
-                // taaza haalat par, ek hi taale me hoga. Is
-                // beech user ne kaam band/hata diya ho toh
-                // purani enabled copy use wapas nahi layegi.
-                val effective = store.updateIfPresent(job.id) { cur ->
-                    if (cur.enabled && cur.nextRunAt < now) {
-                        cur.copy(nextRunAt = now + 30_000L)
-                    } else {
-                        null
-                    }
-                } ?: store.find(job.id)
+                // Samay nikal gaya ho (phone band tha) toh jald
+                // chalao (schedule() overdue par 1 second deta
+                // hai), par asal nextRunAt file me MAT badlo:
+                // pehle yaha now+30s likh jata tha, isliye
+                // dohrane wale kaam ki ghadi har restart par
+                // khisak jati thi. KEEP policy pehle se lagi
+                // koshish ko bhi nahi dhakelti. Snapshot purana
+                // ho sakta hai — taaza haalat padho, taaki beech
+                // me band/hata kaam wapas na aaye.
+                val effective = store.find(job.id)
                 if (effective == null || !effective.enabled) continue
                 enabled++
                 // KEEP: REPLACE chalte hue worker ko bhi cancel
@@ -483,10 +475,19 @@ class CronWorker(
                 // 1 minute ki chhoot: WorkManager ghadi ke
                 // hisaab se zara pehle bhi utha sakta hai.
                 current.nextRunAt > claimNow + CLAIM_GRACE_MS -> null
-                current.intervalMinutes > 0L -> current.copy(
-                    nextRunAt = claimNow +
-                        current.intervalMinutes * 60_000L
-                )
+                current.intervalMinutes > 0L -> {
+                    // Agla samay asal ghadi (grid) se: pehle
+                    // claimNow+interval tha, isliye har baari
+                    // period = interval + turn ka samay ho
+                    // jata tha aur roz wala kaam roz khisakta
+                    // tha. Chhooti baariyan skip, burst nahi.
+                    val step = current.intervalMinutes * 60_000L
+                    var next = current.nextRunAt + step
+                    if (next <= claimNow) {
+                        next += ((claimNow - next) / step + 1) * step
+                    }
+                    current.copy(nextRunAt = next)
+                }
                 else -> current.copy(enabled = false)
             }
         }
@@ -575,12 +576,26 @@ class CronWorker(
                     !current.enabled -> current.copy(
                         lastRunAt = now, lastResult = resultText
                     )
-                    current.intervalMinutes > 0L -> current.copy(
-                        lastRunAt = now,
-                        lastResult = resultText,
-                        nextRunAt = now +
+                    current.intervalMinutes > 0L -> {
+                        // Agla samay claim ne grid par rakha
+                        // hai — yaha now+interval likhne se
+                        // turn ka samay har baari jud jata tha.
+                        // Sirf tab aage badhao jab grid wala
+                        // samay turn ke beech hi nikal gaya ho
+                        // (overdue daawa), woh bhi grid par hi,
+                        // taaki turant dohra burst na chale.
+                        val step =
                             current.intervalMinutes * 60_000L
-                    )
+                        var next = current.nextRunAt
+                        if (next <= now) {
+                            next += ((now - next) / step + 1) * step
+                        }
+                        current.copy(
+                            lastRunAt = now,
+                            lastResult = resultText,
+                            nextRunAt = next
+                        )
+                    }
                     else -> current.copy(
                         lastRunAt = now,
                         lastResult = resultText,

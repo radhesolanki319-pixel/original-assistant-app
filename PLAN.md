@@ -9885,3 +9885,64 @@ notification shade text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§235 fix agle bade
 build me jayenge.
+
+## 236. Cron ghadi + subah khidki + awaaz/Feed/Library pakke bug fix (2026-12-16 08:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent (§235 ke bache
+point) lagaye, pakke bug code se jaanch kar theek kiye.
+
+- **Cron ghadi khisakna band:** agla samay claim/finish
+  par now+interval banta tha — har baari period =
+  interval + turn ka samay, roz wala kaam roz khisakta
+  tha; scheduleAll restart par now+30s likh kar grid
+  tod deta tha. Ab agla samay asal grid se (chhooti
+  baari skip, burst nahi), finish grid nahi chhuta,
+  scheduleAll asal nextRunAt rakhta hai.
+- **Subah haal khidki:** automation wala subah haal
+  bina time-jaanch ke tha — phone band/doze ya retry
+  (11:50 fail → 12:20) par dopahar/raat ko "Subah ho
+  gayi" ja sakta tha. Ab 5–11 ke bahar haal nahi,
+  seedha kal ka schedule.
+- **VoiceEngine speaking atakna band:** baad wala
+  tukda/silent-pause ERROR ho toh callback kabhi nahi
+  aata tha aur speaking jhanda atka rehta tha — wake
+  mic hamesha band. Ab har tukda ERROR jaancha jata
+  hai, boli ki andaaz-deadline par atka jhanda khud
+  saaf, markFailed bhi jhanda/pending saaf karta hai.
+- **Feed refresh race band:** ek samay par ek hi
+  refresh (Mutex) — purana dheera refresh naye vishay
+  wale natije ko cache/screen par overwrite nahi
+  karega. Taaza khabar bhi sirf chalu vishayon ki
+  save hogi (refresh beech hataya vishay wapas nahi).
+- **Voice do switch saaf:** native Powers wala ab
+  "Voice tools" hai (speak/record/transcribe tool),
+  HTML Powers wala jawab bolna hai — ek naam ke do
+  alag switch wala uljhav khatm. Bartav waisa hi.
+- **Settings note imaandar:** "khaali = purana rahega"
+  sirf key/token ke liye sach tha; note ab wahi bolta
+  hai, empty=off wale field sach me band hote hain.
+- **Library video asal khulegi:** pehle sirf naam
+  jata tha — videos/ ke bahar wali video khulti nahi
+  thi, nested par usi naam ki dusri file chal sakti
+  thi. Ab pura workspace-relative raasta (resolve se
+  band), player workspace ke andar hi resolve karta
+  hai; purana videos/<naam> roop bhi chalta hai.
+
+**Jaanch:** saari 91 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+874 classes, sirf purani warnings. Saaf key grep:
+0 hits.
+Bache audit point (agle run ke liye): Library cap
+chup-chaap 200 (truncated line), video thumbnail
+namuna, secret mitane ka explicit raasta, screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§236 fix agle bade
+build me jayenge.

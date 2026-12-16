@@ -932,7 +932,7 @@ class SettingsActivity : Activity() {
         advancedBox.addView(cloudUrlField)
 
         val note = TextView(this).apply {
-            text = "Leave a field empty to keep its old value."
+            text = "Empty key/token fields keep their old value. Other fields marked empty = off really turn off."
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(dp(2), dp(16), dp(2), dp(16))
