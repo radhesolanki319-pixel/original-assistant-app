@@ -16,6 +16,7 @@ import android.webkit.WebViewClient
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.agent.JennaPersona
 import com.radhe.assistant.core.AppLock
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.core.LibraryFiles
@@ -136,6 +137,32 @@ class JennaActivity : Activity() {
     // prefs me bhi rakhe hain — wapas aane par photo
     // gayab nahi hogi.
     @Volatile private var pendingCameraName: String? = null
+    // Tala laga ho tab aaya picker/camera/screen/mic natija:
+    // yahi atka rahega, PIN khulte hi chalega — tala ke
+    // peeche photo/file/screen sawaal dimag ko kabhi nahi.
+    private class HeldActivityResult(
+        val requestCode: Int,
+        val resultCode: Int,
+        val data: Intent?
+    )
+    private val pendingActivityResults =
+        mutableListOf<HeldActivityResult>()
+    // Bhejna tala ke peeche atka ho (attach taiyaar hote-
+    // hote tala lag gaya) toh poora send yahi rukega.
+    private class HeldSend(
+        val text: String,
+        val imageBase64: String?,
+        val attachmentName: String?,
+        val attachmentText: String?
+    )
+    @Volatile private var pendingHeldSend: HeldSend? = null
+    // Apne turn ke DB bulbule jo screen par pehle se paint
+    // hain. Nishan (lastPaintedMessageId) akela inhe
+    // peeche wale bulbulo se alag nahi kar sakta — beech
+    // me aaya peeche wala bulbula nishan aage badhane se
+    // chhoot jata tha. Yeh pehchan sync ko batati hai ki
+    // kaunsi kataar dohra paint nahi karni.
+    private val ownPaintedRowIds = mutableSetOf<Long>()
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
@@ -723,6 +750,76 @@ class JennaActivity : Activity() {
         requestCode: Int, resultCode: Int, data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+        // Picker/camera/screen/mic me der lagi aur tala lag
+        // gaya ho toh natija yahi atka rahega — PIN khulte
+        // hi chalega. Tala ke peeche kuch bheja/paint nahi
+        // hoga, screen-vision service bhi nahi chalegi.
+        if (AppLock.isLocked(this) &&
+            requestCode in intArrayOf(
+                REQUEST_SCREEN, REQUEST_ATTACH_CAMERA,
+                REQUEST_ATTACH_PHOTO, REQUEST_ATTACH_FILE,
+                REQUEST_SPEECH
+            )
+        ) {
+            if (requestCode == REQUEST_SPEECH) {
+                // Mic band ho chuka hai — wake atka nahi
+                // rahega; suna hua shabd pending me rahega.
+                micInFlight = false
+                WakeWordEngine.resume(
+                    WakeWordEngine.PauseReason.MIC, 700L
+                )
+            }
+            synchronized(this) {
+                pendingActivityResults.add(
+                    HeldActivityResult(requestCode, resultCode, data)
+                )
+            }
+            return
+        }
+        handleActivityResult(requestCode, resultCode, data)
+    }
+
+    /** PIN khulne par atke picker/camera/screen/mic natije. */
+    private fun deliverPendingActivityResults() {
+        if (AppLock.isLocked(this)) return
+        val held = synchronized(this) {
+            val copy = pendingActivityResults.toList()
+            pendingActivityResults.clear()
+            copy
+        }
+        for (result in held) {
+            // Beech me tala phir lag jaye toh baaki phir atke.
+            if (AppLock.isLocked(this)) {
+                synchronized(this) {
+                    pendingActivityResults.add(result)
+                }
+                continue
+            }
+            handleActivityResult(
+                result.requestCode, result.resultCode, result.data
+            )
+        }
+    }
+
+    /** Tala ke peeche atka send PIN khulte hi jayega. */
+    private fun deliverHeldSend() {
+        if (AppLock.isLocked(this)) return
+        val held = synchronized(this) {
+            val copy = pendingHeldSend
+            pendingHeldSend = null
+            copy
+        } ?: return
+        synchronized(this) {
+            sendLockedInternal(
+                held.text, held.imageBase64,
+                held.attachmentName, held.attachmentText
+            )
+        }
+    }
+
+    private fun handleActivityResult(
+        requestCode: Int, resultCode: Int, data: Intent?
+    ) {
         try {
             if (requestCode == REQUEST_SCREEN) {
                 handleScreenConsent(resultCode, data)
@@ -963,6 +1060,7 @@ class JennaActivity : Activity() {
         }
         val pageAtStart = pageGeneration.get()
         scope.launch {
+            var retryAfterTurn = false
             try {
                 val rows = withTimeoutOrNull(5_000L) {
                     withContext(Dispatchers.IO) {
@@ -983,8 +1081,25 @@ class JennaActivity : Activity() {
                 ) {
                     return@launch
                 }
+                // Kataar padhte-padhte apna turn shuru ho gaya
+                // ho toh ab paint nahi — nishan bhi aage nahi
+                // badhega. Turn khatm hone par uska finally
+                // phir sync chalata hai; woh is sync ke
+                // inFlight se ruk gaya ho toh neeche finally
+                // dobara koshish karega.
+                if (turnJob?.isActive == true) {
+                    retryAfterTurn = true
+                    return@launch
+                }
+                val ownIds = synchronized(this@JennaActivity) {
+                    ownPaintedRowIds.toSet()
+                }
                 val array = JSONArray()
                 for (row in rows) {
+                    // Apne turn ka bulbula screen par pehle se
+                    // hai — dohra paint nahi, par nishan uske
+                    // aage badh sakta hai kyunki woh paint hai.
+                    if (row.id in ownIds) continue
                     if (row.role != "user" &&
                         row.role != "assistant" &&
                         row.role != "note"
@@ -1009,12 +1124,18 @@ class JennaActivity : Activity() {
                             .put("text", text.take(6_000))
                     )
                 }
-                // Nishan tabhi aage jab paint asal me gaya.
+                // Nishan sirf un kataaron ke aage jo paint
+                // ho gayin (ya apne turn ki pehle se paint
+                // hain / paint ho hi nahi sakti). Paint ka
+                // "mil gaya" jawab aaye tabhi nishan badhega.
                 val maxId = rows.maxOf { it.id }
                 if (array.length() == 0) {
                     lastPaintedMessageId = maxOf(
                         lastPaintedMessageId, maxId
                     )
+                    synchronized(this@JennaActivity) {
+                        ownPaintedRowIds.removeAll { it <= maxId }
+                    }
                     return@launch
                 }
                 val quoted = JSONObject.quote(array.toString())
@@ -1029,6 +1150,11 @@ class JennaActivity : Activity() {
                                 lastPaintedMessageId = maxOf(
                                     lastPaintedMessageId, maxId
                                 )
+                                synchronized(this@JennaActivity) {
+                                    ownPaintedRowIds.removeAll {
+                                        it <= maxId
+                                    }
+                                }
                             }
                         }
                     } catch (ignored: Throwable) {
@@ -1040,6 +1166,11 @@ class JennaActivity : Activity() {
             } finally {
                 synchronized(this@JennaActivity) {
                     chatSyncInFlight = false
+                }
+                if (retryAfterTurn &&
+                    turnJob?.isActive != true
+                ) {
+                    syncChatFromDb()
                 }
             }
         }
@@ -1066,6 +1197,8 @@ class JennaActivity : Activity() {
                 if (resumed) {
                     try { approvalUi.attach() }
                     catch (ignored: Throwable) {}
+                    deliverHeldSend()
+                    deliverPendingActivityResults()
                     deliverWakeCommand()
                     deliverDraft()
                     deliverCrashNote()
@@ -1105,6 +1238,8 @@ class JennaActivity : Activity() {
         // Atki hui pending cheezein (wake/draft/crash wajah)
         // screen wapas aane par phir koshish — ack na mila ho
         // toh woh chup-chaap pending hi reh jati thi.
+        deliverHeldSend()
+        deliverPendingActivityResults()
         deliverWakeCommand()
         deliverDraft()
         deliverCrashNote()
@@ -1754,11 +1889,14 @@ class JennaActivity : Activity() {
          * ideas goal/khabar/roz ke sujhav se bante hain.
          */
         @JavascriptInterface
-        fun feedData(): String = try {
-            FeedEngine.cachedJson(this@JennaActivity)
-        } catch (ignored: Throwable) {
-            "{\"items\":[],\"ideas\":[],\"brief\":{}}"
-        }
+        fun feedData(): String =
+            if (locked()) {
+                "{\"items\":[],\"ideas\":[],\"brief\":{}}"
+            } else try {
+                FeedEngine.cachedJson(this@JennaActivity)
+            } catch (ignored: Throwable) {
+                "{\"items\":[],\"ideas\":[],\"brief\":{}}"
+            }
 
         /**
          * Feed taaza karo: purana (6 ghante se zyada) ho
@@ -2921,6 +3059,17 @@ class JennaActivity : Activity() {
         run {
             val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return
+            // Aakhri jaal: tala laga ho toh send yahi atka
+            // rahega, PIN khulte hi jayega. Attach taiyaar
+            // hote-hote ya screen frame aate-aate tala lag
+            // jaye toh bhi tala ke peeche kuch nahi jayega.
+            if (AppLock.isLocked(this@JennaActivity)) {
+                pendingHeldSend = HeldSend(
+                    clean, imageBase64,
+                    attachmentName, attachmentText
+                )
+                return
+            }
             // User ne abhi baat ki — Jenna ka pehle-message
             // iske turant baad nahi jayega.
             try {
@@ -2943,6 +3092,7 @@ class JennaActivity : Activity() {
                 return
             }
             turnJob = scope.launch {
+                var ownReply: String? = null
                 try {
                     val app = AssistantApp.from(this@JennaActivity)
                     val streamed = StringBuilder()
@@ -2976,6 +3126,7 @@ class JennaActivity : Activity() {
                             }
                         }
                     }
+                    ownReply = reply
                     if (reply == null) {
                         // Aadha jawab bhi wahi aakhri jaal se
                         // guzre — lecture/mood-tag timeout par
@@ -3046,11 +3197,15 @@ class JennaActivity : Activity() {
                     val line = JennaPersona.errorLine(error.message)
                     jsCall("__jennaDone", line, generation)
                 } finally {
-                    // Apne turn ke bulbule paint ho chuke —
-                    // nishan unke aage badha do taaki khuli
-                    // chat wala sync unhe dohra na paint
-                    // kare. Peeche ke naye bulbule iske baad
-                    // sync se aayenge.
+                    // Apne turn ke DB bulbule pehle se paint
+                    // hain — unki pehchan rakho taaki sync
+                    // unhe dohra na paint kare. Nishan yaha
+                    // aage NAHI badhega: turn ke beech aaya
+                    // peeche wala bulbula (cron/pehle-message)
+                    // bhi in kataaron me hota hai aur nishan
+                    // badhane se woh hamesha ke liye chhoot
+                    // jata tha. Nishan sync hi badhayega, paint
+                    // ke jawab ke baad.
                     try {
                         if (generation == turnGeneration.get()) {
                             val app = AssistantApp.from(
@@ -3062,17 +3217,65 @@ class JennaActivity : Activity() {
                                 app.sessions.messagesAfter(
                                     app.sessions
                                         .currentSessionId(),
-                                    lastPaintedMessageId, 50
+                                    lastPaintedMessageId, 200
                                 )
                             }
-                            if (rows.isNotEmpty()) {
-                                lastPaintedMessageId = maxOf(
-                                    lastPaintedMessageId,
-                                    rows.maxOf { it.id }
-                                )
+                            val storedUser =
+                                SecretGuard.scrub(clean)
+                            // Ek jaisi purani kataar (roka gaya
+                            // pichhla turn) bhi mil sakti hai —
+                            // aakhri mili kataar hi is turn ki
+                            // hai, pehli nahi.
+                            var ownUserId = -1L
+                            var ownAssistantId = -1L
+                            for (row in rows) {
+                                if (row.role == "user" &&
+                                    (row.content == storedUser ||
+                                        row.content.startsWith(
+                                            storedUser +
+                                                "\n[Tasveer"
+                                        ) ||
+                                        row.content.startsWith(
+                                            storedUser +
+                                                "\n[File"
+                                        ))
+                                ) {
+                                    ownUserId = row.id
+                                }
+                                if (row.role == "assistant" &&
+                                    ((ownReply != null &&
+                                        row.content == ownReply) ||
+                                        "[Jawab beech me ruk" in
+                                            row.content ||
+                                        "[Pichla turn beech me ruk" in
+                                            row.content)
+                                ) {
+                                    ownAssistantId = row.id
+                                }
+                            }
+                            synchronized(this@JennaActivity) {
+                                if (ownUserId > 0L) {
+                                    ownPaintedRowIds.add(ownUserId)
+                                }
+                                if (ownAssistantId > 0L) {
+                                    ownPaintedRowIds.add(
+                                        ownAssistantId
+                                    )
+                                }
                             }
                         }
                     } catch (ignored: Throwable) {
+                    }
+                    // Apna job pehle saaf, phir sync — warna
+                    // sync "turn chal raha hai" dekh kar ruk
+                    // jata tha aur peeche wale bulbule agle
+                    // poll tak atke rehte the. Naya turn aa
+                    // chuka ho (pehchan badal gayi) toh uska
+                    // job haath nahi lagega.
+                    synchronized(this@JennaActivity) {
+                        if (generation == turnGeneration.get()) {
+                            turnJob = null
+                        }
                     }
                     syncChatFromDb()
                 }
@@ -3105,7 +3308,7 @@ class JennaActivity : Activity() {
         // hai (app saamne rahe), "0" = kuch khula nahi tha.
         private const val BACK_JS =
             "(function(){try{" +
-                "if(document.querySelector('.lockoverlay.open'))return '1';" +
+                "if((window.__jennaLockBack&&window.__jennaLockBack())||document.querySelector('.lockoverlay.open'))return '1';" +
                 "var menus=document.querySelectorAll(" +
                 "'.menu.open,.attachmenu.open,.photopick.open');" +
                 "if(menus.length){menus.forEach(function(m){" +

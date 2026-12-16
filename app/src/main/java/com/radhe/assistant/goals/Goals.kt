@@ -53,11 +53,19 @@ object GoalStore {
      * naya sabse upar; pure hue neeche. Pehle naya goal
      * suchi ke sabse neeche dabta tha aur prompt ke pehle
      * 10 me sabse purane hi jate the. Badlav wale raaste
-     * loadForChange (file-kram) hi use karte hain, isliye
-     * purana-pura-goal hatane wala niyam waisa hi hai.
+     * bhi target yahi kram se chunte hain (file-kram
+     * sirf save me rehta hai), isliye anumati dabbe me
+     * dikha goal hi badalta/hat-ta hai.
      */
     fun load(context: Context): List<Goal> =
-        (loadOrNull(context) ?: emptyList()).sortedWith(
+        displayOrder(loadOrNull(context) ?: emptyList())
+
+    /** Dikhane wala kram — anumati dabba (find/load) aur
+     *  asal badlav (addNote/complete/delete) dono yahi
+     *  kram use karenge, warna dabbe me naya goal dikhta
+     *  aur badlav file-kram ke purane goal par lag jata. */
+    private fun displayOrder(goals: List<Goal>): List<Goal> =
+        goals.sortedWith(
             compareBy<Goal> { it.done }
                 .thenByDescending { it.createdAt }
                 .thenByDescending { it.id }
@@ -220,7 +228,7 @@ object GoalStore {
         val clean = note.trim().take(MAX_NOTE_CHARS)
         if (clean.isBlank()) return null
         val loaded = loadForChange(context) ?: return null
-        val target = findIn(loaded, query) ?: return null
+        val target = findIn(displayOrder(loaded), query) ?: return null
         val goals = loaded.map { goal ->
             if (goal.id == target.id) {
                 goal.copy(notes = (goal.notes + clean).takeLast(MAX_NOTES))
@@ -238,7 +246,7 @@ object GoalStore {
     @Synchronized
     fun complete(context: Context, query: String): Goal? {
         val loaded = loadForChange(context) ?: return null
-        val target = findIn(loaded, query) ?: return null
+        val target = findIn(displayOrder(loaded), query) ?: return null
         val goals = loaded.map { goal ->
             if (goal.id == target.id) {
                 goal.copy(done = true, progress = 100)
@@ -276,7 +284,7 @@ object GoalStore {
     @Synchronized
     fun delete(context: Context, query: String): Goal? {
         val loaded = loadForChange(context) ?: return null
-        val target = findIn(loaded, query) ?: return null
+        val target = findIn(displayOrder(loaded), query) ?: return null
         val goals = loaded.filter { it.id != target.id }
         return if (save(context, goals)) target else null
     }

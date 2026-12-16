@@ -9827,3 +9827,61 @@ cron/proactive asal text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§234 fix agle bade
 build me jayenge.
+
+## 235. Goal/app-lock/rahasya/bulbula pakke bug fix (2026-12-16 08:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent (chat/model +
+non-chat) lagaye, saat pakke bug code se jaanch kar
+theek kiye.
+
+- **Galat goal mitna band:** anumati dabba sabse naya
+  milta goal dikhata tha, delete/complete/note sabse
+  purane par chalta tha. Ab sab ek hi kram (chalu pehle,
+  naya upar) se wahi goal chunte hain jo dikha.
+- **App-lock attach bypass band:** photo/file/camera/
+  screen-consent ka natija 60s grace ke baad tala lage
+  par bhi seedha bhej deta tha. Ab natija pending rehta
+  hai, PIN khulte hi chalta hai; send par bhi antim
+  tala-jaanch hai.
+- **Relock par lock band nahi hoga:** "lock band karo"
+  prompt khula ho aur app peeche jaakar relock ho, toh
+  unlock PIN lock hamesha ke liye band kar deta tha.
+  Ab relock hamesha sirf unlock mode. Set/disable PIN
+  prompt Back se cancel bhi hota hai (unlock prompt nahi).
+- **feedData tala-guard:** feed ka data (goal/reminder
+  title samet) tala lage par bhi DOM me ja raha tha —
+  ab baaki bridge ki tarah band.
+- **Rahasya jaal pura:** chhote (aux) model ki call
+  (title/saar/review), tool natija aur assistant
+  history ab scrub hokar jati hai — chat me chipki key
+  peeche ke raaste se provider ko nahi jayegi.
+- **Turn beech ke bulbule:** cron/subah/Telegram bulbula
+  chalte turn ke beech aaye toh nishan uske paar badh
+  jata tha, khuli chat me kabhi dikhta hi nahi tha.
+  Ab nishan sirf paint hue par badhta hai, turn khatm
+  hote hi sync hota hai, dohra bhi nahi.
+- **Jobs BAND ulta band:** pura hua one-shot kaam purani
+  suchi par BAND dabane se phir chalu hokar dobara chal
+  padta tha. Ab button apni likhi haalat hi lagata hai,
+  taaza stored haalat padh kar.
+
+**Jaanch:** saari 91 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+874 classes, sirf purani warnings. HTML script node
+jaanch pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): cron samay
+khisakna (finish-time anchor), subah haal der se
+dopahar/raat ko jaana, Voice power do switch, native
+Settings Save purani value overwrite, Feed refresh
+race, VoiceEngine speaking atakna, Library cap/video/
+thumbnail, screen session+overlay design (user faisla
++ phone proof), Library delete/rename (user faisla),
+notification shade text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§235 fix agle bade
+build me jayenge.

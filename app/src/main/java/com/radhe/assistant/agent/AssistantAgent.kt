@@ -183,14 +183,13 @@ class AssistantAgent(
         content: String,
         imageBase64: String? = null
     ) {
-        // Model ko jaane wala user text rahasya-saaf: chat me
+        // Model ko jaane wala har turn rahasya-saaf: chat me
         // chipki key history/attachment se model tak kabhi
-        // nahi jayegi (purani DB katarein bhi yahi rukti hain).
-        val safeContent = if (role == ROLE_USER) {
-            SecretGuard.scrub(content)
-        } else {
-            content
-        }
+        // nahi jayegi (purani DB katarein bhi yahi rukti
+        // hain). Assistant ki purani boli me bhi rahasya
+        // ho sakta hai (tool natija dohraaya ho) — woh bhi
+        // yahi rukega, sirf user wala nahi.
+        val safeContent = SecretGuard.scrub(content)
         val last = messages.lastOrNull()
         // Fail hue turn ka user message history me reh
         // jata hai; user wahi "hi" phir bheje toh model
@@ -695,8 +694,10 @@ class AssistantAgent(
                     // woh beech me tag dohrane lagta hai. Soch
                     // (<think>) aur code-naam bhi nahi: model
                     // apni purani boli ki nakal karta hai.
-                    content = JennaPersona.cleanForChat(
-                        JennaPersona.stripAllMoodTags(result.text)
+                    content = SecretGuard.scrub(
+                        JennaPersona.cleanForChat(
+                            JennaPersona.stripAllMoodTags(result.text)
+                        )
                     ),
                     toolCalls = result.toolCalls
                 )
@@ -717,7 +718,11 @@ class AssistantAgent(
                 messages.add(
                     ChatMessage(
                         role = "tool",
-                        content = toolResult,
+                        // Tool natije me rahasya ho sakta hai
+                        // (file/web/screen se aaya) — agle
+                        // model round me woh saaf hokar hi
+                        // jayega.
+                        content = SecretGuard.scrub(toolResult),
                         toolCallId = toolCall.id
                     )
                 )
@@ -1183,7 +1188,16 @@ class AssistantAgent(
                 val text = StringBuilder()
                 client.streamChat(
                     snap.url, snap.apiKey, snap.auxModel,
-                    listOf(ChatMessage(role = ROLE_USER, content = prompt)),
+                    listOf(
+                        ChatMessage(
+                            role = ROLE_USER,
+                            // Naam/saar/review wali chhoti call
+                            // bhi rahasya-saaf: baatcheet me
+                            // chipki key chhote model tak bhi
+                            // kabhi nahi jayegi.
+                            content = SecretGuard.scrub(prompt)
+                        )
+                    ),
                     emptyList()
                 ) { piece -> text.append(piece) }
                 // Chhote model ka jawab bhi saaf: mood tag/

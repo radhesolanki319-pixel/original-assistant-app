@@ -8543,15 +8543,50 @@
          wapas aane par yeh bulata hai. */
       window.__jennaRelock = function () {
         try {
-          if (JennaBridge.appLockOn() &&
-              !lockOverlay.classList.contains('open')) {
+          if (JennaBridge.appLockOn()) {
+            /* Parda pehle se khula ho (lock band karne ya
+               naya PIN banane wala) tab bhi purana matlab
+               khatam: peeche jaane par tala lag chuka hai,
+               ab PIN sirf kholega — lock band nahi karega,
+               naya PIN bhi nahi banayega. */
             setAppLock(true);
             lockMode = 'unlock'; lockPendingOff = false;
+            lockNewPin = '';
             openAppLock('Enter PIN', false);
           }
         } catch (e) {}
       };
     }
+    /* Peeche wala button: naya-PIN / lock-band wala parda
+       band ho jayega (kuch badla nahi), par asal unlock
+       wala parda kabhi nahi khulega/band hoga. Native
+       tala laga ho toh parda unlock wala hi rahega. */
+    window.__jennaLockBack = function () {
+      if (!lockOverlay.classList.contains('open')) return 0;
+      if (lockBusy) return 1;
+      var nativeLocked = false;
+      try {
+        nativeLocked = !!(realLock && JennaBridge.appLockLocked &&
+          JennaBridge.appLockLocked());
+      } catch (e) {}
+      if (nativeLocked) {
+        lockMode = 'unlock'; lockPendingOff = false;
+        lockNewPin = '';
+        return 1;
+      }
+      if (lockMode === 'set1' || lockMode === 'set2' ||
+          lockPendingOff) {
+        lockMode = 'unlock'; lockPendingOff = false;
+        lockNewPin = ''; pinEntered = ''; lockFromChat = false;
+        renderPin();
+        lockOverlay.classList.remove('open');
+        lockOverlay.setAttribute('aria-hidden', 'true');
+        /* Switch asal haalat dikhaye (band karna ruka toh
+           On hi rahega). */
+        setAppLock(phone._appLockOn);
+      }
+      return 1;
+    };
     if (location.hash === '#applock' || location.hash === '#lock') {
       document.body.classList.add('noanim');
       setAppLock(true);

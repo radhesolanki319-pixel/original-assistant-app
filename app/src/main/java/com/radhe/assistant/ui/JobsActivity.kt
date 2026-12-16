@@ -297,6 +297,13 @@ class JobsActivity : Activity() {
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                 }
+                // Button ka matlab wahi jo uspar likha hai:
+                // "BAND KARO" = band hi hoga, "CHALU KARO" =
+                // chalu hi hoga. Screen purani ho aur kaam
+                // peeche pura/band ho chuka ho, toh andha
+                // ulta (!cur.enabled) pura hue ek-baar wale
+                // kaam ko phir chalu kar deta tha.
+                val intendedEnabled = !job.enabled
                 row.addView(Button(this).apply {
                     text = if (job.enabled) "BAND KARO" else "CHALU KARO"
                     setTextColor(Theme.textPrimary)
@@ -307,12 +314,15 @@ class JobsActivity : Activity() {
                             // taale me: purani screen-copy se
                             // hata hua kaam wapas nahi aayega,
                             // aur likhai fail ho toh alarm bhi
-                            // nahi badlega.
+                            // nahi badlega. Haalat button wali
+                            // hi lagegi, taaza haalat ka ulta
+                            // nahi.
                             val updated = CronStore(this@JobsActivity)
                                 .updateIfPresent(job.id) { cur ->
                                     cur.copy(
-                                        enabled = !cur.enabled,
-                                        nextRunAt = if (!cur.enabled &&
+                                        enabled = intendedEnabled,
+                                        nextRunAt = if (intendedEnabled &&
+                                            !cur.enabled &&
                                             cur.nextRunAt <
                                             System.currentTimeMillis()
                                         ) {
