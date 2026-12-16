@@ -11665,3 +11665,76 @@ key quota par backup se tasveer/awaaz-likhai/
 video/model-suchi, restore ke beech shell mana.
 Yeh §257-§263 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 264. Khaali url/model par dono raaste + feed/automation jaal (2026-12-16 20:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona bilkul nahi badla. Do fix agent
+lagaye, pakke bug code se sabit karke theek kiye.
+
+- **Khaali url/model par khoya raasta wapas:**
+  GEMINI/GOOGLE_LOGIN par url/model khaali ho toh
+  pehle dusra raasta asal ban jata aur asal raasta
+  us turn me kho jata — backup key ghumti hi nahi
+  ya login fallback bachta hi nahi, quota par turn
+  fail. Ab sirf khaali khana tasveer (snapshot) me
+  taiyaar default se bharta hai (wahi pata/model
+  jo dusra raasta pehle se istemal karta tha),
+  asal raasta chalta hai, dusra fallback me bacha
+  rehta hai. Dusra raasta setup na ho toh bhi turn
+  guard par bina koshish nahi rukega. Bhara hua
+  chunav achhuta, stored kuch save nahi hota.
+  Model Gemini-wala na ho toh default pata nahi
+  bharta (galat naam Google par nahi jayega).
+  OPENAI/ANTHROPIC + khaali url/model par login
+  alternate nahi banaya — design faisla (stored
+  chunav ke khilaf chup switch hoga).
+- **Feed jaal:** vishay label takraav par ek
+  vishay dusre ki khabar kuchal deta tha (fail
+  vishay bhi taaza stamp pa leta) — ab dedupe,
+  user vishay pehle. Rahasya jaisa stored topic
+  Google News query me kabhi nahi. Bhavishya
+  stamp (ghadi aage-peeche) par feed dinon atka
+  rehta tha — ab stale, refresh chalega. Cache
+  load par seema-band + sirf public http(s) pata.
+- **Automation jaal:** notification band ho toh
+  bhi "khabar mil gayi" ka jhootha saboot banta
+  tha — ab anumati/channel jaanch ke baad hi
+  shade sach; update khabar roz dohra band.
+  Prune ab ShellBackupGate pakad kar chalta hai
+  (restore ke beech purani zip nahi mitegi),
+  symlink backup taaza gin kar roz-backup nahi
+  rokega. Cache/tmp safai Android ke
+  /data/user/0 raaste ki wajah se kabhi chalti
+  hi nahi thi — asal symlink jaanch se ab
+  chalegi (7-din cache, 24-ghante .tmp). Roz-
+  backup bhavishya samay par atka nahi rahega.
+  Proactive band chunav padhai fail par bhi band
+  hi mana jayega. Subah haal me bhavishya khabar
+  aur bina-seema naam band.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + guava) compile — exit 0, error 0,
+967 classes, sirf purani warnings. Saaf key
+grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): cron worker
+REPLACE asal bartav (phone proof),
+tools/BackupTools backupDir symlink guard,
+MorningWorker process-mare par dohra haal
+(design), auto-backup mana ki wajah wala sandesh,
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen session+overlay
+design (user faisla + phone proof), Library
+delete/rename (user faisla), notification shade
+me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design faisla).
+
+**WAITING_USER:** phone proof agle build (165+)
+par — khaali url/model + backup + login par
+backup pehle aur quota par login apne aap, feed
+refresh, subah haal ek hi baar. Yeh §257-§264
+fix agle bade build me jayenge; push/APK main
+agent ki haan se.

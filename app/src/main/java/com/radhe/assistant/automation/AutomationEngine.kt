@@ -20,6 +20,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SecretGuard
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
@@ -215,6 +216,22 @@ object AutomationEngine {
                         NotificationManager.IMPORTANCE_DEFAULT
                     )
                 )
+                // Notification band ho (anumati/channel off)
+                // toh notify() chup-chaap gir jata hai, galti
+                // nahi aati — pehle shadeOk phir bhi sach
+                // banta tha aur "khabar mil gayi" ka jhootha
+                // saboot retry/nishan rok deta tha.
+                val channelOff = manager
+                    .getNotificationChannel(CHANNEL_ID)
+                    ?.importance ==
+                    NotificationManager.IMPORTANCE_NONE
+                if (!manager.areNotificationsEnabled() ||
+                    channelOff
+                ) {
+                    return bellOk to false
+                }
+            } else if (!manager.areNotificationsEnabled()) {
+                return bellOk to false
             }
             // Notification tap sirf jaancha hua public
             // http(s) pata kholega (bell link wala hi
@@ -352,13 +369,19 @@ class MaintenanceWorker(
         val backups = dir.listFiles()
             ?.filter {
                 it.isFile && it.name.startsWith("backup-") &&
-                    it.name.endsWith(".zip")
+                    it.name.endsWith(".zip") &&
+                    !StoreGuard.isSymlink(it)
             }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
         val newest = backups.firstOrNull()?.lastModified() ?: 0L
         var made = false
-        if (System.currentTimeMillis() - newest > 24 * 60 * 60_000L) {
+        val nowMs = System.currentTimeMillis()
+        // Bhavishya wala samay (ghadi badli/file par aage
+        // ka samay) roz-backup ko utne din rok deta tha.
+        if (nowMs - newest > 24 * 60 * 60_000L ||
+            newest > nowMs + 5 * 60_000L
+        ) {
             val result = BackupCreateTool(ctx).run("{}")
             made = result.startsWith("Backup ban gaya")
             if (!made) {
@@ -380,23 +403,36 @@ class MaintenanceWorker(
         }
         // Prune sirf tab jab haal pakka ho: naya bana
         // ho, ya taaza backup pehle se maujood ho.
-        // Backup/restore chal raha ho toh prune bhi nahi:
-        // restore wali zip hi safai me mit sakti thi.
+        // Sirf "chal raha hai kya" jaanch kaafi nahi thi:
+        // jaanch ke turant baad restore shuru ho sakta
+        // tha aur prune usi ki purani zip mita sakta tha.
+        // Ab prune khud darwaza pakad kar chalta hai —
+        // beech me backup/restore/shell shuru nahi hoga;
+        // darwaza na mile toh prune agle chakkar par.
+        // Folder symlink ho toh bahar ki backup-*.zip
+        // kabhi nahi mitegi.
         if ((made || backups.isNotEmpty()) &&
-            !ShellBackupGate.isBackupOrRestoreActive()
+            !StoreGuard.isSymlink(dir) &&
+            ShellBackupGate.tryBeginBackupOrRestore() == null
         ) {
-            val after = dir.listFiles()
-                ?.filter {
-                it.isFile && it.name.startsWith("backup-") &&
-                    it.name.endsWith(".zip")
-            }
-                ?.sortedByDescending { it.lastModified() }
-                ?: emptyList()
-            after.drop(7).forEach { old ->
-                try {
-                    old.delete()
-                } catch (ignored: Throwable) {
+            try {
+                val after = dir.listFiles()
+                    ?.filter {
+                        it.isFile &&
+                            it.name.startsWith("backup-") &&
+                            it.name.endsWith(".zip") &&
+                            !StoreGuard.isSymlink(it)
+                    }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?: emptyList()
+                after.drop(7).forEach { old ->
+                    try {
+                        old.delete()
+                    } catch (ignored: Throwable) {
+                    }
                 }
+            } finally {
+                ShellBackupGate.endBackupOrRestore()
             }
         }
         return true
@@ -410,11 +446,14 @@ class MaintenanceWorker(
     private fun cleanup(ctx: Context) {
         val now = System.currentTimeMillis()
         var visited = 0
-        fun isSymlink(file: File): Boolean = try {
-            file.canonicalPath != file.absolutePath
-        } catch (ignored: Throwable) {
-            true
-        }
+        // Asal symlink jaanch: canonical != absolute
+        // Android par har file ke liye sach hota hai
+        // (/data/user/0 -> /data/data), isliye safai
+        // asal me kabhi kuch mita hi nahi pati thi.
+        // Bahar-nikalna contained() canonical bandish
+        // se rukta hai.
+        fun isSymlink(file: File): Boolean =
+            StoreGuard.isSymlink(file)
         fun contained(root: File, file: File): Boolean = try {
             val rootPath = root.canonicalPath
             val path = file.canonicalPath
@@ -446,7 +485,12 @@ class MaintenanceWorker(
                 }
             }
         }
-        walk(ctx.cacheDir, 7 * 24 * 60 * 60_000L)
+        // cacheDir khud symlink ho toh walk ka canonical
+        // root bahar ka folder ban jata tha aur safai
+        // wahan ki purani file mita sakti thi.
+        if (!isSymlink(ctx.cacheDir)) {
+            walk(ctx.cacheDir, 7 * 24 * 60 * 60_000L)
+        }
         // Sirf app ki apni aadhi likhai (.tmp) saaf hogi.
         // Workspace user ka data hai — wahan ki .tmp file
         // asal file ho sakti hai, haath nahi lagega. Sirf
@@ -494,6 +538,10 @@ class MaintenanceWorker(
             }
         }
         val backupsDir = File(workspace, "backups")
+        // Symlink folder ke paar ki .tmp kabhi nahi.
+        if (isSymlink(backupsDir) || isSymlink(workspace)) {
+            return
+        }
         backupsDir.listFiles()
             ?.filter {
                 it.isFile && !isSymlink(it) &&
@@ -662,16 +710,21 @@ class UpdateCheckWorker(
                 tag.take(64) !=
                 AutomationEngine.notifiedBuild(ctx)
             ) {
-                val delivered = AutomationEngine.notifyJenna(
-                    ctx,
-                    NOTIFICATION_ID,
-                    "Jenna",
-                    "Mera naya roop taiyaar hai 😊 Dabakar le lo, " +
-                        "purane ke upar hi lagega — tumhari baatein " +
-                        "aur sab kuch waisa hi bacha rahega.",
-                    page.ifBlank { null }
-                )
-                if (delivered) {
+                // Bell fail + shade gayi ho toh bhi khabar
+                // mil gayi — sirf bell ginne se wahi khabar
+                // roz dohra jati thi (notifyJennaDetailed
+                // ka wada yahi tha, caller use karta nahi tha).
+                val (bellOk, shadeOk) =
+                    AutomationEngine.notifyJennaDetailed(
+                        ctx,
+                        NOTIFICATION_ID,
+                        "Jenna",
+                        "Mera naya roop taiyaar hai 😊 Dabakar le lo, " +
+                            "purane ke upar hi lagega — tumhari baatein " +
+                            "aur sab kuch waisa hi bacha rahega.",
+                        page.ifBlank { null }
+                    )
+                if (bellOk || shadeOk) {
                     AutomationEngine.markBuildNotified(ctx, tag)
                 }
             }
@@ -723,7 +776,11 @@ class MorningWorker(
                 com.radhe.assistant.AssistantApp.from(ctx)
                     .settings.proactiveMessagesEnabled
             } catch (ignored: Throwable) {
-                true
+                // Setting na padhe toh band hi maano: user
+                // ne band kiya ho toh padhai-fail par haal
+                // bhejna uski chunav ke khilaf tha. Kal ka
+                // schedule phir lagega.
+                false
             }
             if (!enabled) {
                 AutomationEngine.scheduleMorning(ctx)
@@ -754,7 +811,7 @@ class MorningWorker(
                     }
                     .minByOrNull { it.nextRunAt }
                 if (nextJob != null) {
-                    lines += "Aaj ka kaam yaad hai: ${nextJob.title}"
+                    lines += "Aaj ka kaam yaad hai: ${nextJob.title.take(120)}"
                 }
             } catch (ignored: Throwable) {
             }
@@ -762,7 +819,7 @@ class MorningWorker(
                 val goal = GoalStore.load(ctx)
                     .firstOrNull { !it.done }
                 if (goal != null) {
-                    lines += "Aur haan, ${goal.title} wala kaam " +
+                    lines += "Aur haan, ${goal.title.take(120)} wala kaam " +
                         "bhi chal raha hai."
                 }
             } catch (ignored: Throwable) {
@@ -771,9 +828,11 @@ class MorningWorker(
                 val feed = JSONObject(FeedEngine.cachedJson(ctx))
                 // Purani khabar subah ke haal me "ek khabar
                 // hai" bankar nahi jayegi (24 ghante seema).
-                val fresh = feed.optLong("updatedAt") > 0L &&
-                    System.currentTimeMillis() -
-                    feed.optLong("updatedAt") <=
+                val feedAt = feed.optLong("updatedAt")
+                val fresh = feedAt > 0L &&
+                    feedAt <= System.currentTimeMillis() +
+                    60_000L &&
+                    System.currentTimeMillis() - feedAt <=
                     24 * 60 * 60_000L
                 val headline = if (!fresh) "" else feed
                     .optJSONArray("items")
@@ -802,7 +861,7 @@ class MorningWorker(
                         com.radhe.assistant.AssistantApp.from(ctx)
                             .settings.proactiveMessagesEnabled
                     } catch (ignored: Throwable) {
-                        true
+                        false
                     }
                     if (!stillEnabled) {
                         return@withSendLock

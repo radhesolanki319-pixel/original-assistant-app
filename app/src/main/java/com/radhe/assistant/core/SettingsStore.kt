@@ -303,6 +303,19 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /** Gemini model naam ka saaf roop ("models/" aage ka
+     *  hissa aur ":free" jaisa peeche ka hissa kata hua). */
+    private fun cleanGeminiModelName(raw: String): String =
+        raw.trim().removePrefix("models/")
+            .substringBefore(':').trim()
+
+    /** Naam asal me Gemini model ka hai ya nahi. */
+    private fun isGeminiModelName(raw: String): Boolean {
+        val clean = cleanGeminiModelName(raw)
+        return clean.startsWith("gemini", ignoreCase = true) &&
+            clean.none { it.isWhitespace() }
+    }
+
     /**
      * Provider ki saari cheezein ek taale me ek saath —
      * aadhi purani aadhi nayi haalat kabhi nahi milegi.
@@ -323,18 +336,12 @@ class SettingsStore(context: Context) {
         // Gemini wala hi chalega dusre raaste par —
         // dusra naam ho toh taiyaar Gemini model,
         // stored model ko haath nahi.
-        fun geminiModelOrDefault(raw: String): String {
-            val clean = raw.trim().removePrefix("models/")
-                .substringBefore(':').trim()
-            return if (clean.startsWith(
-                    "gemini", ignoreCase = true
-                ) && clean.none { it.isWhitespace() }
-            ) {
-                clean
+        fun geminiModelOrDefault(raw: String): String =
+            if (isGeminiModelName(raw)) {
+                cleanGeminiModelName(raw)
             } else {
                 "gemini-2.5-flash"
             }
-        }
         val alternate = when (kind) {
             ProviderKind.GEMINI -> {
                 if (refreshToken.isBlank()) {
@@ -434,13 +441,74 @@ class SettingsStore(context: Context) {
                 primaryBackupKeys = storedBackupKeys
             }
         }
+        // Gemini-jodi (key wala / Google login) par
+        // pata ya model khaali ho toh wahi taiyaar
+        // default is tasveer me bharo jo dusra raasta
+        // pehle se istemal karta hai — pehle khaali
+        // pata/model par neeche wala jaal dusre raaste
+        // ko hi asal bana deta tha aur asal raasta
+        // (backup key samet) us turn me kho jata tha:
+        // login quota par backup key, ya key quota par
+        // login, fallback me bachta hi nahi tha; dusra
+        // raasta setup na ho toh backup key/login
+        // hote hue bhi turn guard par bina koshish
+        // ruk jata tha. Ab asal raasta apne default
+        // pate/model par chalta hai aur dusra raasta
+        // fallback me bacha rehta hai (§256/§261 wala
+        // kram waisa hi). Sirf khaali khana bharta hai
+        // — bhara pata/model user ka chunav hai, use
+        // haath nahi lagta, aur kuch save bhi nahi
+        // hota. Pata khaali par model Gemini wala na
+        // ho toh default pata nahi bharte: woh naam
+        // Google par chalega hi nahi, waha neeche
+        // wala jaal dusre raaste ko asal banayega
+        // jaisa pehle hota tha. Dusre prakar
+        // (OpenAI/Anthropic) par koi default nahi —
+        // unki key ka asal pata/model andaaze se
+        // Google par bhejna galat pate par key
+        // bhejna hoga.
+        val storedUrl = providerUrl
+        val primaryUrl = when {
+            storedUrl.isNotBlank() -> storedUrl
+            kind == ProviderKind.GEMINI &&
+                (mainModel.isBlank() ||
+                    isGeminiModelName(mainModel)) ->
+                "https://generativelanguage" +
+                    ".googleapis.com/v1beta"
+            kind == ProviderKind.GOOGLE_LOGIN &&
+                (mainModel.isBlank() ||
+                    isGeminiModelName(mainModel)) ->
+                "https://daily-cloudcode-pa" +
+                    ".googleapis.com"
+            else -> storedUrl
+        }
+        val primaryModel = when {
+            mainModel.isNotBlank() -> mainModel
+            kind == ProviderKind.GEMINI ||
+                kind == ProviderKind.GOOGLE_LOGIN ->
+                geminiModelOrDefault(mainModel)
+            else -> mainModel
+        }
+        // Model khaali ho toh chhota (aux) naam bhi
+        // khaali rehta tha — peeche wali call khaali
+        // naam par jaakar fail hoti thi. Waha bhi
+        // tasveer wala asal model hi jayega.
+        val primaryAux = aux.ifBlank {
+            if (kind == ProviderKind.GEMINI ||
+                kind == ProviderKind.GOOGLE_LOGIN
+            ) {
+                primaryModel
+            } else {
+                aux
+            }
+        }
         val primary = ProviderSnapshot(
-            url = providerUrl,
-            model = mainModel,
+            url = primaryUrl,
+            model = primaryModel,
             apiKey = primaryKey,
             kind = kind,
             backupKeys = primaryBackupKeys,
-            auxModel = aux,
+            auxModel = primaryAux,
             moaModels = moaModelList(),
             imageModel = imageModel.trim(),
             transcriptionModel = transcriptionModel.trim(),
@@ -464,9 +532,11 @@ class SettingsStore(context: Context) {
         // Backup key asal bani ho toh apiKey khaali
         // nahi rehti, isliye yeh jaal login ko asal
         // nahi banata — login fallback me bacha rehta
-        // hai. Sirf pata/model hi khaali ho toh key
-        // wala raasta chal hi nahi sakta, tab setup
-        // wala dusra raasta hi asal jayega.
+        // hai. Pata/model khaali wala hissa ab sirf
+        // tab aata hai jab upar default bharna
+        // surakshit na ho (pata khaali + model Gemini
+        // wala nahi) — tab setup wala dusra raasta
+        // hi asal jayega, jaisa pehle hota tha.
         if (alternate != null &&
             (primary.url.isBlank() ||
                 primary.model.isBlank() ||
@@ -1481,14 +1551,24 @@ class SettingsStore(context: Context) {
      * Asal key khaali par backup key rakhi ho toh bhi
      * taiyaar hai — tasveer me backup key asal ban
      * kar jati hai, login wale par woh key wale dusre
-     * raaste se aati hai.
+     * raaste se aati hai. Gemini-jodi par pata/model
+     * khaali ho toh bhi taiyaar hai — tasveer me
+     * taiyaar default bhar jata hai (providerSnapshot
+     * dekho); pata khaali + model Gemini wala na ho
+     * toh woh chhoot nahi, waha dusra raasta hi
+     * taiyaari ginata hai.
      */
     fun isConfigured(): Boolean {
         val kind = providerKind()
         val keyReady = apiKey.isNotBlank() ||
             backupApiKeys().isNotEmpty()
-        val primaryReady = providerUrl.isNotBlank() &&
-            model.isNotBlank() &&
+        val geminiPair = kind == ProviderKind.GEMINI ||
+            kind == ProviderKind.GOOGLE_LOGIN
+        val urlReady = providerUrl.isNotBlank() ||
+            (geminiPair &&
+                (model.isBlank() || isGeminiModelName(model)))
+        val modelReady = model.isNotBlank() || geminiPair
+        val primaryReady = urlReady && modelReady &&
             if (kind == ProviderKind.GOOGLE_LOGIN) {
                 googleRefreshToken().isNotBlank()
             } else {

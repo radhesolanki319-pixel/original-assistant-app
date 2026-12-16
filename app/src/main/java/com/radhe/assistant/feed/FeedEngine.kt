@@ -11,6 +11,7 @@ import androidx.work.WorkerParameters
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.cron.CronStore
@@ -94,6 +95,10 @@ object FeedEngine {
                 .split(",")
                 .map { it.trim() }
                 .filter { it.length in 2..60 }
+                // Rahasya jaisa vishay Google ko query me
+                // kabhi nahi jayega (UI jaanch ke paar ka
+                // stored vishay bhi yahi rukega).
+                .filter { !SecretGuard.looksSecret(it) }
                 .distinctBy { it.lowercase() }
                 .take(2)
                 .map { name ->
@@ -102,7 +107,16 @@ object FeedEngine {
         } catch (ignored: Throwable) {
             emptyList()
         }
-        return (custom + TOPICS).take(4)
+        // Label hi pehchan hai (cache/refresh milan):
+        // user vishay ka label pakke vishay se takraye
+        // (jaise "Android") ya 24 akshar par kat kar
+        // dusre se mile, toh dohra label ek vishay ki
+        // khabar dusre par likh deta tha aur fail
+        // vishay bhi "taaza" maan liya jata tha. User
+        // ka vishay pehle hai, wahi bachega.
+        return (custom + TOPICS)
+            .distinctBy { it.label.lowercase() }
+            .take(4)
     }
 
     private val TOPICS = listOf(
@@ -146,8 +160,12 @@ object FeedEngine {
 
     fun isStale(context: Context): Boolean = try {
         val updatedAt = load(context).second
-        updatedAt <= 0L ||
-            System.currentTimeMillis() - updatedAt > STALE_MS
+        val now = System.currentTimeMillis()
+        // Bhavishya ka stamp (ghadi aage-peeche) feed ko
+        // dinon "taaza" atka deta tha — woh bhi stale hai,
+        // refresh naya stamp likh dega.
+        updatedAt <= 0L || updatedAt > now + 60_000L ||
+            now - updatedAt > STALE_MS
     } catch (ignored: Throwable) {
         true
     }
@@ -242,8 +260,10 @@ object FeedEngine {
     ): String = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         val (oldItems, updatedAt) = load(ctx)
+        val startNow = System.currentTimeMillis()
         if (!force && updatedAt > 0L &&
-            System.currentTimeMillis() - updatedAt <= STALE_MS &&
+            updatedAt <= startNow + 60_000L &&
+            startNow - updatedAt <= STALE_MS &&
             oldItems.isNotEmpty()
         ) {
             return@withContext buildJson(ctx, oldItems, updatedAt)
@@ -460,10 +480,47 @@ object FeedEngine {
             )
             val array = root.optJSONArray("items")
                 ?: JSONArray()
+            // Cache file ke hisse bhi seema-band: kharab/
+            // banayi hui file ka bada title/body WebView
+            // aur subah ke haal me waisa hi ghus jata tha,
+            // aur bina-jaanch wala pata Discuss prompt me.
+            // Asal cache parseRss ki seema me hi banta hai.
             val items = (0 until array.length())
                 .mapNotNull { array.optJSONObject(it) }
                 .filter { it.optString("title").isNotBlank() }
                 .take(MAX_ITEMS)
+                .map { item ->
+                    JSONObject()
+                        .put(
+                            "icon",
+                            item.optString("icon").take(4)
+                        )
+                        .put(
+                            "topic",
+                            item.optString("topic").take(24)
+                        )
+                        .put(
+                            "title",
+                            item.optString("title").take(180)
+                        )
+                        .put(
+                            "source",
+                            item.optString("source").take(60)
+                        )
+                        .put(
+                            "body",
+                            item.optString("body").take(300)
+                        )
+                        .put(
+                            "url",
+                            item.optString("url").trim()
+                                .take(600)
+                                .takeIf {
+                                    UrlGuard.isPublicHttpUrl(it)
+                                } ?: ""
+                        )
+                        .put("ts", item.optLong("ts"))
+                }
             items to root.optLong("updatedAt")
         }
     } catch (ignored: Throwable) {
