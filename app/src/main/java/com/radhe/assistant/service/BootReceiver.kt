@@ -49,11 +49,20 @@ class BootReceiver : BroadcastReceiver() {
                 ProactiveMessages.schedule(ctx)
             } catch (ignored: Throwable) {
             }
+            // Boot/update par peeche se foreground service
+            // uthana Android 12+ par aam taur par roka jata
+            // hai. Koshish phir bhi hoti hai (kuch phone
+            // ijazat dete hain); rok lage toh start() khud
+            // tap wali khabar bhej deta hai aur Jenna
+            // khulte hi service uth jati hai. Woh rok
+            // crash nahi hai — record nahi hoti, warna
+            // wahi report chat me leak hoti thi.
             AssistantService.start(ctx)
         } catch (error: Throwable) {
-            // Android peeche se service uthane se rok de toh
-            // darwaze chup-chaap mare nahi rahenge — tap wali
-            // khabar aayegi, Jenna khulte hi service uth jayegi.
+            // Yaha sirf asal anjaani galti aati hai.
+            // Darwaze chup-chaap mare nahi rahenge — tap
+            // wali khabar aayegi, Jenna khulte hi service
+            // uth jayegi. Detail sirf andar ki file me.
             try {
                 context?.let {
                     CrashRecorder.record(it, "BootReceiver", error)

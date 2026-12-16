@@ -827,10 +827,13 @@ class ChatActivity : Activity() {
 
     private fun showLastCrashIfAny() {
         try {
-            val report = CrashRecorder.readAndClear(this) ?: return
+            // Raw crash report chat me kabhi nahi — sirf
+            // Jenna ki boli me ek chhoti line. Poori detail
+            // andar ki file me rehti hai.
+            if (!CrashRecorder.takeCrashNote(this)) return
             addBubble(
-                "Pichli baar app band ho gayi thi. Wajah yeh likhi mili " +
-                    "(iska screenshot bhej dena):\n\n" + report.take(2000),
+                "Arre, pichli baar main beech me band ho gayi " +
+                    "thi 🥺 Ab theek hu, batao kya karna hai?",
                 fromUser = false
             )
         } catch (ignored: Throwable) {

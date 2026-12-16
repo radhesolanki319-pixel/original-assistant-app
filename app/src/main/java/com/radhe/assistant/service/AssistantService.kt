@@ -402,12 +402,45 @@ class AssistantService : Service() {
         private val lastCronScheduleAllAt =
             java.util.concurrent.atomic.AtomicLong(0L)
 
-        fun start(context: Context) {
+        /**
+         * Service uthane ki koshish. Android 12+ peeche se
+         * (boot/update receiver, background) foreground
+         * service uthane se rokta hai —
+         * ForegroundServiceStartNotAllowedException. Yeh
+         * ummeed wali rok hai, crash nahi: pehle yahi galti
+         * crash-report bankar chat me raw stack trace ke
+         * saath leak hui thi (2026-12-16 phone video).
+         * Ab rok lage toh tap wali khabar jati hai aur
+         * Jenna khulte hi service aam raaste se uth jati
+         * hai; galti record nahi hoti. Dusri asal galti
+         * upar wale jaal ke liye aage badhti hai.
+         * Lautaata hai: service uthne gayi ya nahi.
+         */
+        fun start(context: Context): Boolean {
             val intent = Intent(context, AssistantService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (error: IllegalStateException) {
+                // ForegroundServiceStartNotAllowedException
+                // (API 31+) IllegalStateException ki hi
+                // santaan hai; purane phone par woh class
+                // hai hi nahi, isliye naam se pehchan.
+                val notAllowed =
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        error.javaClass.name ==
+                        "android.app." +
+                        "ForegroundServiceStartNotAllowedException"
+                if (!notAllowed) throw error
+                try {
+                    notifyTapToOpen(context)
+                } catch (ignored: Throwable) {
+                }
+                false
             }
         }
 

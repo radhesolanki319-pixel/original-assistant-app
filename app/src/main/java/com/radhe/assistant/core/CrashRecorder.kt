@@ -15,6 +15,10 @@ object CrashRecorder {
 
     private const val FILE_NAME = "last-crash.txt"
 
+    // Dikhayi ja chuki report ka andar wala bhandaar —
+    // poori detail yahi rehti hai, chat me kabhi nahi.
+    private const val SHOWN_FILE_NAME = "last-crash-shown.txt"
+
     fun install(context: Context) {
         try {
             val appContext = context.applicationContext
@@ -112,9 +116,65 @@ object CrashRecorder {
         }
     }
 
+    /**
+     * Chat ke liye sirf itna: pichli baar crash hua tha ya
+     * nahi. Raw report (exception, class, stack trace) chat
+     * me kabhi nahi jayegi — 2026-12-16 ko wahi Jenna ke
+     * message bankar leak hui thi. Poori detail andar ki
+     * file me bachi rehti hai (shown wale bhandaar me),
+     * bahari copy saaf ho jati hai. Ek hi baar sach
+     * lautaata hai, taaki note har baar na aaye.
+     */
+    fun takeCrashNote(context: Context): Boolean {
+        return try {
+            val file = File(context.filesDir, FILE_NAME)
+            val external = try {
+                context.getExternalFilesDir(null)
+                    ?.let { File(it, FILE_NAME) }
+            } catch (ignored: Throwable) {
+                null
+            }
+            val had = (file.exists() && file.length() > 0L) ||
+                (external?.exists() == true &&
+                    external.length() > 0L)
+            if (!had) return false
+            // Detail andar hi sambhal kar rakho: andar wali
+            // copy shown-bhandaar me, na ho toh bahari wali
+            // andar le aao. Bahari copy har haal me saaf.
+            try {
+                val shown = File(context.filesDir, SHOWN_FILE_NAME)
+                when {
+                    file.exists() -> {
+                        shown.delete()
+                        if (!file.renameTo(shown)) {
+                            file.copyTo(shown, overwrite = true)
+                            file.delete()
+                        }
+                    }
+                    external?.exists() == true -> {
+                        external.copyTo(shown, overwrite = true)
+                    }
+                }
+            } catch (ignored: Throwable) {
+                try {
+                    file.delete()
+                } catch (ignored2: Throwable) {
+                }
+            }
+            try {
+                external?.delete()
+            } catch (ignored: Throwable) {
+            }
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     /** Pichli crash report padho aur saaf kar do, taaki purani
      *  report har baar na dikhe. Bahari copy bhi saath saaf —
-     *  pehle woh hamesha padi rehti thi. */
+     *  pehle woh hamesha padi rehti thi. Chat ke liye iska
+     *  istemaal band hai — waha takeCrashNote chalega. */
     fun readAndClear(context: Context): String? {
         return try {
             val file = File(context.filesDir, FILE_NAME)

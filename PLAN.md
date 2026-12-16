@@ -11535,3 +11535,61 @@ ke beech badlav restored data par lagna, khaali
 asal key + backup + login par backup pehle aur
 quota par login apne aap. Yeh §257-§261 fix agle
 bade build me jayenge.
+
+## 262. Boot par FGS rok crash nahi + raw crash report chat se band (2026-12-16 raat, user video)
+
+Phone par v164 (Antigravity build) chal raha tha,
+chat me Jenna ke message ke roop me raw crash
+report aa gaya: "Pichli baar app band ho gayi thi.
+Wajah yeh likhi mili (iska screenshot bhej dena):
+BootReceiver: android.app.
+ForegroundServiceStartNotAllowedException:
+startForegroundService() not allowed..." + stack
+trace. Wajah do hisso me thi, dono theek:
+
+- **Boot/update par FGS rok ummeed wali hai, crash
+  nahi:** Android 12+ peeche se (BOOT_COMPLETED /
+  MY_PACKAGE_REPLACED receiver) foreground service
+  uthane se rokta hai. BootReceiver woh galti
+  CrashRecorder me likh deta tha, aur wahi report
+  agle app-open par chat me leak hoti thi. Ab
+  AssistantService.start() khud
+  ForegroundServiceStartNotAllowedException pakadta
+  hai (IllegalStateException + class-naam pehchan,
+  purane phone par woh class hai hi nahi): rok lage
+  toh tap wali khabar (notifyTapToOpen) jati hai,
+  Jenna khulte hi service aam raaste se uth jati
+  hai, galti record nahi hoti. Koshish phir bhi
+  hoti hai — kuch phone boot par ijazat dete hain.
+  Automation/proactive schedule boot par pehle jaisa
+  hi chalta hai (WorkManager, rok se bahar). Dusri
+  asal galti ab bhi upar wale jaal me record hoti
+  hai. ChatActivity/JennaActivity/SettingsActivity
+  ke start() raaste bhi isi jaal se surakshit.
+- **Raw crash report chat me kabhi nahi:**
+  CrashRecorder.takeCrashNote() naya — chat ko sirf
+  haan/na milta hai, exception/class/stack trace
+  kabhi nahi. Dono chat screen (JennaActivity,
+  ChatActivity) ab Jenna ki boli me ek chhoti line
+  dikhati hain: "Arre, pichli baar main beech me
+  band ho gayi thi 🥺 Ab theek hu, batao kya karna
+  hai?" Poori detail andar ki file me bachi rehti
+  hai (last-crash-shown.txt bhandaar), bahari copy
+  saaf ho jati hai, note ek hi baar aata hai.
+  readAndClear chat ke liye band (sirf andar ke
+  istemaal ke liye bacha hai, koi caller nahi).
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + guava) compile — exit 0, error 0,
+954 classes, sirf purani warnings. Saaf key
+grep: 0 hits. git diff --check saaf. Design/UI
+bilkul nahi badla.
+
+**WAITING_USER:** phone proof — agla build
+(versionCode 165+, phone par ab v164 hai) lagne
+ke baad phone restart/update par chat me raw
+report na aana, tap wali khabar aana aur Jenna
+khulte hi peeche ka kaam uthna. Yeh §257-§262 fix
+agle bade build me jayenge; push/APK main agent
+ki haan se.

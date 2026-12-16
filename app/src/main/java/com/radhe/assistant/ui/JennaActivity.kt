@@ -129,8 +129,8 @@ class JennaActivity : Activity() {
     private var noteInFlightPage = -1L
     // Page ki pehchan: renderer marne/page fail hone par
     // badal jati hai. Purane page ke liye chala history kaam
-    // naye page me paint nahi karega aur crash wajah
-    // (readAndClear) kharch nahi karega — warna wajah us
+    // naye page me paint nahi karega aur crash note
+    // (takeCrashNote) kharch nahi karega — warna note us
     // page me jaati jo mar chuka hai aur kabhi dikhti nahi.
     private val pageGeneration = AtomicLong(0)
     // Screen vision: consent ke intezaar me rakha sawaal.
@@ -615,16 +615,21 @@ class JennaActivity : Activity() {
                     pageAtStart == pageGeneration.get() && pageReady &&
                     !AppLock.isLocked(this@JennaActivity)
                 ) {
-                    val report = try {
-                        CrashRecorder.readAndClear(this@JennaActivity)
+                    // Raw crash report chat me kabhi nahi —
+                    // sirf Jenna ki boli me ek chhoti line.
+                    // Poori detail andar ki file me rehti hai.
+                    val hadCrash = try {
+                        CrashRecorder.takeCrashNote(
+                            this@JennaActivity
+                        )
                     } catch (ignored: Throwable) {
-                        null
+                        false
                     }
-                    if (!report.isNullOrBlank()) {
+                    if (hadCrash) {
                         pendingCrashNote =
-                            "Pichli baar app band ho gayi thi. " +
-                                "Wajah yeh likhi mili (iska screenshot " +
-                                "bhej dena):\n\n" + report.take(2_000)
+                            "Arre, pichli baar main beech me band " +
+                                "ho gayi thi 🥺 Ab theek hu, " +
+                                "batao kya karna hai?"
                         crashNoteDelivered = false
                     }
                 }
