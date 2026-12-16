@@ -5,9 +5,13 @@ import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.isKeyQuotaRefusal
+import com.radhe.assistant.providers.keyPoolOf
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -22,7 +26,10 @@ import org.json.JSONObject
  *
  * Pakke niyam (tasveer wale hi):
  * - Anumati lazmi (kharcha lag sakta hai); dabbe me file + model.
- * - Ek hi koshish, retry kabhi nahi — dohra kharcha nahi.
+ * - Ek hi safal koshish, retry kabhi nahi — dohra kharcha
+ *   nahi. Sirf saaf key/quota mana (401/402/403/429, kaam
+ *   shuru hi nahi hua) par agli backup key; safal jawab,
+ *   5xx ya network galti par dobara call kabhi nahi.
  * - Key sirf header me, kabhi URL me nahi.
  * - Sirf workspace ke andar ki audio file, 25 MB seema
  *   (aam provider seema), pehchan extension se.
@@ -108,64 +115,102 @@ class TranscribeFileTool(
             if (file.length() == 0L) {
                 return@withContext "File khaali hai."
             }
+            val language = ToolArgs.string(args, "language").trim()
+            if (language.length > 8) {
+                return@withContext "language code galat hai " +
+                    "(jaise hi ya en) — lamba code nahi chalega."
+            }
             try {
-                val builder = MultipartBody.Builder()
-                    .setType(MultipartBody.FORM)
-                    .addFormDataPart(
-                        "file", file.name,
-                        file.asRequestBody(mime.toMediaType())
-                    )
-                    .addFormDataPart("model", model)
-                val language = ToolArgs.string(args, "language").trim()
-                if (language.length > 8) {
-                    return@withContext "language code galat hai " +
-                        "(jaise hi ya en) — lamba code nahi chalega."
-                }
-                if (language.isNotEmpty()) {
-                    builder.addFormDataPart("language", language)
-                }
-                val requestBuilder = Request.Builder()
-                    .url("$base/audio/transcriptions")
-                    .post(builder.build())
-                val key = snap.apiKey.trim()
-                if (key.isNotEmpty()) {
-                    requestBuilder.header("Authorization", "Bearer $key")
-                }
-                http.newCall(requestBuilder.build()).execute()
-                    .use { response ->
-                        val text = BoundedRead.text(response.body, 2_000_000)
-                        if (!response.isSuccessful) {
-                            return@withContext "Server ne " +
-                                "${response.code} diya: " +
-                                CrashRecorder.cleanMessage(text.take(300))
-                        }
-                        val transcript = try {
-                            JSONObject(text).optString("text").trim()
-                        } catch (ignored: Throwable) {
-                            ""
-                        }
-                        if (transcript.isEmpty()) {
-                            // Kuch server saada text hi dete hain.
-                            val plain = text.trim()
-                            if (plain.isEmpty() || plain.startsWith("{")) {
-                                "Server ke jawab me likhai nahi mili."
-                            } else {
-                                plain.substring(
-                                    0,
-                                    BoundedRead.chunkEnd(
-                                        plain, 0, MAX_TRANSCRIPT_CHARS
-                                    )
-                                )
-                            }
-                        } else {
-                            transcript.substring(
-                                0,
-                                BoundedRead.chunkEnd(
-                                    transcript, 0, MAX_TRANSCRIPT_CHARS
-                                )
-                            )
-                        }
+                // Key kataar: asal key, phir backup pool.
+                // Agli key sirf saaf key/quota mana par —
+                // safal jawab aa chuka ho (kharcha lag
+                // chuka), 5xx/network galti ho (kaam shuru
+                // hua ho sakta hai) toh dobara call kabhi
+                // nahi. Network galti exception bankar
+                // seedha bahar jati hai.
+                var result: String? = null
+                val keys = keyPoolOf(snap)
+                for ((keyIndex, key) in keys.withIndex()) {
+                    currentCoroutineContext().ensureActive()
+                    val builder = MultipartBody.Builder()
+                        .setType(MultipartBody.FORM)
+                        .addFormDataPart(
+                            "file", file.name,
+                            file.asRequestBody(mime.toMediaType())
+                        )
+                        .addFormDataPart("model", model)
+                    if (language.isNotEmpty()) {
+                        builder.addFormDataPart(
+                            "language", language
+                        )
                     }
+                    val requestBuilder = Request.Builder()
+                        .url("$base/audio/transcriptions")
+                        .post(builder.build())
+                    if (key.isNotEmpty()) {
+                        requestBuilder.header(
+                            "Authorization", "Bearer $key"
+                        )
+                    }
+                    var keyRefused = false
+                    result = http.newCall(requestBuilder.build())
+                        .execute()
+                        .use { response ->
+                            val text = BoundedRead.text(
+                                response.body, 2_000_000
+                            )
+                            if (!response.isSuccessful) {
+                                keyRefused = isKeyQuotaRefusal(
+                                    response.code, text
+                                )
+                                "Server ne ${response.code} " +
+                                    "diya: " +
+                                    CrashRecorder.cleanMessage(
+                                        text.take(300)
+                                    )
+                            } else {
+                                val transcript = try {
+                                    JSONObject(text)
+                                        .optString("text").trim()
+                                } catch (ignored: Throwable) {
+                                    ""
+                                }
+                                if (transcript.isEmpty()) {
+                                    // Kuch server saada text
+                                    // hi dete hain.
+                                    val plain = text.trim()
+                                    if (plain.isEmpty() ||
+                                        plain.startsWith("{")
+                                    ) {
+                                        "Server ke jawab me " +
+                                            "likhai nahi mili."
+                                    } else {
+                                        plain.substring(
+                                            0,
+                                            BoundedRead.chunkEnd(
+                                                plain, 0,
+                                                MAX_TRANSCRIPT_CHARS
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    transcript.substring(
+                                        0,
+                                        BoundedRead.chunkEnd(
+                                            transcript, 0,
+                                            MAX_TRANSCRIPT_CHARS
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    if (!keyRefused ||
+                        keyIndex == keys.lastIndex
+                    ) {
+                        break
+                    }
+                }
+                result ?: "Server se jawab nahi aaya."
             } catch (error: CancellationException) {
                 // Rukna asal me rukna hai — cancel ko galti
                 // bana kar nigalna band.

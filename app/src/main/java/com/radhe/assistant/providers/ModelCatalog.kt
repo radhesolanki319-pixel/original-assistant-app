@@ -19,7 +19,11 @@ import java.util.concurrent.TimeUnit
  * Provider ke modelon ki suchi — GET {base}/models.
  * Phone par parakh ke liye kaam ki: chuna model server par
  * asal me hai ya nahi, yahi se pata chalta hai. Key sirf
- * header me jati hai, jawab me kabhi nahi aati.
+ * header me jati hai, jawab me kabhi nahi aati. Sirf
+ * padhai hai, kharcha nahi — asal key key/quota par atke
+ * toh backup pool ghumta hai, chat wala hi jaal; pehle
+ * suchi mari key par bina koshish fail ho jati thi jabki
+ * chat backup se chal rahi hoti thi.
  * Anthropic/Gemini native par yeh darwaza alag hai, isliye
  * waha imaandar wajah milti hai, andaza nahi.
  */
@@ -56,42 +60,86 @@ object ModelCatalog {
             require(snap.kind == ProviderKind.OPENAI_COMPAT) {
                 "Model suchi sirf OpenAI-compatible provider par milti hai."
             }
-            val builder = Request.Builder().url("$base/models").get()
-            val key = snap.apiKey.trim()
-            if (key.isNotEmpty()) {
-                builder.header("Authorization", "Bearer $key")
-            }
-            val call = http.newCall(builder.build())
-            // Cancel asal me call band kare: blocking execute()
-            // coroutine cancel ko khud nahi sunta tha, isliye
-            // naya message bhi ~60s taale ke peeche phansa rehta.
-            val cancelHook = currentCoroutineContext()[Job]
-                ?.invokeOnCompletion { cause ->
-                    if (cause != null) {
-                        try { call.cancel() } catch (ignored: Throwable) {}
-                    }
-                }
-            try {
-            call.execute().use { response ->
-                val text = BoundedRead.text(response.body, 2_000_000)
-                if (!response.isSuccessful) {
-                    throw IllegalStateException(
-                        // Server jawab me key/token ghuma kar
-                        // wapas bhej sakta hai — saaf karke hi.
-                        "Server ne ${response.code} diya: " +
-                            CrashRecorder.cleanMessage(text.take(200))
+            // Key kataar: asal key, phir backup pool.
+            // Agli key sirf saaf key/quota mana par;
+            // network galti par nahi (wahi host hai,
+            // dusri key se bhi wahi hoga) aur dusri
+            // HTTP galti par bhi nahi — wajah waisi hi
+            // aage jati hai jaisi pehle jati thi.
+            val keys = keyPoolOf(snap)
+            var lastError: IllegalStateException? = null
+            for ((keyIndex, key) in keys.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val builder = Request.Builder()
+                    .url("$base/models").get()
+                if (key.isNotEmpty()) {
+                    builder.header(
+                        "Authorization", "Bearer $key"
                     )
                 }
-                parse(text) to snap.model.trim()
+                val call = http.newCall(builder.build())
+                // Cancel asal me call band kare: blocking
+                // execute() coroutine cancel ko khud nahi
+                // sunta tha, isliye naya message bhi ~60s
+                // taale ke peeche phansa rehta.
+                val cancelHook = currentCoroutineContext()[Job]
+                    ?.invokeOnCompletion { cause ->
+                        if (cause != null) {
+                            try { call.cancel() }
+                            catch (ignored: Throwable) {}
+                        }
+                    }
+                try {
+                    var keyRefused = false
+                    val outcome = call.execute().use { response ->
+                        val text = BoundedRead.text(
+                            response.body, 2_000_000
+                        )
+                        if (!response.isSuccessful) {
+                            keyRefused = isKeyQuotaRefusal(
+                                response.code, text
+                            )
+                            // Server jawab me key/token
+                            // ghuma kar wapas bhej sakta
+                            // hai — saaf karke hi.
+                            lastError = IllegalStateException(
+                                "Server ne ${response.code} " +
+                                    "diya: " +
+                                    CrashRecorder.cleanMessage(
+                                        text.take(200)
+                                    )
+                            )
+                            null
+                        } else {
+                            parse(text) to snap.model.trim()
+                        }
+                    }
+                    if (outcome != null) {
+                        return@withContext outcome
+                    }
+                    if (!keyRefused ||
+                        keyIndex == keys.lastIndex
+                    ) {
+                        throw lastError
+                            ?: IllegalStateException(
+                                "Server se jawab nahi aaya."
+                            )
+                    }
+                } catch (error: java.io.IOException) {
+                    // Cancel par call band hoti hai aur
+                    // IOException aata hai — woh network
+                    // galti nahi, rukna hai.
+                    currentCoroutineContext().ensureActive()
+                    throw error
+                } finally {
+                    try { cancelHook?.dispose() }
+                    catch (ignored: Throwable) {}
+                }
             }
-            } catch (error: java.io.IOException) {
-                // Cancel par call band hoti hai aur IOException
-                // aata hai — woh network galti nahi, rukna hai.
-                currentCoroutineContext().ensureActive()
-                throw error
-            } finally {
-                try { cancelHook?.dispose() } catch (ignored: Throwable) {}
-            }
+            throw lastError
+                ?: IllegalStateException(
+                    "Server se jawab nahi aaya."
+                )
         }
 
     /** OpenAI aakar: {"data":[{"id":...}]} — alag jaanch ke liye. */

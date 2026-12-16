@@ -88,6 +88,16 @@ class CronStore(context: Context) {
     fun all(): List<CronJob> =
         synchronized(LOCK) { allLocked() ?: emptyList() }
 
+    /**
+     * Backup banane ki tasveer (snapshot) isi LOCK me
+     * hogi jo saare badlav lete hain. Bahar ho toh backup
+     * ke beech worker ka daawa/naya kaam jobs.json badal
+     * deta tha aur zip me cron ek samay ka, baaki hisse
+     * dusre samay ke aa jate the.
+     */
+    fun <T> locked(block: () -> T): T =
+        synchronized(LOCK) { block() }
+
     /** Null = file hai par kharab (saare kaam mare) —
      *  all() me yeh "koi kaam nahi" jaisa dikhta tha. */
     fun allOrNull(): List<CronJob>? =

@@ -72,7 +72,15 @@ class TerminalRunTool(context: Context) : Tool {
                 .coerceIn(5L, 120L)
             "Saamne chalega, samay-seema $timeoutSec second."
         }
-        return "Run this command in the workspace?\n$mode\n\n" + command
+        val gateNote = if (ShellBackupGate.isBackupOrRestoreActive()) {
+            "\n\nNote: backup/restore chal raha hai — haan ke " +
+                "baad bhi shell abhi nahi chalega, woh pura " +
+                "hone ke baad phir try karna hoga."
+        } else {
+            ""
+        }
+        return "Run this command in the workspace?\n$mode\n\n" +
+            command + gateNote
     }
 
     override suspend fun run(argsJson: String): String {
@@ -101,7 +109,10 @@ class TerminalRunTool(context: Context) : Tool {
     ): String {
         val workspace = Workspace(appContext).root
         val process = try {
-            ProcessTreeKill.startShell(
+            // Backup/restore ke beech shell shuru nahi hoga:
+            // shell taalo ke bahar likhta hai, restored data
+            // kuchal/mita sakta tha (ShellBackupGate dekho).
+            ShellBackupGate.startShellGated(
                 ProcessBuilder(
                     "/system/bin/sh", "-c",
                     ProcessTreeKill.wrapCommand(command)
@@ -114,7 +125,9 @@ class TerminalRunTool(context: Context) : Tool {
                         "/system/bin:/system/xbin:/vendor/bin"
                     environment()["TERM"] = "dumb"
                 }
-            )
+            ) ?: return "Backup/restore chal raha hai — shell " +
+                "abhi nahi chalega, woh pura hone ke baad phir " +
+                "try karo."
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
                 (error.message ?: error.javaClass.simpleName)
@@ -171,7 +184,17 @@ class TerminalRunTool(context: Context) : Tool {
         } catch (cancelled: CancellationException) {
             killQuietly(process)
             ProcessTreeKill.killRemembered(remembered)
+            ShellBackupGate.releaseWhenDead(process, remembered)
             throw cancelled
+        } catch (error: Throwable) {
+            // Koi aur galti (interrupt aadi) par bhi shell
+            // aur gate dono band — warna gate hamesha ke
+            // liye atka rehta aur backup/restore kabhi
+            // nahi chalta.
+            killQuietly(process)
+            ProcessTreeKill.killRemembered(remembered)
+            ShellBackupGate.releaseWhenDead(process, remembered)
+            throw error
         }
         if (timedOut) killQuietly(process)
         ProcessTreeKill.killRemembered(remembered)
@@ -185,6 +208,10 @@ class TerminalRunTool(context: Context) : Tool {
             reader.join(2000L)
         } catch (ignored: Throwable) {
         }
+        // Shell sach me mara ho toh gate yahi khulta hai;
+        // bacha ho toh nigrani wala dhaga marne par kholega
+        // — backup/restore tab tak imaandari se rukega.
+        ShellBackupGate.releaseWhenDead(process, remembered)
 
         val text = synchronized(output) { output.toString() }.trim()
         val shown = if (text.length > MAX_OUTPUT_CHARS) {
@@ -525,6 +552,133 @@ internal object ProcessTreeKill {
 }
 
 /**
+ * Shell aur backup/restore ek saath kabhi nahi.
+ *
+ * Shell kisi store-taale me nahi chalta aur workspace se
+ * `cd ..` karke poore app folder me likh/mita sakta hai
+ * (anumati dabbe me command dikhta hai, par peeche wala
+ * kaam 30 minute tak chalta hai). Pehle restore ke beech
+ * peeche wala shell restored file kuchal/mita sakta tha,
+ * staging/backup-zip bigaad sakta tha, aur restore phir
+ * bhi "wapas aa gaya" bolta tha; backup bante samay shell
+ * file kaat de toh aadhi file zip me jaakar backup
+ * "poora" lagta tha. Ulta bhi: backup/restore ke beech
+ * naya shell shuru ho jaye toh wahi hota tha.
+ *
+ * Isliye ek saajha darwaza: backup/restore tabhi shuru
+ * hoga jab koi shell zinda na ho, aur shell tabhi shuru
+ * hoga jab backup/restore na chal raha ho. Shell shuru
+ * karna aur darwaze me naam likhna ek hi taale me hai —
+ * beech wale pal me restore ghus nahi sakta. Shell ke
+ * bachche bhi marne tak gine jate hain (yaad wali
+ * pehchan se); jo bachcha ped se nikal kar chhup jaye
+ * (double-fork) woh is jaal se bahar hai — seema yahi
+ * hai. Darwaza sirf jaanch/naam ke pal bhar band hota
+ * hai, kaam ke pure samay nahi — koi taala-kram wala
+ * deadlock nahi banta.
+ */
+internal object ShellBackupGate {
+
+    private val lock = Any()
+    private var backupOrRestoreActive = false
+    private val activeShells: MutableSet<Process> =
+        java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<Process, Boolean>()
+        )
+
+    /** Null = darwaza mil gaya; warna mana ki wajah. */
+    fun tryBeginBackupOrRestore(): String? = synchronized(lock) {
+        when {
+            backupOrRestoreActive ->
+                "ek backup/restore pehle se chal raha hai — " +
+                    "uske pura hone ke baad phir try karo."
+            activeShells.isNotEmpty() ->
+                "terminal ka kaam abhi chal raha hai — " +
+                    "backup/restore uske saath nahi chalega, " +
+                    "warna shell ki likhai data kuchal sakti " +
+                    "hai. Kaam pura hone do ya process_list/" +
+                    "process_kill se roko, phir try karo."
+            else -> {
+                backupOrRestoreActive = true
+                null
+            }
+        }
+    }
+
+    fun endBackupOrRestore() {
+        synchronized(lock) { backupOrRestoreActive = false }
+    }
+
+    fun isBackupOrRestoreActive(): Boolean =
+        synchronized(lock) { backupOrRestoreActive }
+
+    fun activeShellCount(): Int =
+        synchronized(lock) { activeShells.size }
+
+    /**
+     * Shell shuru karke darwaze me naam likho, ek hi
+     * taale me. Backup/restore chal raha ho toh null —
+     * shell shuru hi nahi hoga.
+     */
+    fun startShellGated(builder: ProcessBuilder): Process? =
+        synchronized(lock) {
+            if (backupOrRestoreActive) {
+                null
+            } else {
+                ProcessTreeKill.startShell(builder).also {
+                    activeShells.add(it)
+                }
+            }
+        }
+
+    /**
+     * Shell aur uske yaad wale bachche mar jayein tab
+     * naam hatao. Abhi zinda hon toh nigrani wala dhaga
+     * marne par hatayega (seema-band: 30 minute, peeche
+     * wale kaam ki adhiktam umar jitna — uske baad bhi
+     * zinda ho toh naam hat jata hai, darwaza hamesha
+     * ke liye atka nahi rehta).
+     */
+    fun releaseWhenDead(
+        process: Process,
+        remembered: Map<Int, Long>
+    ) {
+        fun dead(): Boolean {
+            val shellAlive = try {
+                process.isAlive
+            } catch (ignored: Throwable) {
+                false
+            }
+            return !shellAlive &&
+                ProcessTreeKill.rememberedAlive(remembered)
+                    .isEmpty()
+        }
+        if (dead()) {
+            synchronized(lock) { activeShells.remove(process) }
+            return
+        }
+        val watcher = Thread {
+            try {
+                val deadline = System.currentTimeMillis() +
+                    30L * 60_000L
+                while (!dead() &&
+                    System.currentTimeMillis() < deadline
+                ) {
+                    Thread.sleep(500L)
+                }
+            } catch (ignored: Throwable) {
+            } finally {
+                synchronized(lock) {
+                    activeShells.remove(process)
+                }
+            }
+        }
+        watcher.isDaemon = true
+        watcher.start()
+    }
+}
+
+/**
  * Background process registry (Hermes process_registry ka phone
  * roop). terminal_run background=true se shuru kaam yaha rehta
  * hai — process_output se natija, process_kill se rokna.
@@ -571,7 +725,11 @@ object ProcessRegistry {
         }
         val workspace = Workspace(context).root
         val process = try {
-            ProcessTreeKill.startShell(
+            // Backup/restore ke beech peeche wala shell bhi
+            // shuru nahi hoga (ShellBackupGate dekho) —
+            // woh 30 minute tak restored data kuchal sakta
+            // tha.
+            ShellBackupGate.startShellGated(
                 ProcessBuilder(
                     "/system/bin/sh", "-c",
                     ProcessTreeKill.wrapCommand(command)
@@ -584,7 +742,9 @@ object ProcessRegistry {
                         "/system/bin:/system/xbin:/vendor/bin"
                     environment()["TERM"] = "dumb"
                 }
-            )
+            ) ?: return "Backup/restore chal raha hai — shell " +
+                "abhi nahi chalega, woh pura hone ke baad phir " +
+                "try karo."
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
                 (error.message ?: error.javaClass.simpleName)
@@ -653,6 +813,10 @@ object ProcessRegistry {
                 ProcessTreeKill.killRemembered(remembered)
             } catch (ignored: Throwable) {
             }
+            // Darwaze se naam tabhi hatega jab shell aur
+            // bachche sach me mare hon — tab tak
+            // backup/restore imaandari se rukega.
+            ShellBackupGate.releaseWhenDead(process, remembered)
         }
         watcher.isDaemon = true
         watcher.start()

@@ -8,6 +8,8 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.isKeyQuotaRefusal
+import com.radhe.assistant.providers.keyPoolOf
 import com.radhe.assistant.ui.ImageActivity
 import java.io.File
 import java.text.SimpleDateFormat
@@ -31,7 +33,11 @@ import org.json.JSONObject
  *
  * Pakke niyam:
  * - Anumati lazmi (kharcha lag sakta hai); dabbe me model + size.
- * - Ek hi koshish, retry kabhi nahi — dohra kharcha nahi.
+ * - Ek hi safal koshish, retry kabhi nahi — dohra kharcha
+ *   nahi. Sirf saaf key/quota mana (401/402/403/429, kaam
+ *   shuru hi nahi hua, natija aaya hi nahi) par agli backup
+ *   key aazmayi jati hai, chat wala hi jaal; safal jawab,
+ *   5xx ya network galti par dobara call kabhi nahi.
  * - Key sirf header me; jawab wala url laate samay key kabhi
  *   nahi bheji jati (woh dusri jagah ka link hota hai).
  * - Sirf https url; tasveer 15 MB seema, pehchan magic byte se.
@@ -121,37 +127,68 @@ class ImageGenerateTool(
             val size = ToolArgs.string(args, "size").trim()
                 .takeIf { it in SIZES } ?: "1024x1024"
             try {
-                val body = JSONObject()
-                    .put("model", model)
-                    .put("prompt", prompt)
-                    .put("n", 1)
-                    .put("size", size)
-                    .toString()
-                    .toRequestBody("application/json".toMediaType())
-                val builder = Request.Builder()
-                    .url("$base/images/generations")
-                    .post(body)
-                val key = snap.apiKey.trim()
-                if (key.isNotEmpty()) {
-                    builder.header("Authorization", "Bearer $key")
-                }
+                // Key kataar: asal key, phir backup pool.
+                // Agli key sirf saaf key/quota mana par —
+                // safal jawab aa chuka ho (kharcha lag
+                // chuka), 5xx/network galti ho (kaam shuru
+                // hua ho sakta hai) toh dobara call kabhi
+                // nahi, dohra kharcha nahi banta. Network
+                // galti exception bankar seedha bahar jati
+                // hai, kataar aage nahi badhti.
+                var bytes: ByteArray? = null
                 var serverError: String? = null
-                val bytes = executeCancellable(
-                    http.newCall(builder.build())
-                ) { response ->
-                    val text = BoundedRead.text(response.body, 24_000_000)
-                    if (!response.isSuccessful) {
-                        // Server galti me key/token ghuma kar
-                        // aa sakta hai — rahasya-saaf jaal.
-                        serverError =
-                            "Server ne ${response.code} diya: " +
-                                BoundedRead.takeSafe(
-                                    CrashRecorder.cleanMessage(text),
-                                    300
-                                )
-                        null
-                    } else {
-                        extractImageBytes(text)
+                val keys = keyPoolOf(snap)
+                for ((keyIndex, key) in keys.withIndex()) {
+                    currentCoroutineContext().ensureActive()
+                    val body = JSONObject()
+                        .put("model", model)
+                        .put("prompt", prompt)
+                        .put("n", 1)
+                        .put("size", size)
+                        .toString()
+                        .toRequestBody(
+                            "application/json".toMediaType()
+                        )
+                    val builder = Request.Builder()
+                        .url("$base/images/generations")
+                        .post(body)
+                    if (key.isNotEmpty()) {
+                        builder.header(
+                            "Authorization", "Bearer $key"
+                        )
+                    }
+                    var keyRefused = false
+                    serverError = null
+                    bytes = executeCancellable(
+                        http.newCall(builder.build())
+                    ) { response ->
+                        val text = BoundedRead.text(
+                            response.body, 24_000_000
+                        )
+                        if (!response.isSuccessful) {
+                            keyRefused = isKeyQuotaRefusal(
+                                response.code, text
+                            )
+                            // Server galti me key/token
+                            // ghuma kar aa sakta hai —
+                            // rahasya-saaf jaal.
+                            serverError =
+                                "Server ne ${response.code} " +
+                                    "diya: " +
+                                    BoundedRead.takeSafe(
+                                        CrashRecorder
+                                            .cleanMessage(text),
+                                        300
+                                    )
+                            null
+                        } else {
+                            extractImageBytes(text)
+                        }
+                    }
+                    if (!keyRefused ||
+                        keyIndex == keys.lastIndex
+                    ) {
+                        break
                     }
                 }
                 if (serverError != null) {

@@ -51,6 +51,18 @@ import kotlinx.coroutines.withContext
  * tha aur purana data "<item>.old-restore" me atak jata
  * tha. Ek samay me ek hi taala — restore kabhi do taale
  * ek saath nahi leta, isliye deadlock ka raasta nahi.
+ * Backup ban-na bhi waisa hi band hai: pehle saare store
+ * ke taalo ke andar ek hi pal ki tasveer (snapshot copy)
+ * banti hai, zip usi tasveer se banta hai. Pehle zip
+ * seedha zinda fileon se banta tha — backup ke beech
+ * background review/goal/usage/cron badlav aa jaye toh
+ * hisse alag-alag samay ke mix ho jate the, folder
+ * aadha badla hua aa sakta tha, aur jo likhai file ko
+ * jagah par kaat-ti thi (append/shell) uski aadhi file
+ * zip me jaakar backup "poora" lagta tha. Shell kisi
+ * taale me nahi chalta, isliye shell aur backup/restore
+ * ek saajhe darwaze (ShellBackupGate) se ek saath kabhi
+ * nahi chalte.
  */
 // Todo/usage/MCP-suchi/checkpoint pehle backup me jaate hi
 // nahi the — restore par woh data chup-chaap kho jata tha.
@@ -183,6 +195,54 @@ private fun normalizeZipPath(name: String): String? {
     return parts.joinToString("/")
 }
 
+/**
+ * Backup ki tasveer saare store ke taalo ke andar ek
+ * saath: har hissa apne store ke usi taale me band hai
+ * jo uske aam badlav lete hain, isliye tasveer ek hi pal
+ * ki hai — hisso ke beech samay-mix nahi, folder aadha
+ * badla hua nahi, file aadhi kati hui nahi. Taale sirf
+ * tasveer-copy tak band rehte hain, zip bante samay
+ * khule hain (likhai lambi der nahi atkegi).
+ *
+ * Kram pakka hai: workspace taala checkpoint taale se
+ * pehle (patch/rollback ka bhi yahi kram hai). Baaki
+ * store ek dusre ke taale ke andar kabhi nahi ghuste
+ * (har badlav sirf apna taala leta hai), isliye is kram
+ * se deadlock ka raasta nahi banta. Shell taalo ke
+ * bahar hai — use ShellBackupGate rokta hai.
+ */
+private fun <T> withAllStoreLocks(
+    context: Context,
+    block: () -> T
+): T =
+    MemoryFiles(context).locked {
+        SkillStore(context).locked {
+            synchronized(PluginStore.LOCK) {
+                McpStore.locked {
+                    CronStore(context).locked {
+                        GoalStore.locked {
+                            KanbanStore.locked {
+                                LearningStore.locked {
+                                    UsageStore.locked {
+                                        todoLocked(context) {
+                                            synchronized(
+                                                WorkspaceFileLock.lock
+                                            ) {
+                                                Checkpoints.locked {
+                                                    block()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
 class BackupCreateTool(private val context: Context) : Tool {
     override val name = "backup_create"
     override val description =
@@ -190,11 +250,33 @@ class BackupCreateTool(private val context: Context) : Tool {
             "banao. Key aur settings kabhi nahi jati."
     override val needsApproval = true
 
-    override fun approvalSummary(argsJson: String): String =
-        "Poora backup banana hai (key/settings nahi jayegi)"
+    override fun approvalSummary(argsJson: String): String {
+        val head = "Poora backup banana hai (key/settings nahi jayegi)"
+        return when {
+            ShellBackupGate.isBackupOrRestoreActive() ->
+                head + "\n\nNote: ek backup/restore pehle se " +
+                    "chal raha hai — haan ke baad bhi yeh abhi " +
+                    "nahi banega."
+            ShellBackupGate.activeShellCount() > 0 ->
+                head + "\n\nNote: terminal ka kaam chal raha " +
+                    "hai — haan ke baad bhi backup abhi nahi " +
+                    "banega, pehle woh kaam pura/roko."
+            else -> head
+        }
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
+            // Shell zinda ho ya dusra backup/restore chal
+            // raha ho toh mana: shell taalo ke bahar file
+            // kaat sakta tha aur aadhi file zip me jaakar
+            // backup "poora" lagta tha; dusra restore beech
+            // me hisse badal deta toh zip samay-mix hota.
+            val gateRefusal =
+                ShellBackupGate.tryBeginBackupOrRestore()
+            if (gateRefusal != null) {
+                return@withContext "Backup nahi bana: $gateRefusal"
+            }
             try {
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
                     .format(Date())
@@ -211,11 +293,35 @@ class BackupCreateTool(private val context: Context) : Tool {
                 }
                 val target = File(backupDir(context), "backup-$stamp$suffix.zip")
                 val tmp = File(backupDir(context), "backup-$stamp$suffix.zip.tmp")
+                // Ek hi pal ki tasveer yaha banti hai; zip
+                // isi se banta hai, zinda fileon se nahi.
+                // Rahasya-jaisi file tasveer me bhi nahi
+                // aati (jaanch copy se pehle hai).
+                val staging = File(context.filesDir, "backup-staging")
                 var files = 0
                 var skipped = 0
                 var total = 0L
                 try {
-                ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
+                    deleteTreeNoFollow(staging)
+                    staging.mkdirs()
+                    // Tasveer wali jagah symlink ho toh copy
+                    // bahar jayegi — saaf mana, kuch nahi
+                    // likha jayega.
+                    if (StoreGuard.isSymlink(staging) ||
+                        !staging.isDirectory
+                    ) {
+                        throw IllegalStateException(
+                            "backup ki asthayi jagah sahi nahi hai"
+                        )
+                    }
+                    val stagingRoot = staging.canonicalPath
+                    // Saare store-taale ek saath, sirf
+                    // tasveer-copy tak: beech me koi badlav
+                    // (background review, goal progress,
+                    // usage hisaab, cron daawa, skill save)
+                    // ghus nahi sakta, isliye hisse ek hi
+                    // pal ke hain.
+                    withAllStoreLocks(context) {
                     val filesBase = context.filesDir.canonicalFile
                     val seenRel = HashSet<String>()
                     var visited = 0
@@ -271,8 +377,14 @@ class BackupCreateTool(private val context: Context) : Tool {
                                 skipped++
                                 continue
                             }
+                            // Aadhi bani file (.tmp/.part —
+                            // download/recording/video ki)
+                            // backup me nahi jayegi, warna
+                            // restore par aadhi file asal
+                            // lagti thi.
                             if (rel.startsWith("workspace/backups/") ||
-                                canonical.name.endsWith(".tmp")
+                                canonical.name.endsWith(".tmp") ||
+                                canonical.name.endsWith(".part")
                             ) {
                                 continue
                             }
@@ -300,45 +412,128 @@ class BackupCreateTool(private val context: Context) : Tool {
                                 skipped++
                                 continue
                             }
-                            zip.putNextEntry(ZipEntry(rel))
-                            // Asal byte gino — file beech me badhe
-                            // toh seema phir bhi nahi tootegi;
-                            // aadha backup tmp ke saath mit jayega.
-                            var copied = 0L
-                            canonical.inputStream().use { input ->
-                                val buffer = ByteArray(64 * 1024)
-                                while (true) {
-                                    val read = input.read(buffer)
-                                    if (read < 0) break
-                                    copied += read
-                                    // File padhte-padhte badhe toh
-                                    // ek-file seema bhi nahi
-                                    // tootegi (warna restore use
-                                    // chhod deta, backup jhootha
-                                    // "poora" lagta tha).
-                                    if (copied > MAX_ENTRY_BYTES) {
-                                        throw IllegalStateException(
-                                            "ek file backup seema se " +
-                                                "badi ho gayi"
-                                        )
-                                    }
-                                    if (total + copied > MAX_BACKUP_BYTES) {
-                                        throw IllegalStateException(
-                                            "backup seema se bada ho gaya"
-                                        )
-                                    }
-                                    zip.write(buffer, 0, read)
+                            val dest = File(staging, rel)
+                            dest.parentFile?.mkdirs()
+                            // Manzil ya uska folder symlink ho
+                            // (purani atki tasveer) toh copy
+                            // tasveer-jagah ke bahar nahi
+                            // jayegi — woh file chhod do.
+                            val destParent = dest.parentFile
+                                ?.canonicalPath
+                            if (StoreGuard.isSymlink(dest) ||
+                                destParent == null ||
+                                (destParent != stagingRoot &&
+                                    !destParent.startsWith(
+                                        stagingRoot + File.separator
+                                    ))
+                            ) {
+                                skipped++
+                                continue
+                            }
+                            // Taalo ke bahar wali likhai (tasveer/
+                            // yojana jaisi nayi file jagah par
+                            // likhti hai) beech me aa jaye toh
+                            // aadhi file tasveer me nahi
+                            // jayegi: copy se pehle/baad aakar
+                            // aur samay milao, badla ho toh ek
+                            // baar phir, phir bhi badle toh
+                            // chhod kar ginati me batao.
+                            var copied = -1L
+                            for (copyAttempt in 0..1) {
+                                val beforeSize = canonical.length()
+                                val beforeModified =
+                                    canonical.lastModified()
+                                var attemptCopied = 0L
+                                canonical.inputStream().use { input ->
+                                    dest.outputStream().buffered()
+                                        .use { out ->
+                                            val buffer =
+                                                ByteArray(64 * 1024)
+                                            while (true) {
+                                                val read =
+                                                    input.read(buffer)
+                                                if (read < 0) break
+                                                attemptCopied += read
+                                                // Asal byte gino —
+                                                // file beech me
+                                                // badhe toh seema
+                                                // phir bhi nahi
+                                                // tootegi.
+                                                if (attemptCopied >
+                                                    MAX_ENTRY_BYTES
+                                                ) {
+                                                    throw IllegalStateException(
+                                                        "ek file backup seema se " +
+                                                            "badi ho gayi"
+                                                    )
+                                                }
+                                                if (total +
+                                                    attemptCopied >
+                                                    MAX_BACKUP_BYTES
+                                                ) {
+                                                    throw IllegalStateException(
+                                                        "backup seema se bada ho gaya"
+                                                    )
+                                                }
+                                                out.write(
+                                                    buffer, 0, read
+                                                )
+                                            }
+                                        }
+                                }
+                                if (attemptCopied == beforeSize &&
+                                    canonical.length() == beforeSize &&
+                                    canonical.lastModified() ==
+                                    beforeModified
+                                ) {
+                                    copied = attemptCopied
+                                    break
                                 }
                             }
-                            zip.closeEntry()
+                            if (copied < 0L) {
+                                try {
+                                    dest.delete()
+                                } catch (ignored: Throwable) {
+                                }
+                                skipped++
+                                continue
+                            }
                             files++
                             total += copied
                         }
                     }
-                }
+                    }
+                    // Zip tasveer se banta hai — is dauran
+                    // taale khule hain, likhai nahi atkegi,
+                    // aur zinda file badle toh bhi zip ek
+                    // hi pal ka rehta hai.
+                    ZipOutputStream(tmp.outputStream().buffered())
+                        .use { zip ->
+                            val buffer = ByteArray(64 * 1024)
+                            staging.walkTopDown()
+                                .filter { it.isFile }
+                                .forEach { file ->
+                                    val rel = file
+                                        .relativeTo(staging).path
+                                    zip.putNextEntry(ZipEntry(rel))
+                                    file.inputStream().use { input ->
+                                        while (true) {
+                                            val read =
+                                                input.read(buffer)
+                                            if (read < 0) break
+                                            zip.write(buffer, 0, read)
+                                        }
+                                    }
+                                    zip.closeEntry()
+                                }
+                        }
                 } catch (error: Throwable) {
                     try { tmp.delete() } catch (ignored: Throwable) { }
                     throw error
+                } finally {
+                    // Tasveer ka kaam khatam — jagah khaali
+                    // karo, safal ho ya fail.
+                    deleteTreeNoFollow(staging)
                 }
                 if (!tmp.renameTo(target)) {
                     tmp.delete()
@@ -354,6 +549,8 @@ class BackupCreateTool(private val context: Context) : Tool {
             } catch (error: Throwable) {
                 "Backup nahi bana: " +
                     (error.message ?: error.javaClass.simpleName)
+            } finally {
+                ShellBackupGate.endBackupOrRestore()
             }
         }
 }
@@ -413,11 +610,24 @@ class BackupRestoreTool(private val context: Context) : Tool {
         } catch (ignored: Throwable) {
             ""
         }
+        val gateNote = when {
+            ShellBackupGate.isBackupOrRestoreActive() ->
+                "\n\nNote: ek backup/restore pehle se chal " +
+                    "raha hai — haan ke baad bhi yeh restore " +
+                    "abhi nahi chalega."
+            ShellBackupGate.activeShellCount() > 0 ->
+                "\n\nNote: terminal ka kaam chal raha hai — " +
+                    "haan ke baad bhi restore abhi nahi " +
+                    "chalega, pehle woh kaam pura/roko " +
+                    "(shell ki likhai restored data kuchal " +
+                    "sakti hai)."
+            else -> ""
+        }
         return if (detail.isBlank()) {
             head + "\n\nAndar kya hai, woh padh nahi paya — " +
-                "sirf apna banaya backup hi wapas lao."
+                "sirf apna banaya backup hi wapas lao." + gateNote
         } else {
-            head + "\n\n" + detail
+            head + "\n\n" + detail + gateNote
         }
     }
 
@@ -576,6 +786,19 @@ class BackupRestoreTool(private val context: Context) : Tool {
             }
             val zipFile = File(backupDir(context), raw)
             if (!zipFile.isFile) return@withContext "Backup nahi mila: $raw"
+            // Shell zinda ho ya dusra backup/restore chal
+            // raha ho toh mana: shell kisi store-taale me
+            // nahi chalta aur workspace se bahar nikal kar
+            // restored file, staging ya backup-zip khud
+            // kuchal/mita sakta tha — restore phir bhi
+            // "wapas aa gaya" bolta tha. Darwaza pure
+            // restore tak band rehta hai; naya shell beech
+            // me shuru bhi nahi hoga.
+            val gateRefusal =
+                ShellBackupGate.tryBeginBackupOrRestore()
+            if (gateRefusal != null) {
+                return@withContext "Restore nahi hua: $gateRefusal"
+            }
             val staging = File(context.filesDir, "restore-staging")
             try {
                 deleteTreeNoFollow(staging)
@@ -983,6 +1206,8 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 }
                 "Restore nahi hua: " +
                     (error.message ?: error.javaClass.simpleName)
+            } finally {
+                ShellBackupGate.endBackupOrRestore()
             }
         }
 }

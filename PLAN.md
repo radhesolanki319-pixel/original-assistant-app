@@ -11593,3 +11593,75 @@ report na aana, tap wali khabar aana aur Jenna
 khulte hi peeche ka kaam uthna. Yeh §257-§262 fix
 agle bade build me jayenge; push/APK main agent
 ki haan se.
+
+## 263. Backup tasveer + shell darwaza + kharcha-call backup key (2026-12-16 20:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona bilkul nahi badla. Do fix agent
+lagaye, pakke bug code se sabit karke theek kiye.
+
+- **Backup create ek pal ki tasveer:** pehle zip
+  zinda fileon se banta tha, koi store-taala nahi —
+  beech me background review/goal/usage/cron/skill
+  likhai hisso ko alag samay ka mix aur aadhi file
+  zip me de sakti thi, phir bhi "poora ban gaya"
+  bolta tha. Ab saare store ke taalo ke andar
+  snapshot copy (backup-staging), zip tasveer se;
+  taale sirf copy tak, zip par khule. Rahasya/
+  symlink jaanch copy se pehle; .part bhi bahar;
+  taale-bahar likhai (tasveer/yojana) aakar+samay
+  milan se, badli file phir copy ya chhod kar
+  ginati me. CronStore.locked accessor joda.
+  Seema: snapshot jitni khaali jagah (adhiktam
+  100 MB) chahiye, na ho toh imaandar fail,
+  purana backup achhuta.
+- **Shell <-> backup/restore darwaza
+  (ShellBackupGate):** shell kisi taale me nahi
+  chalta tha, peeche wala 30 minute — restore ke
+  beech restored file/staging/zip bigaad sakta
+  tha. Ab backup/restore tabhi jab koi shell zinda
+  na ho, shell tabhi jab backup/restore na chal
+  raha ho; bachche marne tak gine, cancel/galti
+  par gate chhodna pakka. Mana imaandar jawab +
+  anumati-dabbe me note. Dusra backup/restore ek
+  saath bhi mana; roz-backup prune restore ke
+  beech nahi chalegi. Seema: shell zinda ho toh
+  auto-backup us baar mana (retry raasta chalega);
+  double-fork chhupa bachcha gate se bahar.
+- **Image/transcribe/video/catalog backup key:**
+  charon sirf asal key istemal karte the — quota
+  par atke toh bina backup aazmaye fail. Ab saajha
+  keyPoolOf + isKeyQuotaRefusal (ModelFallback,
+  chat wali marker suchi saajhi, chat bartav
+  achhuta): agli key sirf saaf key/quota mana
+  (401/402/403/429 ya marker) par. Dohra kharcha
+  kabhi nahi — safal jawab/5xx/network galti par
+  dobara call nahi; video me rotation sirf create
+  par, id milte hi poll/download usi key par.
+  Alternate (login) raasta yahan lagu nahi: yeh
+  tools sirf OPENAI_COMPAT par chalte hain aur
+  alternate pate par yeh darwaze hain hi nahi —
+  woh naya feature/design faisla hoga.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + guava) compile — exit 0, error 0,
+sirf purani warnings. Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): cron worker
+REPLACE asal bartav (phone proof), url/model
+khaali + backup + login par key route ke default
+(design faisla), clipboard scrub (user faisla),
+signing chaabi public repo (user faisla), screen
+session+overlay design (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla).
+
+**WAITING_USER:** phone proof agle build (165+)
+par — shell chal raha ho toh backup mana, asal
+key quota par backup se tasveer/awaaz-likhai/
+video/model-suchi, restore ke beech shell mana.
+Yeh §257-§263 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

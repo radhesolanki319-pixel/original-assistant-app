@@ -26,6 +26,7 @@ import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.goals.GoalStore
 import com.radhe.assistant.tools.BackupCreateTool
+import com.radhe.assistant.tools.ShellBackupGate
 import com.radhe.assistant.ui.JennaActivity
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
@@ -379,7 +380,11 @@ class MaintenanceWorker(
         }
         // Prune sirf tab jab haal pakka ho: naya bana
         // ho, ya taaza backup pehle se maujood ho.
-        if (made || backups.isNotEmpty()) {
+        // Backup/restore chal raha ho toh prune bhi nahi:
+        // restore wali zip hi safai me mit sakti thi.
+        if ((made || backups.isNotEmpty()) &&
+            !ShellBackupGate.isBackupOrRestoreActive()
+        ) {
             val after = dir.listFiles()
                 ?.filter {
                 it.isFile && it.name.startsWith("backup-") &&

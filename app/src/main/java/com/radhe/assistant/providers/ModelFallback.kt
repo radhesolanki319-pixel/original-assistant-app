@@ -304,25 +304,60 @@ fun isRouteProblem(lowerMessage: String): Boolean =
         "no longer supported"
     ).any { it in lowerMessage }
 
+private val KEY_PROBLEM_MARKERS = listOf(
+    "http 401", "http 403", "http 429", "http 402",
+    "api key not valid", "api_key_invalid",
+    "invalid api key", "api key expired",
+    "api_key_expired", "permission_denied",
+    "permission denied", "authentication_error",
+    "insufficient_quota", "billing",
+    "resource_exhausted", "quota", "rate_limit",
+    "rate limit", "too many requests",
+    // Beech-stream error event me HTTP code hota hi
+    // nahi, sirf code/status aata hai — yeh wahi
+    // pehchan hain jo errorLine pehle se quota/key
+    // maanti hai (OpenAI invalid_api_key, Anthropic
+    // credit balance/permission_error, Google
+    // UNAUTHENTICATED/FAILED_PRECONDITION). Pehle
+    // yaha na hone se aisi galti par backup key/
+    // dusra raasta aazmaya hi nahi jata tha.
+    "invalid_api_key", "credit balance",
+    "failed_precondition", "permission_error",
+    "unauthenticated"
+)
+
 private fun isKeyProblem(lowerMessage: String): Boolean =
-    listOf(
-        "http 401", "http 403", "http 429", "http 402",
-        "api key not valid", "api_key_invalid",
-        "invalid api key", "api key expired",
-        "api_key_expired", "permission_denied",
-        "permission denied", "authentication_error",
-        "insufficient_quota", "billing",
-        "resource_exhausted", "quota", "rate_limit",
-        "rate limit", "too many requests",
-        // Beech-stream error event me HTTP code hota hi
-        // nahi, sirf code/status aata hai — yeh wahi
-        // pehchan hain jo errorLine pehle se quota/key
-        // maanti hai (OpenAI invalid_api_key, Anthropic
-        // credit balance/permission_error, Google
-        // UNAUTHENTICATED/FAILED_PRECONDITION). Pehle
-        // yaha na hone se aisi galti par backup key/
-        // dusra raasta aazmaya hi nahi jata tha.
-        "invalid_api_key", "credit balance",
-        "failed_precondition", "permission_error",
-        "unauthenticated"
-    ).any { it in lowerMessage }
+    KEY_PROBLEM_MARKERS.any { it in lowerMessage }
+
+/**
+ * Ek raaste ki key kataar: asal key pehle, phir backup
+ * pool, dohre bina. Ek bhi key na ho toh ek khaali
+ * koshish — bina key wale local provider par purana
+ * bartav (header hi nahi jata) waisa hi rahega.
+ * Chat/aux ke alawa tasveer/awaaz-likhai/video/model-
+ * suchi wali call bhi yahi kataar ghumati hain; pehle
+ * woh sirf asal key par atki rehti thi, backup rakhi
+ * hote hue bhi bina koshish fail ho jati thi.
+ */
+fun keyPoolOf(snap: ProviderSnapshot): List<String> {
+    val keys = (listOf(snap.apiKey) + snap.backupKeys)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    return keys.ifEmpty { listOf("") }
+}
+
+/**
+ * Server ka saaf key/quota mana: HTTP code 401/402/403/
+ * 429, ya jawab ke shabdon me wahi pehchan jo chat
+ * wali isKeyProblem maanti hai. Sirf isi haalat me
+ * agli backup key aazmayi jati hai — server ne kaam
+ * shuru hi nahi kiya, natija aaya hi nahi, isliye
+ * dohra kharcha nahi banta. Safal jawab (natija aa
+ * chuka, kharcha lag chuka), 5xx ya network galti
+ * (kaam shuru hua ho sakta hai) par yeh kabhi sach
+ * nahi hota aur dobara call nahi jati.
+ */
+fun isKeyQuotaRefusal(code: Int, body: String): Boolean =
+    code == 401 || code == 402 || code == 403 ||
+        code == 429 || isKeyProblem(body.lowercase())

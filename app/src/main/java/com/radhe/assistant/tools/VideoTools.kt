@@ -6,6 +6,8 @@ import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.isKeyQuotaRefusal
+import com.radhe.assistant.providers.keyPoolOf
 import com.radhe.assistant.ui.VideoActivity
 import java.io.File
 import java.text.SimpleDateFormat
@@ -32,8 +34,13 @@ import org.json.JSONObject
  *
  * Pakke niyam (tasveer wale hi):
  * - Anumati lazmi (kharcha); dabbe me model + seconds.
- * - Banane ki koshish ek hi baar, retry kabhi nahi — dohra
- *   kharcha nahi. Haal puchhna (poll) alag baat hai.
+ * - Banane ki safal koshish ek hi baar, retry kabhi nahi —
+ *   dohra kharcha nahi. Sirf create par saaf key/quota mana
+ *   (401/402/403/429, kaam shuru hi nahi hua, id mili hi
+ *   nahi) ho toh agli backup key; id milte hi wahi key
+ *   poll/download ke liye pakki, beech me key kabhi nahi
+ *   badalti aur naya create kabhi nahi jata. Haal puchhna
+ *   (poll) alag baat hai.
  * - Key sirf header me, aur sirf provider ke apne pate par.
  * - Model Settings ke "Video model" se; khaali ho toh imaandar
  *   wajah — chat model se video ka andaza nahi.
@@ -133,17 +140,47 @@ class VideoGenerateTool(
             val size = ToolArgs.string(args, "size").trim()
                 .takeIf { it in SIZES } ?: "720x1280"
             try {
-                val body = JSONObject()
-                    .put("model", model)
-                    .put("prompt", prompt)
-                    .put("seconds", secondsOf(args).toString())
-                    .put("size", size)
-                    .toString()
-                    .toRequestBody("application/json".toMediaType())
-                val createdOutcome =
-                    call(base, snap.apiKey, "/videos", body)
-                val created = createdOutcome.json
-                    ?: return@withContext createdOutcome.error
+                // Key kataar sirf create par: asal key,
+                // phir backup pool, agli key sirf saaf
+                // key/quota mana par (id mili hi nahi,
+                // server par kaam shuru hi nahi hua).
+                // Id milte hi jobKey pakki — poll/download
+                // usi key par, kyunki kaam usi key ke
+                // khaate me hai; beech me key badalna ya
+                // naya create bhejna dohra kharcha hoga.
+                // Network/5xx galti par kataar aage nahi
+                // badhti (kaam shuru hua ho sakta hai).
+                var jobKey = snap.apiKey
+                var createdOutcome: CallOutcome? = null
+                val keys = keyPoolOf(snap)
+                for ((keyIndex, key) in keys.withIndex()) {
+                    currentCoroutineContext().ensureActive()
+                    val body = JSONObject()
+                        .put("model", model)
+                        .put("prompt", prompt)
+                        .put(
+                            "seconds",
+                            secondsOf(args).toString()
+                        )
+                        .put("size", size)
+                        .toString()
+                        .toRequestBody(
+                            "application/json".toMediaType()
+                        )
+                    val outcome =
+                        call(base, key, "/videos", body)
+                    createdOutcome = outcome
+                    jobKey = key
+                    if (outcome.json != null ||
+                        !outcome.keyRefused ||
+                        keyIndex == keys.lastIndex
+                    ) {
+                        break
+                    }
+                }
+                val created = createdOutcome?.json
+                    ?: return@withContext createdOutcome?.error
+                        ?: "Server se jawab nahi aaya."
                 val id = created.optString("id").trim()
                 if (id.isEmpty()) {
                     return@withContext "Server ne video id nahi di: " +
@@ -177,7 +214,7 @@ class VideoGenerateTool(
                     waitedMs += POLL_MS
                     currentCoroutineContext().ensureActive()
                     val polledOutcome =
-                        call(base, snap.apiKey, "/videos/$id", null)
+                        call(base, jobKey, "/videos/$id", null)
                     val polled = polledOutcome.json
                         ?: return@withContext "Video ka haal nahi mila " +
                             "(id: $id): ${polledOutcome.error}"
@@ -212,7 +249,7 @@ class VideoGenerateTool(
                 // Turn ruka ho toh taiyaar video bhi
                 // laane nahi jayenge.
                 currentCoroutineContext().ensureActive()
-                val downloadOutcome = download(base, snap.apiKey, id)
+                val downloadOutcome = download(base, jobKey, id)
                 val file = downloadOutcome.file
                     ?: return@withContext "Video taiyaar tha par " +
                         "la nahi payi (id: $id): " +
@@ -237,7 +274,12 @@ class VideoGenerateTool(
      */
     private class CallOutcome(
         val json: JSONObject?,
-        val error: String = "Server se jawab nahi aaya."
+        val error: String = "Server se jawab nahi aaya.",
+        // Saaf key/quota mana (401/402/403/429 ya jawab
+        // ke shabd) — sirf create par isse agli backup
+        // key aazmayi jati hai; poll par iska koi istemal
+        // nahi, waha key badalna mana hai.
+        val keyRefused: Boolean = false
     )
 
     private class DownloadOutcome(
@@ -281,7 +323,10 @@ class VideoGenerateTool(
                         "Server ne ${response.code} diya: " +
                             BoundedRead.takeSafe(
                                 CrashRecorder.cleanMessage(text), 300
-                            )
+                            ),
+                        keyRefused = isKeyQuotaRefusal(
+                            response.code, text
+                        )
                     )
                 } else {
                     CallOutcome(JSONObject(text))
