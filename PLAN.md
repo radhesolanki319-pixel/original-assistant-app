@@ -12690,3 +12690,81 @@ symlink quarantine, MCP-server/ACP echo.
 bandhi hidayat na bane. Yeh §257-§275 fix agle
 bade build me jayenge; push/APK main agent ki
 haan se.
+
+## 276. Parent-folder symlink quarantine + MCP/ACP/gateway echo saaf (2026-12-17 02:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye (§275 bache point).
+
+- **Parent-folder symlink quarantine (§275
+  bacha point):** StoreGuard.quarantine me
+  parent folder khud symlink ho toh rename usi
+  ke paar hota tha — bahar ki asal file kinare
+  chali jati, bell "kinare rakh di" bolta; file
+  gayab ho toh true par caller ki nayi likhai
+  bhi bahar jati (JVM test me sabit). Kuch
+  store (cron/mcp/yaad) folder jaanch khud
+  karte hain, par jaanch-rename ke beech badlav
+  aur bina-jaanch caller bache the. Ab jaal
+  primitive ke andar: parent symlink par
+  imaandar false, badlav mana, asal data
+  waisa, bell jhooth nahi. §275 toota/zinda
+  link logic achhuta. Seema: sirf immediate
+  parent (upar tak jaanch Android ke /data
+  symlink par har quarantine band kar deti);
+  subdir store ke liye filesDir-symlink ab bhi
+  nahi pakda jata (filesDir system ke haath,
+  risk chhota); parent symlink par folder
+  theek karne ka app me raasta nahi (design).
+- **MCP/ACP/gateway echo bandhi-saaf (§275
+  bacha point):** MCP me client ka method/tool
+  naam kachcha echo, andar-galti par
+  error.message bilkul kachcha (rahasya bhi,
+  nishan bhi — cleanMessage bhi nahi tha);
+  ACP me method kachcha, galti par sirf
+  cleanMessage; gateway 404 me method/path
+  aur jawab me model naam kachcha. Ab sab
+  chhote echo PromptFence.strip se (error par
+  cleanMessage ke upar). Jaan-bujh chhoda:
+  asal bada content (tool natija, jawab text),
+  JSON-RPC id/sessionId (protocol pehchan),
+  tools/list varnan/schema (andar ke sabit
+  tool), WhatsApp challenge (exact jawab
+  lazmi), sabit string wale message.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + ListenableFuture
+stub sirf jaanch ke liye) compile — exit 0,
+error 0, 988 classes, sirf purani warnings
+(main agent ne poora tree dobara compile karke
+sabit kiya). Parent-symlink JVM test 11/11
+pass (agent report). Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): element-
+level kharab entry chup (jaan-bujh kar
+pattern), session Room DB kharab par Android
+default handler chup-chaap mita sakta hai
+(design faisla), web/file/browser + MCP remote
+natija bandhi me nahi (bada badlav, faisla),
+cron claim ke baad process maut par khabar
+(design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla),
+signing chaabi public repo (user faisla),
+screen session+overlay (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali url/
+model par login alternate (design), query/
+fragment wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — parent symlink par bahar ki file
+achhuti + imaandar mana, MCP/ACP/gateway echo
+me nakli bandhi/rahasya na jaye. Yeh §257-§276
+fix agle bade build me jayenge; push/APK main
+agent ki haan se.

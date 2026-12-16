@@ -3,6 +3,7 @@ package com.radhe.assistant.gateway
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -83,13 +84,24 @@ object AcpBridge {
                     result(id, JSONObject())
                 }
                 "ping" -> result(id, JSONObject())
-                else -> error(id, -32601, "Tareeka nahi mila: $method")
+                else -> error(
+                    id, -32601,
+                    // Client ka diya tareeka-naam kachcha
+                    // echo tha — model tak jaye toh nakli
+                    // bandhi hidayat ban sakti thi (§275).
+                    "Tareeka nahi mila: ${PromptFence.strip(method)}"
+                )
             }
         } catch (error: Throwable) {
             CrashRecorder.record(context, "AcpBridge.handle", error)
-            error(id, -32603, "Andar galti: " +
-                CrashRecorder.cleanMessage(error.message)
-                    .ifBlank { "anjaan" })
+            error(
+                id, -32603,
+                // cleanMessage rahasya saaf karta hai,
+                // bandhi-nishan nahi — strip upar (§275).
+                "Andar galti: " + PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { "anjaan" }
+            )
         }
     }
 

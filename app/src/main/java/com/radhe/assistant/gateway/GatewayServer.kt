@@ -3,6 +3,7 @@ package com.radhe.assistant.gateway
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -349,7 +350,17 @@ object GatewayServer {
                     }
                 }
                 else ->
-                    respond(client, 404, errorJson("Darwaza nahi mila: $method $path"))
+                    respond(
+                        client, 404,
+                        // Request line ke method/path kachche
+                        // echo the — model tak jayein toh
+                        // nakli bandhi hidayat (§275 andaaz).
+                        errorJson(
+                            "Darwaza nahi mila: " +
+                                "${PromptFence.strip(method)} " +
+                                PromptFence.strip(path)
+                        )
+                    )
             }
         } catch (bad: HttpBadRequest) {
             respond(client, bad.code, errorJson(bad.message ?: "Request galat hai."))
@@ -556,7 +567,7 @@ object GatewayServer {
             .put("id", "chatcmpl-local")
             .put("object", "chat.completion")
             .put("created", System.currentTimeMillis() / 1000)
-            .put("model", app.settings.model)
+            .put("model", PromptFence.strip(app.settings.model))
             .put(
                 "choices", JSONArray().put(
                     JSONObject()
@@ -620,7 +631,7 @@ object GatewayServer {
                 .put("id", "chatcmpl-local")
                 .put("object", "chat.completion.chunk")
                 .put("created", System.currentTimeMillis() / 1000)
-                .put("model", app.settings.model)
+                .put("model", PromptFence.strip(app.settings.model))
                 .put("choices", JSONArray().put(choice))
             return "data: $payload\n\n"
         }

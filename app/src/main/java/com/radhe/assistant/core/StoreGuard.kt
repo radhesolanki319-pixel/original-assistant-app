@@ -37,19 +37,36 @@ object StoreGuard {
      * chali gayi) — naya store surakshit shuru ho sakta hai.
      */
     fun quarantine(file: File): Boolean = try {
-        // Toota (dangling) symlink: exists() false bolta
-        // hai par link disk par hai. Use "file thi hi
-        // nahi" maan kar true lautane se caller bell me
-        // "kinare rakh diya" jhooth bolta tha, link wahi
-        // rehta tha, aur save par symlink jaanch wale
-        // store (goals/cron/memory) har baar atak jate
-        // the. Link bhi asal file ki tarah kinare jayega:
-        // rename sirf link hatata hai, uske paar ki file
-        // kabhi nahi chhuti.
-        if (!file.exists() && !isSymlink(file)) {
+        // Parent folder khud symlink ho toh rename usi
+        // ke paar hota hai: bahar ki asal file kinare
+        // chali jati thi aur bell "kinare rakh di"
+        // bolta tha, aur file gayab ho toh true par
+        // caller ki nayi likhai bhi bahar jati thi.
+        // Kuch store (cron/mcp/yaad) folder jaanch
+        // khud karte hain, par jaal yahi pakka hona
+        // chahiye — jaanch aur rename ke beech folder
+        // badal jaye ya koi caller jaanch bhool jaye
+        // toh bhi bahar ki file kabhi nahi chhutegi.
+        // Imaandar false: badlav mana, asal data
+        // waisa ka waisa, bell jhooth nahi.
+        val parent = file.parentFile
+        if (parent != null && isSymlink(parent)) {
+            false
+        } else if (!file.exists() && !isSymlink(file)) {
+            // File thi hi nahi: asal jagah khaali hai.
+            // Toota (dangling) symlink yahan nahi aata:
+            // exists() false bolta hai par link disk
+            // par hai. Use "file thi hi nahi" maan kar
+            // true lautane se caller bell me "kinare
+            // rakh diya" jhooth bolta tha, link wahi
+            // rehta tha, aur save par symlink jaanch
+            // wale store (goals/cron/memory) har baar
+            // atak jate the. Link bhi asal file ki
+            // tarah kinare jayega: rename sirf link
+            // hatata hai, uske paar ki file kabhi
+            // nahi chhuti.
             true
         } else {
-            val parent = file.parentFile
             var moved = false
             var attempt = 0
             while (!moved && attempt < 5) {

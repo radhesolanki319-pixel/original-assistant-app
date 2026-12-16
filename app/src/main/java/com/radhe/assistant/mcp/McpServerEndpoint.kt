@@ -4,6 +4,7 @@ import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
 import kotlinx.coroutines.CancellationException
@@ -117,11 +118,27 @@ object McpServerEndpoint {
                         onCallJob
                     )
                 )
-                else -> error(id, -32601, "Tareeka nahi mila: $method")
+                else -> error(
+                    id, -32601,
+                    // Client ka diya tareeka-naam kachcha
+                    // echo tha — bahari client use kisi
+                    // model ko de toh nakli bandhi hidayat
+                    // ban sakti thi (§275 andaaz).
+                    "Tareeka nahi mila: ${PromptFence.strip(method)}"
+                )
             }
         } catch (error: Throwable) {
             CrashRecorder.record(context, "McpServerEndpoint.handle", error)
-            error(id, -32603, "Andar galti: ${error.message}")
+            error(
+                id, -32603,
+                // Pehle error.message bilkul kachcha jata
+                // tha — rahasya bhi, bandhi-nishan bhi.
+                // Ab cleanMessage ke upar strip (§275).
+                "Andar galti: " +
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(error.message)
+                    ).ifBlank { error.javaClass.simpleName }
+            )
         }
     }
 
@@ -160,7 +177,11 @@ object McpServerEndpoint {
     ): JSONObject {
         val name = params?.optString("name").orEmpty()
         val tool = exposed(context).firstOrNull { it.name == name }
-            ?: return callResult("Tool nahi mila: $name", isError = true)
+            ?: return callResult(
+                // Client ka diya tool-naam kachcha echo tha.
+                "Tool nahi mila: ${PromptFence.strip(name)}",
+                isError = true
+            )
         // Arguments diye gaye hon par object na hon (text/
         // suchi) toh khaali args se tool chalana galat hai —
         // anumati dabba bhi khaali baat par khulta. Saaf mana.
@@ -280,8 +301,9 @@ object McpServerEndpoint {
                     // bina discard khud kat sakta tha.
                     withContext(NonCancellable) { discardQuietly() }
                     ("Tool fail hua: " +
-                        CrashRecorder.cleanMessage(error.message)
-                            .ifBlank { error.javaClass.simpleName }) to true
+                        PromptFence.strip(
+                            CrashRecorder.cleanMessage(error.message)
+                        ).ifBlank { error.javaClass.simpleName }) to true
                 } finally {
                     // Kaam khatm — rakhwala ab is job ko na
                     // roke (jawab likhte waqt kataav bekaar hai).
@@ -295,8 +317,9 @@ object McpServerEndpoint {
             "Tool samay par pura nahi hua." to true
         } catch (error: Throwable) {
             ("Tool fail hua: " +
-                CrashRecorder.cleanMessage(error.message)
-                    .ifBlank { error.javaClass.simpleName }) to true
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { error.javaClass.simpleName }) to true
         }
         return callResult(text.take(MAX_RESULT_CHARS), isError = isError)
     }
