@@ -2,13 +2,9 @@ package com.radhe.assistant.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -40,14 +36,6 @@ class BrowserActivity : Activity() {
     private var webView: WebView? = null
     private lateinit var addressView: TextView
 
-    private val closeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            try {
-                finish()
-            } catch (ignored: Throwable) {
-            }
-        }
-    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onResume() {
@@ -178,6 +166,14 @@ class BrowserActivity : Activity() {
                                 host == BrowserBridge.approvedHost
                             ) {
                                 return null
+                            }
+                            // Map seema-band: page hazaaron alag
+                            // host ke tukde mangwa kar map ko
+                            // bina seema phula sakta tha. Seema
+                            // par saaf karke phir gin lo — faisla
+                            // wahi banta hai, sirf dobara jaanch.
+                            if (hostVerdict.size > 1024) {
+                                hostVerdict.clear()
                             }
                             val blocked = hostVerdict.getOrPut(host) {
                                 UrlGuard.isPrivateHost(host)
@@ -314,7 +310,7 @@ class BrowserActivity : Activity() {
             setContentView(root)
 
             BrowserBridge.attach(view)
-            registerCloseReceiver()
+            currentInstance = java.lang.ref.WeakReference(this)
 
             val url = intent?.getStringExtra(EXTRA_URL).orEmpty()
             val parsed = UrlGuard.parseHttp(url)
@@ -333,22 +329,11 @@ class BrowserActivity : Activity() {
         }
     }
 
-    private fun registerCloseReceiver() {
-        try {
-            val filter = IntentFilter(ACTION_CLOSE)
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(closeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                registerReceiver(closeReceiver, filter)
-            }
-        } catch (ignored: Throwable) {
-        }
-    }
-
     override fun onDestroy() {
         try {
-            unregisterReceiver(closeReceiver)
+            if (currentInstance?.get() === this) {
+                currentInstance = null
+            }
         } catch (ignored: Throwable) {
         }
         try {
@@ -379,6 +364,29 @@ class BrowserActivity : Activity() {
 
     companion object {
         const val EXTRA_URL = "browser_url"
-        const val ACTION_CLOSE = "com.radhe.assistant.BROWSER_CLOSE"
+
+        /** Khuli browser screen (kamzor pakad — leak nahi). */
+        @Volatile
+        private var currentInstance:
+            java.lang.ref.WeakReference<BrowserActivity>? = null
+
+        /**
+         * Usi process ke andar se browser band karo — koi
+         * broadcast nahi, isliye bahar ki app isse kabhi
+         * nahi bula sakti, har API par surakshit. Browser
+         * khula na ho toh kuch nahi hota.
+         */
+        fun requestClose() {
+            try {
+                val activity = currentInstance?.get() ?: return
+                activity.runOnUiThread {
+                    try {
+                        activity.finish()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
     }
 }

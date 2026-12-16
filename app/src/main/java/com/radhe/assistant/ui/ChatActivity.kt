@@ -2,6 +2,7 @@ package com.radhe.assistant.ui
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -469,6 +470,14 @@ class ChatActivity : Activity() {
     private fun handleShareIntent(intent: Intent?) {
         try {
             if (intent == null) return
+            // Recents se wapas khulne par purana share
+            // intent dobara aata hai — draft/photo dobara
+            // nahi judega.
+            if (intent.flags and
+                Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            ) {
+                return
+            }
             if (intent.action != Intent.ACTION_SEND) return
             val type = intent.type ?: return
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -526,6 +535,14 @@ class ChatActivity : Activity() {
     private fun handleWakeIntent(intent: Intent?) {
         try {
             if (intent == null) return
+            // Recents se wapas khulne par purana wake
+            // intent dobara aata hai — purana kaam/mic
+            // dobara nahi chalega.
+            if (intent.flags and
+                Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            ) {
+                return
+            }
             val command = intent.getStringExtra(EXTRA_WAKE_COMMAND)
             val listen = boolExtra(intent, EXTRA_WAKE_LISTEN)
             val prefill = intent.getStringExtra(EXTRA_PREFILL)
@@ -537,7 +554,7 @@ class ChatActivity : Activity() {
             if (command == null && !listen &&
                 prefill.isNullOrBlank()
             ) return
-            val trusted = isInternal(intent)
+            val trusted = isInternal(this, intent)
             intent.removeExtra(EXTRA_WAKE_COMMAND)
             intent.removeExtra(EXTRA_WAKE_LISTEN)
             intent.removeExtra(EXTRA_PREFILL)
@@ -2540,27 +2557,88 @@ class ChatActivity : Activity() {
         const val EXTRA_INTERNAL_TOKEN = "internal_token"
 
         /**
-         * ChatActivity bahar ke liye khuli hai (launcher + Share),
+         * JennaActivity bahar ke liye khuli hai (launcher + Share),
          * isliye wake_command jaisa extra koi bhi app bhej sakti
          * hai. Apne andar ke raaste (wake word, widget, Home)
-         * yeh har-process ka rahasya token lagate hain — bina
-         * iske command apne aap kabhi nahi bhejti, sirf draft
-         * me rehti hai (bhejna user ke haath me).
+         * yeh rahasya token lagate hain — bina iske command
+         * apne aap kabhi nahi bhejti, sirf draft me rehti hai
+         * (bhejna user ke haath me), mic bhi nahi khulta.
+         *
+         * Token app-private prefs me pakka rakha hai, sirf
+         * process ki yaad me nahi: widget ka PendingIntent
+         * process marne ke baad bhi launcher ke paas rehta
+         * hai, aur har-process wala token badal jane se
+         * widget ka awaaz button chup-chaap mar jata tha
+         * (Jenna khulti, mic nahi). Prefs backup/transfer
+         * se bahar hai (backup_rules/data_extraction_rules),
+         * dusri app use padh nahi sakti. Purana intent
+         * recents se dobara chalne ka jaal alag hai —
+         * FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY par wake/
+         * share handle hi nahi hota.
          */
-        private val internalToken: String by lazy {
-            java.util.UUID.randomUUID().toString()
+        private const val TOKEN_PREFS = "internal_token"
+        private const val TOKEN_KEY = "token"
+
+        @Volatile
+        private var cachedToken: String? = null
+
+        private fun internalToken(context: Context): String? {
+            cachedToken?.let { return it }
+            return try {
+                synchronized(this) {
+                    cachedToken?.let { return it }
+                    val prefs = context.applicationContext
+                        .getSharedPreferences(
+                            TOKEN_PREFS, Context.MODE_PRIVATE
+                        )
+                    var token = prefs.getString(TOKEN_KEY, null)
+                    if (token.isNullOrBlank() ||
+                        token.length < 32
+                    ) {
+                        token = java.util.UUID.randomUUID()
+                            .toString()
+                        // commit (apply nahi): widget
+                        // PendingIntent launcher ko jane se
+                        // pehle token disk par pakka ho,
+                        // process turant mar jaye toh bhi
+                        // wahi token milega.
+                        prefs.edit().putString(TOKEN_KEY, token)
+                            .commit()
+                    }
+                    cachedToken = token
+                    token
+                }
+            } catch (ignored: Throwable) {
+                null
+            }
         }
 
-        fun markInternal(intent: Intent): Intent =
-            intent.putExtra(EXTRA_INTERNAL_TOKEN, internalToken)
+        fun markInternal(
+            context: Context,
+            intent: Intent
+        ): Intent {
+            try {
+                internalToken(context)?.let { token ->
+                    intent.putExtra(EXTRA_INTERNAL_TOKEN, token)
+                }
+            } catch (ignored: Throwable) {
+            }
+            return intent
+        }
 
-        fun isInternal(intent: Intent): Boolean {
+        fun isInternal(
+            context: Context,
+            intent: Intent
+        ): Boolean = try {
             val given = intent.getStringExtra(EXTRA_INTERNAL_TOKEN)
-                ?: return false
-            return java.security.MessageDigest.isEqual(
-                given.toByteArray(Charsets.UTF_8),
-                internalToken.toByteArray(Charsets.UTF_8)
-            )
+            val token = internalToken(context)
+            given != null && token != null &&
+                java.security.MessageDigest.isEqual(
+                    given.toByteArray(Charsets.UTF_8),
+                    token.toByteArray(Charsets.UTF_8)
+                )
+        } catch (ignored: Throwable) {
+            false
         }
     }
 }

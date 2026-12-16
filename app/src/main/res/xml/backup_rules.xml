@@ -7,5 +7,6 @@
     <exclude domain="sharedpref" path="assistant_settings.xml" />
     <exclude domain="sharedpref" path="ui_flags.xml" />
     <exclude domain="sharedpref" path="app_lock.xml" />
+    <exclude domain="sharedpref" path="internal_token.xml" />
     <exclude domain="file" path="news.json" />
 </full-backup-content>

@@ -88,7 +88,7 @@ class HomeActivity : Activity() {
             val intent = Intent(this, ChatActivity::class.java)
             if (listen) {
                 intent.putExtra(ChatActivity.EXTRA_WAKE_LISTEN, true)
-                ChatActivity.markInternal(intent)
+                ChatActivity.markInternal(this, intent)
             }
             if (!prefill.isNullOrBlank()) {
                 intent.putExtra(ChatActivity.EXTRA_PREFILL, prefill)

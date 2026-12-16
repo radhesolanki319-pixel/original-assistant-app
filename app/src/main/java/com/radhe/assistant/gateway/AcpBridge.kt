@@ -43,8 +43,17 @@ object AcpBridge {
      *  dusro ka chalta turn bhi maar sakta tha). */
     private val activeJobs = ConcurrentHashMap.newKeySet<Job>()
 
-    /** JSON-RPC request ka jawab JSON text me. Kabhi exception nahi. */
-    fun handle(context: Context, body: String): String {
+    /**
+     * JSON-RPC request ka jawab JSON text me. Kabhi exception nahi.
+     * onTurnJob: session/prompt ka turn shuru hote hi uska job
+     * milta hai, khatm hote hi null — gateway ka kataav
+     * rakhwala client katne par sirf usi turn ko rokta hai.
+     */
+    fun handle(
+        context: Context,
+        body: String,
+        onTurnJob: ((Job?) -> Unit)? = null
+    ): String {
         val request = try {
             JSONObject(body)
         } catch (ignored: Throwable) {
@@ -61,7 +70,7 @@ object AcpBridge {
             when (method) {
                 "initialize" -> result(id, initializeResult(context))
                 "session/new" -> result(id, newSession())
-                "session/prompt" -> prompt(context, id, params)
+                "session/prompt" -> prompt(context, id, params, onTurnJob)
                 "session/cancel" -> {
                     // Sirf ACP ke apne turn rukein — chat/cron ka
                     // chalta turn isse kabhi nahi marega.
@@ -129,7 +138,8 @@ object AcpBridge {
     private fun prompt(
         context: Context,
         id: Any?,
-        params: JSONObject
+        params: JSONObject,
+        onTurnJob: ((Job?) -> Unit)? = null
     ): String {
         val sessionId = params.optString("sessionId")
         // Session lazmi hai — khaali sessionId pehle bina
@@ -153,8 +163,16 @@ object AcpBridge {
                     val job = currentCoroutineContext()[Job]
                     if (job != null) activeJobs.add(job)
                     try {
+                        onTurnJob?.invoke(job)
+                    } catch (ignored: Throwable) {
+                    }
+                    try {
                         app.agent.reply(text, background = true) { }
                     } finally {
+                        try {
+                            onTurnJob?.invoke(null)
+                        } catch (ignored: Throwable) {
+                        }
                         if (job != null) activeJobs.remove(job)
                     }
                 }

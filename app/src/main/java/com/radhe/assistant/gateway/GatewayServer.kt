@@ -4,6 +4,8 @@ import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -312,9 +314,9 @@ object GatewayServer {
                 method == "GET" && path == "/health" ->
                     respond(client, 200, "{\"status\":\"ok\",\"port\":$PORT}")
                 method == "POST" && path == "/v1/chat/completions" ->
-                    chat(context, client, authorization, body)
+                    chat(context, client, input, authorization, body)
                 method == "POST" && path == "/acp" ->
-                    acp(context, client, authorization, body)
+                    acp(context, client, input, authorization, body)
                 method == "POST" && path == "/mcp" ->
                     mcp(context, client, authorization, body)
                 method == "GET" && path == "/whatsapp/webhook" -> {
@@ -473,6 +475,7 @@ object GatewayServer {
     private fun chat(
         context: Context,
         client: Socket,
+        input: BufferedInputStream,
         authorization: String,
         body: String
     ) {
@@ -510,13 +513,31 @@ object GatewayServer {
             return
         }
         if (stream) {
-            chatStreaming(context, client, userText)
+            chatStreaming(context, client, input, userText)
             return
         }
+        // Client beech me kat jaye toh turn rok do: pehle
+        // koi likhai hoti hi nahi thi jawab tak, isliye kata
+        // client ka turn poora (10 min tak) chalta, bill
+        // lagta aur kataar dusre peeche wale kaamon ke liye
+        // atki rehti thi. Rakhwala sirf isi request ke job
+        // ko rokta hai — chat/cron ka turn kabhi nahi.
+        val watch = DisconnectWatch(client, input)
+        watch.start()
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    app.agent.reply(userText, background = true) { }
+                    watch.bind(currentCoroutineContext()[Job])
+                    try {
+                        if (watch.disconnected.get()) {
+                            throw CancellationException(
+                                "Gateway client kat gaya."
+                            )
+                        }
+                        app.agent.reply(userText, background = true) { }
+                    } finally {
+                        watch.unbind()
+                    }
                 }
             }
         } catch (error: CancellationException) {
@@ -524,6 +545,8 @@ object GatewayServer {
         } catch (error: Throwable) {
             CrashRecorder.record(context, "GatewayServer.chat", error)
             null
+        } finally {
+            watch.stop()
         }
         if (answer == null) {
             respond(client, 504, errorJson("Jawab samay par nahi aaya."))
@@ -553,16 +576,24 @@ object GatewayServer {
      * SSE streaming jawab (OpenAI aakar): "stream": true par
      * jawab tukdo me aata hai — data: {...delta...} phir
      * finish chunk, phir data: [DONE]. Client beech me kat
-     * jaye toh likhai chup-chaap ruk jati hai, app nahi girti.
+     * jaye toh sirf likhai nahi rukti, turn bhi rukta hai
+     * (DisconnectWatch) — pehle kata client ka turn poora
+     * chalta tha, bill lagta tha aur kataar atki rehti thi.
      * Galti/timeout par error event jaakar stream band hota hai.
      */
-    private fun chatStreaming(context: Context, client: Socket, userText: String) {
+    private fun chatStreaming(
+        context: Context,
+        client: Socket,
+        input: BufferedInputStream,
+        userText: String
+    ) {
         val app = AssistantApp.from(context)
         val out = try {
             client.getOutputStream()
         } catch (ignored: Throwable) {
             return
         }
+        val watch = DisconnectWatch(client, input)
         val lock = Any()
         var broken = false
         fun send(payload: String) {
@@ -573,6 +604,9 @@ object GatewayServer {
                     out.flush()
                 } catch (ignored: Throwable) {
                     broken = true
+                    // Likhai giri matlab client gaya — turn
+                    // yahi rok do, agle tukde ka intezaar nahi.
+                    watch.clientGone()
                 }
             }
         }
@@ -597,17 +631,39 @@ object GatewayServer {
                 "Connection: close\r\n\r\n"
         )
         send(chunk(JSONObject().put("role", "assistant"), null))
+        // Header bhejte hi client gaya ho toh turn shuru hi
+        // mat karo — pehle phir bhi poora turn chalta tha.
+        if (watch.disconnected.get()) {
+            return
+        }
+        // Tool/model ki khaamoshi me likhai hoti nahi, isliye
+        // kataav sirf likhai girne se pakda nahi jata tha;
+        // rakhwala padhai taraf se EOF dekh kar turn rokta hai.
+        watch.start()
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    app.agent.reply(userText, onStatus = {}, background = true) { piece ->
-                        if (piece.isNotEmpty()) {
-                            send(
-                                chunk(
-                                    JSONObject().put("content", piece), null
-                                )
+                    watch.bind(currentCoroutineContext()[Job])
+                    try {
+                        if (watch.disconnected.get()) {
+                            throw CancellationException(
+                                "Gateway client kat gaya."
                             )
                         }
+                        app.agent.reply(
+                            userText, onStatus = {}, background = true
+                        ) { piece ->
+                            if (piece.isNotEmpty()) {
+                                send(
+                                    chunk(
+                                        JSONObject()
+                                            .put("content", piece), null
+                                    )
+                                )
+                            }
+                        }
+                    } finally {
+                        watch.unbind()
                     }
                 }
             }
@@ -616,6 +672,8 @@ object GatewayServer {
         } catch (error: Throwable) {
             CrashRecorder.record(context, "GatewayServer.chatStreaming", error)
             null
+        } finally {
+            watch.stop()
         }
         if (answer == null) {
             send("data: " + errorJson("Jawab samay par nahi aaya.") + "\n\n")
@@ -629,6 +687,7 @@ object GatewayServer {
     private fun acp(
         context: Context,
         client: Socket,
+        input: BufferedInputStream,
         authorization: String,
         body: String
     ) {
@@ -640,7 +699,20 @@ object GatewayServer {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
         }
-        respond(client, 200, AcpBridge.handle(context, body))
+        // session/prompt ka turn bhi client katne par ruke —
+        // AcpBridge turn ka job yaha deta hai, rakhwala sirf
+        // usi ko rokta hai. Chhote tareeke (ping/initialize)
+        // par job bandhta hi nahi, koi asar nahi.
+        val watch = DisconnectWatch(client, input)
+        watch.start()
+        val reply = try {
+            AcpBridge.handle(context, body) { job ->
+                if (job == null) watch.unbind() else watch.bind(job)
+            }
+        } finally {
+            watch.stop()
+        }
+        respond(client, 200, reply)
     }
 
     /** MCP server darwaza (JSON-RPC) — token wahi jo chat ka hai. */
@@ -719,6 +791,121 @@ object GatewayServer {
             out.write(bytes)
             out.flush()
         } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Client kataav rakhwala: request poori padh lene ke baad
+     * client ko kuch bhejna nahi hota (Connection: close, ek
+     * request ek connection), isliye padhai taraf EOF/reset
+     * matlab client gaya. Us pal sirf isi request ka turn
+     * job rukta hai — saamne wala chat, cron ya dusra gateway
+     * turn kabhi nahi. Kataav turn shuru hone se pehle ho
+     * jaye toh bind() par hi cancel lag jata hai, turn kataar
+     * me ghusta hi nahi. Kataar me intezaar karta turn bhi
+     * yahi se rukta hai, taala/kataar dusro ke liye khulta hai.
+     *
+     * Imaandar seema: aadha-band (shutdownOutput karke jawab
+     * padhne wala) client bhi EOF deta hai aur kata mana
+     * jayega — Content-Length wali framing me aadha-band
+     * karne ki zaroorat nahi padti aur aam HTTP client
+     * (curl/OpenAI SDK/ACP editor) aisa karte nahi.
+     */
+    private class DisconnectWatch(
+        private val client: Socket,
+        private val input: BufferedInputStream
+    ) {
+        val disconnected =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+
+        private val turnJob =
+            java.util.concurrent.atomic.AtomicReference<Job?>(null)
+
+        @Volatile
+        private var stopped = false
+
+        fun start() {
+            try {
+                Thread {
+                    var extra = 0
+                    while (!stopped) {
+                        try {
+                            client.soTimeout = WATCH_POLL_MS
+                            val b = input.read()
+                            if (b < 0) {
+                                clientGone()
+                                return@Thread
+                            }
+                            // Request ke baad aaya kachra
+                            // (pipelined dusri request aadi)
+                            // seema tak phenko — phenkne se
+                            // band hote socket par RST ka
+                            // khatra bhi ghatta hai. Seema se
+                            // zyada ho toh rakhwala hat jata
+                            // hai; phir likhai girna hi sanket
+                            // rahega, thread phasa nahi rahega.
+                            if (++extra > MAX_EXTRA_BYTES) {
+                                return@Thread
+                            }
+                        } catch (timeout: java.net.SocketTimeoutException) {
+                            // Client zinda hai, phir jaancho.
+                        } catch (ignored: Throwable) {
+                            // Reset = client gaya. Apna band
+                            // kiya socket ho toh stopped pehle
+                            // se true hoga, chup raho.
+                            if (!stopped) clientGone()
+                            return@Thread
+                        }
+                    }
+                }.apply {
+                    isDaemon = true
+                    name = "gateway-disconnect-watch"
+                    start()
+                }
+            } catch (ignored: Throwable) {
+                // Rakhwala thread na uthe (memory dabav) toh
+                // turn purane bartav par chalega — likhai
+                // girne par streaming phir bhi rukegi, aur
+                // connection watchdog seema waisi hi hai.
+            }
+        }
+
+        /** Chal raha turn job bandho; client pehle hi gaya
+         *  ho toh yahi cancel kar do. */
+        fun bind(job: Job?) {
+            turnJob.set(job)
+            if (disconnected.get()) {
+                try {
+                    job?.cancel()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+
+        fun unbind() {
+            turnJob.set(null)
+        }
+
+        /** Client gaya: nishan lagao, bandha turn roko. */
+        fun clientGone() {
+            if (disconnected.compareAndSet(false, true)) {
+                try {
+                    turnJob.get()?.cancel()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+
+        fun stop() {
+            // Thread padhai me atka ho toh soTimeout (1s) par
+            // jaag kar stopped dekh lega, ya handle() ke
+            // socket band karne par gir kar chup rahega.
+            stopped = true
+        }
+
+        private companion object {
+            const val WATCH_POLL_MS = 1_000
+            const val MAX_EXTRA_BYTES = 65_536
         }
     }
 

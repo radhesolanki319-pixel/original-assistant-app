@@ -711,7 +711,7 @@ object WakeWordEngine {
                 )
                 putExtra(ChatActivity.EXTRA_WAKE_COMMAND, command)
                 putExtra(ChatActivity.EXTRA_WAKE_LISTEN, command.isBlank())
-                ChatActivity.markInternal(this)
+                ChatActivity.markInternal(ctx, this)
             }
             ctx.startActivity(intent)
         } catch (ignored: Throwable) {

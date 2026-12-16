@@ -275,10 +275,11 @@ object BrowserBridge {
 
     fun close(context: Context): String {
         if (!isOpen()) return CLOSED_MSG
+        // Broadcast nahi: API<33 par woh receiver exported
+        // hota tha, koi bhi app browser band kar sakti thi.
+        // Usi process ke andar wala raasta har API par hai.
         try {
-            context.sendBroadcast(
-                Intent(BrowserActivity.ACTION_CLOSE).setPackage(context.packageName)
-            )
+            BrowserActivity.requestClose()
         } catch (ignored: Throwable) {
         }
         return "Browser band karne ko kaha gaya."

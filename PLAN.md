@@ -11196,3 +11196,58 @@ login raaste ka asal jawab (UA 2.41.1 pushti).
 User ko phone par karna: Settings me ek baar
 Login with Google (aur key rakhi rahe) — dono setup
 hon tabhi fallback chalega.
+
+## 257. Gateway kataav-cancel + browser broadcast band + widget token pakka (2026-12-16 17:33 run)
+
+v163 bada build ban chuka hai (§251-§256) — yeh fix
+push/APK nahi, commit local, agle bade build ke saath
+jayenge. Design/persona bilkul nahi badla. Do fix
+agent lagaye, pakke bug code se sabit karke theek kiye.
+
+- **Gateway/ACP kataav par turn asal me rukega:**
+  client beech me kat jaye toh pehle turn poora
+  (10 min tak) chalta, bill lagta, kataar atki rehti
+  thi; non-streaming/ACP me kataav pakda hi nahi
+  jata tha. Ab rakhwala thread EOF/reset dekh kar
+  sirf usi request ka turn cancel karta hai (kataar
+  wala bhi), foreground/cron/dusra turn kabhi nahi.
+  Header par hi client gaya ho toh turn shuru hi
+  nahi hota. Seema: aadha-band client bhi kata mana
+  jayega (aam SDK aisa karte nahi).
+- **Browser band broadcast raasta poora hata:**
+  API 26-32 par woh receiver exported tha — koi bhi
+  app broadcast bhej kar agent ka browser kaam beech
+  me band kar sakti thi. Ab band karna usi process
+  ke andar se (requestClose), receiver hi nahi raha.
+  hostVerdict map par 1024 seema bhi lagi.
+- **Widget awaaz button process-death ke baad bhi:**
+  token har-process ka tha, process marne par widget
+  mic chup-chaap mar jata tha. Ab token app-private
+  prefs me pakka (backup/cloud/transfer se bahar),
+  nakli ACTION_VIEW ab bhi token bina mic nahi khol
+  sakta. Recents-restore par purana intent (share/
+  wake/mic) dobara nahi chalega — sirf screen khulegi.
+- **Notification tap jaanch:** openUrl bina jaanch
+  koi bhi scheme (tel:/file:) khol sakta tha — ab
+  sirf public http/https, warna Jenna khulegi.
+- Manifest audit: exported surface baaki sahi mila
+  (launcher/share, widget, boot, accessibility,
+  Shizuku) — badla nahi.
+
+**Jaanch:** saari 93 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava) compile — exit 0, error 0, 939 classes,
+sirf purani warnings. Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): MCP tool-call
+kataav par rokna (mcp/ job callback), cron worker
+REPLACE bartav (phone proof), clipboard scrub
+(user faisla), signing chaabi public repo (user
+faisla), screen session+overlay design (user faisla
++ phone proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla).
+
+**WAITING_USER:** v163 lagana user ki haan par hi
+(chalti Jenna bigadni nahi chahiye). Yeh §257 fix
+agle bade build me jayenge.

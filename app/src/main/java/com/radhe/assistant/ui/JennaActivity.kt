@@ -402,6 +402,16 @@ class JennaActivity : Activity() {
     private fun handleWakeIntent(intent: Intent?) {
         try {
             if (intent == null) return
+            // Recents se purani screen wapas khuli hai toh
+            // system wahi purana intent dobara deta hai
+            // (extra saaf karna sirf us process ki yaad me
+            // tha). Purana wake kaam/mic/share draft dobara
+            // nahi chalega — sirf screen khulegi.
+            if (intent.flags and
+                Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            ) {
+                return
+            }
             // Dusri app se Share (text): draft, apne aap nahi.
             if (intent.action == Intent.ACTION_SEND &&
                 intent.type?.startsWith("text/") == true
@@ -427,7 +437,7 @@ class JennaActivity : Activity() {
             ) == "true"
             val prefill =
                 intent.getStringExtra(ChatActivity.EXTRA_PREFILL)
-            val trusted = ChatActivity.isInternal(intent)
+            val trusted = ChatActivity.isInternal(this, intent)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_COMMAND)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_LISTEN)
             intent.removeExtra(ChatActivity.EXTRA_PREFILL)

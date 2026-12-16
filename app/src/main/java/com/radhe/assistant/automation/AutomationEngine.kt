@@ -215,11 +215,18 @@ object AutomationEngine {
                     )
                 )
             }
-            val intent = if (openUrl.isNullOrBlank()) {
+            // Notification tap sirf jaancha hua public
+            // http(s) pata kholega (bell link wala hi
+            // niyam) — tel:/sms:/market:/file: jaisa pata
+            // aaye toh tap Jenna hi kholega, koi dusri
+            // app ka darwaza hamare PendingIntent se nahi.
+            val safeUrl = openUrl?.trim()
+                ?.takeIf { UrlGuard.isPublicHttpUrl(it) }
+            val intent = if (safeUrl == null) {
                 Intent(ctx, JennaActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             } else {
-                Intent(Intent.ACTION_VIEW, Uri.parse(openUrl))
+                Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             val tap = PendingIntent.getActivity(

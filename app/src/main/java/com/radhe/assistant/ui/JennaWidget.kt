@@ -70,10 +70,13 @@ class JennaWidget : AppWidgetProvider() {
             if (extra != null) {
                 putExtra(extra, true)
                 // Widget PendingIntent process marne ke baad bhi
-                // reh sakta hai; ACTION_VIEW user ke apne tap ki
-                // pehchan hai (shortcut jaisa), token saath me.
+                // launcher ke paas rehta hai — token isliye
+                // app-private prefs me pakka hai (har-process
+                // wala hota toh awaaz button chup-chaap mar
+                // jata). Nakli ACTION_VIEW + wake_listen koi
+                // bhi app bhej sakti hai, token nahi jaanti.
                 action = Intent.ACTION_VIEW
-                ChatActivity.markInternal(this)
+                ChatActivity.markInternal(context, this)
             }
         }
         return PendingIntent.getActivity(
