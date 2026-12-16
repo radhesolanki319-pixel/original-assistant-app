@@ -9771,3 +9771,59 @@ shade me cron/proactive asal text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§233 fix agle bade
 build me jayenge.
+
+## 234. Library System files asal + Feed vishay band-gali + Goal/Memory naya upar (2026-12-16 07:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(Library System files + Feed topics/Goal-Memory kram),
+pakke bug code se jaanch kar theek kiye. §233 ke teen
+bache point band.
+
+- **Library System files asal:** pehle 4 namuna row
+  (Soul/Memory/Identity/Preferences, nakli tareekh+body)
+  the — un naam ki file app me hai hi nahi. Ab wahi row
+  design me asal file: Memory, About you, Goals, Board,
+  Learnings aur har skill (taaza pehle, seema 200), asal
+  tareekh ke saath, click par asal text. Sirf allowlist
+  wali file khulti hai — settings/key/token kabhi nahi;
+  rahasya line saaf + scrub, tala laga ho toh khaali.
+  Bina bridge preview me namuna waisa hi.
+- **Feed vishay band-gali khatam:** sawal-dabbe ka ×
+  dabate hi vishay badalne/hatane ka raasta hamesha ke
+  liye band ho jata tha (daale vishay atak jate the).
+  Ab × ke 7 din baad dabba ek baar phir dikhta hai;
+  purana record (samay nahi) ek baar wapas aayega.
+  Hataye vishay ki purani khabar ab Feed/brief/Ideas me
+  dikhti bhi nahi aur refresh par cache se bhi hatt
+  jati hai (pehle har refresh me wapas save hoti thi);
+  fail hue chalu vishay ki purani khabar bachi rehti
+  hai. Seema: apna vishay jodne par jo pakka vishay
+  kul-4 seema se bahar hota hai, uski purani khabar bhi
+  ab nahi dikhegi — vishay suchi se mail khata hai.
+  Feed vishay/likes padhna bhi tala ke peeche gaya.
+- **Naya Goal/Memory upar:** naya goal suchi ke sabse
+  neeche dabta tha (page upar scroll hota tha, card
+  neeche) aur prompt ke pehle 10 me sabse purane jate
+  the. Ab chalu goal pehle, naya sabse upar, pure hue
+  neeche — page, prompt, brief, Ideas sab ek kram.
+  Nayi yaad bhi upar: har kism me taaza pehle, jis
+  file me haal me likha gaya uska hissa pehle (page se
+  jodi baat ab sabse upar dikhegi).
+
+**Jaanch:** saari 91 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, JAVA_OPTS -Xmx2560m, android-34,
+.compile-jars + guava jar) compile — exit 0, error 0,
+870 classes, sirf purani warnings. HTML script node
+jaanch pass. Saaf key grep: 0 hits.
+Bache audit point (agle run ke liye): screen
+session+overlay design (user faisla + phone proof),
+Library delete/rename (confirm-step + Images/Podcasts
+coverage user faisla), notification shade me
+cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§234 fix agle bade
+build me jayenge.

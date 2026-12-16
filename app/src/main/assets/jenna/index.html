@@ -3828,7 +3828,10 @@
           div.innerHTML = '<span class="powicon">&#129504;</span><span class="powtext"><h3></h3><p></p></span><button class="memdots" type="button" aria-label="More options">&bull;&bull;&bull;</button><button class="memdelete" type="button">Delete</button>';
           div.querySelector('h3').textContent = text.length > 42 ? text.slice(0, 42) + '\u2026' : text;
           div.querySelector('p').textContent = text;
-          memoryPage.querySelector('.memlist').appendChild(div);
+          var memList = memoryPage.querySelector('.memlist');
+          var firstMem = memList.querySelector('.memitem');
+          if (firstMem) memList.insertBefore(div, firstMem);
+          else memList.appendChild(div);
           wireMemItem(div);
         }
         memInput.value = '';
@@ -4913,6 +4916,72 @@
             });
             podView.appendChild(row);
           });
+        }
+        /* System files asal: pehle Soul/Memory/Identity/
+           Preferences namuna row nakli tareekh ke saath
+           the. Ab wahi row design me asal file (yaad,
+           goals, board, seekh, skills) asal tareekh ke
+           saath; click par asal text khulta hai. */
+        if (bridge.librarySystemFiles) {
+          var sysItems = null;
+          try {
+            sysItems = JSON.parse(
+              bridge.librarySystemFiles() || '[]');
+          } catch (e) { sysItems = null; }
+          if (Array.isArray(sysItems)) {
+            var sysView = libClearView(libPage.querySelector(
+              '.libview[data-view="system"]'));
+            if (sysView) {
+              if (!sysItems.length) {
+                libEmptyNote(sysView,
+                  'Nothing here yet. Jenna will keep her ' +
+                  'memory and skills here.');
+              }
+              sysItems.forEach(function (item) {
+                var row = document.createElement('button');
+                row.className = 'librow libsysrow';
+                row.type = 'button';
+                row.innerHTML =
+                  '<span class="librowicon"></span>' +
+                  '<span class="librowmeta">' +
+                  '<span class="librowname"></span>' +
+                  '<span class="librowsub" ' +
+                  'style="display:block"></span></span>' +
+                  '<span class="librowdate"></span>';
+                row.querySelector('.librowicon')
+                  .textContent = item.icon || '\u{1F4C4}';
+                row.querySelector('.librowname')
+                  .textContent = item.title || item.path;
+                row.querySelector('.librowsub')
+                  .textContent = item.sub || '';
+                row.querySelector('.librowdate')
+                  .textContent = libDateText(item.modified);
+                row.addEventListener('click', function (e) {
+                  e.stopPropagation();
+                  var text = '';
+                  try {
+                    text = bridge.librarySystemFileText(
+                      item.path) || '';
+                  } catch (err) { text = ''; }
+                  var sub = [item.sub,
+                    libDateText(item.modified)]
+                    .filter(Boolean).join(' \u00B7 ');
+                  if (text.trim()) {
+                    openLibDoc(item.title || item.path, sub,
+                      text.replace(/\n{2,}/g, '||')
+                        .replace(/\n/g, ' '),
+                      { noPdf: true });
+                  } else {
+                    openLibDoc(item.title || item.path, sub,
+                      'Yeh file abhi khaali hai. Chat me ' +
+                      'bolo, main iske baare me bata dungi.',
+                      { noPdf: true });
+                  }
+                });
+                sysView.appendChild(row);
+              });
+            }
+          }
         }
       }
       phone._refreshLibrary = refreshLibrary;

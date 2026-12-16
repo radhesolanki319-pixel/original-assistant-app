@@ -588,6 +588,22 @@ class SettingsStore(context: Context) {
         }
 
     /**
+     * Dabba kab band kiya gaya (0 = kabhi nahi / purana
+     * record). Pehle × dabate hi vishay badalne ka raasta
+     * hamesha ke liye band ho jata tha — daale hue vishay
+     * hataye bhi nahi ja sakte the. Ab dabba 7 din baad
+     * ek baar phir dikhta hai; purana record (samay 0)
+     * ek baar wapas aayega taaki vishay badla ja sake.
+     */
+    var feedAskDismissedAt: Long
+        get() = prefs.getLong(KEY_FEED_ASK_DISMISSED_AT, 0L)
+        set(value) {
+            prefs.edit()
+                .putLong(KEY_FEED_ASK_DISMISSED_AT, value)
+                .apply()
+        }
+
+    /**
      * Surprise lifafa kab khula (0 = kabhi nahi). Pehle
      * khula lifafa restart par phir band ho jata tha aur
      * card har roz "now" bolta tha.
@@ -1115,6 +1131,8 @@ class SettingsStore(context: Context) {
         private const val KEY_FEED_TOPICS = "feed_topics"
         private const val KEY_FEED_ASK_DISMISSED =
             "feed_ask_dismissed"
+        private const val KEY_FEED_ASK_DISMISSED_AT =
+            "feed_ask_dismissed_at"
         private const val KEY_SURPRISE_OPENED_AT =
             "surprise_opened_at"
         private const val KEY_FEED_LIKES = "feed_likes"

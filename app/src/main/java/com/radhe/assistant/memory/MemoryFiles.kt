@@ -105,6 +105,14 @@ class MemoryFiles(context: Context) {
         } }
     }
 
+    /** File me aakhri baar kab likha gaya (0 = file nahi). */
+    fun modifiedAt(kind: String): Long = try {
+        val file = fileFor(kind)
+        if (file.exists()) file.lastModified() else 0L
+    } catch (ignored: Throwable) {
+        0L
+    }
+
     /** Page ke liye ek file ki baatein (taaza aakhir me). */
     fun notes(kind: String): List<String> = try {
         val file = fileFor(kind)

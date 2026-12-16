@@ -307,4 +307,141 @@ object LibraryFiles {
             }
         }
     }
+
+    // ---------- System files (asal, seemit allowlist) ----------
+    // Pehle System files tab me 4 namuna row (Soul/Memory/
+    // Identity/Preferences, nakli tareekh+body) the — un
+    // naam ki file app me hai hi nahi. Ab asal file hi
+    // dikhti hain, sirf yahi chuni hui: yaad, goals, board,
+    // seekh aur skills. Settings/key/token wali file kabhi
+    // nahi (allowlist ke bahar kuch bhi nahi khulta).
+
+    private data class SystemEntry(
+        val path: String,
+        val title: String,
+        val sub: String,
+        val icon: String
+    )
+
+    private val SYSTEM_FIXED = listOf(
+        SystemEntry(
+            "memory/MEMORY.md", "Memory",
+            "What Jenna remembers", "\uD83E\uDDE0"
+        ),
+        SystemEntry(
+            "memory/USER.md", "About you",
+            "Things Jenna knows about you", "\uD83D\uDC64"
+        ),
+        SystemEntry(
+            "goals.json", "Goals",
+            "Things you are working towards", "\uD83C\uDFAF"
+        ),
+        SystemEntry(
+            "kanban.json", "Board",
+            "Your task board", "\uD83D\uDCCB"
+        ),
+        SystemEntry(
+            "learnings.json", "Learnings",
+            "What Jenna has learned", "\uD83C\uDF31"
+        )
+    )
+
+    private fun systemFile(
+        context: Context,
+        rel: String
+    ): File? = try {
+        val base = context.filesDir.canonicalFile
+        val target = File(base, rel).canonicalFile
+        if (target.path.startsWith(base.path + File.separator) &&
+            target.isFile
+        ) {
+            target
+        } else {
+            null
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /** System files ki asal suchi JSON me (sirf maujood file). */
+    fun systemListJson(context: Context): String = try {
+        val array = JSONArray()
+        for (entry in SYSTEM_FIXED) {
+            val file = systemFile(context, entry.path)
+                ?: continue
+            array.put(
+                JSONObject()
+                    .put("path", entry.path)
+                    .put("title", entry.title)
+                    .put("sub", entry.sub)
+                    .put("icon", entry.icon)
+                    .put("size", file.length())
+                    .put("modified", file.lastModified())
+            )
+        }
+        // Skills: skills/<naam>/SKILL.md, taaza pehle,
+        // kul suchi seema ke andar.
+        val skillsDir = try {
+            File(context.filesDir, "skills").canonicalFile
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (skillsDir != null && skillsDir.isDirectory) {
+            val skillFiles = (skillsDir.listFiles()
+                ?: emptyArray())
+                .filter { it.isDirectory && !skipName(it.name) }
+                .mapNotNull { dir ->
+                    val f = File(dir, "SKILL.md")
+                    if (f.isFile) dir.name to f else null
+                }
+                .sortedByDescending { it.second.lastModified() }
+            for ((name, file) in skillFiles) {
+                if (array.length() >= MAX_ENTRIES) break
+                array.put(
+                    JSONObject()
+                        .put("path", "skills/$name/SKILL.md")
+                        .put("title", name)
+                        .put("sub", "Skill")
+                        .put("icon", "\uD83D\uDEE0")
+                        .put("size", file.length())
+                        .put("modified", file.lastModified())
+                )
+            }
+        }
+        array.toString()
+    } catch (ignored: Throwable) {
+        "[]"
+    }
+
+    /**
+     * System file ka asal text — sirf allowlist wali file,
+     * rahasya line saaf, seema-band. Allowlist ke bahar ka
+     * raasta (settings/key/token) hamesha khaali.
+     */
+    fun systemText(context: Context, path: String?): String {
+        val clean = path?.trim()?.trimStart('/').orEmpty()
+        val allowed = SYSTEM_FIXED.any { it.path == clean } ||
+            Regex("skills/[^/]+/SKILL\\.md").matches(clean)
+        if (!allowed) return ""
+        val file = systemFile(context, clean) ?: return ""
+        if (file.length() > MAX_TEXT_BYTES) return ""
+        return try {
+            val raw = file.inputStream().use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8_192)
+                var total = 0L
+                while (total < MAX_TEXT_BYTES) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    total += read
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
+            }
+            SecretGuard.scrub(cleanLines(raw))
+                .take(MAX_TEXT_CHARS)
+        } catch (ignored: Throwable) {
+            ""
+        }
+    }
 }

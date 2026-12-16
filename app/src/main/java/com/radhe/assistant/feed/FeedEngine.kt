@@ -169,8 +169,14 @@ object FeedEngine {
             // namuna ya jhoothi khabar kabhi nahi.
             return@withContext buildJson(ctx, oldItems, updatedAt)
         }
+        // Sirf chalu vishayon ki purani khabar bachegi.
+        // Hataya gaya vishay bhi "taaza nahi aaya" dikhta
+        // tha, isliye uski khabar har refresh me wapas
+        // save ho jati thi — hatane ka koi asar hi nahi.
+        val currentLabels = topics(ctx).map { it.label }.toSet()
         val keptOld = oldItems.filter {
-            it.optString("topic") !in freshByTopic
+            it.optString("topic") in currentLabels &&
+                it.optString("topic") !in freshByTopic
         }
         val seen = mutableSetOf<String>()
         val items = (freshByTopic.values.flatten() + keptOld)
@@ -373,11 +379,24 @@ object FeedEngine {
         items: List<JSONObject>,
         updatedAt: Long
     ): String {
+        // Hataye vishay ki cache khabar dikhegi bhi nahi
+        // (Feed card, subah brief, Ideas — teeno yahi se
+        // bante hain). Refresh use cache se bhi hata dega.
+        val labels = try {
+            topics(context).map { it.label }.toSet()
+        } catch (ignored: Throwable) {
+            emptySet()
+        }
+        val shown = if (labels.isEmpty()) {
+            items
+        } else {
+            items.filter { it.optString("topic") in labels }
+        }
         val root = JSONObject()
             .put("updatedAt", updatedAt)
-            .put("items", JSONArray(items))
-            .put("ideas", JSONArray(ideas(context, items)))
-            .put("brief", brief(context, items))
+            .put("items", JSONArray(shown))
+            .put("ideas", JSONArray(ideas(context, shown)))
+            .put("brief", brief(context, shown))
         return root.toString()
     }
 

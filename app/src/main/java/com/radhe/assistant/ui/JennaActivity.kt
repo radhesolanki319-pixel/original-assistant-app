@@ -1800,7 +1800,8 @@ class JennaActivity : Activity() {
 
         /** Feed me user ke apne vishay (comma se alag). */
         @JavascriptInterface
-        fun feedTopics(): String = try {
+        fun feedTopics(): String =
+            if (locked()) "" else try {
             AssistantApp.from(this@JennaActivity)
                 .settings.feedTopics
         } catch (ignored: Throwable) {
@@ -1824,6 +1825,7 @@ class JennaActivity : Activity() {
                     .from(this@JennaActivity).settings
                 settings.feedTopics = clean
                 settings.feedAskDismissed = false
+                settings.feedAskDismissedAt = 0L
                 scope.launch {
                     try {
                         val json = FeedEngine.refresh(
@@ -1849,11 +1851,19 @@ class JennaActivity : Activity() {
             false
         }
 
-        /** Feed sawal-dabba band kiya gaya ya nahi. */
+        /**
+         * Feed sawal-dabba abhi chhupa rahe ya nahi. × ke
+         * 7 din baad dabba ek baar phir dikhta hai taaki
+         * vishay badla/hataya ja sake — pehle × ke baad
+         * vishay hamesha ke liye atak jate the. Purana
+         * record (samay nahi) ek baar wapas aayega.
+         */
         @JavascriptInterface
         fun feedAskDismissed(): Boolean = try {
-            AssistantApp.from(this@JennaActivity)
-                .settings.feedAskDismissed
+            val at = AssistantApp.from(this@JennaActivity)
+                .settings.feedAskDismissedAt
+            at > 0L && System.currentTimeMillis() - at <
+                7L * 24 * 60 * 60_000L
         } catch (ignored: Throwable) {
             false
         }
@@ -1864,14 +1874,17 @@ class JennaActivity : Activity() {
             val settings = AssistantApp
                 .from(this@JennaActivity).settings
             settings.feedAskDismissed = true
-            settings.feedAskDismissed
+            settings.feedAskDismissedAt =
+                System.currentTimeMillis()
+            settings.feedAskDismissedAt > 0L
         } catch (ignored: Throwable) {
             false
         }
 
         /** Feed dil (like) ki asal suchi JSON me. */
         @JavascriptInterface
-        fun feedLikes(): String = try {
+        fun feedLikes(): String =
+            if (locked()) "[]" else try {
             val arr = org.json.JSONArray()
             AssistantApp.from(this@JennaActivity)
                 .settings.feedLikes()
@@ -1972,6 +1985,28 @@ class JennaActivity : Activity() {
             LibraryFiles.listJson(this@JennaActivity)
         } catch (ignored: Throwable) {
             "[]"
+        }
+
+        /**
+         * System files ki asal suchi (yaad/goals/board/
+         * seekh/skills) — pehle 4 namuna row nakli tareekh
+         * ke saath dikhte the. Tala laga ho toh khaali.
+         */
+        @JavascriptInterface
+        fun librarySystemFiles(): String =
+            if (locked()) "[]" else try {
+            LibraryFiles.systemListJson(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            "[]"
+        }
+
+        /** System file ka asal text; allowlist ke bahar khaali. */
+        @JavascriptInterface
+        fun librarySystemFileText(path: String?): String =
+            if (locked()) "" else try {
+            LibraryFiles.systemText(this@JennaActivity, path)
+        } catch (ignored: Throwable) {
+            ""
         }
 
         /** Document ka asal text; text na ho toh khaali. */
@@ -2164,15 +2199,17 @@ class JennaActivity : Activity() {
         private fun memoryJson(): String {
             val memory = AssistantApp.from(this@JennaActivity).memory
             val arr = JSONArray()
-            for ((kind, notes) in listOf(
-                com.radhe.assistant.memory.MemoryFiles.KIND_USER to
-                    memory.notes(
-                        com.radhe.assistant.memory.MemoryFiles.KIND_USER),
-                com.radhe.assistant.memory.MemoryFiles.KIND_MEMORY to
-                    memory.notes(
-                        com.radhe.assistant.memory.MemoryFiles.KIND_MEMORY)
-            )) {
-                for (note in notes) {
+            // Nayi yaad sabse upar: pehle nayi baat suchi ke
+            // sabse neeche dab jati thi (page se jodi baat
+            // poori suchi ki aakhri hoti thi). Har kism ke
+            // andar taaza pehle; jis file me haal me likha
+            // gaya, uska hissa pehle aata hai.
+            val kinds = listOf(
+                com.radhe.assistant.memory.MemoryFiles.KIND_USER,
+                com.radhe.assistant.memory.MemoryFiles.KIND_MEMORY
+            ).sortedByDescending { memory.modifiedAt(it) }
+            for (kind in kinds) {
+                for (note in memory.notes(kind).asReversed()) {
                     arr.put(JSONObject()
                         .put("kind", kind).put("text", note))
                 }

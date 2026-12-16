@@ -48,8 +48,20 @@ object GoalStore {
     private fun file(context: Context): File =
         File(context.filesDir, "goals.json")
 
+    /**
+     * Dikhane/prompt ke liye kram: chalu goal pehle, unme
+     * naya sabse upar; pure hue neeche. Pehle naya goal
+     * suchi ke sabse neeche dabta tha aur prompt ke pehle
+     * 10 me sabse purane hi jate the. Badlav wale raaste
+     * loadForChange (file-kram) hi use karte hain, isliye
+     * purana-pura-goal hatane wala niyam waisa hi hai.
+     */
     fun load(context: Context): List<Goal> =
-        loadOrNull(context) ?: emptyList()
+        (loadOrNull(context) ?: emptyList()).sortedWith(
+            compareBy<Goal> { it.done }
+                .thenByDescending { it.createdAt }
+                .thenByDescending { it.id }
+        )
 
     /**
      * Null matlab file hai par kharab/na-padh-sakne wali —
