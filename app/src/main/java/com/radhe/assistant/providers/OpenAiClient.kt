@@ -263,7 +263,10 @@ class OpenAiClient : ModelClient {
                 currentCoroutineContext().ensureActive()
                 // Beech me kata stream: jo text aa chuka hai wohi
                 // natija; aadhi tool maang neeche chhod di jayegi.
-                if (text.isNotEmpty() || toolCalls.isNotEmpty()) {
+                if (hasVisibleText(text) ||
+                    toolCalls.isNotEmpty() ||
+                    reasoning.isNotBlank()
+                ) {
                     streamCut = true
                     break
                 }
@@ -273,7 +276,8 @@ class OpenAiClient : ModelClient {
             } ?: break
 
             if (stallGuard.stalled()) {
-                if (text.isNotEmpty() || toolCalls.isNotEmpty() ||
+                if (hasVisibleText(text) ||
+                    toolCalls.isNotEmpty() ||
                     reasoning.isNotBlank()
                 ) {
                     streamCut = true
@@ -315,7 +319,9 @@ class OpenAiClient : ModelClient {
                 // warna beech-stream ki galti par backup
                 // key / wajah-wali line andhi reh jati thi.
                 val message = ProviderErrorText.extract(data)
-                if (text.isEmpty() && toolCalls.isEmpty()) {
+                if (!hasVisibleText(text) &&
+                    reasoning.isBlank() && toolCalls.isEmpty()
+                ) {
                     throw ModelCallException("Server galti: $message")
                 }
                 // Error ke baad aayi tool maang poori maanna
@@ -597,7 +603,7 @@ class OpenAiClient : ModelClient {
                     }
                 }
             }
-            if (text.isEmpty() && toolCalls.isEmpty() &&
+            if (!hasVisibleText(text) && toolCalls.isEmpty() &&
                 root?.get("error") != null &&
                 root.get("error") !is JsonNull
             ) {
@@ -612,7 +618,7 @@ class OpenAiClient : ModelClient {
         if (streamTruncated) {
             // Aadhi tool maang chalana surakshit nahi — chhodo.
             toolCalls.clear()
-            if (text.isNotEmpty()) {
+            if (hasVisibleText(text)) {
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
@@ -631,7 +637,7 @@ class OpenAiClient : ModelClient {
         if (streamCut || finishReason == "length") {
             val hadTools = toolCalls.isNotEmpty()
             toolCalls.clear()
-            if (hadTools && text.isEmpty() && reasoning.isBlank()) {
+            if (hadTools && !hasVisibleText(text) && reasoning.isBlank()) {
                 serverError?.let {
                     throw ModelCallException("Server galti: $it")
                 }
@@ -640,13 +646,13 @@ class OpenAiClient : ModelClient {
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (text.isEmpty() && reasoning.isNotBlank()) {
+            if (!hasVisibleText(text) && reasoning.isNotBlank()) {
                 reasoning.append(
                     "\n\n[Jawab beech me kat gaya tha — " +
                         "yeh pura jawab nahi hai.]"
                 )
             }
-            if (text.isNotEmpty()) {
+            if (hasVisibleText(text)) {
                 // Sirf text wala jawab kata ho toh bhi note
                 // lazmi hai — warna aadha jawab pura bankar
                 // chat aur history dono me chala jata tha.
@@ -665,14 +671,14 @@ class OpenAiClient : ModelClient {
         // Mana kiya gaya jawab khaali nahi hai — soch
         // (reasoning) ko jawab bana kar mat dikhao,
         // wajah-wali safety line jayegi.
-        if (refusal.isNotBlank() && text.isEmpty() &&
+        if (refusal.isNotBlank() && !hasVisibleText(text) &&
             toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
-        if (text.isEmpty() && toolCalls.isEmpty() &&
+        if (!hasVisibleText(text) && toolCalls.isEmpty() &&
             reasoning.isNotBlank()
         ) {
             val piece = reasoning.toString().trim()
@@ -684,21 +690,21 @@ class OpenAiClient : ModelClient {
         // hi nahi — khaali natije par bina-tool dobara
         // koshish bhi wahi degi. Wajah saaf do.
         if (finishReason == "length" &&
-            text.isEmpty() && toolCalls.isEmpty()
+            !hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
         if (finishReason == "content_filter" &&
-            text.isEmpty() && toolCalls.isEmpty()
+            !hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
         if ((finishReason == "content_filter" ||
-                refusal.isNotBlank()) && text.isNotEmpty()
+                refusal.isNotBlank()) && hasVisibleText(text)
         ) {
             val note = "\n\n[Jawab yahi rok diya gaya tha — " +
                 "yeh pura jawab nahi hai.]"
@@ -710,7 +716,7 @@ class OpenAiClient : ModelClient {
         // wajah-wali line jayegi, bina-tool dobara
         // koshish bekaar hai.
         if (finishReason == "error" &&
-            text.isEmpty() && toolCalls.isEmpty()
+            !hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
@@ -721,7 +727,12 @@ class OpenAiClient : ModelClient {
         // retry/backup-key wala jaal chalega. Pehle yeh
         // khaali ChatResult bankar saari dobara-koshish
         // bypass kar deta tha.
-        if (streamCut && text.isEmpty() && toolCalls.isEmpty()) {
+        if (streamCut && !hasVisibleText(text) &&
+            toolCalls.isEmpty()
+        ) {
+            serverError?.let {
+                throw ModelCallException("Server galti: $it")
+            }
             throw ModelCallException(
                 "Network galti: stream beech me kat gaya"
             )

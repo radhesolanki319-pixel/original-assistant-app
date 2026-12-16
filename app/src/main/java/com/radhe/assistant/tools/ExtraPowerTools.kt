@@ -725,52 +725,64 @@ class DownloadFileTool(private val context: Context) : Tool {
                 target.parentFile, target.name + ".part"
             ) ?: return null to "Asthayi file nahi bani — " +
                 "download nahi hua."
-            var total = 0L
-            var tooBig = false
-            body.byteStream().use { input ->
-                part.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        total += read
-                        if (total > MAX_BYTES) {
-                            tooBig = true
-                            break
+            // Beech me fail (network kata, disk bhari,
+            // cancel) ho toh aadhi .part peeche na
+            // chhoote — pehle sirf too-big/rename-fail
+            // par delete hota tha, exception raaste
+            // par nahi. Rename ho jaye tabhi bachegi.
+            var renamed = false
+            try {
+                var total = 0L
+                var tooBig = false
+                body.byteStream().use { input ->
+                    part.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > MAX_BYTES) {
+                                tooBig = true
+                                break
+                            }
+                            output.write(buffer, 0, read)
                         }
-                        output.write(buffer, 0, read)
                     }
                 }
-            }
-            if (tooBig) {
-                part.delete()
-                return null to "File 50 MB se badi nikli — " +
-                    "download rok kar aadhi file hata di."
-            }
-            // Aakhri pal ki jaanch taale me: download chalte
-            // beech wahi naam ki file ban gayi ho (dusra
-            // tool/terminal) toh rename use chup-chaap kuchal
-            // deta tha — "maujooda file kabhi upar nahi"
-            // wala niyam yahi toot-ta tha.
-            val renamed = synchronized(WorkspaceFileLock.lock) {
-                if (target.exists()) {
-                    false
-                } else {
-                    part.renameTo(target)
+                if (tooBig) {
+                    part.delete()
+                    return null to "File 50 MB se badi nikli — " +
+                        "download rok kar aadhi file hata di."
+                }
+                // Aakhri pal ki jaanch taale me: download chalte
+                // beech wahi naam ki file ban gayi ho (dusra
+                // tool/terminal) toh rename use chup-chaap kuchal
+                // deta tha — "maujooda file kabhi upar nahi"
+                // wala niyam yahi toot-ta tha.
+                renamed = synchronized(WorkspaceFileLock.lock) {
+                    if (target.exists()) {
+                        false
+                    } else {
+                        part.renameTo(target)
+                    }
+                }
+                if (!renamed) {
+                    part.delete()
+                    return null to "File save nahi hui — usi naam " +
+                        "ki file pehle se hai ya jagah nahi. " +
+                        "Alag save-raasta batao."
+                }
+                val type = BoundedRead.takeSafe(
+                    body.contentType()?.toString() ?: "unknown", 100
+                )
+                return null to "Download ho gaya: " +
+                    "${workspace.relative(target)} " +
+                    "(${total / 1024} KB, $type)."
+            } finally {
+                if (!renamed) {
+                    try { part.delete() } catch (ignored: Throwable) { }
                 }
             }
-            if (!renamed) {
-                part.delete()
-                return null to "File save nahi hui — usi naam " +
-                    "ki file pehle se hai ya jagah nahi. " +
-                    "Alag save-raasta batao."
-            }
-            val type = BoundedRead.takeSafe(
-                body.contentType()?.toString() ?: "unknown", 100
-            )
-            return null to "Download ho gaya: " +
-                "${workspace.relative(target)} " +
-                "(${total / 1024} KB, $type)."
         }
     }
 

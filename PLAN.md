@@ -11889,3 +11889,86 @@ bhi ek hi baar, ek-baar wala cron chalte hue
 "CHALU KARO" dabane par pehla turn pura aur
 kaam phir ek baar. Yeh §257-§266 fix agle bade
 build me jayenge; push/APK main agent ki haan se.
+
+## 267. Adrishya tukde par fallback + Clear chat pakka + file-tool jaal (2026-12-16 22:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Audit se
+6 pakke bug mile, sab code se sabit karke theek
+kiye.
+
+- **Sirf mood-tag/think aaya ho toh quota par
+  fallback chalega:** model pehle tukde me sirf
+  [mood:...] ya think/whitespace bheje aur phir
+  beech-stream quota error aaye, toh user ko kuch
+  dikha hi nahi tha phir bhi kata-note hi jawab
+  ban jata tha, backup key/Google-login raasta
+  chalta hi nahi tha. Ab saajha hasVisibleText
+  (mood tag, band/adhura think, adhura tag,
+  whitespace hata kar) teeno client ke error/
+  kataav/truncated faislo me hai — sirf adrishya
+  text par serverError, taaki fallback chale.
+  Agent streamedAny asal dikhe diff se ginta hai,
+  har nayi koshish par mood haalat + round
+  snapshot reset. Asal dikha ek akshar bhi ho
+  toh purana bartav: kata-note, fallback nahi,
+  dohra jawab kabhi nahi. Helper 33/33 case
+  standalone pass.
+- **Clear chat ke baad kata jawab wapas nahi:**
+  Jenna screen cancel() ke turant baad delete
+  karti thi, agent ka NonCancellable aadha-save
+  mite chat me wapas jud jata tha. Ab seema-band
+  cancelAndJoin pehle (taala join ke dauraan
+  nahi pakda, warna turn-finally ke taale se
+  atak jata), join pura na ho toh delete nahi
+  aur imaandar false. Clear chalte waqt aaya
+  send held jaal me ruk kar baad me jata hai.
+- **google/gemini- naam par fallback wahi
+  model:** snapshot naam pehchanta nahi tha,
+  quota-fallback chup-chaap gemini-2.5-flash par
+  gir jata tha jabki asal raasta naam saaf karke
+  chuna model chalata tha. cleanGeminiModelName
+  ab client wali safai ka aaina hai (quote,
+  models/, slash ke baad, colon se pehle,
+  whitespace). Stored naam achhuta.
+- **Checkpoint copy safai se bachi:** asal file
+  .tmp par khatam ho toh checkpoint copy bhi
+  .tmp naam utha leti thi aur maintenance safai
+  use mita deti thi. Ab checkpoints/ folder
+  safai walk se bahar, purani copies bhi bachi.
+- **Download aadhi file har exit par saaf:**
+  beech me connection toote/disk bhare toh
+  .part.tmp hamesha ke liye chhoot jati thi
+  (workspace safai se bahar hai). Ab renamed
+  flag + finally — rename na hua toh har raaste
+  par part mitta hai.
+- **delete_file symlink par sirf link:** dabba
+  link dikhata tha, canonical target mit jata
+  tha. Ab aakhri hissa symlink ho toh parent
+  bandish jaanch kar sirf link mitta hai, target
+  achhuta, dabba/natija imaandar; toota link bhi
+  ab mit sakta hai.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + guava) compile —
+exit 0, error 0, 978 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): clipboard
+scrub (user faisla), signing chaabi public repo
+(user faisla), screen session+overlay design
+(user faisla + phone proof), Library
+delete/rename (user faisla), notification shade
+me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design faisla).
+
+**WAITING_USER:** phone proof agle build (165+)
+par — mood-tag ke baad quota par dusra raasta,
+Clear chat ke baad aadha jawab wapas na aana,
+google/gemini- naam par fallback wahi model,
+checkpoint/download/delete-link jaal. Yeh
+§257-§267 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

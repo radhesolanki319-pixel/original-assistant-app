@@ -547,7 +547,14 @@ class MaintenanceWorker(
         // Workspace user ka data hai — wahan ki .tmp file
         // asal file ho sakti hai, haath nahi lagega. Sirf
         // backups/ me apne backup-*.zip.tmp purane hatein.
+        // Checkpoints bhi bandish me: checkpoint ka naam
+        // asal file ka naam uthata hai, toh notes.tmp ki
+        // copy ...-notes.tmp banti hai — safai use aadhi
+        // likhai samajh kar mita deti thi, rollback ki
+        // copy hi gayab. Workspace ki tarah andar kabhi
+        // nahi, purani copies bhi bachein.
         val workspace = File(ctx.filesDir, "workspace")
+        val checkpoints = File(ctx.filesDir, "checkpoints")
         // Haath wala ghumav: walkTopDown symlink folder ke
         // andar ghus sakta tha. Gehraai 3, seema 2,000,
         // workspace ke andar kabhi nahi, symlink kabhi
@@ -573,6 +580,11 @@ class MaintenanceWorker(
                         ) {
                             continue
                         }
+                        if (contained(checkpoints, file) &&
+                            file != ctx.filesDir
+                        ) {
+                            continue
+                        }
                         file.listFiles()?.forEach {
                             stack.add(it to depth + 1)
                         }
@@ -580,6 +592,7 @@ class MaintenanceWorker(
                         !isSymlink(file) &&
                         file.name.endsWith(".tmp") &&
                         !contained(workspace, file) &&
+                        !contained(checkpoints, file) &&
                         now - file.lastModified() >
                         24 * 60 * 60_000L
                     ) {

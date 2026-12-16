@@ -314,7 +314,7 @@ class GeminiClient(
                 BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (text.isNotEmpty() || toolCalls.isNotEmpty()) {
+                if (hasVisibleText(text) || toolCalls.isNotEmpty()) {
                     streamCut = true
                     break
                 }
@@ -324,7 +324,7 @@ class GeminiClient(
             } ?: break
 
             if (stallGuard.stalled()) {
-                if (text.isNotEmpty() || toolCalls.isNotEmpty()) {
+                if (hasVisibleText(text) || toolCalls.isNotEmpty()) {
                     streamCut = true
                     break
                 }
@@ -368,7 +368,7 @@ class GeminiClient(
                 // (status/details.reason) — warna beech-
                 // stream ki galti par jaal andhe rehte the.
                 val message = ProviderErrorText.extract(data)
-                if (text.isEmpty() && toolCalls.isEmpty()) {
+                if (!hasVisibleText(text) && toolCalls.isEmpty()) {
                     throw ModelCallException("Server galti: $message")
                 }
                 // Asal wajah bacha rakho (sirf tool aaya
@@ -580,7 +580,7 @@ class GeminiClient(
 
         if (streamTruncated) {
             toolCalls.clear()
-            if (text.isNotEmpty()) {
+            if (hasVisibleText(text)) {
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
@@ -597,7 +597,7 @@ class GeminiClient(
         if (streamCut || finishReason == "MAX_TOKENS") {
             val hadTools = toolCalls.isNotEmpty()
             toolCalls.clear()
-            if (hadTools && text.isEmpty()) {
+            if (hadTools && !hasVisibleText(text)) {
                 serverError?.let {
                     throw ModelCallException("Server galti: $it")
                 }
@@ -606,7 +606,7 @@ class GeminiClient(
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (text.isNotEmpty()) {
+            if (hasVisibleText(text)) {
                 // Sirf text wala jawab kata ho toh bhi note
                 // lazmi hai — warna aadha jawab pura bankar
                 // chat aur history dono me chala jata tha.
@@ -627,7 +627,7 @@ class GeminiClient(
         // bina-tool dobara koshish bhi wahi soch-budget
         // kha kar wahi natija deti thi. Wajah saaf do.
         if (finishReason == "MAX_TOKENS" &&
-            text.isEmpty() && toolCalls.isEmpty()
+            !hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
@@ -643,12 +643,12 @@ class GeminiClient(
                 "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
                 "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION"
             )
-        if (safetyStop && text.isEmpty() && toolCalls.isEmpty()) {
+        if (safetyStop && !hasVisibleText(text) && toolCalls.isEmpty()) {
             throw ModelCallException(
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
-        if (safetyStop && text.isNotEmpty()) {
+        if (safetyStop && hasVisibleText(text)) {
             // Aadha text safety par ruka ho toh note lazmi —
             // warna aadha jawab pura bankar chat/history me
             // chala jata tha.
@@ -663,7 +663,7 @@ class GeminiClient(
         // khaali bankar bina-tool dobara koshish +
         // "jawab khaali aa gaya" dohrata tha.
         if (finishReason == "LANGUAGE" &&
-            text.isEmpty() && toolCalls.isEmpty()
+            !hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "unsupported-language: bhasha udhar " +
@@ -672,7 +672,7 @@ class GeminiClient(
         }
         if (finishReason in setOf(
                 "OTHER", "NO_IMAGE", "IMAGE_OTHER"
-            ) && text.isEmpty() && toolCalls.isEmpty()
+            ) && !hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
@@ -688,7 +688,7 @@ class GeminiClient(
                 "UNEXPECTED_TOOL_CALL",
                 "TOO_MANY_TOOL_CALLS",
                 "MISSING_THOUGHT_SIGNATURE"
-            ) && text.isEmpty() && toolCalls.isEmpty()
+            ) && !hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             throw ModelCallException(
                 "malformed-tool-call: model ki tool maang " +
@@ -698,7 +698,12 @@ class GeminiClient(
         // Kata stream par kuch bhi na aaya ho toh khaali
         // "safal" jawab nahi: retry/backup-key wala jaal
         // chalega.
-        if (streamCut && text.isEmpty() && toolCalls.isEmpty()) {
+        if (streamCut && !hasVisibleText(text) &&
+            toolCalls.isEmpty()
+        ) {
+            serverError?.let {
+                throw ModelCallException("Server galti: $it")
+            }
             throw ModelCallException(
                 "Network galti: stream beech me kat gaya"
             )

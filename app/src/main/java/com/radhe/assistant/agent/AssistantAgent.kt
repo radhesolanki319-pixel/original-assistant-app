@@ -16,6 +16,7 @@ import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ToolSpec
+import com.radhe.assistant.providers.hasVisibleText
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.retryAfterSeconds
 import com.radhe.assistant.providers.streamWithKeyPool
@@ -576,6 +577,15 @@ class AssistantAgent(
         // pura hone par kata) toh woh tukda stream me
         // nahi jata — antim saaf jawab wahi pakka hai.
         var lastCleanSent = ""
+        // Round-shuru ki haalat: nayi koshish (backup key /
+        // dusra raasta / dobara koshish) sirf tab hoti hai
+        // jab user ko is round me kuch dikha hi nahi, isliye
+        // adrishya tukda (mood tag, band-na-hui soch) wapas
+        // kaat kar koshish taaza shuru hoti hai — warna
+        // band-na-hua <think> agli koshish ka asal jawab
+        // bhi apne andar nigal leta tha.
+        var attemptBaseLength = 0
+        var attemptBaseClean = ""
         // Aakhir me adhura tag ("[mood:khu", "<thi") ho toh
         // woh hissa abhi bahar mat bhejo: pehle woh bulbule
         // me dikh jata tha, aur tag pura hone par saaf text
@@ -610,8 +620,11 @@ class AssistantAgent(
             }
             return clean
         }
-        fun emitClean(piece: String) {
-            if (piece.isEmpty()) return
+        // true = user ko asal me kuch dikha. Sirf mood tag /
+        // soch / khaali jagah par false — tabhi backup key /
+        // dusra raasta chal sakta hai, dohra jawab nahi.
+        fun emitClean(piece: String): Boolean {
+            if (piece.isEmpty()) return false
             fullText.append(piece)
             // 16k se upar tukde-dar-tukda safai par mat giro:
             // kata <think> waha asal soch leak kar deta tha.
@@ -620,23 +633,25 @@ class AssistantAgent(
             val cleanFull = holdPartialTag(
                 JennaPersona.cleanForChat(fullText.toString())
             )
+            var shown = false
             if (cleanFull.startsWith(lastCleanSent)) {
                 val diff = cleanFull.removePrefix(lastCleanSent)
                 if (diff.isNotEmpty()) onDelta(diff)
+                shown = diff.isNotBlank()
             }
             lastCleanSent = cleanFull
+            return shown
         }
-        fun onPiece(piece: String) {
+        fun onPiece(piece: String): Boolean {
             if (moodResolved) {
-                emitClean(piece)
-                return
+                return emitClean(piece)
             }
             moodPending.append(piece)
             val buffered = moodPending.toString()
             val trimmed = buffered.trimStart()
             val couldBeTag = trimmed.startsWith("[") &&
                 !trimmed.contains("]") && trimmed.length < 48
-            if (couldBeTag) return
+            if (couldBeTag) return false
             moodResolved = true
             moodPending = StringBuilder()
             val mood = JennaPersona.extractMood(buffered)
@@ -646,7 +661,16 @@ class AssistantAgent(
                 } catch (ignored: Throwable) {
                 }
             }
-            emitClean(JennaPersona.stripMoodTag(buffered))
+            return emitClean(JennaPersona.stripMoodTag(buffered))
+        }
+        // Har nayi koshish se pehle: mood jaal taaza aur
+        // adrishya tukda kata — pichli koshish ka adhura
+        // tag/soch agli koshish ke jawab me nahi ghusega.
+        fun resetForAttempt() {
+            moodPending = StringBuilder()
+            moodResolved = false
+            fullText.setLength(attemptBaseLength)
+            lastCleanSent = attemptBaseClean
         }
         var round = 0
         // Khaali jawab par ek baar bina tool ke koshish: kuch
@@ -668,9 +692,12 @@ class AssistantAgent(
             // hai (tool ke baad wala bhi) — jaal har round taaza.
             moodPending = StringBuilder()
             moodResolved = false
+            attemptBaseLength = fullText.length
+            attemptBaseClean = lastCleanSent
             val result = try {
                 streamWithBackupKey(
-                    snap, messages, roundToolSpecs, onStatus
+                    snap, messages, roundToolSpecs, onStatus,
+                    onAttemptStart = { resetForAttempt() }
                 ) { piece -> onPiece(piece) }
             } catch (error: ModelCallException) {
                 // Kuch model badi tool suchi/schema par 400/422
@@ -700,7 +727,7 @@ class AssistantAgent(
                     "not found for api version", "not_found"
                 ).any { it in lowerMessage }
                 val toolRejected = roundToolSpecs.isNotEmpty() &&
-                    fullText.isBlank() && badRequest &&
+                    !hasVisibleText(fullText) && badRequest &&
                     !notToolCause
                 if (!toolRejected) {
                     // Tasveer par 400/422: model shayad tasveer
@@ -709,7 +736,7 @@ class AssistantAgent(
                     // wajah key/quota ho toh tasveer ko dosh
                     // dena bhi jhooth hai — asal wajah jayegi.
                     if (imageBase64 != null && badRequest &&
-                        fullText.isBlank() && !notToolCause
+                        !hasVisibleText(fullText) && !notToolCause
                     ) {
                         throw ModelCallException(
                             "arre, yeh tasveer mujhse khul nahi rahi 🥺 " +
@@ -724,7 +751,8 @@ class AssistantAgent(
                 onStatus("ruk, ek baar aur try karti hu…")
                 try {
                     streamWithBackupKey(
-                        snap, messages, roundToolSpecs, onStatus
+                        snap, messages, roundToolSpecs, onStatus,
+                        onAttemptStart = { resetForAttempt() }
                     ) { piece -> onPiece(piece) }
                 } catch (retryError: ModelCallException) {
                     val retryMessage = retryError.message ?: ""
@@ -734,7 +762,7 @@ class AssistantAgent(
                         "quota", "billing", "too large",
                         "context_length", "safety-block"
                     ).any { it in retryLower }
-                    if (imageBase64 != null && fullText.isBlank() &&
+                    if (imageBase64 != null && !hasVisibleText(fullText) &&
                         !retryNotImageCause &&
                         ("HTTP 400" in retryMessage ||
                             "HTTP 422" in retryMessage)
@@ -1504,12 +1532,19 @@ class AssistantAgent(
         messages: List<ChatMessage>,
         toolSpecs: List<ToolSpec>,
         onStatus: (String) -> Unit,
-        onDelta: (String) -> Unit
+        onAttemptStart: () -> Unit = {},
+        onDelta: (String) -> Boolean
     ): ChatResult {
+        // streamedAny = user ko asal me kuch dikha. Kachcha
+        // tukda (sirf mood tag/soch/khaali jagah) ginne par
+        // beech-stream quota galti par backup key / dusra
+        // raasta ruk jata tha aur kata-note hi jawab banta
+        // tha, jabki bulbule me kuch dikha hi nahi tha.
         var streamedAny = false
-        val trackingDelta: (String) -> Unit = { piece ->
-            streamedAny = true
-            onDelta(piece)
+        val trackingDelta: (String) -> Boolean = { piece ->
+            val shown = onDelta(piece)
+            if (shown) streamedAny = true
+            shown
         }
         // Credential pool: asal key 401/403/429 par atki aur
         // ek akshar bhi na aaya ho toh backup key ek-ek karke
@@ -1536,6 +1571,7 @@ class AssistantAgent(
                     client, route.url, route.apiKey, route.model,
                     messages, toolSpecs, onStatus,
                     retryRateLimit = pool.isEmpty() && retryAlone,
+                    onAttemptStart = onAttemptStart,
                     onDelta = trackingDelta
                 )
             } catch (error: ModelCallException) {
@@ -1561,6 +1597,7 @@ class AssistantAgent(
                                 retryRateLimit =
                                     index == pool.lastIndex &&
                                         retryAlone,
+                                onAttemptStart = onAttemptStart,
                                 onDelta = trackingDelta
                             )
                         } catch (poolError: ModelCallException) {
@@ -1665,16 +1702,19 @@ class AssistantAgent(
         toolSpecs: List<ToolSpec>,
         onStatus: (String) -> Unit,
         retryRateLimit: Boolean = true,
-        onDelta: (String) -> Unit
+        onAttemptStart: () -> Unit = {},
+        onDelta: (String) -> Boolean
     ): ChatResult {
         var attempt = 0
         while (true) {
             attempt++
+            // Har koshish taaza: pichli koshish ka adrishya
+            // tukda (adhura mood tag/soch) saaf.
+            onAttemptStart()
             var streamedAny = false
             try {
                 return client.streamChat(baseUrl, key, model, messages, toolSpecs) { piece ->
-                    streamedAny = true
-                    onDelta(piece)
+                    if (onDelta(piece)) streamedAny = true
                 }
             } catch (error: ModelCallException) {
                 val message = error.message ?: ""

@@ -39,6 +39,70 @@ fun cleanModelName(raw: String): String {
 }
 
 /**
+ * User ko asal me kuch dikha hai ya nahi. Sirf mood tag
+ * ([mood:...]), sirf soch wala dabba (<think>...</think>,
+ * band na ho toh aakhir tak soch hi hai) ya sirf khaali
+ * jagah aayi ho toh jawab dikha hi nahi — beech-stream
+ * quota/key galti par kata-note wala bulbula safal jawab
+ * nahi banega, galti phenki jayegi taaki backup key /
+ * dusra raasta chal sake. Adhura tag ([mood:khu, <thi)
+ * bhi abhi bulbule me roka hota hai, woh bhi adrishya
+ * hai. Asal dikha ek akshar bhi ho toh true — tab purana
+ * bartav (kata-note, fallback nahi) bilkul waisa rahega,
+ * dohra jawab kabhi nahi banta.
+ */
+fun hasVisibleText(raw: CharSequence): Boolean {
+    var rest = raw.toString()
+        .replace(
+            Regex("""\[mood:[^\]]{0,40}\]""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        .replace(
+            Regex("""(?is)<(think|thinking|reasoning)>.*?</\1>"""),
+            ""
+        )
+        .replace(
+            Regex("""(?is)<(think|thinking|reasoning)>.*$"""),
+            ""
+        )
+        .replace(
+            Regex("""(?is)\[(thinking|reasoning)\].*?\[/\1\]"""),
+            ""
+        )
+        .replace(
+            Regex("""(?is)\[(thinking|reasoning)\].*$"""),
+            ""
+        )
+    // Aakhir me adhura tag: agent use bulbule me rokta hai
+    // (mood wala 48, kone wala 16 akshar tak) — user ne
+    // woh hissa dekha hi nahi.
+    val bracket = rest.lastIndexOf('[')
+    if (bracket >= 0) {
+        val tail = rest.substring(bracket)
+        if (tail.length <= 48 && Regex(
+                """(?i)\[/?(m(o(o(d(:[^\]]*)?)?)?)?|""" +
+                    """t(h(i(n(k(i(n(g)?)?)?)?)?)?)?|""" +
+                    """r(e(a(s(o(n(i(n(g)?)?)?)?)?)?)?)?)?"""
+            ).matches(tail)
+        ) {
+            rest = rest.substring(0, bracket)
+        }
+    }
+    val angle = rest.lastIndexOf('<')
+    if (angle >= 0) {
+        val tail = rest.substring(angle)
+        if (tail.length <= 16 && Regex(
+                """(?i)</?(t(h(i(n(k(i(n(g)?)?)?)?)?)?)?|""" +
+                    """r(e(a(s(o(n(i(n(g)?)?)?)?)?)?)?)?)?"""
+            ).matches(tail)
+        ) {
+            rest = rest.substring(0, angle)
+        }
+    }
+    return rest.isNotBlank()
+}
+
+/**
  * Tool schema hamesha type:object wala object bankar
  * jayega. Bahari (MCP/plugin) schema [], "x" ya
  * {"type":"string"} ho toh teeno provider poori maang

@@ -303,18 +303,38 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** Gemini model naam ka saaf roop ("models/" aage ka
-     *  hissa aur ":free" jaisa peeche ka hissa kata hua). */
-    private fun cleanGeminiModelName(raw: String): String =
-        raw.trim().removePrefix("models/")
-            .substringBefore(':').trim()
-
-    /** Naam asal me Gemini model ka hai ya nahi. */
-    private fun isGeminiModelName(raw: String): Boolean {
-        val clean = cleanGeminiModelName(raw)
-        return clean.startsWith("gemini", ignoreCase = true) &&
-            clean.none { it.isWhitespace() }
+    /**
+     * Gemini model naam ka saaf roop — GeminiClient wali
+     * safai ka aaina: chipke quote/backtick, aage ka
+     * "models/" ya "google/" jaisa hissa, peeche ka
+     * ":free" jaisa hissa aur beech ke space kate hue.
+     * Pehle yaha sirf "models/" aur ":suffix" kat-ta tha,
+     * toh "google/gemini-…" asal call me sahi model
+     * chalta tha par quota-fallback use pehchan nahi
+     * pata tha aur chup-chaap chhote model par gir jata
+     * tha. Stored naam ko haath nahi lagta, yeh sirf
+     * pehchan/fallback ke liye saaf roop hai.
+     */
+    private fun cleanGeminiModelName(raw: String): String {
+        var result = raw.trim()
+        while (result.length >= 2 &&
+            ((result.first() == '"' && result.last() == '"') ||
+                (result.first() == '\'' && result.last() == '\'') ||
+                (result.first() == '`' && result.last() == '`'))
+        ) {
+            result = result.substring(1, result.length - 1).trim()
+        }
+        return result.removePrefix("models/")
+            .substringAfterLast('/')
+            .substringBefore(':')
+            .filterNot { it.isWhitespace() }
     }
+
+    /** Naam asal me Gemini model ka hai ya nahi —
+     *  jaanch saaf roop par hi hoti hai. */
+    private fun isGeminiModelName(raw: String): Boolean =
+        cleanGeminiModelName(raw)
+            .startsWith("gemini", ignoreCase = true)
 
     /**
      * Provider ki saari cheezein ek taale me ek saath —

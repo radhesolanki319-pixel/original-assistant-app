@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -62,6 +63,10 @@ class JennaActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
+    // Clear chat chalte waqt naya send seedha nahi chalega:
+    // woh held rahega aur clear khatm hote hi jayega, warna
+    // uske message bhi mitne wali kataar me aa jate.
+    @Volatile private var clearChatInFlight = false
     // Har naye message ki pehchan: purana (roka gaya) turn naye
     // turn ki kataar/jawab ko kabhi nahi chhuega.
     private val turnGeneration = AtomicLong(0)
@@ -1720,25 +1725,60 @@ class JennaActivity : Activity() {
          * hai, seema ke saath.
          */
         @JavascriptInterface
-        fun clearChat(): Boolean = synchronized(this@JennaActivity) {
-            if (AppLock.isLocked(this@JennaActivity)) {
-                return@synchronized false
-            }
-            try {
+        fun clearChat(): Boolean {
+            // Taala sirf pehchan/job pakadne tak: join taale
+            // ke andar hota toh turn ka finally wahi taala
+            // maangta aur join kabhi pura nahi hota. Beech
+            // me aaya send clearChatInFlight dekh kar held
+            // rahega, clear ke baad jayega.
+            val job: Job? = synchronized(this@JennaActivity) {
+                if (AppLock.isLocked(this@JennaActivity) ||
+                    clearChatInFlight
+                ) {
+                    return false
+                }
+                clearChatInFlight = true
                 turnGeneration.incrementAndGet()
-                turnJob?.cancel()
+                turnJob
+            }
+            var cleared = false
+            try {
                 try { VoiceEngine.stop() } catch (ignored: Throwable) {}
                 val app = AssistantApp.from(this@JennaActivity)
-                runBlocking {
+                // Turn rukne tak ruko — cancel par agent
+                // aadha jawab NonCancellable me save karta
+                // hai; delete pehle ho jaye toh wahi kata
+                // jawab mite chat me wapas jud jata tha.
+                // Join+delete ek hi 5-second seema me: join
+                // pura na ho toh delete hoga hi nahi aur
+                // imaandar false jayega.
+                cleared = runBlocking {
                     withTimeoutOrNull(5_000) {
+                        job?.cancelAndJoin()
                         withContext(Dispatchers.IO) {
                             app.sessions.clearCurrentChat()
                         }
                     }
                 } ?: false
             } catch (ignored: Throwable) {
-                false
+                cleared = false
+            } finally {
+                synchronized(this@JennaActivity) {
+                    clearChatInFlight = false
+                    // Join pura hua ho tabhi purana job
+                    // chhodo: seema par atka job agli clear
+                    // koshish me phir join hoga, warna uska
+                    // aadha jawab delete ke baad jud sakta tha.
+                    if (cleared && turnJob === job) {
+                        turnJob = null
+                    }
+                }
+                // Clear ke beech held hua send ab jayega;
+                // tala laga ho toh deliverHeldSend use
+                // waisa hi held rakhega.
+                try { deliverHeldSend() } catch (ignored: Throwable) {}
             }
+            return cleared
         }
 
         @JavascriptInterface
@@ -3411,7 +3451,12 @@ class JennaActivity : Activity() {
             // rahega, PIN khulte hi jayega. Attach taiyaar
             // hote-hote ya screen frame aate-aate tala lag
             // jaye toh bhi tala ke peeche kuch nahi jayega.
-            if (AppLock.isLocked(this@JennaActivity)) {
+            // Clear chat chalte waqt bhi send held rahega —
+            // clear khatm hote hi deliverHeldSend bhejega,
+            // warna naya message mitne wali kataar me jata.
+            if (AppLock.isLocked(this@JennaActivity) ||
+                clearChatInFlight
+            ) {
                 pendingHeldSend = HeldSend(
                     clean, imageBase64,
                     attachmentName, attachmentText

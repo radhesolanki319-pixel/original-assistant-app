@@ -159,7 +159,7 @@ class AnthropicClient : ModelClient {
                 BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (text.isNotEmpty() || toolBlocks.isNotEmpty()) {
+                if (hasVisibleText(text) || toolBlocks.isNotEmpty()) {
                     streamCut = true
                     break
                 }
@@ -169,7 +169,7 @@ class AnthropicClient : ModelClient {
             } ?: break
 
             if (stallGuard.stalled()) {
-                if (text.isNotEmpty() || toolBlocks.isNotEmpty()) {
+                if (hasVisibleText(text) || toolBlocks.isNotEmpty()) {
                     streamCut = true
                     break
                 }
@@ -383,7 +383,7 @@ class AnthropicClient : ModelClient {
                     // usi par dobara-koshish/wajah line chalti hai.
                     val message =
                         ProviderErrorText.extract(root.toString())
-                    if (text.isEmpty() && toolBlocks.isEmpty()) {
+                    if (!hasVisibleText(text) && toolBlocks.isEmpty()) {
                         throw ModelCallException("Server galti: $message")
                     }
                     // Asal wajah bacha rakho (sirf tool aaya
@@ -485,7 +485,7 @@ class AnthropicClient : ModelClient {
 
         if (streamTruncated) {
             toolBlocks.clear()
-            if (text.isNotEmpty()) {
+            if (hasVisibleText(text)) {
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
@@ -504,7 +504,7 @@ class AnthropicClient : ModelClient {
             finishReason == "model_context_window_exceeded") {
             val hadTools = toolBlocks.isNotEmpty()
             toolBlocks.clear()
-            if (hadTools && text.isEmpty()) {
+            if (hadTools && !hasVisibleText(text)) {
                 // Context seema par net ka dosh jhooth hoga.
                 if (finishReason ==
                     "model_context_window_exceeded"
@@ -522,7 +522,7 @@ class AnthropicClient : ModelClient {
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (text.isNotEmpty()) {
+            if (hasVisibleText(text)) {
                 // Sirf text wala jawab kata ho toh bhi note
                 // lazmi hai — warna aadha jawab pura bankar
                 // chat aur history dono me chala jata tha.
@@ -542,20 +542,20 @@ class AnthropicClient : ModelClient {
         // bana hi nahi — khaali natije par bina-tool
         // dobara koshish bhi wahi degi. Wajah saaf do.
         if (finishReason == "max_tokens" &&
-            text.isEmpty() && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty()
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
         if (finishReason == "refusal" &&
-            text.isEmpty() && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty()
         ) {
             throw ModelCallException(
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
-        if (finishReason == "refusal" && text.isNotEmpty()) {
+        if (finishReason == "refusal" && hasVisibleText(text)) {
             val note = "\n\n[Jawab yahi rok diya gaya tha — " +
                 "yeh pura jawab nahi hai.]"
             text.append(note)
@@ -566,14 +566,14 @@ class AnthropicClient : ModelClient {
         // (khaali-jawab wali dobara koshish bekaar hai);
         // aadha text ho toh note ke saath bacha rahe.
         if (finishReason == "pause_turn" &&
-            text.isEmpty() && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty()
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
         if (finishReason == "pause_turn" &&
-            text.isNotEmpty()
+            hasVisibleText(text)
         ) {
             val note = "\n\n[Jawab beech me ruk gaya tha — " +
                 "yeh pura jawab nahi hai.]"
@@ -582,7 +582,7 @@ class AnthropicClient : ModelClient {
         }
         if (finishReason ==
             "model_context_window_exceeded" &&
-            text.isEmpty() && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty()
         ) {
             throw ModelCallException(
                 "context_length_exceeded: baat bahut " +
@@ -592,7 +592,12 @@ class AnthropicClient : ModelClient {
         // Kata stream par kuch bhi na aaya ho (sirf ping/
         // kachra tukde) toh khaali "safal" jawab nahi:
         // retry/backup-key wala jaal chalega.
-        if (streamCut && text.isEmpty() && toolBlocks.isEmpty()) {
+        if (streamCut && !hasVisibleText(text) &&
+            toolBlocks.isEmpty()
+        ) {
+            serverError?.let {
+                throw ModelCallException("Server galti: $it")
+            }
             throw ModelCallException(
                 "Network galti: stream beech me kat gaya"
             )

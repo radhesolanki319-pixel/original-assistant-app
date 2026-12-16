@@ -269,7 +269,8 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
 class DeleteFileTool(private val workspace: Workspace) : Tool {
     override val name = "delete_file"
     override val description =
-        "Workspace ki ek file mitao. Folder mitana mana hai — sirf file."
+        "Workspace ki ek file mitao. Folder mitana mana hai — sirf file. " +
+            "Symlink ho toh sirf link mitega, asal file nahi."
     override val parametersJson =
         "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"," +
             "\"description\":\"Mitane wali file ka raasta\"}},\"required\":[\"path\"]}"
@@ -283,12 +284,99 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
         } else {
             path
         }
-        return "File mitana hai (wapas nahi aayegi): " + shown
+        // Dabba imaandar: link hai toh wahi dikhega jo
+        // asal me mitega — sirf link, asal file nahi.
+        return if (linkFile(path) != null) {
+            "Sirf link mitana hai (asal file achhuti " +
+                "rahegi, link wapas nahi aayega): " + shown
+        } else if (finalIsSymlink(path)) {
+            // Parent workspace ke bahar hai — yeh link
+            // hamara nahi, target toh bilkul nahi mitega.
+            "Raasta workspace ke bahar hai, mana hai: " + shown
+        } else {
+            "File mitana hai (wapas nahi aayegi): " + shown
+        }
+    }
+
+    /**
+     * Aakhri hissa symlink hai toh woh link (bina
+     * canonical kiye), warna null. Parent ka canonical
+     * raasta workspace ke andar band hona lazmi hai —
+     * link ke paar ki file kabhi nahi mitegi, sirf
+     * link khud (SkillStore wala hi niyam). Pehle
+     * resolve() canonical karke target de deta tha:
+     * dabba link.txt dikhata, mit-ti notes.txt thi.
+     */
+    private fun linkFile(path: String): File? {
+        val clean = path.trim().trimStart('/')
+        if (clean.isEmpty()) return null
+        return try {
+            val raw = File(workspace.root, clean)
+            val parent = raw.parentFile ?: return null
+            val rootPath = workspace.root.canonicalPath
+            val parentPath = parent.canonicalPath
+            if (parentPath != rootPath &&
+                !parentPath.startsWith(rootPath + File.separator)
+            ) {
+                null
+            } else if (java.nio.file.Files.isSymbolicLink(
+                    raw.toPath()
+                )
+            ) {
+                raw
+            } else {
+                null
+            }
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+
+    /** Aakhri hissa symlink hai kya (parent bandish
+     *  jaanche bina) — bahar wale link par target
+     *  mitane wale raaste par girne se rokne ke liye. */
+    private fun finalIsSymlink(path: String): Boolean {
+        val clean = path.trim().trimStart('/')
+        if (clean.isEmpty()) return false
+        return try {
+            java.nio.file.Files.isSymbolicLink(
+                File(workspace.root, clean).toPath()
+            )
+        } catch (ignored: Throwable) {
+            false
+        }
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
         if (path.isBlank()) return@withContext "path khaali hai — kaunsi file mitau?"
+        // Symlink pehle: toota link bhi yahi mitega
+        // (resolve use "hai hi nahi" kehta tha), aur
+        // sahi link ka target achhuta rahega. Taale ke
+        // andar dobara jaanch — beech me raasta badal
+        // gaya ho toh kuch nahi mitayenge.
+        if (linkFile(path) != null) {
+            return@withContext synchronized(WorkspaceFileLock.lock) {
+                try {
+                    val link = linkFile(path)
+                    when {
+                        link == null ->
+                            "Link nahi mita (raasta badal gaya): $path"
+                        link.delete() ->
+                            "Sirf link mita diya: $path " +
+                                "(asal file achhuti hai)"
+                        else -> "Link nahi mita: $path"
+                    }
+                } catch (error: Throwable) {
+                    "Link nahi mita paya: " + CrashRecorder.cleanMessage(error.message).ifBlank { error.javaClass.simpleName }
+                }
+            }
+        }
+        // Link hai par parent bandish ke bahar — target
+        // mitane wale raaste par kabhi nahi girenge.
+        if (finalIsSymlink(path)) {
+            return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
+        }
         val file = workspace.resolve(path)
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: $path"
         if (!file.exists()) return@withContext "File hai hi nahi: $path"
