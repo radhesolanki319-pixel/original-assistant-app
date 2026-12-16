@@ -49,7 +49,8 @@ data class ProviderSnapshot(
 
 class SettingsStore(context: Context) {
 
-    private val prefs = context.applicationContext
+    private val appContext = context.applicationContext
+    private val prefs = appContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val vault = KeyVault(context)
 
@@ -969,16 +970,72 @@ class SettingsStore(context: Context) {
      * commit se pakka — fail ho toh purani haalat lautegi,
      * jhootha bhara dil nahi dikhega.
      */
-    fun feedLikes(): List<String> = try {
-        val arr = JSONArray(
-            prefs.getString(KEY_FEED_LIKES, "[]") ?: "[]"
-        )
-        (0 until arr.length()).mapNotNull { i ->
-            arr.optString(i).takeIf { it.isNotBlank() }
+    /**
+     * Prefs me rakhi JSON suchi; null = hai par kharab.
+     * Pehle kharab suchi khaali mani jati thi aur pehla
+     * badlav purani suchi bina khabar kuchal deta tha
+     * (goals/cron wala hi jaal, §270-271). Ab kharab
+     * suchi par bell khabar (throttled) aur badlav se
+     * pehle kachcha text alag kunji me kinare rakha
+     * jata hai; kinare na rakhe toh badlav mana.
+     */
+    private fun jsonArrayOrNull(key: String): JSONArray? = try {
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        if (raw.isBlank()) JSONArray() else JSONArray(raw)
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    private fun corruptBell(
+        throttleKey: String,
+        title: String,
+        body: String
+    ) {
+        try {
+            NewsStore.addThrottled(
+                appContext, throttleKey, "🔔", title, body
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Kharab suchi ka kachcha text kinare rakho. */
+    private fun quarantinePrefsJson(
+        key: String,
+        corruptKey: String
+    ): Boolean = try {
+        if (jsonArrayOrNull(key) != null) {
+            true
+        } else {
+            val raw = prefs.all[key]?.toString()
+            raw == null || prefs.edit()
+                .putString(corruptKey, raw.take(1_000_000))
+                .commit()
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        false
     }
+
+    private fun feedLikesOrNull(): List<String>? = try {
+        jsonArrayOrNull(KEY_FEED_LIKES)?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optString(i).takeIf { it.isNotBlank() }
+            }
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    fun feedLikes(): List<String> =
+        feedLikesOrNull() ?: run {
+            corruptBell(
+                "feed_likes_quarantined",
+                "Feed ke dilon ki suchi kharab thi",
+                "Purane dil ab Feed me nahi dikhenge. " +
+                    "Card par dobara dil lagao."
+            )
+            emptyList()
+        }
 
     /** Dil badlo; natija taaza suchi, fail par null.
      *  Padh-badal-likh ek hi taale me — do dabav ek saath
@@ -988,14 +1045,32 @@ class SettingsStore(context: Context) {
 
     private fun toggleFeedLikeLocked(
         key: String
-    ): List<String>? = try {
+    ): List<String>? {
+        return try {
         val clean = key.trim().take(600)
         if (clean.isBlank() ||
             SecretGuard.looksSecret(clean)
         ) {
             null
         } else {
-            val now = feedLikes().toMutableList()
+            val loaded = feedLikesOrNull()
+            if (loaded == null &&
+                !quarantinePrefsJson(
+                    KEY_FEED_LIKES, KEY_FEED_LIKES_CORRUPT
+                )
+            ) {
+                return null
+            }
+            if (loaded == null) {
+                corruptBell(
+                    "feed_likes_quarantined",
+                    "Feed ke dilon ki suchi kharab thi",
+                    "Purani suchi kinare rakh di hai, " +
+                        "isliye purane dil ab Feed me nahi " +
+                        "dikhenge. Card par dobara dil lagao."
+                )
+            }
+            val now = (loaded ?: emptyList()).toMutableList()
             if (!now.remove(clean)) now.add(clean)
             val kept = now.takeLast(200)
             val arr = JSONArray()
@@ -1009,8 +1084,9 @@ class SettingsStore(context: Context) {
                 null
             }
         }
-    } catch (ignored: Throwable) {
-        null
+        } catch (ignored: Throwable) {
+            null
+        }
     }
 
     /**
@@ -1020,19 +1096,31 @@ class SettingsStore(context: Context) {
      * dikhte the. Likhna commit se pakka; fail par card
      * bhi nahi banega (jhootha "keep it here" nahi).
      */
-    fun librarySpaces(): List<Pair<String, String>> = try {
-        val arr = JSONArray(
-            prefs.getString(KEY_LIBRARY_SPACES, "[]") ?: "[]"
-        )
-        (0 until arr.length()).mapNotNull { i ->
-            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-            val name = obj.optString("name").trim()
-            val colour = obj.optString("colour").trim()
-            if (name.isBlank()) null else name to colour
+    private fun librarySpacesOrNull():
+        List<Pair<String, String>>? = try {
+        jsonArrayOrNull(KEY_LIBRARY_SPACES)?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i)
+                    ?: return@mapNotNull null
+                val name = obj.optString("name").trim()
+                val colour = obj.optString("colour").trim()
+                if (name.isBlank()) null else name to colour
+            }
         }
     } catch (ignored: Throwable) {
-        emptyList()
+        null
     }
+
+    fun librarySpaces(): List<Pair<String, String>> =
+        librarySpacesOrNull() ?: run {
+            corruptBell(
+                "library_spaces_quarantined",
+                "Library Spaces ki suchi kharab thi",
+                "Purane Space ab Library me nahi " +
+                    "dikhenge. Space dobara banao."
+            )
+            emptyList()
+        }
 
     /** Naya Space; dohra naam / kharab naam par false.
      *  Padh-badal-likh ek hi taale me. */
@@ -1043,22 +1131,42 @@ class SettingsStore(context: Context) {
 
     private fun addLibrarySpaceLocked(
         name: String, colour: String
-    ): Boolean = try {
+    ): Boolean {
+        return try {
             val clean = name.replace(Regex("\\s+"), " ")
                 .trim().take(40)
             val cleanColour = colour.trim()
+            val loaded = librarySpacesOrNull()
+            if (loaded == null &&
+                !quarantinePrefsJson(
+                    KEY_LIBRARY_SPACES,
+                    KEY_LIBRARY_SPACES_CORRUPT
+                )
+            ) {
+                return false
+            }
+            if (loaded == null) {
+                corruptBell(
+                    "library_spaces_quarantined",
+                    "Library Spaces ki suchi kharab thi",
+                    "Purani suchi kinare rakh di hai, " +
+                        "isliye purane Space ab Library me " +
+                        "nahi dikhenge. Space dobara banao."
+                )
+            }
+            val existing = loaded ?: emptyList()
             if (clean.isBlank() ||
                 cleanColour !in SPACE_COLOURS ||
                 SecretGuard.looksSecret(clean) ||
-                librarySpaces().any {
+                existing.any {
                     it.first.equals(clean, ignoreCase = true)
                 } ||
-                librarySpaces().size >= 50
+                existing.size >= 50
             ) {
                 false
             } else {
                 val arr = JSONArray()
-                for ((n, c) in librarySpaces()) {
+                for ((n, c) in existing) {
                     arr.put(
                         JSONObject().put("name", n)
                             .put("colour", c)
@@ -1075,6 +1183,7 @@ class SettingsStore(context: Context) {
         } catch (ignored: Throwable) {
             false
         }
+    }
 
     /** Bolne ki raftaar (Voice page slider, 0.5x-1.5x). */
     var voiceSpeed: Float
@@ -1752,7 +1861,11 @@ class SettingsStore(context: Context) {
         private const val KEY_SURPRISE_OPENED_AT =
             "surprise_opened_at"
         private const val KEY_FEED_LIKES = "feed_likes"
+        private const val KEY_FEED_LIKES_CORRUPT =
+            "feed_likes.corrupt"
         private const val KEY_LIBRARY_SPACES = "library_spaces"
+        private const val KEY_LIBRARY_SPACES_CORRUPT =
+            "library_spaces.corrupt"
         private val SPACE_COLOURS =
             setOf("pvblue", "pvgreen", "pvwarm", "pvpurple")
         private const val KEY_VOICE_STYLE = "voice_style"

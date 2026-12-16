@@ -176,6 +176,34 @@ class SkillStore(context: Context) {
         }
     }
 
+    /**
+     * Symlink ki wajah se na padhi jaane wali skill ke
+     * naam; null = skills folder hi symlink hai. Pehle
+     * aisi skill suchi se chup-chaap gayab hoti thi aur
+     * skill_list "koi skill nahi" bol sakta tha
+     * (plugin_list wala hi niyam). Badlav par data
+     * nahi mit-ta (save symlink par rukta hai, hatana
+     * anumati se sirf link mitata hai), isliye sirf
+     * list imaandar hai, bell/quarantine nahi.
+     */
+    fun unreadableNames(): List<String>? = try {
+        if (isSymlink(dir)) {
+            null
+        } else {
+            (dir.listFiles() ?: emptyArray())
+                .filter { folder ->
+                    isSymlink(folder) ||
+                        (folder.isDirectory &&
+                            isSymlink(File(folder, "SKILL.md")))
+                }
+                .map { it.name }
+                .sorted()
+                .take(200)
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
     /** Ek skill ka poora tareeka, seema ke andar. Na mile toh null. */
     fun read(name: String): String? {
         val clean = name.trim().lowercase()

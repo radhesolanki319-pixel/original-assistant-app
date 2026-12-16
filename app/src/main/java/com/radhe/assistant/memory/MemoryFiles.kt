@@ -22,8 +22,10 @@ import java.io.File
  */
 class MemoryFiles(context: Context) {
 
+    private val appContext = context.applicationContext
+
     private val dir: File by lazy {
-        File(context.applicationContext.filesDir, "memory").apply {
+        File(appContext.filesDir, "memory").apply {
             try {
                 if (!exists()) mkdirs()
             } catch (ignored: Throwable) {
@@ -106,12 +108,31 @@ class MemoryFiles(context: Context) {
                     "yaad wala folder sahi nahi hai, " +
                     "kuch badla nahi gaya."
             }
-            if (StoreGuard.isSymlink(file) &&
-                !StoreGuard.quarantine(file)
-            ) {
-                return@synchronized "Yaad me nahi rakh paya: " +
-                    "yaad wali file sahi nahi hai, " +
-                    "kuch badla nahi gaya."
+            if (StoreGuard.isSymlink(file)) {
+                if (!StoreGuard.quarantine(file)) {
+                    return@synchronized "Yaad me nahi rakh paya: " +
+                        "yaad wali file sahi nahi hai, " +
+                        "kuch badla nahi gaya."
+                }
+                // Link kinare gaya, taazi yaad shuru hogi —
+                // purani yaad suchi se gayab lagegi, isliye
+                // bell khabar (goals/cron wala hi tareeka,
+                // §270-271). Pehle yeh chup-chaap hota tha.
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            appContext,
+                            "memory_store_quarantined",
+                            "🔔",
+                            "Yaad wali file sahi nahi thi",
+                            "Purani yaad wali file kinare " +
+                                "rakh di hai, isliye purani " +
+                                "baatein ab yaad me nahi " +
+                                "dikhenge. Zaroori baat " +
+                                "dobara bata do."
+                        )
+                } catch (ignored: Throwable) {
+                }
             }
             val existing = if (file.exists()) {
                 // Aakhri hissa hi bachta hai (64k seema) —

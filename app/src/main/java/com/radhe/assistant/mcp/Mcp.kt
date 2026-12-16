@@ -118,6 +118,10 @@ object McpStore {
      * mit jate the (token tijori me atke rehte). Ab kharab
      * file kinare (.corrupt-) jati hai; kinare na rakhe toh
      * null = badlav mana, file/token waisi ke waisi.
+     * Kinare rakhte hi bell me imaandar khabar (goals/cron
+     * wala hi tareeka, §270-271) — pehle pehla badlav purane
+     * server bina khabar suchi se gayab kar deta tha.
+     * Shade me nahi, woh faisla pending hai.
      */
     @Synchronized
     fun loadForChange(context: Context): List<McpServer>? =
@@ -125,14 +129,31 @@ object McpStore {
             ?: if (!StoreGuard.isSymlink(dir(context)) &&
                 StoreGuard.quarantine(file(context))
             ) {
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            context,
+                            "mcp_store_quarantined",
+                            "🔔",
+                            "MCP serveron ki suchi kharab thi",
+                            "Purani suchi kinare rakh di hai, " +
+                                "isliye purane MCP server ab " +
+                                "suchi me nahi dikhenge. Chat " +
+                                "me server dobara jodo."
+                        )
+                } catch (ignored: Throwable) {
+                }
                 emptyList()
             } else {
                 null
             }
 
-    /** Null = file hai par kharab/na-padh-sakne wali. */
+    /** Null = file hai par kharab/na-padh-sakne wali —
+     *  mcp_list ispar "koi server nahi" ka jhooth nahi
+     *  bolega (goal_list wala hi niyam). Khaali suchi
+     *  asal haalat hai. */
     @Synchronized
-    private fun loadOrNull(context: Context): List<McpServer>? = try {
+    fun loadOrNull(context: Context): List<McpServer>? = try {
         val f = file(context)
         if (symlinkRaasta(context)) {
             null
@@ -904,7 +925,12 @@ class McpListTool(context: Context) : Tool {
     override val parametersJson = "{\"type\":\"object\",\"properties\":{}}"
 
     override suspend fun run(argsJson: String): String {
-        val servers = McpStore.load(appContext)
+        // Kharab suchi "koi server nahi" nahi hai — pehle
+        // load() khaali dekar wahi jhooth bolta tha.
+        val servers = McpStore.loadOrNull(appContext)
+            ?: return "MCP serveron ki suchi kharab hai — " +
+                "purane server padhe nahi ja rahe. Backup se " +
+                "wapas lao ya server dobara jodo."
         if (servers.isEmpty()) return "Koi MCP server nahi juda hai."
         return servers.joinToString("\n") { s ->
             "${s.name} (${s.url}) — ${s.tools.size} tools: " +
@@ -930,8 +956,16 @@ class McpRemoveTool(context: Context) : Tool {
         val name = McpStore.sanitize(
             ToolArgs.string(ToolArgs.parse(argsJson), "name")
         )
-        val server = McpStore.load(appContext)
-            .firstOrNull { it.name == name }
+        // Kharab suchi par dabba "server nahi hai" ka
+        // jhooth nahi bolega — haan ka matlab purani
+        // suchi kinare jana hai, woh saaf dikhe.
+        val servers = McpStore.loadOrNull(appContext)
+            ?: return "MCP serveron ki suchi kharab hai — " +
+                "purane server padhe nahi ja rahe. Haan " +
+                "bolne par kharab suchi kinare rakh di " +
+                "jayegi aur purane server suchi se hat " +
+                "jayenge."
+        val server = servers.firstOrNull { it.name == name }
         return if (server == null) {
             "'$name' naam ka MCP server suchi me nahi hai."
         } else {
@@ -995,8 +1029,14 @@ class McpRefreshTool(context: Context) : Tool {
         val name = McpStore.sanitize(
             ToolArgs.string(ToolArgs.parse(argsJson), "name")
         )
-        val server = McpStore.load(appContext)
-            .firstOrNull { it.name == name }
+        // Kharab suchi par dabba "server nahi hai" ka
+        // jhooth nahi bolega (hatane wala hi niyam).
+        val servers = McpStore.loadOrNull(appContext)
+            ?: return "MCP serveron ki suchi kharab hai — " +
+                "purane server padhe nahi ja rahe, taaza " +
+                "suchi nahi aa payegi. Pehle server " +
+                "dobara jodo ya backup se wapas lao."
+        val server = servers.firstOrNull { it.name == name }
         return if (server == null) {
             "'$name' naam ka MCP server suchi me nahi hai."
         } else {

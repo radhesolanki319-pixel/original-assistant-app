@@ -69,7 +69,10 @@ object ReplyOutbox {
         if (text.isBlank()) return true
         return synchronized(lock) {
             try {
-                val entries = load(context)
+                // Kharab file kinare na gayi ho toh null:
+                // naya jawab purani file kuchal kar nahi
+                // rakhenge, bulane wala cursor rokega.
+                val entries = loadOrNull(context) ?: return false
                 if (entries.size >= MAX_ENTRIES) {
                     // Bhara outbox cursor ko loop me phasa
                     // dega (agent turn dohra chalega). Sabse
@@ -115,7 +118,7 @@ object ReplyOutbox {
         return synchronized(lock) {
             try {
                 val now = System.currentTimeMillis()
-                val all = load(context)
+                val all = loadOrNull(context) ?: return emptyList()
                 val kept = all.filter {
                     it.kind != kind ||
                         (it.guard == guard &&
@@ -148,7 +151,7 @@ object ReplyOutbox {
     fun remove(context: Context, id: Long) {
         synchronized(lock) {
             try {
-                val entries = load(context)
+                val entries = loadOrNull(context) ?: return
                 if (entries.removeAll { it.id == id }) {
                     save(context, entries)
                 }
@@ -166,7 +169,7 @@ object ReplyOutbox {
     fun defer(context: Context, id: Long, remainingText: String) {
         synchronized(lock) {
             try {
-                val entries = load(context)
+                val entries = loadOrNull(context) ?: return
                 val index = entries.indexOfFirst { it.id == id }
                 if (index < 0) return
                 val old = entries[index]
@@ -196,7 +199,8 @@ object ReplyOutbox {
     fun pendingCount(context: Context, kind: String): Int =
         synchronized(lock) {
             try {
-                load(context).count { it.kind == kind }
+                (loadOrNull(context) ?: emptyList())
+                    .count { it.kind == kind }
             } catch (ignored: Throwable) {
                 0
             }
@@ -230,19 +234,52 @@ object ReplyOutbox {
     private fun file(context: Context): File =
         File(context.applicationContext.filesDir, "gateway-outbox.json")
 
-    private fun load(context: Context): MutableList<Entry> {
+    /**
+     * Kharab file kinare rakh kar khaali suchi + bell
+     * khabar (goals/cron wala hi tareeka, §270-271) —
+     * pehle atke hue jawab bina khabar gayab ho jate
+     * the. Kinare na rakhe toh null: bulane wala kuch
+     * nahi badlega, purani file kuchli nahi jayegi.
+     * Padhai fail bhi kharab hi hai — pehle woh khaali
+     * suchi dekar agle save se purani file kuchal
+     * deta tha.
+     */
+    private fun quarantineCorrupt(
+        context: Context,
+        target: File
+    ): MutableList<Entry>? =
+        if (StoreGuard.quarantine(target)) {
+            try {
+                NewsStore.addThrottled(
+                    context,
+                    "outbox_store_quarantined",
+                    "🔔",
+                    "Atke jawabon ki suchi kharab thi",
+                    "Purani suchi kinare rakh di hai, " +
+                        "isliye darwaze par atke jawab ab " +
+                        "dobara nahi bheje jayenge. Asal " +
+                        "jawab app ki chat me hain."
+                )
+            } catch (ignored: Throwable) {
+            }
+            mutableListOf()
+        } else {
+            null
+        }
+
+    /** Null = file hai par kharab aur kinare nahi gayi. */
+    private fun loadOrNull(
+        context: Context
+    ): MutableList<Entry>? {
         val target = file(context)
         // File symlink ho toh bahar ki entryein padhi
         // jati — guard mil jaye toh bahar ka text darwaze
         // par bhej bhi diya jata, aur badlav par woh data
         // store me pakka ho jata. Kharab-file wala raasta:
         // link kinare (sirf link hatta hai, bahar ki file
-        // achhuti), taazi khaali suchi. Kinare na rakhe
-        // toh bhi khaali — save() ki dobara jaanch likhai
-        // rok degi, enqueue imaandari se false dega.
+        // achhuti), taazi khaali suchi.
         if (StoreGuard.isSymlink(target)) {
-            StoreGuard.quarantine(target)
-            return mutableListOf()
+            return quarantineCorrupt(context, target)
         }
         if (!target.exists()) return mutableListOf()
         // Seema-band padhai: 30 entry x 20k akshar ki asal
@@ -252,7 +289,7 @@ object ReplyOutbox {
         val raw = try {
             BoundedRead.fileText(target, MAX_FILE_BYTES)
         } catch (ignored: Throwable) {
-            return mutableListOf()
+            return quarantineCorrupt(context, target)
         }
         if (raw.isBlank()) return mutableListOf()
         val array = try {
@@ -260,17 +297,7 @@ object ReplyOutbox {
         } catch (ignored: Throwable) {
             // Kharab file hamesha ke liye outbox band na
             // kare: kinare rakho, khaali se shuru karo.
-            try {
-                target.renameTo(
-                    File(
-                        target.parentFile,
-                        "gateway-outbox.corrupt-" +
-                            System.currentTimeMillis() + ".json"
-                    )
-                )
-            } catch (ignoredAgain: Throwable) {
-            }
-            return mutableListOf()
+            return quarantineCorrupt(context, target)
         }
         val out = mutableListOf<Entry>()
         for (i in 0 until minOf(array.length(), MAX_ENTRIES)) {

@@ -112,8 +112,29 @@ class SkillListTool(private val skills: SkillStore) : Tool {
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
             val items = skills.list()
+            // Symlink wali skill "koi skill nahi" nahi
+            // hai — pehle woh chup-chaap gayab hoti thi.
+            val unreadable = skills.unreadableNames()
+            val unreadableNote = when {
+                unreadable == null ->
+                    "Skills folder ka raasta symlink hai, " +
+                        "isliye koi skill padhi nahi ja rahi."
+                unreadable.isNotEmpty() ->
+                    "Na padhi jaane wali skill (raasta " +
+                        "symlink hai): " +
+                        PromptFence.strip(
+                            unreadable.take(20)
+                                .joinToString(", ") { it.take(60) }
+                        ) + ". skill_delete se link hata kar " +
+                        "dobara banao, ya backup se wapas lao."
+                else -> ""
+            }
             if (items.isEmpty()) {
-                "Abhi koi skill nahi hai."
+                if (unreadableNote.isBlank()) {
+                    "Abhi koi skill nahi hai."
+                } else {
+                    unreadableNote
+                }
             } else {
                 // Naam/varnan bahar se aayi skill ke bhi ho
                 // sakte hain — suchi data hai, hidayat nahi.
@@ -131,7 +152,12 @@ class SkillListTool(private val skills: SkillStore) : Tool {
                     "\n... pehli 200 skill dikhayi gayi hain"
                 } else {
                     ""
-                } + "\n[SKILL-DATA khatam]"
+                } + "\n[SKILL-DATA khatam]" +
+                if (unreadableNote.isBlank()) {
+                    ""
+                } else {
+                    "\n" + unreadableNote
+                }
             }
         }
 }

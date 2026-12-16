@@ -42,9 +42,10 @@ import java.util.concurrent.TimeUnit
  *   (cron/Telegram/Discord/Slack) handler na hone se apne
  *   aap mana. Bina dekhe bahari call kabhi nahi.
  * - Seema: 10 plugin, plugin par 10 tools, prompt hissa
- *   seema-band. Toota plugin chup-chaap chhod diya jata hai,
- *   app kabhi nahi girti. Startup par kuch nahi padha jata —
- *   suchi pehle message par banti hai.
+ *   seema-band. Toota plugin load nahi hota, par
+ *   plugin_list me uska naam asal haal ke saath dikhta
+ *   hai; app kabhi nahi girti. Startup par kuch nahi
+ *   padha jata — suchi pehle message par banti hai.
  * - Symlink ke paar kabhi nahi: plugins folder, plugin
  *   folder ya plugin.json symlink ho toh bahar ka plugin
  *   na padha jayega, na bahar likha/mitaya jayega — hatane
@@ -82,16 +83,36 @@ object PluginStore {
         File(context.applicationContext.filesDir, "plugins")
 
     /** Saare sahi plugin — toote wale chhod diye jate hain. */
-    fun list(context: Context): List<PluginSpec> {
+    fun list(context: Context): List<PluginSpec> =
+        listResult(context).plugins
+
+    /**
+     * Suchi ka asal haal: sahi plugin + toote folder ke
+     * naam. Pehle toota plugin.json chup-chaap chhod
+     * diya jata tha — sirf wahi plugin ho toh
+     * plugin_list "koi plugin nahi juda" ka jhooth
+     * bolta tha. Badlav par data nahi mit-ta (toote
+     * folder par install rukta hai, hatana anumati se
+     * hai), isliye yaha sirf list imaandar hai, bell/
+     * quarantine nahi. Khaali folder (plugin.json hi
+     * nahi) toota nahi mana jata.
+     */
+    data class ListResult(
+        val plugins: List<PluginSpec>,
+        val broken: List<String>,
+        val rootSymlink: Boolean
+    )
+
+    fun listResult(context: Context): ListResult {
         return try {
         val root = dir(context)
         // Root hi symlink ho toh saare plugin bahar ke
         // honge — ek bhi nahi padhenge.
-        if (isSymlink(root)) return emptyList()
+        if (isSymlink(root)) {
+            return ListResult(emptyList(), emptyList(), true)
+        }
         val folders = root.listFiles { file ->
-            // Symlink folder ke paar ka plugin.json nahi
-            // padhna — woh plugins folder ke bahar hai.
-            file.isDirectory && !isSymlink(file)
+            file.isDirectory || isSymlink(file)
         }
             ?.sortedBy { it.name }
             .orEmpty()
@@ -99,23 +120,39 @@ object PluginStore {
         // pehle toote/khaali folder pehli 10 jagah kha jate
         // the aur sahi plugin kabhi load hi nahi hota tha.
         // Scan seema-band (100) taaki bheed thread na phasaye.
-        folders.take(MAX_SCAN_FOLDERS).mapNotNull { folder ->
+        val broken = mutableListOf<String>()
+        val plugins = folders.take(MAX_SCAN_FOLDERS)
+            .mapNotNull { folder ->
+            // Symlink folder ke paar ka plugin.json nahi
+            // padhna — woh plugins folder ke bahar hai.
+            // Aisa folder toota mana jayega, chup nahi.
+            if (isSymlink(folder)) {
+                broken.add(folder.name)
+                return@mapNotNull null
+            }
+            val specFile = File(folder, "plugin.json")
+            if (!specFile.exists()) {
+                return@mapNotNull null
+            }
             try {
-                val specFile = File(folder, "plugin.json")
                 // plugin.json symlink ho toh bahar ki file
                 // padhna mana hai.
                 // Badi file memory me laane se pehle hi mana —
                 // parse ki 64k seema padhne ke baad lagti thi.
-                if (isSymlink(specFile) ||
+                val spec = if (isSymlink(specFile) ||
                     specFile.length() > 262_144L
                 ) null
                 else parse(BoundedRead.fileText(specFile, 262_144))
+                if (spec == null) broken.add(folder.name)
+                spec
             } catch (ignored: Throwable) {
+                broken.add(folder.name)
                 null
             }
         }.distinctBy { it.name }.take(MAX_PLUGINS)
+        ListResult(plugins, broken, false)
         } catch (ignored: Throwable) {
-            emptyList()
+            ListResult(emptyList(), emptyList(), false)
         }
     }
 
@@ -489,11 +526,32 @@ class PluginListTool(context: Context) : Tool {
         "{\"type\":\"object\",\"properties\":{}}"
 
     override suspend fun run(argsJson: String): String {
-        val plugins = PluginStore.list(appContext)
+        val result = PluginStore.listResult(appContext)
+        val plugins = result.plugins
+        // Toota plugin "koi plugin nahi" nahi hai — pehle
+        // woh chup-chaap chhod kar wahi jhooth bolta tha.
+        val brokenNote = when {
+            result.rootSymlink ->
+                "Plugins folder ka raasta symlink hai, isliye " +
+                    "koi plugin padha nahi ja raha."
+            result.broken.isNotEmpty() ->
+                "Toote plugin (plugin.json kharab hai, load " +
+                    "nahi hue): " +
+                    PromptFence.strip(
+                        result.broken.take(20)
+                            .joinToString(", ") { it.take(60) }
+                    ) + ". plugin_remove se hata kar dobara " +
+                    "jodo, ya backup se wapas lao."
+            else -> ""
+        }
         if (plugins.isEmpty()) {
-            return "Abhi koi plugin nahi juda hai. plugin_install " +
-                "se kisi https plugin.json ka pata dekar jod " +
-                "sakte ho (user ki anumati lagegi)."
+            return if (brokenNote.isBlank()) {
+                "Abhi koi plugin nahi juda hai. plugin_install " +
+                    "se kisi https plugin.json ka pata dekar jod " +
+                    "sakte ho (user ki anumati lagegi)."
+            } else {
+                brokenNote
+            }
         }
         // Plugin ka naam/varnan bahari data hai — bandhi me,
         // warna andar ka nishan jhootha ant bana sakta tha.
@@ -501,7 +559,8 @@ class PluginListTool(context: Context) : Tool {
             PromptFence.strip(plugins.joinToString("\n") { plugin ->
                 "- ${plugin.name}: ${plugin.description} " +
                     "(tools: ${plugin.tools.joinToString { it.tool }})"
-            }) + "\n[PLUGIN-DATA khatam]"
+            }) + "\n[PLUGIN-DATA khatam]" +
+            if (brokenNote.isBlank()) "" else "\n" + brokenNote
     }
 }
 

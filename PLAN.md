@@ -12356,3 +12356,88 @@ todo/usage file par bell + list asal haal,
 Jobs screen kharab-suchi line. Yeh §257-§271
 fix agle bade build me jayenge; push/APK main
 agent ki haan se.
+
+## 272. BOARD kharab-suchi line + baaki store chup nahi (2026-12-17 00:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye (§271 bache point + wahi jaal baaki
+store par).
+
+- **BOARD screen kharab suchi (§271 bacha
+  point):** KanbanActivity load() padhti thi —
+  kharab kanban.json khaali board ban jata tha,
+  purane card bina khabar chhupe. Ab loadOrNull,
+  Jobs screen wale andaaz me imaandar status
+  line (backup se lao ya dobara lagao; naya card
+  lagte hi kharab suchi kinare jayegi, pehle se
+  saaf likha). Sirf screen kholne se quarantine/
+  bell nahi — badlav par hi, Jobs jaisa.
+- **MCP kharab servers.json:** mcp_list "koi
+  server nahi" jhooth bolta tha, pehla badlav
+  bina bell purane server gayab karta tha. Ab
+  quarantine par bell (throttled), mcp_list aur
+  remove/refresh dabbe asal haal.
+- **Plugin toota plugin.json:** chup-chaap chhod
+  diya jata tha; sirf wahi ho toh plugin_list
+  "koi plugin nahi" bolta tha. Ab toote folder
+  ke naam + root-symlink haal list me. Bell/
+  quarantine nahi — badlav data nahi mitata.
+- **Gateway outbox kharab:** atke jawab bina
+  khabar gayab; padhai fail par khaali suchi
+  agle save se purani file kuchal deti thi. Ab
+  quarantine+bell; kinare na jaye toh enqueue/
+  due/remove/defer kuch nahi badalte.
+- **Prefs JSON (feed likes + library spaces):**
+  kharab JSON khaali mana jata, pehla toggle/add
+  purani suchi kuchal deta tha. Ab bell
+  throttled, badlav se pehle kachcha text
+  .corrupt kunji me kinare; na rakhe toh badlav
+  mana. UI screen ab bhi khaali dikhegi, bell
+  turant (HTML contract nahi badla).
+- **Yaad/skill symlink:** symlink yaad-file
+  quarantine bina khabar hota tha — ab bell.
+  Symlink skill suchi se chup gayab hoti thi —
+  skill_list ab na-padhi skill ke naam/root
+  haal batata hai (bell nahi, data nahi mit-ta).
+- Bug nahi mila: news.json pehle se corrupt
+  flag+UI line, session export/import imaandar
+  mana, checkpoints/backup-list parse-store
+  nahi, feed.json regenerable cache (design).
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + ListenableFuture
+stub sirf jaanch ke liye) compile — exit 0,
+error 0, 987 classes, sirf purani warnings
+(main agent ne poora tree dobara compile karke
+sabit kiya). Saaf key grep: 0 hits.
+git diff --check saaf.
+Bache audit point (agle run ke liye): Goals UI
+screen kharab goals par khaali, element-level
+kharab entry chup (jaan-bujh kar pattern),
+session Room DB kharab par Android default
+handler chup-chaap mita sakta hai (design
+faisla), web/file/browser/cron-list/kanban/
+mcp-list tool natije bandhi me nahi (bada
+badlav, faisla), cron claim ke baad process
+maut par khabar (design), .old-restore
+recovery (design), workspace restore merge
+hai exact replace nahi (design), clipboard
+scrub (user faisla), signing chaabi public
+repo (user faisla), screen session+overlay
+(user faisla + phone proof), Library
+delete/rename (user faisla), notification
+shade me cron/proactive asal text (user
+faisla), OPENAI/ANTHROPIC khaali url/model
+par login alternate (design), query/fragment
+wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — kharab kanban par BOARD imaandar
+line, kharab MCP/plugin/outbox/likes/spaces/
+yaad/skill par bell ya list asal haal. Yeh
+§257-§272 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

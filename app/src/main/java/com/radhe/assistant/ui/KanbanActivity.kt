@@ -131,7 +131,27 @@ class KanbanActivity : Activity() {
 
     private fun refresh() {
         listBox.removeAllViews()
-        val cards = KanbanStore.load(this)
+        // Kharab suchi khaali board nahi hai — pehle
+        // load() khaali dekar screen "Board khaali hai"
+        // dikhati thi aur purane card chhupe rehte the
+        // (Jobs screen / kanban_list wala hi niyam, §271
+        // me yeh screen bachi thi). Neeche se naya card
+        // lagane par kharab file kinare jayegi aur bell
+        // khabar degi.
+        val cards = KanbanStore.loadOrNull(this)
+        if (cards == null) {
+            listBox.addView(TextView(this).apply {
+                text = "Board ki suchi kharab hai — purane " +
+                    "card padhe nahi ja rahe. Backup se " +
+                    "wapas lao, ya neeche se card dobara " +
+                    "lagao; naya card lagte hi kharab suchi " +
+                    "kinare rakh di jayegi aur purane card " +
+                    "board par nahi dikhenge."
+                textSize = 14f
+                setTextColor(Theme.textMuted)
+            })
+            return
+        }
         if (cards.isEmpty()) {
             listBox.addView(TextView(this).apply {
                 text = "Board khaali hai. Neeche se card lagao, ya " +
