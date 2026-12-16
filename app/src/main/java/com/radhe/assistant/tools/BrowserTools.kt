@@ -344,38 +344,39 @@ private fun currentPageHost(): String =
  * host par chala jaye toh purani haan wahan nahi chalegi
  * — pehle click/type naye host par bina nayi anumati ho
  * jata tha, jabki user ne haan purane page ko di thi.
- * Summary ke samay host bandh liya jata hai; run() me
- * host badla ho (ya summary hua hi na ho) toh kaam rukta
- * hai aur nayi anumati lagti hai. Ek baar istemal ke
- * baad bandhan khatam — agli haan taaza bandhegi.
+ * Taiyaari ke samay host + args ka nishan
+ * PreparedApproval ke token me bandh jata hai;
+ * runPrepared me host badla ho (ya token hi na ho) toh
+ * kaam rukta hai aur nayi anumati lagti hai.
+ *
+ * Pin pehle tool ke saajhe field me tha: taiyaari anumati
+ * kataar (gate mutex) se PEHLE hoti hai, isliye chat ka
+ * dabba khula rehte MCP/subagent ki dusri taiyaari wahi
+ * field badal sakti thi — browser_read/back/close ke
+ * args khaali {} ek jaise hain, isliye pehli haan dusri
+ * taiyaari ke host par lag sakti thi (dabbe me dikha
+ * host aur chala host alag), aur pehli na/kataav ki
+ * safai dusri taiyaari ka pin mita deti thi. Token har
+ * taiyaari ka apna hai — saajha haal hi nahi, isliye
+ * discardPrepared ki bhi zaroorat nahi. Host me nayi
+ * line hoti hi nahi, isliye pehli nayi line hi alag
+ * karne ka nishan hai.
  */
-private class HostPin {
-    @Volatile
-    private var pinned: Pair<String, Int>? = null
+private fun hostApprovalToken(
+    argsJson: String,
+    host: String
+): String = host + "\n" + argsJson.hashCode()
 
-    // Args ka nishan bhi bandha hai: do anumati ek saath
-    // chal rahi hon toh ek ki haan dusre kaam par nahi
-    // lagegi.
-    fun capture(argsJson: String): String {
-        // Pehle purana pin saaf: host padhte-padhte galti
-        // aaye toh purana pin atka na rahe — wahi purani
-        // haan baad me galat jagah lag sakti thi.
-        pinned = null
-        val host = currentPageHost()
-        pinned = host to argsJson.hashCode()
-        return host
-    }
-
-    fun clear() {
-        pinned = null
-    }
-
-    fun consumeMatchesCurrent(argsJson: String): Boolean {
-        val pin = pinned
-        pinned = null
-        return pin != null && pin.first == currentPageHost() &&
-            pin.second == argsJson.hashCode()
-    }
+private fun hostTokenMatchesCurrent(
+    token: String?,
+    argsJson: String
+): Boolean {
+    if (token.isNullOrEmpty()) return false
+    val host = token.substringBefore("\n")
+    val argsHash = token.substringAfter("\n", "")
+        .toIntOrNull() ?: return false
+    return host == currentPageHost() &&
+        argsHash == argsJson.hashCode()
 }
 
 private const val HOST_CHANGED_MSG =
@@ -533,7 +534,6 @@ class BrowserOpenTool(private val context: Context) : Tool {
 }
 
 class BrowserReadTool : Tool {
-    private val hostPin = HostPin()
     override val name = "browser_read"
     override val description =
         "Khule browser page ka saaf text aur click karne layak link/button ki " +
@@ -545,21 +545,45 @@ class BrowserReadTool : Tool {
     // anumati, dabbe me sirf host (poora pata nahi).
     override val needsApproval = true
     override val rememberApproval = false
+    // Summary bina side-effect: host sirf dikhta hai,
+    // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Khule browser page ka text padhu?\n\nPage: " +
-            hostPin.capture(argsJson)
+            currentPageHost()
 
-    // Na/abort/kataav par pin saaf — pehle discardPrepared
-    // tha hi nahi, pin atka rehta tha.
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        hostPin.clear()
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val host = currentPageHost()
+        PreparedApproval(
+            dialogDetail =
+                "Khule browser page ka text padhu?\n\nPage: " +
+                    host,
+            token = hostApprovalToken(argsJson, host)
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name, abortResult = PREPARE_FAIL_MSG
+        )
     }
 
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!hostPin.consumeMatchesCurrent(argsJson)) return HOST_CHANGED_MSG
+        return HOST_CHANGED_MSG
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
+            return HOST_CHANGED_MSG
+        }
         val js = """
             (function(){
               var text = (document.body ? document.body.innerText : '') || '';
@@ -1302,7 +1326,6 @@ class BrowserScrollTool : Tool {
 }
 
 class BrowserBackTool : Tool {
-    private val hostPin = HostPin()
     override val name = "browser_back"
     override val description = "Browser me pichle page par jao."
     override val parametersJson = """{"type":"object","properties":{}}"""
@@ -1312,45 +1335,52 @@ class BrowserBackTool : Tool {
     // host se bandhi (beech me page badle toh nayi anumati).
     override val needsApproval = true
     override val rememberApproval = false
+    // Summary bina side-effect: host sirf dikhta hai,
+    // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Browser me pichle page par jau?\n\nPage: " +
-            hostPin.capture(argsJson)
+            currentPageHost()
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         if (!BrowserBridge.isOpen()) {
             // Browser band hai toh dabba kholna jhoothi
-            // anumati hai. Pin bhi saaf — band haal me
-            // summary pin bandh deta tha.
-            hostPin.clear()
+            // anumati hai.
             PreparedApproval(
                 dialogDetail = "",
                 abortResult = BrowserBridge.CLOSED_MSG
             )
         } else {
+            val host = currentPageHost()
             PreparedApproval(
-                dialogDetail = approvalSummary(argsJson)
+                dialogDetail =
+                    "Browser me pichle page par jau?\n\nPage: " +
+                        host,
+                token = hostApprovalToken(argsJson, host)
             )
         }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
-        hostPin.clear()
         PreparedApproval(
             dialogDetail = name, abortResult = PREPARE_FAIL_MSG
         )
     }
 
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        hostPin.clear()
-    }
-
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!hostPin.consumeMatchesCurrent(argsJson)) {
+        return HOST_CHANGED_MSG
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
             return HOST_CHANGED_MSG
         }
         return BrowserBridge.goBack()
@@ -1358,7 +1388,6 @@ class BrowserBackTool : Tool {
 }
 
 class BrowserCloseTool(private val context: Context) : Tool {
-    private val hostPin = HostPin()
     override val name = "browser_close"
     override val description = "Browser screen band karke chat par wapas aao."
     override val parametersJson = """{"type":"object","properties":{}}"""
@@ -1367,42 +1396,49 @@ class BrowserCloseTool(private val context: Context) : Tool {
     // me sirf host, haan usi host se bandhi.
     override val needsApproval = true
     override val rememberApproval = false
+    // Summary bina side-effect: host sirf dikhta hai,
+    // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Browser band karu?\n\nKhula page: " +
-            hostPin.capture(argsJson)
+            currentPageHost()
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         if (!BrowserBridge.isOpen()) {
-            hostPin.clear()
             PreparedApproval(
                 dialogDetail = "",
                 abortResult = BrowserBridge.CLOSED_MSG
             )
         } else {
+            val host = currentPageHost()
             PreparedApproval(
-                dialogDetail = approvalSummary(argsJson)
+                dialogDetail =
+                    "Browser band karu?\n\nKhula page: " + host,
+                token = hostApprovalToken(argsJson, host)
             )
         }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
-        hostPin.clear()
         PreparedApproval(
             dialogDetail = name, abortResult = PREPARE_FAIL_MSG
         )
     }
 
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        hostPin.clear()
-    }
-
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!hostPin.consumeMatchesCurrent(argsJson)) {
+        return HOST_CHANGED_MSG
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
+        if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
             return HOST_CHANGED_MSG
         }
         return BrowserBridge.close(context)

@@ -12843,3 +12843,88 @@ input khaali args se na chale, open_app dabbe
 me dikha app hi khule. Yeh §257-§277 fix agle
 bade build me jayenge; push/APK main agent ki
 haan se.
+
+## 278. SessionImport pin + Browser/Screen pin token me (2026-12-17 03:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye (§277 bacha point + usi pattern ki
+baki jaanch).
+
+- **SessionImportTool pin (§277 bacha point):**
+  pin saajhe field me tha, prepare/runPrepared/
+  discard override hi nahi the — approvalSummary
+  side-effect se pin bandhta tha. Chat+MCP ek
+  saath taiyaari karein toh dusri taiyaari pin
+  badal deti: pehli haan par jaanch chhoot jati
+  ya dusri ke nishan se milaan hota (dabbe me
+  dikhi file aur import hui file alag). Dabbe
+  ke samay file na mile toh haan se pehle aayi
+  file bina dekhe import ho sakti thi. Ab pin
+  PreparedApproval.token me (aakar:samay +
+  canonical raasta), approvalSummary bina
+  side-effect, khaali token = haan par bhi
+  import nahi (imaandar mana), discardPrepared
+  no-op (saajha kuch atka hi nahi). Dabbe ka
+  text ek akshar nahi badla. Seema: nishan
+  aakar+samay hai, hash nahi; jaanch-padhai ke
+  beech chhoti TOCTOU khidki pehle jaisi.
+- **Browser HostPin + Screen AppPin:** ek-slot
+  saajha pin, args-hash bandha tha par
+  browser_read/back/close aur screen_read ke
+  args khaali {} ek jaise — hash bachata nahi
+  tha. Taiyaari anumati kataar se pehle hoti
+  hai, isliye chat dabba khula rehte MCP/
+  subagent ki taiyaari pin badal sakti thi:
+  pehli haan dusri taiyaari ke host/app par
+  (screen_tap dusri app par), aur pehli
+  na/kataav ki discard safai dusri ka pin mita
+  deti thi. Ab host/package + args-hash token
+  me bandha, dabbe ki line aur token ek hi
+  pehchan se, discardPrepared hata (saajha
+  haal hi nahi), seedha run() pehle jaisa
+  fail-closed. Dabbe ka text shabd-shabd waisa.
+  Seema: token ek-baar-istemal nahi (§277
+  open_app jaisa, caller ek hi baar chalata
+  hai); args-hash takraav ka purana chhota
+  risk waisa hi.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 986 classes
+(988 se 2 kam = HostPin/AppPin class gayi), sirf
+purani warnings (main agent ne poora tree dobara
+compile karke sabit kiya). Saaf key grep diff
+me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye):
+BrowserBridge approvedHost/pendingHost/
+loadWaiter saajha haal (navigation haalat,
+anumati-pin nahi — jaancha nahi),
+TerminalTools backupOrRestoreActive/nextId
+saajha field (anumati se jude nahi),
+element-level kharab entry chup (jaan-bujh kar
+pattern), session Room DB kharab par Android
+default handler chup-chaap mita sakta hai
+(design faisla), web/file/browser + MCP remote
+natija bandhi me nahi (bada badlav, faisla),
+cron claim ke baad process maut par khabar
+(design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla),
+signing chaabi public repo (user faisla),
+screen session+overlay (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali url/
+model par login alternate (design), query/
+fragment wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — chat dabba khula rehte dusri
+taiyaari aaye toh pehli haan dabbe wale
+host/app/file par hi chale. Yeh §257-§278 fix
+agle bade build me jayenge; push/APK main
+agent ki haan se.

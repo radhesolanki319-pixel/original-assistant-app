@@ -26,50 +26,55 @@ private const val NOT_ON =
  * Pehle dabba sirf "Phone ki screen padhu?" bolta tha —
  * kis app ki screen, user ko pata hi nahi tha, aur dabba
  * khula rehne ke beech app badal jaye (split-screen) toh
- * purani haan dusri app par lag jati thi. Summary ke
- * samay saamne wali app bandh li jati hai; run() me app
- * badli ho (ya summary hua hi na ho) toh kaam rukta hai
- * aur nayi anumati lagti hai. Ek baar istemal ke baad
- * bandhan khatam — agli haan taaza bandhegi.
+ * purani haan dusri app par lag jati thi. Taiyaari ke
+ * samay saamne wali app + args ka nishan
+ * PreparedApproval ke token me bandh jata hai;
+ * runPrepared me app badli ho (ya token hi na ho) toh
+ * kaam rukta hai aur nayi anumati lagti hai.
+ *
+ * Pin pehle tool ke saajhe field me tha: taiyaari anumati
+ * kataar (gate mutex) se PEHLE hoti hai, isliye chat ka
+ * dabba khula rehte MCP/subagent ki dusri taiyaari wahi
+ * field badal sakti thi — screen_read ke args khaali {}
+ * ek jaise hain, aur ek jaise args par pehli haan dusri
+ * taiyaari ki app par lag sakti thi (dabbe me dikhi app
+ * aur chali app alag); pehli na/kataav ki safai dusri
+ * taiyaari ka pin bhi mita deti thi. Token har taiyaari
+ * ka apna hai — saajha haal hi nahi, isliye
+ * discardPrepared ki bhi zaroorat nahi. Package naam me
+ * nayi line hoti hi nahi, isliye pehli nayi line hi alag
+ * karne ka nishan hai.
+ *
+ * Dabbe wali line aur token ek hi pehchan se bante hain:
+ * do alag pehchan me beech me app badal jaye toh dabbe
+ * me ek app aur token me dusri bandh sakti thi. Seva
+ * band / app anjaan ho toh token khaali — haan par bhi
+ * kuch nahi chalega.
  */
-private class AppPin {
-    @Volatile
-    private var pinned: Pair<String, Int>? = null
+private fun appApprovalCapture(
+    argsJson: String
+): Pair<String, String> {
+    val service = serviceOrNull()
+        ?: return ("\n\nScreen control band hai — " +
+            "haan par bhi kuch nahi hoga.") to ""
+    val app = service.foregroundApp()
+        ?: return ("\n\nSaamne wali app pehchan nahi paya — " +
+            "haan par bhi kuch nahi hoga.") to ""
+    return "\n\nApp: ${app.first} (${app.second})" to
+        (app.second + "\n" + argsJson.hashCode())
+}
 
-    /** Dabbe ke liye asal app wali line, aur pin bandh gaya. */
-    fun capture(argsJson: String): String {
-        // Pehle purana pin saaf: app pehchante-pehchante
-        // galti aaye toh purana pin atka na rahe — wahi
-        // purani haan baad me galat jagah lag sakti thi.
-        pinned = null
-        val service = serviceOrNull()
-        if (service == null) {
-            pinned = null
-            return "\n\nScreen control band hai — " +
-                "haan par bhi kuch nahi hoga."
-        }
-        val app = service.foregroundApp()
-        if (app == null) {
-            pinned = null
-            return "\n\nSaamne wali app pehchan nahi paya — " +
-                "haan par bhi kuch nahi hoga."
-        }
-        pinned = app.second to argsJson.hashCode()
-        return "\n\nApp: ${app.first} (${app.second})"
-    }
-
-    fun clear() {
-        pinned = null
-    }
-
-    fun consumeMatchesCurrent(argsJson: String): Boolean {
-        val pin = pinned
-        pinned = null
-        val now = serviceOrNull()?.foregroundApp()?.second
-        return pin != null && now != null &&
-            pin.first == now &&
-            pin.second == argsJson.hashCode()
-    }
+private fun appTokenMatchesCurrent(
+    token: String?,
+    argsJson: String
+): Boolean {
+    if (token.isNullOrEmpty()) return false
+    val packageName = token.substringBefore("\n")
+    val argsHash = token.substringAfter("\n", "")
+        .toIntOrNull() ?: return false
+    val now = serviceOrNull()?.foregroundApp()?.second
+    return now != null && packageName == now &&
+        argsHash == argsJson.hashCode()
 }
 
 private const val OWN_PACKAGE = "com.radhe.assistant"
@@ -119,43 +124,53 @@ class ScreenReadTool : Tool {
             "pehle hamesha yahi chalao. Password text kabhi nahi aata."
     override val needsApproval = true
     override val rememberApproval = false
-    private val appPin = AppPin()
-    override fun approvalSummary(argsJson: String) =
-        "Phone ki screen padhu?" + appPin.capture(argsJson)
+    // Summary bina side-effect: app sirf dikhti hai,
+    // bandhan taiyaari ke token me banta hai. Dabbe wali
+    // line aur token ek hi pehchan se (summaryAndToken).
+    private fun summaryAndToken(
+        argsJson: String
+    ): Pair<String, String> {
+        val (line, token) = appApprovalCapture(argsJson)
+        return "Phone ki screen padhu?" + line to token
+    }
+
+    override fun approvalSummary(argsJson: String): String =
+        summaryAndToken(argsJson).first
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
-            appPin.clear()
             PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
         } else {
+            val (detail, token) = summaryAndToken(argsJson)
             PreparedApproval(
-                dialogDetail = approvalSummary(argsJson)
+                dialogDetail = detail, token = token
             )
         }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
-        appPin.clear()
         PreparedApproval(
             dialogDetail = name,
             abortResult = PREPARE_FAIL_MSG
         )
     }
 
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        appPin.clear()
-    }
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
+    override suspend fun run(argsJson: String): String =
+        if (serviceOrNull() == null) NOT_ON else APP_CHANGED_MSG
 
-    override suspend fun run(argsJson: String): String {
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
         val service = serviceOrNull() ?: return NOT_ON
-        if (!appPin.consumeMatchesCurrent(argsJson)) {
+        if (!appTokenMatchesCurrent(prepared.token, argsJson)) {
             return APP_CHANGED_MSG
         }
         return service.readScreen()
@@ -171,8 +186,12 @@ class ScreenTapTool : Tool {
         """{"type":"object","properties":{"text":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"}}}"""
     override val needsApproval = true
     override val rememberApproval = false
-    private val appPin = AppPin()
-    override fun approvalSummary(argsJson: String): String {
+    // Summary bina side-effect: app sirf dikhti hai,
+    // bandhan taiyaari ke token me banta hai. Dabbe wali
+    // line aur token ek hi pehchan se (summaryAndToken).
+    private fun summaryAndToken(
+        argsJson: String
+    ): Pair<String, String> {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         val head = if (text.isNotBlank()) {
@@ -188,42 +207,47 @@ class ScreenTapTool : Tool {
             val y = ToolArgs.long(args, "y", -1)
             "Screen par bindu ($x, $y) par tap karu?"
         }
-        return head + appPin.capture(argsJson)
+        val (line, token) = appApprovalCapture(argsJson)
+        return head + line to token
     }
+
+    override fun approvalSummary(argsJson: String): String =
+        summaryAndToken(argsJson).first
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
-            appPin.clear()
             PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
         } else {
+            val (detail, token) = summaryAndToken(argsJson)
             PreparedApproval(
-                dialogDetail = approvalSummary(argsJson)
+                dialogDetail = detail, token = token
             )
         }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
-        appPin.clear()
         PreparedApproval(
             dialogDetail = name,
             abortResult = PREPARE_FAIL_MSG
         )
     }
 
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        appPin.clear()
-    }
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
+    override suspend fun run(argsJson: String): String =
+        if (serviceOrNull() == null) NOT_ON else APP_CHANGED_MSG
 
-    override suspend fun run(argsJson: String): String {
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
         val service = serviceOrNull() ?: return NOT_ON
-        if (!appPin.consumeMatchesCurrent(argsJson)) {
+        if (!appTokenMatchesCurrent(prepared.token, argsJson)) {
             return APP_CHANGED_MSG
         }
         val args = ToolArgs.parse(argsJson)
@@ -256,16 +280,21 @@ class ScreenTypeTool : Tool {
     // Har text alag — poora dabbe me, yaad wali haan nahi
     // (pehle 60 akshar dikhte, 4,000 tak likha ja sakta tha).
     override val rememberApproval = false
-    private val appPin = AppPin()
-    override fun approvalSummary(argsJson: String): String {
+    // Summary bina side-effect: app sirf dikhti hai,
+    // bandhan taiyaari ke token me banta hai. Dabbe wali
+    // line aur token ek hi pehchan se (summaryAndToken).
+    private fun summaryAndToken(
+        argsJson: String
+    ): Pair<String, String> {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         val append = ToolArgs.bool(args, "append")
+        val (line, token) = appApprovalCapture(argsJson)
         // Seema (4,000) se bada text seva mana karti hai —
         // dabbe me poora bhar kar screen nahi atkayenge.
-        return "Screen ke dabbe me yeh likhu" +
+        val detail = "Screen ke dabbe me yeh likhu" +
             (if (append) " (purane ke aage jod kar)" else "") +
-            "?" + appPin.capture(argsJson) + "\n\n" +
+            "?" + line + "\n\n" +
             if (text.length > 4_000) {
                 text.take(4_000) +
                     "\n… (kul ${text.length} akshar, seema " +
@@ -273,41 +302,46 @@ class ScreenTypeTool : Tool {
             } else {
                 text
             }
+        return detail to token
     }
+
+    override fun approvalSummary(argsJson: String): String =
+        summaryAndToken(argsJson).first
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
-            appPin.clear()
             PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
         } else {
+            val (detail, token) = summaryAndToken(argsJson)
             PreparedApproval(
-                dialogDetail = approvalSummary(argsJson)
+                dialogDetail = detail, token = token
             )
         }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
-        appPin.clear()
         PreparedApproval(
             dialogDetail = name,
             abortResult = PREPARE_FAIL_MSG
         )
     }
 
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        appPin.clear()
-    }
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
+    override suspend fun run(argsJson: String): String =
+        if (serviceOrNull() == null) NOT_ON else APP_CHANGED_MSG
 
-    override suspend fun run(argsJson: String): String {
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
         val service = serviceOrNull() ?: return NOT_ON
-        if (!appPin.consumeMatchesCurrent(argsJson)) {
+        if (!appTokenMatchesCurrent(prepared.token, argsJson)) {
             return APP_CHANGED_MSG
         }
         val args = ToolArgs.parse(argsJson)
@@ -326,8 +360,12 @@ class ScreenScrollTool : Tool {
         """{"type":"object","properties":{"direction":{"type":"string"}},"required":["direction"]}"""
     override val needsApproval = true
     override val rememberApproval = false
-    private val appPin = AppPin()
-    override fun approvalSummary(argsJson: String): String {
+    // Summary bina side-effect: app sirf dikhti hai,
+    // bandhan taiyaari ke token me banta hai. Dabbe wali
+    // line aur token ek hi pehchan se (summaryAndToken).
+    private fun summaryAndToken(
+        argsJson: String
+    ): Pair<String, String> {
         val direction = ToolArgs.string(
             ToolArgs.parse(argsJson), "direction"
         ).lowercase()
@@ -336,42 +374,47 @@ class ScreenScrollTool : Tool {
         } else {
             "Screen neeche ghumau?"
         }
-        return head + appPin.capture(argsJson)
+        val (line, token) = appApprovalCapture(argsJson)
+        return head + line to token
     }
+
+    override fun approvalSummary(argsJson: String): String =
+        summaryAndToken(argsJson).first
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = false)
         if (abort != null) {
-            appPin.clear()
             PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
         } else {
+            val (detail, token) = summaryAndToken(argsJson)
             PreparedApproval(
-                dialogDetail = approvalSummary(argsJson)
+                dialogDetail = detail, token = token
             )
         }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
-        appPin.clear()
         PreparedApproval(
             dialogDetail = name,
             abortResult = PREPARE_FAIL_MSG
         )
     }
 
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        appPin.clear()
-    }
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
+    override suspend fun run(argsJson: String): String =
+        if (serviceOrNull() == null) NOT_ON else APP_CHANGED_MSG
 
-    override suspend fun run(argsJson: String): String {
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
         val service = serviceOrNull() ?: return NOT_ON
-        if (!appPin.consumeMatchesCurrent(argsJson)) {
+        if (!appTokenMatchesCurrent(prepared.token, argsJson)) {
             return APP_CHANGED_MSG
         }
         val direction = ToolArgs.string(
@@ -389,46 +432,55 @@ class ScreenGlobalTool : Tool {
         """{"type":"object","properties":{"action":{"type":"string"}},"required":["action"]}"""
     override val needsApproval = true
     override val rememberApproval = false
-    private val appPin = AppPin()
-    override fun approvalSummary(argsJson: String): String {
+    // Summary bina side-effect: app sirf dikhti hai,
+    // bandhan taiyaari ke token me banta hai. Dabbe wali
+    // line aur token ek hi pehchan se (summaryAndToken).
+    private fun summaryAndToken(
+        argsJson: String
+    ): Pair<String, String> {
         val action = ToolArgs.string(ToolArgs.parse(argsJson), "action")
+        val (line, token) = appApprovalCapture(argsJson)
         return "Phone ka ${action.take(40)} button dabau?" +
-            appPin.capture(argsJson)
+            line to token
     }
+
+    override fun approvalSummary(argsJson: String): String =
+        summaryAndToken(argsJson).first
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         val abort = screenPrecheck(allowOwnApp = true)
         if (abort != null) {
-            appPin.clear()
             PreparedApproval(
                 dialogDetail = "", abortResult = abort
             )
         } else {
+            val (detail, token) = summaryAndToken(argsJson)
             PreparedApproval(
-                dialogDetail = approvalSummary(argsJson)
+                dialogDetail = detail, token = token
             )
         }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
-        appPin.clear()
         PreparedApproval(
             dialogDetail = name,
             abortResult = PREPARE_FAIL_MSG
         )
     }
 
-    override suspend fun discardPrepared(
-        prepared: PreparedApproval
-    ) {
-        appPin.clear()
-    }
+    // Dabbe bina seedha run() par koi bandhan nahi —
+    // purana vyavhaar yahi tha (pin khaali = mana).
+    override suspend fun run(argsJson: String): String =
+        if (serviceOrNull() == null) NOT_ON else APP_CHANGED_MSG
 
-    override suspend fun run(argsJson: String): String {
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
         val service = serviceOrNull() ?: return NOT_ON
-        if (!appPin.consumeMatchesCurrent(argsJson)) {
+        if (!appTokenMatchesCurrent(prepared.token, argsJson)) {
             return APP_CHANGED_MSG
         }
         return service.globalAction(

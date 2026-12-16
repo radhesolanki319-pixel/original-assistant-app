@@ -8,6 +8,7 @@ import com.radhe.assistant.core.StoreGuard
 
 import com.radhe.assistant.memory.SessionStore
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -221,20 +222,40 @@ class SessionImportTool(
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    // Dabbe me jo dikha, wahi import hoga: file ka
-    // aakar+samay pin, run me badli file par mana.
-    @Volatile private var pinnedPath: String? = null
-    @Volatile private var pinnedStamp: String? = null
+    // Dabbe me jo dikha, wahi import hoga: taiyaari
+    // file ka aakar+samay+asal raasta PreparedApproval
+    // ke token me bandh deti hai, runPrepared usi se
+    // milaan karke badli file par mana karta hai. Pin
+    // pehle tool ke saajhe field me tha aur
+    // discardPrepared tha hi nahi: na/kataav par pin
+    // atka rehta tha, aur chat + MCP ek saath taiyaari
+    // karein toh dusri taiyaari pin badal deti thi —
+    // pehli haan par jaanch ya toh chup-chaap chhoot
+    // jati thi (raasta alag) ya dusri file ke nishan
+    // se milti thi (dabbe me dikhi file aur import
+    // hui file alag ho sakti thi). Token har taiyaari
+    // ka apna hai — saajha haal hi nahi (open_app
+    // wala hi pattern).
 
-    override fun approvalSummary(argsJson: String): String {
+    /**
+     * Dabbe ka text + pin token ek saath, bina koi
+     * saajha haal badle. Khaali token = dabbe ke samay
+     * file import layak thi hi nahi (symlink/bahar/
+     * mili nahi/badi) — haan par bhi import nahi hoga.
+     * Token me pehle aakar:samay (usme nayi line hoti
+     * hi nahi), phir asal canonical raasta — raaste me
+     * nayi line ho bhi toh pehli nayi line hi alag
+     * karne ka nishan hai.
+     */
+    private fun summaryWithPin(
+        argsJson: String
+    ): Pair<String, String> {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
         val shown = if (path.length > 300) {
             path.take(300) + "… (kul ${path.length} akshar)"
         } else {
             path
         }
-        pinnedPath = null
-        pinnedStamp = null
         // Workspace folder khud symlink ho toh padhai
         // bahar ki hogi — preview bhi nahi padhenge.
         // (Andar ke file/folder link canonical jaanch se
@@ -242,25 +263,28 @@ class SessionImportTool(
         if (StoreGuard.isSymlink(workspace.root)) {
             return "Is file se purani baatcheet laani hai: $shown" +
                 "\n\n(Workspace folder symlink hai — import " +
-                "nahi hoga.)"
+                "nahi hoga.)" to ""
         }
         val file = try {
             workspace.resolve(path.trim())
         } catch (ignored: Throwable) {
             null
         } ?: return "Is file se purani baatcheet laani hai: $shown" +
-            "\n\n(Raasta workspace ke bahar hai — import nahi hoga.)"
+            "\n\n(Raasta workspace ke bahar hai — import nahi hoga.)" to ""
         if (!file.exists() || file.isDirectory) {
             return "Is file se purani baatcheet laani hai: $shown" +
-                "\n\n(File mili nahi — import nahi hoga.)"
+                "\n\n(File mili nahi — import nahi hoga.)" to ""
         }
         if (file.length() > MAX_IMPORT_FILE_BYTES) {
             return "Is file se purani baatcheet laani hai: $shown" +
-                "\n\n(File bahut badi hai, seema 5 MB — import nahi hoga.)"
+                "\n\n(File bahut badi hai, seema 5 MB — import nahi hoga.)" to ""
         }
-        pinnedPath = path.trim()
-        pinnedStamp = file.length().toString() + ":" +
-            file.lastModified().toString()
+        // Nishan preview padhne se pehle: beech me file
+        // badle toh nishan purana rahega aur haan par
+        // jaanch mana karegi, aadhi-badli file nahi
+        // aayegi.
+        val token = file.length().toString() + ":" +
+            file.lastModified().toString() + "\n" + file.path
         // Asal ginati dabbe me: header ke number par
         // bharosa nahi, file padh kar gino (seema-band).
         val preview = try {
@@ -305,7 +329,7 @@ class SessionImportTool(
             null
         }
         val sizeKb = (file.length() + 1023) / 1024
-        return if (preview == null) {
+        val detail = if (preview == null) {
             "Is file se purani baatcheet laani hai: $shown" +
                 " ($sizeKb KB)\n\nYeh is app ki baatcheet copy" +
                 " nahi lagti — haan par bhi import nahi hoga."
@@ -317,9 +341,72 @@ class SessionImportTool(
                     "\nNaam: " + preview.third.joinToString(", ")) +
                 "\nNaye session banenge; chalu chat nahi mitegi."
         }
+        return detail to token
+    }
+
+    // Sirf dabbe ka text — koi pin nahi bandhta, koi
+    // saajha haal nahi badalta. Pin sirf taiyaari
+    // (prepareApproval) token me bandhti hai.
+    override fun approvalSummary(argsJson: String): String =
+        summaryWithPin(argsJson).first
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val (detail, token) = summaryWithPin(argsJson)
+        PreparedApproval(dialogDetail = detail, token = token)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        // Summary bante-bante gire toh dabbe me sirf tool
+        // ka naam dikha kar haan lena jhoothi anumati hai
+        // (asal file user ne dekhi hi nahi) — kaam roko,
+        // nayi koshish par taaza dabba bane (Tool wala
+        // hi niyam).
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    // Pin token me hai, tool me saajha kuch atka hi
+    // nahi — na/kataav par saaf karne ko kuch nahi,
+    // token taiyaari ke saath hi khatam ho jata hai.
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val token = prepared.token ?: return run(argsJson)
+        // Khaali token = dabbe ke samay file import
+        // layak thi hi nahi; beech me aa gayi ho toh
+        // bhi purani haan uspar nahi chalegi — nayi
+        // anumati lagegi.
+        if (token.isEmpty()) {
+            return "File dabbe ke samay import layak nahi " +
+                "thi — import nahi hua, phir se bolo toh " +
+                "nayi file dikha kar poochhungi."
+        }
+        return importFile(argsJson, token)
     }
 
     override suspend fun run(argsJson: String): String {
+        // Dabba bina chale (user ka auto mode) tabhi
+        // bina pin taaza jaanch; dabbe wala raasta
+        // runPrepared hai, wahi token wala pin laata hai.
+        return importFile(argsJson, null)
+    }
+
+    private suspend fun importFile(
+        argsJson: String,
+        pinToken: String?
+    ): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path").trim()
         if (path.isBlank()) return "path khaali hai — kaunsi file lau?"
         if (StoreGuard.isSymlink(workspace.root)) {
@@ -328,16 +415,23 @@ class SessionImportTool(
         }
         val file = workspace.resolve(path)
             ?: return "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
-        // Dabbe ke baad file badli ho toh purani haan par
-        // nayi file import nahi hogi — phir se poochho.
-        val stamp = pinnedStamp
-        if (pinnedPath == path && stamp != null &&
-            stamp != file.length().toString() + ":" +
+        // Dabbe ke baad file badli ho (aakar/samay) ya
+        // raasta ghum kar dusri file par chala gaya ho
+        // (asal raasta alag) toh purani haan par nayi
+        // file import nahi hogi — phir se poochho.
+        // Jaanch sirf isi taiyaari ke token se hai, kisi
+        // saajhe pin se nahi.
+        if (pinToken != null) {
+            val stamp = pinToken.substringBefore("\n")
+            val pinnedFile = pinToken.substringAfter("\n", "")
+            if (pinnedFile != file.path ||
+                stamp != file.length().toString() + ":" +
                 file.lastModified().toString()
-        ) {
-            return "File dabbe ke baad badal gayi hai — " +
-                "import nahi hua, phir se bolo toh nayi file" +
-                " dikha kar poochhungi."
+            ) {
+                return "File dabbe ke baad badal gayi hai — " +
+                    "import nahi hua, phir se bolo toh nayi file" +
+                    " dikha kar poochhungi."
+            }
         }
         if (!file.exists() || file.isDirectory) {
             return "File nahi mili: ${PromptFence.strip(path)}"
