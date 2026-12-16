@@ -31,7 +31,19 @@ data class ProviderSnapshot(
     val moaModels: List<String>,
     val imageModel: String,
     val transcriptionModel: String,
-    val videoModel: String
+    val videoModel: String,
+    /**
+     * Dusra Gemini raasta, sirf is turn ke fallback ke
+     * liye: asal raasta key wala ho aur Google login
+     * laga ho toh login wala, asal login wala ho aur
+     * key rakhi ho toh key wala. Quota/key/login par
+     * asal raasta atke toh dusra apne aap aazmaya
+     * jata hai (user order 2026-12-16). Stored chunav
+     * isse kabhi nahi badalta — fallback sirf turn ka
+     * hai. Dusre ke andar dusra nahi (alternate hamesha
+     * null), chakkar nahi banta.
+     */
+    val alternate: ProviderSnapshot? = null
 )
 
 class SettingsStore(context: Context) {
@@ -297,9 +309,74 @@ class SettingsStore(context: Context) {
      */
     fun providerSnapshot(): ProviderSnapshot = synchronized(SHARED_LOCK) {
         val kind = providerKind()
+        val mainModel = model
+        val aux = auxModelOrMain()
+        // Dusra raasta sirf tab jab woh asal me setup ho:
+        // key wale par login laga ho, ya login wale par
+        // key rakhi ho. Model Gemini wala hi chalega
+        // dusre raaste par — dusra naam ho toh taiyaar
+        // Gemini model, stored model ko haath nahi.
+        fun geminiModelOrDefault(raw: String): String {
+            val clean = raw.trim().removePrefix("models/")
+                .substringBefore(':').trim()
+            return if (clean.startsWith(
+                    "gemini", ignoreCase = true
+                ) && clean.none { it.isWhitespace() }
+            ) {
+                clean
+            } else {
+                "gemini-2.5-flash"
+            }
+        }
+        val alternate = when (kind) {
+            ProviderKind.GEMINI -> {
+                val refresh = googleRefreshToken()
+                if (refresh.isBlank()) {
+                    null
+                } else {
+                    ProviderSnapshot(
+                        // GoogleLogin.BASE_URL wahi pata;
+                        // yaha seedha likha hai taaki core
+                        // ka GoogleLogin se chakkar na bane.
+                        url = "https://daily-cloudcode-pa" +
+                            ".googleapis.com",
+                        model = geminiModelOrDefault(mainModel),
+                        apiKey = refresh,
+                        kind = ProviderKind.GOOGLE_LOGIN,
+                        backupKeys = emptyList(),
+                        auxModel = geminiModelOrDefault(aux),
+                        moaModels = emptyList(),
+                        imageModel = "",
+                        transcriptionModel = "",
+                        videoModel = ""
+                    )
+                }
+            }
+            ProviderKind.GOOGLE_LOGIN -> {
+                val storedKey = apiKey
+                if (storedKey.isBlank()) {
+                    null
+                } else {
+                    ProviderSnapshot(
+                        url = "https://generativelanguage" +
+                            ".googleapis.com/v1beta",
+                        model = geminiModelOrDefault(mainModel),
+                        apiKey = storedKey,
+                        kind = ProviderKind.GEMINI,
+                        backupKeys = backupApiKeys(),
+                        auxModel = geminiModelOrDefault(aux),
+                        moaModels = emptyList(),
+                        imageModel = "",
+                        transcriptionModel = "",
+                        videoModel = ""
+                    )
+                }
+            }
+            else -> null
+        }
         ProviderSnapshot(
             url = providerUrl,
-            model = model,
+            model = mainModel,
             apiKey = if (
                 kind == ProviderKind.GOOGLE_LOGIN
             ) {
@@ -320,11 +397,12 @@ class SettingsStore(context: Context) {
             } else {
                 backupApiKeys()
             },
-            auxModel = auxModelOrMain(),
+            auxModel = aux,
             moaModels = moaModelList(),
             imageModel = imageModel.trim(),
             transcriptionModel = transcriptionModel.trim(),
-            videoModel = videoModel.trim()
+            videoModel = videoModel.trim(),
+            alternate = alternate
         )
     }
 

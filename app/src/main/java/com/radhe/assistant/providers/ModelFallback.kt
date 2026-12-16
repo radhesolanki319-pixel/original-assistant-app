@@ -37,6 +37,62 @@ suspend fun streamWithKeyPool(
         onDelta(piece)
     }
     try {
+        return streamWithKeyPoolRoute(
+            client, snap, model, messages, tools,
+            fallbackModel, trackingDelta
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: ModelCallException) {
+        // Dusra Gemini raasta (key <-> Google login):
+        // asal raasta quota/key/login par atka, ek
+        // akshar bhi nahi aaya, aur dusra raasta setup
+        // hai toh wahi apne aap aazmao (user order
+        // 2026-12-16: quota full ho toh Antigravity/
+        // Gemini dusra raasta khud aa jaye). Stored
+        // chunav ko haath nahi lagta, sirf is call ka
+        // raasta badalta hai. Dusra bhi atke toh usi
+        // ki wajah aage jati hai — woh zyada kaam ki
+        // hai (login purana ho toh wahi kehna hai).
+        val alternate = snap.alternate
+        if (streamedAny || alternate == null ||
+            !isRouteProblem((error.message ?: "").lowercase())
+        ) {
+            throw error
+        }
+        val altModel = when (model) {
+            snap.model -> alternate.model
+            snap.auxModel -> alternate.auxModel
+            else -> alternate.model
+        }
+        return streamWithKeyPoolRoute(
+            GeminiClient(
+                loginMode =
+                    alternate.kind == ProviderKind.GOOGLE_LOGIN
+            ),
+            alternate, altModel, messages, tools,
+            fallbackModel = null,
+            onDelta = trackingDelta
+        )
+    }
+}
+
+/** Ek raaste par key-pool + model-naam fallback. */
+private suspend fun streamWithKeyPoolRoute(
+    client: ModelClient,
+    snap: ProviderSnapshot,
+    model: String,
+    messages: List<ChatMessage>,
+    tools: List<ToolSpec>,
+    fallbackModel: String?,
+    onDelta: (String) -> Unit
+): ChatResult {
+    var streamedAny = false
+    val trackingDelta: (String) -> Unit = { piece ->
+        streamedAny = true
+        onDelta(piece)
+    }
+    try {
         return streamWithKeyPoolOnce(
             client, snap, model, messages, tools,
             stopOnModelNotFound = fallbackModel != null,
@@ -212,6 +268,18 @@ private fun normalizedModelName(
         cleaned
     }
 }
+
+/**
+ * Raasta badalne layak galti: key/quota wali, ya Google
+ * login wali (login purana, purane Antigravity version
+ * par Google ki rok). Server bheed/network par raasta
+ * badalna ilaaj nahi — woh retry ka kaam hai.
+ */
+fun isRouteProblem(lowerMessage: String): Boolean =
+    isKeyProblem(lowerMessage) || listOf(
+        "google-login", "unsupported_client",
+        "no longer supported"
+    ).any { it in lowerMessage }
 
 private fun isKeyProblem(lowerMessage: String): Boolean =
     listOf(

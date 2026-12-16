@@ -16,6 +16,7 @@ import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ToolSpec
+import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.retryAfterSeconds
 import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.ApprovalGate
@@ -1485,6 +1486,17 @@ class AssistantAgent(
      * ek akshar bhi na aaya ho aur backup key rakhi ho toh ek
      * baar backup se koshish — text dohra kabhi nahi hoga,
      * kyunki doosri koshish sirf khaali haal me hoti hai.
+     *
+     * Uske baad bhi raasta atka rahe (quota/key/login) aur
+     * dusra Gemini raasta setup ho (key wale par Google
+     * login, login wale par key) toh dusra raasta apne aap
+     * aazmaya jata hai — user order 2026-12-16: quota full
+     * ho toh Antigravity/Gemini dusra raasta khud aa jaye,
+     * beech me user ko kuch na karna pade. Stored chunav
+     * kabhi nahi badalta, fallback sirf is turn ka hai.
+     * Dusra raasta setup hi na ho aur asal key wala ho toh
+     * galti par nishan lagta hai taaki Jenna ki line Login
+     * with Google ka ishara de sake.
      */
     private suspend fun streamWithBackupKey(
         snap: com.radhe.assistant.core.ProviderSnapshot,
@@ -1493,78 +1505,112 @@ class AssistantAgent(
         onStatus: (String) -> Unit,
         onDelta: (String) -> Unit
     ): ChatResult {
-        val baseUrl = snap.url
-        val apiKey = snap.apiKey
-        val model = snap.model
-        val client = clientFor(snap.kind)
-        // Backup key bhi turn-shuru ki tasveer se — beech me
-        // Settings badle toh naye provider ki key is purane
-        // host par kabhi nahi jayegi.
-        val pool = snap.backupKeys.filter { it != apiKey }
-        val hasBackup = pool.isNotEmpty()
         var streamedAny = false
-        try {
-            return streamWithRetry(
-                client, baseUrl, apiKey, model, messages, toolSpecs,
-                onStatus, retryRateLimit = !hasBackup
-            ) { piece ->
-                streamedAny = true
-                onDelta(piece)
-            }
-        } catch (error: ModelCallException) {
-            // Credential pool: asal key 401/403/429 par atki aur
-            // ek akshar bhi na aaya ho toh backup key ek-ek karke
-            // aazmao. Kisi se text aana shuru ho jaye toh aage
-            // koshish band — dohra jawab kabhi nahi.
-            // Gemini galat key par 401 nahi, HTTP 400 deta
-            // hai (API_KEY_INVALID) — pehle backup key waha
-            // kabhi aazmayi hi nahi jati thi. Wajah ke code
-            // ab message me bache rehte hain, unse pehchano.
-            fun keyProblem(e: ModelCallException): Boolean {
-                val m = (e.message ?: "").lowercase()
-                return listOf(
-                    "http 401", "http 403", "http 429",
-                    "http 402", "api key not valid",
-                    "api_key_invalid", "invalid api key",
-                    "api key expired", "api_key_expired",
-                    "permission_denied", "permission denied",
-                    "authentication_error", "insufficient_quota",
-                    "billing",
-                    // Beech-stream error event me HTTP code
-                    // hota hi nahi, sirf status aata hai —
-                    // quota waha bhi backup key ka kaam hai.
-                    "resource_exhausted", "quota", "rate_limit",
-                    "rate limit", "too many requests"
-                ).any { it in m }
-            }
-            if (streamedAny || !keyProblem(error) || pool.isEmpty()) {
-                throw error
-            }
-            var lastError = error
+        val trackingDelta: (String) -> Unit = { piece ->
+            streamedAny = true
+            onDelta(piece)
+        }
+        // Credential pool: asal key 401/403/429 par atki aur
+        // ek akshar bhi na aaya ho toh backup key ek-ek karke
+        // aazmao. Kisi se text aana shuru ho jaye toh aage
+        // koshish band — dohra jawab kabhi nahi.
+        // Gemini galat key par 401 nahi, HTTP 400 deta
+        // hai (API_KEY_INVALID) — wajah ke code message me
+        // bache rehte hain, unse pehchano (isRouteProblem).
+        suspend fun tryRoute(
+            route: com.radhe.assistant.core.ProviderSnapshot,
+            // Peeche dusra raasta khada ho toh 429 par isi
+            // raaste par ruk-ruk kar koshish bekaar hai —
+            // quota wahi jalta tha, dusra raasta der se
+            // aata tha. Akele/aakhri raaste par retry waisa hi.
+            retryAlone: Boolean
+        ): ChatResult {
+            val client = clientFor(route.kind)
+            // Backup key bhi turn-shuru ki tasveer se — beech me
+            // Settings badle toh naye provider ki key is purane
+            // host par kabhi nahi jayegi.
+            val pool = route.backupKeys.filter { it != route.apiKey }
             try {
-                for ((index, backupKey) in pool.withIndex()) {
-                    onStatus(
-                        "Asal key atki, backup key ${index + 1}" +
-                            "/${pool.size} se koshish kar rahi hu…"
-                    )
-                    var poolStreamed = false
+                return streamWithRetry(
+                    client, route.url, route.apiKey, route.model,
+                    messages, toolSpecs, onStatus,
+                    retryRateLimit = pool.isEmpty() && retryAlone,
+                    onDelta = trackingDelta
+                )
+            } catch (error: ModelCallException) {
+                if (streamedAny ||
+                    !isRouteProblem(
+                        (error.message ?: "").lowercase()
+                    ) || pool.isEmpty()
+                ) {
+                    throw error
+                }
+                var lastError = error
+                try {
+                    for ((index, backupKey) in pool.withIndex()) {
+                        onStatus(
+                            "Asal key atki, backup key ${index + 1}" +
+                                "/${pool.size} se koshish kar rahi hu…"
+                        )
+                        try {
+                            return streamWithRetry(
+                                client, route.url, backupKey,
+                                route.model, messages, toolSpecs,
+                                onStatus,
+                                retryRateLimit =
+                                    index == pool.lastIndex &&
+                                        retryAlone,
+                                onDelta = trackingDelta
+                            )
+                        } catch (poolError: ModelCallException) {
+                            if (streamedAny ||
+                                !isRouteProblem(
+                                    (poolError.message ?: "")
+                                        .lowercase()
+                                )
+                            ) {
+                                throw poolError
+                            }
+                            lastError = poolError
+                        }
+                    }
+                    throw lastError
+                } finally {
                     try {
-                        return streamWithRetry(
-                            client, baseUrl, backupKey, model,
-                            messages, toolSpecs, onStatus,
-                            retryRateLimit = index == pool.lastIndex
-                        ) { piece ->
-                            poolStreamed = true
-                            onDelta(piece)
-                        }
-                    } catch (poolError: ModelCallException) {
-                        if (poolStreamed || !keyProblem(poolError)) {
-                            throw poolError
-                        }
-                        lastError = poolError
+                        onStatus("")
+                    } catch (ignored: Throwable) {
                     }
                 }
-                throw lastError
+            }
+        }
+        val alternate = snap.alternate
+        try {
+            return tryRoute(snap, retryAlone = alternate == null)
+        } catch (error: ModelCallException) {
+            if (streamedAny ||
+                !isRouteProblem((error.message ?: "").lowercase())
+            ) {
+                throw error
+            }
+            if (alternate == null) {
+                // Dusra raasta setup hi nahi: key wale par
+                // quota/key atke toh Jenna ki line me Login
+                // with Google ka ishara jaye (nishan se
+                // JennaPersona pehchanti hai, angrezi galti
+                // chat me nahi jati).
+                if (snap.kind == ProviderKind.GEMINI) {
+                    throw ModelCallException(
+                        "quota-login-hint: " + (error.message ?: "")
+                    )
+                }
+                throw error
+            }
+            onStatus(
+                "ek raasta atak gaya, dusre raaste se " +
+                    "koshish kar rahi hu…"
+            )
+            try {
+                return tryRoute(alternate, retryAlone = true)
             } finally {
                 try {
                     onStatus("")

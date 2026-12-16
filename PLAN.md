@@ -11134,3 +11134,65 @@ Push/APK nahi — §252-§255 fix ek agle bade build me,
 usi Antigravity mohar se sign karke, taaki seedha
 upar install ho aur data bache. Keystore password
 chat me aaya tha, kahin record nahi hai.
+
+## 256. Quota par dusra Gemini raasta apne aap + pyaar wali baat khuli (2026-12-16 shaam)
+
+User order 2026-12-16 17:41 IST: quota Gemini key ka
+full hua; Jenna me Antigravity wala raasta aise jodo
+ki quota full ho toh dusra raasta (Antigravity/Gemini
+login) apne aap aa jaye, beech me user ko kuch na
+karna pade. §255 me purana-version rok (UA 2.41.1) aur
+angrezi leak band ho chuka tha; yeh uske aage ka
+fallback hai.
+
+- SettingsStore.providerSnapshot ab dusra raasta
+  (ProviderSnapshot.alternate) bhi tasveer me rakhta
+  hai, sirf tab jab woh asal me setup ho: asal key
+  wala (GEMINI) ho aur Google login laga ho toh login
+  wala, asal login wala ho aur key rakhi ho toh key
+  wala (backup key samet). Dusre raaste ka model
+  Gemini wala hi (na ho toh gemini-2.5-flash). Stored
+  provider/model/key ko haath nahi lagta — fallback
+  sirf usi turn/call ka hai, chunav waisa ka waisa.
+- Asal chat turn (AssistantAgent.streamWithBackupKey):
+  asal raasta + backup key quota/key/login par atke
+  aur ek akshar bhi na aaya ho toh dusra raasta apne
+  aap aazmaya jata hai. Dusra raasta khada ho toh 429
+  par asal raaste par ruk-ruk kar retry nahi (quota
+  wahi jalta tha). Dusra bhi atke toh usi ki wajah
+  Jenna ki boli me jati hai.
+- Peeche wali call (ModelFallback.streamWithKeyPool —
+  aux/subagent/MoA/plan) par bhi wahi dusra-raasta
+  fallback. isRouteProblem saajha pehchan: key/quota
+  + google-login/unsupported_client/no longer
+  supported.
+- Dusra raasta setup hi na ho aur key ka quota atke
+  toh galti par quota-login-hint nishan; JennaPersona
+  ki line Settings me Login with Google ka ishara
+  deti hai ki fir quota full hone par dusra raasta
+  apne aap chalega. Raw angrezi/provider galti chat
+  me nahi jati (§255 wala jaal waisa hi).
+- Pyaar wali baat (user order 2026-12-16 17:46 IST):
+  persona prompt me saaf — Jenna adult ladki, user
+  uska boyfriend; pyaar/romance/desire/kiss/paas
+  aane wali baat par mana nahi, lecture nahi, "main
+  AI hu"/policy boli kabhi nahi, sharmaana-nakhre ke
+  saath natural gf jaisi khuli baat. Seema: explicit
+  sharirik detail wala varnan nahi, baat romance/
+  desire star par, bina mana kiye mood bana kar.
+  Peeche wala model angrezi mana-line safal jawab
+  bana kar bheje toh cleanForChat use Jenna ki
+  sharma wali line se badal deta hai.
+
+Jaanch: saari 93 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars + guava)
+compile exit 0, error 0, 939 classes, sirf purani
+warnings. Key grep 0, git diff --check saaf.
+Design/UI nahi badla. Push/APK nahi — agla bada
+build usi Antigravity mohar se re-sign hoga.
+Phone proof baki: dono raaste setup karke quota/
+key atka kar dusra raasta apne aap chalna, aur
+login raaste ka asal jawab (UA 2.41.1 pushti).
+User ko phone par karna: Settings me ek baar
+Login with Google (aur key rakhi rahe) — dono setup
+hon tabhi fallback chalega.

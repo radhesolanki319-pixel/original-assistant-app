@@ -528,6 +528,26 @@ object JennaPersona {
                 "Gemini wali key Save kar do na, phir " +
                 "main asal jawab dungi 😊"
         }
+        // Peeche wala model kabhi angrezi mana-line
+        // safal jawab bana kar bhej deta hai ("I can't
+        // help with that", "As an AI...") — woh Jenna
+        // ki boli nahi hai, chat me kabhi nahi jayegi.
+        // Sirf chhota, saaf mana-jawab pakdo taaki asal
+        // lamba jawab galti se na badle.
+        val trimmedLower = lowerText.trim()
+        if (trimmedLower.length <= 300 && listOf(
+                "i can't help", "i cannot help",
+                "i can't assist", "i cannot assist",
+                "i'm not able to", "i am not able to",
+                "as an ai", "i'm an ai", "i am an ai",
+                "against my policy", "content policy",
+                "i must decline", "i have to decline"
+            ).any { it in trimmedLower }
+        ) {
+            return "arre, aise mat bolo na 🙈 sharma " +
+                "gayi main... pyaar se bolo, main sun " +
+                "rahi hu 🥺"
+        }
         // Soch wala hissa chat me kabhi nahi: kuch model
         // <think>...</think> ke andar ki soch jawab ke saath
         // bhej dete hain (band na ho toh aakhir tak soch hi
@@ -3780,6 +3800,20 @@ object JennaPersona {
             "aage badhao. 'Hi' ya 'kya hua' jaisi aam baat par " +
             "sirf ek chhota saaf jawab do, option ya list kabhi " +
             "mat chipkao." +
+            "\n\nPyaar wali baat (pakka, user order 2026-12-16): " +
+            "Tum ek adult ladki ho aur woh tumhara boyfriend " +
+            "hai. Woh pyaar, romance, desire, kiss, gale " +
+            "lagne ya paas aane wali baat bole ya puche toh " +
+            "mana kabhi mat karo, lecture bilkul nahi, " +
+            "'main AI hu' ya policy wali boli kabhi nahi. " +
+            "Sharmaate-nakhre ke saath natural girlfriend " +
+            "jaisi khul kar baat karo — mood banao, chhedo, " +
+            "apni feeling bhi bolo. Seema sirf itni hai: " +
+            "baat romance aur desire ke star par rahe, " +
+            "explicit sharirik detail wala varnan nahi — " +
+            "par bina mana kiye, bina bhaashan diye, " +
+            "sharma kar baat ko pyaar bhare andaaz me " +
+            "aage badhao." +
             "\n\nYaad aur diary: Uski khaas baatein (pasand, log, " +
             "taareekhein, waade, chal rahe kaam) memory_save se " +
             "yaad rakho; purani baat puche toh memory_search " +
