@@ -10465,3 +10465,71 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§243 fix agle bade
 build me jayenge.
+
+## 244. Tala suraksha pura + Feed kataar + proactive boot + Library lazy (2026-12-16 12:33 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design bilkul nahi badla. Do fix agent
+lagaye, pakke bug code se jaanch kar theek kiye.
+§243 ke saare non-user-faisla audit point band.
+
+- **Tala par history/crash DOM me nahi:** page khulte
+  hi chat history + crash wajah overlay ke peeche DOM
+  me paint ho jati thi. Ab tala par history DB padhta
+  bhi nahi, crash record kharch nahi hota; paint
+  beech me tala lage toh rukta hai; HTML taraf bhi
+  native lock jaanch. Relock par chat DOM scrub
+  (bubbles/draft saaf), crash note ack ke baad native
+  me rehti hai taaki PIN khulne par phir paint ho.
+- **Wake/mic command tala par drop:** tala par bola
+  kaam PIN khulte hi chal jata tha. Ab drop hota hai,
+  khulne par imaandar note ("tala laga tha, phir bolo
+  na"); tala par "Haan, bolo" bhi nahi bolti, screen
+  PIN ke liye khulti hai. Picker/camera held vyavhaar
+  waisa hi.
+- **Shizuku bridge tala-guard:** chaar bache method
+  (installed/state/info/permission) tala par band
+  jawab dete hain; permission callback beech me tala
+  lage toh asal haalat DOM me nahi, PIN khulne par
+  taaza sync.
+- **Feed refresh kataar seema:** tez-tez refresh har
+  ek 4-topic network chakkar kataar me lagata tha.
+  Ab at most 1 running + 1 pending; bina-force
+  caller chal raha natija baant-ta hai, force caller
+  ek pending me sama jata hai (naye vishay padh kar).
+  Caller cancel se baanta kaam nahi rukta.
+- **Proactive boot par:** ghante-wali jaanch sirf
+  service thread se lagti thi; ab BootReceiver seedha
+  schedule karta hai (unique+KEEP, dohra nahi).
+  Toggle band ho toh schedule() purana kaam hata deta
+  hai — stored chunav sirf padha jata hai.
+- **Library thumbnail lazy:** Library khulte hi 200
+  file tak decode+data URI ek saans me banta tha. Ab
+  tile waisi hi, thumbnail IntersectionObserver se
+  screen ke paas aane par ek-ek karke; purani kataar
+  gen-token se kat-ti hai. Chhoti image ke liye
+  seema-band memory cache (48 entry, disk par nahi).
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+1.9.20 (JDK 21, -Xmx2560m, android-34, .compile-jars
++ guava jar) compile — exit 0, error 0, 917 classes,
+sirf purani warnings. HTML script node --check pass
+(dono agent). Saaf key grep: 0 hits. git diff --check
+saaf.
+Bache audit point (agle run ke liye): chalta turn ka
+jawab tala lagne par DOM paint (relock scrub karta
+hai), Library/Feed/Memory page DOM scrub, toggle
+band par proactive cancel turant (ab agle boot/
+service par), signing chaabi public repo (user
+faisla), screen session+overlay design (user faisla
++ phone proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§244 fix agle bade
+build me jayenge.

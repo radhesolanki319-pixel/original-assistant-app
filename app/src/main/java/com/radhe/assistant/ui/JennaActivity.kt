@@ -108,6 +108,16 @@ class JennaActivity : Activity() {
     // renderer mar jaye toh wajah kharch hokar kho jati thi,
     // kyunki record pehle hi saaf ho chuka hota tha.
     @Volatile private var pendingCrashNote: String? = null
+    // Crash note is page par paint ho chuki hai ya nahi.
+    // Note ack ke baad bhi yahi rehti hai: tala lagne par
+    // DOM scrub hota hai, PIN khulne par note phir paint
+    // hogi — ack par note mita dene se woh hamesha ke liye
+    // kho jati thi. Tala lagte hi yeh false ho jata hai.
+    @Volatile private var crashNoteDelivered = false
+    // Tala laga hote hue suna wake/mic kaam chhod diya
+    // gaya — PIN khulne par imaandar note ek baar jayega,
+    // purana kaam apne aap kabhi nahi chalega.
+    @Volatile private var wakeDroppedWhileLocked = false
     // Wake/draft/note page ko bheje gaye par "mil gaya" jawab
     // abhi nahi aaya — kis page par bheje, yeh pehchan hai.
     // Pehle bhejte hi pending saaf ho jata tha: renderer
@@ -234,6 +244,17 @@ class JennaActivity : Activity() {
                     return
                 }
                 pageReady = true
+                // Tala laga ho toh purani baatcheet/crash
+                // wajah DOM me paint bilkul nahi hogi —
+                // parda ke peeche bhi nahi. History pending
+                // rahegi, PIN khulte hi onAppUnlocked use
+                // bhejega. Wake/mic tala par chhod diya
+                // jata hai (deliverWakeCommand wahi karta
+                // hai), draft pending rehta hai.
+                if (AppLock.isLocked(this@JennaActivity)) {
+                    deliverWakeCommand()
+                    return
+                }
                 if (!historyDelivered) {
                     historyDelivered = true
                     // Pehle purani baatcheet + crash wajah, phir
@@ -249,18 +270,7 @@ class JennaActivity : Activity() {
                     // baar atki toh hamesha pending reh jati.
                     deliverCrashNote()
                 }
-                if (rendererGoneNote) {
-                    rendererGoneNote = false
-                    // Naya page taiyaar: chalta jawab ruk gaya
-                    // tha, yeh imaandari se keh do.
-                    jsCall(
-                        "__jennaDone",
-                        "Ek pal ke liye screen band ho gayi thi, " +
-                            "isliye pichhla jawab ruk gaya. " +
-                            "Dobara bolo, main yahi hu.",
-                        rendererGoneGeneration
-                    )
-                }
+                deliverRendererGoneNote()
             }
 
             // Asal page hi na khule (asset toota) toh kaali
@@ -423,6 +433,14 @@ class JennaActivity : Activity() {
             intent.removeExtra(ChatActivity.EXTRA_PREFILL)
             intent.removeExtra(ChatActivity.EXTRA_INTERNAL_TOKEN)
             when {
+                // Tala laga hote hue suna wake kaam/mic
+                // pending nahi rahega: PIN khulne ke baad
+                // purana kaam apne aap chal jana hi woh
+                // khaami thi. Kaam chhod do, khulne par
+                // imaandar note jayega.
+                trusted && AppLock.isLocked(this) &&
+                    (!command.isNullOrBlank() || listen) ->
+                    wakeDroppedWhileLocked = true
                 !command.isNullOrBlank() && trusted ->
                     pendingWakeCommand = command.trim().take(8_000)
                 // Ajnabi app ka command apne aap nahi chalega —
@@ -454,6 +472,14 @@ class JennaActivity : Activity() {
      * me iske baad jayenge, DB atke toh 5 second par aage.
      */
     private fun deliverHistoryThenPending() {
+        // Tala laga ho toh history DB se padhi bhi nahi
+        // jayegi aur crash record kharch nahi hoga —
+        // dono PIN khulne ke baad hi aayenge.
+        if (AppLock.isLocked(this)) {
+            historyDelivered = false
+            historySettled = false
+            return
+        }
         val pageAtStart = pageGeneration.get()
         scope.launch {
             try {
@@ -470,8 +496,12 @@ class JennaActivity : Activity() {
                 // rakhta hai, pehchan se dohra rokta hai) —
                 // pehle poori history chup-chaap chhod di
                 // jati thi aur is page par kabhi nahi aati.
+                // Padhte-padhte tala lag gaya ho toh paint
+                // nahi hoga — kataar sirf yahi (native)
+                // rehti hai, DOM me kabhi nahi gayi.
                 if (rows.isNotEmpty() &&
-                    pageAtStart == pageGeneration.get() && pageReady
+                    pageAtStart == pageGeneration.get() && pageReady &&
+                    !AppLock.isLocked(this@JennaActivity)
                 ) {
                     lastPaintedMessageId = maxOf(
                         lastPaintedMessageId,
@@ -545,11 +575,21 @@ class JennaActivity : Activity() {
                         val quoted = JSONObject.quote(array.toString())
                         runOnUiThread {
                             try {
-                                web?.evaluateJavascript(
-                                    "window.__jennaHistory && " +
-                                        "window.__jennaHistory($quoted)",
-                                    null
-                                )
+                                // Kataar me intezaar karte-karte
+                                // tala lag gaya ho toh paint
+                                // bilkul nahi; page wala jaal
+                                // (__jennaHistory) bhi yahi
+                                // jaanchta hai.
+                                if (!AppLock.isLocked(
+                                        this@JennaActivity
+                                    )
+                                ) {
+                                    web?.evaluateJavascript(
+                                        "window.__jennaHistory && " +
+                                            "window.__jennaHistory($quoted)",
+                                        null
+                                    )
+                                }
                             } catch (ignored: Throwable) {
                             }
                         }
@@ -562,7 +602,8 @@ class JennaActivity : Activity() {
                 // ho chuka hota hai, isliye note yahi bacha
                 // rehna lazmi hai.
                 if (pendingCrashNote == null &&
-                    pageAtStart == pageGeneration.get() && pageReady
+                    pageAtStart == pageGeneration.get() && pageReady &&
+                    !AppLock.isLocked(this@JennaActivity)
                 ) {
                     val report = try {
                         CrashRecorder.readAndClear(this@JennaActivity)
@@ -574,6 +615,7 @@ class JennaActivity : Activity() {
                             "Pichli baar app band ho gayi thi. " +
                                 "Wajah yeh likhi mili (iska screenshot " +
                                 "bhej dena):\n\n" + report.take(2_000)
+                        crashNoteDelivered = false
                     }
                 }
                 deliverCrashNote()
@@ -588,11 +630,20 @@ class JennaActivity : Activity() {
                 // ho toh naye page ki history abhi baaki hai —
                 // purana kaam use settled keh kar wake/draft
                 // aage nahi bhejega.
-                if (pageAtStart == pageGeneration.get()) {
+                if (AppLock.isLocked(this@JennaActivity)) {
+                    // Beech me tala laga: history paint nahi
+                    // hui (ya DOM scrub hoga), PIN khulne
+                    // par phir aayegi. Settled kehna jhooth
+                    // hota.
+                    historyDelivered = false
+                    historySettled = false
+                } else if (pageAtStart == pageGeneration.get()) {
                     historySettled = true
                 }
                 deliverWakeCommand()
                 deliverDraft()
+                deliverWakeDroppedNote()
+                deliverRendererGoneNote()
             }
         }
     }
@@ -658,7 +709,12 @@ class JennaActivity : Activity() {
     }
 
     private fun deliverCrashNote() {
+        // Tala laga ho toh crash wajah DOM me nahi
+        // jayegi; note native pending rahegi, PIN
+        // khulte hi paint hogi.
+        if (AppLock.isLocked(this)) return
         synchronized(this) {
+            if (crashNoteDelivered) return
             val note = pendingCrashNote ?: return
             if (!pageReady) return
             val page = pageGeneration.get()
@@ -669,17 +725,71 @@ class JennaActivity : Activity() {
                     if (noteInFlightPage == page) {
                         noteInFlightPage = -1L
                     }
+                    // Ack par note mit ti nahi: tala lagne
+                    // par DOM scrub hota hai aur note PIN
+                    // khulne par phir paint hoti hai.
                     if (ok && pendingCrashNote == note) {
-                        pendingCrashNote = null
+                        crashNoteDelivered = true
                     }
                 }
             }
         }
     }
 
+    /**
+     * Tala ke peeche chhoda wake/mic kaam: PIN khulne par
+     * imaandar note ek baar, purana kaam kabhi apne aap
+     * nahi. History paint ke baad hi jayega (kram sahi
+     * rahe); page taiyaar na ho toh note pending rahega.
+     */
+    private fun deliverWakeDroppedNote() {
+        if (!wakeDroppedWhileLocked) return
+        if (AppLock.isLocked(this) || !pageReady ||
+            !historySettled
+        ) {
+            return
+        }
+        wakeDroppedWhileLocked = false
+        jsCallRaw(
+            "__jennaNote",
+            "Tala laga tha, isliye woh boli hui baat maine " +
+                "nahi chalayi \uD83D\uDE48 Ab khul gaya hai, " +
+                "phir bolo na."
+        )
+    }
+
+    /** Renderer marne wala note: tala/history ke baad hi. */
+    private fun deliverRendererGoneNote() {
+        if (!rendererGoneNote) return
+        if (AppLock.isLocked(this) || !pageReady ||
+            !historySettled
+        ) {
+            return
+        }
+        rendererGoneNote = false
+        // Naya page taiyaar: chalta jawab ruk gaya tha,
+        // yeh imaandari se keh do.
+        jsCall(
+            "__jennaDone",
+            "Ek pal ke liye screen band ho gayi thi, " +
+                "isliye pichhla jawab ruk gaya. " +
+                "Dobara bolo, main yahi hu.",
+            rendererGoneGeneration
+        )
+    }
+
     /** Widget/shortcut/wake awaaz: phone ka asal mic. */
     private fun maybeStartListening() {
-        if (AppLock.isLocked(this)) return
+        if (AppLock.isLocked(this)) {
+            // Tala ke peeche atka mic PIN khulne par
+            // apne aap nahi khulega — purani maang
+            // chhod do, note khulne par jayega.
+            if (pendingListen) {
+                pendingListen = false
+                wakeDroppedWhileLocked = true
+            }
+            return
+        }
         if (!pendingListen || !resumed) return
         try {
             window.decorView.postDelayed({
@@ -695,11 +805,19 @@ class JennaActivity : Activity() {
                     // saaf ho jata tha aur mic kabhi khulta hi
                     // nahi tha.
                     if (!resumed) return@postDelayed
+                    // Der ke beech tala lag gaya ho toh mic
+                    // maang chhod do — PIN khulne par purana
+                    // mic apne aap nahi khulega.
+                    if (AppLock.isLocked(this@JennaActivity)) {
+                        if (pendingListen) {
+                            pendingListen = false
+                            wakeDroppedWhileLocked = true
+                        }
+                        return@postDelayed
+                    }
                     // Dohra tap: pehla runnable pending kha
                     // chuka, dusra dusra mic nahi kholega.
-                    if (!pendingListen || micInFlight ||
-                        AppLock.isLocked(this@JennaActivity)
-                    ) {
+                    if (!pendingListen || micInFlight) {
                         return@postDelayed
                     }
                     pendingListen = false
@@ -752,25 +870,33 @@ class JennaActivity : Activity() {
         requestCode: Int, resultCode: Int, data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
-        // Picker/camera/screen/mic me der lagi aur tala lag
+        // Mic natija tala lagne ke baad aaya ho toh suna
+        // kaam chhod do — PIN khulne par purana bola kaam
+        // apne aap nahi chalega. Note khulne par jayega.
+        if (AppLock.isLocked(this) &&
+            requestCode == REQUEST_SPEECH
+        ) {
+            micInFlight = false
+            // User ne khud mic band kiya ho toh note bhi
+            // nahi — kuch suna hi nahi gaya tha.
+            if (resultCode == RESULT_OK) {
+                wakeDroppedWhileLocked = true
+            }
+            WakeWordEngine.resume(
+                WakeWordEngine.PauseReason.MIC, 700L
+            )
+            return
+        }
+        // Picker/camera/screen me der lagi aur tala lag
         // gaya ho toh natija yahi atka rahega — PIN khulte
         // hi chalega. Tala ke peeche kuch bheja/paint nahi
         // hoga, screen-vision service bhi nahi chalegi.
         if (AppLock.isLocked(this) &&
             requestCode in intArrayOf(
                 REQUEST_SCREEN, REQUEST_ATTACH_CAMERA,
-                REQUEST_ATTACH_PHOTO, REQUEST_ATTACH_FILE,
-                REQUEST_SPEECH
+                REQUEST_ATTACH_PHOTO, REQUEST_ATTACH_FILE
             )
         ) {
-            if (requestCode == REQUEST_SPEECH) {
-                // Mic band ho chuka hai — wake atka nahi
-                // rahega; suna hua shabd pending me rahega.
-                micInFlight = false
-                WakeWordEngine.resume(
-                    WakeWordEngine.PauseReason.MIC, 700L
-                )
-            }
             synchronized(this) {
                 pendingActivityResults.add(
                     HeldActivityResult(requestCode, resultCode, data)
@@ -1014,7 +1140,20 @@ class JennaActivity : Activity() {
     }
 
     private fun deliverWakeCommand() {
-        if (AppLock.isLocked(this)) return
+        if (AppLock.isLocked(this)) {
+            // Tala ke peeche atka wake kaam pending nahi
+            // rahega — PIN khulne par purana kaam apne
+            // aap chal jana hi khaami thi. Chhod do,
+            // note khulne par jayega.
+            synchronized(this) {
+                if (pendingWakeCommand != null) {
+                    pendingWakeCommand = null
+                    wakeDroppedWhileLocked = true
+                }
+                wakeInFlightPage = -1L
+            }
+            return
+        }
         synchronized(this) {
             val command = pendingWakeCommand ?: return
             // History paint se pehle wake nahi jayega, warna
@@ -1201,14 +1340,34 @@ class JennaActivity : Activity() {
                     catch (ignored: Throwable) {}
                     deliverHeldSend()
                     deliverPendingActivityResults()
-                    deliverWakeCommand()
-                    deliverDraft()
-                    deliverCrashNote()
+                    // Tala ke peeche history paint nahi hui
+                    // thi (ya DOM scrub hua tha): pehle
+                    // wahi aayegi, uska finally wake/draft/
+                    // note sahi kram me bhejega. Crash note
+                    // bhi usi raaste se history ke baad.
+                    if (pageReady && !historyDelivered) {
+                        historyDelivered = true
+                        deliverHistoryThenPending()
+                    } else {
+                        deliverWakeCommand()
+                        deliverDraft()
+                        deliverCrashNote()
+                        deliverWakeDroppedNote()
+                        deliverRendererGoneNote()
+                    }
                     maybeStartListening()
                     syncChatFromDb()
                     web?.evaluateJavascript(
                         "window.__jennaSyncNews && " +
                             "window.__jennaSyncNews()",
+                        null
+                    )
+                    // Tala ke peeche Shizuku haalat bridge
+                    // nahi deta tha — khulne par asal
+                    // haalat taaza paint ho.
+                    web?.evaluateJavascript(
+                        "window.__jennaSyncShizuku && " +
+                            "window.__jennaSyncShizuku()",
                         null
                     )
                 }
@@ -1227,6 +1386,25 @@ class JennaActivity : Activity() {
             // relock se pehle chal jata tha.
             try { approvalUi.detach() } catch (ignored: Throwable) {}
             try { VoiceEngine.stop() } catch (ignored: Throwable) {}
+            // Atka wake/mic kaam chhod do — PIN khulne par
+            // purana kaam apne aap nahi chalega.
+            synchronized(this) {
+                if (pendingWakeCommand != null ||
+                    pendingListen
+                ) {
+                    wakeDroppedWhileLocked = true
+                }
+                pendingWakeCommand = null
+                pendingListen = false
+                wakeInFlightPage = -1L
+                noteInFlightPage = -1L
+            }
+            // __jennaRelock chat DOM scrub karta hai;
+            // history/crash note PIN khulne par phir
+            // paint honge, isliye nishan peeche karo.
+            historyDelivered = false
+            historySettled = false
+            crashNoteDelivered = false
             try {
                 web?.evaluateJavascript(
                     "window.__jennaRelock && window.__jennaRelock()",
@@ -1240,11 +1418,20 @@ class JennaActivity : Activity() {
         // Atki hui pending cheezein (wake/draft/crash wajah)
         // screen wapas aane par phir koshish — ack na mila ho
         // toh woh chup-chaap pending hi reh jati thi.
+        // History abhi paint na hui ho toh pehle wahi;
+        // uska finally baaki sahi kram me bhejega.
         deliverHeldSend()
         deliverPendingActivityResults()
-        deliverWakeCommand()
-        deliverDraft()
-        deliverCrashNote()
+        if (pageReady && !historyDelivered) {
+            historyDelivered = true
+            deliverHistoryThenPending()
+        } else {
+            deliverWakeCommand()
+            deliverDraft()
+            deliverCrashNote()
+            deliverWakeDroppedNote()
+            deliverRendererGoneNote()
+        }
         maybeStartListening()
         // Peeche aaye naye bulbule + ghanti taaza.
         syncChatFromDb()
@@ -1406,7 +1593,11 @@ class JennaActivity : Activity() {
         /** Shizuku app phone me hai ya nahi — asal haalat. */
         @JavascriptInterface
         fun shizukuInstalled(): Boolean =
-            ShizukuControl.installed(this@JennaActivity)
+            // Tala laga ho toh Shizuku ki koi haalat
+            // page ko nahi milegi, baaki niji bridge
+            // raasto ki tarah.
+            if (locked()) false
+            else ShizukuControl.installed(this@JennaActivity)
 
         /**
          * Asal haalat ka chhota naam: not_installed,
@@ -1415,12 +1606,17 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun shizukuState(): String =
-            ShizukuControl.stateName(this@JennaActivity)
+            // Tala par asal haalat nahi; PIN khulne par
+            // onAppUnlocked __jennaSyncShizuku se taaza
+            // haalat paint karta hai.
+            if (locked()) "not_running"
+            else ShizukuControl.stateName(this@JennaActivity)
 
         /** Shizuku binder se phone haalat (sirf padhna). */
         @JavascriptInterface
         fun shizukuInfo(): String =
-            ShizukuControl.info(this@JennaActivity)
+            if (locked()) ""
+            else ShizukuControl.info(this@JennaActivity)
 
         /**
          * Anumati maango — Shizuku ka apna dabba khulega,
@@ -1429,9 +1625,16 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun requestShizukuPermission(): Boolean {
+            // Tala ke peeche anumati dabba kabhi nahi
+            // khulega.
+            if (locked()) return false
             val started = ShizukuControl.requestPermission {
                 runOnUiThread {
                     try {
+                        // Dabbe ke beech tala lag gaya ho
+                        // toh asal haalat DOM me nahi
+                        // jayegi; khulne par sync hoga.
+                        if (locked()) return@runOnUiThread
                         web?.evaluateJavascript(
                             "window.__jennaShizukuState && " +
                                 "window.__jennaShizukuState(" +

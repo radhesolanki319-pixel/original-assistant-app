@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.core.NewsStore
 import com.radhe.assistant.ui.JennaActivity
 import com.radhe.assistant.ui.ChatActivity
@@ -691,7 +692,12 @@ object WakeWordEngine {
             }, 2_500L)
         }
         checkWakeResume()
-        if (command.isBlank()) {
+        // Tala laga ho toh "Haan, bolo" bhi nahi: suna
+        // kaam/mic Jenna tala par chhod degi aur PIN
+        // khulne par imaandar note degi — purana kaam
+        // khulne ke baad apne aap kabhi nahi chalega.
+        // Screen phir bhi khulegi taaki PIN daal sake.
+        if (command.isBlank() && !AppLock.isLocked(ctx)) {
             try {
                 VoiceEngine.speak(ctx, "Haan, bolo")
             } catch (ignored: Throwable) {

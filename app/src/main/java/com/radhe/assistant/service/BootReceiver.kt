@@ -31,9 +31,22 @@ class BootReceiver : BroadcastReceiver() {
             val ctx = context?.applicationContext ?: return
             try {
                 // Restart/update ke baad automation bhi khud
-                // wapas: sambhal, build jaanch, subah ka haal.
+                // wapas: sambhal, build jaanch, subah ka haal
+                // (scheduleMorning, unique naam + KEEP —
+                // dohra subah-wala kaam nahi banta).
                 com.radhe.assistant.automation.AutomationEngine
                     .schedule(ctx)
+            } catch (ignored: Throwable) {
+            }
+            try {
+                // Jenna ke pehle-message wali ghante-ghante
+                // jaanch bhi boot par hi pakki — pehle yeh
+                // sirf AssistantService ke thread se lagti
+                // thi, service uthne se roki jaye toh jaanch
+                // app khulne tak mari rehti thi. Toggle band
+                // ho toh schedule() khud kaam hata deta hai;
+                // unique naam + KEEP se dohra kabhi nahi.
+                ProactiveMessages.schedule(ctx)
             } catch (ignored: Throwable) {
             }
             AssistantService.start(ctx)

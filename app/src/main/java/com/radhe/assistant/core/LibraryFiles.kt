@@ -375,6 +375,14 @@ object LibraryFiles {
         }
     }
 
+    // Chhoti tile thumbnail yaad me hi cache (video wale
+    // jaisa, disk par kabhi nahi), seema-band: Library
+    // dobara khulne par wahi photo phir decode nahi hoti.
+    // Bada viewer (dim > 480) cache me nahi jata taaki
+    // yaad seema me rahe.
+    private val imageThumbCache =
+        LinkedHashMap<String, String>()
+
     /**
      * Photo chhoti karke data URI me — tile thumbnail
      * aur bada viewer dono ke liye. Asal file waisi ki
@@ -384,6 +392,17 @@ object LibraryFiles {
         val file = resolve(context, path) ?: return ""
         if (kindOf(file.name) != "image") return ""
         val dim = maxDim.coerceIn(64, 1_600)
+        val cacheKey = if (dim <= 480) {
+            file.path + "|" + file.lastModified() + "|" +
+                file.length() + "|" + dim
+        } else {
+            null
+        }
+        if (cacheKey != null) {
+            synchronized(imageThumbCache) {
+                imageThumbCache[cacheKey]?.let { return it }
+            }
+        }
         var bitmap: Bitmap? = null
         var scaled: Bitmap? = null
         return try {
@@ -417,8 +436,20 @@ object LibraryFiles {
             }
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            "data:image/jpeg;base64," +
+            val uri = "data:image/jpeg;base64," +
                 Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            if (cacheKey != null && uri.length <= 240_000) {
+                synchronized(imageThumbCache) {
+                    while (imageThumbCache.size >= 48) {
+                        val oldest =
+                            imageThumbCache.keys.firstOrNull()
+                                ?: break
+                        imageThumbCache.remove(oldest)
+                    }
+                    imageThumbCache[cacheKey] = uri
+                }
+            }
+            uri
         } catch (ignored: Throwable) {
             ""
         } finally {

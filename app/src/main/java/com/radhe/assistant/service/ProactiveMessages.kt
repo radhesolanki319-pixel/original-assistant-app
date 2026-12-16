@@ -60,9 +60,36 @@ object ProactiveMessages {
     // chalte hue bhi notification bhej sakta tha.
     private const val RECENT_CHAT_MS = 45 * 60_000L
 
-    /** Peeche ghante-ghante jaanch wala kaam pakka karo. */
+    /**
+     * Peeche ghante-ghante jaanch wala kaam pakka karo.
+     * Unique naam + KEEP: baar-baar bulane (boot, service,
+     * Settings) par dohra kaam kabhi nahi banta. Toggle
+     * band ho toh purana kaam bhi hata do — band chunav ka
+     * matlab hai ghante-ghante jaanch bhi band, sirf
+     * message rokna kaafi nahi. Stored chunav padha hi
+     * jata hai, kabhi badla/reset nahi hota.
+     */
     fun schedule(context: Context) {
         try {
+            val ctx = context.applicationContext
+            val enabled = try {
+                AssistantApp.from(ctx)
+                    .settings.proactiveMessagesEnabled
+            } catch (ignored: Throwable) {
+                // Chunav padh na paye toh naya kaam mat
+                // lagao; agle khulne par phir koshish hogi.
+                return
+            }
+            if (!enabled) {
+                try {
+                    WorkManager.getInstance(ctx)
+                        .cancelUniqueWork(
+                            "jenna-proactive-messages"
+                        )
+                } catch (ignored: Throwable) {
+                }
+                return
+            }
             val request =
                 PeriodicWorkRequestBuilder<ProactiveWorker>(
                     1, TimeUnit.HOURS

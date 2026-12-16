@@ -15,9 +15,11 @@ import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.goals.GoalStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,10 +57,22 @@ import java.util.concurrent.TimeUnit
  */
 object FeedEngine {
 
-    // Ek samay par ek hi refresh: pehle purana dheera
-    // refresh (purane vishay) naye force-refresh ke baad
-    // cache/screen overwrite kar deta tha.
-    private val refreshMutex = Mutex()
+    // Refresh kataar seema-band: ek chal raha + zyada se
+    // zyada ek pending. Pehle Mutex par har tap/call kataar
+    // me lag jata tha — tez-tez force-refresh (vishay
+    // badalna) har ek ke liye alag network chakkar chalata
+    // tha. Ab pending wale saare caller ek hi agle chakkar
+    // ka natija baant-te hain, aur woh chakkar sabse naye
+    // vishay padh kar chalta hai. Caller cancel ho toh
+    // baanta hua kaam nahi rukta (dusre caller bhi hain).
+    private val refreshLock = Any()
+    private var runningRefresh: CompletableDeferred<String>? =
+        null
+    private var pendingRefresh: CompletableDeferred<String>? =
+        null
+    private var pendingForce = false
+    private val refreshScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private data class Topic(
         val icon: String,
@@ -145,8 +159,80 @@ object FeedEngine {
     suspend fun refresh(
         context: Context,
         force: Boolean = false
-    ): String = refreshMutex.withLock {
-        refreshLocked(context, force)
+    ): String {
+        val ctx = context.applicationContext
+        var starter: CompletableDeferred<String>? = null
+        val deferred = synchronized(refreshLock) {
+            val running = runningRefresh
+            when {
+                running == null -> {
+                    val fresh = CompletableDeferred<String>()
+                    runningRefresh = fresh
+                    starter = fresh
+                    fresh
+                }
+                // Bina-force wala chal rahe chakkar se jud
+                // jaye: natija utna hi taaza hai, alag
+                // chakkar ki zaroorat nahi.
+                !force && pendingRefresh == null -> running
+                else -> {
+                    // Force wala chal rahe chakkar se nahi
+                    // jud sakta (vishay uske shuru hone ke
+                    // baad badle ho sakte hain) — woh ek
+                    // pending chakkar me sama jata hai, aur
+                    // uske baad ke saare caller bhi wahi
+                    // baant-te hain. Kataar kabhi 1 se zyada
+                    // pending nahi hoti.
+                    val pending = pendingRefresh
+                        ?: CompletableDeferred<String>().also {
+                            pendingRefresh = it
+                            pendingForce = false
+                        }
+                    if (force) pendingForce = true
+                    pending
+                }
+            }
+        }
+        starter?.let { runRefreshQueue(ctx, it, force) }
+        return deferred.await()
+    }
+
+    /** Chal raha chakkar, phir ho toh ek pending chakkar. */
+    private fun runRefreshQueue(
+        context: Context,
+        first: CompletableDeferred<String>,
+        firstForce: Boolean
+    ) {
+        refreshScope.launch {
+            var current = first
+            var currentForce = firstForce
+            while (true) {
+                try {
+                    current.complete(
+                        refreshLocked(context, currentForce)
+                    )
+                } catch (error: Throwable) {
+                    // Galti saare baantne walo ko milegi;
+                    // pending chakkar phir bhi chalega.
+                    current.completeExceptionally(error)
+                }
+                val next = synchronized(refreshLock) {
+                    val pending = pendingRefresh
+                    if (pending == null) {
+                        runningRefresh = null
+                        null
+                    } else {
+                        pendingRefresh = null
+                        runningRefresh = pending
+                        val force = pendingForce
+                        pendingForce = false
+                        pending to force
+                    }
+                } ?: break
+                current = next.first
+                currentForce = next.second
+            }
+        }
     }
 
     private suspend fun refreshLocked(

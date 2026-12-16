@@ -4783,6 +4783,82 @@
       var libAudioEl = null;
       var libAudioPath = '';
       var libLastRefresh = 0;
+      /* Thumbnail lazy + seema-band: pehle Library suchi
+         bante hi (page load par bhi) har photo/video ka
+         thumbnail ek saath sync bridge call se banta tha
+         — 200 file tak decode + data URI ek hi saans me.
+         Ab tile pehle waisi hi dikhti hai (wahi size/rang/
+         placeholder), asal thumbnail tabhi banta hai jab
+         tile screen ke paas aaye, ek-ek karke kataar me.
+         Refresh par purani kataar kat jati hai (gen), aur
+         tez scroll me door nikal gayi tile phir intezaar
+         me chali jati hai — kaam dikhne walo tak seemit. */
+      var libThumbGen = 0;
+      var libThumbQueue = [];
+      var libThumbBusy = false;
+      var libThumbObserver = null;
+      var libThumbLoaders =
+        (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+      function libThumbPump() {
+        if (libThumbBusy) return;
+        var job = libThumbQueue.shift();
+        if (!job) return;
+        libThumbBusy = true;
+        setTimeout(function () {
+          try {
+            var rect = job.el.getBoundingClientRect
+              ? job.el.getBoundingClientRect() : null;
+            var far = rect && (rect.bottom < -600 ||
+              rect.top > (window.innerHeight || 0) + 600);
+            if (far && libThumbObserver && libThumbLoaders &&
+                job.gen === libThumbGen) {
+              libThumbLoaders.set(job.el, job);
+              libThumbObserver.observe(job.el);
+            } else if (job.gen === libThumbGen &&
+                document.contains(job.el)) {
+              job.load();
+            }
+          } catch (e) {}
+          libThumbBusy = false;
+          libThumbPump();
+        }, 0);
+      }
+      function libLazyThumb(el, load) {
+        var job = { el: el, gen: libThumbGen, load: load };
+        if (libThumbObserver && libThumbLoaders) {
+          libThumbLoaders.set(el, job);
+          libThumbObserver.observe(el);
+        } else {
+          libThumbQueue.push(job);
+          libThumbPump();
+        }
+      }
+      function libThumbReset() {
+        libThumbGen++;
+        libThumbQueue = [];
+        if (libThumbObserver) {
+          try { libThumbObserver.disconnect(); } catch (e) {}
+          libThumbObserver = null;
+        }
+        if (typeof IntersectionObserver !== 'undefined' &&
+            libThumbLoaders) {
+          libThumbObserver = new IntersectionObserver(
+            function (entries) {
+              entries.forEach(function (en) {
+                if (!en.isIntersecting) return;
+                var job = libThumbLoaders.get(en.target);
+                libThumbLoaders.delete(en.target);
+                try {
+                  libThumbObserver.unobserve(en.target);
+                } catch (e) {}
+                if (job && job.gen === libThumbGen) {
+                  libThumbQueue.push(job);
+                }
+              });
+              libThumbPump();
+            }, { rootMargin: '300px 0px' });
+        }
+      }
       function libBridge() {
         return (window.JennaBridge && JennaBridge.libraryFiles)
           ? JennaBridge : null;
@@ -4846,6 +4922,7 @@
           }
         } catch (e) { return; }
         if (!Array.isArray(items)) return;
+        libThumbReset();
         var libTruncNote = libScanCapped
           ? 'Showing some of your files — there are ' +
             'too many to list all here. Older files ' +
@@ -4934,10 +5011,13 @@
               tile.setAttribute('data-path', item.path);
               tile.setAttribute('data-sub', libSubText(item));
               tile.setAttribute('aria-label', item.name);
-              var thumb = '';
-              try { thumb = bridge.libraryImage(item.path, 320) || ''; }
-              catch (err) { thumb = ''; }
-              if (thumb) {
+              tile.textContent = '\u{1F4F7}';
+              libLazyThumb(tile, function () {
+                var thumb = '';
+                try {
+                  thumb = bridge.libraryImage(item.path, 320) || '';
+                } catch (err) { thumb = ''; }
+                if (!thumb) return;
                 var im = document.createElement('img');
                 im.src = thumb;
                 im.alt = item.name;
@@ -4946,10 +5026,9 @@
                 im.style.objectFit = 'cover';
                 im.style.borderRadius = '14px';
                 im.style.display = 'block';
+                tile.textContent = '';
                 tile.appendChild(im);
-              } else {
-                tile.textContent = '\u{1F4F7}';
-              }
+              });
               grid.appendChild(tile);
             });
             imgView.appendChild(grid);
@@ -4972,42 +5051,44 @@
             thumbBox.className = 'libvidthumb pvblue';
             thumbBox.innerHTML = '\u{1F3AC}' +
               '<span class="libplaycircle">&#9654;</span>';
-            var vidThumb = '';
-            var vidDurMs = 0;
-            try {
-              if (bridge.libraryVideoThumb) {
-                var vt = JSON.parse(
-                  bridge.libraryVideoThumb(item.path, 480) ||
-                  '{}');
-                vidThumb = vt.thumb || '';
-                vidDurMs = vt.durationMs || 0;
+            libLazyThumb(thumbBox, function () {
+              var vidThumb = '';
+              var vidDurMs = 0;
+              try {
+                if (bridge.libraryVideoThumb) {
+                  var vt = JSON.parse(
+                    bridge.libraryVideoThumb(item.path, 480) ||
+                    '{}');
+                  vidThumb = vt.thumb || '';
+                  vidDurMs = vt.durationMs || 0;
+                }
+              } catch (err) { vidThumb = ''; }
+              if (vidThumb) {
+                thumbBox.innerHTML = '';
+                var vim = document.createElement('img');
+                vim.src = vidThumb;
+                vim.alt = item.name;
+                vim.style.width = '100%';
+                vim.style.height = '100%';
+                vim.style.objectFit = 'cover';
+                vim.style.display = 'block';
+                thumbBox.appendChild(vim);
+                var play = document.createElement('span');
+                play.className = 'libplaycircle';
+                play.innerHTML = '&#9654;';
+                thumbBox.appendChild(play);
               }
-            } catch (err) { vidThumb = ''; }
-            if (vidThumb) {
-              thumbBox.innerHTML = '';
-              var vim = document.createElement('img');
-              vim.src = vidThumb;
-              vim.alt = item.name;
-              vim.style.width = '100%';
-              vim.style.height = '100%';
-              vim.style.objectFit = 'cover';
-              vim.style.display = 'block';
-              thumbBox.appendChild(vim);
-              var play = document.createElement('span');
-              play.className = 'libplaycircle';
-              play.innerHTML = '&#9654;';
-              thumbBox.appendChild(play);
-            }
-            if (vidDurMs > 0) {
-              var dur = document.createElement('span');
-              dur.className = 'libduration';
-              var totalSec = Math.round(vidDurMs / 1000);
-              var mins = Math.floor(totalSec / 60);
-              var secs = totalSec % 60;
-              dur.textContent = mins + ':' +
-                (secs < 10 ? '0' : '') + secs;
-              thumbBox.appendChild(dur);
-            }
+              if (vidDurMs > 0) {
+                var dur = document.createElement('span');
+                dur.className = 'libduration';
+                var totalSec = Math.round(vidDurMs / 1000);
+                var mins = Math.floor(totalSec / 60);
+                var secs = totalSec % 60;
+                dur.textContent = mins + ':' +
+                  (secs < 10 ? '0' : '') + secs;
+                thumbBox.appendChild(dur);
+              }
+            });
             var foot = document.createElement('div');
             foot.className = 'libfoot';
             foot.innerHTML =
@@ -5936,10 +6017,23 @@
         !JennaBridge.shizukuInstalled()) {
       window.__jennaShizukuState('not_installed');
     }
+    /* Asal tala native haalat se: parda band hone ki
+       der (unlock animation) me bhi sahi jaanch yahi
+       hai. Bina bridge (design namuna) tala hai hi nahi. */
+    function __jennaNativeLocked() {
+      try {
+        return !!(window.JennaBridge &&
+          JennaBridge.appLockLocked &&
+          JennaBridge.appLockLocked());
+      } catch (e) { return false; }
+    }
     /* App ki taraf se note (crash wajah aadi): chalta jawab
-       kataar ko chhuye bina seedha bulbula. */
+       kataar ko chhuye bina seedha bulbula. Tala laga ho
+       toh note DOM me bilkul nahi — 0 matlab app ke paas
+       pending rahe, PIN khulne par phir aaye. */
     window.__jennaNote = function (text) {
       if (!text) return 0;
+      if (__jennaNativeLocked()) return 0;
       addJenna(text);
       return 1; /* app ko "mil gaya" — warna note pending rehta hai */
     };
@@ -5951,6 +6045,10 @@
        chat me kabhi dikhta hi nahi tha. */
     var __paintedIds = {};
     function paintDbRows(json, isHistory) {
+      /* Tala laga ho toh purani baatcheet/naye bulbule
+         DOM me paint bilkul nahi — parda ke peeche bhi
+         nahi. App PIN khulne par phir bhejega. */
+      if (__jennaNativeLocked()) return 0;
       try {
         var rows = JSON.parse(json || '[]');
         if (!rows.length || !chatBox) return 0;
@@ -8722,6 +8820,19 @@
       window.__jennaRelock = function () {
         try {
           if (JennaBridge.appLockOn()) {
+            /* Tala lagte hi chat DOM scrub: purani
+               baatcheet, crash wajah aur likha draft
+               parda ke peeche bhi nahi bachega. PIN
+               khulne par app history/crash note phir
+               paint karega, isliye pehchan bhi saaf. */
+            try {
+              if (chatBox) chatBox.innerHTML = '';
+              __paintedIds = {};
+              __pendingRow = null;
+              __userSentCount = 0;
+              if (msgInput) msgInput.value = '';
+              phone.classList.remove('chatting');
+            } catch (e) {}
             /* Parda pehle se khula ho (lock band karne ya
                naya PIN banane wala) tab bhi purana matlab
                khatam: peeche jaane par tala lag chuka hai,
