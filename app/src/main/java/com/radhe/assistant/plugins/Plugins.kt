@@ -172,6 +172,78 @@ object PluginStore {
     fun urlAllowed(url: String): Boolean =
         UrlGuard.isPluginUrlAllowed(url)
 
+    /**
+     * Install ke samay naam/folder takraav ki haalat.
+     * fingerprint anumati se pehle aur likhne se pehle
+     * milane ke liye hai — beech me kuch badal jaye toh
+     * purani anumati par overwrite nahi hoga.
+     */
+    data class InstallCollision(
+        /** Wahi naam, par dusre folder me pada plugin. */
+        val sameNameElsewhere: List<String>,
+        /** Manzil folder (folder == naam) ka plugin, agar sahi hai. */
+        val targetSpec: PluginSpec?,
+        /** Manzil folder me plugin.json hai hi (toota bhi ho toh). */
+        val targetHasFile: Boolean,
+        /** Takraav wale folderon ki asal file haalat. */
+        val fingerprint: Map<String, String>
+    )
+
+    fun installCollision(
+        context: Context,
+        name: String
+    ): InstallCollision {
+        val root = dir(context)
+        val scanned = root.listFiles { file -> file.isDirectory }
+            ?.sortedBy { it.name }
+            .orEmpty()
+            .take(MAX_SCAN_FOLDERS)
+        // Manzil folder scan seema ke bahar ho toh bhi
+        // jaanchna lazmi hai — wahi overwrite hoga.
+        val target = File(root, name)
+        val folders = if (scanned.any { it.name == name }) {
+            scanned
+        } else {
+            scanned + target
+        }
+        val elsewhere = mutableListOf<String>()
+        var targetSpec: PluginSpec? = null
+        var targetHasFile = false
+        val fingerprint = mutableMapOf<String, String>()
+        for (folder in folders) {
+            val specFile = File(folder, "plugin.json")
+            if (!specFile.isFile) continue
+            val (mark, spec) = readSpecFile(specFile)
+            if (folder.name == name) {
+                targetHasFile = true
+                targetSpec = spec
+                fingerprint[folder.name] = mark
+            } else if (spec?.name == name) {
+                elsewhere.add(folder.name)
+                fingerprint[folder.name] = mark
+            }
+        }
+        return InstallCollision(
+            sameNameElsewhere = elsewhere,
+            targetSpec = targetSpec,
+            targetHasFile = targetHasFile,
+            fingerprint = fingerprint
+        )
+    }
+
+    /** File ki pehchan (fingerprint) + sahi plugin ho toh woh. */
+    private fun readSpecFile(file: File): Pair<String, PluginSpec?> {
+        if (file.length() > 262_144L) {
+            return "<badi:${file.length()}:${file.lastModified()}>" to null
+        }
+        return try {
+            val raw = BoundedRead.fileText(file, 262_144)
+            raw to parse(raw)
+        } catch (ignored: Throwable) {
+            "<tooti:${file.length()}:${file.lastModified()}>" to null
+        }
+    }
+
     /** Plugin ke prompt hisse — seema-band, system prompt ke liye. */
     fun promptBlock(context: Context): String = try {
         val parts = list(context)
@@ -391,12 +463,78 @@ class PluginInstallTool(context: Context) : Tool {
         }
         val spec = PluginStore.parse(raw)
             ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
+        // Naam/folder takraav anumati se pehle jaancho:
+        // pehle do plugin ek hi naam/folder par aate toh
+        // dusra pehle ko chup-chaap mita deta tha — dabbe
+        // me purane plugin ka zikr hi nahi hota tha.
+        // Wahi naam wahi folder = update, woh chalega par
+        // dabbe me saaf chetaavni ke saath. Baaki takraav
+        // (wahi naam dusre folder me, ya manzil folder me
+        // dusra/toota plugin) roko — woh update nahi hai.
+        val collision = synchronized(PluginStore.LOCK) {
+            PluginStore.installCollision(appContext, spec.name)
+        }
+        collision.sameNameElsewhere.firstOrNull()?.let { folder ->
+            return "'${spec.name}' naam ka plugin pehle se " +
+                "dusre folder ('$folder') me juda hai. Naya " +
+                "jodne se woh chhupa reh jayega aur kaun sa " +
+                "chalega pakka nahi rahega, isliye nahi joda. " +
+                "Pehle plugin_remove se '$folder' hatao, " +
+                "phir dobara jodo."
+        }
+        val old = collision.targetSpec
+        if (collision.targetHasFile && old == null) {
+            return "Folder '${spec.name}' me pehle se ek " +
+                "toota plugin.json pada hai. Use chup-chaap " +
+                "mitakar naya nahi likhunga — pehle " +
+                "plugin_remove se '${spec.name}' hatao, " +
+                "phir dobara jodo."
+        }
+        if (old != null && old.name != spec.name) {
+            return "Folder '${spec.name}' me '${old.name}' " +
+                "plugin pehle se juda hai. Naya plugin " +
+                "likhne se woh mit jayega, isliye nahi joda. " +
+                "Pehle plugin_remove se '${spec.name}' " +
+                "hatao, phir dobara jodo."
+        }
+        val updating = old != null
+        // Seema anumati se pehle hi batao — pehle dabbe me
+        // haan milne ke baad "jagah nahi" bolna galat tha.
+        if (!updating &&
+            PluginStore.list(appContext).size >=
+            PluginStore.MAX_PLUGINS
+        ) {
+            return "Zyada se zyada ${PluginStore.MAX_PLUGINS} " +
+                "plugin jud sakte hain. Pehle ek hatao."
+        }
         // Dusri anumati asal roop par: pehle dabbe me sirf URL
         // dikhta tha — plugin ka prompt har turn system prompt
         // me ghusta hai aur tool pate bhi chhupe rehte the.
         // Ab pura prompt + har tool ka pata dikha kar haan lo;
         // toolKey null = "ek baar haan" yaad bhi nahi chalegi.
         val detail = buildString {
+            if (old != null) {
+                // Update ki chetaavni sabse upar, purane
+                // tools/hidayat ke saath — haan ka matlab
+                // purana mitna hai, yeh dabbe me saaf ho.
+                append("⚠ UPDATE: '").append(spec.name)
+                    .append("' naam ka plugin pehle se juda ")
+                    .append("hai. Haan bolne par purana plugin ")
+                    .append("poori tarah is naye se badal ")
+                    .append("jayega — purane tools aur hidayat ")
+                    .append("hat jayenge.\n")
+                append("Purana plugin: ")
+                    .append(old.description.ifBlank { "(varnan nahi)" })
+                append("\nPurane tools:")
+                if (old.tools.isEmpty()) append(" (koi nahi)")
+                for (tool in old.tools) {
+                    append("\n- ").append(tool.tool)
+                        .append(" -> ").append(tool.url)
+                }
+                append("\nPurani hidayat: ")
+                    .append(old.prompt.ifBlank { "(koi nahi)" })
+                append("\n\n")
+            }
             append("Plugin: ").append(spec.name)
             if (spec.description.isNotBlank()) {
                 append("\n").append(spec.description)
@@ -423,12 +561,27 @@ class PluginInstallTool(context: Context) : Tool {
         }
         return try {
             synchronized(PluginStore.LOCK) {
+                // Dabba khula rehne ke beech haalat badal
+                // gayi ho (dusra install/remove) toh purani
+                // anumati par overwrite nahi — jo dikha tha,
+                // wahi hona chahiye. Dobara try par naya
+                // asal roop phir dikhega.
+                if (PluginStore.installCollision(
+                        appContext, spec.name
+                    ) != collision
+                ) {
+                    return@synchronized "Beech me plugin ki " +
+                        "haalat badal gayi, isliye nahi joda. " +
+                        "Dobara try karo — asal roop phir " +
+                        "dikhakar anumati li jayegi."
+                }
                 // Seema se zyada plugin likhkar "jud gaya"
                 // bolna jhooth tha — woh load hi nahi hota.
-                // Wahi naam dobara jodna (sudhar) chalega.
-                val existing = PluginStore.list(appContext)
-                if (existing.none { it.name == spec.name } &&
-                    existing.size >= PluginStore.MAX_PLUGINS
+                // Wahi naam dobara jodna (update) chalega,
+                // chahe woh suchi ki pehli 10 me na dikhe.
+                if (!updating &&
+                    PluginStore.list(appContext).size >=
+                    PluginStore.MAX_PLUGINS
                 ) {
                     return@synchronized "Zyada se zyada " +
                         "${PluginStore.MAX_PLUGINS} plugin jud " +
@@ -443,9 +596,16 @@ class PluginInstallTool(context: Context) : Tool {
                     return@synchronized "Plugin '${spec.name}' " +
                         "nahi juda: file nahi likhi gayi."
                 }
-                "Plugin '${spec.name}' jud gaya " +
-                    "(${spec.tools.size} tools). Agle message se " +
-                    "uske tools uplabdh honge."
+                if (updating) {
+                    "Plugin '${spec.name}' update ho gaya — " +
+                        "purana badal gaya (${spec.tools.size} " +
+                        "tools). Agle message se naye tools " +
+                        "uplabdh honge."
+                } else {
+                    "Plugin '${spec.name}' jud gaya " +
+                        "(${spec.tools.size} tools). Agle message se " +
+                        "uske tools uplabdh honge."
+                }
             }
         } catch (error: Throwable) {
             "Plugin rakhne me galti: " +

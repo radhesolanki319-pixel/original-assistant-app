@@ -10274,3 +10274,64 @@ with Google dabakar asal Google login pura hona,
 loopback code wapas aana, "Hi" par bina key asal
 jawab, tool wala kaam, logout, aur login purana
 padne par sahi line. Tab tak "ho gaya" nahi kehna.
+
+## 241. Store per-element guard + MCP pagination/version + plugin takraav (2026-12-16 11:03 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Note: working tree me Google-
+login ka uncommitted kaam (11:00 se) pada tha — use chheda
+nahi, is commit me shamil nahi. Do audit agent lagaye,
+pakke bug code se jaanch kar theek kiye. §240 ke bache
+point (signing chaabi/screen/Library delete/notification
+shade — user faisla) chhod kar baaki band.
+
+- **Ek kharab element pura store nahi girayega:** Goals,
+  MCP servers/tools aur LearningGraph me ek kharab element
+  (string/array, title object) poori file ko khaali/
+  quarantine kar deta tha. Ab per-element guard — kharab
+  skip, baaki bache. Poori file kharab par quarantine
+  wala purana jaal waisa hi.
+- **MCP tools/list pagination:** nextCursor ignore hota
+  tha, pehle page ke aage ke tool chup-chaap gayab. Ab
+  cursor se agle page (max 5, scan 200, aakhri seema 40
+  wahi), ghumta/lamba cursor par rukna, ek kharab tool
+  poori discovery nahi girayega. tools/call ke kharab
+  content tukde bhi skip.
+- **MCP protocolVersion asal:** initialize ka tay version
+  padha jata hai, wahi header me jata hai (samajh wale:
+  2024-11-05/2025-03-26/2025-06-18); bahar ka version
+  saaf wajah ke saath rukta hai, version na mile toh
+  apna chalega — chalta server nahi tootega.
+- **Plugin takraav imaandar:** wahi naam dobara / dusre
+  folder me wahi naam / manzil me dusra plugin chup-
+  chaap overwrite ya purana hi chalta rehta tha. Ab
+  anumati se pehle takraav jaanch, update par dabbe me
+  ⚠ chetaavni + purane tools/hidayat, likhne se pehle
+  fingerprint dobara milan (dabba khule beech haalat
+  badli toh purani anumati par overwrite nahi).
+- **MCP server isError sach:** anumati-mana/abort/fail/
+  kataav isError:false bankar jate the, bahar wala
+  client safal samajhta tha. Ab sab true, sirf asal
+  tool natija false. Timeout/fail/abort/cancel par
+  discardPrepared bhi chalta hai (browser/screen pin
+  atka nahi rahega); BrowserTools ke preflight-fail
+  abort me bhi token jata hai taaki pin saaf ho.
+
+**Jaanch:** saari 93 Kotlin files (Google-login
+uncommitted kaam samet) standalone kotlinc 1.9.20
+(JDK 21, -Xmx2560m, android-34, .compile-jars + guava
+jar) compile — exit 0, error 0, 908 classes, sirf
+purani warnings.
+Bache audit point (agle run ke liye): ModelFallback
+429 retry-after (asal chat jaisa — file abhi Google-
+login kaam me hai, woh commit ho tab), signing chaabi
+public repo (user faisla), screen session+overlay
+design (user faisla + phone proof), Library
+delete/rename (user faisla), notification shade me
+cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§241 fix agle bade
+build me jayenge.

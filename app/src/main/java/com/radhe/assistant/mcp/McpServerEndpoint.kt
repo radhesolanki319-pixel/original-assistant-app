@@ -7,7 +7,9 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -151,7 +153,13 @@ object McpServerEndpoint {
         }
         val argsJson =
             (params?.optJSONObject("arguments") ?: JSONObject()).toString()
-        val text = try {
+        // Jawab ke saath isError bhi tay hota hai: anumati
+        // mana, taiyaari abort, timeout aur tool fail —
+        // yeh sab MCP me isError:true hain. Pehle sirf
+        // timeout par true jata tha, mana/fail safal jawab
+        // bankar jate the aur bahar wala client unhe
+        // kaam ho gaya samajhta tha.
+        val (text, isError) = try {
             runBlocking {
                 // Anumati ka apna 3-minute samay hai; woh tool
                 // ke 2-minute samay ko kha jaye toh dabba beech
@@ -159,55 +167,89 @@ object McpServerEndpoint {
                 // apni seema me.
                 var prepared:
                     com.radhe.assistant.tools.PreparedApproval? = null
-                if (tool.needsApproval) {
-                    if (!ApprovalGate.canRequest()) {
-                        return@runBlocking "User ne anumati " +
-                            "nahi di, kaam nahi hua."
-                    }
-                    val prep = try {
-                        tool.prepareApproval(argsJson)
+                // Taiyaari ki safai (browser pin/screen pin)
+                // har na-pure raaste par: mana, abort,
+                // timeout, fail, kataav. Pehle sirf mana par
+                // hoti thi — timeout par pin atka rehta tha.
+                suspend fun discardQuietly() {
+                    val prep = prepared ?: return
+                    try {
+                        tool.discardPrepared(prep)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (ignored: Throwable) {
-                        com.radhe.assistant.tools.PreparedApproval(
-                            dialogDetail = name
-                        )
-                    }
-                    prepared = prep
-                    prep.abortResult?.let { return@runBlocking it }
-                    val allowed = ApprovalGate.request(
-                        "Bahar se anumati chahiye",
-                        prep.dialogDetail,
-                        toolKey = if (tool.rememberApproval) name else null
-                    )
-                    if (!allowed) {
-                        try {
-                            tool.discardPrepared(prep)
-                        } catch (ignored: Throwable) {
-                        }
-                        return@runBlocking prep.denialDetail
                     }
                 }
-                withTimeoutOrNull(CALL_TIMEOUT_MS) {
-                    if (prepared != null) {
-                        tool.runPrepared(argsJson, prepared)
-                    } else {
-                        tool.run(argsJson)
+                try {
+                    if (tool.needsApproval) {
+                        if (!ApprovalGate.canRequest()) {
+                            return@runBlocking "User ne anumati " +
+                                "nahi di, kaam nahi hua." to true
+                        }
+                        val prep = try {
+                            tool.prepareApproval(argsJson)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (ignored: Throwable) {
+                            com.radhe.assistant.tools.PreparedApproval(
+                                dialogDetail = name
+                            )
+                        }
+                        prepared = prep
+                        prep.abortResult?.let {
+                            discardQuietly()
+                            return@runBlocking it to true
+                        }
+                        val allowed = ApprovalGate.request(
+                            "Bahar se anumati chahiye",
+                            prep.dialogDetail,
+                            toolKey = if (tool.rememberApproval) {
+                                name
+                            } else {
+                                null
+                            }
+                        )
+                        if (!allowed) {
+                            discardQuietly()
+                            return@runBlocking prep.denialDetail to true
+                        }
                     }
+                    val out = withTimeoutOrNull(CALL_TIMEOUT_MS) {
+                        if (prepared != null) {
+                            tool.runPrepared(argsJson, prepared)
+                        } else {
+                            tool.run(argsJson)
+                        }
+                    }
+                    if (out == null) {
+                        // Timeout par taiyaari saaf karo —
+                        // pin atka rehta toh purani taiyaari
+                        // baad me galat jagah lag sakti thi.
+                        discardQuietly()
+                        "Tool samay par pura nahi hua." to true
+                    } else {
+                        out to false
+                    }
+                } catch (error: CancellationException) {
+                    // Kataav me bhi safai — NonCancellable
+                    // bina discard khud kat jata.
+                    withContext(NonCancellable) { discardQuietly() }
+                    throw error
+                } catch (error: Throwable) {
+                    discardQuietly()
+                    ("Tool fail hua: " +
+                        CrashRecorder.cleanMessage(error.message)
+                            .ifBlank { error.javaClass.simpleName }) to true
                 }
             }
         } catch (error: CancellationException) {
-            null
+            "Tool samay par pura nahi hua." to true
         } catch (error: Throwable) {
-            "Tool fail hua: " +
+            ("Tool fail hua: " +
                 CrashRecorder.cleanMessage(error.message)
-                    .ifBlank { error.javaClass.simpleName }
+                    .ifBlank { error.javaClass.simpleName }) to true
         }
-        return if (text == null) {
-            callResult("Tool samay par pura nahi hua.", isError = true)
-        } else {
-            callResult(text.take(MAX_RESULT_CHARS), isError = false)
-        }
+        return callResult(text.take(MAX_RESULT_CHARS), isError = isError)
     }
 
     private fun callResult(text: String, isError: Boolean): JSONObject =

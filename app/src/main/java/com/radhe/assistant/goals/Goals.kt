@@ -90,36 +90,47 @@ object GoalStore {
             val parsed = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
             ).jsonArray.take(MAX_GOALS).mapNotNull { el ->
-                val obj = el.jsonObject
-                val title = (obj["title"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .take(200)
-                if (title.isBlank()) {
+                // Ek kharab element (object nahi, ya title/detail
+                // object/array) poore store ko kharab nahi karega —
+                // sirf wohi chhodega, baaki goal bache rahenge.
+                // Pehle aisi ek galti par loadOrNull null ho jata
+                // tha aur badlav par poori file quarantine hokar
+                // saare achhe goal bhi suchi se gayab ho jate the.
+                try {
+                    val obj = el.jsonObject
+                    val title = (obj["title"]?.jsonPrimitive
+                        ?.contentOrNull ?: "").take(200)
+                    if (title.isBlank()) {
+                        null
+                    } else {
+                        Goal(
+                            id = obj["id"]?.jsonPrimitive?.contentOrNull
+                                ?.toLongOrNull() ?: 0L,
+                            title = title,
+                            detail = (obj["detail"]?.jsonPrimitive
+                                ?.contentOrNull ?: "").take(1000),
+                            done = obj["done"]?.jsonPrimitive
+                                ?.contentOrNull
+                                ?.toBooleanStrictOrNull() ?: false,
+                            progress = (obj["progress"]?.jsonPrimitive
+                                ?.contentOrNull?.toIntOrNull() ?: 0)
+                                .coerceIn(0, 100),
+                            notes = try {
+                                obj["notes"]?.jsonArray
+                                    ?.takeLast(MAX_NOTES)
+                                    ?.mapNotNull {
+                                        it.jsonPrimitive.contentOrNull
+                                            ?.take(MAX_NOTE_CHARS)
+                                    } ?: emptyList()
+                            } catch (ignored: Throwable) {
+                                emptyList()
+                            },
+                            createdAt = obj["createdAt"]?.jsonPrimitive
+                                ?.contentOrNull?.toLongOrNull() ?: 0L
+                        )
+                    }
+                } catch (ignored: Throwable) {
                     null
-                } else {
-                    Goal(
-                        id = obj["id"]?.jsonPrimitive?.contentOrNull
-                            ?.toLongOrNull() ?: 0L,
-                        title = title,
-                        detail = (obj["detail"]?.jsonPrimitive
-                            ?.contentOrNull ?: "").take(1000),
-                        done = obj["done"]?.jsonPrimitive?.contentOrNull
-                            ?.toBooleanStrictOrNull() ?: false,
-                        progress = (obj["progress"]?.jsonPrimitive
-                            ?.contentOrNull?.toIntOrNull() ?: 0)
-                            .coerceIn(0, 100),
-                        notes = try {
-                            obj["notes"]?.jsonArray
-                                ?.takeLast(MAX_NOTES)
-                                ?.mapNotNull {
-                                    it.jsonPrimitive.contentOrNull
-                                        ?.take(MAX_NOTE_CHARS)
-                                } ?: emptyList()
-                        } catch (ignored: Throwable) {
-                            emptyList()
-                        },
-                        createdAt = obj["createdAt"]?.jsonPrimitive
-                            ?.contentOrNull?.toLongOrNull() ?: 0L
-                    )
                 }
             }
             var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)

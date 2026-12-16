@@ -70,6 +70,8 @@ object LearningStore {
             val parsed = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
             ).jsonArray.takeLast(MAX_LEARNINGS).mapNotNull { el ->
+              // Ek kharab element poori seekh-suchi nahi girayega.
+              try {
                 val obj = el.jsonObject
                 val topic = (obj["topic"]?.jsonPrimitive?.contentOrNull ?: "")
                     .take(MAX_TOPIC_CHARS)
@@ -99,6 +101,9 @@ object LearningStore {
                             ?.contentOrNull?.toLongOrNull() ?: 0L
                     )
                 }
+              } catch (ignored: Throwable) {
+                null
+              }
             }
             var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()

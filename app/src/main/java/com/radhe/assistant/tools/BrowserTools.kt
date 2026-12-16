@@ -696,14 +696,18 @@ class BrowserClickTool : Tool {
         val raw = BrowserBridge.eval(js, timeoutMs = 4_000)
             ?: return PreparedApproval(
                 dialogDetail = approvalSummary(argsJson),
-                abortResult = PREFLIGHT_FAIL
+                abortResult = PREFLIGHT_FAIL,
+                // Pin page par ban chuka ho sakta hai — token
+                // do taaki discardPrepared use saaf kare.
+                token = token
             )
         val info = try {
             JSONObject(raw)
         } catch (ignored: Throwable) {
             return PreparedApproval(
                 dialogDetail = approvalSummary(argsJson),
-                abortResult = PREFLIGHT_FAIL
+                abortResult = PREFLIGHT_FAIL,
+                token = token
             )
         }
         if (!info.optBoolean("ok")) {
@@ -884,14 +888,18 @@ class BrowserTypeTool : Tool {
         val raw = BrowserBridge.eval(js, timeoutMs = 4_000)
             ?: return PreparedApproval(
                 dialogDetail = approvalSummary(argsJson),
-                abortResult = PREFLIGHT_FAIL
+                abortResult = PREFLIGHT_FAIL,
+                // Pin page par ban chuka ho sakta hai — token
+                // do taaki discardPrepared use saaf kare.
+                token = token
             )
         val info = try {
             JSONObject(raw)
         } catch (ignored: Throwable) {
             return PreparedApproval(
                 dialogDetail = approvalSummary(argsJson),
-                abortResult = PREFLIGHT_FAIL
+                abortResult = PREFLIGHT_FAIL,
+                token = token
             )
         }
         if (!info.optBoolean("ok")) {

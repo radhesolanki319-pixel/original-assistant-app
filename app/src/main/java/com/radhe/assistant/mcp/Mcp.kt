@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -115,39 +116,58 @@ object McpStore {
             // cache file ke liye); seema wahi jo save() lagata hai.
             json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
                 .jsonArray.take(MAX_SERVERS).mapNotNull { el ->
-                val obj = el.jsonObject
-                val name = sanitize(
-                    obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
-                )
-                val url = (obj["url"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .trim()
-                // Restore/haath se bani cache: kata hua ya
-                // userinfo wala pata asal server nahi banega —
-                // anumati me jo dikha, wahi pata chalega.
-                if (name.isBlank() || url.length > MAX_URL_CHARS ||
-                    UrlGuard.parseHttp(url) == null
-                ) {
-                    null
-                } else {
-                    val tools = (obj["tools"] as? JsonArray)
-                        ?.take(MAX_TOOLS)?.mapNotNull { t ->
-                        val to = t.jsonObject
-                        val tn = (to["name"]?.jsonPrimitive
-                            ?.contentOrNull ?: "").take(120)
-                        if (tn.isBlank()) null else McpToolSpec(
-                            originalName = tn,
-                            description = (to["description"]
-                                ?.jsonPrimitive?.contentOrNull ?: "")
-                                .take(500),
-                            schemaJson = boundedSchema(
-                                to["schema"]?.toString()
-                            )
-                        )
-                    } ?: emptyList()
-                    McpServer(
-                        name, url,
-                        tools.distinctBy { sanitize(it.originalName) }
+                // Ek kharab server element (object nahi, ya
+                // name/url object/array) poori suchi ko kharab
+                // nahi karega — sirf wohi chhodega, baaki server
+                // bache rahenge. Pehle aisi ek galti par
+                // loadOrNull null ho jata tha aur badlav par
+                // poori file quarantine hokar saare achhe server
+                // bhi suchi se gayab ho jate the.
+                try {
+                    val obj = el.jsonObject
+                    val name = sanitize(
+                        obj["name"]?.jsonPrimitive?.contentOrNull ?: ""
                     )
+                    val url = (obj["url"]?.jsonPrimitive
+                        ?.contentOrNull ?: "").trim()
+                    // Restore/haath se bani cache: kata hua ya
+                    // userinfo wala pata asal server nahi banega —
+                    // anumati me jo dikha, wahi pata chalega.
+                    if (name.isBlank() || url.length > MAX_URL_CHARS ||
+                        UrlGuard.parseHttp(url) == null
+                    ) {
+                        null
+                    } else {
+                        // Ek kharab tool element sirf wohi tool
+                        // chhodega, server aur baaki tool nahi.
+                        val tools = (obj["tools"] as? JsonArray)
+                            ?.take(MAX_TOOLS)?.mapNotNull { t ->
+                            try {
+                                val to = t.jsonObject
+                                val tn = (to["name"]?.jsonPrimitive
+                                    ?.contentOrNull ?: "").take(120)
+                                if (tn.isBlank()) null else McpToolSpec(
+                                    originalName = tn,
+                                    description = (to["description"]
+                                        ?.jsonPrimitive?.contentOrNull
+                                        ?: "").take(500),
+                                    schemaJson = boundedSchema(
+                                        to["schema"]?.toString()
+                                    )
+                                )
+                            } catch (ignored: Throwable) {
+                                null
+                            }
+                        } ?: emptyList()
+                        McpServer(
+                            name, url,
+                            tools.distinctBy {
+                                sanitize(it.originalName)
+                            }
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                    null
                 }
             }.distinctBy { it.name }
         }
@@ -210,6 +230,12 @@ class McpClient(
     @Volatile
     private var sessionId: String? = null
 
+    // Initialize me tay hua protocol version — baad ki har
+    // request ke MCP-Protocol-Version header me yahi jayega.
+    // Tay hone se pehle hamara apna version.
+    @Volatile
+    private var negotiatedVersion: String = PROTOCOL_VERSION
+
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -232,23 +258,59 @@ class McpClient(
     /** Server ke tools ki suchi. Galti par imaandar wajah wala exception. */
     fun discoverTools(): List<McpToolSpec> {
         initialize()
-        val result = rpc("tools/list", buildJsonObject {})
-        val tools = (result["tools"] as? JsonArray) ?: JsonArray(emptyList())
-        // Scan seema-band: ajnabi server hazaaron tool bhej kar
-        // thread/memory nahi phasa sakta; field bhi seema-band.
-        return tools.take(200).mapNotNull { el ->
-            val obj = el.jsonObject
-            val name = (obj["name"]?.jsonPrimitive?.contentOrNull ?: "")
-                .take(120)
-            if (name.isBlank()) null else McpToolSpec(
-                originalName = name,
-                description = (obj["description"]?.jsonPrimitive
-                    ?.contentOrNull ?: "").take(500),
-                schemaJson = McpStore.boundedSchema(
-                    obj["inputSchema"]?.toString()
-                )
-            )
-        }.distinctBy { McpStore.sanitize(it.originalName) }
+        // Pagination: server nextCursor de toh agle page bhi
+        // lao, warna pehle page ke aage ke tool chup-chaap
+        // gayab rehte the. Seema wahi purani: kul scan 200,
+        // aakhri suchi MAX_TOOLS; page bhi seema-band (5) taaki
+        // cursor ghumata server call phansa na sake.
+        val collected = mutableListOf<McpToolSpec>()
+        val seenCursors = mutableSetOf<String>()
+        var cursor: String? = null
+        var page = 0
+        var scanned = 0
+        while (page < MAX_LIST_PAGES && scanned < MAX_SCAN_TOOLS) {
+            val result = rpc("tools/list", buildJsonObject {
+                cursor?.let { put("cursor", it) }
+            })
+            page++
+            val tools = (result["tools"] as? JsonArray)
+                ?: JsonArray(emptyList())
+            // Scan seema-band: ajnabi server hazaaron tool bhej
+            // kar thread/memory nahi phasa sakta; field bhi
+            // seema-band. Ek kharab tool element sirf wohi
+            // chhodega, poori suchi fail nahi hogi.
+            val pageTools = tools.take(MAX_SCAN_TOOLS - scanned)
+            scanned += pageTools.size
+            collected += pageTools
+                .mapNotNull { el ->
+                    try {
+                        val obj = el.jsonObject
+                        val name = (obj["name"]?.jsonPrimitive
+                            ?.contentOrNull ?: "").take(120)
+                        if (name.isBlank()) null else McpToolSpec(
+                            originalName = name,
+                            description = (obj["description"]
+                                ?.jsonPrimitive?.contentOrNull ?: "")
+                                .take(500),
+                            schemaJson = McpStore.boundedSchema(
+                                obj["inputSchema"]?.toString()
+                            )
+                        )
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                }
+            val next = (result["nextCursor"] as? JsonPrimitive)
+                ?.contentOrNull?.takeIf {
+                    it.isNotBlank() && it.length <= MAX_CURSOR_CHARS
+                }
+            // Cursor na ho, ya wahi cursor phir aa jaye (ghumta
+            // server), toh yahi ruk jao — mili suchi hi sach hai.
+            if (next == null || !seenCursors.add(next)) break
+            cursor = next
+        }
+        return collected
+            .distinctBy { McpStore.sanitize(it.originalName) }
             .take(McpStore.MAX_TOOLS)
     }
 
@@ -274,14 +336,21 @@ class McpClient(
         // Tukde seema-band: hazaaron tukde jodkar memory nahi
         // phulegi (kul text agent loop me waise bhi kata jata hai).
         (result["content"] as? JsonArray)?.take(50)?.forEach { el ->
-            val obj = el.jsonObject
-            val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: ""
-            when (type) {
-                "text" -> obj["text"]?.jsonPrimitive?.contentOrNull
-                    ?.let { parts.add(it) }
-                else -> if (type.isNotBlank()) {
-                    parts.add("[$type hissa aaya, text nahi]")
+            // Ek kharab tukda (object nahi, ya type/text
+            // object) sirf wohi chhodega — baaki text bachega,
+            // poora natija fail nahi hoga.
+            try {
+                val obj = el.jsonObject
+                val type = obj["type"]?.jsonPrimitive
+                    ?.contentOrNull ?: ""
+                when (type) {
+                    "text" -> obj["text"]?.jsonPrimitive
+                        ?.contentOrNull?.let { parts.add(it) }
+                    else -> if (type.isNotBlank()) {
+                        parts.add("[$type hissa aaya, text nahi]")
+                    }
                 }
+            } catch (ignored: Throwable) {
             }
         }
         if (parts.isEmpty()) {
@@ -293,7 +362,7 @@ class McpClient(
     }
 
     private fun initialize() {
-        rpc("initialize", buildJsonObject {
+        val result = rpc("initialize", buildJsonObject {
             put("protocolVersion", PROTOCOL_VERSION)
             put("capabilities", buildJsonObject {})
             put("clientInfo", buildJsonObject {
@@ -301,6 +370,29 @@ class McpClient(
                 put("version", "0.9.0")
             })
         })
+        // Server jawab me woh version deta hai jispar baat
+        // hogi — pehle use padha hi nahi jata tha aur header
+        // me hamesha hamara version jata tha, sakht server
+        // (jo tay version hi maangta hai) baad ki call 400 se
+        // gira sakta tha. Tay version samajh me aaye toh wahi
+        // header me jayega; na aaye toh spec ke hisab se yahi
+        // rukna hai, galat version par chup-chaap aage nahi.
+        // Version na mile (kuch server chhod dete hain) toh
+        // hamara version hi chalega — chalta server nahi todega.
+        val agreed = (result["protocolVersion"] as? JsonPrimitive)
+            ?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+        if (agreed != null) {
+            if (agreed !in SUPPORTED_VERSIONS) {
+                throw IllegalStateException(
+                    "MCP server protocol version '${
+                        agreed.take(40)
+                    }' par baat karna chahta hai, jo yeh app nahi " +
+                        "samajhta (samajh aane wale: " +
+                        SUPPORTED_VERSIONS.joinToString(", ") + ")."
+                )
+            }
+            negotiatedVersion = agreed
+        }
         // Notification — jawab ki umeed nahi; fail ho toh bhi aage badho.
         try {
             post(buildJsonObject {
@@ -369,7 +461,7 @@ class McpClient(
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", PROTOCOL_VERSION)
+            .header("MCP-Protocol-Version", negotiatedVersion)
             .post(body.toRequestBody(JSON_MEDIA))
         if (token.isNotBlank()) {
             builder.header("Authorization", "Bearer $token")
@@ -391,6 +483,17 @@ class McpClient(
 
     companion object {
         private const val PROTOCOL_VERSION = "2025-03-26"
+
+        // Jo version yeh client imaandari se bol sakta hai:
+        // initialize/tools-list/tools-call teeno me ek jaise
+        // hain. Isse bahar ka tay version spec ke hisab se
+        // mana hoga, andhere me aage nahi badhenge.
+        private val SUPPORTED_VERSIONS = listOf(
+            "2024-11-05", "2025-03-26", "2025-06-18"
+        )
+        private const val MAX_LIST_PAGES = 5
+        private const val MAX_SCAN_TOOLS = 200
+        private const val MAX_CURSOR_CHARS = 4_096
         private val JSON_MEDIA = "application/json".toMediaType()
     }
 }
