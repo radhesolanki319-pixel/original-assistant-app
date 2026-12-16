@@ -14,6 +14,13 @@ import kotlinx.coroutines.delay
  *
  * Text ek akshar bhi aa chuka ho toh dobara koshish kabhi
  * nahi — dohra jawab nahi banta. Rukna (cancel) aage jata hai.
+ *
+ * [fallbackModel] (chhoti/aux call ke liye asal model): chhota
+ * model naam galat ho toh har saar/naam/review/yojana chup-
+ * chaap marti thi, chat chalti rehti thi — koi nishan nahi.
+ * Naam-na-mile wali galti par ek baar asal model se koshish;
+ * stored chunav ko haath nahi lagta, sirf is call ka raasta
+ * badalta hai. Zyada se zyada do model, dohra chakkar nahi.
  */
 suspend fun streamWithKeyPool(
     client: ModelClient,
@@ -21,7 +28,51 @@ suspend fun streamWithKeyPool(
     model: String,
     messages: List<ChatMessage>,
     tools: List<ToolSpec> = emptyList(),
+    fallbackModel: String? = null,
     onDelta: (String) -> Unit = {}
+): ChatResult {
+    var streamedAny = false
+    val trackingDelta: (String) -> Unit = { piece ->
+        streamedAny = true
+        onDelta(piece)
+    }
+    try {
+        return streamWithKeyPoolOnce(
+            client, snap, model, messages, tools,
+            stopOnModelNotFound = fallbackModel != null,
+            onDelta = trackingDelta
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: ModelCallException) {
+        val fallback = fallbackModel?.trim().orEmpty()
+        // Naam wahi ho (Gemini par saaf roop bhi wahi) toh
+        // doosri koshish bilkul wahi call hogi — mat karo.
+        val sameModel = fallback.isBlank() ||
+            normalizedModelName(snap.kind, fallback) ==
+            normalizedModelName(snap.kind, model)
+        if (streamedAny || sameModel ||
+            !isModelNotFound((error.message ?: "").lowercase())
+        ) {
+            throw error
+        }
+        return streamWithKeyPoolOnce(
+            client, snap, fallback, messages, tools,
+            stopOnModelNotFound = false,
+            onDelta = trackingDelta
+        )
+    }
+}
+
+/** Ek model par key-pool + retry wala asal chakkar. */
+private suspend fun streamWithKeyPoolOnce(
+    client: ModelClient,
+    snap: ProviderSnapshot,
+    model: String,
+    messages: List<ChatMessage>,
+    tools: List<ToolSpec>,
+    stopOnModelNotFound: Boolean,
+    onDelta: (String) -> Unit
 ): ChatResult {
     val keys = (listOf(snap.apiKey) + snap.backupKeys)
         .filter { it.isNotBlank() }
@@ -45,6 +96,16 @@ suspend fun streamWithKeyPool(
                 if (streamedAny) throw error
                 lastError = error
                 val message = (error.message ?: "").lowercase()
+                // Naam hi galat hai aur peeche asal model
+                // khada hai: backup key ghumana ya 5xx-retry
+                // bekaar hai (404 ke shabdon me "unavailable"/
+                // "quota" bhi ho sakta hai) — seedha bahar,
+                // wahan asal model aazmayega.
+                if (stopOnModelNotFound &&
+                    isModelNotFound(message)
+                ) {
+                    throw error
+                }
                 // Key ki galti: agli backup key, isi par
                 // dobara koshish bekaar hai.
                 if (isKeyProblem(message)) break
@@ -70,6 +131,44 @@ suspend fun streamWithKeyPool(
         }
     }
     throw lastError ?: ModelCallException("Model jawab nahi aaya.")
+}
+
+/**
+ * Naam-na-mile wali galti ki pehchan. Beech-stream error
+ * event me HTTP code hota hi nahi, sirf status/shabd aate
+ * hain — isliye shabd-nishan lazmi hain. Akela HTTP 404 bhi
+ * ginna hai par key/quota nishan ke saath nahi: pata (URL)
+ * galat ho toh asal model bhi wahi 404 dega, ek tez call
+ * aur lagegi, asal wajah chhupati nahi.
+ */
+private fun isModelNotFound(lowerMessage: String): Boolean {
+    val markers = listOf(
+        "model_not_found", "model not found",
+        "not_found_error", "not found for api version",
+        "is not a valid model", "no endpoints found",
+        "does not exist", "not supported for generatecontent",
+        "unknown model", "invalid model"
+    )
+    if (markers.any { it in lowerMessage }) return true
+    return "http 404" in lowerMessage &&
+        !isKeyProblem(lowerMessage)
+}
+
+/** Do naam asal me ek hi model hain ya nahi — provider ke
+ *  saaf roop se milao (Gemini "google/x" aur "x" ek hi hai). */
+private fun normalizedModelName(
+    kind: ProviderKind,
+    raw: String
+): String {
+    val cleaned = cleanModelName(raw)
+    return if (kind == ProviderKind.GEMINI) {
+        cleaned.removePrefix("models/")
+            .substringAfterLast('/')
+            .substringBefore(':')
+            .filterNot { it.isWhitespace() }
+    } else {
+        cleaned
+    }
 }
 
 private fun isKeyProblem(lowerMessage: String): Boolean =

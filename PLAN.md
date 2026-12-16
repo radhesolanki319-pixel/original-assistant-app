@@ -10132,3 +10132,65 @@ shade me cron/proactive asal text (user faisla).
 upar install, Settings > Google Gemini key Save jaanch,
 chhota natural jawab. Yeh §205-§239 fix agle bade
 build me jayenge.
+
+## 240. Aux naam galat toh asal model + kata stream khaali nahi + safai data suraksha (2026-12-16 10:33 run)
+
+v161 phone test abhi WAITING_USER hai — yeh fix push/
+APK nahi, commit local, agle bade build ke saath jayega.
+Design bilkul nahi badla. Do audit agent lagaye gaye
+(provider/aux + MCP/plugins/automation/goals), pakke bug
+code se jaanch kar theek kiye. §239 ka aux point band.
+
+- **Chhota model naam galat toh asal model:** aux naam
+  galat ho toh saar/naam/review/yojana har baar chup-chaap
+  marte the, chat chalti rehti thi, koi nishan nahi. Ab
+  `streamWithKeyPool` me `fallbackModel` (auxCall aur
+  make_plan asal model dete hain): naam-na-mile wali galti
+  (404/model_not_found/not_found_error/Gemini NOT_FOUND
+  shabd) par ek baar asal model, pura key-pool jaal ke
+  saath. Naam wahi ho (Gemini saaf roop samet) ya text aa
+  chuka ho toh doosri koshish nahi; stored chunav ko haath
+  nahi. Zyada se zyada do model.
+- **Kata stream khaali "safal" nahi:** teeno client
+  (OpenAI/Anthropic/Gemini) me sirf ping/kachra tukde aakar
+  stream kat jaye toh khaali ChatResult safal bankar
+  retry/backup-key jaal bypass kar deta tha. Ab kata +
+  khaali = "Network galti: stream beech me kat gaya",
+  dobara koshish wala jaal chalega.
+- **Gemini format jaal:** MCP/plugin schema ka
+  format:"uuid"/"uri"/"email" Gemini par har turn 400
+  karta tha (chat bina-tool gir jati, delegate fail). Ab
+  sirf Gemini ke pakke format shabd jate hain, baaki
+  chhod diye jate hain (format sirf ishara hai).
+- **Safai user data nahi mitayegi:** maintenance cleanup
+  pure filesDir ki har purani .tmp mita deta tha —
+  workspace ki asal .tmp file bhi. Ab workspace ko haath
+  nahi (sirf backups/ ke apne backup-*.zip.tmp), app ke
+  andar ki aadhi likhai waisi hi saaf hogi.
+- **Auto-backup sirf apne zip:** backups/ ka koi bhi .zip
+  "taaza backup" ginna aur 7 se zyada par mitana band —
+  ab sirf backup-*.zip ginne/prune honge, user ke zip
+  surakshit, bhavishya-mtime wala ajnabi zip roz ka
+  backup nahi rokega.
+- **Worker retry seema-band:** Maintenance aur UpdateCheck
+  pakki gadbad par bina-seema retry ghumate the (roz wala
+  chakkar rukta tha). Ab 3 koshish ke baad kal ki jaanch.
+
+**Jaanch:** saari 92 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars + guava jar)
+compile — exit 0, error 0, sirf purani warnings. Saaf key
+grep: 0 hits.
+Bache audit point (agle run ke liye): Goals/MCP ek kharab
+element par pura store khaali (per-element guard), MCP
+tools/list pagination + protocolVersion, Plugins folder-
+naam takraav, McpServerEndpoint timeout par discardPrepared
++ mana jawab isError, ModelFallback 429 retry-after (asal
+chat jaisa), signing chaabi public repo (user faisla),
+screen session+overlay design (user faisla + phone proof),
+Library delete/rename (user faisla), notification shade me
+cron/proactive asal text (user faisla).
+
+**WAITING_USER:** v161 phone test — purane app ke
+upar install, Settings > Google Gemini key Save jaanch,
+chhota natural jawab. Yeh §205-§240 fix agle bade
+build me jayenge.

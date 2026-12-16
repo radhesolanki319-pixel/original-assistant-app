@@ -390,6 +390,8 @@ class MakePlanTool(
         val plan = try {
             withTimeoutOrNull(TIMEOUT_MS) {
                 val text = StringBuilder()
+                // Chhota model naam galat ho toh yojana
+                // asal model se bane, chup-chaap mare nahi.
                 streamWithKeyPool(
                     clientFor(snap), snap, snap.auxModel,
                     listOf(
@@ -405,7 +407,8 @@ class MakePlanTool(
                                 SecretGuard.scrub(goal)
                         )
                     ),
-                    emptyList()
+                    emptyList(),
+                    fallbackModel = snap.model
                 ) { piece -> text.append(piece) }
                 text.toString().trim()
             }

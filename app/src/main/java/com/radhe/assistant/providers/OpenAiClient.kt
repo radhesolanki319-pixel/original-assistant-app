@@ -655,6 +655,16 @@ class OpenAiClient : ModelClient {
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
+        // Kata stream par kuch bhi na aaya ho (sirf ping/
+        // usage/kachra tukde) toh khaali "safal" jawab nahi:
+        // retry/backup-key wala jaal chalega. Pehle yeh
+        // khaali ChatResult bankar saari dobara-koshish
+        // bypass kar deta tha.
+        if (streamCut && text.isEmpty() && toolCalls.isEmpty()) {
+            throw ModelCallException(
+                "Network galti: stream beech me kat gaya"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }

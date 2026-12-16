@@ -1330,6 +1330,8 @@ class AssistantAgent(
                 // Chhoti call par bhi backup key + retry —
                 // asal key mari ho toh saar/naam/review
                 // chup-chaap marte the, chat chalti rehti thi.
+                // Chhota model naam galat ho toh asal model
+                // peeche khada hai (fallbackModel).
                 streamWithKeyPool(
                     client, snap, snap.auxModel,
                     listOf(
@@ -1342,7 +1344,8 @@ class AssistantAgent(
                             content = SecretGuard.scrub(prompt)
                         )
                     ),
-                    emptyList()
+                    emptyList(),
+                    fallbackModel = snap.model
                 ) { piece -> text.append(piece) }
                 // Chhote model ka jawab bhi saaf: mood tag/
                 // soch session-naam ya saar-cache me ghus

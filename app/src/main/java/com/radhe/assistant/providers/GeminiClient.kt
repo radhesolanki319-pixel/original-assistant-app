@@ -557,6 +557,14 @@ class GeminiClient : ModelClient {
                     "kharab bani"
             )
         }
+        // Kata stream par kuch bhi na aaya ho toh khaali
+        // "safal" jawab nahi: retry/backup-key wala jaal
+        // chalega.
+        if (streamCut && text.isEmpty() && toolCalls.isEmpty()) {
+            throw ModelCallException(
+                "Network galti: stream beech me kat gaya"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }
@@ -804,6 +812,22 @@ class GeminiClient : ModelClient {
                                 }
                                 else -> put("type", "string")
                             }
+                        }
+                    }
+                    // Gemini format sirf kuch pakke shabd
+                    // leta hai; MCP/plugin schema ka
+                    // "uuid"/"uri"/"email" har turn 400
+                    // kar deta tha. Format sirf ishara hai,
+                    // ajnabi ho toh chhod do.
+                    "format" -> {
+                        val fmt = (value as? JsonPrimitive)
+                            ?.contentOrNull
+                        if (fmt in setOf(
+                                "float", "double", "int32",
+                                "int64", "enum", "date-time"
+                            )
+                        ) {
+                            put(key, fmt)
                         }
                     }
                     // Gemini enum sirf shabd leta hai.

@@ -307,7 +307,14 @@ class MaintenanceWorker(
         AutomationEngine.scheduleMorning(
             ctx, ExistingWorkPolicy.KEEP
         )
-        return if (failed) Result.retry() else Result.success()
+        // Retry seema-band: pakki gadbad (jagah bhari, kharab
+        // store) par bina-seema retry roz wala chakkar hi
+        // rok deta tha. 3 koshish ke baad kal phir hoga.
+        return if (failed && runAttemptCount < 3) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
     }
 
     /**
@@ -323,7 +330,10 @@ class MaintenanceWorker(
     private suspend fun autoBackup(ctx: Context): Boolean {
         val dir = File(ctx.filesDir, "workspace/backups")
         val backups = dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".zip") }
+            ?.filter {
+                it.isFile && it.name.startsWith("backup-") &&
+                    it.name.endsWith(".zip")
+            }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
         val newest = backups.firstOrNull()?.lastModified() ?: 0L
@@ -352,7 +362,10 @@ class MaintenanceWorker(
         // ho, ya taaza backup pehle se maujood ho.
         if (made || backups.isNotEmpty()) {
             val after = dir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".zip") }
+                ?.filter {
+                it.isFile && it.name.startsWith("backup-") &&
+                    it.name.endsWith(".zip")
+            }
                 ?.sortedByDescending { it.lastModified() }
                 ?: emptyList()
             after.drop(7).forEach { old ->
@@ -386,15 +399,33 @@ class MaintenanceWorker(
             }
         }
         walk(ctx.cacheDir, 7 * 24 * 60 * 60_000L)
-        // Sirf .tmp wali purani aadhi likhai; asal data nahi.
+        // Sirf app ki apni aadhi likhai (.tmp) saaf hogi.
+        // Workspace user ka data hai — wahan ki .tmp file
+        // asal file ho sakti hai, haath nahi lagega. Sirf
+        // backups/ me apne backup-*.zip.tmp purane hatein.
+        val workspace = File(ctx.filesDir, "workspace")
         ctx.filesDir.walkTopDown()
             .maxDepth(3)
             .take(2_000)
             .filter {
                 it.isFile && it.name.endsWith(".tmp") &&
+                    !it.path.startsWith(workspace.path + "/") &&
                     now - it.lastModified() > 24 * 60 * 60_000L
             }
             .forEach { old ->
+                try {
+                    old.delete()
+                } catch (ignored: Throwable) {
+                }
+            }
+        File(workspace, "backups").listFiles()
+            ?.filter {
+                it.isFile &&
+                    it.name.startsWith("backup-") &&
+                    it.name.endsWith(".zip.tmp") &&
+                    now - it.lastModified() > 24 * 60 * 60_000L
+            }
+            ?.forEach { old ->
                 try {
                     old.delete()
                 } catch (ignored: Throwable) {
@@ -443,8 +474,9 @@ class UpdateCheckWorker(
                         (response.header("X-RateLimit-Remaining")
                             ?.trim() == "0" ||
                             response.header("Retry-After") != null)
-                    return if (code == 429 || code >= 500 ||
-                        rateLimited
+                    return if ((code == 429 || code >= 500 ||
+                            rateLimited) &&
+                        runAttemptCount < 3
                     ) {
                         Result.retry()
                     } else {
@@ -543,7 +575,10 @@ class UpdateCheckWorker(
             throw error
         } catch (error: Throwable) {
             CrashRecorder.record(ctx, "UpdateCheckWorker", error)
-            Result.retry()
+            // Pakki gadbad par bina-seema retry nahi —
+            // 3 koshish ke baad kal ki jaanch phir hogi.
+            if (runAttemptCount < 3) Result.retry()
+            else Result.success()
         }
     }
 

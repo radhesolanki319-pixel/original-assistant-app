@@ -553,6 +553,14 @@ class AnthropicClient : ModelClient {
                     "lambi ho gayi"
             )
         }
+        // Kata stream par kuch bhi na aaya ho (sirf ping/
+        // kachra tukde) toh khaali "safal" jawab nahi:
+        // retry/backup-key wala jaal chalega.
+        if (streamCut && text.isEmpty() && toolBlocks.isEmpty()) {
+            throw ModelCallException(
+                "Network galti: stream beech me kat gaya"
+            )
+        }
         if (!sawAnyData && text.isEmpty() && toolBlocks.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
         }
