@@ -12768,3 +12768,78 @@ achhuti + imaandar mana, MCP/ACP/gateway echo
 me nakli bandhi/rahasya na jaye. Yeh §257-§276
 fix agle bade build me jayenge; push/APK main
 agent ki haan se.
+
+## 277. Anthropic tool input jaal + open_app pin token (2026-12-17 03:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye.
+
+- **Anthropic tool_use input object na ho:**
+  input shabd/suchi/ank aaye (proxy aisa bhej
+  sakta hai) toh teeno jagah chup-chaap gir
+  jata tha, arguments khaali, valid=true bankar
+  tool khaali {} args se asal me chal jata tha.
+  Wahi jaal partial_json ke non-shabd roop par.
+  OpenAI/Gemini par jaal pehle se tha, sirf
+  Anthropic bacha tha. Ab applyToolInput helper:
+  poora object = args (khaali par delta jeete),
+  object na ho toh argumentsInvalid nishan;
+  partial_json sirf shabd-tukda, warna malformed.
+  Kharab maang chalegi nahi, model ko wajah
+  milegi, sahi JSON se dobara bulayega. Seema:
+  baad me asal tukde/poora object aa jaye toh
+  nishan utar jata hai; stringified-JSON input
+  bhi invalid (Gemini wala vyavhaar); input
+  null/ghayab = bina-arg tool, valid waisa hi.
+- **open_app pin saajha field:** anumati-pin tool
+  ke saajhe field me tha, discardPrepared tha hi
+  nahi — na/kataav par pin atka, chat+MCP ek
+  saath taiyaari karein toh dusri taiyaari ka pin
+  pehli haan par lag sakta tha (dabbe me dikha
+  app aur khula app alag). Ab saajha pin hata,
+  mila app PreparedApproval.token me bandha,
+  runPrepared sirf wahi kholta hai; khaali token
+  = app mila hi nahi tha, haan par bhi kuch nahi
+  khulega. approvalSummary bina side-effect,
+  seedha run() (auto) taaza khoj. Dabbe ka text
+  waisa hi. Seema: beech me app uninstall ho toh
+  imaandar "raasta nahi" (purana bartav yahi).
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + ListenableFuture
+stub sirf jaanch ke liye) compile — exit 0,
+error 0, 988 classes, sirf purani warnings
+(main agent ne poora tree dobara compile karke
+sabit kiya). Saaf key grep diff me: 0 hits
+(tree ke 12 hit sirf SecretGuard/CrashRecorder
+ke scrub-pattern hain). git diff --check saaf.
+Bache audit point (agle run ke liye):
+SessionImportTool pin bhi saajhe field me bina
+discard (tools/SessionTools.kt, agent report),
+element-level kharab entry chup (jaan-bujh kar
+pattern), session Room DB kharab par Android
+default handler chup-chaap mita sakta hai
+(design faisla), web/file/browser + MCP remote
+natija bandhi me nahi (bada badlav, faisla),
+cron claim ke baad process maut par khabar
+(design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla),
+signing chaabi public repo (user faisla),
+screen session+overlay (user faisla + phone
+proof), Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali url/
+model par login alternate (design), query/
+fragment wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — Anthropic/proxy par kharab tool
+input khaali args se na chale, open_app dabbe
+me dikha app hi khule. Yeh §257-§277 fix agle
+bade build me jayenge; push/APK main agent ki
+haan se.

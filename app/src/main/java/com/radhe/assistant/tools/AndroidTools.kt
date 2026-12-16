@@ -134,14 +134,18 @@ class OpenAppTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    // Dabbe me jo app dikha, wahi khulega: summary asal
-    // mila hua app (naam + package) pin kar deta hai, run
-    // usi ko kholta hai. Pehle dabbe me sirf maanga gaya
-    // naam dikhta tha aur peeche pehla milta-julta app
-    // khul jata tha — "Pay" ki haan par koi bhi app.
-    @Volatile private var approvedFor: String? = null
-    @Volatile private var approvedPackage: String? = null
-    @Volatile private var approvedLabel: String? = null
+    // Dabbe me jo app dikha, wahi khulega: taiyaari asal
+    // mila hua app (naam + package) PreparedApproval ke
+    // token me bandh deti hai, runPrepared usi ko kholta
+    // hai. Pehle dabbe me sirf maanga gaya naam dikhta
+    // tha aur peeche pehla milta-julta app khul jata
+    // tha — "Pay" ki haan par koi bhi app. Pin pehle
+    // tool ke saajhe field me tha aur discardPrepared
+    // tha hi nahi: na/kataav par pin atka rehta tha, aur
+    // chat + MCP ek saath taiyaari karein toh dusri
+    // taiyaari ka pin pehli haan par lag sakta tha
+    // (dabbe me dikha app aur khula app alag). Token
+    // har taiyaari ka apna hai — saajha haal hi nahi.
 
     private fun resolveApp(wanted: String): Pair<String, String>? {
         val manager = context.packageManager
@@ -155,17 +159,11 @@ class OpenAppTool(private val context: Context) : Tool {
         return match.loadLabel(manager).toString() to match.activityInfo.packageName
     }
 
-    override fun approvalSummary(argsJson: String): String {
-        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
+    private fun summaryFor(
+        wanted: String,
+        resolved: Pair<String, String>?
+    ): String {
         val shown = if (wanted.length > 200) wanted.take(200) + "…" else wanted
-        val resolved = try {
-            if (wanted.isBlank()) null else resolveApp(wanted)
-        } catch (ignored: Throwable) {
-            null
-        }
-        approvedFor = wanted
-        approvedPackage = resolved?.second
-        approvedLabel = resolved?.first
         return if (resolved == null) {
             "App kholna hai: $shown\n(Is naam ka app phone par nahi mila — kuch nahi khulega)"
         } else {
@@ -175,20 +173,83 @@ class OpenAppTool(private val context: Context) : Tool {
         }
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.Main) {
+    private fun resolveQuietly(
+        wanted: String
+    ): Pair<String, String>? = try {
+        if (wanted.isBlank()) null else resolveApp(wanted)
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    override fun approvalSummary(argsJson: String): String {
         val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
-        if (wanted.isBlank()) return@withContext "name khaali hai — kaunsa app kholu?"
-        try {
-            // Dabba dikha tha toh pin wala hi khulega; dabba
-            // bina chale (user ka auto mode) tabhi taaza khoj.
-            val resolved = if (approvedFor == wanted) {
-                val pkg = approvedPackage
-                val lbl = approvedLabel
-                approvedFor = null; approvedPackage = null; approvedLabel = null
-                if (pkg == null || lbl == null) null else lbl to pkg
+        return summaryFor(wanted, resolveQuietly(wanted))
+    }
+
+    /**
+     * Taiyaari me mila app token me bandha jata hai:
+     * khaali token = app mila hi nahi tha (haan par bhi
+     * kuch nahi khulega), warna package + naam. Package
+     * me nayi line hoti hi nahi, isliye pehli nayi line
+     * hi alag karne ka nishan hai.
+     */
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
+        val resolved = resolveQuietly(wanted)
+        return PreparedApproval(
+            dialogDetail = summaryFor(wanted, resolved),
+            token = resolved?.let { it.second + "\n" + it.first } ?: ""
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val token = prepared.token ?: return run(argsJson)
+        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
+        if (wanted.isBlank()) return "name khaali hai — kaunsa app kholu?"
+        // Token khaali = dabbe ke samay app mila hi nahi
+        // tha; beech me lag gaya ho toh bhi purani haan
+        // uspar nahi chalegi — nayi anumati lagegi.
+        val resolved = if (token.isEmpty()) {
+            null
+        } else {
+            val packageName = token.substringBefore("\n")
+            val label = token.substringAfter("\n", "")
+            // Naam khaali wala app bhi asal app hai —
+            // sirf package ka hona hi pehchan hai.
+            if (packageName.isBlank()) {
+                null
             } else {
-                resolveApp(wanted)
-            } ?: return@withContext "Is naam ka app phone par " +
+                label to packageName
+            }
+        }
+        return openResolved(wanted, resolved)
+    }
+
+    override suspend fun run(argsJson: String): String {
+        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
+        if (wanted.isBlank()) return "name khaali hai — kaunsa app kholu?"
+        // Dabba bina chale (user ka auto mode) tabhi
+        // taaza khoj; dabbe wala raasta runPrepared hai.
+        val resolved = try {
+            resolveApp(wanted)
+        } catch (error: Throwable) {
+            return "App nahi khula: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+        }
+        return openResolved(wanted, resolved)
+    }
+
+    private suspend fun openResolved(
+        wanted: String,
+        resolvedOrNull: Pair<String, String>?
+    ): String = withContext(Dispatchers.Main) {
+        try {
+            val resolved = resolvedOrNull
+                ?: return@withContext "Is naam ka app phone par " +
                 "nahi mila: ${PromptFence.strip(wanted)}"
             val (label, packageName) = resolved
             val launch = context.packageManager.getLaunchIntentForPackage(packageName)

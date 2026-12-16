@@ -12,8 +12,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -262,17 +264,9 @@ class AnthropicClient : ModelClient {
                                 .primitiveContent() ?: ""
                             builder.name = block["name"]
                                 .primitiveContent() ?: ""
-                            (block["input"] as? JsonObject)
-                                ?.let { input ->
-                                    if (input.isNotEmpty() &&
-                                        builder.arguments.isEmpty()
-                                    ) {
-                                        builder.arguments.append(
-                                            input.toString()
-                                        )
-                                        builder.initialInput = true
-                                    }
-                                }
+                            applyToolInput(
+                                builder, block["input"]
+                            )
                             stallGuard.progressed()
                         }
                     }
@@ -306,16 +300,9 @@ class AnthropicClient : ModelClient {
                         // chal sakta tha. Khaali object asal
                         // Anthropic bhi bhejta hai; use chhodo
                         // taaki tukde hi asal args banein.
-                        (block?.get("input") as? JsonObject)?.let { input ->
-                            if (input.isNotEmpty() &&
-                                builder.arguments.isEmpty()
-                            ) {
-                                builder.arguments.append(
-                                    input.toString()
-                                )
-                                builder.initialInput = true
-                            }
-                        }
+                        applyToolInput(
+                            builder, block?.get("input")
+                        )
                     }
                 }
                 "content_block_delta" -> {
@@ -338,11 +325,27 @@ class AnthropicClient : ModelClient {
                             }
                         }
                         "input_json_delta" -> {
-                            val piece = delta["partial_json"].primitiveContent()
-                            if (!piece.isNullOrEmpty()) {
+                            val rawPiece = delta["partial_json"]
+                            val piece = (rawPiece as?
+                                JsonPrimitive)
+                                ?.takeIf { it.isString }
+                                ?.content
+                            // partial_json shabd-tukda hi
+                            // hota hai; object/suchi/ank
+                            // aaye toh woh kharab maang hai
+                            // — pehle woh chup-chaap girta
+                            // tha aur tool khaali args se
+                            // chal sakta tha.
+                            val malformed = rawPiece != null &&
+                                rawPiece !is JsonNull &&
+                                piece == null
+                            if (!piece.isNullOrEmpty() ||
+                                malformed
+                            ) {
                                 stallGuard.progressed()
                             }
-                            if (!piece.isNullOrEmpty() &&
+                            if ((!piece.isNullOrEmpty() ||
+                                    malformed) &&
                                 (index in toolBlocks ||
                                     toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
                             ) {
@@ -357,8 +360,15 @@ class AnthropicClient : ModelClient {
                                 if (builder.initialInput) {
                                     builder.arguments.setLength(0)
                                     builder.initialInput = false
+                                    builder.argumentsInvalid =
+                                        false
                                 }
-                                builder.arguments.append(piece)
+                                if (malformed) {
+                                    builder.argumentsInvalid =
+                                        true
+                                } else {
+                                    builder.arguments.append(piece)
+                                }
                             }
                         }
                     }
@@ -463,15 +473,9 @@ class AnthropicClient : ModelClient {
                                     .primitiveContent() ?: ""
                                 builder.name = block["name"]
                                     .primitiveContent() ?: ""
-                                (block["input"] as? JsonObject)
-                                    ?.let { input ->
-                                        if (input.isNotEmpty()) {
-                                            builder.arguments
-                                                .append(
-                                                    input.toString()
-                                                )
-                                        }
-                                    }
+                                applyToolInput(
+                                    builder, block["input"]
+                                )
                             }
                         }
                     }
@@ -611,7 +615,8 @@ class AnthropicClient : ModelClient {
             toolCalls = toolBlocks.values.mapIndexed { index, builder ->
                 val rawArgs = builder.arguments.toString()
                     .ifBlank { "{}" }
-                val valid = validToolArgs(rawArgs)
+                val valid = !builder.argumentsInvalid &&
+                    validToolArgs(rawArgs)
                 ToolCall(
                     id = builder.id.ifBlank {
                         "toolu_${index}_" +
@@ -627,6 +632,42 @@ class AnthropicClient : ModelClient {
             completionTokens = completionTokens
         ).also {
             UsageRecorder.record(model, it.promptTokens, it.completionTokens)
+        }
+    }
+
+    /**
+     * Shuru wala tool input rakho. Poora object ho toh
+     * wahi args hain (khaali object par delta tukde asal
+     * args banayenge). Input object hi na ho (shabd/
+     * suchi/ank) toh maang invalid nishan ke saath
+     * rahegi — pehle woh chup-chaap girta tha, arguments
+     * khaali rehte the aur tool "{}" se chal sakta tha
+     * (OpenAI/Gemini par yeh jaal pehle se tha). Baad me
+     * asal partial_json tukde aayein toh wahi jeetenge:
+     * initialInput ke saath invalid nishan bhi utarta
+     * hai, aur poora object dobara aaye toh bhi.
+     */
+    private fun applyToolInput(
+        builder: ToolBlockBuilder,
+        input: JsonElement?
+    ) {
+        when (input) {
+            null, is JsonNull -> Unit
+            is JsonObject -> {
+                if (input.isNotEmpty() &&
+                    builder.arguments.isEmpty()
+                ) {
+                    builder.arguments.append(input.toString())
+                    builder.initialInput = true
+                    builder.argumentsInvalid = false
+                }
+            }
+            else -> {
+                if (builder.arguments.isEmpty()) {
+                    builder.argumentsInvalid = true
+                    builder.initialInput = true
+                }
+            }
         }
     }
 
@@ -808,6 +849,7 @@ class AnthropicClient : ModelClient {
         var name: String = ""
         val arguments = StringBuilder()
         var initialInput: Boolean = false
+        var argumentsInvalid: Boolean = false
     }
 
     companion object {
