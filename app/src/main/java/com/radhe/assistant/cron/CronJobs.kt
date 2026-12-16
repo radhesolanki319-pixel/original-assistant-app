@@ -59,6 +59,8 @@ data class CronJob(
 /** Jobs ki file — app ke apne folder me, har kaam jaal me. */
 class CronStore(context: Context) {
 
+    private val appContext: Context = context.applicationContext
+
     private val dir: File =
         File(context.applicationContext.filesDir, "cron")
             .apply { mkdirs() }
@@ -156,6 +158,30 @@ class CronStore(context: Context) {
             ?: if (!StoreGuard.isSymlink(dir) &&
                 StoreGuard.quarantine(file)
             ) {
+                // Kharab suchi kinare gayi matlab saare
+                // purane kaam suchi se gaye. Pehle yeh
+                // chup-chaap hota tha: worker ka daawa,
+                // naya kaam ya hataana — jo bhi pehle
+                // badlav karta, purane kaam bina khabar
+                // gayab ho jate the aur scheduleAll ki
+                // kharab-suchi bell bhi kabhi nahi aati
+                // thi (file ab hai hi nahi, suchi khaali
+                // dikhti thi). Bell me imaandar khabar —
+                // shade me nahi, woh faisla pending hai.
+                try {
+                    com.radhe.assistant.core.NewsStore
+                        .addThrottled(
+                            appContext,
+                            "cron_store_quarantined",
+                            "🔔",
+                            "Samay wale kaam ki suchi kharab thi",
+                            "Purani suchi kinare rakh di hai, " +
+                                "isliye purane samay wale kaam " +
+                                "ab nahi chalenge. Jenna khol " +
+                                "kar Jobs me kaam dobara lagao."
+                        )
+                } catch (ignored: Throwable) {
+                }
                 emptyList()
             } else {
                 null
@@ -825,6 +851,17 @@ class CronWorker(
                 if (runAttemptCount < 3) {
                     return Result.retry()
                 }
+                // Koshishen khatm: baari gayi, par khabar
+                // zaroor jayegi — pehle yaha chup-chaap
+                // success laut jata tha, na natija na
+                // bell, user ko pata hi nahi chalta tha
+                // ki kaam chala hi nahi.
+                notifyResult(
+                    current.id, current.title,
+                    "Kaam is baar nahi chal paya — likhai " +
+                        "fail hui. Agle chakkar me phir " +
+                        "koshish hogi."
+                )
             }
             return Result.success()
         }

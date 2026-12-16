@@ -120,8 +120,16 @@ class CronListTool(context: Context) : Tool {
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
-            val jobs = CronStore(appContext).all()
-            if (jobs.isEmpty()) {
+            // Kharab suchi "koi kaam nahi" nahi hai —
+            // pehle all() khaali dekar wahi jhooth bolta
+            // tha aur kaam mare hue chhupe rehte the.
+            val jobs = CronStore(appContext).allOrNull()
+            if (jobs == null) {
+                "Samay wale kaam ki suchi kharab hai — kaam " +
+                    "padhe nahi ja rahe, isliye woh chal bhi " +
+                    "nahi payenge. Backup se wapas lao ya " +
+                    "kaam dobara lagao."
+            } else if (jobs.isEmpty()) {
                 "Koi samay wala kaam nahi laga hai."
             } else {
                 jobs.joinToString("\n") { job ->

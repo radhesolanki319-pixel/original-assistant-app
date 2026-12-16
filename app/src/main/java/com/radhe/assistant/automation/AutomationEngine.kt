@@ -28,6 +28,7 @@ import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.goals.GoalStore
 import com.radhe.assistant.tools.AutoBackupState
 import com.radhe.assistant.tools.BackupCreateTool
+import com.radhe.assistant.tools.cleanupStaleStaging
 import com.radhe.assistant.tools.ShellBackupGate
 import com.radhe.assistant.ui.JennaActivity
 import kotlinx.coroutines.CancellationException
@@ -477,12 +478,25 @@ class MaintenanceWorker(
                     }
                     ?.sortedByDescending { it.lastModified() }
                     ?: emptyList()
-                after.drop(7).forEach { old ->
-                    try {
-                        old.delete()
-                    } catch (ignored: Throwable) {
+                // Bhavishya-samay wale backup (ghadi aage
+                // karke bane) suchi me sabse upar rehte
+                // hain — saat aise hon toh abhi-bana asal
+                // backup aathva bankar yahi mit jata tha
+                // aur "roz ka backup ban gaya" jhooth
+                // banta tha. Haal ki (1 ghante ke andar
+                // ki) file prune me kabhi nahi mitegi;
+                // agle chakkar me woh aam kram me aa
+                // jayegi.
+                val pruneBefore =
+                    System.currentTimeMillis() - 60 * 60_000L
+                after.drop(7)
+                    .filter { it.lastModified() < pruneBefore }
+                    .forEach { old ->
+                        try {
+                            old.delete()
+                        } catch (ignored: Throwable) {
+                        }
                     }
-                }
             } finally {
                 ShellBackupGate.endBackupOrRestore()
             }
@@ -602,6 +616,11 @@ class MaintenanceWorker(
                 }
             }
         }
+        // Beech me process marne par atki backup/
+        // restore staging copy (yaad/skills samet)
+        // hamesha ke liye padi rehti thi — darwaza
+        // pakad kar, 24 ghante purani hi mitegi.
+        cleanupStaleStaging(ctx)
         val backupsDir = File(workspace, "backups")
         // Symlink folder ke paar ki .tmp kabhi nahi.
         if (isSymlink(backupsDir) || isSymlink(workspace)) {

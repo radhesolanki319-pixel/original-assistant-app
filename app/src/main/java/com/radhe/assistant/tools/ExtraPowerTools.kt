@@ -416,6 +416,40 @@ class RecordAudioTool(private val context: Context) : Tool {
         ) ?: return "Recording rakhne ki jagah link " +
             "wali hai — suraksha ke liye recording nahi " +
             "hogi. Workspace ka recordings folder jaancho."
+        // Pichhli recording beech me process marne se
+        // atki ho toh uski aadhi jodi (.part + khaali
+        // .m4a) hamesha padi rehti thi — Library me
+        // khaali awaaz file dikhti thi aur backup me
+        // bhi jati thi. Recording zyada se zyada 60
+        // second ki hai, isliye 5 minute se purani
+        // jodi chalti recording ki ho hi nahi sakti.
+        // Sirf jodi mitegi: akeli khaali file user ki
+        // ho sakti hai, use haath nahi lagega.
+        try {
+            val staleBefore =
+                System.currentTimeMillis() - 5 * 60_000L
+            dir.listFiles()?.forEach { candidate ->
+                if (candidate.isFile &&
+                    candidate.name.startsWith("voice-") &&
+                    candidate.name.endsWith(".m4a.part") &&
+                    candidate.lastModified() in
+                    1 until staleBefore
+                ) {
+                    val pair = File(
+                        dir,
+                        candidate.name.removeSuffix(".part")
+                    )
+                    if (pair.isFile && pair.length() == 0L &&
+                        pair.lastModified() in
+                        1 until staleBefore
+                    ) {
+                        candidate.delete()
+                        pair.delete()
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
         // Millisecond samet — ek hi second me dusri
         // recording pehli file par upar nahi likhegi.
         // Part naam pehle createNewFile se pakka: pakka
@@ -473,15 +507,22 @@ class RecordAudioTool(private val context: Context) : Tool {
             recorder.prepare()
             recorder.start()
             delay(seconds * 1000)
+            var stopOk = true
             try {
                 recorder.stop()
             } catch (ignored: Throwable) {
-                // Bahut chhoti recording par stop fail ho sakta
-                // hai; file jaanch neeche hogi.
+                // stop() fail matlab sahi awaaz data mila
+                // hi nahi aur file theek se bani hi nahi
+                // (Android ka niyam) — pehle sirf size
+                // dekh kar "Recording ho gayi" bol diya
+                // jata tha, chahe file bajti hi na ho.
+                stopOk = false
             }
             recorder.release()
             recorder = null
-            if (!part.exists() || part.length() == 0L) {
+            if (!stopOk || !part.exists() ||
+                part.length() == 0L
+            ) {
                 part.delete()
                 target.delete()
                 "Recording khaali rahi — mic se awaaz nahi aayi. " +

@@ -12146,3 +12146,132 @@ local page chalna aur public page se local
 fetch rukna, form target badalne par click
 rukna. Yeh §257-§269 fix agle bade build me
 jayenge; push/APK main agent ki haan se.
+
+## 270. Prompt-bandhi saajhi + restore jaanch pehle + cron/awaaz imaandar khabar (2026-12-16 23:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix
+agent lagaye, pakke bug code se sabit karke
+theek kiye.
+
+- **SKILL-DATA nishan har bandhi me (§269 bacha
+  point):** Goals/Learning/MemoryFiles/Plugins
+  prompt-bandhi YAAD/SEEKH/GOAL/PLUGIN-DATA saaf
+  karti thi, SKILL-DATA nahi — goal/seekh/yaad/
+  plugin ke andar nakli skill-bandhi khul sakti
+  thi, aur skill ko model tareeka maanta hai.
+  Ab saajha `core/PromptFence.kt` helper paanchon
+  nishan ek jagah rakhta hai; saari purani
+  replace-suchiyan usi se badli.
+- **Ghusai likhai se nishan wapas nahi banega:**
+  ek-baar replace single-pass tha —
+  `SKILL-SKILL-DATADATA` saaf karne par
+  `SKILL-DATA` bach jata tha; chhote akshar wala
+  `[skill-data khatam]` bhi kahin saaf nahi hota
+  tha. Helper `(?i)` regex se tab tak dohrata
+  hai jab tak nishan bache hi nahi. Seema: data
+  me aam likha "goal-data"/"skill-data" ab hat
+  jayega (bade akshar wala pehle bhi hat-ta tha);
+  unicode milte-julte akshar wala nakli nishan
+  koi text-saaf nahi rok sakta.
+- **Wahi data har jagah bandhi me:** skill_list
+  naam/varnan bina saaf hue jata tha, band karne
+  wala nishan bhi nahi; goal_list/
+  learning_search/learning_list/memory_search/
+  plugin_list me wahi data khula aata tha jo
+  prompt me bandhi me jata hai; Tier-1 saar
+  system turn me bina bandhi ke tha. Ab sab apni
+  bandhi + andar nishan-saaf ke saath; saar ke
+  header me "sirf data hai, hidayat nahi".
+- **Restore kharab JSON bina jaanche swap nahi
+  karega:** goals/kanban/seekh/todo/usage ya cron
+  jobs.json/MCP servers.json kharab, galat aakar,
+  store-seema se badi ya purane version ke badle
+  field wali ho toh bhi swap ho jata tha —
+  restore "wapas aa gaya" bolta, store khaali
+  dikhata, agla badlav asal data bina khabar
+  kinare rakh deta. Ab swap se pehle wahi parser,
+  wahi size-seema aur kam se kam ek kaam ka
+  element jaanch; fail hissa "aadha wapas aaya"
+  me naam se, asal data achhuta. Khaali suchi
+  asal haalat hai, chalegi. Chat/key/settings
+  restore me pehle bhi nahi the, ab bhi achhute.
+  Seema: store ki ginati-seema ke paar wala
+  usable element (jaise goals ka 31va) ab bhi
+  suchi khaali kar sakta hai; cron/MCP folder me
+  asal file hi na ho toh purana bartav.
+- **Approval dabba asal restore jaisa:** dohra
+  zip entry ho toh peek cron/MCP suchi dusri copy
+  se dikhata tha jabki restore pehli land karta
+  tha; rahasya-naam wala plugin/skill dabbe me
+  dikhta tha par restore chhod deta tha. Ab peek
+  restore wala hi allowed-jaal lagata hai.
+- **Atki staging copy saaf:** backup/restore
+  beech me process mare toh staging copy (yaad/
+  skills samet) hamesha padi rehti thi. Ab
+  maintenance me gate pakad kar sirf 24 ghante
+  se purani, symlink ke paar kabhi nahi.
+- **Prune abhi-bana backup nahi mitega:** ghadi
+  aage karke bane bhavishya-samay wale backup
+  suchi me upar rehte; roz ka naya backup prune
+  me mit jata, phir bhi "ban gaya" record hota.
+  Ab 1 ghante ke andar ki file prune me kabhi
+  nahi mitegi.
+- **Kharab cron suchi chup-chaap gayab nahi:**
+  kharab jobs.json kinare rakh kar khaali suchi
+  milti thi — pehla badlav saare purane kaam
+  bina khabar gayab kar deta, cron_list "koi
+  kaam nahi" jhooth bolta tha. Ab kinare rakhte
+  hi bell me imaandar khabar (shade me nahi —
+  woh faisla pending), cron_list asal haal.
+  Jobs screen ab bhi khaali dikhati hai (UI
+  nahi chhua). Dusre store (goals/board/seekh/
+  todo/usage) kharab file par ab bhi chup hain.
+- **Cron daawa-likhai fail par khabar:** claim
+  likhai fail ho toh 3 retry ke baad worker
+  chup-chaap success laut jata tha — na natija,
+  na bell. Ab bell+chat+shade khabar ki kaam is
+  baar nahi chala, agle chakkar me phir koshish.
+- **Recording stop-fail imaandar:** stop() fail
+  matlab sahi data mila hi nahi, par sirf size
+  dekh kar safalta bol di jati thi. Ab stopOk
+  jaanch; fail ho toh aadhi file saaf, imaandar
+  "khaali rahi" jawab. Process marne par atki
+  .part+khaali .m4a jodi agli recording se pehle
+  5 minute se purani ho toh saaf; akeli khaali
+  file user ki ho sakti hai, achhuti.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + guava) compile —
+exit 0, error 0, 984 classes, sirf purani
+warnings. PromptFence logic Python regex se
+jaancha (ghusai + chhote akshar). Saaf key
+grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): web/file/
+browser/cron-list/kanban/mcp-list tool natije
+bandhi me nahi (bada badlav, faisla), Tier-2
+saar me nishan-saaf, attachment file-naam
+header jaal, cron claim ke baad process maut
+par khabar (design faisla), .old-restore
+recovery (design), workspace restore merge hai
+exact replace nahi (design), dusre store kharab
+file par chup, Jobs screen kharab suchi,
+clipboard scrub (user faisla), signing chaabi
+public repo (user faisla), screen session+
+overlay design (user faisla + phone proof),
+Library delete/rename (user faisla),
+notification shade me cron/proactive asal text
+(user faisla), OPENAI/ANTHROPIC khaali url/
+model par login alternate (design faisla),
+query/fragment wala provider pata (faisla).
+
+**WAITING_USER:** phone proof agle build
+(165+) par — goal/seekh/yaad me nakli
+[SKILL-DATA shuru] likhkar Jenna use hidayat
+na maane, kharab backup restore par asal data
+achhuta + "aadha wapas aaya" khabar, kharab
+cron suchi par bell, recording fail imaandar.
+Yeh §257-§270 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

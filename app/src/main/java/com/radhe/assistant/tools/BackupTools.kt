@@ -1,7 +1,9 @@
 package com.radhe.assistant.tools
 
 import android.content.Context
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.StoreGuard
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UsageStore
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
@@ -21,6 +23,11 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Poora backup — yaad, skills, workspace, goals, board,
@@ -374,6 +381,182 @@ private fun normalizeZipPath(name: String): String? {
         .filter { it.isNotEmpty() && it != "." }
     if (parts.isEmpty() || parts.any { it == ".." }) return null
     return parts.joinToString("/")
+}
+
+/**
+ * Restore se pehle jaani-pehchani JSON file ki jaanch.
+ * Pehle kharab goals/kanban/seekh/todo/usage (ya cron/
+ * MCP ki asal file) bina jaanche swap ho jati thi:
+ * restore "wapas aa gaya" bolta tha, store use khaali
+ * dikhata tha, aur agla badlav kharab file kinare rakh
+ * kar taazi suchi shuru kar deta tha — asal data bina
+ * khabar ke gaya. Approval dabba bhi in fileon ko
+ * padhta hi nahi tha (cron/MCP par sirf "padh nahi
+ * paye" aata tha, phir bhi swap ho jata tha).
+ * Ab jaanch wahi hai jo store khud lagata hai: wahi
+ * parser (goals/kanban/seekh/MCP par sakht kotlinx,
+ * cron/todo/usage par org.json), wahi size-seema
+ * (seema se badi file store me kat kar kharab banti
+ * hai), aur suchi khaali na ho toh kam se kam ek
+ * kaam ka element (purane version ke badle field
+ * wali file saari element gira kar suchi khaali kar
+ * deti thi). Khaali suchi asal haalat ho sakti hai —
+ * woh chalegi. Jaanch fail = woh hissa fail, asal
+ * data achhuta; baaki hisse aam taur par badlenge.
+ */
+private fun stagedStrictArray(file: File): JsonArray? = try {
+    if (!file.isFile || file.length() > 4_000_000L) {
+        null
+    } else {
+        Json.parseToJsonElement(
+            BoundedRead.fileText(file, 4_000_000)
+        ) as? JsonArray
+    }
+} catch (ignored: Throwable) {
+    null
+}
+
+private fun stagedOrgArray(file: File): org.json.JSONArray? =
+    try {
+        if (!file.isFile || file.length() > 4_000_000L) {
+            null
+        } else {
+            org.json.JSONArray(
+                BoundedRead.fileText(file, 4_000_000)
+            )
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+private fun strictField(
+    element: kotlinx.serialization.json.JsonElement,
+    name: String
+): String {
+    val obj = element as? JsonObject ?: return ""
+    val prim = obj[name] as? JsonPrimitive ?: return ""
+    return prim.contentOrNull ?: ""
+}
+
+/** [item] ki staging file store ke layak hai ya nahi.
+ *  Folder-hisse (cron/mcp) me asal file hi na ho toh
+ *  purana bartav (swap) — woh haalat alag faisla hai. */
+private fun stagedItemUsable(item: String, fresh: File): Boolean =
+    try {
+        when (item) {
+            "goals.json", "kanban.json" -> {
+                val array = stagedStrictArray(fresh)
+                array != null && (array.isEmpty() ||
+                    array.any {
+                        strictField(it, "title").isNotBlank()
+                    })
+            }
+            "learnings.json" -> {
+                val array = stagedStrictArray(fresh)
+                array != null && (array.isEmpty() ||
+                    array.any {
+                        strictField(it, "topic").isNotBlank() &&
+                            strictField(it, "lesson").isNotBlank()
+                    })
+            }
+            "jenna-todo.json" -> {
+                val array = stagedOrgArray(fresh)
+                array != null && (array.length() == 0 ||
+                    (0 until array.length()).any { i ->
+                        array.optJSONObject(i)
+                            ?.optString("text")
+                            ?.isNotBlank() == true
+                    })
+            }
+            "usage.json" -> {
+                if (!fresh.isFile ||
+                    fresh.length() > 1_000_000L
+                ) {
+                    false
+                } else {
+                    val root = org.json.JSONObject(
+                        BoundedRead.fileText(fresh, 1_000_000)
+                    )
+                    // App ki likhi file me "days" hamesha
+                    // hota hai; bina uske hisaab khaali
+                    // padha jata aur agla add use kuchal
+                    // deta tha. Khaali {} saaf haalat hai.
+                    root.length() == 0 ||
+                        root.optJSONObject("days") != null
+                }
+            }
+            "cron" -> {
+                val jobsFile = File(fresh, "jobs.json")
+                if (!jobsFile.exists()) {
+                    true
+                } else {
+                    val array = stagedOrgArray(jobsFile)
+                    array != null && (array.length() == 0 ||
+                        (0 until array.length()).any { i ->
+                            // Store getString("id") leta hai —
+                            // ank wala id element gir jata hai.
+                            val id = array.optJSONObject(i)
+                                ?.opt("id")
+                            id is String && id.isNotBlank()
+                        })
+                }
+            }
+            "mcp" -> {
+                val serversFile = File(fresh, "servers.json")
+                if (!serversFile.exists()) {
+                    true
+                } else {
+                    val array = stagedStrictArray(serversFile)
+                    array != null && (array.isEmpty() ||
+                        array.any { element ->
+                            val url = strictField(element, "url")
+                                .trim()
+                            strictField(element, "name")
+                                .isNotBlank() &&
+                                url.length <= 500 &&
+                                UrlGuard.parseHttp(url) != null
+                        })
+                }
+            }
+            else -> true
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+/**
+ * Beech me process marne par atki staging copy saaf
+ * karo (maintenance bulata hai). Pehle backup-staging/
+ * restore-staging ki copy (yaad/skills samet) hamesha
+ * ke liye padi rehti thi — jagah bhi, niji data ki
+ * dusri copy bhi. Darwaza (ShellBackupGate) pakad kar
+ * hi mitegi, isliye chalta backup/restore/shell beech
+ * me nahi katega; 24 ghante se purani hi mitegi, taaki
+ * haal ki atki haalat par bhi koi jaldbaazi na ho.
+ */
+internal fun cleanupStaleStaging(context: Context) {
+    try {
+        if (ShellBackupGate.tryBeginBackupOrRestore() != null) {
+            return
+        }
+        try {
+            val cutoff = System.currentTimeMillis() -
+                24 * 60 * 60_000L
+            for (name in listOf(
+                "backup-staging", "restore-staging"
+            )) {
+                val staging = File(context.filesDir, name)
+                if (staging.exists() &&
+                    staging.lastModified() in 1 until cutoff
+                ) {
+                    deleteTreeNoFollow(staging)
+                }
+            }
+        } finally {
+            ShellBackupGate.endBackupOrRestore()
+        }
+    } catch (ignored: Throwable) {
+    }
 }
 
 /**
@@ -895,12 +1078,39 @@ class BackupRestoreTool(private val context: Context) : Tool {
         var mcpServers: List<String>? = null
         java.util.zip.ZipFile(zipFile).use { zip ->
             var seen = 0
+            var accepted = 0
+            val seenPaths = HashSet<String>()
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 if (++seen > MAX_SEEN_ENTRIES) break
                 val entry = entries.nextElement()
                 val clean = normalizeZipPath(entry.name)
                     ?: continue
+                // Dabbe me wahi dikhe jo asal me land
+                // hoga: restore wala hi allowed-jaal.
+                // Pehle dohra entry dabbe me dusri copy
+                // dikhata tha (cron/MCP suchi aakhri wali
+                // se badal jati thi) jabki restore pehli
+                // copy land karta tha; rahasya-naam wala
+                // plugin/skill dabbe me dikhta tha par
+                // restore use chhod deta tha.
+                val top = clean.substringBefore('/')
+                val shapeOk = if (top in BACKUP_FILE_ITEMS) {
+                    clean == top
+                } else {
+                    '/' in clean
+                }
+                val allowed = !entry.isDirectory &&
+                    top in BACKUP_ITEMS && shapeOk &&
+                    !clean.startsWith("workspace/backups/") &&
+                    !secretLikePath(clean) &&
+                    seenPaths.add(clean)
+                if (!allowed || accepted >= MAX_ENTRIES) {
+                    continue
+                }
+                if (entry.size in 0..MAX_ENTRY_BYTES) {
+                    accepted++
+                }
                 val parts = clean.split('/')
                 when {
                     parts.size >= 3 && parts[0] == "plugins" &&
@@ -1301,6 +1511,14 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 for (item in BACKUP_ITEMS) {
                     val fresh = File(staging, item)
                     if (!fresh.exists()) continue
+                    // Kharab/purani JSON file swap nahi
+                    // hogi — woh hissa fail gina jayega aur
+                    // asal data achhuta rahega (wajah
+                    // stagedItemUsable par hai).
+                    if (!stagedItemUsable(item, fresh)) {
+                        failed.add("$item (file kharab)")
+                        continue
+                    }
                     val live = File(context.filesDir, item)
                     try {
                         if (item == "workspace" && fresh.isDirectory) {

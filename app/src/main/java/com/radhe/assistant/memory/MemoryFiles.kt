@@ -3,6 +3,7 @@ package com.radhe.assistant.memory
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 
@@ -254,11 +255,7 @@ class MemoryFiles(context: Context) {
         // line andar se hata di jati hai taaki bandhi ka
         // jhootha ant na ban sake (restore ki hui file se).
         fun data(text: String): String = text.lineSequence()
-            .filterNot {
-                it.contains("YAAD-DATA") || it.contains("SEEKH-DATA") ||
-                    it.contains("GOAL-DATA") ||
-                    it.contains("PLUGIN-DATA")
-            }
+            .filterNot { PromptFence.hasMarker(it) }
             .joinToString("\n")
         val block = StringBuilder()
         block.append(
