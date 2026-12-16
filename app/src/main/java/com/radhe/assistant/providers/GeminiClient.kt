@@ -146,11 +146,11 @@ class GeminiClient(
         // dohra jawab banega. Dusri baar bhi 401 toh
         // google-login-expired nishan, taaki Jenna ki
         // boli me "phir login karo" wali line bane.
-        var emitted = false
-        val trackingDelta: (String) -> Unit = { piece ->
-            if (piece.isNotEmpty()) emitted = true
-            onDelta(piece)
-        }
+        // Sirf mood tag/soch aaya ho toh woh "jawab gaya"
+        // nahi hai — gate use rokta hai, isliye 401 par
+        // taaza token wali koshish chalegi aur adhura
+        // <think> us koshish ka jawab nahi niglega.
+        val gate = VisibleDeltaGate(onDelta)
         var attempt = 0
         while (true) {
             try {
@@ -202,14 +202,19 @@ class GeminiClient(
                         wrapped.toRequestBody(JSON_MEDIA_TYPE)
                     )
                     .build()
-                return executeStream(
-                    request, cleanModel, trackingDelta
-                )
+                // Har koshish taaza: pichli ka roka
+                // adrishya hissa saaf.
+                gate.resetHeld()
+                val result = executeStream(
+                    request, cleanModel
+                ) { piece -> gate.accept(piece) }
+                gate.finish()
+                return result
             } catch (error: ModelCallException) {
                 val is401 =
                     "HTTP 401" in (error.message ?: "")
                 if (!is401) throw error
-                if (attempt == 0 && !emitted) {
+                if (attempt == 0 && !gate.forwarded) {
                     attempt++
                     GoogleLogin.clearCaches()
                     continue

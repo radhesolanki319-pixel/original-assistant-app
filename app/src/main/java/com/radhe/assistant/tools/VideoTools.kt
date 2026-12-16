@@ -139,6 +139,17 @@ class VideoGenerateTool(
             }
             val size = ToolArgs.string(args, "size").trim()
                 .takeIf { it in SIZES } ?: "720x1280"
+            // Rakhne ki jagah link wali ho toh kharcha
+            // karne se pehle mana (tasveer wala hi jaal).
+            if (checkedWorkspaceSubdir(
+                    File(context.filesDir, "workspace"), "videos"
+                ) == null
+            ) {
+                return@withContext "Video rakhne ki jagah " +
+                    "link wali hai — suraksha ke liye video " +
+                    "nahi banega. Workspace ka videos folder " +
+                    "jaancho."
+            }
             try {
                 // Key kataar sirf create par: asal key,
                 // phir backup pool, agli key sirf saaf
@@ -362,10 +373,41 @@ class VideoGenerateTool(
         val builder = Request.Builder().url("$base/videos/$id/content").get()
         val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
-        val dir = File(context.filesDir, "workspace/videos").apply { mkdirs() }
+        val dir = checkedWorkspaceSubdir(
+            File(context.filesDir, "workspace"), "videos"
+        ) ?: return DownloadOutcome(
+            null,
+            "Video rakhne ki jagah link wali hai — video nahi rakha."
+        )
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
-        val file = File(dir, "vid-$stamp.mp4")
-        val part = File(dir, "vid-$stamp.part")
+        // Part aur manzil dono khaali naam pakka karke:
+        // pakke naam par pehle se rakha link hota toh
+        // download link ke paar ki file kaat deta tha,
+        // aur rename purani file kuchal deta tha.
+        var file: File? = null
+        var part: File? = null
+        for (n in 0 until 100) {
+            val suffix = if (n == 0) "" else "-$n"
+            val candidateFile = File(dir, "vid-$stamp$suffix.mp4")
+            val candidatePart = File(dir, "vid-$stamp$suffix.part")
+            try {
+                if (candidateFile.createNewFile()) {
+                    if (candidatePart.createNewFile()) {
+                        file = candidateFile
+                        part = candidatePart
+                        break
+                    }
+                    candidateFile.delete()
+                }
+            } catch (ignored: Throwable) {
+                break
+            }
+        }
+        if (file == null || part == null) {
+            return DownloadOutcome(
+                null, "Video ke liye khaali naam nahi mila."
+            )
+        }
         val httpCall = http.newCall(builder.build())
         // Turn ruke toh download bhi band: blocking read
         // sirf coroutine cancel se nahi rukta tha.
@@ -375,6 +417,7 @@ class VideoGenerateTool(
                     try { httpCall.cancel() } catch (ignored: Throwable) {}
                 }
             }
+        var kept = false
         return try {
             httpCall.execute().use { response ->
                 if (!response.isSuccessful) {
@@ -426,6 +469,7 @@ class VideoGenerateTool(
                     part.copyTo(file, overwrite = true)
                     part.delete()
                 }
+                kept = true
                 DownloadOutcome(file)
             }
         } catch (error: Throwable) {
@@ -441,6 +485,13 @@ class VideoGenerateTool(
             )
         } finally {
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
+            // Naam pakka karne wali khaali file fail par
+            // peeche nahi chhootegi — woh asal video
+            // lagti aur play par khaali milti.
+            if (!kept) {
+                try { part.delete() } catch (ignored: Throwable) { }
+                try { file.delete() } catch (ignored: Throwable) { }
+            }
         }
     }
 

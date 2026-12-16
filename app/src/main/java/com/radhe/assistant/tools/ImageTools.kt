@@ -126,6 +126,18 @@ class ImageGenerateTool(
             }
             val size = ToolArgs.string(args, "size").trim()
                 .takeIf { it in SIZES } ?: "1024x1024"
+            // Rakhne ki jagah link wali ho toh kharcha
+            // karne se pehle mana — tasveer bankar bahar
+            // jaati ya kharcha bekaar jata tha.
+            if (checkedWorkspaceSubdir(
+                    File(context.filesDir, "workspace"), "images"
+                ) == null
+            ) {
+                return@withContext "Tasveer rakhne ki jagah " +
+                    "link wali hai — suraksha ke liye tasveer " +
+                    "nahi banegi. Workspace ka images folder " +
+                    "jaancho."
+            }
             try {
                 // Key kataar: asal key, phir backup pool.
                 // Agli key sirf saaf key/quota mana par —
@@ -203,8 +215,10 @@ class ImageGenerateTool(
                 }
                 val ext = extensionOf(bytes)
                     ?: return@withContext "Jo aaya woh tasveer nahi lagti, nahi rakhi."
-                val dir = File(context.filesDir, "workspace/images")
-                    .apply { mkdirs() }
+                val dir = checkedWorkspaceSubdir(
+                    File(context.filesDir, "workspace"), "images"
+                ) ?: return@withContext "Tasveer rakhne ki " +
+                    "jagah link wali hai — tasveer nahi rakhi."
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
                     .format(Date())
                 // Ek hi second me dusri tasveer pehli (kharcha

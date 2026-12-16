@@ -263,9 +263,13 @@ class OpenAiClient : ModelClient {
                 currentCoroutineContext().ensureActive()
                 // Beech me kata stream: jo text aa chuka hai wohi
                 // natija; aadhi tool maang neeche chhod di jayegi.
+                // Sirf soch (reasoning) aayi ho toh woh
+                // dikha jawab nahi hai — kataav galti
+                // bankar jayega taaki dobara koshish/
+                // backup chal sake, aadhi soch jawab
+                // bankar chat me nahi ghusegi.
                 if (hasVisibleText(text) ||
-                    toolCalls.isNotEmpty() ||
-                    reasoning.isNotBlank()
+                    toolCalls.isNotEmpty()
                 ) {
                     streamCut = true
                     break
@@ -277,8 +281,7 @@ class OpenAiClient : ModelClient {
 
             if (stallGuard.stalled()) {
                 if (hasVisibleText(text) ||
-                    toolCalls.isNotEmpty() ||
-                    reasoning.isNotBlank()
+                    toolCalls.isNotEmpty()
                 ) {
                     streamCut = true
                     break
@@ -319,8 +322,15 @@ class OpenAiClient : ModelClient {
                 // warna beech-stream ki galti par backup
                 // key / wajah-wali line andhi reh jati thi.
                 val message = ProviderErrorText.extract(data)
+                // Sirf soch aayi ho toh bhi galti hi
+                // jayegi: pehle soch ko "jawab aaya"
+                // maan kar quota/key galti par backup
+                // key/dusra raasta ruk jata tha aur
+                // kachchi soch hi jawab bankar chat me
+                // aa jati thi (Anthropic/Gemini me soch
+                // kabhi text nahi banti).
                 if (!hasVisibleText(text) &&
-                    reasoning.isBlank() && toolCalls.isEmpty()
+                    toolCalls.isEmpty()
                 ) {
                     throw ModelCallException("Server galti: $message")
                 }
@@ -637,7 +647,11 @@ class OpenAiClient : ModelClient {
         if (streamCut || finishReason == "length") {
             val hadTools = toolCalls.isNotEmpty()
             toolCalls.clear()
-            if (hadTools && !hasVisibleText(text) && reasoning.isBlank()) {
+            // Tool aaya ho aur dikha text na ho toh soch
+            // ke hote hue bhi galti hi jayegi — warna
+            // quota wali asal wajah soch-jawab ke peeche
+            // chhup jati thi aur backup nahi chalta tha.
+            if (hadTools && !hasVisibleText(text)) {
                 serverError?.let {
                     throw ModelCallException("Server galti: $it")
                 }

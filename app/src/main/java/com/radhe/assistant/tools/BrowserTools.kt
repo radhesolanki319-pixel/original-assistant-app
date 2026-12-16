@@ -604,6 +604,13 @@ private val JS_PIN_HELPERS = """
           u.pathname.slice(0,60);
       } catch (e) { return 'anjaan pata'; }
     }
+    function jennaFormMethod(el){
+      var m = el.getAttribute ? el.getAttribute('formmethod') : null;
+      if (!m && el.form && el.form.getAttribute)
+        m = el.form.getAttribute('method');
+      if (!m) m = el.form ? 'get' : '';
+      return (m || '').toLowerCase();
+    }
     function jennaPin(token, el, snap){
       window.__jennaPins = window.__jennaPins || {};
       window.__jennaPins[token] = {
@@ -727,7 +734,17 @@ class BrowserClickTool : Tool {
               var snap = {
                 label: label2, aria: aria,
                 dest: jennaDestRaw(chosen),
-                page: location.origin + location.pathname
+                page: location.origin + location.pathname,
+                // Dabbe me GET dikha kar page beech me
+                // POST kar de, button ka type/name/value
+                // ya ping badal de — purani haan uspar
+                // nahi chalegi, yeh sab bhi pin me hai.
+                method: jennaFormMethod(chosen),
+                btnType: (chosen.type || '').toLowerCase(),
+                btnName: (chosen.name || '').slice(0,200),
+                btnValue: (chosen.value || '').slice(0,500),
+                ping: chosen.getAttribute ?
+                  (chosen.getAttribute('ping') || '') : ''
               };
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
@@ -842,7 +859,12 @@ class BrowserClickTool : Tool {
               var aria = jennaClean(el.getAttribute('aria-label') || '');
               if (label !== pin.snap.label || aria !== pin.snap.aria ||
                   jennaDestRaw(el) !== pin.snap.dest ||
-                  location.origin + location.pathname !== pin.snap.page)
+                  location.origin + location.pathname !== pin.snap.page ||
+                  jennaFormMethod(el) !== pin.snap.method ||
+                  (el.type || '').toLowerCase() !== pin.snap.btnType ||
+                  (el.name || '').slice(0,200) !== pin.snap.btnName ||
+                  (el.value || '').slice(0,500) !== pin.snap.btnValue ||
+                  (el.getAttribute ? (el.getAttribute('ping') || '') : '') !== pin.snap.ping)
                 return ${jsQuote(PIN_GONE_MSG)};
               if (!jennaVisible(el) || jennaDisabled(el))
                 return ${jsQuote(PIN_GONE_MSG)};
@@ -945,7 +967,8 @@ class BrowserTypeTool : Tool {
                 hint: found.hint,
                 type: (chosen.type || 'text').toLowerCase(),
                 dest: jennaDestRaw(chosen),
-                page: location.origin + location.pathname
+                page: location.origin + location.pathname,
+                method: jennaFormMethod(chosen)
               };
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
@@ -1072,7 +1095,8 @@ class BrowserTypeTool : Tool {
               if (jennaFieldHint(chosen) !== pin.snap.hint ||
                   (chosen.type || 'text').toLowerCase() !== pin.snap.type ||
                   jennaDestRaw(chosen) !== pin.snap.dest ||
-                  location.origin + location.pathname !== pin.snap.page)
+                  location.origin + location.pathname !== pin.snap.page ||
+                  jennaFormMethod(chosen) !== pin.snap.method)
                 return ${jsQuote(PIN_GONE_MSG)};
               if (!jennaVisible(chosen) || jennaDisabled(chosen) ||
                   chosen.readOnly)

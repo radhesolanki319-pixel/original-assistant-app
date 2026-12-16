@@ -7,6 +7,8 @@ import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -79,6 +81,7 @@ class SessionStore(context: Context) {
      */
     suspend fun deleteSession(sessionId: Long): Boolean =
         quietly {
+            WRITE_LOCK.withLock {
             dao.deleteMessages(sessionId)
             // Asal ginati: chat pehle se gayab ho toh jhootha
             // "mit gayi" nahi.
@@ -87,6 +90,7 @@ class SessionStore(context: Context) {
                 prefs.edit().remove(KEY_ACTIVE_SESSION).apply()
             }
             removed
+            }
         } ?: false
 
     /**
@@ -114,6 +118,15 @@ class SessionStore(context: Context) {
     }
 
     companion object {
+        // Message likhai aur chat mitana/saaf karna ek
+        // hi taale me: pehle saveMessage ki "session hai"
+        // jaanch aur insert ke beech deleteSession chal
+        // jaye toh miti chat ka anath message DB/FTS me
+        // hamesha ke liye reh jata tha (khoj JOIN se
+        // chhupa rehta, par mitayi baat asal me miti
+        // nahi thi). Instance kai ban sakte hain, isliye
+        // taala saajha hai.
+        private val WRITE_LOCK = Mutex()
         private const val KEY_ACTIVE_SESSION = "active_session_id"
         private const val EXPORT_FORMAT = "original-assistant-chat-v1"
         private const val MAX_EXPORT_SESSIONS = 100
@@ -165,10 +178,13 @@ class SessionStore(context: Context) {
      * yaha sirf database saaf hota hai.
      */
     suspend fun clearCurrentChat(): Boolean = quietly {
-        val id = currentSessionId() ?: return@quietly false
-        dao.deleteMessages(id)
-        dao.touchSession(id, System.currentTimeMillis())
-        true
+        WRITE_LOCK.withLock {
+            val id = currentSessionId()
+                ?: return@withLock false
+            dao.deleteMessages(id)
+            dao.touchSession(id, System.currentTimeMillis())
+            true
+        }
     } ?: false
 
     /** In baatcheeton ke message ki ginati (purani chat suchi). */
@@ -240,9 +256,11 @@ class SessionStore(context: Context) {
         // jata tha aur pehle-message "bhej diya" man liya
         // jata tha, bulbula kabhi banta hi nahi tha.
         return quietly {
+            WRITE_LOCK.withLock {
             // Chat beech me mit gayi ho (peeche ka turn chal
             // raha tha) toh anath message nahi bachega —
-            // woh khoj me miti baat wapas la deta tha.
+            // jaanch+insert aur mitana ek hi taale me
+            // hain, beech me koi nahi ghusega.
             if (dao.sessionById(sessionId) != null) {
                 dao.insertMessage(
                     MessageEntity(
@@ -253,6 +271,7 @@ class SessionStore(context: Context) {
                 true
             } else {
                 false
+            }
             }
         } ?: false
     }

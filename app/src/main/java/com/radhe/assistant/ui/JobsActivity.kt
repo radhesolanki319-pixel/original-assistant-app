@@ -393,7 +393,20 @@ class JobsActivity : Activity() {
                                 return@setOnClickListener
                             }
                             if (updated.enabled) {
-                                CronScheduler.schedule(this@JobsActivity, updated)
+                                // Alarm lagna fail ho toh suchi
+                                // "Agla: ..." dikha kar jhoothi
+                                // haan nahi degi (§259 wala hi
+                                // niyam, toggle par bacha tha).
+                                if (!CronScheduler.schedule(
+                                        this@JobsActivity, updated
+                                    )
+                                ) {
+                                    statusView.text =
+                                        "Kaam chalu likha gaya, par " +
+                                        "alarm nahi laga — Jenna " +
+                                        "band karke phir kholo, ya " +
+                                        "band karke phir chalu karo."
+                                }
                             } else {
                                 CronScheduler.cancel(this@JobsActivity, job.id)
                             }

@@ -11972,3 +11972,94 @@ google/gemini- naam par fallback wahi model,
 checkpoint/download/delete-link jaal. Yeh
 §257-§267 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 268. Adrishya gate peeche bhi + mita data asal me mita + link anumati imaandar (2026-12-16 22:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli bilkul nahi badli. Do fix agent
+lagaye, 8 pakke bug code se sabit karke theek kiye.
+
+- **Adrishya tukda peeche wali call ka fallback
+  nahi rokega (§267 ka bacha hissa):** aux/
+  subagent/MoA/plan/title/review/summary call me
+  pehle sirf [mood:...]/adhura think aaye aur phir
+  quota error aaye toh backup key/dusra raasta/
+  model-naam fallback aur Google-login taaza-token
+  retry sab ruk jate the. Ab VisibleDeltaGate
+  adrishya shuruaat rokta hai, asal text dikhte
+  hi aage bhejta hai, har koshish se pehle roka
+  hissa saaf. Asal text gaya toh dobara koshish
+  kabhi nahi. Seema: 256k se lambi adrishya soch
+  par rok chhoot jati hai.
+- **Reasoning-only par quota fallback:** OpenAI-
+  compat par sirf reasoning_content aaya ho toh
+  woh "jawab aaya" mana jata tha — quota par
+  fallback rukta aur kachchi soch jawab banti.
+  Ab galti aage jati hai; pura stream khatm ho
+  aur jawab sirf reasoning me ho toh purana
+  bartav waisa hi.
+- **Mita message saar se gayab:** summary-cache
+  jaanch pehla id milne par hi chalti thi; pehla
+  summary-message mita ho toh uski baat Tier-2
+  saar se model ko jaati rehti thi. Ab saar ke
+  saare id yaad; gayab id = cache bekaar, saar
+  taaza. Seema: khidki poori bhari ho aur mita
+  message khidki se pehle ka ho toh sarkne se
+  alag pehchan nahi.
+- **Miti chat ka anath message race band:**
+  saveMessage ki jaanch+insert aur deleteSession
+  beech me takra sakte the — miti chat me anath
+  row/FTS reh jata tha. Ab save/delete/clear ek
+  hi WRITE_LOCK taale me.
+- **Link ke paar wali asal file dabbe me:**
+  write/patch/checkpoint_rollback/session_export
+  ke anumati dabbe me sirf manga raasta dikhta
+  tha, badlav link ke paar ki file par hota tha,
+  aur dabba khula rehne me link ghum jaye toh
+  purani haan nayi file par chalti thi. Ab dabbe
+  me asal file line + manzil pin; badli ho toh
+  imaandar mana.
+- **Tasveer/video/record folder link-jaal:**
+  images/videos/recordings folder symlink ho toh
+  likhai workspace ke bahar ja sakti thi; pakke
+  .part naam par rakha link file kaat deta tha.
+  Ab checkedWorkspaceSubdir jaanch kharcha/mic
+  se pehle, part+manzil createNewFile se pakki,
+  fail par khaali file saaf.
+- **Browser pin me form method:** click pin me
+  method/type/name/value/ping nahi tha — page
+  dabba khula rehne me GET ko POST kar de toh
+  purani haan badle kaam par chalti thi. Ab sab
+  pin me, badla ho toh nayi anumati. Type submit
+  par bhi method pin.
+- **Jobs CHALU KARO alarm-fail khabar:** toggle
+  schedule ka natija phenk deta tha, alarm na
+  lage toh bhi "Agla:" jhoothi haan dikhti thi.
+  Ab status line me asal wajah + ilaaj.
+
+**Jaanch:** saari 93 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m,
+android-34, .compile-jars + guava) compile —
+exit 0, error 0, 982 classes, sirf purani
+warnings. Saaf key grep: 0 hits.
+git diff --check saaf. Browser JS node --check
+pass (agent report).
+Bache audit point (agle run ke liye): ModelCatalog
+base URL me /chat/completions chipka ho toh
+list_models fail (chat chalti hai), clipboard
+scrub (user faisla), signing chaabi public repo
+(user faisla), screen session+overlay design
+(user faisla + phone proof), Library
+delete/rename (user faisla), notification shade
+me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design faisla).
+
+**WAITING_USER:** phone proof agle build (165+)
+par — mood-tag ke baad quota par peeche ka dusra
+raasta, mita message saar se gayab, link wali
+file par dabbe me asal naam, GET→POST par click
+rukna, Jobs toggle alarm-fail khabar. Yeh
+§257-§268 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

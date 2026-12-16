@@ -31,15 +31,15 @@ suspend fun streamWithKeyPool(
     fallbackModel: String? = null,
     onDelta: (String) -> Unit = {}
 ): ChatResult {
-    var streamedAny = false
-    val trackingDelta: (String) -> Unit = { piece ->
-        streamedAny = true
-        onDelta(piece)
-    }
+    // Adrishya shuruaat (mood tag/soch) gate me rukti
+    // hai: woh "jawab dikha" nahi hai, isliye beech-
+    // stream quota par backup/dusra raasta chalega aur
+    // adhura <think> agli koshish ka jawab nahi niglega.
+    val gate = VisibleDeltaGate(onDelta)
     try {
-        return streamWithKeyPoolRoute(
+        val result = streamWithKeyPoolRoute(
             client, snap, model, messages, tools,
-            fallbackModel, trackingDelta,
+            fallbackModel, gate,
             // Dusra raasta khada ho toh 429 par isi
             // raaste par ruk-ruk kar retry nahi — quota
             // wahi jalta tha, dusra raasta der se aata
@@ -47,6 +47,8 @@ suspend fun streamWithKeyPool(
             // raaste par retry waisa hi.
             retryRateLimit = snap.alternate == null
         )
+        gate.finish()
+        return result
     } catch (error: CancellationException) {
         throw error
     } catch (error: ModelCallException) {
@@ -61,7 +63,7 @@ suspend fun streamWithKeyPool(
         // ki wajah aage jati hai — woh zyada kaam ki
         // hai (login purana ho toh wahi kehna hai).
         val alternate = snap.alternate
-        if (streamedAny || alternate == null ||
+        if (gate.forwarded || alternate == null ||
             !isRouteProblem((error.message ?: "").lowercase())
         ) {
             throw error
@@ -71,7 +73,7 @@ suspend fun streamWithKeyPool(
             snap.auxModel -> alternate.auxModel
             else -> alternate.model
         }
-        return streamWithKeyPoolRoute(
+        val altResult = streamWithKeyPoolRoute(
             GeminiClient(
                 loginMode =
                     alternate.kind == ProviderKind.GOOGLE_LOGIN
@@ -87,8 +89,10 @@ suspend fun streamWithKeyPool(
             } else {
                 null
             },
-            onDelta = trackingDelta
+            gate = gate
         )
+        gate.finish()
+        return altResult
     }
 }
 
@@ -100,19 +104,14 @@ private suspend fun streamWithKeyPoolRoute(
     messages: List<ChatMessage>,
     tools: List<ToolSpec>,
     fallbackModel: String?,
-    onDelta: (String) -> Unit,
+    gate: VisibleDeltaGate,
     retryRateLimit: Boolean = true
 ): ChatResult {
-    var streamedAny = false
-    val trackingDelta: (String) -> Unit = { piece ->
-        streamedAny = true
-        onDelta(piece)
-    }
     try {
         return streamWithKeyPoolOnce(
             client, snap, model, messages, tools,
             stopOnModelNotFound = fallbackModel != null,
-            onDelta = trackingDelta,
+            gate = gate,
             retryRateLimit = retryRateLimit
         )
     } catch (error: CancellationException) {
@@ -124,7 +123,7 @@ private suspend fun streamWithKeyPoolRoute(
         val sameModel = fallback.isBlank() ||
             normalizedModelName(snap.kind, fallback) ==
             normalizedModelName(snap.kind, model)
-        if (streamedAny || sameModel ||
+        if (gate.forwarded || sameModel ||
             !isModelNotFound((error.message ?: "").lowercase())
         ) {
             throw error
@@ -132,7 +131,7 @@ private suspend fun streamWithKeyPoolRoute(
         return streamWithKeyPoolOnce(
             client, snap, fallback, messages, tools,
             stopOnModelNotFound = false,
-            onDelta = trackingDelta,
+            gate = gate,
             retryRateLimit = retryRateLimit
         )
     }
@@ -146,7 +145,7 @@ private suspend fun streamWithKeyPoolOnce(
     messages: List<ChatMessage>,
     tools: List<ToolSpec>,
     stopOnModelNotFound: Boolean,
-    onDelta: (String) -> Unit,
+    gate: VisibleDeltaGate,
     retryRateLimit: Boolean = true
 ): ChatResult {
     val keys = (listOf(snap.apiKey) + snap.backupKeys)
@@ -157,18 +156,18 @@ private suspend fun streamWithKeyPoolOnce(
         var attempt = 0
         while (true) {
             attempt++
-            var streamedAny = false
+            // Har koshish taaza: pichli koshish ka roka
+            // adrishya hissa saaf, warna adhura tag/soch
+            // is koshish ke jawab ko nigal leta tha.
+            gate.resetHeld()
             try {
                 return client.streamChat(
                     snap.url, key, model, messages, tools
-                ) { piece ->
-                    streamedAny = true
-                    onDelta(piece)
-                }
+                ) { piece -> gate.accept(piece) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ModelCallException) {
-                if (streamedAny) throw error
+                if (gate.forwarded) throw error
                 lastError = error
                 val message = (error.message ?: "").lowercase()
                 // Naam hi galat hai aur peeche asal model

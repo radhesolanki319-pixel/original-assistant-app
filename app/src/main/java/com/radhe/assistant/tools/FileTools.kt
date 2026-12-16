@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import java.io.File
@@ -53,7 +54,105 @@ class Workspace(private val context: Context) {
     } catch (ignored: Throwable) {
         file.name
     }
+
+    /**
+     * Anumati dabbe ke liye asal manzil: raasta link se
+     * ghum kar dusri file par jata ho toh dabbe me sirf
+     * link ka naam dikhta tha aur badlav asal file par
+     * hota tha (delete_file par yahi jaal §267 me band
+     * hua tha, write/patch/rollback/export par bacha
+     * tha). Asal file alag ho toh saaf line judti hai.
+     */
+    fun approvalTargetNote(path: String): String {
+        val clean = path.trim().trimStart('/')
+        if (clean.isEmpty()) return ""
+        val target = resolve(path) ?: return ""
+        val rel = relative(target)
+        return if (rel != clean) {
+            "\nAsal file: " + rel.take(300) +
+                " (raasta ghum kar wahi jata hai)"
+        } else {
+            ""
+        }
+    }
+
+    /** Dabbe ke samay ki asal manzil ka nishan; haan ke
+     *  baad raasta dusri file par ghum gaya ho toh purani
+     *  haan wahan nahi chalegi. Khaali = manzil band /
+     *  workspace ke bahar thi. */
+    fun pinnedTarget(path: String): String =
+        resolve(path)?.path ?: ""
 }
+
+/**
+ * Media/recordings jaisi pakki sub-folder: workspace ya
+ * folder khud symlink ho toh likhai chup-chaap bahar
+ * chali jati thi (backup/session-export par yahi jaal
+ * pehle band tha, image/video/record par bacha tha).
+ * Link mile toh null — bulane wala imaandar mana dega,
+ * kharcha/mic shuru hone se pehle jaanchna uska kaam.
+ */
+internal fun checkedWorkspaceSubdir(
+    root: File,
+    name: String
+): File? = try {
+    if (StoreGuard.isSymlink(root)) {
+        null
+    } else {
+        val dir = File(root, name)
+        if (StoreGuard.isSymlink(dir)) {
+            null
+        } else {
+            dir.mkdirs()
+            if (StoreGuard.isSymlink(dir) ||
+                !dir.isDirectory ||
+                dir.canonicalFile.parentFile?.path !=
+                root.canonicalPath
+            ) {
+                null
+            } else {
+                dir
+            }
+        }
+    }
+} catch (ignored: Throwable) {
+    null
+}
+
+/** File-badlav ki taiyaari: dabba + asal manzil ka pin
+ *  ek saath. Summary bante-bante gire toh dabba khulta
+ *  hi nahi (Tool.prepareApproval wala hi niyam). */
+internal fun pinnedFileApproval(
+    toolName: String,
+    summary: () -> String,
+    pinned: String?
+): PreparedApproval = try {
+    PreparedApproval(dialogDetail = summary(), token = pinned)
+} catch (ignored: Throwable) {
+    PreparedApproval(
+        dialogDetail = toolName,
+        abortResult = "Kaam ki asal baat anumati dabbe " +
+            "ke liye taiyaar nahi ho payi, isliye yeh " +
+            "kaam nahi hua. Dobara koshish karo."
+    )
+}
+
+/** Haan ke baad manzil badal gayi kya (link dusri file
+ *  par ghum gaya / bahar chala gaya). Pin hi na ho
+ *  (export ka samay-naam wala raasta) toh jaanch nahi. */
+internal fun pinnedFileChanged(
+    workspace: Workspace,
+    path: String,
+    prepared: PreparedApproval
+): Boolean {
+    val token = prepared.token ?: return false
+    return workspace.pinnedTarget(path) != token
+}
+
+internal const val PINNED_FILE_CHANGED_MSG =
+    "Raasta anumati ke beech dusri file par ghum gaya, " +
+        "isliye purani haan yahan nahi chalegi. " +
+        "Dobara bolo, nayi file dikha kar poochhungi."
 
 /** Workspace file badlav (write/patch/delete/rollback) ek
  *  samay par ek hi — do tool ek file ko ek saath badlein toh
@@ -185,12 +284,12 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         } else {
             path
         }
-        val head = if (append) {
+        val head = (if (append) {
             "File ke neeche jodna hai: $shownPath (${content.length} akshar)"
         } else {
             "File likhna hai (purani ho toh mit jayegi): " +
                 "$shownPath (${content.length} akshar)"
-        }
+        }) + workspace.approvalTargetNote(path)
         // Seema se bada content run me mana hota hai — dabbe
         // me poora (lakhon akshar) dikhana screen atka sakta
         // tha. Saaf likho ki haan ke baad bhi nahi chalega,
@@ -203,6 +302,25 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         } else {
             head + "\n\n" + content
         }
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = pinnedFileApproval(name, {
+        approvalSummary(argsJson)
+    }, workspace.pinnedTarget(
+        ToolArgs.string(ToolArgs.parse(argsJson), "path")
+    ))
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        if (pinnedFileChanged(workspace, path, prepared)) {
+            return PINNED_FILE_CHANGED_MSG
+        }
+        return run(argsJson)
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {

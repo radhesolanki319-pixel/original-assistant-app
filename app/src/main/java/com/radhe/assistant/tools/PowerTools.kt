@@ -481,7 +481,27 @@ class CheckpointRollbackTool(
         // Lamba naam/raasta dabba atka sakta hai.
         return "Purani copy wapas rakhna hai:\n" +
             "Checkpoint: ${name.take(300)} ($copyInfo)\n" +
-            "File: ${path.take(300)} ($targetInfo)"
+            "File: ${path.take(300)} ($targetInfo)" +
+            workspace.approvalTargetNote(path)
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = pinnedFileApproval(name, {
+        approvalSummary(argsJson)
+    }, workspace.pinnedTarget(
+        ToolArgs.string(ToolArgs.parse(argsJson), "path")
+    ))
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        if (pinnedFileChanged(workspace, path, prepared)) {
+            return PINNED_FILE_CHANGED_MSG
+        }
+        return run(argsJson)
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
@@ -604,10 +624,32 @@ class PatchFileTool(
             }
         return "File ka hissa badalna hai: " +
             ToolArgs.string(args, "path").take(300) +
+            workspace.approvalTargetNote(
+                ToolArgs.string(args, "path")
+            ) +
             "\n\n--- Purana hissa (mit jayega) ---\n" +
             shown(oldText, 10_000) +
             "\n\n--- Naya hissa ---\n" +
             shown(newText, 20_000)
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = pinnedFileApproval(name, {
+        approvalSummary(argsJson)
+    }, workspace.pinnedTarget(
+        ToolArgs.string(ToolArgs.parse(argsJson), "path")
+    ))
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        if (pinnedFileChanged(workspace, path, prepared)) {
+            return PINNED_FILE_CHANGED_MSG
+        }
+        return run(argsJson)
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {

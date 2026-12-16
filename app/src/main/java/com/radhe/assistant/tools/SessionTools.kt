@@ -65,8 +65,40 @@ class SessionExportTool(
             // Chuna raasta purani file par likhta hai — dabbe
             // me saaf kaho, chup-chaap upar nahi.
             "Poori baatcheet ki copy is file me rakhna hai " +
-                "(purani file ho toh mit jayegi): $shown"
+                "(purani file ho toh mit jayegi): $shown" +
+                workspace.approvalTargetNote(path)
         }
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val requested = ToolArgs.string(
+            ToolArgs.parse(argsJson), "path"
+        ).trim()
+        // Samay-naam wala raasta run me banta hai, pin
+        // nahi; chuna raasta pin hoga taaki link ghum
+        // kar dusri file par copy na likhe.
+        return pinnedFileApproval(name, {
+            approvalSummary(argsJson)
+        }, if (requested.isBlank()) {
+            null
+        } else {
+            workspace.pinnedTarget(requested)
+        })
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val requested = ToolArgs.string(
+            ToolArgs.parse(argsJson), "path"
+        ).trim()
+        if (pinnedFileChanged(workspace, requested, prepared)) {
+            return PINNED_FILE_CHANGED_MSG
+        }
+        return run(argsJson)
     }
 
     override suspend fun run(argsJson: String): String {

@@ -409,18 +409,48 @@ class RecordAudioTool(private val context: Context) : Tool {
                 "Microphone chalu karo, phir dobara bolo."
         }
         val workspace = Workspace(context)
-        val dir = File(workspace.root, "recordings")
-        try {
-            if (!dir.exists()) dir.mkdirs()
-        } catch (ignored: Throwable) {
-        }
+        // Folder link ho toh recording bahar jati thi;
+        // mic shuru hone se pehle imaandar mana.
+        val dir = checkedWorkspaceSubdir(
+            workspace.root, "recordings"
+        ) ?: return "Recording rakhne ki jagah link " +
+            "wali hai — suraksha ke liye recording nahi " +
+            "hogi. Workspace ka recordings folder jaancho."
         // Millisecond samet — ek hi second me dusri
         // recording pehli file par upar nahi likhegi.
+        // Part naam pehle createNewFile se pakka: pakka
+        // naam par pehle se rakha link hota toh recorder
+        // link ke paar ki file kaat deta tha.
         val stamp = SimpleDateFormat(
             "yyyyMMdd-HHmmss-SSS", Locale.US
         ).format(Date())
-        val target = File(dir, "voice-$stamp.m4a")
-        val part = File(dir, "voice-$stamp.m4a.part")
+        var target: File? = null
+        var part: File? = null
+        for (n in 0 until 100) {
+            val suffix = if (n == 0) "" else "-$n"
+            val candidateTarget =
+                File(dir, "voice-$stamp$suffix.m4a")
+            val candidatePart =
+                File(dir, "voice-$stamp$suffix.m4a.part")
+            try {
+                // Manzil bhi pakki: recording chalte beech
+                // wahi naam ban jaye toh rename use kuchal
+                // deta tha.
+                if (candidateTarget.createNewFile()) {
+                    if (candidatePart.createNewFile()) {
+                        target = candidateTarget
+                        part = candidatePart
+                        break
+                    }
+                    candidateTarget.delete()
+                }
+            } catch (ignored: Throwable) {
+                break
+            }
+        }
+        if (target == null || part == null) {
+            return "Recording ke liye khaali naam nahi mila."
+        }
 
         var recorder: MediaRecorder? = null
         return try {
@@ -453,6 +483,7 @@ class RecordAudioTool(private val context: Context) : Tool {
             recorder = null
             if (!part.exists() || part.length() == 0L) {
                 part.delete()
+                target.delete()
                 "Recording khaali rahi — mic se awaaz nahi aayi. " +
                     "Dobara koshish karo."
             } else if (part.renameTo(target)) {
@@ -461,6 +492,7 @@ class RecordAudioTool(private val context: Context) : Tool {
                     "Likhai chahiye toh transcribe_file chalao."
             } else {
                 part.delete()
+                target.delete()
                 "Recording save nahi hui — dobara koshish karo."
             }
         } catch (error: CancellationException) {
@@ -473,6 +505,7 @@ class RecordAudioTool(private val context: Context) : Tool {
             } catch (ignored: Throwable) {
             }
             part.delete()
+            target.delete()
             throw error
         } catch (error: Throwable) {
             try {
@@ -480,6 +513,7 @@ class RecordAudioTool(private val context: Context) : Tool {
             } catch (ignored: Throwable) {
             }
             part.delete()
+            target.delete()
             "Recording nahi hui: " +
                 CrashRecorder.cleanMessage(error.message)
                     .ifBlank { error.javaClass.simpleName }

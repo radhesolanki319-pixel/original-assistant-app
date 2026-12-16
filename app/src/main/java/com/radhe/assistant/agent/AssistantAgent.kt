@@ -157,6 +157,14 @@ class AssistantAgent(
      *  session-id se apne aap bekaar ho jata hai). */
     @Volatile private var cachedSummaryFirstId: Long = -1L
     @Volatile private var cachedSummaryMark: String = ""
+    /** Saar me shamil saare message id. Pehla message
+     *  mita ho ya khidki aadhi sarki ho toh upar wali
+     *  pehchan-jaanch chalti hi nahi thi aur mite
+     *  message ki baat saar se model ko jaati rehti
+     *  thi. Id suchi se woh jaanch har haal me hoti
+     *  hai (seema neeche fitHistory me). */
+    @Volatile private var cachedSummaryIds: Set<Long> =
+        emptySet()
     /** Saar ki koshish fail hui toh kuch der dobara nahi:
      *  bina iske mari aux key par har turn jawab se pehle
      *  poori 30s seema khata tha, hamesha ke liye. */
@@ -1085,6 +1093,27 @@ class AssistantAgent(
             cachedSummaryBoundaryId = -1L
             cachedSummaryFirstId = -1L
             cachedSummaryMark = ""
+            cachedSummaryIds = emptySet()
+        }
+        if (cacheValid && cachedSummaryIds.isNotEmpty()) {
+            // Mita message saar me wapas nahi aayega.
+            // Khidki poori na bhari ho (history seema se
+            // kam) toh saare message yahi hain — saar ka
+            // koi id gayab matlab woh mita hai. Khidki
+            // bhari ho toh khidki ke andar ke id ki
+            // gayabgi hi pakki hai; khidki se pehle ka
+            // gayab id sarkna bhi ho sakta hai, woh
+            // jaanch mumkin nahi (saar waisa rehta hai).
+            val keptIds = kept.map { it.id }.toSet()
+            val firstKeptId = kept.firstOrNull()?.id
+            val deletedInSummary = cachedSummaryIds.any { id ->
+                id !in keptIds &&
+                    (history.size < HISTORY_LIMIT ||
+                        (firstKeptId != null &&
+                            id >= firstKeptId &&
+                            id <= cachedSummaryBoundaryId))
+            }
+            if (deletedInSummary) cacheValid = false
         }
         if (cacheValid && kept.firstOrNull()?.id == cachedSummaryFirstId) {
             // Saar wala hissa khidki me poora hai — pehchan
@@ -1234,9 +1263,13 @@ class AssistantAgent(
                         kept.takeWhile { it.id <= newBoundaryId }
                     )
                 }
+                cachedSummaryIds = cachedSummaryIds +
+                    gapMessages.map { it.id }
             } else {
                 cachedSummaryFirstId = kept.firstOrNull()?.id ?: -1L
                 cachedSummaryMark = mark(olderMessages)
+                cachedSummaryIds =
+                    olderMessages.map { it.id }.toSet()
             }
             cachedSummary = summary
         }

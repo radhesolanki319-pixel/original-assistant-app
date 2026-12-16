@@ -103,6 +103,94 @@ fun hasVisibleText(raw: CharSequence): Boolean {
 }
 
 /**
+ * Adrishya shuruaat (sirf mood tag / band-na-hui soch /
+ * khaali jagah) bulane wale tak tab tak nahi jati jab tak
+ * asal dikhne wala text na aa jaye. Pehle har tukda seedha
+ * aage jata tha aur "kuch aaya" gin liya jata tha — beech-
+ * stream quota/key galti par backup key / dusra raasta
+ * ruk jata tha (§267 main chat me theek hua, peeche wali
+ * call aur Google-login 401-retry me bacha tha), aur
+ * adhura <think> bulane wale ke jama text me reh kar
+ * dobara koshish ka asal jawab bhi nigal leta tha.
+ * Roka hua hissa nayi koshish se pehle saaf ho jata hai;
+ * asal text dikhte hi poora roka hissa ek saath aage
+ * jata hai aur uske baad har tukda seedha. Safal ant par
+ * finish() bacha dikhne wala hissa bhej deta hai; sirf
+ * adrishya bacha ho toh woh gir jata hai (bulane wala use
+ * waise bhi saaf karke phenkta tha).
+ */
+class VisibleDeltaGate(
+    private val onDelta: (String) -> Unit
+) {
+    private val held = StringBuilder()
+    private var lastCheckedLength = 0
+
+    /** Asal text bulane wale tak gaya kya — gaya ho toh
+     *  dobara koshish kabhi nahi, dohra jawab nahi. */
+    var forwarded: Boolean = false
+        private set
+
+    fun accept(piece: String) {
+        if (forwarded) {
+            onDelta(piece)
+            return
+        }
+        if (piece.isEmpty()) return
+        held.append(piece)
+        // Lambi soch par har tukde par poora jama text
+        // dobara jaanchna chaukor samay khata tha — tag
+        // band hone ke nishan (] ya >) par, shuru ke
+        // chhote hisse par, ya seema paar hone par hi
+        // jaancho. Beech me dikhne wala text aa bhi gaya
+        // ho toh woh roka hi rehta hai: bulane wale ne
+        // dekha nahi, isliye galti par dobara koshish
+        // ab bhi surakshit hai, aur finish() use bhej
+        // deta hai.
+        if (held.length <= SMALL_HELD_CHARS ||
+            ']' in piece || '>' in piece ||
+            held.length - lastCheckedLength >= CHECK_STEP_CHARS ||
+            held.length > MAX_HELD_CHARS
+        ) {
+            lastCheckedLength = held.length
+            if (held.length > MAX_HELD_CHARS ||
+                hasVisibleText(held)
+            ) {
+                flush()
+            }
+        }
+    }
+
+    /** Nayi koshish se pehle roka adrishya hissa saaf. */
+    fun resetHeld() {
+        if (!forwarded) {
+            held.setLength(0)
+            lastCheckedLength = 0
+        }
+    }
+
+    /** Safal ant: bacha dikhne wala hissa bhej do. */
+    fun finish() {
+        if (!forwarded && hasVisibleText(held)) flush()
+    }
+
+    private fun flush() {
+        forwarded = true
+        val text = held.toString()
+        held.setLength(0)
+        if (text.isNotEmpty()) onDelta(text)
+    }
+
+    private companion object {
+        const val SMALL_HELD_CHARS = 8_192
+        const val CHECK_STEP_CHARS = 1_024
+        // Itni lambi adrishya soch par rok chhod do —
+        // memory bandhi rahegi, fallback us haal me
+        // pehle jaisa hi rukega.
+        const val MAX_HELD_CHARS = 262_144
+    }
+}
+
+/**
  * Tool schema hamesha type:object wala object bankar
  * jayega. Bahari (MCP/plugin) schema [], "x" ya
  * {"type":"string"} ho toh teeno provider poori maang
