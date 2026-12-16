@@ -11251,3 +11251,17 @@ notification shade me cron/proactive asal text
 **WAITING_USER:** v163 lagana user ki haan par hi
 (chalti Jenna bigadni nahi chahiye). Yeh §257 fix
 agle bade build me jayenge.
+
+## 257. Bada build v163 — jama sudhaar §251-256 (2026-12-16 shaam)
+
+versionCode 163 / 0.163.0 (commit e225a50). Push
+6e293e7..e225a50, GitHub Actions run 49796459189
+success, release build-172. APK apk/Jenna-v163.apk
+4,837,198 bytes, package com.radhe.assistant,
+versionCode 163 pakka, key grep 0.
+Signing abhi purani mohar wali hai — main agent
+user ke keystore se re-sign karke bhejegi, tab
+seedha upar install hoga. Parallel worker ki
+uncommitted files is build me nahi gayin.
+Phone proof baki: quota par dusra raasta apne
+aap, login raaste ka asal jawab.
