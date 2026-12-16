@@ -48,8 +48,17 @@ class SetAlarmTool(private val context: Context) : Tool {
         val hour = ToolArgs.long(args, "hour", -1)
         val minute = ToolArgs.long(args, "minute", -1)
         val message = ToolArgs.string(args, "message")
+        // Naam seema (100) se bada ho toh run() mana karta
+        // hai — dabbe me poora lakhon-akshar naam nahi.
         return "Alarm lagana hai: %02d:%02d".format(hour, minute) +
-            if (message.isNotBlank()) " ($message)" else ""
+            when {
+                message.isBlank() -> ""
+                message.trim().length > 100 ->
+                    " (naam seema 100 akshar se bada hai — " +
+                        "haan par bhi nahi lagega: " +
+                        message.trim().take(100) + "…)"
+                else -> " ($message)"
+            }
     }
 
     override suspend fun run(argsJson: String): String =
@@ -100,7 +109,14 @@ class SetTimerTool(private val context: Context) : Tool {
         val message = ToolArgs.string(args, "message").trim()
         return "Timer lagana hai: " +
             ToolArgs.long(args, "seconds", 0) + " second" +
-            if (message.isNotEmpty()) " ($message)" else ""
+            when {
+                message.isEmpty() -> ""
+                message.length > 100 ->
+                    " (naam seema 100 akshar se bada hai — " +
+                        "haan par bhi nahi lagega: " +
+                        message.take(100) + "…)"
+                else -> " ($message)"
+            }
     }
 
     override suspend fun run(argsJson: String): String =
@@ -150,15 +166,42 @@ class CalendarEventTool(private val context: Context) : Tool {
         val delay = ToolArgs.long(args, "delay_minutes", 0)
         val duration = ToolArgs.long(args, "duration_minutes", 60)
             .coerceIn(1, 7 * 24 * 60)
-        val whenText = if (delay > 0) {
-            "$delay minute baad shuru, $duration minute ka"
-        } else {
-            "$duration minute ka (samay calendar screen par " +
-                "dekh lena)"
+        val beginMs = ToolArgs.long(args, "begin_epoch_ms", 0)
+        // Asal shuru-samay dabbe me: pehle begin_epoch_ms
+        // wale event par sirf "screen par dekh lena" aata
+        // tha — galat tareekh par haan ho sakti thi.
+        val whenText = when {
+            delay < 0 || delay > 525_600L ->
+                "delay sahi nahi hai — haan par bhi nahi banega"
+            delay > 0 ->
+                "$delay minute baad shuru, $duration minute ka"
+            beginMs > System.currentTimeMillis() +
+                10L * 366 * 24 * 60 * 60_000L ->
+                "samay hadd se aage ka hai — haan par bhi " +
+                    "nahi banega"
+            beginMs > 0 -> {
+                val fmt = java.text.SimpleDateFormat(
+                    "d MMM yyyy, h:mm a", java.util.Locale.getDefault()
+                )
+                fmt.format(java.util.Date(beginMs)) +
+                    " se shuru, $duration minute ka"
+            }
+            else ->
+                "$duration minute ka (samay calendar screen par " +
+                    "dekh lena)"
         }
+        val title = ToolArgs.string(args, "title").trim()
         val description = ToolArgs.string(args, "description").trim()
-        return "Calendar event banana hai: " +
-            ToolArgs.string(args, "title").trim() +
+        // Seema se bada title/description run() mana karta
+        // hai — dabbe me poora bhar kar screen nahi atkayenge.
+        if (title.length > 200 || description.length > 2_000) {
+            return "Calendar event seema se bada hai " +
+                "(title 200, description 2,000 akshar) — " +
+                "haan par bhi nahi banega.\n$whenText\n\n" +
+                title.take(200) + "\n\n" +
+                description.take(2_000)
+        }
+        return "Calendar event banana hai: " + title +
             "\n$whenText" +
             if (description.isNotEmpty()) "\n\n$description" else ""
     }
@@ -182,10 +225,20 @@ class CalendarEventTool(private val context: Context) : Tool {
                 return@withContext "delay_minutes sahi nahi hai " +
                     "(0 se 525,600 ke beech rakho)."
             }
+            val beginArg = ToolArgs.long(args, "begin_epoch_ms", 0)
+            if (delay <= 0L && beginArg > 0 &&
+                beginArg > System.currentTimeMillis() +
+                    10L * 366 * 24 * 60 * 60_000L
+            ) {
+                // Hadd se aage ka samay: end = begin + duration
+                // overflow hokar peeche ja sakta tha, calendar
+                // me ulta event banta. 10 saal se aage mana.
+                return@withContext "begin_epoch_ms hadd se aage " +
+                    "ka hai — sahi tareekh-samay do."
+            }
             val begin = when {
                 delay > 0 -> System.currentTimeMillis() + delay * 60_000L
-                ToolArgs.long(args, "begin_epoch_ms", 0) > 0 ->
-                    ToolArgs.long(args, "begin_epoch_ms", 0)
+                beginArg > 0 -> beginArg
                 else -> System.currentTimeMillis() + 60 * 60_000L
             }
             val duration = ToolArgs.long(args, "duration_minutes", 60)
@@ -225,9 +278,16 @@ class ShareTextTool(private val context: Context) : Tool {
     // akshar dikhte, 10,000 tak ja sakta tha).
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Share screen kholni hai, yeh text jayega:\n\n" +
-            ToolArgs.string(ToolArgs.parse(argsJson), "text")
+    override fun approvalSummary(argsJson: String): String {
+        val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
+        return if (text.length > 10_000) {
+            "Share text seema (10,000 akshar) se bada hai — " +
+                "haan par bhi nahi jayega. Shuruaat:\n\n" +
+                text.take(2_000)
+        } else {
+            "Share screen kholni hai, yeh text jayega:\n\n" + text
+        }
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
@@ -278,7 +338,7 @@ class DialNumberTool(private val context: Context) : Tool {
         "Dial screen kholni hai: " +
             cleanNumber(
                 ToolArgs.string(ToolArgs.parse(argsJson), "number")
-            )
+            ).take(40)
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
@@ -290,8 +350,12 @@ class DialNumberTool(private val context: Context) : Tool {
             ) {
                 return@withContext "Number sahi nahi lagta."
             }
+            // "#" URI me fragment ban jata hai — dabbe me
+            // dikha number (*#06# jaisa) dial screen par
+            // kata hua khulta tha. %23 se poora jayega.
             val intent = Intent(
-                Intent.ACTION_DIAL, Uri.parse("tel:$number")
+                Intent.ACTION_DIAL,
+                Uri.parse("tel:" + number.replace("#", "%23"))
             )
             val error = launch(context, intent)
             if (error.isNotEmpty()) error
@@ -314,10 +378,17 @@ class SmsComposeTool(private val context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        return "SMS screen kholni hai " +
-            cleanNumber(ToolArgs.string(args, "number")) +
-            " ke liye, yeh text bhara jayega:\n\n" +
-            ToolArgs.string(args, "text")
+        val text = ToolArgs.string(args, "text")
+        val head = "SMS screen kholni hai " +
+            cleanNumber(ToolArgs.string(args, "number")).take(40) +
+            " ke liye"
+        return if (text.length > 1_000) {
+            head + " — text seema (1,000 akshar) se bada " +
+                "hai, haan par bhi nahi bharega. " +
+                "Shuruaat:\n\n" + text.take(1_000)
+        } else {
+            head + ", yeh text bhara jayega:\n\n" + text
+        }
     }
 
     override suspend fun run(argsJson: String): String =
@@ -337,7 +408,8 @@ class SmsComposeTool(private val context: Context) : Tool {
                     "nahi jayega."
             }
             val intent = Intent(
-                Intent.ACTION_SENDTO, Uri.parse("smsto:$number")
+                Intent.ACTION_SENDTO,
+                Uri.parse("smsto:" + number.replace("#", "%23"))
             ).apply {
                 putExtra("sms_body", text)
             }

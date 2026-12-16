@@ -70,7 +70,13 @@ class JavascriptRunTool(private val context: Context) : Tool {
         // ke peeche ka hissa bina dekhe chal sakta tha.
         // Seema se bada code run() mana karta hai.
         return "Run this JavaScript (no network/files)?\n\n" +
-            BoundedRead.takeSafe(code, MAX_CODE_CHARS)
+            BoundedRead.takeSafe(code, MAX_CODE_CHARS) +
+            if (code.length > MAX_CODE_CHARS) {
+                "\n… (kul ${code.length} akshar, seema " +
+                    "$MAX_CODE_CHARS — haan par bhi nahi chalega)"
+            } else {
+                ""
+            }
     }
 
     override suspend fun run(argsJson: String): String {
@@ -627,10 +633,23 @@ class DownloadFileTool(private val context: Context) : Tool {
                 return null to "File 50 MB se badi nikli — " +
                     "download rok kar aadhi file hata di."
             }
-            if (!part.renameTo(target)) {
+            // Aakhri pal ki jaanch taale me: download chalte
+            // beech wahi naam ki file ban gayi ho (dusra
+            // tool/terminal) toh rename use chup-chaap kuchal
+            // deta tha — "maujooda file kabhi upar nahi"
+            // wala niyam yahi toot-ta tha.
+            val renamed = synchronized(WorkspaceFileLock.lock) {
+                if (target.exists()) {
+                    false
+                } else {
+                    part.renameTo(target)
+                }
+            }
+            if (!renamed) {
                 part.delete()
-                return null to "File save nahi hui — dobara " +
-                    "koshish karo."
+                return null to "File save nahi hui — usi naam " +
+                    "ki file pehle se hai ya jagah nahi. " +
+                    "Alag save-raasta batao."
             }
             val type = BoundedRead.takeSafe(
                 body.contentType()?.toString() ?: "unknown", 100

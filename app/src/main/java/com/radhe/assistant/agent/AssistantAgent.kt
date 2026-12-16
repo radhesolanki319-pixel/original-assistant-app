@@ -1202,6 +1202,7 @@ class AssistantAgent(
         answerText: String,
         snap: com.radhe.assistant.core.ProviderSnapshot
     ) {
+        var reviewAcquired = false
         try {
             if (!settings.backgroundReview) return
             // Memory power OFF par peeche nayi yaad bhi
@@ -1209,6 +1210,7 @@ class AssistantAgent(
             if (!settings.isPowerEnabled("memory")) return
             if (userText.trim().length < REVIEW_MIN_USER_CHARS) return
             if (!reviewRunning.compareAndSet(false, true)) return
+            reviewAcquired = true
             backgroundScope.launch {
                 auxMutex.withLock {
                 try {
@@ -1247,7 +1249,10 @@ class AssistantAgent(
                 }
             }
         } catch (ignored: Throwable) {
-            reviewRunning.set(false)
+            // Sirf apna flag saaf karo: CAS se pehle galti
+            // aaye toh dusre chal rahe review ka flag
+            // saaf hokar do review ek saath chal sakte the.
+            if (reviewAcquired) reviewRunning.set(false)
         }
     }
 
@@ -1503,7 +1508,23 @@ class AssistantAgent(
             } catch (error: ModelCallException) {
                 val message = error.message ?: ""
                 val lowerRetry = message.lowercase()
+                // Key/quota wali galti par backup key
+                // intezaar me ho toh "unavailable/overloaded"
+                // jaise aam shabdon par wahi mari key dobara
+                // mat ghumao — backup ka number der se aata
+                // tha aur quota wahi jalta tha. Aakhri/akeli
+                // key (retryRateLimit) par 429-retry waisa hi.
+                val keyProblem = listOf(
+                    "http 401", "http 403", "http 429",
+                    "http 402", "api key", "api_key",
+                    "permission_denied", "authentication_error",
+                    "insufficient_quota", "billing",
+                    "resource_exhausted", "quota",
+                    "rate_limit", "rate limit",
+                    "too many requests"
+                ).any { it in lowerRetry }
                 val retryable = !streamedAny && attempt <= 2 &&
+                    (retryRateLimit || !keyProblem) &&
                     ("Network galti" in message ||
                         // Kata stream (text aane se pehle)
                         // bhi wahi net wali baat hai.

@@ -3,6 +3,7 @@ package com.radhe.assistant.tools
 import android.content.Context
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -96,7 +97,14 @@ class JennaTools(context: Context) {
                 "Bridge se Muse ko bheju? ($kind)\n" +
                     "Repo: " +
                     settings.bridgeRepoOrDefault().take(200) +
-                    "\n\n" + text.take(MAX_BRIDGE_TEXT_CHARS)
+                    "\n\n" + text.take(MAX_BRIDGE_TEXT_CHARS) +
+                    if (text.length > MAX_BRIDGE_TEXT_CHARS) {
+                        "\n… (kul ${text.length} akshar, seema " +
+                            "$MAX_BRIDGE_TEXT_CHARS — haan par " +
+                            "bhi nahi jayega)"
+                    } else {
+                        ""
+                    }
             }
         }
 
@@ -181,7 +189,11 @@ class JennaTools(context: Context) {
                     }
                 } catch (error: Throwable) {
                     "Bridge par bhejna nahi hua: " +
-                        (error.message ?: "anjaan galti").take(300)
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(
+                                error.message
+                            ).ifBlank { "anjaan galti" }, 300
+                        )
                 }
             }
     }
@@ -240,7 +252,11 @@ class JennaTools(context: Context) {
                     }
                 } catch (error: Throwable) {
                     "Natija padhna nahi hua: " +
-                        (error.message ?: "anjaan galti").take(300)
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(
+                                error.message
+                            ).ifBlank { "anjaan galti" }, 300
+                        )
                 }
             }
 
@@ -340,7 +356,14 @@ class JennaTools(context: Context) {
             return "Cloud worker par ye command chalau?\n" +
                 "Pata: " + base.ifBlank { "(juda nahi hai)" }
                     .take(500) + plainHttpWarning + "\n\n" +
-                command.take(MAX_CLOUD_COMMAND_CHARS)
+                command.take(MAX_CLOUD_COMMAND_CHARS) +
+                if (command.length > MAX_CLOUD_COMMAND_CHARS) {
+                    "\n… (kul ${command.length} akshar, seema " +
+                        "$MAX_CLOUD_COMMAND_CHARS — haan par " +
+                        "bhi nahi chalega)"
+                } else {
+                    ""
+                }
         }
 
         override suspend fun run(argsJson: String): String =
@@ -426,7 +449,11 @@ class JennaTools(context: Context) {
                     }
                 } catch (error: Throwable) {
                     "Cloud worker tak baat nahi hui: " +
-                        (error.message ?: "anjaan galti").take(300)
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(
+                                error.message
+                            ).ifBlank { "anjaan galti" }, 300
+                        )
                 }
             }
 

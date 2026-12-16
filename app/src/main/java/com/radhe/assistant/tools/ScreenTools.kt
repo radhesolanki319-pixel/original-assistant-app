@@ -157,7 +157,13 @@ class ScreenTapTool : Tool {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         val head = if (text.isNotBlank()) {
-            "Screen par \"$text\" dabau?"
+            "Screen par \"${text.take(200)}\" dabau?" +
+                if (text.length > 200) {
+                    " (text seema 200 akshar se bada hai — " +
+                        "haan par bhi nahi dabega)"
+                } else {
+                    ""
+                }
         } else {
             val x = ToolArgs.long(args, "x", -1)
             val y = ToolArgs.long(args, "y", -1)
@@ -194,6 +200,10 @@ class ScreenTapTool : Tool {
         }
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
+        if (text.length > 200) {
+            return "Click wala text hadd se bada hai " +
+                "(200 akshar seema) — chhota shabd do."
+        }
         if (text.isNotBlank()) return service.tapByText(text)
         val x = ToolArgs.int(args, "x", -1)
         val y = ToolArgs.int(args, "y", -1)
@@ -223,9 +233,18 @@ class ScreenTypeTool : Tool {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         val append = ToolArgs.bool(args, "append")
+        // Seema (4,000) se bada text seva mana karti hai —
+        // dabbe me poora bhar kar screen nahi atkayenge.
         return "Screen ke dabbe me yeh likhu" +
             (if (append) " (purane ke aage jod kar)" else "") +
-            "?" + appPin.capture(argsJson) + "\n\n" + text
+            "?" + appPin.capture(argsJson) + "\n\n" +
+            if (text.length > 4_000) {
+                text.take(4_000) +
+                    "\n… (kul ${text.length} akshar, seema " +
+                    "4,000 — haan par bhi nahi likha jayega)"
+            } else {
+                text
+            }
     }
 
     override suspend fun prepareApproval(
@@ -327,7 +346,7 @@ class ScreenGlobalTool : Tool {
     private val appPin = AppPin()
     override fun approvalSummary(argsJson: String): String {
         val action = ToolArgs.string(ToolArgs.parse(argsJson), "action")
-        return "Phone ka $action button dabau?" +
+        return "Phone ka ${action.take(40)} button dabau?" +
             appPin.capture(argsJson)
     }
 

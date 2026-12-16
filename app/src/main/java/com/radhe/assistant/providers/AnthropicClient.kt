@@ -12,13 +12,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -203,7 +201,7 @@ class AnthropicClient : ModelClient {
                 continue
             }
 
-            when (root["type"]?.jsonPrimitive?.contentOrNull) {
+            when (root["type"].primitiveContent()) {
                 "message_start" -> {
                     val usage = (root["message"] as? JsonObject)
                         ?.get("usage") as? JsonObject
@@ -228,45 +226,79 @@ class AnthropicClient : ModelClient {
                     val startBlocks = ((root["message"]
                         as? JsonObject)?.get("content")
                         as? JsonArray) ?: JsonArray(emptyList())
-                    for (element in startBlocks) {
+                    for ((blockIndex, element) in
+                        startBlocks.withIndex()) {
                         val block = element as? JsonObject
                             ?: continue
-                        if (block["type"]?.jsonPrimitive
-                                ?.contentOrNull == "text"
+                        if (block["type"].primitiveContent() == "text"
                         ) {
                             val piece = block["text"]
-                                ?.jsonPrimitive?.contentOrNull
+                                .primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()
                                 text.append(piece)
                                 onDelta(piece)
                             }
                         }
+                        // Proxy poora message yahi bhej de
+                        // toh tool_use bhi yahi hota hai —
+                        // pehle woh gir jata tha aur
+                        // stop_reason tool_use ke saath
+                        // khaali jawab banta tha. Input
+                        // poora object ho tabhi rakho;
+                        // khaali object par delta tukde
+                        // asal args banayenge.
+                        if (block["type"].primitiveContent() ==
+                            "tool_use" &&
+                            (blockIndex in toolBlocks ||
+                                toolBlocks.size <
+                                BoundedRead.MAX_TOOL_CALLS)
+                        ) {
+                            val builder = toolBlocks
+                                .getOrPut(blockIndex) {
+                                    ToolBlockBuilder()
+                                }
+                            builder.id = block["id"]
+                                .primitiveContent() ?: ""
+                            builder.name = block["name"]
+                                .primitiveContent() ?: ""
+                            (block["input"] as? JsonObject)
+                                ?.let { input ->
+                                    if (input.isNotEmpty() &&
+                                        builder.arguments.isEmpty()
+                                    ) {
+                                        builder.arguments.append(
+                                            input.toString()
+                                        )
+                                        builder.initialInput = true
+                                    }
+                                }
+                            stallGuard.progressed()
+                        }
                     }
                 }
                 "content_block_start" -> {
-                    val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
+                    val index = root["index"].primitiveInt() ?: 0
                     val block = root["content_block"] as? JsonObject
                     // Kuch proxy shuru wale block me hi text
                     // bhej dete hain, delta aata hi nahi.
-                    if (block?.get("type")?.jsonPrimitive
-                            ?.contentOrNull == "text"
+                    if (block?.get("type").primitiveContent() == "text"
                     ) {
-                        val piece = block["text"]
-                            ?.jsonPrimitive?.contentOrNull
+                        val piece = block?.get("text")
+                            .primitiveContent()
                         if (!piece.isNullOrEmpty()) {
                             stallGuard.progressed()
                             text.append(piece)
                             onDelta(piece)
                         }
                     }
-                    if (block?.get("type")?.jsonPrimitive?.contentOrNull == "tool_use" &&
+                    if (block?.get("type").primitiveContent() == "tool_use" &&
                         (index in toolBlocks ||
                             toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
                     ) {
                         val builder = toolBlocks.getOrPut(index) { ToolBlockBuilder() }
-                        builder.id = block["id"]?.jsonPrimitive?.contentOrNull ?: ""
-                        builder.name = block["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                        builder.id = block?.get("id").primitiveContent() ?: ""
+                        builder.name = block?.get("name").primitiveContent() ?: ""
                         // Kuch server/proxy input poora object
                         // yahi bhej dete hain aur partial_json
                         // tukde aate hi nahi — pehle woh args
@@ -274,7 +306,7 @@ class AnthropicClient : ModelClient {
                         // chal sakta tha. Khaali object asal
                         // Anthropic bhi bhejta hai; use chhodo
                         // taaki tukde hi asal args banein.
-                        (block["input"] as? JsonObject)?.let { input ->
+                        (block?.get("input") as? JsonObject)?.let { input ->
                             if (input.isNotEmpty() &&
                                 builder.arguments.isEmpty()
                             ) {
@@ -287,11 +319,11 @@ class AnthropicClient : ModelClient {
                     }
                 }
                 "content_block_delta" -> {
-                    val index = root["index"]?.jsonPrimitive?.intOrNull ?: 0
+                    val index = root["index"].primitiveInt() ?: 0
                     val delta = root["delta"] as? JsonObject ?: continue
-                    when (delta["type"]?.jsonPrimitive?.contentOrNull) {
+                    when (delta["type"].primitiveContent()) {
                         "text_delta" -> {
-                            val piece = delta["text"]?.jsonPrimitive?.contentOrNull
+                            val piece = delta["text"].primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()
                                 text.append(piece)
@@ -300,13 +332,13 @@ class AnthropicClient : ModelClient {
                         }
                         "thinking_delta" -> {
                             val piece = delta["thinking"]
-                                ?.jsonPrimitive?.contentOrNull
+                                .primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()
                             }
                         }
                         "input_json_delta" -> {
-                            val piece = delta["partial_json"]?.jsonPrimitive?.contentOrNull
+                            val piece = delta["partial_json"].primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()
                             }
@@ -341,7 +373,7 @@ class AnthropicClient : ModelClient {
                             ?.let { promptTokens = it }
                     }
                     val delta = root["delta"] as? JsonObject
-                    delta?.get("stop_reason")?.jsonPrimitive?.contentOrNull?.let {
+                    delta?.get("stop_reason").primitiveContent()?.let {
                         finishReason = it
                     }
                 }
@@ -376,9 +408,9 @@ class AnthropicClient : ModelClient {
             if (root != null) {
                 sawAnyData = true
                 sawStop = true
-                if (root["type"]?.jsonPrimitive
-                        ?.contentOrNull == "error" ||
-                    root["error"] != null
+                if (root["type"].primitiveContent() == "error" ||
+                    (root["error"] != null &&
+                        root["error"] !is JsonNull)
                 ) {
                     throw ModelCallException(
                         "Server galti: " +
@@ -388,7 +420,7 @@ class AnthropicClient : ModelClient {
                     )
                 }
                 finishReason = root["stop_reason"]
-                    ?.jsonPrimitive?.contentOrNull
+                    .primitiveContent()
                 (root["usage"] as? JsonObject)?.let { usage ->
                     val input =
                         usageInt(usage["input_tokens"])
@@ -409,11 +441,10 @@ class AnthropicClient : ModelClient {
                     blocks.withIndex()) {
                     val block = element as? JsonObject
                         ?: continue
-                    when (block["type"]?.jsonPrimitive
-                        ?.contentOrNull) {
+                    when (block["type"].primitiveContent()) {
                         "text" -> {
                             val piece = block["text"]
-                                ?.jsonPrimitive?.contentOrNull
+                                .primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 text.append(piece)
                                 onDelta(piece)
@@ -429,11 +460,9 @@ class AnthropicClient : ModelClient {
                                         ToolBlockBuilder()
                                     }
                                 builder.id = block["id"]
-                                    ?.jsonPrimitive
-                                    ?.contentOrNull ?: ""
+                                    .primitiveContent() ?: ""
                                 builder.name = block["name"]
-                                    ?.jsonPrimitive
-                                    ?.contentOrNull ?: ""
+                                    .primitiveContent() ?: ""
                                 (block["input"] as? JsonObject)
                                     ?.let { input ->
                                         if (input.isNotEmpty()) {
@@ -587,7 +616,7 @@ class AnthropicClient : ModelClient {
                     argumentsJson = if (valid) rawArgs else "{}",
                     argumentsValid = valid
                 )
-            }.filter { it.name.isNotBlank() },
+            }.filter { it.name.isNotBlank() }.withUniqueIds(),
             finishReason = finishReason,
             promptTokens = promptTokens,
             completionTokens = completionTokens

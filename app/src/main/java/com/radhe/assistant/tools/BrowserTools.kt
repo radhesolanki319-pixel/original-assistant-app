@@ -193,7 +193,7 @@ object BrowserBridge {
             "(pata chhupa hai)"
         }
         return "Browser me khula hai: " +
-            "${currentTitle.ifBlank { "(bina naam)" }} — $safeUrl"
+            "${currentTitle.take(200).ifBlank { "(bina naam)" }} — $safeUrl"
     }
 
     /**
@@ -510,7 +510,7 @@ class BrowserReadTool : Tool {
                 }
                 items.push((items.length+1)+'. '+label.slice(0,80)+dest);
               }
-              return 'PAGE: '+(document.title||'')+'\nPATA: '+(location.origin+location.pathname)+
+              return 'PAGE: '+(document.title||'').slice(0,200)+'\nPATA: '+(location.origin+location.pathname.slice(0,200))+
                      '\n\n'+text+'\n\nCLICK KARNE LAYAK:\n'+items.join('\n');
             })()
         """.trimIndent()
@@ -1083,6 +1083,13 @@ class BrowserScrollTool : Tool {
         """{"type":"object","properties":{"direction":{"type":"string","description":"down ya up"}},"required":["direction"]}"""
 
     override suspend fun run(argsJson: String): String {
+        // Peeche wala kaam user ke khule page ko nahi
+        // ghumayega (scroll se lazy-load/side-effect bhi
+        // hote hain) — baaki browser tool anumati wale
+        // hain, yeh bina-anumati hai isliye yahi jaanch.
+        if (ApprovalGate.backgroundTurns.get() > 0) {
+            return "Peeche chalte kaam se browser page nahi ghumega."
+        }
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
         val down = ToolArgs.string(ToolArgs.parse(argsJson), "direction")
             .trim().lowercase() != "up"

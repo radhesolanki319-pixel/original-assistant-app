@@ -62,6 +62,10 @@ class MemorySearchTool(
     override suspend fun run(argsJson: String): String {
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
         if (query.isBlank()) return "Khojne ke shabd khaali hain."
+        if (query.length > 500) {
+            return "Khojne ke shabd hadd se lambe hain " +
+                "(500 akshar seema) — chhota karke khojo."
+        }
         val out = StringBuilder()
         val fileHits = withContext(Dispatchers.IO) { memory.search(query) }
         if (fileHits.isNotEmpty()) {
@@ -135,8 +139,8 @@ class SkillReadTool(private val skills: SkillStore) : Tool {
         withContext(Dispatchers.IO) {
             val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
             val body = skills.read(name)
-                ?: return@withContext "Skill nahi mili: $name. " +
-                    "skill_list se suchi dekho."
+                ?: return@withContext "Skill nahi mili: " +
+                    "${name.take(100)}. skill_list se suchi dekho."
             // Skill bahar se aayi / restore hui bhi ho sakti
             // hai: tareeka apnao, par isme likhi baat
             // suraksha/anumati niyam, user ki baat, ya
@@ -176,9 +180,19 @@ class SkillSaveTool(private val skills: SkillStore) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
+        val body = ToolArgs.string(args, "body").trim()
+        // Seema (12,000) se badi skill rakhi hi nahi jati —
+        // dabbe me poora bhar kar screen nahi atkayenge.
         return "Skill banana/sudharna hai: " +
-            ToolArgs.string(args, "name").trim() + "\n\n" +
-            ToolArgs.string(args, "body").trim()
+            ToolArgs.string(args, "name").trim().take(100) +
+            "\n\n" +
+            if (body.length > 12_000) {
+                body.take(12_000) +
+                    "\n… (kul ${body.length} akshar, seema " +
+                    "12,000 — haan par bhi nahi rakhi jayegi)"
+            } else {
+                body
+            }
     }
 
     override suspend fun run(argsJson: String): String =
@@ -208,6 +222,7 @@ class SkillDeleteTool(private val skills: SkillStore) : Tool {
     override fun approvalSummary(argsJson: String): String =
         "Skill mitana hai (wapas nahi aayegi): " +
             ToolArgs.string(ToolArgs.parse(argsJson), "name")
+                .take(100)
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
@@ -250,14 +265,18 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val given = ToolArgs.string(args, "name").trim()
+        val url = ToolArgs.string(args, "url")
         return "Bahar se skill laani hai: " +
-            ToolArgs.string(args, "url") +
-            if (given.isBlank()) {
+            url.take(MAX_URL_CHARS) +
+            if (url.length > MAX_URL_CHARS) {
+                " (pata seema se lamba hai — haan par bhi " +
+                    "nahi aayegi)"
+            } else if (given.isBlank()) {
                 " (naam file se banega; pehle se maujuda " +
                     "skill par upar nahi likha jayega)"
             } else {
-                " (naam: $given; pehle se maujuda skill par " +
-                    "upar nahi likha jayega)"
+                " (naam: ${given.take(100)}; pehle se maujuda " +
+                    "skill par upar nahi likha jayega)"
             }
     }
 
@@ -320,8 +339,19 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                 return@withContext "Skill nahi rakhi — asal " +
                     "roop par anumati nahi mili."
             }
+            // Natije me sirf host+raasta: redirect wale pate
+            // ki query me signed token ho sakta hai, woh
+            // model/provider tak nahi jayega (browser wala
+            // hi niyam).
+            val safeFinal = try {
+                val uri = java.net.URI(finalUrl)
+                uri.scheme + "://" + uri.host +
+                    (uri.path ?: "")
+            } catch (ignored: Throwable) {
+                "(pata chhupa hai)"
+            }
             skills.saveNew(skillName, text) +
-                " (pata: $finalUrl)"
+                " (pata: $safeFinal)"
         }
 
     /**

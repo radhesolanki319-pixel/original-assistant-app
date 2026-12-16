@@ -412,7 +412,15 @@ class MakePlanTool(
                     emptyList(),
                     fallbackModel = snap.model
                 ) { piece -> text.append(piece) }
-                text.toString().trim()
+                // Yojana me mood tag/soch/code-naam nahi
+                // jayega (MoA/subagent wala hi jaal) —
+                // pehle woh plan file aur tool natije
+                // dono me kachcha chala jata tha.
+                JennaPersona.cleanForChat(
+                    JennaPersona.stripAllMoodTags(
+                        text.toString()
+                    )
+                ).trim()
             }
         } catch (error: CancellationException) {
             throw error
@@ -431,8 +439,27 @@ class MakePlanTool(
     }
 
     private fun savePlan(goal: String, plan: String): String? = try {
-        val dir = File(context.filesDir, "workspace/plans")
+        // Symlink jaal (§246-§249 wala hi): workspace ya
+        // plans folder link ho toh yojana filesDir ke
+        // bahar likhi jati thi. Link ho toh save mana,
+        // yojana jawab me waisi hi milti hai.
+        val workspace = File(context.filesDir, "workspace")
+        val dir = File(workspace, "plans")
+        if (com.radhe.assistant.core.StoreGuard
+                .isSymlink(workspace) ||
+            com.radhe.assistant.core.StoreGuard.isSymlink(dir)
+        ) {
+            null
+        } else {
         dir.mkdirs()
+        // mkdirs ke baad dobara jaanch: beech me link
+        // ban gaya ho toh bahar nahi likhenge.
+        if (com.radhe.assistant.core.StoreGuard
+                .isSymlink(workspace) ||
+            com.radhe.assistant.core.StoreGuard.isSymlink(dir)
+        ) {
+            null
+        } else {
         val stamp = java.text.SimpleDateFormat(
             "yyyyMMdd-HHmmss", java.util.Locale.US
         ).format(java.util.Date())
@@ -454,6 +481,8 @@ class MakePlanTool(
             throw error
         }
         "plans/" + file.name
+        }
+        }
     } catch (ignored: Throwable) {
         null
     }

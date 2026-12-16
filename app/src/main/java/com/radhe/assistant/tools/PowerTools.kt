@@ -442,9 +442,10 @@ class CheckpointRollbackTool(
             target.isFile -> "maujooda file ${target.length()} bytes mit jayegi"
             else -> "nayi file banegi"
         }
+        // Lamba naam/raasta dabba atka sakta hai.
         return "Purani copy wapas rakhna hai:\n" +
-            "Checkpoint: $name ($copyInfo)\n" +
-            "File: $path ($targetInfo)"
+            "Checkpoint: ${name.take(300)} ($copyInfo)\n" +
+            "File: ${path.take(300)} ($targetInfo)"
     }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
@@ -603,7 +604,16 @@ class PatchFileTool(
                 return@withContext "Yeh text file nahi lagti — patch mana hai: $path"
             }
             val content = String(bytes, Charsets.UTF_8)
-            val count = content.split(oldText).size - 1
+            // Overlap wala milan bhi gino: split("aa") "aaa"
+            // me 1 gin-ta tha jabki "aa" do jagah (overlap)
+            // hai — ek-jagah wala niyam chup-chaap toot-ta
+            // tha aur patch pehli jagah lag jata tha.
+            var count = 0
+            var at = content.indexOf(oldText)
+            while (at >= 0) {
+                count++
+                at = content.indexOf(oldText, at + 1)
+            }
             when {
                 count == 0 -> "old_text file me mila hi nahi — pehle read_file se asal text dekho."
                 count > 1 -> "old_text $count jagah mila — zyada bada hissa do taaki ek hi jagah mile."

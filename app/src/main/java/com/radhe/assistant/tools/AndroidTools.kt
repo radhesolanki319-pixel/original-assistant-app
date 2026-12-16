@@ -205,8 +205,17 @@ class ClipboardTool(private val context: Context) : Tool {
         val action = ToolArgs.string(args, "action")
             .trim().lowercase()
         return if (action == "write") {
-            "Clipboard par yeh text rakhna hai:\n\n" +
-                ToolArgs.string(args, "text")
+            val text = ToolArgs.string(args, "text")
+            // Seema se bada text run() mana karta hai — dabbe
+            // me lakhon akshar bhar kar screen nahi atkayenge.
+            if (text.length > MAX_CLIP_CHARS) {
+                "Clipboard text seema ($MAX_CLIP_CHARS akshar) " +
+                    "se bada hai — haan dabane par bhi nahi " +
+                    "rakha jayega. Shuruaat:\n\n" +
+                    text.take(2_000)
+            } else {
+                "Clipboard par yeh text rakhna hai:\n\n" + text
+            }
         } else {
             "Clipboard padhna hai (usme jo copy hai woh dikhega)"
         }

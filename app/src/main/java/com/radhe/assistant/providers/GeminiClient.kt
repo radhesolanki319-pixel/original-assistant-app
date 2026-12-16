@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -21,9 +22,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -363,7 +362,8 @@ class GeminiClient(
             val root = (parsedRoot["response"] as? JsonObject)
                 ?: parsedRoot
 
-            root["error"]?.let {
+            // "error":null asal galti nahi (proxy ka khaali khana).
+            root["error"]?.takeUnless { it is JsonNull }?.let {
                 // Sirf message nahi, wajah ke code bhi
                 // (status/details.reason) — warna beech-
                 // stream ki galti par jaal andhe rehte the.
@@ -397,11 +397,10 @@ class GeminiClient(
             // aate hi nahi — wajah yaha pakdo, warna jawab
             // khaali bankar "phir bolo" wala jhooth banta tha.
             ((root["promptFeedback"] as? JsonObject)
-                ?.get("blockReason")?.jsonPrimitive
-                ?.contentOrNull)?.let { blockReason = it }
+                ?.get("blockReason").primitiveContent())?.let { blockReason = it }
             val candidate = (root["candidates"] as? JsonArray)
                 ?.firstOrNull() as? JsonObject ?: continue
-            candidate["finishReason"]?.jsonPrimitive?.contentOrNull?.let {
+            candidate["finishReason"].primitiveContent()?.let {
                 finishReason = it
             }
             val parts = ((candidate["content"] as? JsonObject)
@@ -412,13 +411,13 @@ class GeminiClient(
                 // soch chal rahi hai — pragati maano.
                 if (isThoughtPart(part)) {
                     val thought = part["text"]
-                        ?.jsonPrimitive?.contentOrNull
+                        .primitiveContent()
                     if (!thought.isNullOrEmpty()) {
                         stallGuard.progressed()
                     }
                     continue
                 }
-                part["text"]?.jsonPrimitive?.contentOrNull?.let { piece ->
+                part["text"].primitiveContent()?.let { piece ->
                     if (piece.isNotEmpty()) {
                         stallGuard.progressed()
                         text.append(piece)
@@ -426,7 +425,7 @@ class GeminiClient(
                     }
                 }
                 (part["functionCall"] as? JsonObject)?.let { callObject ->
-                    val name = callObject["name"]?.jsonPrimitive?.contentOrNull
+                    val name = callObject["name"].primitiveContent()
                     if (!name.isNullOrBlank()) {
                         stallGuard.progressed()
                         // args object na ho (suchi/shabd) toh
@@ -438,13 +437,12 @@ class GeminiClient(
                             argsElement is JsonObject
                         if (toolCalls.size < BoundedRead.MAX_TOOL_CALLS) toolCalls.add(
                             ToolCall(
-                                id = callObject["id"]?.jsonPrimitive
-                                    ?.contentOrNull
+                                id = callObject["id"].primitiveContent()
                                     ?.takeIf { it.isNotBlank() }
                                     ?: "gemini_${toolCalls.size}_" +
                                         System.nanoTime().toString(36),
                                 idFromServer = !callObject["id"]
-                                    ?.jsonPrimitive?.contentOrNull
+                                    .primitiveContent()
                                     .isNullOrBlank(),
                                 name = name,
                                 argumentsJson = if (valid) {
@@ -456,7 +454,7 @@ class GeminiClient(
                                 // Gemini 3: signature agle round
                                 // me echo lazmi, warna 400.
                                 thoughtSignature = part["thoughtSignature"]
-                                    ?.jsonPrimitive?.contentOrNull
+                                    .primitiveContent()
                                     ?.takeIf { it.length <= 2_000_000 }
                             )
                         )
@@ -479,7 +477,8 @@ class GeminiClient(
             if (root != null) {
                 sawAnyData = true
                 sawDone = true
-                if (root["error"] != null) {
+                if (root["error"] != null &&
+                    root["error"] !is JsonNull) {
                     throw ModelCallException(
                         "Server galti: " +
                             ProviderErrorText.extract(
@@ -505,13 +504,12 @@ class GeminiClient(
                         }
                     }
                 ((root["promptFeedback"] as? JsonObject)
-                    ?.get("blockReason")?.jsonPrimitive
-                    ?.contentOrNull)?.let { blockReason = it }
+                    ?.get("blockReason").primitiveContent())?.let { blockReason = it }
                 val candidate = (root["candidates"]
                     as? JsonArray)?.firstOrNull()
                     as? JsonObject
                 candidate?.get("finishReason")
-                    ?.jsonPrimitive?.contentOrNull?.let {
+                    .primitiveContent()?.let {
                         finishReason = it
                     }
                 val parts = ((candidate?.get("content")
@@ -521,8 +519,7 @@ class GeminiClient(
                     val part = element as? JsonObject
                         ?: continue
                     if (isThoughtPart(part)) continue
-                    part["text"]?.jsonPrimitive
-                        ?.contentOrNull?.let { piece ->
+                    part["text"].primitiveContent()?.let { piece ->
                             if (piece.isNotEmpty()) {
                                 text.append(piece)
                                 onDelta(piece)
@@ -531,7 +528,7 @@ class GeminiClient(
                     (part["functionCall"] as? JsonObject)
                         ?.let { callObject ->
                             val name = callObject["name"]
-                                ?.jsonPrimitive?.contentOrNull
+                                .primitiveContent()
                             if (!name.isNullOrBlank() &&
                                 toolCalls.size <
                                 BoundedRead.MAX_TOOL_CALLS
@@ -544,8 +541,7 @@ class GeminiClient(
                                 toolCalls.add(
                                     ToolCall(
                                         id = callObject["id"]
-                                            ?.jsonPrimitive
-                                            ?.contentOrNull
+                                            .primitiveContent()
                                             ?.takeIf {
                                                 it.isNotBlank()
                                             } ?: "gemini_" +
@@ -553,8 +549,7 @@ class GeminiClient(
                                             System.nanoTime()
                                                 .toString(36),
                                         idFromServer = !callObject["id"]
-                                            ?.jsonPrimitive
-                                            ?.contentOrNull
+                                            .primitiveContent()
                                             .isNullOrBlank(),
                                         name = name,
                                         argumentsJson = if (valid) {
@@ -566,8 +561,7 @@ class GeminiClient(
                                         argumentsValid = valid,
                                         thoughtSignature =
                                             part["thoughtSignature"]
-                                                ?.jsonPrimitive
-                                                ?.contentOrNull
+                                                .primitiveContent()
                                                 ?.takeIf {
                                                     it.length <=
                                                         2_000_000
@@ -714,7 +708,8 @@ class GeminiClient(
         }
 
         return ChatResult(
-            text.toString(), toolCalls, finishReason,
+            text.toString(), toolCalls.withUniqueIds(),
+            finishReason,
             promptTokens, completionTokens
         ).also {
             UsageRecorder.record(model, it.promptTokens, it.completionTokens)
@@ -725,7 +720,7 @@ class GeminiClient(
      *  proxy ke haath shabd ("true") bankar aata hai —
      *  shabd roop me soch chat me leak ho jati thi. */
     private fun isThoughtPart(part: JsonObject): Boolean {
-        val flag = part["thought"]?.jsonPrimitive ?: return false
+        val flag = part["thought"] as? JsonPrimitive ?: return false
         return flag.booleanOrNull == true ||
             flag.contentOrNull?.trim()?.lowercase() == "true"
     }
@@ -852,7 +847,15 @@ class GeminiClient(
                                         }
                                     }
                                 }
-                                addJsonObject { put("text", message.content) }
+                                // Khaali text part par Gemini
+                                // 400 deta hai (assistant wale
+                                // hisse me jaal tha, user me nahi).
+                                addJsonObject {
+                                    put(
+                                        "text",
+                                        message.content.ifBlank { "…" }
+                                    )
+                                }
                             }
                         }
                     }

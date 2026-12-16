@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
@@ -68,6 +69,45 @@ fun objectToolSchema(
     return buildJsonObject {
         put("type", "object")
         put("properties", buildJsonObject { })
+    }
+}
+
+/**
+ * Server ke JSON ka aakar bharosemand nahi hai: string wale
+ * khane me object/array aa jaye toh `jsonPrimitive` phenk
+ * deta tha — woh ModelCallException nahi tha, isliye
+ * retry/backup-key/wajah-wali line wala jaal bypass hokar
+ * kachchi galti chat tak jati thi, aur saath aaya sahi
+ * text/tool bhi kho jata tha. Ajnabi aakar = khaali maano,
+ * baaki jawab aaram se aage badhe.
+ */
+fun kotlinx.serialization.json.JsonElement?.primitiveContent(): String? =
+    (this as? JsonPrimitive)?.contentOrNull
+
+fun kotlinx.serialization.json.JsonElement?.primitiveInt(): Int? =
+    (this as? JsonPrimitive)?.intOrNull
+
+/**
+ * Ek hi jawab me do tool maangon ki id ek jaise aa jaye
+ * (kuch proxy har maang ko "call_0" dete hain) toh agle
+ * round me do tool_result ek hi id par jate the aur
+ * server 400 deta tha — poora turn wahi atak jata tha.
+ * Dohri id ko alag nishan do; badli hui id server ki
+ * di hui nahi rehti (Gemini echo wala jaal).
+ */
+fun List<ToolCall>.withUniqueIds(): List<ToolCall> {
+    val seen = mutableSetOf<String>()
+    return mapIndexed { index, call ->
+        if (seen.add(call.id)) {
+            call
+        } else {
+            var candidate = call.id + "_" + index
+            var extra = 2
+            while (!seen.add(candidate)) {
+                candidate = call.id + "_" + index + "_" + extra++
+            }
+            call.copy(id = candidate, idFromServer = false)
+        }
     }
 }
 

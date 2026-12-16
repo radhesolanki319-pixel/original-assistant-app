@@ -677,8 +677,18 @@ object GoogleLogin {
                     currentCoroutineContext().ensureActive()
                     delay(3_000)
                     currentCoroutineContext().ensureActive()
+                    // Operation naam server ka diya hai;
+                    // use pata me kachcha mat ghusao —
+                    // har hissa encode, "/" wala aakar
+                    // waisa hi (operations/xyz).
+                    val safeName = name.split('/')
+                        .joinToString("/") { segment ->
+                            URLEncoder.encode(segment, "UTF-8")
+                                .replace("+", "%20")
+                        }
                     operation = getJson(
-                        "$BASE_URL/v1internal/$name", accessToken
+                        "$BASE_URL/v1internal/$safeName",
+                        accessToken
                     )
                 }
             }

@@ -45,7 +45,22 @@ interface Tool {
      * haan maangna jhoothi anumati hai.
      */
     suspend fun prepareApproval(argsJson: String): PreparedApproval =
-        PreparedApproval(dialogDetail = approvalSummary(argsJson))
+        try {
+            PreparedApproval(dialogDetail = approvalSummary(argsJson))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            // Summary bante-bante gire toh dabbe me sirf tool
+            // ka naam dikha kar haan lena jhoothi anumati hai
+            // (asal target/content user ne dekha hi nahi) —
+            // kaam roko, nayi koshish par taaza dabba bane.
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Kaam ki asal baat anumati dabbe " +
+                    "ke liye taiyaar nahi ho payi, isliye yeh " +
+                    "kaam nahi hua. Dobara koshish karo."
+            )
+        }
 
     /** Taiyaari ke baad chalana; default seedha run(). */
     suspend fun runPrepared(
@@ -171,21 +186,25 @@ object ApprovalGate {
             return handler === current
         }
         return try {
-            gateMutex.withLock {
-                // Kataar me intezaar karte screen peeche chali
-                // gayi ho toh purane handler par dabba nahi.
-                if (handler !== current) {
-                    false
-                } else {
-                    val ok = withTimeoutOrNull(TIMEOUT_MS) {
-                        current(title, detail)
-                    } ?: false
-                    if (ok && oncePerSession && toolKey != null) {
-                        approvedTools.add(toolKey)
+            // Kul seema kataar samet: pehle dabba kataar me
+            // 3 minute atka reh kar phir khul sakta tha —
+            // purane kaam par haan, jab user ka dhyaan kahin
+            // aur hai. 3 minute me dabba+haan na ho toh na.
+            withTimeoutOrNull(TIMEOUT_MS) {
+                gateMutex.withLock {
+                    // Kataar me intezaar karte screen peeche chali
+                    // gayi ho toh purane handler par dabba nahi.
+                    if (handler !== current) {
+                        false
+                    } else {
+                        val ok = current(title, detail)
+                        if (ok && oncePerSession && toolKey != null) {
+                            approvedTools.add(toolKey)
+                        }
+                        ok
                     }
-                    ok
                 }
-            }
+            } ?: false
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
@@ -227,11 +246,13 @@ object AskUserGate {
         if (ApprovalGate.backgroundTurns.get() > 0) return null
         val current = handler ?: return null
         return try {
-            DialogGateMutex.mutex.withLock {
-                if (handler !== current) {
-                    null
-                } else {
-                    withTimeoutOrNull(TIMEOUT_MS) {
+            // Anumati wala hi niyam: kul seema kataar samet,
+            // warna purana sawaal der se khul kar atakta tha.
+            withTimeoutOrNull(TIMEOUT_MS) {
+                DialogGateMutex.mutex.withLock {
+                    if (handler !== current) {
+                        null
+                    } else {
                         current(question, options, multiSelect)
                     }
                 }

@@ -10817,3 +10817,71 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§249 fix agle bade
 build me jayenge.
+
+## 250. Model/chat pipeline + tools anumati jaal (2026-12-16 15:33 run)
+
+Phone par user ka Antigravity-wala chalta APK hai
+(alag signing) — yeh fix push/APK nahi, commit local,
+agle bade build ke saath jayega; signing/source faisla
+WAITING_USER. Design/persona bilkul nahi badla. Do fix
+agent (providers+agent, tools) lagaye, pakke bug
+harness/code se sabit karke theek kiye. §249 ke bache
+point sirf user-faisla wale the, isliye naye hisse jaanche.
+
+- **Ajnabi JSON aakar par crash band:** string khane me
+  object/array aaye toh .jsonPrimitive crash phenkta tha
+  — retry/backup-key/wajah-line jaal bypass, sahi text/
+  tool bhi kho jata tha. Ab surakshit helper, ajnabi
+  aakar khaali, jawab aage badhta hai (teeno client).
+- **"error":null galti nahi:** proxy har sahi chunk me
+  khaali error khana bheje toh sahi jawab "Server galti"
+  bankar mar jata tha. Ab JsonNull galti nahi mana.
+- **Message-roop tool maang surakshit:** delta khaali +
+  poora message aaye toh OpenAI tool_calls aur Anthropic
+  message_start tool_use gir jata tha (khaali jawab).
+  Ab rakha jata hai, cumulative chunk dohra nahi hota.
+  Dohri tool-call id ("call_0" sab par) alag nishan
+  pati hai — agle round ka 400/turn-atakna band.
+- **Retry/review/MoA/plan:** 429/quota par mari key
+  generic shabdon se dobara nahi ghumti (backup key
+  jaldi), review flag race band, MoA me har model ko
+  barabar hissa (aakhri model synthesis se gayab nahi),
+  make_plan safai+tag-strip aur plans symlink par
+  bahar likhai band. Model naam quote samet chipkaya
+  ho toh jhootha "suchi me nahi" alarm band, Gemini
+  khaali user part 400 band, Google operation pata
+  encode.
+- **Anumati jaal (tools):** summary fail ho toh sirf
+  tool-naam par haan nahi (kaam rukta hai), anumati
+  dabba kataar samet kul 3-minute seema (purane kaam
+  par der se haan nahi), peeche wale turn se speak/
+  browser_scroll mana, calendar dabbe me asal tareekh
+  + overflow mana, tel: me # encode (kata number nahi
+  khulega), video id ../ jaal band, download rename
+  race band, patch_file overlap ginati sahi.
+- **Rahasya/seema:** video/bridge/cloud error saaf
+  karke seema-band, skill_install natije me signed
+  token wala poora URL nahi (scheme+host+raasta),
+  anumati dabbe aur tool natijon me bina-seema text
+  band (seema ke andar poora content waisa hi).
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars + guava)
+compile — error 0, 614 classes, sirf 3 purani warnings.
+Saaf key grep: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): blocking OkHttp
+execute() cancel wiring (compile+phone proof), JS
+sandbox WebSocket/CSP (phone test), browser/screen
+prepareApproval girne par agent fallback, video
+lastError saajha field, ProcessRegistry kill pushti,
+reply() chhoti race khidki (design faisla), signing
+chaabi public repo (user faisla), screen session+
+overlay design (user faisla + phone proof), Library
+delete/rename (user faisla), notification shade me
+cron/proactive asal text (user faisla).
+
+**WAITING_USER:** phone par chalte Antigravity APK
+ke baad ka raasta — usi ka source (key hata kar) ya
+jama sudhaar milana; tab tak uninstall/install
+badalne ko nahi kehna. Yeh §205-§250 fix agle bade
+build me jayenge.

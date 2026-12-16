@@ -135,7 +135,10 @@ class CronListTool(context: Context) : Tool {
                     } else {
                         ", ek baar"
                     }
-                    "- [${job.id}] ${job.title} ($haal$dohrana)"
+                    // Restore file se aaya title/id lamba ho
+                    // sakta hai — suchi seema-band.
+                    "- [${job.id.take(64)}] " +
+                        "${job.title.take(120)} ($haal$dohrana)"
                 }
             }
         }
@@ -160,14 +163,15 @@ class CronDeleteTool(context: Context) : Tool {
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
         val job = CronStore(appContext).find(id)
         return if (job == null) {
-            "Samay wala kaam '$id' hata du? (is id ka koi kaam nahi mila)"
+            "Samay wala kaam '${id.take(64)}' hata du? " +
+                "(is id ka koi kaam nahi mila)"
         } else {
-            "Yeh samay wala kaam hatana hai: ${job.title}" +
+            "Yeh samay wala kaam hatana hai: ${job.title.take(120)}" +
                 (if (job.intervalMinutes > 0L) {
                     " (har ${job.intervalMinutes} minute)"
                 } else {
                     " (ek baar)"
-                }) + "\n\nPrompt:\n" + job.prompt
+                }) + "\n\nPrompt:\n" + job.prompt.take(4_000)
         }
     }
 

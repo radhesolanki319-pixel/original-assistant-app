@@ -177,11 +177,19 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         val path = ToolArgs.string(args, "path")
         val append = ToolArgs.bool(args, "append")
         val content = ToolArgs.string(args, "content")
+        // Lamba raasta dabba atka sakta hai — seema-band
+        // dikhao, kul ginati ke saath (SessionTools wala
+        // hi niyam).
+        val shownPath = if (path.length > 300) {
+            path.take(300) + "… (kul ${path.length} akshar)"
+        } else {
+            path
+        }
         val head = if (append) {
-            "File ke neeche jodna hai: $path (${content.length} akshar)"
+            "File ke neeche jodna hai: $shownPath (${content.length} akshar)"
         } else {
             "File likhna hai (purani ho toh mit jayegi): " +
-                "$path (${content.length} akshar)"
+                "$shownPath (${content.length} akshar)"
         }
         // Seema se bada content run me mana hota hai — dabbe
         // me poora (lakhon akshar) dikhana screen atka sakta
@@ -268,9 +276,15 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
     override val needsApproval = true
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "File mitana hai (wapas nahi aayegi): " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "path")
+    override fun approvalSummary(argsJson: String): String {
+        val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
+        val shown = if (path.length > 300) {
+            path.take(300) + "… (kul ${path.length} akshar)"
+        } else {
+            path
+        }
+        return "File mitana hai (wapas nahi aayegi): " + shown
+    }
 
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")

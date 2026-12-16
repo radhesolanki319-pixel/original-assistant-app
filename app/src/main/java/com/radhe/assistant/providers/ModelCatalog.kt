@@ -153,7 +153,11 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
         val head = "Server par ${models.size} model hain. " +
             if (chosen.isBlank()) {
                 "Abhi koi model chuna nahi hai."
-            } else if (chosen in models) {
+            } else if (cleanModelName(chosen) in models) {
+                // Chipkaya naam quote/backtick samet stored
+                // ho sakta hai; client use saaf karke
+                // bhejta hai, isliye milan bhi saaf roop se
+                // — warna "suchi me NAHI hai" jhootha alarm.
                 "Chuna model '$chosen' suchi me hai."
             } else {
                 "Chuna model '$chosen' suchi me NAHI hai — " +

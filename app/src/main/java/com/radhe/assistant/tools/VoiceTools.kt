@@ -20,6 +20,14 @@ class SpeakTool(context: Context) : Tool {
         """{"type":"object","properties":{"text":{"type":"string","description":"Text to speak aloud"}},"required":["text"]}"""
 
     override suspend fun run(argsJson: String): String {
+        // Peeche wala kaam (cron/Telegram) phone se awaaz
+        // nahi nikalega — upar wala niyam sirf description
+        // me tha, code me jaanch hi nahi thi; prompt-injection
+        // peeche se kuch bhi bulwa sakta tha.
+        if (ApprovalGate.backgroundTurns.get() > 0) {
+            return "Peeche chalte kaam se awaaz nahi niklegi — " +
+                "bolna ho toh user saamne aakar kahe."
+        }
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text").trim()
         if (text.isBlank()) return "Bolne ke liye text nahi mila."
         // Seema: model lamba text bhej de toh awaaz ghanto

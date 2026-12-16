@@ -94,8 +94,19 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             return "Sirf ek model (${good[0].first}) ka jawab aaya:\n" +
                 good[0].second.take(MAX_ANSWER_CHARS)
         }
+        // Har model ko barabar hissa: pehle har jawab
+        // 6000 tak judta tha aur kul 16000 par katne se
+        // aakhri model synthesis ko dikhta hi nahi tha,
+        // phir bhi rai sab ki kahi jati thi (harness:
+        // 4x6000 me model4 gayab).
+        val perModelCap = minOf(
+            MAX_ANSWER_CHARS,
+            // Header (--- Model: naam ---) ka hissa bhi
+            // kul seema ke andar rahe.
+            MAX_JOINED_CHARS / good.size.coerceAtLeast(1) - 64
+        )
         val joined = good.joinToString("\n\n") { (model, text) ->
-            "--- Model: $model ---\n" + text.take(MAX_ANSWER_CHARS)
+            "--- Model: $model ---\n" + text.take(perModelCap)
         }
         val synthesis = synthesize(snap, question, joined)
         // Kuch model mare hon toh aadhi rai ko poori toli

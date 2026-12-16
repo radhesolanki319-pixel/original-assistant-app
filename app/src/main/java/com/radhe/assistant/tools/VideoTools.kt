@@ -3,6 +3,7 @@ package com.radhe.assistant.tools
 import android.content.Context
 import android.content.Intent
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.ui.VideoActivity
@@ -63,15 +64,28 @@ class VideoGenerateTool(
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val model = ToolArgs.string(args, "model").trim()
-            .ifBlank { settings.videoModel.trim() }
-            .ifBlank { "(model set nahi)" }
+        val model = BoundedRead.takeSafe(
+            ToolArgs.string(args, "model").trim()
+                .ifBlank { settings.videoModel.trim() }
+                .ifBlank { "(model set nahi)" },
+            MAX_MODEL_CHARS
+        )
         val seconds = secondsOf(args)
         val size = ToolArgs.string(args, "size").trim()
             .takeIf { it in SIZES } ?: "720x1280"
+        val prompt = ToolArgs.string(args, "prompt").trim()
+        // Seema se bada prompt run() mana karta hai — dabbe
+        // me poora bhar kar screen nahi atkayenge.
+        val shown = BoundedRead.takeSafe(prompt, MAX_PROMPT_CHARS) +
+            if (prompt.length > MAX_PROMPT_CHARS) {
+                "\n… (kul ${prompt.length} akshar, seema " +
+                    "$MAX_PROMPT_CHARS — haan par bhi nahi banega)"
+            } else {
+                ""
+            }
         return "Video banana hai (model: $model, $seconds " +
             "second, size: $size) — kharcha lag sakta hai:\n\n" +
-            ToolArgs.string(args, "prompt").trim()
+            shown
     }
 
     private fun secondsOf(
@@ -105,6 +119,11 @@ class VideoGenerateTool(
             }
             val model = ToolArgs.string(args, "model").trim()
                 .ifBlank { snap.videoModel }
+            if (model.length > MAX_MODEL_CHARS) {
+                return@withContext "Model ka naam hadd se lamba " +
+                    "hai (${model.length} akshar, seema " +
+                    "$MAX_MODEL_CHARS) — sahi naam batao."
+            }
             if (model.isBlank()) {
                 return@withContext "Video wala model set nahi hai. " +
                     "Settings me 'Video model' bharo, ya model ka " +
@@ -125,7 +144,21 @@ class VideoGenerateTool(
                 val id = created.optString("id").trim()
                 if (id.isEmpty()) {
                     return@withContext "Server ne video id nahi di: " +
-                        created.toString().take(300)
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(
+                                created.toString()
+                            ), 300
+                        )
+                }
+                // Id seedha provider pate me judta hai — server
+                // "../" wala id de toh key ke saath dusre
+                // raaste par GET ja sakta tha. Sirf saaf aakar.
+                if (!id.matches(
+                        Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+                    ) || id.contains("..")
+                ) {
+                    return@withContext "Server ne ajeeb video id " +
+                        "di — suraksha ke liye aage nahi badha."
                 }
                 var status = created.optString("status").trim()
                     .lowercase(Locale.US)
@@ -149,14 +182,27 @@ class VideoGenerateTool(
                         val why = polled.optJSONObject("error")
                             ?.optString("message").orEmpty()
                         return@withContext "Video nahi bana (id: $id)" +
-                            if (why.isNotBlank()) ": ${why.take(300)}" else "."
+                            if (why.isNotBlank()) {
+                                ": " + BoundedRead.takeSafe(
+                                    CrashRecorder.cleanMessage(why),
+                                    300
+                                )
+                            } else {
+                                "."
+                            }
                     }
                 }
                 if (status == "failed") {
                     val why = created.optJSONObject("error")
                         ?.optString("message").orEmpty()
                     return@withContext "Video nahi bana (id: $id)" +
-                        if (why.isNotBlank()) ": ${why.take(300)}" else "."
+                        if (why.isNotBlank()) {
+                            ": " + BoundedRead.takeSafe(
+                                CrashRecorder.cleanMessage(why), 300
+                            )
+                        } else {
+                            "."
+                        }
                 }
                 val file = download(base, snap.apiKey, id)
                     ?: return@withContext "Video taiyaar tha par " +
@@ -167,7 +213,8 @@ class VideoGenerateTool(
                 throw error
             } catch (error: Throwable) {
                 "Video nahi bana: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
             }
         }
 
@@ -189,15 +236,20 @@ class VideoGenerateTool(
             http.newCall(builder.build()).execute().use { response ->
                 val text = BoundedRead.text(response.body, 2_000_000)
                 if (!response.isSuccessful) {
+                    // Server galti me key ghuma kar aa sakti
+                    // hai — rahasya-saaf jaal (tasveer wala hi).
                     lastError = "Server ne ${response.code} diya: " +
-                        text.take(300)
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(text), 300
+                        )
                     null
                 } else {
                     JSONObject(text)
                 }
             }
         } catch (error: Throwable) {
-            lastError = error.message ?: error.javaClass.simpleName
+            lastError = CrashRecorder.cleanMessage(error.message)
+                .ifBlank { error.javaClass.simpleName }
             null
         }
     }
@@ -254,7 +306,8 @@ class VideoGenerateTool(
                 file
             }
         } catch (error: Throwable) {
-            lastError = error.message ?: error.javaClass.simpleName
+            lastError = CrashRecorder.cleanMessage(error.message)
+                .ifBlank { error.javaClass.simpleName }
             try { part.delete() } catch (ignored: Throwable) { }
             null
         }
@@ -263,6 +316,7 @@ class VideoGenerateTool(
     companion object {
         private val SIZES = setOf("720x1280", "1280x720")
         private const val MAX_PROMPT_CHARS = 4_000
+        private const val MAX_MODEL_CHARS = 200
         private const val MAX_VIDEO_BYTES = 100L * 1024 * 1024
         private const val POLL_MS = 10_000L
         private const val MAX_WAIT_MS = 5 * 60_000L
@@ -299,14 +353,18 @@ class PlayVideoTool(private val context: Context) : Tool {
     override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
-        "Video chalana hai: " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        "Video chalana hai: " + BoundedRead.takeSafe(
+            ToolArgs.string(ToolArgs.parse(argsJson), "name").trim(),
+            300
+        )
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
             val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
                 .trim().substringAfterLast('/').substringAfterLast('\\')
-            if (raw.isEmpty()) return@withContext "name khaali hai."
+            if (raw.isEmpty() || raw.length > 300) {
+                return@withContext "Video nahi mila."
+            }
             val dir = File(context.filesDir, "workspace/videos")
             val file = try {
                 File(dir, raw).canonicalFile
@@ -326,7 +384,8 @@ class PlayVideoTool(private val context: Context) : Tool {
                 "Video chala diya: ${file.name}"
             } catch (error: Throwable) {
                 "Video nahi khula: " +
-                    (error.message ?: error.javaClass.simpleName)
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
             }
         }
 }
@@ -354,6 +413,10 @@ class ToolSearchTool(
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
             .trim().lowercase(Locale.US)
         if (query.isEmpty()) return "query khaali hai."
+        if (query.length > 500) {
+            return "query hadd se lambi hai (500 akshar " +
+                "seema) — chhote shabd se khojo."
+        }
         val words = query.split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 2 }
         val tools = try {
