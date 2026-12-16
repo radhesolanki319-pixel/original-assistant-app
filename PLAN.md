@@ -10885,3 +10885,30 @@ ke baad ka raasta — usi ka source (key hata kar) ya
 jama sudhaar milana; tab tak uninstall/install
 badalne ko nahi kehna. Yeh §205-§250 fix agle bade
 build me jayenge.
+
+## 251. Bada build v162 — jama sudhaar milaye (2026-12-16, user faisla)
+
+User faisla 2026-12-16 16:03 IST: "Tumhare jama sudhaar
+isme milao, par chalti Jenna bigadni nahi chahiye."
+§205-§250 ke saare local sudhaar (Google-login raasta
+§241 samet) ek bade build v162 (versionCode 162,
+0.162.0) me gaye. Design bilkul nahi badla.
+
+**Signing ka sach:** user ke phone par uska Antigravity-
+fixed APK chal raha hai, uski signing Muse wali se ALAG
+hai — v162 uske upar seedha install NAHI hoga. Lagana
+ho toh pehle purana hatana padega aur data (chat, yaad,
+key) jayega; backup zip bhi app ke andar hi banta hai,
+bahar nikaalne ka raasta abhi nahi hai. Naye app me key
+dobara daalni hogi ya Google login karna hoga. Yeh kadam
+user ki haan ke bina nahi uthana; chalti Jenna waisi hi
+rahe jab tak woh na bole. Uski chalte APK ki copy
+apk/Jenna-Antigravity-working-2026-12-16.apk me surakshit.
+
+**Jaanch:** saari 93 Kotlin files standalone kotlinc
+compile exit 0, 918 classes, sirf purani warnings. Saaf
+key grep 0 hits. Settings me Google Gemini key khana +
+"Login with Google" dono maujood (HTML jaanch). Stored
+provider/model/key override nahi hota (code jaanch §241).
+Phone proof baki: login pura hona, bina key jawab,
+chhota natural jawab, tool kaam, logout.
