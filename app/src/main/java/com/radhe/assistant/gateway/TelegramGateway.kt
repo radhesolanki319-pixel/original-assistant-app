@@ -14,7 +14,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Telegram darwaza (Phase 6) — long polling, koi server nahi chahiye.
@@ -31,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object TelegramGateway {
 
-    private val running = AtomicBoolean(false)
+    private val gate = GatewayPollGate()
     @Volatile private var lastError: String = ""
     @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     private val failWatch = GatewayFailWatch("Telegram")
@@ -50,7 +49,7 @@ object TelegramGateway {
                     "Telegram: jawab bhejna atka hai"
                 settings.telegramAllowedChatId == 0L ->
                     "Telegram: token hai, pairing baki hai"
-                running.get() -> {
+                gate.running.get() -> {
                     val pending = ReplyOutbox.pendingCount(context, "telegram")
                     if (pending > 0) {
                         "Telegram: chalu, $pending jawab bhejna baki hai"
@@ -68,27 +67,54 @@ object TelegramGateway {
 
     /** Idempotent — service har baar bulaye, thread ek hi chalega. */
     fun start(context: Context) {
-        if (!running.compareAndSet(false, true)) return
+        val gen = gate.claim() ?: return
         val appContext = context.applicationContext
         try {
             Thread {
+                var acquired = false
                 try {
-                    pollLoop(appContext)
+                    acquired = gate.acquire(gen)
+                    if (acquired && gate.isCurrent(gen)) {
+                        pollLoop(appContext, gen)
+                    }
                 } catch (error: Throwable) {
-                    CrashRecorder.record(appContext, "TelegramGateway", error)
+                    // Stop ke baad purane thread ki galti
+                    // crash nahi hai.
+                    if (gate.isCurrent(gen)) {
+                        CrashRecorder.record(
+                            appContext, "TelegramGateway", error
+                        )
+                    }
                 } finally {
-                    running.set(false)
+                    if (acquired) gate.release()
+                    gate.finish(gen)
                 }
             }.apply { isDaemon = true; name = "telegram-gateway"; start() }
         } catch (ignored: Throwable) {
             // Thread na uthe toh daawa kholo — warna running
             // hamesha true rehta aur rakhwala darwaza kabhi
             // dobara utha hi nahi pata tha.
-            running.set(false)
+            gate.finish(gen)
         }
     }
 
-    private fun pollLoop(context: Context) {
+    /**
+     * Darwaza asal me band karo: naya chakkar/message
+     * nahi uthega, atki 25-second long-poll cancel hogi,
+     * neend jaldi tootegi. Chalta turn/jawab nahi
+     * katega — woh khatm hokar cursor/outbox pakka karke
+     * thread niklega. Stop ke baad start() phir chalega
+     * (permit purane thread ke nikalne tak naye ko roke
+     * rakhega, dohra turn nahi hoga).
+     */
+    fun stop() {
+        try {
+            gate.stop()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun pollLoop(context: Context, gen: Long) {
         val settings = AssistantApp.from(context).settings
         val http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -102,7 +128,7 @@ object TelegramGateway {
             .followSslRedirects(false)
             .build()
         var backoffMs = 2_000L
-        while (true) {
+        while (gate.isCurrent(gen)) {
             try {
                 val token = settings.telegramBotToken
                 if (token.isBlank()) {
@@ -110,11 +136,14 @@ object TelegramGateway {
                     failWatch.onSuccess()
                     failWatch.onSendReset()
                     lastError = ""
-                    Thread.sleep(15_000L)
+                    if (!gate.sleepUnlessStopped(gen, 15_000L)) {
+                        return
+                    }
                     continue
                 }
                 if (failWatch.onConfig(token)) backoffMs = 2_000L
-                flushOutbox(context, http, token)
+                flushOutbox(context, http, token, gen)
+                if (!gate.isCurrent(gen)) return
                 lastFailKind = FailKind.TRANSIENT
                 val offset = settings.telegramOffset
                 val updates = callApi(
@@ -122,7 +151,8 @@ object TelegramGateway {
                     JSONObject()
                         .put("offset", offset)
                         .put("timeout", 25)
-                        .put("allowed_updates", JSONArray().put("message"))
+                        .put("allowed_updates", JSONArray().put("message")),
+                    gen
                 )
                 if (updates == null) {
                     // callApi fail (401 token band / 409 dusra
@@ -130,19 +160,27 @@ object TelegramGateway {
                     // jaanche reset ho jata tha aur loop bina
                     // ruke Telegram ko thokta rehta tha, haal
                     // phir bhi "chalu" bolta tha.
+                    // Long-poll stop se cancel hui ho toh
+                    // yeh fail nahi hai — nayi peedhi ki
+                    // haalat purana thread nahi bigadega.
+                    if (!gate.isCurrent(gen)) return
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
                     failWatch.onFailure(context, lastFailKind)
-                    try {
-                        Thread.sleep(backoffMs)
-                    } catch (ignored: Throwable) {
+                    if (!gate.sleepUnlessStopped(gen, backoffMs)) {
+                        return
                     }
                     backoffMs = minOf(backoffMs * 2, 60_000L)
                     continue
                 }
+                if (!gate.isCurrent(gen)) return
                 backoffMs = 2_000L
                 lastError = ""
                 failWatch.onSuccess()
                 for (i in 0 until minOf(updates.length(), 20)) {
+                    // Stop ke baad naya message/turn nahi
+                    // uthega; bache update cursor na badhne
+                    // se restart par phir aayenge.
+                    if (!gate.isCurrent(gen)) return
                     val update = updates.optJSONObject(i) ?: continue
                     val updateId = update.optLong("update_id", -1L)
                     // Id hi na ho (kharab jawab) toh turn
@@ -154,7 +192,9 @@ object TelegramGateway {
                     if (updateId < 0L) continue
                     var consumed = true
                     try {
-                        consumed = handleUpdate(context, http, token, update)
+                        consumed = handleUpdate(
+                            context, http, token, update, gen
+                        )
                     } catch (error: Throwable) {
                         CrashRecorder.record(
                             context, "TelegramGateway.handle", error
@@ -185,21 +225,22 @@ object TelegramGateway {
                         }
                     } else {
                         lastError = "jawab bhejna/rakhna fail"
-                        try {
-                            Thread.sleep(30_000L)
-                        } catch (ignored: Throwable) {
+                        if (!gate.sleepUnlessStopped(gen, 30_000L)) {
+                            return
                         }
                         break
                     }
                 }
             } catch (error: Throwable) {
+                // Stop se cancel hui long-poll yaha girti
+                // hai — woh fail/crash nahi, chup-chaap niklo.
+                if (!gate.isCurrent(gen)) return
                 lastError = error.javaClass.simpleName
                 if (error !is InterruptedException) {
                     failWatch.onFailure(context, FailKind.TRANSIENT)
                 }
-                try {
-                    Thread.sleep(backoffMs)
-                } catch (ignored: Throwable) {
+                if (!gate.sleepUnlessStopped(gen, backoffMs)) {
+                    return
                 }
                 backoffMs = minOf(backoffMs * 2, 60_000L)
             }
@@ -212,7 +253,8 @@ object TelegramGateway {
         context: Context,
         http: OkHttpClient,
         token: String,
-        update: JSONObject
+        update: JSONObject,
+        gen: Long
     ): Boolean {
         val message = update.optJSONObject("message") ?: return true
         val chat = message.optJSONObject("chat")
@@ -264,7 +306,7 @@ object TelegramGateway {
                 // Pairing ho chuki hai; yeh note kho bhi jaye
                 // toh update dobara chalana galat hoga.
                 send(context, http, token, chatId,
-                    "Jud gaya. Ab yaha se baat kar sakte ho.")
+                    "Jud gaya. Ab yaha se baat kar sakte ho.", gen)
             }
             return true
         }
@@ -272,7 +314,8 @@ object TelegramGateway {
 
         if (text == "/start" || text == "/help") {
             send(context, http, token, chatId,
-                "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
+                "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
+                gen)
             return true
         }
 
@@ -314,7 +357,7 @@ object TelegramGateway {
             com.radhe.assistant.agent.JennaPersona
                 .errorLine(error.message)
         }
-        return send(context, http, token, chatId, answer)
+        return send(context, http, token, chatId, answer, gen)
     }
 
     /**
@@ -326,7 +369,8 @@ object TelegramGateway {
         http: OkHttpClient,
         token: String,
         chatId: Long,
-        text: String
+        text: String,
+        gen: Long
     ): Boolean {
         // Turn chalte token/malik badal gaya ho toh jawab
         // purane bot se purane malik ko nahi jayega —
@@ -339,7 +383,9 @@ object TelegramGateway {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
-        val remaining = sendChunks(context, http, token, chatId, clean)
+        val remaining = sendChunks(
+            context, http, token, chatId, clean, gen
+        )
         if (remaining == null) {
             failWatch.onSendSuccess(context)
             return true
@@ -364,11 +410,18 @@ object TelegramGateway {
         http: OkHttpClient,
         token: String,
         chatId: Long,
-        clean: String
+        clean: String,
+        gen: Long
     ): String? {
         val settings = AssistantApp.from(context).settings
         var start = 0
         while (start < clean.length) {
+            // Stop ho gaya ho toh bacha jawab outbox me
+            // jayega (send() ka raasta), purane thread se
+            // aage nahi bheja jayega.
+            if (!gate.isCurrent(gen)) {
+                return clean.substring(start)
+            }
             if (settings.telegramBotToken != token ||
                 settings.telegramAllowedChatId != chatId
             ) {
@@ -392,7 +445,10 @@ object TelegramGateway {
     }
 
     /** Outbox ke bache jawab phir bhejo (ek chakkar me 3). */
-    private fun flushOutbox(context: Context, http: OkHttpClient, token: String) {
+    private fun flushOutbox(
+        context: Context, http: OkHttpClient,
+        token: String, gen: Long
+    ) {
         try {
             val settings = AssistantApp.from(context).settings
             val chatId = settings.telegramAllowedChatId
@@ -401,6 +457,7 @@ object TelegramGateway {
             var anySent = false
             var anyFailed = false
             for (entry in ReplyOutbox.due(context, "telegram", guard).take(3)) {
+                if (!gate.isCurrent(gen)) break
                 // Beech me token/malik badla toh bachi
                 // entry purane bot/malik ko nahi jayegi;
                 // agla chakkar naye guard se saaf karega.
@@ -409,8 +466,9 @@ object TelegramGateway {
                 ) {
                     break
                 }
-                val remaining =
-                    sendChunks(context, http, token, chatId, entry.text)
+                val remaining = sendChunks(
+                    context, http, token, chatId, entry.text, gen
+                )
                 if (remaining == null) {
                     anySent = true
                     ReplyOutbox.remove(context, entry.id)
@@ -437,8 +495,9 @@ object TelegramGateway {
         http: OkHttpClient,
         token: String,
         method: String,
-        body: JSONObject
-    ): JSONArray? = callApiRaw(http, token, method, body)
+        body: JSONObject,
+        pollGen: Long? = null
+    ): JSONArray? = callApiRaw(http, token, method, body, pollGen)
         ?.optJSONArray("result")
 
     /** sendMessage jaisi call jiska result array nahi hota —
@@ -454,13 +513,19 @@ object TelegramGateway {
         http: OkHttpClient,
         token: String,
         method: String,
-        body: JSONObject
+        body: JSONObject,
+        pollGen: Long? = null
     ): JSONObject? {
         val request = Request.Builder()
             .url("https://api.telegram.org/bot$token/$method")
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .build()
-        http.newCall(request).execute().use { response ->
+        val call = http.newCall(request)
+        // Sirf getUpdates long-poll stop par cancel hogi;
+        // sendMessage/sendChatAction kabhi nahi.
+        if (pollGen != null) gate.register(call, pollGen)
+        try {
+        call.execute().use { response ->
             val raw = BoundedRead.text(response.body, 4_000_000)
             if (!response.isSuccessful) {
                 lastError = "HTTP ${response.code}"
@@ -502,6 +567,9 @@ object TelegramGateway {
                 return null
             }
             return parsed
+        }
+        } finally {
+            if (pollGen != null) gate.unregister(call)
         }
     }
 

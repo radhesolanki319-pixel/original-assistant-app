@@ -89,6 +89,32 @@ class JennaActivity : Activity() {
     // toh pehchan badal jayegi aur purana note naye turn ki
     // "Soch rahi hu" kataar ko nahi katega.
     @Volatile private var rendererGoneGeneration = -1L
+    // Renderer marne ke baad taaza page par history
+    // chalte turn ke beech bhi paint hogi: taaza DOM me
+    // apna bulbula hai hi nahi, isliye dohra nahi banta
+    // aur user ka bheja message turant wapas dikhta
+    // hai. Aam page (tala khulna aadi) par purani rok
+    // waisi hi — waha apna bulbula pehle se hota hai.
+    @Volatile private var freshPageAfterRendererGone = false
+    // Kis turn (generation) ke chalte renderer mara.
+    // Us turn ka aakhri jawab DB kataar se paint hoga
+    // (history/sync), __jennaDone se nahi — warna
+    // history wala bulbula + done wala bulbula dohra
+    // banta, aur done page bante-bante kho bhi sakta
+    // tha. DB kataar na ho (galti wali line, khaali
+    // jawab) toh wahi text pending bankar ack ke saath
+    // paint hoga.
+    @Volatile private var rendererDiedTurnGeneration = -1L
+    private var pendingTurnFinalGeneration = -1L
+    private var pendingTurnFinalText: String? = null
+    // Pending jawab tabhi paint hoga jab turn ka
+    // finally DB jaanch kar tay kar le ki jawab ki
+    // kataar DB me hai hi nahi. Warna history paint
+    // aur pending paint ki daud me dohra bulbula
+    // ban sakta tha.
+    private var pendingTurnFinalDecidedGeneration = -1L
+    private var pendingTurnFinalInFlightPage = -1L
+    private var rendererNoteInFlightPage = -1L
     // Wake word se suna kaam: page taiyaar hote hi chat me
     // jayega. Page pehle se khula ho toh turant.
     @Volatile private var pendingWakeCommand: String? = null
@@ -302,6 +328,7 @@ class JennaActivity : Activity() {
                     // purani chat ke upar ulta kram me judta.
                     deliverHistoryThenPending()
                 } else {
+                    deliverPendingTurnFinal()
                     deliverWakeCommand()
                     deliverDraft()
                     // Crash wajah ka "mil gaya" jawab pehle na
@@ -358,11 +385,31 @@ class JennaActivity : Activity() {
                     historySettled = false
                     pageGeneration.incrementAndGet()
                     historyDelivered = false
-                    turnGeneration.incrementAndGet()
+                    // Chalta turn renderer ke saath NAHI
+                    // marega. Pehle yaha pehchan badal kar
+                    // turnJob cancel ho jata tha: javascript_run
+                    // ka atka renderer terminate ho toh wahi
+                    // turn jo tool chala raha tha beech me
+                    // ruk jata, anumati dabbe ka faisla kho
+                    // jata aur aadha jawab hi bachta tha.
+                    // Turn native/agent taraf rehta hai,
+                    // screen sirf uska chehra hai — pehchan
+                    // wahi rahegi, streaming naye page par
+                    // jaari rahegi, aur bheja message + jawab
+                    // DB kataar se taaza page par dobara
+                    // paint honge (deliverHistoryThenPending
+                    // + turn ka finally). Anumati dabba
+                    // native hai, WebView se juda nahi —
+                    // use chhua hi nahi jata, faisla chalte
+                    // turn ko waisa hi milta hai; bina dekhe
+                    // haan yaha se kabhi nahi banti.
                     rendererGoneGeneration = turnGeneration.get()
                     rendererGoneNote = true
-                    turnJob?.cancel()
-                    turnJob = null
+                    freshPageAfterRendererGone = true
+                    if (turnJob?.isActive == true) {
+                        rendererDiedTurnGeneration =
+                            turnGeneration.get()
+                    }
                     val dead = web
                     web = null
                     try { dead?.removeJavascriptInterface("JennaBridge") }
@@ -534,6 +581,17 @@ class JennaActivity : Activity() {
             return
         }
         val pageAtStart = pageGeneration.get()
+        // Taaza page (renderer mara tha) aur pehchan wahi
+        // jo marne par thi: DOM me apna bulbula hai hi
+        // nahi, isliye history chalte turn ke beech bhi
+        // paint hogi aur apni kataarein chhodi nahi
+        // jayengi — bheja message wapas dikhega. Beech me
+        // user naya message bhej de toh pehchan badal
+        // jayegi aur purani rok (turn khatm hone tak
+        // intezaar) wapas lag jayegi, warna naya bulbula
+        // history se dohra banta.
+        val freshPaint = freshPageAfterRendererGone &&
+            turnGeneration.get() == rendererGoneGeneration
         scope.launch {
             try {
                 val rows = withTimeoutOrNull(5_000L) {
@@ -562,7 +620,7 @@ class JennaActivity : Activity() {
                 // nahi hoga — kataar sirf yahi (native)
                 // rehti hai, DOM me kabhi nahi gayi.
                 val activeTurn = turnJob?.takeIf { it.isActive }
-                if (activeTurn != null &&
+                if (activeTurn != null && !freshPaint &&
                     pageAtStart == pageGeneration.get() && pageReady &&
                     !AppLock.isLocked(this@JennaActivity)
                 ) {
@@ -584,16 +642,20 @@ class JennaActivity : Activity() {
                     }
                 } else {
                 historyPaintPending = false
+                // Taaza-page nishan isi page ki history ke
+                // saath kharch hoga. Page beech me phir mar
+                // gaya ho toh nishan naye page ke liye
+                // waisa hi rahega (marne par woh phir set
+                // bhi hota hai).
+                if (pageAtStart == pageGeneration.get()) {
+                    freshPageAfterRendererGone = false
+                }
                 if (rows.isNotEmpty() &&
                     pageAtStart == pageGeneration.get() && pageReady &&
                     !AppLock.isLocked(this@JennaActivity)
                 ) {
-                    lastPaintedMessageId = maxOf(
-                        lastPaintedMessageId,
-                        rows.maxOf { it.id }
-                    )
                     val array = JSONArray()
-                    val ownIds = if (skipOwnPainted) {
+                    val ownIds = if (skipOwnPainted && !freshPaint) {
                         synchronized(this@JennaActivity) {
                             ownPaintedRowIds.toSet()
                         }
@@ -666,7 +728,14 @@ class JennaActivity : Activity() {
                                 .put("text", text.take(6_000))
                         )
                     }
-                    if (array.length() > 0) {
+                    val maxRowId = rows.maxOf { it.id }
+                    if (array.length() == 0) {
+                        // Paint karne layak kataar hi nahi
+                        // thi — nishan aage badh sakta hai.
+                        lastPaintedMessageId = maxOf(
+                            lastPaintedMessageId, maxRowId
+                        )
+                    } else {
                         val quoted = JSONObject.quote(array.toString())
                         runOnUiThread {
                             try {
@@ -674,16 +743,44 @@ class JennaActivity : Activity() {
                                 // tala lag gaya ho toh paint
                                 // bilkul nahi; page wala jaal
                                 // (__jennaHistory) bhi yahi
-                                // jaanchta hai.
-                                if (!AppLock.isLocked(
+                                // jaanchta hai. Page beech me
+                                // mar gaya ho toh paint naye
+                                // page me nahi jayega — naye
+                                // page ki history khud aayegi.
+                                if (pageAtStart ==
+                                    pageGeneration.get() &&
+                                    !AppLock.isLocked(
                                         this@JennaActivity
                                     )
                                 ) {
+                                    // Nishan sirf "mil gaya"
+                                    // jawab par aage badhega:
+                                    // pehle paint se pehle hi
+                                    // badh jata tha, paint kho
+                                    // jaye (renderer phir mara,
+                                    // JS na mila) toh sync woh
+                                    // kataarein kabhi paint hi
+                                    // nahi karta tha. Ack na
+                                    // mile toh sync wahi kataar
+                                    // paint karega; JS taraf
+                                    // pehchan (id) dohra paint
+                                    // rokta hai.
                                     web?.evaluateJavascript(
-                                        "window.__jennaHistory && " +
-                                            "window.__jennaHistory($quoted)",
-                                        null
-                                    )
+                                        "(window.__jennaHistory && " +
+                                            "window.__jennaHistory(" +
+                                            quoted + ")) ? '1' : '0'"
+                                    ) { result ->
+                                        if (result == "\"1\"" &&
+                                            pageAtStart ==
+                                            pageGeneration.get()
+                                        ) {
+                                            lastPaintedMessageId =
+                                                maxOf(
+                                                    lastPaintedMessageId,
+                                                    maxRowId
+                                                )
+                                        }
+                                    }
                                 }
                             } catch (ignored: Throwable) {
                             }
@@ -742,6 +839,10 @@ class JennaActivity : Activity() {
                     historySettled = true
                 }
                 deliverPendingAttachPaint()
+                // Renderer marne par atka aakhri jawab
+                // wake se pehle: wake naya turn chalaye toh
+                // pehchan badal kar purana jawab dab jata.
+                deliverPendingTurnFinal()
                 deliverWakeCommand()
                 deliverDraft()
                 deliverWakeDroppedNote()
@@ -883,16 +984,194 @@ class JennaActivity : Activity() {
         ) {
             return
         }
-        rendererGoneNote = false
-        // Naya page taiyaar: chalta jawab ruk gaya tha,
-        // yeh imaandari se keh do.
-        jsCall(
-            "__jennaDone",
+        // Beech me naya message aa gaya ho toh purana
+        // note naye turn ke beech nahi ghusega.
+        if (rendererGoneGeneration != turnGeneration.get()) {
+            rendererGoneNote = false
+            return
+        }
+        val page = pageGeneration.get()
+        synchronized(this) {
+            if (rendererNoteInFlightPage == page) return
+            rendererNoteInFlightPage = page
+        }
+        // Turn ab renderer ke saath nahi rukta, isliye
+        // note bhi wahi kahega jo asal me hua: kaam
+        // jaari hai, ya baatcheet taaza karke wapas
+        // la di hai. "Jawab ruk gaya, dobara bolo"
+        // ab jhooth hota. Note __jennaNote se jayega —
+        // __jennaDone chalte turn ki kataar hata deta.
+        val text = if (turnJob?.isActive == true) {
             "Ek pal ke liye screen band ho gayi thi, " +
-                "isliye pichhla jawab ruk gaya. " +
-                "Dobara bolo, main yahi hu.",
-            rendererGoneGeneration
-        )
+                "par kaam ruka nahi hai — wahi se jaari " +
+                "hai, jawab yahi aayega."
+        } else {
+            "Ek pal ke liye screen band ho gayi thi, " +
+                "baatcheet taaza karke wapas la di hai. " +
+                "Main yahi hu."
+        }
+        deliverPending("__jennaNote", text, page) { ok ->
+            synchronized(this@JennaActivity) {
+                if (rendererNoteInFlightPage == page) {
+                    rendererNoteInFlightPage = -1L
+                }
+                // Ack tala lagne ke baad aaye toh note
+                // DOM scrub me mit chuka hoga — pending
+                // waisa hi rahega, PIN khulne par phir
+                // jayega. Purane page ka ack naye page
+                // ka saboot nahi hai.
+                if (ok && page == pageGeneration.get() &&
+                    !AppLock.isLocked(this@JennaActivity)
+                ) {
+                    rendererGoneNote = false
+                }
+            }
+        }
+    }
+
+    /**
+     * Turn ka aakhri jawab paint karo — aur yaad bhi
+     * rakho. Renderer jawab paint hone ke baad par turn
+     * ke finally se pehle mar jaye toh bulbula naye
+     * page par nahi hota; finally tay karega ki jawab
+     * DB kataar se dobara paint hoga ya yahi text
+     * pending bankar jayega. Renderer turn ke chalte
+     * pehle hi mar chuka ho toh yaha paint bilkul nahi:
+     * DB kataar history/sync se aayegi, done se bhi
+     * paint karne par dohra bulbula banta.
+     */
+    private fun deliverTurnDone(text: String, generation: Long) {
+        try {
+            if (generation != turnGeneration.get()) return
+            synchronized(this) {
+                pendingTurnFinalGeneration = generation
+                pendingTurnFinalText = text
+                pendingTurnFinalDecidedGeneration = -1L
+            }
+            if (rendererDiedTurnGeneration == generation) {
+                return
+            }
+            jsCall("__jennaDone", text, generation)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun clearPendingTurnFinal(generation: Long) {
+        synchronized(this) {
+            if (pendingTurnFinalGeneration == generation) {
+                pendingTurnFinalGeneration = -1L
+                pendingTurnFinalText = null
+            }
+        }
+    }
+
+    /**
+     * Renderer marne wale turn ka aakhri jawab jiski DB
+     * kataar hai hi nahi (galti wali line, khaali jawab,
+     * save fail) — pending text ack ke saath paint
+     * hoga. Page taiyaar na ho, tala laga ho ya history
+     * baaki ho toh pending waisa hi rahega; agla trigger
+     * (history khatm, screen wapas, PIN khulna) phir
+     * koshish karega. Dohra nahi banta: ack mile tabhi
+     * pending saaf hota hai, aur DB kataar wale jawab
+     * par finally pending pehle hi saaf kar deta hai.
+     */
+    private fun deliverPendingTurnFinal() {
+        try {
+            val generation: Long
+            val text: String
+            synchronized(this) {
+                generation = pendingTurnFinalGeneration
+                text = pendingTurnFinalText ?: return
+                // Finally ka DB faisla baaki hai toh abhi
+                // paint nahi — history wahi jawab paint
+                // kar chuki ho sakti hai.
+                if (pendingTurnFinalDecidedGeneration !=
+                    generation
+                ) {
+                    return
+                }
+            }
+            if (generation != turnGeneration.get()) {
+                clearPendingTurnFinal(generation)
+                return
+            }
+            // Aam turn ka done pehle hi paint ho chuka
+            // hai — pending sirf renderer-death jaal hai.
+            if (rendererDiedTurnGeneration != generation) return
+            if (AppLock.isLocked(this) || !pageReady ||
+                !historySettled
+            ) {
+                return
+            }
+            val page = pageGeneration.get()
+            synchronized(this) {
+                if (pendingTurnFinalInFlightPage == page) return
+                pendingTurnFinalInFlightPage = page
+            }
+            val safe = if (text.length > MAX_PAINT_CHARS) {
+                text.take(MAX_PAINT_CHARS) +
+                    "\n\n(Jawab bahut lamba tha, yaha kata " +
+                    "hua dikh raha hai.)"
+            } else {
+                text
+            }
+            val quoted = JSONObject.quote(safe)
+            runOnUiThread {
+                try {
+                    if (page != pageGeneration.get() ||
+                        generation != turnGeneration.get() ||
+                        AppLock.isLocked(this@JennaActivity)
+                    ) {
+                        synchronized(this@JennaActivity) {
+                            if (pendingTurnFinalInFlightPage ==
+                                page
+                            ) {
+                                pendingTurnFinalInFlightPage = -1L
+                            }
+                        }
+                        return@runOnUiThread
+                    }
+                    web?.evaluateJavascript(
+                        "(window.__jennaDone ? " +
+                            "(window.__jennaDone($quoted), '1') " +
+                            ": '0')"
+                    ) { result ->
+                        synchronized(this@JennaActivity) {
+                            if (pendingTurnFinalInFlightPage ==
+                                page
+                            ) {
+                                pendingTurnFinalInFlightPage = -1L
+                            }
+                            // Ack tala lagne ke baad aaye
+                            // toh bulbula scrub me mit
+                            // chuka hoga; purane page ka
+                            // ack naye page ka saboot nahi.
+                            // Dono haal me pending rahega
+                            // aur dobara paint hoga.
+                            if (result == "\"1\"" &&
+                                page == pageGeneration.get() &&
+                                !AppLock.isLocked(
+                                    this@JennaActivity
+                                ) &&
+                                pendingTurnFinalGeneration ==
+                                generation
+                            ) {
+                                pendingTurnFinalGeneration = -1L
+                                pendingTurnFinalText = null
+                            }
+                        }
+                    }
+                } catch (ignored: Throwable) {
+                    synchronized(this@JennaActivity) {
+                        if (pendingTurnFinalInFlightPage == page) {
+                            pendingTurnFinalInFlightPage = -1L
+                        }
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
     }
 
     /** Widget/shortcut/wake awaaz: phone ka asal mic. */
@@ -1460,12 +1739,36 @@ class JennaActivity : Activity() {
                 val quoted = JSONObject.quote(array.toString())
                 runOnUiThread {
                     try {
+                        // Kataar padhte-padhte renderer mar
+                        // gaya ho toh paint taaza page me
+                        // nahi jayega — waha history khud
+                        // wahi kataarein layegi, aur nishan
+                        // ack bina aage nahi badhega.
+                        if (pageAtStart != pageGeneration.get() ||
+                            !pageReady ||
+                            AppLock.isLocked(
+                                this@JennaActivity
+                            )
+                        ) {
+                            return@runOnUiThread
+                        }
                         web?.evaluateJavascript(
                             "(window.__jennaNewMessages && " +
                                 "window.__jennaNewMessages(" +
                                 quoted + ")) ? '1' : '0'"
                         ) { result ->
-                            if (result == "\"1\"") {
+                            // Ack purane page ka ho ya tala
+                            // lag chuka ho toh nishan aage
+                            // nahi badhega — kataar naye
+                            // page/PIN khulne par phir paint
+                            // hogi (JS pehchan dohra rokegi).
+                            if (result == "\"1\"" &&
+                                pageAtStart ==
+                                pageGeneration.get() &&
+                                !AppLock.isLocked(
+                                    this@JennaActivity
+                                )
+                            ) {
                                 lastPaintedMessageId = maxOf(
                                     lastPaintedMessageId, maxId
                                 )
@@ -1531,6 +1834,7 @@ class JennaActivity : Activity() {
                         historyDelivered = true
                         deliverHistoryThenPending()
                     } else {
+                        deliverPendingTurnFinal()
                         deliverWakeCommand()
                         deliverDraft()
                         deliverCrashNote()
@@ -1700,6 +2004,7 @@ class JennaActivity : Activity() {
             historyDelivered = true
             deliverHistoryThenPending()
         } else {
+            deliverPendingTurnFinal()
             deliverWakeCommand()
             deliverDraft()
             deliverCrashNote()
@@ -2032,6 +2337,13 @@ class JennaActivity : Activity() {
                 }
                 clearChatInFlight = true
                 turnGeneration.incrementAndGet()
+                // Mita chat ka atka jawab/note clear ke
+                // baad wapas paint nahi hoga.
+                rendererDiedTurnGeneration = -1L
+                pendingTurnFinalGeneration = -1L
+                pendingTurnFinalText = null
+                pendingTurnFinalDecidedGeneration = -1L
+                rendererGoneNote = false
                 turnJob
             }
             var cleared = false
@@ -4175,6 +4487,16 @@ class JennaActivity : Activity() {
             } catch (ignored: Throwable) {
             }
             val generation = turnGeneration.incrementAndGet()
+            // Naya turn: purane turn ki renderer-death
+            // haalat aur atka aakhri jawab saaf — woh
+            // naye turn ke jawab ko nahi rokega aur
+            // purana jawab naye ke neeche nahi ghusega.
+            synchronized(this@JennaActivity) {
+                rendererDiedTurnGeneration = -1L
+                pendingTurnFinalGeneration = -1L
+                pendingTurnFinalText = null
+                pendingTurnFinalDecidedGeneration = -1L
+            }
             turnJob?.cancel()
             // Naya message = purani awaaz band, baat kat-ti nahi.
             try { VoiceEngine.stop() } catch (ignored: Throwable) {}
@@ -4234,8 +4556,7 @@ class JennaActivity : Activity() {
                             JennaPersona.isCasualAsk(clean),
                             clean
                         )
-                        jsCall(
-                            "__jennaDone",
+                        deliverTurnDone(
                             if (partial.isBlank()) {
                                 "Jawab me bahut der ho gayi, isliye " +
                                     "ruk gayi. Dobara bolo, phir " +
@@ -4250,7 +4571,7 @@ class JennaActivity : Activity() {
                         )
                         return@launch
                     }
-                    jsCall("__jennaDone", reply, generation)
+                    deliverTurnDone(reply, generation)
                     try {
                         if (generation == turnGeneration.get() &&
                             resumed &&
@@ -4278,7 +4599,7 @@ class JennaActivity : Activity() {
                 } catch (error: CancellationException) {
                     // Naya message aane par purana turn chup rahega —
                     // "(roka gaya)" naye turn ki kataar hata deta tha.
-                    jsCall("__jennaDone", "(roka gaya)", generation)
+                    deliverTurnDone("(roka gaya)", generation)
                 } catch (error: Throwable) {
                     // Asal wajah record me rehti hai (agle
                     // khulne par crash note), par chat me
@@ -4291,7 +4612,7 @@ class JennaActivity : Activity() {
                     // bheed sab alag; wahi ek line dohraai
                     // nahi jayegi (screenshot 2026-12-15).
                     val line = JennaPersona.errorLine(error.message)
-                    jsCall("__jennaDone", line, generation)
+                    deliverTurnDone(line, generation)
                 } finally {
                     // Apne turn ke DB bulbule pehle se paint
                     // hain — unki pehchan rakho taaki sync
@@ -4302,6 +4623,17 @@ class JennaActivity : Activity() {
                     // badhane se woh hamesha ke liye chhoot
                     // jata tha. Nishan sync hi badhayega, paint
                     // ke jawab ke baad.
+                    // Renderer is turn ke chalte mara tha aur
+                    // pehchan ab bhi wahi hai: apni kataarein
+                    // "paint ho chuki" darj NAHI hongi —
+                    // taaza page par woh history/sync se
+                    // paint hongi. Naya message aa chuka ho
+                    // toh purani darj wali raah hi chalegi,
+                    // warna roka jawab naye ke neeche ghusta.
+                    val rendererDiedThisTurn =
+                        rendererDiedTurnGeneration == generation &&
+                            generation == turnGeneration.get()
+                    var ownAssistantRowFound = false
                     try {
                         // Pehchan badal chuki ho (naya message
                         // aa gaya) tab bhi is turn ke bulbule
@@ -4383,17 +4715,93 @@ class JennaActivity : Activity() {
                                 ownAssistantId = row.id
                             }
                         }
-                        synchronized(this@JennaActivity) {
-                            if (ownUserId > 0L) {
-                                ownPaintedRowIds.add(ownUserId)
-                            }
-                            if (ownAssistantId > 0L) {
-                                ownPaintedRowIds.add(
-                                    ownAssistantId
+                        ownAssistantRowFound = ownAssistantId > 0L
+                        if (rendererDiedThisTurn &&
+                            !ownAssistantRowFound
+                        ) {
+                            // History paint jawab wali kataar
+                            // pehle hi paint karke nishan uske
+                            // aage badha chuki ho sakti hai —
+                            // tab upar wali kataar-suchi me
+                            // woh milegi hi nahi. Taaza
+                            // kataaron me apne user bulbule
+                            // ke baad jawab dhundho; mil jaye
+                            // toh pending text paint nahi
+                            // hoga, warna dohra bulbula banta.
+                            val recent = withContext(
+                                NonCancellable + Dispatchers.IO
+                            ) {
+                                app.sessions.recentMessages(
+                                    app.sessions
+                                        .currentSessionId(),
+                                    50
                                 )
+                            }
+                            var lastOwnUserId = -1L
+                            for (row in recent) {
+                                if (row.role == "user" &&
+                                    (row.content == storedUser ||
+                                        row.content.startsWith(
+                                            storedUser +
+                                                "\n[Tasveer"
+                                        ) ||
+                                        row.content.startsWith(
+                                            storedUser +
+                                                "\n[File"
+                                        ))
+                                ) {
+                                    lastOwnUserId = row.id
+                                }
+                            }
+                            for (row in recent) {
+                                if (row.id <= lastOwnUserId) {
+                                    continue
+                                }
+                                if (row.role == "assistant" &&
+                                    ((ownReply != null &&
+                                        row.content == ownReply) ||
+                                        "[Jawab beech me ruk" in
+                                        row.content ||
+                                        "[Pichla turn beech me ruk" in
+                                        row.content)
+                                ) {
+                                    ownAssistantRowFound = true
+                                }
+                            }
+                        }
+                        if (!rendererDiedThisTurn) {
+                            synchronized(this@JennaActivity) {
+                                if (ownUserId > 0L) {
+                                    ownPaintedRowIds.add(ownUserId)
+                                }
+                                if (ownAssistantId > 0L) {
+                                    ownPaintedRowIds.add(
+                                        ownAssistantId
+                                    )
+                                }
                             }
                         }
                     } catch (ignored: Throwable) {
+                    }
+                    // Pending aakhri jawab ka faisla: DB
+                    // kataar hai toh wahi paint hogi
+                    // (history/sync), pending saaf. Kataar
+                    // nahi hai toh pending text ack ke saath
+                    // paint hoga — faisla nishan lagne ke
+                    // baad hi, history se daud nahi hogi.
+                    if (rendererDiedThisTurn &&
+                        !ownAssistantRowFound
+                    ) {
+                        synchronized(this@JennaActivity) {
+                            if (pendingTurnFinalGeneration ==
+                                generation
+                            ) {
+                                pendingTurnFinalDecidedGeneration =
+                                    generation
+                            }
+                        }
+                    } else {
+                        clearPendingTurnFinal(generation)
                     }
                     // Apna job pehle saaf, phir sync — warna
                     // sync "turn chal raha hai" dekh kar ruk
@@ -4407,6 +4815,7 @@ class JennaActivity : Activity() {
                         }
                     }
                     syncChatFromDb()
+                    deliverPendingTurnFinal()
                 }
             }
         }

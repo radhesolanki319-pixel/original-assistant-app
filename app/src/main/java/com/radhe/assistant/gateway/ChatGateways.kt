@@ -7,14 +7,17 @@ import com.radhe.assistant.core.CrashRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Discord + Slack darwaze (Phase 6 ke bache hisse).
@@ -37,6 +40,135 @@ import java.util.concurrent.atomic.AtomicBoolean
  * aayega. Slack note: bot ko channel me bulana padega aur
  * channels:history + chat:write anumati chahiye.
  */
+
+/**
+ * Polling darwaze ka stop/restart jaal (Telegram, Discord,
+ * Slack teeno ka saanjha).
+ *
+ * - Har start ek nayi peedhi (generation) daawa karta hai;
+ *   stop peedhi badha deta hai, isliye purana thread naye
+ *   start ki running/haalat kabhi nahi chhuega.
+ * - Stop sirf poll/fetch wali HTTP call cancel karta hai
+ *   (lambi long-poll turant niklegi) aur neend tukdo me
+ *   peedhi jaanchti hai — chalta agent turn ya jawab
+ *   bhejna beech me nahi katega, sirf naya chakkar/message
+ *   uthna band hoga.
+ * - Ek permit: stop ke turant baad restart ho toh naya
+ *   thread purane ke poori tarah nikalne tak poll nahi
+ *   karega, warna dono ek hi message par dohra turn
+ *   chala sakte the. Purana turn chal raha ho toh naya
+ *   polling utni der rukega — waisa hi jaisa stop na
+ *   hua hota (ek hi thread tha).
+ */
+internal class GatewayPollGate {
+
+    val running = AtomicBoolean(false)
+
+    private val generation = AtomicLong(0L)
+    private val permit = Semaphore(1)
+
+    @Volatile
+    private var pollCall: Call? = null
+
+    /** Daawa mile toh peedhi, warna null (pehle se chalu). */
+    fun claim(): Long? = synchronized(this) {
+        if (running.get()) {
+            null
+        } else {
+            running.set(true)
+            generation.incrementAndGet()
+        }
+    }
+
+    fun stop() {
+        val call: Call?
+        synchronized(this) {
+            generation.incrementAndGet()
+            running.set(false)
+            call = pollCall
+            pollCall = null
+        }
+        try {
+            call?.cancel()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    fun isCurrent(gen: Long): Boolean = gen == generation.get()
+
+    /** Thread khatm: sirf apni peedhi ka nishan kholo. */
+    fun finish(gen: Long) {
+        synchronized(this) {
+            if (isCurrent(gen)) running.set(false)
+        }
+    }
+
+    /**
+     * Polling ka permit lo; peedhi purani pad jaye toh
+     * intezaar chhod do. true mile toh release() lazmi
+     * hai, chahe peedhi beech me purani ho gayi ho.
+     */
+    fun acquire(gen: Long): Boolean {
+        var acquired = false
+        try {
+            while (!acquired && isCurrent(gen)) {
+                acquired = permit.tryAcquire(
+                    200L, TimeUnit.MILLISECONDS
+                )
+            }
+        } catch (ignored: Throwable) {
+        }
+        return acquired
+    }
+
+    fun release() {
+        try {
+            permit.release()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Neend tukdo me: stop par jaldi jaago. false = rukna hai. */
+    fun sleepUnlessStopped(gen: Long, ms: Long): Boolean {
+        val deadline = System.nanoTime() + ms * 1_000_000L
+        while (isCurrent(gen)) {
+            val leftMs =
+                (deadline - System.nanoTime()) / 1_000_000L
+            if (leftMs <= 0L) return true
+            try {
+                Thread.sleep(minOf(leftMs, 200L))
+            } catch (ignored: Throwable) {
+                if (!isCurrent(gen)) return false
+            }
+        }
+        return false
+    }
+
+    /**
+     * Poll/fetch call darj karo taaki stop use cancel kar
+     * sake. Stop pehle ho chuka ho toh call yahi cancel —
+     * band darwaze ki fetch aage nahi badhegi. Jawab
+     * bhejne wali call yaha kabhi darj nahi hoti.
+     */
+    fun register(call: Call, gen: Long) {
+        synchronized(this) {
+            if (isCurrent(gen)) {
+                pollCall = call
+            } else {
+                try {
+                    call.cancel()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+    }
+
+    fun unregister(call: Call) {
+        synchronized(this) {
+            if (pollCall === call) pollCall = null
+        }
+    }
+}
 
 private val JSON_MEDIA = "application/json".toMediaType()
 private const val TURN_TIMEOUT_MS = 10 * 60_000L
@@ -102,7 +234,7 @@ private fun agentAnswer(context: Context, source: String, text: String): String 
 
 object DiscordGateway {
 
-    private val running = AtomicBoolean(false)
+    private val gate = GatewayPollGate()
     @Volatile private var lastError: String = ""
     @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     @Volatile private var botUserId: String = ""
@@ -123,7 +255,7 @@ object DiscordGateway {
                 "Discord: jawab bhejna atka hai"
             settings.discordOwnerId.isBlank() ->
                 "Discord: token hai, pairing baki hai"
-            running.get() -> {
+            gate.running.get() -> {
                 val pending = ReplyOutbox.pendingCount(context, "discord")
                 if (pending > 0) {
                     "Discord: chalu, $pending jawab bhejna baki hai"
@@ -139,31 +271,57 @@ object DiscordGateway {
     }
 
     fun start(context: Context) {
-        if (!running.compareAndSet(false, true)) return
+        val gen = gate.claim() ?: return
         val appContext = context.applicationContext
         try {
             Thread {
+                var acquired = false
                 try {
-                    pollLoop(appContext)
+                    acquired = gate.acquire(gen)
+                    if (acquired && gate.isCurrent(gen)) {
+                        pollLoop(appContext, gen)
+                    }
                 } catch (error: Throwable) {
-                    CrashRecorder.record(appContext, "DiscordGateway", error)
+                    // Stop ke baad purane thread ki galti
+                    // crash nahi hai.
+                    if (gate.isCurrent(gen)) {
+                        CrashRecorder.record(
+                            appContext, "DiscordGateway", error
+                        )
+                    }
                 } finally {
-                    running.set(false)
+                    if (acquired) gate.release()
+                    gate.finish(gen)
                 }
             }.apply { isDaemon = true; name = "discord-gateway"; start() }
         } catch (ignored: Throwable) {
             // Thread na uthe toh daawa kholo — warna running
             // hamesha true rehta aur rakhwala darwaza kabhi
             // dobara utha hi nahi pata tha.
-            running.set(false)
+            gate.finish(gen)
         }
     }
 
-    private fun pollLoop(context: Context) {
+    /**
+     * Darwaza asal me band karo: naya chakkar/message
+     * nahi uthega, atki fetch cancel hogi, neend jaldi
+     * tootegi. Chalta turn/jawab nahi katega — woh khatm
+     * hokar cursor/outbox pakka karke thread niklega.
+     * Stop ke baad start() phir chalega (permit purane
+     * thread ke nikalne tak naye ko roke rakhega).
+     */
+    fun stop() {
+        try {
+            gate.stop()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun pollLoop(context: Context, gen: Long) {
         val settings = AssistantApp.from(context).settings
         val http = newHttp()
         var backoffMs = 2_000L
-        while (true) {
+        while (gate.isCurrent(gen)) {
             try {
                 val token = settings.discordBotToken
                 val channel = settings.discordChannelId
@@ -178,7 +336,9 @@ object DiscordGateway {
                     failWatch.onSuccess()
                     failWatch.onSendReset()
                     lastError = ""
-                    Thread.sleep(15_000L)
+                    if (!gate.sleepUnlessStopped(gen, 15_000L)) {
+                        return
+                    }
                     continue
                 }
                 if (failWatch.onConfig(token + "|" + channel)) {
@@ -186,10 +346,11 @@ object DiscordGateway {
                     botUserId = ""
                 }
                 if (botUserId.isBlank()) {
-                    val me = get(http, token, "users/@me")
+                    val me = get(http, token, "users/@me", gen)
                     botUserId = me?.optString("id", "") ?: ""
                 }
-                flushOutbox(context, http, token, channel)
+                flushOutbox(context, http, token, channel, gen)
+                if (!gate.isCurrent(gen)) return
                 lastFailKind = FailKind.TRANSIENT
                 val last = settings.discordLastMessageId
                 // Khaali channel par pehli jaanch ke baad
@@ -207,7 +368,7 @@ object DiscordGateway {
                 var beforeId: String? = null
                 var fetchFailed = false
                 var pages = 0
-                while (pages < 10) {
+                while (pages < 10 && gate.isCurrent(gen)) {
                     // Discord me after/before ek saath mana hai
                     // (mutually exclusive) — pehla panna after=
                     // se, uske baad ke sirf before= se. Dono
@@ -219,7 +380,7 @@ object DiscordGateway {
                             last.isNotBlank() -> "&after=$last"
                             else -> ""
                         }
-                    val raw = getRaw(http, token, path)
+                    val raw = getRaw(http, token, path, gen)
                     if (raw == null) {
                         fetchFailed = true
                         break
@@ -258,15 +419,19 @@ object DiscordGateway {
                     // Beech ka panna fail: aadha backlog chalaya
                     // toh cursor kud kar bache message kho dega —
                     // poora dobara laao, backoff ke saath.
+                    // Fetch cancel stop se hui ho toh yeh
+                    // fail nahi hai — nayi peedhi ki haalat
+                    // purana thread nahi bigadega.
+                    if (!gate.isCurrent(gen)) return
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
                     failWatch.onFailure(context, lastFailKind)
-                    try {
-                        Thread.sleep(backoffMs)
-                    } catch (ignored: Throwable) {
+                    if (!gate.sleepUnlessStopped(gen, backoffMs)) {
+                        return
                     }
                     backoffMs = minOf(backoffMs * 2, 60_000L)
                     continue
                 }
+                if (!gate.isCurrent(gen)) return
                 backoffMs = 2_000L
                 lastError = ""
                 failWatch.onSuccess()
@@ -320,6 +485,11 @@ object DiscordGateway {
                         }
                     } else {
                         for (message in sorted) {
+                            // Stop ke baad naya message/turn
+                            // nahi uthega; bache message
+                            // cursor na badhne se restart par
+                            // phir aayenge, khoyenge nahi.
+                            if (!gate.isCurrent(gen)) return
                             // Kharab id: turn bhi nahi, cursor
                             // bhi nahi (upar validDiscordId
                             // wali wajah). Baad ke asal
@@ -334,7 +504,8 @@ object DiscordGateway {
                             var consumed = true
                             try {
                                 consumed = handle(
-                                    context, http, token, channel, message
+                                    context, http, token, channel,
+                                    message, gen
                                 )
                             } catch (error: Throwable) {
                                 CrashRecorder.record(
@@ -376,15 +547,19 @@ object DiscordGateway {
                         }
                     }
                 }
-                Thread.sleep(6_000L)
+                if (!gate.sleepUnlessStopped(gen, 6_000L)) {
+                    return
+                }
             } catch (error: Throwable) {
+                // Stop se cancel hui fetch yaha girti hai —
+                // woh fail/crash nahi, chup-chaap niklo.
+                if (!gate.isCurrent(gen)) return
                 lastError = error.javaClass.simpleName
                 if (error !is InterruptedException) {
                     failWatch.onFailure(context, FailKind.TRANSIENT)
                 }
-                try {
-                    Thread.sleep(backoffMs)
-                } catch (ignored: Throwable) {
+                if (!gate.sleepUnlessStopped(gen, backoffMs)) {
+                    return
                 }
                 backoffMs = minOf(backoffMs * 2, 60_000L)
             }
@@ -398,7 +573,8 @@ object DiscordGateway {
         http: OkHttpClient,
         token: String,
         channel: String,
-        message: JSONObject
+        message: JSONObject,
+        gen: Long
     ): Boolean {
         val author = message.optJSONObject("author") ?: return true
         val authorId = author.optString("id", "")
@@ -443,19 +619,20 @@ object DiscordGateway {
                 settings.discordOwnerId = authorId
                 settings.rotateDiscordPairCode()
                 send(context, http, token, channel,
-                    "Jud gaya. Ab yaha se baat kar sakte ho.")
+                    "Jud gaya. Ab yaha se baat kar sakte ho.", gen)
             }
             return true
         }
         if (authorId != owner) return true // ajnabi: chup
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
-                "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
+                "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
+                gen)
             return true
         }
         return send(
             context, http, token, channel,
-            agentAnswer(context, "Discord", text)
+            agentAnswer(context, "Discord", text), gen
         )
     }
 
@@ -470,7 +647,8 @@ object DiscordGateway {
         http: OkHttpClient,
         token: String,
         channel: String,
-        text: String
+        text: String,
+        gen: Long
     ): Boolean {
         // Turn chalte token/channel badal gaya ho toh
         // jawab purane channel me nahi jayega (waha ke
@@ -483,7 +661,9 @@ object DiscordGateway {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
-        val remaining = sendChunks(context, http, token, channel, clean)
+        val remaining = sendChunks(
+            context, http, token, channel, clean, gen
+        )
         if (remaining == null) {
             failWatch.onSendSuccess(context)
             return true
@@ -506,11 +686,18 @@ object DiscordGateway {
         http: OkHttpClient,
         token: String,
         channel: String,
-        clean: String
+        clean: String,
+        gen: Long
     ): String? {
         val settings = AssistantApp.from(context).settings
         var start = 0
         while (start < clean.length) {
+            // Stop ho gaya ho toh bacha jawab outbox me
+            // jayega (send() ka raasta), purane thread se
+            // aage nahi bheja jayega.
+            if (!gate.isCurrent(gen)) {
+                return clean.substring(start)
+            }
             if (settings.discordBotToken != token ||
                 settings.discordChannelId != channel
             ) {
@@ -564,7 +751,8 @@ object DiscordGateway {
         context: Context,
         http: OkHttpClient,
         token: String,
-        channel: String
+        channel: String,
+        gen: Long
     ) {
         try {
             val guard = ReplyOutbox.guardOf(token, channel)
@@ -572,13 +760,17 @@ object DiscordGateway {
             var anyFailed = false
             val settings = AssistantApp.from(context).settings
             for (entry in ReplyOutbox.due(context, "discord", guard).take(3)) {
+                if (!gate.isCurrent(gen)) break
                 if (settings.discordBotToken != token ||
                     settings.discordChannelId != channel
                 ) {
                     break
                 }
                 val remaining =
-                    sendChunks(context, http, token, channel, entry.text)
+                    sendChunks(
+                        context, http, token, channel,
+                        entry.text, gen
+                    )
                 if (remaining == null) {
                     anySent = true
                     ReplyOutbox.remove(context, entry.id)
@@ -595,8 +787,10 @@ object DiscordGateway {
         }
     }
 
-    private fun get(http: OkHttpClient, token: String, path: String): JSONObject? {
-        val raw = getRaw(http, token, path) ?: return null
+    private fun get(
+        http: OkHttpClient, token: String, path: String, gen: Long
+    ): JSONObject? {
+        val raw = getRaw(http, token, path, gen) ?: return null
         return try {
             JSONObject(raw)
         } catch (ignored: Throwable) {
@@ -604,13 +798,18 @@ object DiscordGateway {
         }
     }
 
-    private fun getRaw(http: OkHttpClient, token: String, path: String): String? {
+    private fun getRaw(
+        http: OkHttpClient, token: String, path: String, gen: Long
+    ): String? {
         val request = Request.Builder()
             .url("https://discord.com/api/v10/$path")
             .header("Authorization", "Bot $token")
             .get()
             .build()
-        http.newCall(request).execute().use { response ->
+        val call = http.newCall(request)
+        gate.register(call, gen)
+        try {
+        call.execute().use { response ->
             if (response.code == 429) {
                 // Rate limit: Discord jitna kahe utna ruko.
                 val retry = try {
@@ -621,7 +820,11 @@ object DiscordGateway {
                 }
                 lastError = "rate limit"
                 lastFailKind = FailKind.TRANSIENT
-                Thread.sleep((retry * 1000).toLong().coerceIn(1_000L, 60_000L))
+                gate.sleepUnlessStopped(
+                    gen,
+                    (retry * 1000).toLong()
+                        .coerceIn(1_000L, 60_000L)
+                )
                 return null
             }
             if (!response.isSuccessful) {
@@ -639,12 +842,15 @@ object DiscordGateway {
             }
             return BoundedRead.text(response.body, 4_000_000)
         }
+        } finally {
+            gate.unregister(call)
+        }
     }
 }
 
 object SlackGateway {
 
-    private val running = AtomicBoolean(false)
+    private val gate = GatewayPollGate()
     @Volatile private var lastError: String = ""
     @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     @Volatile private var botUserId: String = ""
@@ -664,7 +870,7 @@ object SlackGateway {
                 "Slack: jawab bhejna atka hai"
             settings.slackOwnerId.isBlank() ->
                 "Slack: token hai, pairing baki hai"
-            running.get() -> {
+            gate.running.get() -> {
                 val pending = ReplyOutbox.pendingCount(context, "slack")
                 if (pending > 0) {
                     "Slack: chalu, $pending jawab bhejna baki hai"
@@ -680,31 +886,57 @@ object SlackGateway {
     }
 
     fun start(context: Context) {
-        if (!running.compareAndSet(false, true)) return
+        val gen = gate.claim() ?: return
         val appContext = context.applicationContext
         try {
             Thread {
+                var acquired = false
                 try {
-                    pollLoop(appContext)
+                    acquired = gate.acquire(gen)
+                    if (acquired && gate.isCurrent(gen)) {
+                        pollLoop(appContext, gen)
+                    }
                 } catch (error: Throwable) {
-                    CrashRecorder.record(appContext, "SlackGateway", error)
+                    // Stop ke baad purane thread ki galti
+                    // crash nahi hai.
+                    if (gate.isCurrent(gen)) {
+                        CrashRecorder.record(
+                            appContext, "SlackGateway", error
+                        )
+                    }
                 } finally {
-                    running.set(false)
+                    if (acquired) gate.release()
+                    gate.finish(gen)
                 }
             }.apply { isDaemon = true; name = "slack-gateway"; start() }
         } catch (ignored: Throwable) {
             // Thread na uthe toh daawa kholo — warna running
             // hamesha true rehta aur rakhwala darwaza kabhi
             // dobara utha hi nahi pata tha.
-            running.set(false)
+            gate.finish(gen)
         }
     }
 
-    private fun pollLoop(context: Context) {
+    /**
+     * Darwaza asal me band karo: naya chakkar/message
+     * nahi uthega, atki fetch cancel hogi, neend jaldi
+     * tootegi. Chalta turn/jawab nahi katega — woh khatm
+     * hokar cursor/outbox pakka karke thread niklega.
+     * Stop ke baad start() phir chalega (permit purane
+     * thread ke nikalne tak naye ko roke rakhega).
+     */
+    fun stop() {
+        try {
+            gate.stop()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun pollLoop(context: Context, gen: Long) {
         val settings = AssistantApp.from(context).settings
         val http = newHttp()
         var backoffMs = 2_000L
-        while (true) {
+        while (gate.isCurrent(gen)) {
             try {
                 val token = settings.slackBotToken
                 val channel = settings.slackChannelId
@@ -712,7 +944,9 @@ object SlackGateway {
                     failWatch.onSuccess()
                     failWatch.onSendReset()
                     lastError = ""
-                    Thread.sleep(15_000L)
+                    if (!gate.sleepUnlessStopped(gen, 15_000L)) {
+                        return
+                    }
                     continue
                 }
                 if (failWatch.onConfig(token + "|" + channel)) {
@@ -720,10 +954,11 @@ object SlackGateway {
                     botUserId = ""
                 }
                 if (botUserId.isBlank()) {
-                    val me = call(http, token, "auth.test", JSONObject())
+                    val me = call(http, token, "auth.test", JSONObject(), gen)
                     botUserId = me?.optString("user_id", "") ?: ""
                 }
-                flushOutbox(context, http, token, channel)
+                flushOutbox(context, http, token, channel, gen)
+                if (!gate.isCurrent(gen)) return
                 lastFailKind = FailKind.TRANSIENT
                 val last = settings.slackLastTs
                 // Discord wala hi niyam: khaali channel ki
@@ -737,7 +972,7 @@ object SlackGateway {
                 var cursor: String? = null
                 var fetchFailed = false
                 var pages = 0
-                while (pages < 10) {
+                while (pages < 10 && gate.isCurrent(gen)) {
                     val params = JSONObject()
                         .put("channel", channel)
                         .put("limit", 100)
@@ -745,7 +980,10 @@ object SlackGateway {
                         params.put("oldest", last).put("inclusive", false)
                     }
                     if (cursor != null) params.put("cursor", cursor)
-                    val result = call(http, token, "conversations.history", params)
+                    val result = call(
+                        http, token, "conversations.history",
+                        params, gen
+                    )
                     if (result == null) {
                         fetchFailed = true
                         break
@@ -769,15 +1007,19 @@ object SlackGateway {
                 if (fetchFailed) {
                     // Aadha backlog nahi chalega — cursor kud kar
                     // bache message kho dega. Poora dobara, backoff.
+                    // Fetch cancel stop se hui ho toh yeh
+                    // fail nahi hai — nayi peedhi ki haalat
+                    // purana thread nahi bigadega.
+                    if (!gate.isCurrent(gen)) return
                     if (lastError.isBlank()) lastError = "jawab nahi aaya"
                     failWatch.onFailure(context, lastFailKind)
-                    try {
-                        Thread.sleep(backoffMs)
-                    } catch (ignored: Throwable) {
+                    if (!gate.sleepUnlessStopped(gen, backoffMs)) {
+                        return
                     }
                     backoffMs = minOf(backoffMs * 2, 60_000L)
                     continue
                 }
+                if (!gate.isCurrent(gen)) return
                 backoffMs = 2_000L
                 lastError = ""
                 failWatch.onSuccess()
@@ -816,6 +1058,11 @@ object SlackGateway {
                     }
                 } else {
                     for (message in sorted) {
+                        // Stop ke baad naya message/turn
+                        // nahi uthega; bache message
+                        // cursor na badhne se restart par
+                        // phir aayenge, khoyenge nahi.
+                        if (!gate.isCurrent(gen)) return
                         // Kharab ts: turn bhi nahi, cursor
                         // bhi nahi (validSlackTs wali wajah).
                         if (!validSlackTs(
@@ -827,7 +1074,8 @@ object SlackGateway {
                         var consumed = true
                         try {
                             consumed = handle(
-                                context, http, token, channel, message
+                                context, http, token, channel,
+                                message, gen
                             )
                         } catch (error: Throwable) {
                             CrashRecorder.record(
@@ -852,15 +1100,19 @@ object SlackGateway {
                         }
                     }
                 }
-                Thread.sleep(6_000L)
+                if (!gate.sleepUnlessStopped(gen, 6_000L)) {
+                    return
+                }
             } catch (error: Throwable) {
+                // Stop se cancel hui fetch yaha girti hai —
+                // woh fail/crash nahi, chup-chaap niklo.
+                if (!gate.isCurrent(gen)) return
                 lastError = error.javaClass.simpleName
                 if (error !is InterruptedException) {
                     failWatch.onFailure(context, FailKind.TRANSIENT)
                 }
-                try {
-                    Thread.sleep(backoffMs)
-                } catch (ignored: Throwable) {
+                if (!gate.sleepUnlessStopped(gen, backoffMs)) {
+                    return
                 }
                 backoffMs = minOf(backoffMs * 2, 60_000L)
             }
@@ -874,7 +1126,8 @@ object SlackGateway {
         http: OkHttpClient,
         token: String,
         channel: String,
-        message: JSONObject
+        message: JSONObject,
+        gen: Long
     ): Boolean {
         // Bot ke apne aur system message chhodo.
         if (message.has("bot_id")) return true
@@ -915,19 +1168,20 @@ object SlackGateway {
                 settings.slackOwnerId = userId
                 settings.rotateSlackPairCode()
                 send(context, http, token, channel,
-                    "Jud gaya. Ab yaha se baat kar sakte ho.")
+                    "Jud gaya. Ab yaha se baat kar sakte ho.", gen)
             }
             return true
         }
         if (userId != owner) return true // ajnabi: chup
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
-                "Main tumhara assistant hu. Seedha likho, main jawab dungi.")
+                "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
+                gen)
             return true
         }
         return send(
             context, http, token, channel,
-            agentAnswer(context, "Slack", text)
+            agentAnswer(context, "Slack", text), gen
         )
     }
 
@@ -941,7 +1195,8 @@ object SlackGateway {
         http: OkHttpClient,
         token: String,
         channel: String,
-        text: String
+        text: String,
+        gen: Long
     ): Boolean {
         // Discord wala hi niyam: turn chalte token/
         // channel badla ho toh jawab purane channel
@@ -953,7 +1208,9 @@ object SlackGateway {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
-        val remaining = sendChunks(context, http, token, channel, clean)
+        val remaining = sendChunks(
+            context, http, token, channel, clean, gen
+        )
         if (remaining == null) {
             failWatch.onSendSuccess(context)
             return true
@@ -973,11 +1230,17 @@ object SlackGateway {
         http: OkHttpClient,
         token: String,
         channel: String,
-        clean: String
+        clean: String,
+        gen: Long
     ): String? {
         val settings = AssistantApp.from(context).settings
         var start = 0
         while (start < clean.length) {
+            // Discord wala hi niyam: stop par bacha jawab
+            // outbox me, purane thread se aage nahi.
+            if (!gate.isCurrent(gen)) {
+                return clean.substring(start)
+            }
             if (settings.slackBotToken != token ||
                 settings.slackChannelId != channel
             ) {
@@ -1013,7 +1276,8 @@ object SlackGateway {
         context: Context,
         http: OkHttpClient,
         token: String,
-        channel: String
+        channel: String,
+        gen: Long
     ) {
         try {
             val guard = ReplyOutbox.guardOf(token, channel)
@@ -1021,13 +1285,17 @@ object SlackGateway {
             var anyFailed = false
             val settings = AssistantApp.from(context).settings
             for (entry in ReplyOutbox.due(context, "slack", guard).take(3)) {
+                if (!gate.isCurrent(gen)) break
                 if (settings.slackBotToken != token ||
                     settings.slackChannelId != channel
                 ) {
                     break
                 }
                 val remaining =
-                    sendChunks(context, http, token, channel, entry.text)
+                    sendChunks(
+                        context, http, token, channel,
+                        entry.text, gen
+                    )
                 if (remaining == null) {
                     anySent = true
                     ReplyOutbox.remove(context, entry.id)
@@ -1046,14 +1314,20 @@ object SlackGateway {
 
     /** Slack Web API — token sirf header me, URL me kabhi nahi. */
     private fun call(
-        http: OkHttpClient, token: String, method: String, body: JSONObject
+        http: OkHttpClient, token: String, method: String,
+        body: JSONObject, pollGen: Long? = null
     ): JSONObject? {
         val request = Request.Builder()
             .url("https://slack.com/api/$method")
             .header("Authorization", "Bearer $token")
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .build()
-        http.newCall(request).execute().use { response ->
+        val call = http.newCall(request)
+        // Sirf poll/fetch call stop par cancel hogi;
+        // chat.postMessage (jawab) kabhi nahi.
+        if (pollGen != null) gate.register(call, pollGen)
+        try {
+        call.execute().use { response ->
             if (!response.isSuccessful) {
                 lastError = "HTTP ${response.code}"
                 lastFailKind = if (response.code == 401 ||
@@ -1092,6 +1366,9 @@ object SlackGateway {
                 return null
             }
             return parsed
+        }
+        } finally {
+            if (pollGen != null) gate.unregister(call)
         }
     }
 }

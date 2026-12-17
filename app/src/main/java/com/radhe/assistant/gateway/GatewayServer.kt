@@ -54,7 +54,12 @@ object GatewayServer {
     // report likhta aur finally me running=false karke
     // chalte server ko "band" dikha deta tha.
     private var startClaimed = false
+
+    @Volatile
     private var startGeneration = 0L
+
+    @Volatile
+    private var serverThread: Thread? = null
 
     fun start(context: Context) {
         val generation: Long
@@ -65,7 +70,7 @@ object GatewayServer {
         }
         val appContext = context.applicationContext
         try {
-        Thread {
+        val thread = Thread {
             var ownSocket: ServerSocket? = null
             try {
                 val socket = ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))
@@ -102,6 +107,10 @@ object GatewayServer {
                         }
                         continue
                     }
+                    if (generation != startGeneration) {
+                        try { client.close() } catch (ignored: Throwable) {}
+                        break
+                    }
                     // Ek saath seema-band connection — koi local
                     // app hazaaron thread khade karke server (ya
                     // phone) nahi phasa sakti.
@@ -112,7 +121,7 @@ object GatewayServer {
                     try {
                         Thread {
                             try {
-                                handle(appContext, client)
+                                handle(appContext, client, generation)
                             } finally {
                                 connectionSlots.release()
                             }
@@ -130,7 +139,13 @@ object GatewayServer {
                     }
                 }
             } catch (error: Throwable) {
-                CrashRecorder.record(appContext, "GatewayServer.start", error)
+                // Stop ke baad purana thread bind par gire
+                // toh yeh ummeed wali bandi hai, crash nahi.
+                if (generation == startGeneration) {
+                    CrashRecorder.record(
+                        appContext, "GatewayServer.start", error
+                    )
+                }
             } finally {
                 // Sirf wahi thread haal saaf karega jisne
                 // daawa kiya tha — purana thread naye server
@@ -143,6 +158,9 @@ object GatewayServer {
                         startClaimed = false
                         serverSocket = null
                     }
+                    if (serverThread === Thread.currentThread()) {
+                        serverThread = null
+                    }
                 }
                 // Apna socket hamesha band karo: pehle accept
                 // loop marne par socket bandha rehta tha —
@@ -151,11 +169,15 @@ object GatewayServer {
                 // marne tak mara rehta tha.
                 try { ownSocket?.close() } catch (ignored: Throwable) {}
             }
-        }.apply {
-            isDaemon = true
-            name = "gateway-server"
-            start()
         }
+        thread.isDaemon = true
+        thread.name = "gateway-server"
+        synchronized(this) {
+            if (generation == startGeneration) {
+                serverThread = thread
+            }
+        }
+        thread.start()
         } catch (ignored: Throwable) {
             // Thread hi na uthe toh daawa kholo — warna
             // startClaimed hamesha true rehta aur rakhwala
@@ -168,7 +190,52 @@ object GatewayServer {
         }
     }
 
-    private fun handle(context: Context, client: Socket) {
+    /**
+     * Darwaza asal me band karo: peedhi badlo (purana
+     * thread naye start ki haalat nahi chhuega), daawa
+     * kholo aur ServerSocket band karo taaki accept loop
+     * turant nikle aur port khule — stop ke baad start()
+     * phir chalega. Pehle se chal raha connection/turn
+     * nahi katega; sirf naya connection uthna band hoga
+     * (accept ke baad aur dispatch se pehle peedhi
+     * jaanch hai). Dohra stop surakshit hai.
+     */
+    fun stop() {
+        val socket: ServerSocket?
+        val thread: Thread?
+        synchronized(this) {
+            startGeneration++
+            running = false
+            startClaimed = false
+            socket = serverSocket
+            serverSocket = null
+            thread = serverThread
+            serverThread = null
+        }
+        try {
+            socket?.close()
+        } catch (ignored: Throwable) {
+        }
+        // Band socket par accept loop turant girta hai;
+        // chhota intezaar isliye ki turant restart purane
+        // thread ke bind se na takraye. Seema-band hai —
+        // onTimeout ke kuch-second wale samay me atakta
+        // nahi, aur chalte connection isse nahi rukte.
+        try {
+            if (thread != null &&
+                thread !== Thread.currentThread()
+            ) {
+                thread.join(500L)
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun handle(
+        context: Context,
+        client: Socket,
+        generation: Long
+    ) {
         // Likhai par koi timeout nahi hota (soTimeout sirf
         // padhai ka hai): jawab na padhne wala client socket
         // buffer bhar kar likhai ko hamesha phasa sakta tha,
@@ -330,6 +397,17 @@ object GatewayServer {
             }
             val body = String(bodyBytes, StandardCharsets.UTF_8)
 
+            // Request padhte-padhte darwaza band ho gaya
+            // ho toh naya turn/webhook kaam nahi uthega.
+            // Jo turn pehle se chal raha hai woh is jaanch
+            // ke paar hai, woh nahi katega.
+            if (generation != startGeneration) {
+                respond(
+                    client, 503,
+                    errorJson("Darwaza band ho raha hai.")
+                )
+                return
+            }
             when {
                 method == "GET" && path == "/health" ->
                     respond(client, 200, "{\"status\":\"ok\",\"port\":$PORT}")

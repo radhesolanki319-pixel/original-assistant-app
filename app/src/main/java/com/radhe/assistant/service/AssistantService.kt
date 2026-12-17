@@ -359,6 +359,35 @@ class AssistantService : Service() {
         }
     }
 
+    /**
+     * Saare darwaze asal me band karo — pehle sirf
+     * running/watchdog nishan band hota tha aur gateway/
+     * Telegram/Discord/Slack band service ke peeche chalte
+     * rehte the. Har stop apne Throwable jaal me: ek gire
+     * toh baaki phir bhi band honge. Chalta agent turn
+     * nahi katega, sirf naya kaam uthna band hoga; service
+     * dobara uthne par onCreate/watchdog inhe phir chalu
+     * kar dega (stop ke baad start pakka hai).
+     */
+    private fun stopGateways() {
+        try {
+            GatewayServer.stop()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            TelegramGateway.stop()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            DiscordGateway.stop()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            SlackGateway.stop()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     override fun onDestroy() {
         serviceAlive = false
         running = false
@@ -366,6 +395,7 @@ class AssistantService : Service() {
             watchdogAlive = false
             watchdogGeneration++
         }
+        stopGateways()
         // Mic foreground seva gayi toh sunna bhi band —
         // pehle engine bina mic-seva ke chalta rehta tha.
         try {
@@ -411,6 +441,12 @@ class AssistantService : Service() {
             watchdogAlive = false
             watchdogGeneration++
         }
+        // Darwaze asal me band: local gateway ka socket
+        // band, chat darwazon ki poll cancel — band
+        // service ke peeche naya kaam nahi uthega. Chalta
+        // turn nahi katega. Yeh sab seema-band/non-blocking
+        // hai, isliye kuch-second wali seema me atakta nahi.
+        stopGateways()
         // Mic sunna band — foreground seva ja rahi
         // hai, peeche mic khula nahi rehna chahiye.
         // onDestroy me bhi hai; dohra band surakshit
@@ -683,7 +719,8 @@ class AssistantService : Service() {
                     "Android ne peeche chalne ki " +
                         "samay-seema poori kar di " +
                         "hai, isliye peeche wali " +
-                        "service band ho gayi hai. " +
+                        "service aur uske darwaze " +
+                        "band ho gaye hain. " +
                         "Jenna kholo, woh phir shuru " +
                         "ho jayegi."
                 else ->

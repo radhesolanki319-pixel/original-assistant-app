@@ -15950,3 +15950,78 @@ aaye ya page peeche load ho? (3) 5xx/khaali-jawab
 par dusra dimag aazmana hai ya nahi (design
 faisla). 'Sab chalta hai' phone proof se pehle
 nahi kehna.
+
+## 318. Gateway asal stop + renderer maut par turn bacha (2026-12-17 19:33 run)
+
+v181 ban chuka hai; yeh fix push/APK nahi, commit
+local, agle build (182+) ke saath jayenge.
+Design/persona/boli/stored chunav achhuta. Do agent.
+
+- **Gateway/darwaza asal stop (§317 bacha point):**
+  GatewayServer/Telegram/Discord/Slack sab ko
+  public stop() mila — peedhi (generation) jaal ke
+  saath. ServerSocket band hote hi accept loop
+  girta hai, port khulta hai, band hote darwaze par
+  naya connection 503 khayega (naya turn/webhook
+  nahi uthega). Polling me saanjha GatewayPollGate:
+  stop peedhi badhata hai, sirf darj poll/fetch
+  call cancel hoti hai (25s getUpdates turant
+  rukta hai), neend 200ms tukdo me peedhi jaanchti
+  hai, permit dohre poll ko rokta hai — purana
+  thread naye start ki haalat kabhi nahi bigadta.
+  Chalta turn kabhi nahi katega: send/jawab call
+  darj hi nahi hoti, jawab ke bache tukde outbox
+  me jakar restart par flush hote hain, batch ke
+  bache message cursor na badhne se restart par
+  phir aate hain. AssistantService.onTimeout +
+  onDestroy dono stopGateways() bulate hain (har
+  ek alag Throwable jaal me); timeout khabar ab
+  imaandar hai — "service aur uske darwaze band
+  ho gaye hain". Dobara uthne ka raasta achhuta.
+- **Renderer maut par chalta turn bacha (§317
+  bacha point):** pehle onRenderProcessGone pehchan
+  badal kar turnJob cancel kar deta tha —
+  javascript_run ka atka renderer terminate hote
+  hi wahi turn beech me kat jata tha, approval
+  dabbe ka faisla bhi kho jata tha. Ab renderer
+  mare toh turn cancel nahi hota, pehchan nahi
+  badalti, approval dabba achhuta rehta hai
+  (faisla chalte turn ko milta hai; bina dekhe
+  haan kabhi nahi). Taaza page par history chalte
+  turn ke beech bhi paint hoti hai (freshPaint —
+  dohra bulbula nahi, bheja message turant wapas).
+  Aakhri jawab ek hi raaste se paint hota hai:
+  DB kataar ho toh history/sync (JS id-dedupe +
+  ack-nishan), na ho toh pending text ack ke saath
+  ek baar — dohra jawab nahi banta. Note imaandar
+  hua: "kaam ruka nahi hai — wahi se jaari hai".
+  Naya send/clear-chat purani haalat saaf kar deta
+  hai, mita chat wapas nahi aata.
+
+**Jaanch:** saari 102 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf /tmp
+me) compile — exit 0, error 0, 1188 classes, sirf
+purani warnings (khud chalaya; bina stub wale
+pehle prayas ke saare error sirf CronJobs ke
+ListenableFuture cascade the). Agenton ke test:
+gate tark (neend stop par ~0.4s me tooti, poll
+cancel send nahi, max concurrent poll 1, tez
+stop/start me sirf aakhri peedhi) + renderer
+state-model 5 scenario — sab pass. git diff
+--check saaf, key grep diff me 0 hits.
+Bache point: aadha streaming bulbula taaza page
+par nahi dikhega (note "kaam jaari hai" kehta
+hai, pura jawab paint hota hai), composer draft
+reload par khoyega; purana turn chale toh restart
+polling utni der ruki (status "chalu" bolega);
+API 26-28 atka renderer; taiyaari ke baad stale
+wake callback; bina-tag purane cron alarm.
+**WAITING_USER:** (1) v181 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, Lark music
+control. (2) browser peeche ho toh screen saamne
+aaye ya page peeche load ho? (3) 5xx/khaali-jawab
+par dusra dimag aazmana hai ya nahi (design
+faisla). 'Sab chalta hai' phone proof se pehle
+nahi kehna.
