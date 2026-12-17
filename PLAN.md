@@ -15810,3 +15810,15 @@ dikhe; Shizuku switch band; Email line ek baar; service
 khabar wajah ke saath/dobara koshish; khulne par chehra
 parda. Asal service zinda rehna aur khabar ka asal
 aana phone par hi pakka hoga.
+
+## §315 Build 181 (2026-12-17)
+
+Bada build: §301–§314 ke saare jama sudhaar ek saath —
+teen-dimag kataar (khaali pehle dimag par dusre se
+jawab), Drive suraksha, Lark Player music control
+(§313), wasmdroid deep test ke 8 bug sudhaar (§314).
+Version 181 / 0.181.0. Debug mohar (user ka order:
+'purane ke upar nahi chadhega iske tension mat lo tum
+bas banao'). Dusre agent ke uncommitted badlav
+(CronJobs, SessionDb, SessionStore, WakeWordEngine)
+build me nahi gaye.
