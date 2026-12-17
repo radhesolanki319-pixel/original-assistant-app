@@ -200,6 +200,25 @@ abstract class SessionDb : RoomDatabase() {
                     "SELECT 1 FROM sqlite_master WHERE type='table' " +
                         "AND name='messages_fts'"
                 ).use { it.moveToFirst() }
+                // Aadhi bani haalat: table hai par trigger
+                // kam hain (pichli baar beech me fail hua
+                // tha) — beech ke message index me aaye hi
+                // nahi honge. Trigger pure karke rebuild
+                // lazmi hai, warna khoj purani baat
+                // chup-chaap chhodti rahegi.
+                val triggerCount = db.query(
+                    "SELECT COUNT(*) FROM sqlite_master " +
+                        "WHERE type='trigger' AND name IN " +
+                        "('messages_fts_insert'," +
+                        "'messages_fts_delete'," +
+                        "'messages_fts_update')"
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        cursor.getInt(0)
+                    } else {
+                        0
+                    }
+                }
                 db.execSQL(
                     "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts " +
                         "USING fts5(content, content='messages', content_rowid='id')"
@@ -224,7 +243,7 @@ abstract class SessionDb : RoomDatabase() {
                         "INSERT INTO messages_fts(rowid, content) " +
                         "VALUES (new.id, new.content); END"
                 )
-                if (!existed) {
+                if (!existed || triggerCount < 3) {
                     // Purane message bhi khoj me aayein.
                     db.execSQL(
                         "INSERT INTO messages_fts(messages_fts) " +

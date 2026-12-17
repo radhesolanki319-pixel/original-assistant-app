@@ -181,6 +181,9 @@ class AssistantService : Service() {
                 try {
                     Thread.sleep(waitMs)
                 } catch (ignored: Throwable) {
+                    // Nishan kholo warna onStartCommand
+                    // rakhwala dobara kabhi nahi lagayega.
+                    watchdogAlive = false
                     break
                 }
                 if (!watchdogAlive) break

@@ -55,7 +55,7 @@ object CrashRecorder {
             Regex(
                 "(?i)((?:api[_-]?key|access[_-]?token|token|secret|" +
                     "password|authorization|x-api-key|x-goog-api-key)" +
-                    "\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
+                    "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )
         s = s.replace(
@@ -72,13 +72,32 @@ object CrashRecorder {
         )
         s = s.replace(Regex("\\b\\d{6,}:[A-Za-z0-9_-]{20,}\\b"), "***")
         s = s.replace(
-            Regex("\\b(?:sk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{10,}\\b"),
+            Regex("\\b(?:sk|gh[pousr]|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{10,}\\b"),
             "***"
         )
         // Gemini (AIza…) aur WhatsApp (EAA…) key ka aakar —
         // asal provider yahi hai, pehle yahi chhuta tha.
         s = s.replace(
             Regex("\\b(?:AIza[A-Za-z0-9_-]{20,}|EAA[A-Za-z0-9]{20,})\\b"),
+            "***"
+        )
+        // Google login (ya29./1//) aur JWT aakar —
+        // SecretGuard.scrub me the, yaha chhute the:
+        // login galti ke sandesh me token aa jaye toh
+        // woh chat aur bahari crash file dono me jata tha.
+        s = s.replace(
+            Regex(
+                "\\b(?:ya29\\.[A-Za-z0-9_-]{10,}|" +
+                    "1//[A-Za-z0-9_-]{20,})\\b"
+            ),
+            "***"
+        )
+        s = s.replace(
+            Regex(
+                "\\beyJ[A-Za-z0-9_-]{10,}\\." +
+                    "[A-Za-z0-9_-]{10,}\\." +
+                    "[A-Za-z0-9_-]{10,}\\b"
+            ),
             "***"
         )
         return s.take(500)

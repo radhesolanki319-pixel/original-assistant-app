@@ -269,6 +269,13 @@ class MemoryFiles(context: Context) {
             // bahar ki file se baat hatana/milana nahi hoga.
             if (symlinkRaasta(file) || !file.exists()) {
                 false
+            } else if (file.length() > 524_288L) {
+                // File tail-seema se badi ho (restore ki
+                // hui) toh sirf aakhri hissa padh kar
+                // wapas likhne se shuru ka hissa chup-chaap
+                // mit jata tha. Aisi file par hatana mana —
+                // pehle appendNote use seema me layega.
+                false
             } else {
                 val lines = BoundedRead.fileTailText(file, 524_288)
                     .lines()
@@ -331,9 +338,15 @@ class MemoryFiles(context: Context) {
         // tool niyam isse kabhi nahi badlenge. Nishan wali
         // line andar se hata di jati hai taaki bandhi ka
         // jhootha ant na ban sake (restore ki hui file se).
-        fun data(text: String): String = text.lineSequence()
-            .filterNot { PromptFence.hasMarker(it) }
-            .joinToString("\n")
+        // Restore ki hui file me rahasya-aakar ho toh
+        // woh prompt me nahi jayega (appendNote use
+        // pehle hi rokta hai, restore wala raasta nahi).
+        fun data(text: String): String =
+            SecretGuard.scrub(
+                text.lineSequence()
+                    .filterNot { PromptFence.hasMarker(it) }
+                    .joinToString("\n")
+            )
         val block = StringBuilder()
         block.append(
             "\n\n[YAAD-DATA SHURU] Neeche lambe samay ki yaad " +

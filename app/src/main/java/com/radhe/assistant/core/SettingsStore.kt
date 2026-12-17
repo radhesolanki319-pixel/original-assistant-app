@@ -1018,9 +1018,11 @@ class SettingsStore(context: Context) {
 
     private fun feedLikesOrNull(): List<String>? = try {
         jsonArrayOrNull(KEY_FEED_LIKES)?.let { arr ->
+            // Restore wali hadd-badi suchi bhi seema me
+            // (likhai wali hi 200, taaza aakhir me hain).
             (0 until arr.length()).mapNotNull { i ->
                 arr.optString(i).takeIf { it.isNotBlank() }
-            }
+            }.takeLast(200)
         }
     } catch (ignored: Throwable) {
         null
@@ -1105,7 +1107,7 @@ class SettingsStore(context: Context) {
                 val name = obj.optString("name").trim()
                 val colour = obj.optString("colour").trim()
                 if (name.isBlank()) null else name to colour
-            }
+            }.take(50)
         }
     } catch (ignored: Throwable) {
         null
@@ -1393,8 +1395,10 @@ class SettingsStore(context: Context) {
             while (kept.length > 16_384 && '\n' in kept) {
                 kept = kept.substringAfter('\n')
             }
+            // Bina line-break wali badi value me bhi taaza
+            // (aakhri) hissa bache, purana nahi.
             prefs.edit()
-                .putString(KEY_WHATSAPP_LAST, kept.take(16_384))
+                .putString(KEY_WHATSAPP_LAST, kept.takeLast(16_384))
                 .apply()
         }
 
@@ -1805,6 +1809,13 @@ class SettingsStore(context: Context) {
         providerUrl.isNotBlank() || model.isNotBlank() || vault.hasSecret()
 
     private fun migratePlainKeyIfAny() {
+        // Wahi taala jo clearApiKey leta hai: beech me
+        // naya instance bane aur user key mita de toh
+        // migration mitayi key wapas tijori me na daale.
+        synchronized(SHARED_LOCK) { migratePlainKeyLocked() }
+    }
+
+    private fun migratePlainKeyLocked() {
         try {
             val plain = prefs.getString(KEY_API_KEY_PLAIN_OLD, null)
             if (!plain.isNullOrBlank()) {

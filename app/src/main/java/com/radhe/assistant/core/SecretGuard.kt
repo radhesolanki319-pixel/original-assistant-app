@@ -55,11 +55,14 @@ object SecretGuard {
         s = s.replace(
             Regex("(?i)(bearer\\s+)[A-Za-z0-9._-]{16,}"), "$1***"
         )
+        // Naam ke baad quote (JSON roop "api_key": "…")
+        // bhi jaal me hai — pehle woh quote jaanch tod
+        // deta tha aur aam-aakar wala rahasya bach jata tha.
         s = s.replace(
             Regex(
                 "(?i)((?:api[_-]?key|access[_-]?token|token|secret|" +
                     "password|authorization|x-api-key|x-goog-api-key)" +
-                    "\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
+                    "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )
         s = s.replace(

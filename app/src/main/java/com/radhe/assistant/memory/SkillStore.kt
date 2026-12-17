@@ -54,8 +54,21 @@ class SkillStore(context: Context) {
         try {
             Thread {
                 try {
-                    seedOnce()
+                    // Seed aadha reh gaya ho (folder
+                    // symlink, likhai fail) toh nishan
+                    // wapas kholo — pehle is process me
+                    // dobara koshish hoti hi nahi thi aur
+                    // buniyadi skills restart tak gayab
+                    // rehti thi, link hatne ke baad bhi.
+                    if (!seedOnce()) {
+                        synchronized(LOCK) {
+                            seedingStarted = false
+                        }
+                    }
                 } catch (ignored: Throwable) {
+                    synchronized(LOCK) {
+                        seedingStarted = false
+                    }
                 }
             }.apply {
                 isDaemon = true
@@ -70,11 +83,13 @@ class SkillStore(context: Context) {
         }
     }
 
-    private fun seedOnce() = synchronized(LOCK) {
-        seedSet(File(dir, ".seeded-v1"), BUILTIN_SKILLS, "v1")
+    private fun seedOnce(): Boolean = synchronized(LOCK) {
+        val first = seedSet(File(dir, ".seeded-v1"), BUILTIN_SKILLS, "v1")
         // Jenna ki skills alag nishani se — purane install par
         // bhi aayengi, user ki badli skill kabhi nahi mitegi.
-        seedSet(File(dir, ".seeded-jenna"), JENNA_SKILLS, "jenna")
+        val second =
+            seedSet(File(dir, ".seeded-jenna"), JENNA_SKILLS, "jenna")
+        first && second
     }
 
     /**
@@ -89,16 +104,16 @@ class SkillStore(context: Context) {
         marker: File,
         skills: Map<String, String>,
         markerText: String
-    ) {
+    ): Boolean {
         // Skills folder hi symlink ho toh seed bahar likhega
         // — bilkul nahi. Marker bhi nahi lagega.
-        if (isSymlink(dir)) return
+        if (isSymlink(dir)) return false
         // Marker symlink ho toh woh seeded hone ka saboot
         // nahi — bahar ki file dikha kar buniyadi skills
         // hamesha ke liye roki ja sakti thi. Seed aage
         // badhega; aakhir me AtomicWrite ka rename link ko
         // andar ki asal marker file se badal dega.
-        if (marker.exists() && !isSymlink(marker)) return
+        if (marker.exists() && !isSymlink(marker)) return true
         var allReady = true
         for ((name, body) in skills) {
             val folder = File(dir, name)
@@ -126,10 +141,15 @@ class SkillStore(context: Context) {
         }
         if (allReady && !isSymlink(dir)) {
             try {
-                AtomicWrite.text(marker, markerText)
+                // Marker asal me laga tabhi seed pura;
+                // na lage toh agli baar phir koshish.
+                return AtomicWrite.text(marker, markerText) &&
+                    marker.isFile
             } catch (ignored: Throwable) {
+                return false
             }
         }
+        return false
     }
 
     /** Skill naam + pehli varnan line ki suchi. */
@@ -206,8 +226,13 @@ class SkillStore(context: Context) {
 
     /** Ek skill ka poora tareeka, seema ke andar. Na mile toh null. */
     fun read(name: String): String? {
-        val clean = name.trim().lowercase()
-        if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) return null
+        // Suchi folder ka asal naam dikhati hai —
+        // restore ki hui skill ke naam me bade akshar
+        // ya space ho sakta hai. Padhna asal naam se
+        // hoga (chhota roop bhi aazmao, purana bartav);
+        // raasta folder ke bahar kabhi nahi jayega
+        // (seedha baccha + canonical jaanch neeche).
+        val clean = resolveExistingName(name) ?: return null
         return try {
             val folder = File(dir, clean)
             val file = File(folder, "SKILL.md")
@@ -311,10 +336,11 @@ class SkillStore(context: Context) {
     fun delete(name: String): String = synchronized(LOCK) { deleteLocked(name) }
 
     private fun deleteLocked(name: String): String {
-        val clean = name.trim().lowercase()
-        if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) {
-            return "Skill ka naam theek nahi hai."
-        }
+        // Mitana bhi asal folder naam se (read wala hi
+        // niyam) — warna suchi me dikhi bade-akshar
+        // wali skill mit hi nahi sakti thi.
+        val clean = resolveExistingName(name)
+            ?: return "Skill ka naam theek nahi hai."
         return try {
             val folder = File(dir, clean)
             // Skills folder hi symlink ho toh folder asal
@@ -354,6 +380,39 @@ class SkillStore(context: Context) {
                 CrashRecorder.cleanMessage(error.message)
                     .ifBlank { error.javaClass.simpleName }
         }
+    }
+
+    /**
+     * Maujooda skill ka asal folder naam: diya naam
+     * jaisa hai waisa, na mile toh chhota roop (save
+     * hamesha chhota naam banata hai). Naam seedha
+     * baccha hi hoga — '/' ya '..' wala naam kabhi
+     * nahi, taaki raasta skills folder ke bahar na
+     * jaye. Kuch na mile toh diya naam hi laut-ta hai
+     * (aage ki jaanch "mili hi nahi" kahegi); naam ka
+     * aakar hi galat ho toh null.
+     */
+    private fun resolveExistingName(name: String): String? {
+        val trimmed = name.trim()
+        fun safe(candidate: String): Boolean =
+            candidate.isNotEmpty() && candidate.length <= 100 &&
+                candidate != "." && candidate != ".." &&
+                candidate.none {
+                    it == '/' || it == '\\' || it.isISOControl()
+                }
+        if (!safe(trimmed)) return null
+        val candidates = listOf(trimmed, trimmed.lowercase())
+            .distinct()
+        for (candidate in candidates) {
+            val folder = File(dir, candidate)
+            if (folder.exists() || isSymlink(folder) ||
+                File(folder, "SKILL.md").exists() ||
+                isSymlink(File(folder, "SKILL.md"))
+            ) {
+                return candidate
+            }
+        }
+        return trimmed
     }
 
     /** Symlink hai kya? Jaanch fail ho toh haan maano —

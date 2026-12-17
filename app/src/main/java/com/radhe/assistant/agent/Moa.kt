@@ -1,5 +1,6 @@
 package com.radhe.assistant.agent
 
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
@@ -94,7 +95,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         if (good.size == 1) {
             return "Sirf ek model (${PromptFence.strip(good[0].first)}) " +
                 "ka jawab aaya:\n" +
-                good[0].second.take(MAX_ANSWER_CHARS)
+                BoundedRead.takeSafe(good[0].second, MAX_ANSWER_CHARS)
         }
         // Har model ko barabar hissa: pehle har jawab
         // 6000 tak judta tha aur kul 16000 par katne se
@@ -109,7 +110,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         )
         val joined = good.joinToString("\n\n") { (model, text) ->
             "--- Model: ${PromptFence.strip(model)} ---\n" +
-                text.take(perModelCap)
+                BoundedRead.takeSafe(text, perModelCap)
         }
         val synthesis = synthesize(snap, question, joined)
         // Kuch model mare hon toh aadhi rai ko poori toli
@@ -123,10 +124,12 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         }
         return if (synthesis.isNullOrBlank()) {
             "Modelon ke jawab (antim jod nahi ban paya, kachche jawab " +
-                "hi de rahi hu):\n\n" + joined.take(MAX_JOINED_CHARS) +
+                "hi de rahi hu):\n\n" +
+                BoundedRead.takeSafe(joined, MAX_JOINED_CHARS) +
                 partialNote
         } else {
-            synthesis.take(MAX_ANSWER_CHARS) + partialNote
+            BoundedRead.takeSafe(synthesis, MAX_ANSWER_CHARS) +
+                partialNote
         }
     }
 
@@ -158,7 +161,20 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                                 )
                             ),
                             emptyList()
-                        ) { piece -> builder.append(piece) }
+                        ) { piece ->
+                            // Antim istemal 6k akshar hai;
+                            // 4 model ek saath 8M-8M ka
+                            // jawab memory me na rakhein.
+                            if (builder.length < MAX_RAW_CHARS) {
+                                builder.append(
+                                    BoundedRead.takeSafe(
+                                        piece,
+                                        MAX_RAW_CHARS -
+                                            builder.length
+                                    )
+                                )
+                            }
+                        }
                         // Raw jawab (soch/mood tag) jod wale
                         // aur main model ko nahi jayega.
                         JennaPersona.cleanForChat(
@@ -198,12 +214,25 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                                 "saaf batao ki alag rai hai aur kyun. Kisi " +
                                 "model ka naam lene ki zaroorat nahi. Sawaal " +
                                 "ki bhasha me jawab do.\n\nSawaal: " +
-                                SecretGuard.scrub(question).take(2_000) + "\n\nJawab:\n" +
-                                joined.take(MAX_JOINED_CHARS)
+                                BoundedRead.takeSafe(SecretGuard.scrub(question), 2_000) + "\n\nJawab:\n" +
+                                BoundedRead.takeSafe(joined, MAX_JOINED_CHARS)
                         )
                     ),
                     emptyList()
-                ) { piece -> builder.append(piece) }
+                ) { piece ->
+                            // Antim istemal 6k akshar hai;
+                            // 4 model ek saath 8M-8M ka
+                            // jawab memory me na rakhein.
+                            if (builder.length < MAX_RAW_CHARS) {
+                                builder.append(
+                                    BoundedRead.takeSafe(
+                                        piece,
+                                        MAX_RAW_CHARS -
+                                            builder.length
+                                    )
+                                )
+                            }
+                        }
                 JennaPersona.cleanForChat(
                     JennaPersona.stripAllMoodTags(
                         builder.toString()
@@ -222,5 +251,6 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         const val MAX_ANSWER_CHARS = 6_000
         const val MAX_JOINED_CHARS = 16_000
         const val MAX_QUESTION_CHARS = 8_000
+        const val MAX_RAW_CHARS = 64_000
     }
 }

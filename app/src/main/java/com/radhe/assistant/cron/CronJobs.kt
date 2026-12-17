@@ -889,7 +889,27 @@ class CronWorker(
             // roka ho toh kaam chup-chaap gayab nahi hoga:
             // natija likha jayega, khabar bhi jayegi, aur
             // dohrane wala kaam agle samay par phir lagega.
-            if (isStopped) throw error
+            if (isStopped) {
+                // System ne worker roka: daawa agla samay
+                // aage badha chuka hai par us samay ka
+                // alarm kahin laga nahi — chain agle
+                // scheduleAll (12 ghante tak) mari rehti
+                // thi. Band/hata kaam par kuch nahi
+                // lagega (taaza haalat hi jaanch hai).
+                try {
+                    val current = store.find(jobId)
+                    if (current != null && current.enabled &&
+                        current.intervalMinutes > 0L
+                    ) {
+                        CronScheduler.schedule(
+                            applicationContext, current,
+                            ExistingWorkPolicy.APPEND_OR_REPLACE
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                }
+                throw error
+            }
             resultText = "Kaam beech me ruk gaya kyunki " +
                 "tum chat me aa gaye the — pura nahi hua."
         } catch (error: Throwable) {
@@ -1017,9 +1037,14 @@ class CronWorker(
         val text = SecretGuard.scrub(rawText)
         // Bell page ki asal khabar — notification band/
         // gayab ho jaye toh bhi natija ghanti me milega.
-        com.radhe.assistant.core.NewsStore.add(
-            applicationContext, "⏰", title, text, "main"
-        )
+        // Bell fail ho toh shade wali khabar phir bhi
+        // jaye aur worker galti se fail na ho.
+        try {
+            com.radhe.assistant.core.NewsStore.add(
+                applicationContext, "⏰", title, text, "main"
+            )
+        } catch (ignored: Throwable) {
+        }
         try {
             val manager = applicationContext
                 .getSystemService(NotificationManager::class.java) ?: return

@@ -145,10 +145,12 @@ object LibraryFiles {
                 val read = input.read(buf)
                 if (read <= 0) "" else String(buf, 0, read, Charsets.UTF_8)
             }
-            SecretGuard.scrub(cleanLines(raw))
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .take(MAX_PREVIEW_CHARS)
+            BoundedRead.takeSafe(
+                SecretGuard.scrub(cleanLines(raw))
+                    .replace(Regex("\\s+"), " ")
+                    .trim(),
+                MAX_PREVIEW_CHARS
+            )
         } catch (ignored: Throwable) {
             ""
         }
@@ -175,6 +177,7 @@ object LibraryFiles {
                 return Listing(emptyList(), 0, false, false)
             }
             val found = ArrayList<File>()
+            val seenPaths = HashSet<String>()
             var scanned = 0
             var scanCapped = false
             fun walk(dir: File, depth: Int) {
@@ -223,6 +226,23 @@ object LibraryFiles {
                     ) {
                         continue
                     }
+                    // Symlink andar ke backups/chhupe folder
+                    // ki taraf ho toh asal (canonical) hisse
+                    // bhi wahi jaanch se guzrein — pehle
+                    // aisa symlink folder suchi me ghus kar
+                    // backup file preview samet dikha deta
+                    // tha, jabki seedha raasta resolve()
+                    // me band tha.
+                    val relSegments = childCanonical
+                        .relativeTo(base).path
+                        .split(File.separator)
+                    if (relSegments.any {
+                            it.lowercase() == "backups" ||
+                                skipName(it)
+                        }
+                    ) {
+                        continue
+                    }
                     if (child.isDirectory) {
                         // Backup Library me kabhi nahi,
                         // kisi bhi gehraai par.
@@ -233,7 +253,11 @@ object LibraryFiles {
                         }
                         walk(child, depth + 1)
                     } else if (child.isFile) {
-                        found.add(childCanonical)
+                        // Ek hi file do symlink raasto se
+                        // do baar suchi me na aaye.
+                        if (seenPaths.add(childCanonical.path)) {
+                            found.add(childCanonical)
+                        }
                     }
                 }
             }
@@ -321,8 +345,10 @@ object LibraryFiles {
                 }
                 String(out.toByteArray(), Charsets.UTF_8)
             }
-            SecretGuard.scrub(cleanLines(raw))
-                .take(MAX_TEXT_CHARS)
+            BoundedRead.takeSafe(
+                SecretGuard.scrub(cleanLines(raw)),
+                MAX_TEXT_CHARS
+            )
         } catch (ignored: Throwable) {
             ""
         }
@@ -479,8 +505,10 @@ object LibraryFiles {
         val file = resolve(context, path) ?: return ""
         if (kindOf(file.name) != "video") return ""
         val dim = maxDim.coerceIn(64, 720)
+        // Aakar bhi kunji me (photo cache jaisa): ek hi
+        // samay par badli file purani jhalak na dikhaye.
         val cacheKey = file.path + "|" + file.lastModified() +
-            "|" + dim
+            "|" + file.length() + "|" + dim
         synchronized(videoThumbCache) {
             videoThumbCache[cacheKey]?.let { (thumb, dur) ->
                 return JSONObject()
@@ -553,12 +581,18 @@ object LibraryFiles {
                         out.toByteArray(), Base64.NO_WRAP
                     )
             }
-            synchronized(videoThumbCache) {
-                if (videoThumbCache.size >= 60) {
-                    videoThumbCache.keys.firstOrNull()
-                        ?.let { videoThumbCache.remove(it) }
+            // Badi jhalak cache me nahi (photo cache wali
+            // hi seema) — 60 badi jhalak yaad phula deti thi.
+            if (thumb.length <= 240_000) {
+                synchronized(videoThumbCache) {
+                    while (videoThumbCache.size >= 60) {
+                        val oldest = videoThumbCache.keys
+                            .firstOrNull() ?: break
+                        videoThumbCache.remove(oldest)
+                    }
+                    videoThumbCache[cacheKey] =
+                        thumb to durationMs
                 }
-                videoThumbCache[cacheKey] = thumb to durationMs
             }
             JSONObject()
                 .put("thumb", thumb)
@@ -766,8 +800,10 @@ object LibraryFiles {
                 }
                 String(out.toByteArray(), Charsets.UTF_8)
             }
-            SecretGuard.scrub(cleanLines(raw))
-                .take(MAX_TEXT_CHARS)
+            BoundedRead.takeSafe(
+                SecretGuard.scrub(cleanLines(raw)),
+                MAX_TEXT_CHARS
+            )
         } catch (ignored: Throwable) {
             ""
         }

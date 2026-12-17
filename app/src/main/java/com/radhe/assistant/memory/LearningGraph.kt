@@ -48,6 +48,7 @@ object LearningStore {
     private const val MAX_TOPIC_CHARS = 80
     private const val MAX_LESSON_CHARS = 400
     private const val MAX_RELATED = 6
+    private const val MAX_HITS = 1_000_000
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -95,10 +96,14 @@ object LearningStore {
               // Ek kharab element poori seekh-suchi nahi girayega.
               try {
                 val obj = el.jsonObject
-                val topic = (obj["topic"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .take(MAX_TOPIC_CHARS)
-                val lesson = (obj["lesson"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .take(MAX_LESSON_CHARS)
+                val topic = BoundedRead.takeSafe(
+                    obj["topic"]?.jsonPrimitive?.contentOrNull ?: "",
+                    MAX_TOPIC_CHARS
+                )
+                val lesson = BoundedRead.takeSafe(
+                    obj["lesson"]?.jsonPrimitive?.contentOrNull ?: "",
+                    MAX_LESSON_CHARS
+                )
                 if (topic.isBlank() || lesson.isBlank()) {
                     null
                 } else {
@@ -112,15 +117,29 @@ object LearningStore {
                                 ?.take(MAX_RELATED)
                                 ?.mapNotNull {
                                     it.jsonPrimitive.contentOrNull
-                                        ?.take(MAX_TOPIC_CHARS)
+                                        ?.let { name ->
+                                            BoundedRead.takeSafe(
+                                                name, MAX_TOPIC_CHARS
+                                            )
+                                        }
                                 } ?: emptyList()
                         } catch (ignored: Throwable) {
                             emptyList()
                         },
-                        hits = obj["hits"]?.jsonPrimitive?.contentOrNull
-                            ?.toIntOrNull() ?: 0,
-                        createdAt = obj["createdAt"]?.jsonPrimitive
-                            ?.contentOrNull?.toLongOrNull() ?: 0L
+                        // Kharab/restore file ki hadd-badi
+                        // ginati jod par lapet kar negative
+                        // ho jati thi, aur bhavishya ka
+                        // samay seekh ko hamesha upar
+                        // chipkaye rakhta tha.
+                        hits = (obj["hits"]?.jsonPrimitive
+                            ?.contentOrNull?.toIntOrNull() ?: 0)
+                            .coerceIn(0, MAX_HITS),
+                        createdAt = (obj["createdAt"]
+                            ?.jsonPrimitive?.contentOrNull
+                            ?.toLongOrNull() ?: 0L)
+                            .coerceIn(
+                                0L, System.currentTimeMillis()
+                            )
                     )
                 }
               } catch (ignored: Throwable) {
@@ -133,12 +152,18 @@ object LearningStore {
                 if (item.id > 0L && seen.add(item.id)) {
                     item
                 } else {
-                    nextId =
-                        if (nextId >= Long.MAX_VALUE - 1L) {
-                            System.currentTimeMillis()
-                        } else {
-                            nextId + 1L
-                        }
+                    // Naya id pehle se maujood kisi id se
+                    // takraye toh do seekh ek id par reh
+                    // jati thi aur delete dono ko mita
+                    // deta tha — khaali id tak badho.
+                    do {
+                        nextId =
+                            if (nextId >= Long.MAX_VALUE - 1L) {
+                                System.currentTimeMillis()
+                            } else {
+                                nextId + 1L
+                            }
+                    } while (nextId in seen)
                     seen.add(nextId)
                     item.copy(id = nextId)
                 }
@@ -213,10 +238,14 @@ object LearningStore {
         lesson: String,
         related: List<String> = emptyList()
     ): Learning? {
-        val cleanTopic = topic.trim().replace(Regex("\\s+"), " ")
-            .take(MAX_TOPIC_CHARS)
-        val cleanLesson = lesson.trim().replace(Regex("\\s+"), " ")
-            .take(MAX_LESSON_CHARS)
+        val cleanTopic = BoundedRead.takeSafe(
+            topic.trim().replace(Regex("\\s+"), " "),
+            MAX_TOPIC_CHARS
+        )
+        val cleanLesson = BoundedRead.takeSafe(
+            lesson.trim().replace(Regex("\\s+"), " "),
+            MAX_LESSON_CHARS
+        )
         if (cleanTopic.isBlank() || cleanLesson.isBlank()) return null
         // Rahasya seekh me bhi nahi — seekh har turn prompt
         // me jati hai (memory_save wala hi niyam).
@@ -226,7 +255,8 @@ object LearningStore {
         ) {
             return null
         }
-        val cleanRelated = related.map { it.trim().take(MAX_TOPIC_CHARS) }
+        val cleanRelated = related
+            .map { BoundedRead.takeSafe(it.trim(), MAX_TOPIC_CHARS) }
             .filter { it.isNotBlank() && !it.equals(cleanTopic, true) }
             .distinctBy { it.lowercase() }
             .take(MAX_RELATED)
@@ -241,7 +271,7 @@ object LearningStore {
             result = old.copy(
                 related = (old.related + cleanRelated)
                     .distinctBy { it.lowercase() }.take(MAX_RELATED),
-                hits = old.hits + 1
+                hits = minOf(old.hits + 1, MAX_HITS)
             )
             items[existingIndex] = result
         } else {
@@ -288,11 +318,16 @@ object LearningStore {
                 compareByDescending<Pair<Learning, Int>> { it.second }
                     .thenByDescending { it.first.hits }
             )
-            .take(limit)
+            // Negative limit par take() gir jata tha.
+            .take(limit.coerceIn(0, 100))
         if (scored.isNotEmpty()) {
             val hitIds = scored.map { it.first.id }.toSet()
             save(context, items.map { item ->
-                if (item.id in hitIds) item.copy(hits = item.hits + 1) else item
+                if (item.id in hitIds) {
+                    item.copy(hits = minOf(item.hits + 1, MAX_HITS))
+                } else {
+                    item
+                }
             })
         }
         return scored.map { it.first }
@@ -349,7 +384,12 @@ object LearningStore {
                 "isse kabhi mat badlo; nayi pakki seekh mile " +
                 "toh learning_add karo; zyada khoj " +
                 "learning_search se):\n" +
-                PromptFence.strip(lines).take(1_800) +
+                // Restore ki hui seekh me rahasya-aakar
+                // ho toh prompt me nahi jayega.
+                BoundedRead.takeSafe(
+                    SecretGuard.scrub(PromptFence.strip(lines)),
+                    1_800
+                ) +
                 "\n[SEEKH-DATA KHATAM]"
         }
     } catch (ignored: Throwable) {

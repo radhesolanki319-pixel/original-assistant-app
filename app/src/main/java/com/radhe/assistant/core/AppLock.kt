@@ -243,6 +243,7 @@ object AppLock {
         val elapsedUntil = prefs.getLong(
             "wait_until_elapsed", 0L
         )
+        var elapsedStale = false
         if (elapsedUntil > 0L) {
             val remaining = elapsedUntil -
                 SystemClock.elapsedRealtime()
@@ -250,14 +251,18 @@ object AppLock {
             if (remaining <= 0L) return 0L
             // remaining seema se zyada: reboot (elapsed
             // reset) ya chhed-chhad — wall par giro.
+            elapsedStale = true
         }
         val wallRemaining = prefs.getLong("wait_until", 0L) -
             System.currentTimeMillis()
         if (wallRemaining <= 0L) return 0L
         val capped = minOf(wallRemaining, MAX_WAIT_MS)
-        if (elapsedUntil <= 0L) {
-            // Purana nishan elapsed me badlo taaki aage
-            // ghadi badalna kaam na kare.
+        if (elapsedUntil <= 0L || elapsedStale) {
+            // Purana/reboot wala nishan elapsed me badlo
+            // taaki aage ghadi badalna kaam na kare —
+            // pehle reboot wale haal me har jaanch wall
+            // se gin ti thi aur ghadi peeche rakhne par
+            // intezaar kabhi khatm hi nahi hota tha.
             try {
                 prefs.edit().putLong(
                     "wait_until_elapsed",

@@ -42,16 +42,28 @@ object ScreenVision {
     @Volatile private var stopper: (() -> Unit)? = null
 
     internal fun started(stop: () -> Unit) {
-        stopper = stop
-        running = true
+        // Nayi shuruaat par purana frame kabhi nahi:
+        // band hote samay encode khatam hua frame race
+        // me bach gaya ho toh woh nayi screen bankar
+        // nahi jayega. Saara haal ek hi taale me —
+        // jaanch-aur-likhai ke beech band hona purana
+        // frame wapas nahi rakh payega.
+        synchronized(this) {
+            frameBase64 = null
+            frameAtMs = 0L
+            stopper = stop
+            running = true
+        }
     }
 
     internal fun putFrame(base64: String) {
         // Band hone ke baad khatam hua purana encode frame
         // wapas na rakhe — band matlab frame saaf.
-        if (!running) return
-        frameBase64 = base64
-        frameAtMs = System.currentTimeMillis()
+        synchronized(this) {
+            if (!running) return
+            frameBase64 = base64
+            frameAtMs = System.currentTimeMillis()
+        }
     }
 
     /**
@@ -62,15 +74,19 @@ object ScreenVision {
      * kabhi nahi).
      */
     internal fun clearFrame() {
-        frameBase64 = null
-        frameAtMs = 0L
+        synchronized(this) {
+            frameBase64 = null
+            frameAtMs = 0L
+        }
     }
 
     internal fun stopped() {
-        running = false
-        frameBase64 = null
-        frameAtMs = 0L
-        stopper = null
+        synchronized(this) {
+            running = false
+            frameBase64 = null
+            frameAtMs = 0L
+            stopper = null
+        }
     }
 
     /**
@@ -83,9 +99,8 @@ object ScreenVision {
      * pending bankar encode hota hai). Service band hote
      * hi frame saaf ho jata hai.
      */
-    fun latestFrame(): String? {
-        if (!running) return null
-        return frameBase64
+    fun latestFrame(): String? = synchronized(this) {
+        if (!running) null else frameBase64
     }
 
     /** Frame kitna purana hai (ms), na ho toh -1. */
@@ -407,6 +422,14 @@ class ScreenVisionService : Service() {
         // usse naya aaye toh purana pending band.
         if (now - lastEncodeAt < 250L) {
             synchronized(this) {
+                // Band hona jaanch ke baad ho gaya ho toh
+                // pending me mat rakho — releaseResources
+                // nikal chuka hoga aur image kabhi band
+                // nahi hogi (reader ka buffer latka).
+                if (stopping) {
+                    try { image.close() } catch (ignored: Throwable) {}
+                    return
+                }
                 try { pendingImage?.close() } catch (ignored: Throwable) {}
                 pendingImage = image
             }
@@ -434,6 +457,9 @@ class ScreenVisionService : Service() {
 
     private fun encodeFrame(image: Image) {
         val gen = generation
+        var bitmap: Bitmap? = null
+        var cropped: Bitmap? = null
+        var scaled: Bitmap? = null
         try {
             lastEncodeAt = System.currentTimeMillis()
             val plane = image.planes.firstOrNull() ?: return
@@ -449,26 +475,29 @@ class ScreenVisionService : Service() {
                     .coerceAtLeast(0)
             val bitmapWidth = image.width +
                 if (pixelStride > 0) rowPadding / pixelStride else 0
-            val bitmap = Bitmap.createBitmap(
+            val bmp = Bitmap.createBitmap(
                 bitmapWidth, image.height, Bitmap.Config.ARGB_8888
             )
-            bitmap.copyPixelsFromBuffer(buffer)
-            val cropped = if (bitmapWidth != image.width) {
-                Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+            bitmap = bmp
+            bmp.copyPixelsFromBuffer(buffer)
+            val crop = if (bitmapWidth != image.width) {
+                Bitmap.createBitmap(bmp, 0, 0, image.width, image.height)
             } else {
-                bitmap
+                bmp
             }
+            cropped = crop
             // 640 chauda frame: akshar padhe jate hain, photo
             // halki rehti hai — model tak jaldi pahunchti hai.
-            val scaled = if (cropped.width > 640) {
-                val h = (cropped.height * 640 / cropped.width)
+            val scl = if (crop.width > 640) {
+                val h = (crop.height * 640 / crop.width)
                     .coerceAtLeast(1)
-                Bitmap.createScaledBitmap(cropped, 640, h, true)
+                Bitmap.createScaledBitmap(crop, 640, h, true)
             } else {
-                cropped
+                crop
             }
+            scaled = scl
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 60, out)
+            scl.compress(Bitmap.CompressFormat.JPEG, 60, out)
             if (!stopping && gen == generation) {
                 ScreenVision.putFrame(
                     Base64.encodeToString(
@@ -476,13 +505,19 @@ class ScreenVisionService : Service() {
                     )
                 )
             }
-            if (scaled !== cropped) scaled.recycle()
-            if (cropped !== bitmap) cropped.recycle()
-            bitmap.recycle()
         } catch (ignored: Throwable) {
             // Ek frame bigde toh agla aa jayega — service
             // kabhi nahi giregi.
         } finally {
+            // Galti wale raaste par bhi bitmap band —
+            // pehle recycle sirf safal raaste par tha.
+            try {
+                if (scaled !== cropped) scaled?.recycle()
+            } catch (ignored: Throwable) {}
+            try {
+                if (cropped !== bitmap) cropped?.recycle()
+            } catch (ignored: Throwable) {}
+            try { bitmap?.recycle() } catch (ignored: Throwable) {}
             try { image.close() } catch (ignored: Throwable) {}
         }
     }

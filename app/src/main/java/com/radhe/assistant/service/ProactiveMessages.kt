@@ -739,9 +739,15 @@ object ProactiveMessages {
     }
 
     private fun notify(context: Context, message: String) {
-        com.radhe.assistant.core.NewsStore.add(
-            context, "💬", "Jenna", message, "main"
-        )
+        // Bell fail ho toh shade wali khabar phir bhi
+        // jaye — pehle bell ki galti poori khabar rok
+        // deti thi (message chat me, khabar kahin nahi).
+        try {
+            com.radhe.assistant.core.NewsStore.add(
+                context, "💬", "Jenna", message, "main"
+            )
+        } catch (ignored: Throwable) {
+        }
         try {
             val manager = context.getSystemService(
                 NotificationManager::class.java

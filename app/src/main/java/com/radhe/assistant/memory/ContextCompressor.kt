@@ -48,11 +48,15 @@ object ContextCompressor {
         // 4 x 8k = 32k < 48k).
         val budget = (maxChars - MAX_SUMMARY_CHARS)
             .coerceAtLeast(MAX_SINGLE_CHARS)
-        val minKeep = minOf(MIN_KEEP_RECENT, keepRecent, capped.size)
+        // keepRecent 0 ya usse kam aaye toh taaza hissa
+        // khaali bankar neeche recent.first() par gir
+        // jata tha — kam se kam ek turn hamesha rakho.
+        val keepLimit = keepRecent.coerceAtLeast(1)
+        val minKeep = minOf(MIN_KEEP_RECENT, keepLimit, capped.size)
         var keep = 0
         var keptChars = 0
         for (index in capped.indices.reversed()) {
-            if (keep >= keepRecent) break
+            if (keep >= keepLimit) break
             val length = capped[index].content.length
             if (keep >= minKeep && keptChars + length > budget) break
             keptChars += length
@@ -89,6 +93,11 @@ object ContextCompressor {
                 "toh memory_search se khojo):"
         )
         for (turn in older) {
+            // Saar bhar gaya ho toh bache turns ki line
+            // banana hi bekaar hai (sabse chhoti entry
+            // bhi 10 akshar ki hai) — pehle har bache
+            // turn par poori safai chalti thi.
+            if (MAX_SUMMARY_CHARS - summary.length < 10) break
             val who = if (turn.role == "user") "User" else "Assistant"
             val line = PromptFence.strip(turn.content)
                 .replace(Regex("\\s+"), " ")

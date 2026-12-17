@@ -180,7 +180,17 @@ class DelegateTaskTool(
             val text = StringBuilder()
             val result = streamWithKeyPool(
                 client, snap, snap.model, messages, toolSpecs
-            ) { piece -> text.append(piece) }
+            ) { piece ->
+                // Antim natija 8k akshar hai — lamba
+                // jawab poora memory me mat rakho.
+                if (text.length < MAX_RAW_CHARS) {
+                    text.append(
+                        BoundedRead.takeSafe(
+                            piece, MAX_RAW_CHARS - text.length
+                        )
+                    )
+                }
+            }
             if (result.toolCalls.isEmpty() || round >= MAX_ROUNDS) {
                 // Raw text (mood tag/soch/code-naam) main
                 // model ko nahi — woh usi boli ki nakal
@@ -223,8 +233,17 @@ class DelegateTaskTool(
             messages.add(
                 ChatMessage(
                     role = "assistant",
-                    content = JennaPersona.cleanForChat(
-                        JennaPersona.stripAllMoodTags(result.text)
+                    // Tool ke saath aaya lamba text seema
+                    // me — warna har agle round ke
+                    // context me phir jata tha (main loop
+                    // wala hi jaal).
+                    content = BoundedRead.takeSafe(
+                        JennaPersona.cleanForChat(
+                            JennaPersona.stripAllMoodTags(
+                                result.text
+                            )
+                        ),
+                        MAX_RESULT_CHARS
                     ),
                     toolCalls = result.toolCalls
                 )
@@ -393,6 +412,7 @@ class DelegateTaskTool(
          *  (akshar) — maangon me barabar bant-ta hai. */
         const val MAX_TOOL_ROUND_CHARS = 32_000
         const val MAX_TASK_CHARS = 8_000
+        const val MAX_RAW_CHARS = 64_000
     }
 }
 
@@ -448,7 +468,19 @@ class MakePlanTool(
                     ),
                     emptyList(),
                     fallbackModel = snap.model
-                ) { piece -> text.append(piece) }
+                ) { piece ->
+                    // Yojana antim me 6k akshar par
+                    // kat-ti hai — lamba jawab poora
+                    // memory me mat rakho.
+                    if (text.length < MAX_RAW_CHARS) {
+                        text.append(
+                            BoundedRead.takeSafe(
+                                piece,
+                                MAX_RAW_CHARS - text.length
+                            )
+                        )
+                    }
+                }
                 // Yojana me mood tag/soch/code-naam nahi
                 // jayega (MoA/subagent wala hi jaal) —
                 // pehle woh plan file aur tool natije
@@ -472,7 +504,7 @@ class MakePlanTool(
         return "Yojana taiyaar hai" +
             (if (saved == null) "" else " (rakhi gayi: $saved)") +
             ". User ko dikhao, haan mile tabhi aage badho:\n\n" +
-            plan.take(MAX_PLAN_CHARS)
+            BoundedRead.takeSafe(plan, MAX_PLAN_CHARS)
     }
 
     private fun savePlan(goal: String, plan: String): String? = try {
@@ -528,5 +560,6 @@ class MakePlanTool(
         const val TIMEOUT_MS = 60_000L
         const val MAX_PLAN_CHARS = 6_000
         const val MAX_GOAL_CHARS = 4_000
+        const val MAX_RAW_CHARS = 64_000
     }
 }

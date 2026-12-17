@@ -1,6 +1,7 @@
 package com.radhe.assistant.memory
 
 import android.content.Context
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SecretGuard
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,8 +34,21 @@ class SessionStore(context: Context) {
     suspend fun currentSessionId(): Long? = quietly {
         val chosen = prefs.getLong(KEY_ACTIVE_SESSION, 0L)
         val existing = if (chosen > 0L) dao.sessionById(chosen) else null
-        existing?.id ?: dao.latestSession()?.id
-            ?: dao.insertSession(SessionEntity())
+        if (existing != null) {
+            existing.id
+        } else {
+            // Chuna hua session mit gaya ho ya kabhi
+            // chuna hi na ho: jo session asal me khula
+            // hai wahi chunav me bhi likho — warna
+            // activeSessionId purani/gayab pehchan deta
+            // rehta tha aur agli baar "aakhri session"
+            // beech me badal kar chat dusri baatcheet
+            // me ja sakti thi.
+            val id = dao.latestSession()?.id
+                ?: dao.insertSession(SessionEntity())
+            prefs.edit().putLong(KEY_ACTIVE_SESSION, id).commit()
+            id
+        }
     }
 
     /** Chalu session ki pehchan (bina database chhuye). */
@@ -56,13 +70,19 @@ class SessionStore(context: Context) {
             dao.sessionById(current)?.title.isNullOrBlank()
         val id = if (reusable && current != null) current
             else dao.insertSession(SessionEntity())
-        prefs.edit().putLong(KEY_ACTIVE_SESSION, id).apply()
+        // commit: apply wala chunav process marne par
+        // kho sakta tha, chat purani baatcheet par
+        // wapas chali jati thi.
+        prefs.edit().putLong(KEY_ACTIVE_SESSION, id).commit()
         id
     }
 
     /** Purani baatcheetein, taaza pehle (seema ke andar). */
     suspend fun listSessions(limit: Int = 50): List<SessionEntity> =
-        quietly { dao.allSessions(limit) } ?: emptyList()
+        // Negative limit SQLite me "bina seema" hai —
+        // poori suchi memory me aa jati thi.
+        quietly { dao.allSessions(limit.coerceIn(0, 1_000)) }
+            ?: emptyList()
 
     /** Is baatcheet ko chalu banao. Na mile toh jhooth. */
     suspend fun switchTo(sessionId: Long): Boolean =
@@ -70,7 +90,8 @@ class SessionStore(context: Context) {
             if (dao.sessionById(sessionId) == null) {
                 false
             } else {
-                prefs.edit().putLong(KEY_ACTIVE_SESSION, sessionId).apply()
+                prefs.edit()
+                    .putLong(KEY_ACTIVE_SESSION, sessionId).commit()
                 true
             }
         } ?: false
@@ -87,7 +108,7 @@ class SessionStore(context: Context) {
             // "mit gayi" nahi.
             val removed = dao.deleteSession(sessionId) > 0
             if (prefs.getLong(KEY_ACTIVE_SESSION, 0L) == sessionId) {
-                prefs.edit().remove(KEY_ACTIVE_SESSION).apply()
+                prefs.edit().remove(KEY_ACTIVE_SESSION).commit()
             }
             removed
             }
@@ -99,7 +120,9 @@ class SessionStore(context: Context) {
      */
     suspend fun ensureTitle(sessionId: Long?, firstUserText: String) {
         if (sessionId == null) return
-        val title = autoTitle(firstUserText)
+        // Naam me rahasya-aakar kabhi nahi (bulane wala
+        // saaf karke bhejta hai, yaha bhi pakka).
+        val title = autoTitle(SecretGuard.scrub(firstUserText))
         if (title.isBlank()) return
         quietly { dao.setTitleIfEmpty(sessionId, title) }
     }
@@ -111,10 +134,25 @@ class SessionStore(context: Context) {
      */
     suspend fun renameFromAuto(sessionId: Long?, firstUserText: String, newTitle: String) {
         if (sessionId == null) return
-        val clean = newTitle.replace(Regex("\\s+"), " ").trim()
-            .trim('"', '\'', '.', ':', '-').take(60)
+        val clean = BoundedRead.takeSafe(
+            SecretGuard.scrub(
+                newTitle.replace(Regex("\\s+"), " ").trim()
+                    .trim('"', '\'', '.', ':', '-')
+            ),
+            60
+        )
         if (clean.isBlank()) return
-        quietly { dao.setTitleIfCurrent(sessionId, autoTitle(firstUserText), clean) }
+        // Auto-naam saaf text se bana tha — milan bhi
+        // saaf text se hi hoga, warna rahasya wale
+        // pehle message par naya naam kabhi lagta hi
+        // nahi tha.
+        quietly {
+            dao.setTitleIfCurrent(
+                sessionId,
+                autoTitle(SecretGuard.scrub(firstUserText)),
+                clean
+            )
+        }
     }
 
     companion object {
@@ -144,7 +182,10 @@ class SessionStore(context: Context) {
 
         /** Pehle message se banna wala auto-naam (ek hi jagah). */
         fun autoTitle(firstUserText: String): String =
-            firstUserText.replace(Regex("\\s+"), " ").trim().take(60)
+            BoundedRead.takeSafe(
+                firstUserText.replace(Regex("\\s+"), " ").trim(),
+                60
+            )
     }
 
     /** Ek message mitao. Ho gaya toh sach. */
@@ -153,7 +194,9 @@ class SessionStore(context: Context) {
 
     /** Chalu baatcheet ka naam user ke shabdon me rakho. */
     suspend fun renameCurrentSession(title: String): Boolean {
-        val clean = title.replace(Regex("\\s+"), " ").trim().take(60)
+        val clean = BoundedRead.takeSafe(
+            title.replace(Regex("\\s+"), " ").trim(), 60
+        )
         if (clean.isBlank()) return false
         val id = currentSessionId() ?: return false
         return quietly { dao.renameSession(id, clean) > 0 } ?: false
@@ -205,7 +248,9 @@ class SessionStore(context: Context) {
         val messages = dao.recentMessages(id, 2_000).reversed()
         if (messages.isEmpty()) return@quietly null
         val base = session.title.ifBlank { "Chat" }
-        val title = (base.take(53) + " (copy)").take(60)
+        val title = BoundedRead.takeSafe(
+            BoundedRead.takeSafe(base, 53) + " (copy)", 60
+        )
         val now = System.currentTimeMillis()
         val newId = dao.insertSession(
             SessionEntity(title = title, createdAt = now, updatedAt = now)
@@ -227,7 +272,7 @@ class SessionStore(context: Context) {
             }
             throw error
         }
-        prefs.edit().putLong(KEY_ACTIVE_SESSION, newId).apply()
+        prefs.edit().putLong(KEY_ACTIVE_SESSION, newId).commit()
         newId
     }
 
@@ -246,7 +291,7 @@ class SessionStore(context: Context) {
     ): Boolean {
         if (sessionId == null || content.isBlank()) return false
         val stored = if (content.length > MAX_STORED_CONTENT_CHARS) {
-            content.take(MAX_STORED_CONTENT_CHARS) +
+            BoundedRead.takeSafe(content, MAX_STORED_CONTENT_CHARS) +
                 "\n\n[Note: yeh jawab bahut lamba tha, yaad me " +
                 "shuru ka hissa rakha hai.]"
         } else {
@@ -284,14 +329,18 @@ class SessionStore(context: Context) {
     ): List<MessageEntity> {
         if (sessionId == null) return emptyList()
         return quietly {
-            dao.messagesAfter(sessionId, afterId, limit)
+            dao.messagesAfter(
+                sessionId, afterId, limit.coerceIn(0, 2_000)
+            )
         } ?: emptyList()
     }
 
     /** Session ke taaza message, purane-se-naye kram me. */
     suspend fun recentMessages(sessionId: Long?, limit: Int): List<MessageEntity> {
         if (sessionId == null) return emptyList()
-        val rows = quietly { dao.recentMessages(sessionId, limit) } ?: return emptyList()
+        val rows = quietly {
+            dao.recentMessages(sessionId, limit.coerceIn(0, 2_000))
+        } ?: return emptyList()
         return rows.reversed()
     }
 
@@ -303,7 +352,9 @@ class SessionStore(context: Context) {
     ): List<MessageEntity> {
         if (sessionId == null) return emptyList()
         val rows = quietly {
-            dao.messagesBefore(sessionId, beforeId, limit)
+            dao.messagesBefore(
+                sessionId, beforeId, limit.coerceIn(0, 2_000)
+            )
         } ?: return emptyList()
         return rows.reversed()
     }
@@ -313,17 +364,19 @@ class SessionStore(context: Context) {
      * dono ka natija ek jaisa aakar rakhta hai.
      */
     suspend fun search(query: String, limit: Int = 20): List<MessageEntity> {
+        val safeLimit = limit.coerceIn(0, 200)
         val term = query.trim()
         if (term.isEmpty()) return emptyList()
         if (SessionDb.ftsAvailable == true) {
-            val ftsRows = quietly { searchFts(term, limit) }
+            val ftsRows = quietly { searchFts(term, safeLimit) }
             if (ftsRows != null) return ftsRows
         }
         val escaped = term
             .replace("\\", "\\\\")
             .replace("%", "\\%")
             .replace("_", "\\_")
-        return quietly { dao.searchLike(escaped, limit) } ?: emptyList()
+        return quietly { dao.searchLike(escaped, safeLimit) }
+            ?: emptyList()
     }
 
     /**
@@ -380,8 +433,10 @@ class SessionStore(context: Context) {
                     .put("role", message.role)
                     .put(
                         "content",
-                        SecretGuard.scrub(message.content)
-                            .take(MAX_IMPORT_CONTENT_CHARS)
+                        BoundedRead.takeSafe(
+                            SecretGuard.scrub(message.content),
+                            MAX_IMPORT_CONTENT_CHARS
+                        )
                     )
                     .put("createdAt", message.createdAt)
                 if (message.content.length > MAX_IMPORT_CONTENT_CHARS) {
@@ -469,12 +524,20 @@ class SessionStore(context: Context) {
                 val role = item.optString("role")
                 if (role != "user" && role != "assistant" &&
                     role != "note") continue
-                val content = item.optString("content")
-                if (content.isBlank() ||
-                    content.length > MAX_IMPORT_CONTENT_CHARS
+                val rawContent = item.optString("content")
+                if (rawContent.isBlank() ||
+                    rawContent.length > MAX_IMPORT_CONTENT_CHARS
                 ) {
                     continue
                 }
+                // Bahar ki file se aayi baatcheet me
+                // rahasya-aakar ho toh woh DB me pakka
+                // nahi bachega (export pehle se saaf
+                // karke deta hai, import bhi waisa hi).
+                val content = BoundedRead.takeSafe(
+                    SecretGuard.scrub(rawContent),
+                    MAX_IMPORT_CONTENT_CHARS
+                )
                 val createdAt = item.optLong("createdAt", now)
                     .takeIf { it in 1..now } ?: now
                 clean.add(
@@ -496,8 +559,14 @@ class SessionStore(context: Context) {
             )
             val newId = dao.insertSession(
                 SessionEntity(
-                    title = session.optString("title")
-                        .replace(Regex("\\s+"), " ").trim().take(60),
+                    title = BoundedRead.takeSafe(
+                        SecretGuard.scrub(
+                            session.optString("title")
+                                .replace(Regex("\\s+"), " ")
+                                .trim()
+                        ),
+                        60
+                    ),
                     createdAt = createdAt,
                     updatedAt = updatedAt
                 )

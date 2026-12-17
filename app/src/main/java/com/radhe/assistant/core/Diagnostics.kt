@@ -28,7 +28,12 @@ object Diagnostics {
                     "✓ $label: ${block()}"
                 } catch (error: Throwable) {
                     "✗ $label: fail — " +
-                        PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                        PromptFence.strip(
+                            CrashRecorder.cleanMessage(
+                                error.message
+                                    ?: error.javaClass.simpleName
+                            )
+                        )
                 }
             )
         }
@@ -72,7 +77,9 @@ object Diagnostics {
                 "✓ Baatcheet DB: $shown baatcheet rakhi hain"
             } catch (error: Throwable) {
                 "✗ Baatcheet DB: fail — " +
-                    PromptFence.strip(error.message ?: "")
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(error.message)
+                    )
             }
         )
         check("Yaad") {
@@ -157,6 +164,11 @@ class SelfTestTool(private val context: Context) : Tool {
     override suspend fun run(argsJson: String): String = try {
         Diagnostics.run(context)
     } catch (error: Throwable) {
-        "Jaanch fail hui: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+        "Jaanch fail hui: " +
+            PromptFence.strip(
+                CrashRecorder.cleanMessage(
+                    error.message ?: error.javaClass.simpleName
+                )
+            )
     }
 }

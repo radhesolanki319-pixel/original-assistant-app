@@ -133,6 +133,7 @@ object UrlGuard {
             (a == 198 && (c == 18 || c == 19)) || // 198.18/15
             (a == 198 && c == 51 && b[at + 2] == 100) || // TEST-NET-2
             (a == 203 && c == 0 && b[at + 2] == 113) || // TEST-NET-3
+            a in 224..239 || // 224/4 multicast (ghuse v4 par Java jaanch false)
             a >= 240 // 240/4 rakha hua (broadcast samet)
     }
 

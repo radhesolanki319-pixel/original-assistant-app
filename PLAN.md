@@ -13423,3 +13423,103 @@ baad phir sune, quota/network galti chat me
 saaf boli me aaye key bina. Yeh §257-§283 fix
 agle bade build me jayenge; push/APK main agent
 ki haan se.
+
+## 284. Agent/memory + cron/service/core jaal (2026-12-17 06:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne agent+memory aur
+cron+service+core audit karke pakke bug sabit
+karke theek kiye.
+
+- **Rahasya leak band:** CrashRecorder/
+  SecretGuard ka JSON roop (`"api_key": "…"`)
+  jaal me tha hi nahi — aam-aakar wala rahasya
+  error se chat + crash file me ja sakta tha.
+  Quote jaal + ya29./1///JWT/gh[pousr]_ aakar
+  jode. Diagnostics self-test galti bhi ab
+  cleanMessage se saaf. Restore/import ki
+  yaad, seekh aur baatcheet prompt/DB me
+  jaane se pehle scrub (append rokta tha,
+  restore raasta khula tha).
+- **Session chunav pakka:** fallback session
+  prefs me likha nahi jata tha — chat beech me
+  dusri baatcheet me ja sakti thi; chunav
+  apply() se tha, process marne par kho jata
+  tha. Ab commit() + fallback pakka. Negative
+  limit (SQLite me bina-seema) sab bandhe.
+  FTS trigger aadhe bane hon toh rebuild
+  lazmi (beech ke message khoj se gayab the).
+  Auto-naam milan scrubbed text se (rahasya
+  wale pehle message par naam kabhi lagta
+  nahi tha).
+- **Bojh seema:** tool-round assistant text
+  (8M tak) har agle round context me phir
+  jata tha — 12k kata; aux/MoA/subagent/plan
+  builder 64k cap; saar cooldown ghadi peeche
+  par dinon atka nahi; LearningGraph hits
+  lapet/bhavishya samay/duplicate-id takraav
+  band; MemoryFiles badi restore file par
+  removeNote shuru ka hissa nahi mitayega;
+  SkillStore aadha seed agli list par phir
+  koshish, bade-akshar skill padhi/miti ja
+  sakti hai; kataav har jagah takeSafe.
+- **Service/cron race:** ScreenVision frame
+  taale me (purani screen nayi bankar nahi
+  jayegi), pending image/bitmap leak band;
+  Shizuku anumati fail par callback jawab
+  pakka; cron worker roke toh dohrane wale
+  kaam ka agla alarm phir lagta hai (chain
+  12 ghante mari nahi rehti); NewsStore.add
+  fail par shade khabar/worker nahi rukta;
+  watchdog nishan interrupt par khulta hai;
+  AppLock intezaar reboot ke baad elapsed me
+  bandhta hai; LibraryFiles symlink se
+  backups/ chhupa folder suchi me nahi
+  ghusega; SettingsStore plain-key migration
+  taale me (mitayi key wapas nahi ayegi);
+  UrlGuard IPv6-ghusa multicast band.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 989 classes,
+sirf purani warnings (main agent ne poora tree
+compile karke sabit kiya). Saaf key grep diff
+me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye):
+browser peeche ho toh open saamne laana (user
+faisla, §281), rotation history/configChanges
+(faisla), element-level kharab entry chup
+(jaan-bujh kar pattern), session Room DB kharab
+par Android default handler chup-chaap mita
+sakta hai (design faisla), web/file/browser +
+MCP remote natija bandhi me nahi (bada badlav,
+faisla), cron claim ke baad process maut par
+khabar (design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla), signing
+chaabi public repo (user faisla), screen
+session+overlay (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design), query/fragment wala provider
+pata (faisla), beech-stream quota par backup/
+retry (design), MoA custom model par alternate
+naam sachchai (design), wake onReadyForSpeech
+purana session (sabit nahi), emitClean O(n²)
+(design), cachedSummaryIds seema, waitForTurnIdle
+race (quota takraav, sabit nahi), UrlGuard
+pluginDns localhost/127.0.0.1 (sabit nahi).
+
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — rahasya
+galti chat me na aaye, chat wahi baatcheet me
+rahe jo chuni thi, purani baat khoj me mile,
+dohrane wala cron ruke bina chalta rahe. Yeh
+§257-§284 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

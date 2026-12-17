@@ -182,7 +182,11 @@ object ShizukuControl {
                 timeoutHandler.postDelayed(timeout, 60_000L)
                 Shizuku.requestPermission(REQUEST_CODE)
             } catch (error: Throwable) {
-                clearPending()
+                // Callback ko nakami batao — pehle woh
+                // bina jawab latka reh jata tha.
+                clearPending().forEach { cb ->
+                    try { cb(false) } catch (ignored: Throwable) {}
+                }
                 throw error
             }
             true
