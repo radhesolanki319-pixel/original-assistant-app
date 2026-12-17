@@ -530,7 +530,8 @@ object MuseDoorServer {
         query: String,
         body: String,
         authorization: String,
-        remoteKey: String
+        remoteKey: String,
+        deadlineMs: Long = 0L
     ): Pair<Int, String> {
         // Chaabi har maang par — bina chaabi kuch nahi.
         // Seedha darwaza body se pehle bhi yahi jaanch
@@ -564,7 +565,7 @@ object MuseDoorServer {
             }
             return dispatchAuthed(
                 context, method, path, query, body, remoteKey,
-                epoch
+                epoch, deadlineMs
             )
         } finally {
             gate.release()
@@ -578,7 +579,8 @@ object MuseDoorServer {
         query: String,
         body: String,
         remoteKey: String,
-        epoch: Long
+        epoch: Long,
+        deadlineMs: Long
     ): Pair<Int, String> {
         return when {
             // /status aur / bhi wahi haalat — Muse
@@ -590,7 +592,7 @@ object MuseDoorServer {
                 path == "/muse/health") ->
                 200 to status(context).toString()
             method == "POST" && path == "/muse/music" ->
-                200 to music(context, body).toString()
+                200 to music(context, body, deadlineMs).toString()
             method == "POST" && path == "/muse/open-app" ->
                 200 to openApp(context, body).toString()
             method == "GET" && path == "/muse/notifications" ->
@@ -653,7 +655,11 @@ object MuseDoorServer {
             .put("port", PORT)
     }
 
-    private fun music(context: Context, body: String): JSONObject {
+    private fun music(
+        context: Context,
+        body: String,
+        deadlineMs: Long
+    ): JSONObject {
         val action = try {
             JSONObject(body).optString("action").trim().lowercase()
         } catch (ignored: Throwable) {
@@ -665,7 +671,15 @@ object MuseDoorServer {
         }
         val result = try {
             runBlocking {
-                withTimeoutOrNull(10_000L) {
+                // Band haalat wali play seedhi (jagana +
+                // session/notification/search/accessibility
+                // kadam, har kadam par asal jaanch) 10s se
+                // kahin lambi chal sakti hai — purani 10s
+                // seema baad wale kadam tak pahunchne hi
+                // nahi deti thi. 75s poori seedhi ko jagah
+                // deta hai; safalta pehle mile toh jawab
+                // pehle hi aa jata hai.
+                withTimeoutOrNull(musicBudgetMs(deadlineMs)) {
                     MusicControlTool(context).run(
                         JSONObject().put("action", action).toString()
                     )
@@ -674,7 +688,13 @@ object MuseDoorServer {
         } catch (ignored: Throwable) {
             "Music control nahi chala."
         }
-        return JSONObject().put("ok", true).put("result", result)
+        // ok asal natije se — nakami par bhi ok:true
+        // Muse ko jhootha "ho gaya" bolta tha.
+        val ok = musicOk(action, result)
+        val out = JSONObject().put("ok", ok)
+            .put("result", result)
+        if (!ok) out.put("error", result)
+        return out
     }
 
     private fun openApp(context: Context, body: String): JSONObject {
@@ -698,7 +718,11 @@ object MuseDoorServer {
         } catch (ignored: Throwable) {
             "App nahi khula."
         }
-        return JSONObject().put("ok", true).put("result", result)
+        val ok = result.startsWith("App khol diya:")
+        val out = JSONObject().put("ok", ok)
+            .put("result", result)
+        if (!ok) out.put("error", result)
+        return out
     }
 
     /**
@@ -769,15 +793,13 @@ object MuseDoorServer {
             runBlocking {
                 withTimeoutOrNull(15_000L) {
                     when (action) {
-                        "read" -> JSONObject().put("ok", true)
-                            .put("action", action)
-                            .put("result", service.readScreen())
-                        "tap_text" -> JSONObject().put("ok", true)
-                            .put("action", action)
-                            .put(
-                                "result",
-                                service.tapByText(text.take(200))
-                            )
+                        "read" -> screenResult(
+                            action, service.readScreen()
+                        )
+                        "tap_text" -> screenResult(
+                            action,
+                            service.tapByText(text.take(200))
+                        )
                         "tap_xy" -> {
                             val tapped = service.tapAt(x, y)
                             if (tapped) {
@@ -798,26 +820,18 @@ object MuseDoorServer {
                                 )
                             }
                         }
-                        "type" -> JSONObject().put("ok", true)
-                            .put("action", action)
-                            .put(
-                                "result",
-                                service.typeText(
-                                    text.take(4_000), append
-                                )
+                        "type" -> screenResult(
+                            action,
+                            service.typeText(
+                                text.take(4_000), append
                             )
-                        "scroll" -> JSONObject().put("ok", true)
-                            .put("action", action)
-                            .put(
-                                "result",
-                                service.scrollScreen(forward)
-                            )
-                        else -> JSONObject().put("ok", true)
-                            .put("action", action)
-                            .put(
-                                "result",
-                                service.globalAction(name)
-                            )
+                        )
+                        "scroll" -> screenResult(
+                            action, service.scrollScreen(forward)
+                        )
+                        else -> screenResult(
+                            action, service.globalAction(name)
+                        )
                     }
                 } ?: JSONObject().put("ok", false).put(
                     "error",
@@ -830,6 +844,79 @@ object MuseDoorServer {
             JSONObject().put("ok", false)
                 .put("error", "Screen control nahi chala.")
         }
+    }
+
+    /**
+     * Relay maang ki antim ghadi (expiresAt) paas ho
+     * toh seedhi utni hi chalegi jitna samay bacha hai
+     * (jawab bhejne ke liye 5s chhod kar) — warna Muse
+     * ko fail milne ke baad bhi gaana baj jata tha aur
+     * retry par ulta asar hota tha. Seedha darwaza
+     * (deadline 0) poori 75s seedhi pata hai.
+     */
+    private fun musicBudgetMs(deadlineMs: Long): Long {
+        if (deadlineMs <= 0L) return 75_000L
+        val remaining = deadlineMs - System.currentTimeMillis()
+        return (remaining - 5_000L).coerceIn(1_000L, 75_000L)
+    }
+
+    /**
+     * Music ka ok asal haalat se: play/next/previous
+     * tabhi ok jab jawab asal bajne ka ho (session +
+     * asal gaane ka naam — §335), pause tabhi jab ruka
+     * ho ya baj hi na raha ho, open_lark tabhi jab khula
+     * ho. now_playing padhna hai — jawab mila toh ok,
+     * anumati na ho toh nakami saaf dikhe.
+     */
+    private fun musicOk(action: String, result: String): Boolean =
+        when (action) {
+            "play", "next", "previous" ->
+                result.startsWith("Abhi baj raha hai:")
+            "toggle" ->
+                result.startsWith("Abhi baj raha hai:") ||
+                    result.startsWith("Ruka hua hai:") ||
+                    result.startsWith("Koi gaana baj hi nahi raha")
+            "pause" ->
+                result.startsWith("Ruka hua hai:") ||
+                    result.startsWith("Koi gaana baj hi nahi raha")
+            "open_lark" ->
+                result.startsWith("Lark Player khol diya")
+            "now_playing" ->
+                !result.startsWith(
+                    "Gaane ka naam padhne ke liye"
+                ) &&
+                    result != "Music ka jawab samay par nahi aaya." &&
+                    result != "Music control nahi chala."
+            else -> false
+        }
+
+    /**
+     * Screen ka ok bhi asal natije se — pehle har
+     * jawab ok:true tha, chahe click/type/scroll
+     * nakam hi kyun na hua ho.
+     */
+    private fun screenResult(
+        action: String,
+        result: String
+    ): JSONObject {
+        val ok = when (action) {
+            "read" ->
+                !result.startsWith("Screen padh nahi paya") &&
+                    !result.startsWith("Screen padhne me galti") &&
+                    !result.startsWith("Saamne wali app badal")
+            "tap_text" ->
+                result.endsWith("par click ho gaya.") ||
+                    result.endsWith("par tap ho gaya.")
+            "type" -> result == "Text likh diya gaya."
+            "scroll" -> result.contains("ghum gayi")
+            "global" -> result.endsWith("ho gaya.")
+            else -> false
+        }
+        val out = JSONObject().put("ok", ok)
+            .put("action", action)
+            .put("result", result)
+        if (!ok) out.put("error", result)
+        return out
     }
 
     private fun notifications(context: Context): JSONObject {

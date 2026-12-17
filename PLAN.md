@@ -16659,3 +16659,43 @@ Phone proof tabhi: band haalat se relay play par
 asal awaaz + status me gaane ka naam; awaaz na aaye
 toh jawab imaandar "shuru nahi hua" hi aana chahiye,
 jhootha "baj raha hai" kabhi nahi.
+
+## §337 Darwaza ok imaandar + music seedhi poora samay (2026-12-17 raat, 23:33 run)
+
+v187 (§336) ke baad ka jaal, design/boli/persona achhuta:
+
+- **Music seedhi kat-ti thi:** band haalat wali play
+  seedhi (jagana + session/notification/search/
+  accessibility kadam, har kadam par asal jaanch)
+  10 second se kahin lambi chal sakti hai, par
+  darwaza 10s par kaat deta tha — baad wale kadam
+  pahunchte hi nahi the. Ab 75s, relay maang ki
+  antim ghadi (expiresAt) paas ho toh bacha samay
+  minus jawab-margin hi chalegi — Muse ko fail
+  milne ke baad gaana bajne wala ulta asar band.
+- **ok asal natije se:** music/open-app/screen har
+  jawab pehle ok:true tha, nakami par bhi. Ab play
+  tabhi ok jab asal bajne ka jawab ho, pause tabhi
+  jab ruka/baj-hi-nahi-raha pakka ho, screen
+  click/type/scroll/global asal safalta par hi ok.
+  Gaane ke naam / khoje text me ghusa shabd ok nahi
+  badal sakta (prefix/endsWith jaanch).
+- **Toggle ulta kaam band:** bajta gaana toggle se
+  rokna nakam ho toh pehle play seedhi par gir kar
+  gaana dobara baj jata tha; ab imaandar nakami.
+  Pause nakami bhi "rokne ko kuch pakka nahi" me
+  nahi chhupti.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, JAVA_OPTS -Xmx3g)
+exit 0, error 0, 1235 class. Dusri agent-jaanch me
+mile 2 galat-ok + expiry kinara bhi band kiye.
+git diff --check saaf. Local commit, push/APK nahi
+— v187 abhi user ko gaya hai, yeh agle ek-saath
+build me jayega.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

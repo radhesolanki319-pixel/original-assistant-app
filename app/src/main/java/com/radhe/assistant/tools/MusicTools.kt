@@ -374,6 +374,7 @@ class MusicControlTool(private val context: Context) : Tool {
 
     private suspend fun control(action: String): String {
         val controller = pick(sessions())
+        val wasPlaying = controller?.let { isPlaying(it) } ?: false
         if (controller != null) {
             val done = try {
                 transport(action, controller)
@@ -381,6 +382,16 @@ class MusicControlTool(private val context: Context) : Tool {
                 null
             }
             if (done != null) return done
+            // Rokna tha aur nahi ruka: play seedhi par
+            // girna ulta kaam tha (toggle nakami par gaana
+            // dobara baj jata tha) — imaandar nakami do.
+            if (action == "pause" ||
+                (action == "toggle" && wasPlaying)
+            ) {
+                return "Gaana rok nahi payi — abhi bhi " +
+                    "baj raha ho sakta hai. Ek baar Lark " +
+                    "me rok do, fir main sambhal lungi."
+            }
             // Session mar gaya ya dabav nahi chala — Lark
             // ko jaga kar dobara koshish, fir imaandar jawab.
         }
