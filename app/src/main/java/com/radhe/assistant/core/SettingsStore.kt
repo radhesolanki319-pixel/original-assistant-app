@@ -33,18 +33,31 @@ data class ProviderSnapshot(
     val transcriptionModel: String,
     val videoModel: String,
     /**
-     * Dusra Gemini raasta, sirf is turn ke fallback ke
-     * liye: asal raasta key wala ho aur Google login
-     * laga ho toh login wala, asal login wala ho aur
-     * key (asal ya sirf backup) rakhi ho toh key wala.
-     * Quota/key/login par asal raasta atke toh dusra
-     * apne aap aazmaya jata hai (user order
-     * 2026-12-16). Stored chunav isse kabhi nahi
-     * badalta — fallback sirf turn ka hai. Dusre ke
-     * andar dusra nahi (alternate hamesha null),
+     * Teen dimag ki kataar, sirf is turn ke fallback
+     * ke liye (user order 2026-12-17): pehla dimag
+     * yeh tasveer khud hai (user ka chuna hua), uske
+     * peeche bache hue jude dimag pakke kram me —
+     * Antigravity/Google-login, ChatGPT login, Gemini
+     * key. Quota/key/login par ek raasta atke aur
+     * jawab ka ek akshar bhi na aaya ho toh agla
+     * apne aap aazmaya jata hai, har dimag ek turn me
+     * ek hi baar. Stored chunav isse kabhi nahi
+     * badalta — fallback sirf turn ka hai. Kataar
+     * wale snapshot ke andar kataar khaali rehti hai,
      * chakkar nahi banta.
      */
-    val alternate: ProviderSnapshot? = null
+    val fallbacks: List<ProviderSnapshot> = emptyList(),
+    /** ChatGPT login ki app-pehchan (rahasya nahi) —
+     *  refresh token apiKey khane me aata hai. */
+    val chatGptClientId: String = "",
+    /**
+     * ChatGPT refresh token ghume (server naya de) toh
+     * tijori me pakka karne ka raasta: (purana, naya).
+     * Logout ke baad purana token zinda nahi hoga —
+     * SettingsStore jaanch karke hi likhta hai.
+     */
+    val onChatGptRefreshRotated:
+        ((String, String) -> Unit)? = null
 )
 
 class SettingsStore(context: Context) {
@@ -362,15 +375,25 @@ class SettingsStore(context: Context) {
         val mainModel = model
         val aux = auxModelOrMain()
         // Ek hi tasveer ke liye credential ek-ek baar:
-        // asal key, backup pool, login token.
+        // asal key, backup pool, dono login token.
         val storedKey = apiKey
         val storedBackupKeys = backupApiKeys()
-        val refreshToken = googleRefreshToken()
-        // Dusra raasta sirf tab jab woh asal me setup ho:
-        // key wale par login laga ho, ya login wale par
-        // key (asal ya sirf backup) rakhi ho. Model
-        // Gemini wala hi chalega dusre raaste par —
-        // dusra naam ho toh taiyaar Gemini model,
+        val googleToken = googleRefreshToken()
+        val chatGptToken = chatGptRefreshToken()
+        val chatGptClient = chatGptClientId()
+        // Teen dimag sirf tab kataar me aate hain jab
+        // pehla dimag unhi teen me se ek ho. Dusra
+        // provider (OpenAI-compatible/Anthropic) user ka
+        // apna chunav hai — uski key Gemini key hai ya
+        // nahi, yeh andaaze se maan kar use Google par
+        // bhejna galat pate par key bhejna hoga, aur
+        // ChatGPT/Google login bhi chup-chaap beech me
+        // nahi ghusega.
+        val threeBrains = kind == ProviderKind.GEMINI ||
+            kind == ProviderKind.GOOGLE_LOGIN ||
+            kind == ProviderKind.CHATGPT_LOGIN
+        // Model Gemini wala hi chalega Gemini raaston
+        // par — dusra naam ho toh taiyaar Gemini model,
         // stored model ko haath nahi.
         fun geminiModelOrDefault(raw: String): String =
             if (isGeminiModelName(raw)) {
@@ -378,90 +401,126 @@ class SettingsStore(context: Context) {
             } else {
                 "gemini-2.5-flash"
             }
-        val alternate = when (kind) {
-            ProviderKind.GEMINI -> {
-                if (refreshToken.isBlank()) {
-                    null
-                } else {
-                    ProviderSnapshot(
-                        // GoogleLogin.BASE_URL wahi pata;
-                        // yaha seedha likha hai taaki core
-                        // ka GoogleLogin se chakkar na bane.
-                        url = "https://daily-cloudcode-pa" +
-                            ".googleapis.com",
-                        model = geminiModelOrDefault(mainModel),
-                        apiKey = refreshToken,
-                        kind = ProviderKind.GOOGLE_LOGIN,
-                        backupKeys = emptyList(),
-                        auxModel = geminiModelOrDefault(aux),
-                        moaModels = emptyList(),
-                        imageModel = "",
-                        transcriptionModel = "",
-                        videoModel = ""
-                    )
-                }
+        // ChatGPT model: login ke samay account ki suchi
+        // se chuna naam stored hai; pehla dimag ChatGPT
+        // ho aur stored model wahi ho toh wahi, warna
+        // stored ChatGPT model, woh bhi na ho toh
+        // taiyaar naam.
+        fun chatGptModelOrDefault(): String {
+            val stored = chatGptModel()
+            return when {
+                kind == ProviderKind.CHATGPT_LOGIN &&
+                    mainModel.isNotBlank() &&
+                    !isGeminiModelName(mainModel) ->
+                    com.radhe.assistant.providers.cleanModelName(mainModel)
+                stored.isNotBlank() -> stored
+                else -> "gpt-5.5"
             }
-            ProviderKind.GOOGLE_LOGIN -> {
-                // Key wala dusra raasta asal key se, woh
-                // khaali ho toh pehli backup key se banta
-                // hai, baaki backup pool me rehti hain —
-                // pehle sirf backup rakhi ho toh dusra
-                // raasta banta hi nahi tha: login quota
-                // par backup kabhi ghumti nahi thi, aur
-                // logout ke baad turn bina koshish fail
-                // hota tha jabki backup key rakhi thi.
-                // Sirf is tasveer ka hai, stored asal/
-                // backup key ko haath nahi lagta.
-                val keyRouteKeys = (listOf(storedKey) +
-                    storedBackupKeys)
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                if (keyRouteKeys.isEmpty()) {
-                    null
-                } else {
-                    ProviderSnapshot(
-                        url = "https://generativelanguage" +
-                            ".googleapis.com/v1beta",
-                        model = geminiModelOrDefault(mainModel),
-                        apiKey = keyRouteKeys.first(),
-                        kind = ProviderKind.GEMINI,
-                        backupKeys = keyRouteKeys.drop(1),
-                        auxModel = geminiModelOrDefault(aux),
-                        moaModels = emptyList(),
-                        imageModel = "",
-                        transcriptionModel = "",
-                        videoModel = ""
-                    )
-                }
-            }
-            else -> null
         }
+        // Har dimag ka raasta, sirf tab jab woh asal me
+        // setup ho. Pate seedhe likhe hain taaki core ka
+        // provider clienton se chakkar na bane.
+        fun googleRoute(): ProviderSnapshot? =
+            if (!threeBrains || googleToken.isBlank()) {
+                null
+            } else {
+                ProviderSnapshot(
+                    url = "https://daily-cloudcode-pa" +
+                        ".googleapis.com",
+                    model = geminiModelOrDefault(mainModel),
+                    apiKey = googleToken,
+                    kind = ProviderKind.GOOGLE_LOGIN,
+                    backupKeys = emptyList(),
+                    auxModel = geminiModelOrDefault(aux),
+                    moaModels = emptyList(),
+                    imageModel = "",
+                    transcriptionModel = "",
+                    videoModel = ""
+                )
+            }
+        fun chatGptRoute(): ProviderSnapshot? =
+            if (!threeBrains || chatGptToken.isBlank() ||
+                chatGptClient.isBlank()
+            ) {
+                null
+            } else {
+                ProviderSnapshot(
+                    url = "https://api.openai.com/v1",
+                    model = chatGptModelOrDefault(),
+                    apiKey = chatGptToken,
+                    kind = ProviderKind.CHATGPT_LOGIN,
+                    backupKeys = emptyList(),
+                    auxModel = chatGptModelOrDefault(),
+                    moaModels = emptyList(),
+                    imageModel = "",
+                    transcriptionModel = "",
+                    videoModel = "",
+                    chatGptClientId = chatGptClient,
+                    onChatGptRefreshRotated =
+                        { expected, fresh ->
+                            updateChatGptRefreshToken(
+                                expected, fresh
+                            )
+                        }
+                )
+            }
+        fun geminiKeyRoute(): ProviderSnapshot? {
+            if (!threeBrains) return null
+            // Key wala raasta asal key se, woh khaali ho
+            // toh pehli backup key se banta hai, baaki
+            // backup pool me rehti hain — pehle sirf
+            // backup rakhi ho toh dusra raasta banta hi
+            // nahi tha. Sirf is tasveer ka hai, stored
+            // asal/backup key ko haath nahi lagta.
+            val keyRouteKeys = (listOf(storedKey) +
+                storedBackupKeys)
+                .filter { it.isNotBlank() }
+                .distinct()
+            if (keyRouteKeys.isEmpty()) return null
+            return ProviderSnapshot(
+                url = "https://generativelanguage" +
+                    ".googleapis.com/v1beta",
+                model = geminiModelOrDefault(mainModel),
+                apiKey = keyRouteKeys.first(),
+                kind = ProviderKind.GEMINI,
+                backupKeys = keyRouteKeys.drop(1),
+                auxModel = geminiModelOrDefault(aux),
+                moaModels = emptyList(),
+                imageModel = "",
+                transcriptionModel = "",
+                videoModel = ""
+            )
+        }
+        // Kataar ka pakka kram: pehla user ka chuna
+        // dimag (neeche primary), phir bache hue jude
+        // dimag Antigravity-login, ChatGPT, Gemini key
+        // ke kram me. Har dimag ek hi baar.
+        val routesByKind = listOfNotNull(
+            googleRoute(), chatGptRoute(), geminiKeyRoute()
+        )
+        val fallbacks = routesByKind.filter { it.kind != kind }
         // Asal key khaali ho par backup key rakhi ho toh
         // pehli backup key is tasveer me asal ban kar
-        // chalegi, baaki pool me rahengi — pehle login
-        // setup ho toh §260 wala jaal login ko hi asal
-        // bana deta tha aur backup key us turn me
-        // ghumti hi nahi thi, login na ho toh khaali
-        // asal key par har guard (chat/subagent/MoA/
-        // plan) turn bina koshish rok deta tha jabki
-        // backup key rakhi thi. Login alternate setup
-        // ho toh woh fallback me bacha rehta hai:
-        // backup key quota par atke toh dusra raasta
-        // apne aap aazmaya jayega (§256 wala niyam).
-        // Yeh sirf is tasveer ka hai — stored asal/
-        // backup key, provider aur model achhute
-        // rehte hain, kuch save/reset nahi hota.
-        // Login raaste par yeh nahi lagta: waha backup
-        // key dusre (key wale) raaste ki hai, upar
-        // alternate me ja chuki hai, Google login par
-        // bhejna galat hoga.
+        // chalegi, baaki pool me rahengi — login setup
+        // ho toh bhi backup key us turn me ghumegi, aur
+        // login na ho toh khaali asal key par turn bina
+        // koshish nahi rukega. Login kataar me bacha
+        // rehta hai: backup key quota par atke toh agla
+        // dimag apne aap aazmaya jayega. Yeh sirf is
+        // tasveer ka hai — stored asal/backup key,
+        // provider aur model achhute rehte hain.
+        // Login raaston par yeh nahi lagta: waha backup
+        // key Gemini-key wale raaste ki hai, kataar me
+        // ja chuki hai, login par bhejna galat hoga.
         val primaryKey: String
         val primaryBackupKeys: List<String>
         when {
             kind == ProviderKind.GOOGLE_LOGIN -> {
-                // Login raasta: apiKey khane me refresh
-                // token, sirf GoogleLogin client ke liye.
-                primaryKey = refreshToken
+                primaryKey = googleToken
+                primaryBackupKeys = emptyList()
+            }
+            kind == ProviderKind.CHATGPT_LOGIN -> {
+                primaryKey = chatGptToken
                 primaryBackupKeys = emptyList()
             }
             storedKey.isNotBlank() -> {
@@ -477,32 +536,20 @@ class SettingsStore(context: Context) {
                 primaryBackupKeys = storedBackupKeys
             }
         }
-        // Gemini-jodi (key wala / Google login) par
-        // pata ya model khaali ho toh wahi taiyaar
-        // default is tasveer me bharo jo dusra raasta
-        // pehle se istemal karta hai — pehle khaali
-        // pata/model par neeche wala jaal dusre raaste
-        // ko hi asal bana deta tha aur asal raasta
-        // (backup key samet) us turn me kho jata tha:
-        // login quota par backup key, ya key quota par
-        // login, fallback me bachta hi nahi tha; dusra
-        // raasta setup na ho toh backup key/login
-        // hote hue bhi turn guard par bina koshish
-        // ruk jata tha. Ab asal raasta apne default
-        // pate/model par chalta hai aur dusra raasta
-        // fallback me bacha rehta hai (§256/§261 wala
-        // kram waisa hi). Sirf khaali khana bharta hai
-        // — bhara pata/model user ka chunav hai, use
-        // haath nahi lagta, aur kuch save bhi nahi
-        // hota. Pata khaali par model Gemini wala na
-        // ho toh default pata nahi bharte: woh naam
-        // Google par chalega hi nahi, waha neeche
-        // wala jaal dusre raaste ko asal banayega
-        // jaisa pehle hota tha. Dusre prakar
-        // (OpenAI/Anthropic) par koi default nahi —
-        // unki key ka asal pata/model andaaze se
-        // Google par bhejna galat pate par key
-        // bhejna hoga.
+        // Teen-dimag raaston par pata ya model khaali ho
+        // toh wahi taiyaar default is tasveer me bharo
+        // jo kataar wala raasta istemal karta hai —
+        // warna khaali asal par neeche wala jaal agle
+        // dimag ko hi asal bana deta aur asal raasta
+        // (backup key samet) us turn me kho jata. Sirf
+        // khaali khana bharta hai — bhara pata/model
+        // user ka chunav hai, use haath nahi lagta, aur
+        // kuch save bhi nahi hota. Gemini-jodi par pata
+        // khaali + model Gemini wala na ho toh default
+        // pata nahi bharte: woh naam Google par chalega
+        // hi nahi, waha neeche wala jaal kataar ke pehle
+        // dimag ko asal banayega. Dusre prakar par koi
+        // default nahi.
         val storedUrl = providerUrl
         val primaryUrl = when {
             storedUrl.isNotBlank() -> storedUrl
@@ -516,6 +563,8 @@ class SettingsStore(context: Context) {
                     isGeminiModelName(mainModel)) ->
                 "https://daily-cloudcode-pa" +
                     ".googleapis.com"
+            kind == ProviderKind.CHATGPT_LOGIN ->
+                "https://api.openai.com/v1"
             else -> storedUrl
         }
         val primaryModel = when {
@@ -523,20 +572,22 @@ class SettingsStore(context: Context) {
             kind == ProviderKind.GEMINI ||
                 kind == ProviderKind.GOOGLE_LOGIN ->
                 geminiModelOrDefault(mainModel)
+            kind == ProviderKind.CHATGPT_LOGIN ->
+                chatGptModelOrDefault()
             else -> mainModel
         }
         // Model khaali ho toh chhota (aux) naam bhi
         // khaali rehta tha — peeche wali call khaali
         // naam par jaakar fail hoti thi. Waha bhi
-        // tasveer wala asal model hi jayega.
-        val primaryAux = aux.ifBlank {
-            if (kind == ProviderKind.GEMINI ||
-                kind == ProviderKind.GOOGLE_LOGIN
-            ) {
-                primaryModel
-            } else {
-                aux
-            }
+        // tasveer wala asal model hi jayega. ChatGPT
+        // par aux bhi ChatGPT model hi hoga, Gemini
+        // naam wahan nahi chalega.
+        val primaryAux = when {
+            kind == ProviderKind.CHATGPT_LOGIN ->
+                chatGptModelOrDefault()
+            aux.isNotBlank() -> aux
+            threeBrains -> primaryModel
+            else -> aux
         }
         val primary = ProviderSnapshot(
             url = primaryUrl,
@@ -549,41 +600,53 @@ class SettingsStore(context: Context) {
             imageModel = imageModel.trim(),
             transcriptionModel = transcriptionModel.trim(),
             videoModel = videoModel.trim(),
-            alternate = alternate
+            fallbacks = fallbacks,
+            chatGptClientId = if (
+                kind == ProviderKind.CHATGPT_LOGIN
+            ) {
+                chatGptClient
+            } else {
+                ""
+            },
+            onChatGptRefreshRotated = if (
+                kind == ProviderKind.CHATGPT_LOGIN
+            ) {
+                { expected, fresh ->
+                    updateChatGptRefreshToken(expected, fresh)
+                }
+            } else {
+                null
+            }
         )
         // Asal raasta khaali ho (key nahi / login nahi /
-        // pata-model nahi) par dusra raasta asal me setup
-        // ho toh tasveer me dusra raasta hi asal ban kar
-        // jayega — pehle har guard (chat/subagent/MoA)
-        // khaali asal par ruk jata tha, setup wala dusra
-        // raasta aazmaya hi nahi jata tha, turn bina
-        // koshish fail hota tha. Yeh sirf is tasveer ka
-        // hai: stored provider/model/key achhuta rehta
-        // hai, logout par login wapas nahi hota, key
-        // wala raasta user ka apna setup hai. Dusra
-        // raasta bhi atke toh usi ki wajah aage jati hai
-        // (quota par ulta hint bhi wahi se banta hai).
-        // MoA/tasveer wale naam asal tasveer se saath
-        // jate hain taaki woh kaam khaali na marein.
-        // Backup key asal bani ho toh apiKey khaali
-        // nahi rehti, isliye yeh jaal login ko asal
-        // nahi banata — login fallback me bacha rehta
-        // hai. Pata/model khaali wala hissa ab sirf
-        // tab aata hai jab upar default bharna
-        // surakshit na ho (pata khaali + model Gemini
-        // wala nahi) — tab setup wala dusra raasta
-        // hi asal jayega, jaisa pehle hota tha.
-        if (alternate != null &&
+        // pata-model nahi) par kataar me koi dimag asal
+        // me setup ho toh tasveer me kataar ka pehla
+        // dimag hi asal ban kar jayega, baaki kataar me
+        // bache rahenge — pehle har guard (chat/
+        // subagent/MoA) khaali asal par ruk jata tha,
+        // setup wala dusra raasta aazmaya hi nahi jata
+        // tha. Yeh sirf is tasveer ka hai: stored
+        // provider/model/key achhuta rehta hai, logout
+        // par login wapas nahi hota. MoA/tasveer wale
+        // naam asal tasveer se saath jate hain taaki
+        // woh kaam khaali na marein. Backup key asal
+        // bani ho toh apiKey khaali nahi rehti, isliye
+        // yeh jaal login ko asal nahi banata — login
+        // kataar me bacha rehta hai.
+        if (fallbacks.isNotEmpty() &&
             (primary.url.isBlank() ||
                 primary.model.isBlank() ||
-                primary.apiKey.isBlank())
+                primary.apiKey.isBlank() ||
+                (kind == ProviderKind.CHATGPT_LOGIN &&
+                    chatGptClient.isBlank()))
         ) {
-            alternate.copy(
+            fallbacks.first().copy(
                 moaModels = primary.moaModels,
                 imageModel = primary.imageModel,
                 transcriptionModel =
                     primary.transcriptionModel,
-                videoModel = primary.videoModel
+                videoModel = primary.videoModel,
+                fallbacks = fallbacks.drop(1)
             )
         } else {
             primary
@@ -1738,22 +1801,27 @@ class SettingsStore(context: Context) {
             backupApiKeys().isNotEmpty()
         val geminiPair = kind == ProviderKind.GEMINI ||
             kind == ProviderKind.GOOGLE_LOGIN
+        val threeBrains = geminiPair ||
+            kind == ProviderKind.CHATGPT_LOGIN
         val urlReady = providerUrl.isNotBlank() ||
             (geminiPair &&
-                (model.isBlank() || isGeminiModelName(model)))
-        val modelReady = model.isNotBlank() || geminiPair
+                (model.isBlank() || isGeminiModelName(model))) ||
+            kind == ProviderKind.CHATGPT_LOGIN
+        val modelReady = model.isNotBlank() || threeBrains
         val primaryReady = urlReady && modelReady &&
-            if (kind == ProviderKind.GOOGLE_LOGIN) {
-                googleRefreshToken().isNotBlank()
-            } else {
-                keyReady
+            when (kind) {
+                ProviderKind.GOOGLE_LOGIN ->
+                    googleRefreshToken().isNotBlank()
+                ProviderKind.CHATGPT_LOGIN ->
+                    isChatGptLoggedIn()
+                else -> keyReady
             }
-        return primaryReady || when (kind) {
-            ProviderKind.GEMINI ->
-                googleRefreshToken().isNotBlank()
-            ProviderKind.GOOGLE_LOGIN -> keyReady
-            else -> false
-        }
+        // Asal raasta khaali ho par kataar ka koi dimag
+        // setup ho toh bhi taiyaar hai — tasveer me
+        // kataar ka pehla dimag asal ban kar jata hai.
+        return primaryReady || (threeBrains &&
+            (googleRefreshToken().isNotBlank() ||
+                isChatGptLoggedIn() || keyReady))
     }
 
     /** Google login ka refresh token — sirf tijori me. */
@@ -1844,6 +1912,210 @@ class SettingsStore(context: Context) {
             ok && vault.get(KeyVault.SLOT_GOOGLE_LOGIN).isBlank()
         }
 
+    /** ChatGPT login ka refresh token — sirf tijori me.
+     *  Backup/Drive me kabhi nahi jata: backup settings/
+     *  tijori ko chhuta hi nahi (BackupTools dekho). */
+    fun chatGptRefreshToken(): String =
+        vault.get(KeyVault.SLOT_CHATGPT_LOGIN)
+
+    /** ChatGPT app-pehchan (dynamic registration se mili
+     *  client_id) — rahasya nahi, prefs me rehti hai taaki
+     *  phir login/refresh usi pehchan se ho. */
+    fun chatGptClientId(): String =
+        prefs.getString(KEY_CHATGPT_CLIENT_ID, "") ?: ""
+
+    /** Is phone ki stable pehchan ChatGPT registration
+     *  ke liye (ext_agent_host_id) — ek baar banti hai,
+     *  phir wahi rehti hai. */
+    fun chatGptHostId(): String = synchronized(SHARED_LOCK) {
+        val stored = prefs.getString(KEY_CHATGPT_HOST_ID, "")
+            .orEmpty()
+        if (stored.isNotBlank()) {
+            stored
+        } else {
+            val fresh = "urn:uuid:" +
+                java.util.UUID.randomUUID().toString()
+            prefs.edit()
+                .putString(KEY_CHATGPT_HOST_ID, fresh)
+                .commit()
+            fresh
+        }
+    }
+
+    fun chatGptEmail(): String =
+        prefs.getString(KEY_CHATGPT_EMAIL, "") ?: ""
+
+    /** Login ke samay account ki suchi se chuna model. */
+    fun chatGptModel(): String =
+        prefs.getString(KEY_CHATGPT_MODEL, "") ?: ""
+
+    /** Refresh par identity milan ke liye account pehchan. */
+    fun chatGptSubject(): String =
+        prefs.getString(KEY_CHATGPT_SUBJECT, "") ?: ""
+
+    fun isChatGptLoggedIn(): Boolean =
+        chatGptRefreshToken().isNotBlank() &&
+            chatGptClientId().isNotBlank()
+
+    /**
+     * ChatGPT login pakka karo — sirf user ke login
+     * pura karne par. Refresh token tijori me, baaki
+     * pehchan prefs me. Stored provider/model/key ko
+     * haath nahi lagta: ChatGPT kataar me jud jata hai,
+     * pehla dimag wahi rehta hai jo user ne chuna tha.
+     * Sirf jab pehle kuch stored hi na ho (nayi install)
+     * toh ChatGPT pehla dimag ban jata hai, warna pehla
+     * jawab hi bina dimag ke rukta. Token tijori me
+     * pakka na ho toh kuch nahi badalta.
+     */
+    fun saveChatGptLogin(
+        refreshToken: String,
+        email: String,
+        clientId: String,
+        hostId: String,
+        model: String,
+        subject: String
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            val clean = refreshToken.trim()
+            val cleanClient = clientId.trim()
+            if (clean.isBlank() || cleanClient.isBlank()) {
+                return@synchronized false
+            }
+            val nothingStored = providerUrl.isBlank() &&
+                this.model.isBlank() && apiKey.isBlank() &&
+                backupApiKeys().isEmpty() &&
+                googleRefreshToken().isBlank() &&
+                chatGptRefreshToken().isBlank()
+            val oldToken = vault.get(KeyVault.SLOT_CHATGPT_LOGIN)
+            if (!(vault.put(clean, KeyVault.SLOT_CHATGPT_LOGIN) &&
+                    vault.get(KeyVault.SLOT_CHATGPT_LOGIN) == clean)
+            ) {
+                return@synchronized false
+            }
+            val cleanModel = com.radhe.assistant.providers
+                .cleanModelName(model)
+            val editor = prefs.edit()
+                .putString(
+                    KEY_CHATGPT_CLIENT_ID,
+                    cleanClient.take(256)
+                )
+                .putString(
+                    KEY_CHATGPT_HOST_ID, hostId.trim().take(128)
+                )
+                .putString(
+                    KEY_CHATGPT_EMAIL, email.trim().take(128)
+                )
+                .putString(
+                    KEY_CHATGPT_SUBJECT, subject.trim().take(256)
+                )
+            if (cleanModel.isNotBlank()) {
+                editor.putString(
+                    KEY_CHATGPT_MODEL, cleanModel.take(256)
+                )
+            }
+            if (nothingStored) {
+                editor.putString(
+                    KEY_PROVIDER_URL, "https://api.openai.com/v1"
+                ).putString(
+                    KEY_PROVIDER_KIND,
+                    ProviderKind.CHATGPT_LOGIN.id
+                )
+                if (cleanModel.isNotBlank()) {
+                    editor.putString(KEY_MODEL, cleanModel)
+                }
+            }
+            if (editor.commit()) {
+                true
+            } else {
+                // Prefs pakki nahi hui — purana token
+                // wapas, aadhi haalat nahi bachegi.
+                if (oldToken.isNotBlank()) {
+                    vault.put(oldToken, KeyVault.SLOT_CHATGPT_LOGIN)
+                } else {
+                    vault.clear(KeyVault.SLOT_CHATGPT_LOGIN)
+                }
+                false
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * ChatGPT refresh token ghuma toh tijori me pakka
+     * karo — sirf tab jab tijori me wahi purana token
+     * ho jiski jagah naya aaya hai. Logout ke baad
+     * (khaali) ya dusre account ke login ke baad purani
+     * ghumti call token zinda/badla nahi karegi.
+     */
+    fun updateChatGptRefreshToken(
+        expected: String,
+        fresh: String
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            val clean = fresh.trim()
+            if (clean.isBlank() || expected.isBlank() ||
+                vault.get(KeyVault.SLOT_CHATGPT_LOGIN) !=
+                expected.trim()
+            ) {
+                false
+            } else {
+                vault.put(clean, KeyVault.SLOT_CHATGPT_LOGIN) &&
+                    vault.get(KeyVault.SLOT_CHATGPT_LOGIN) ==
+                    clean
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * ChatGPT ko pehla dimag banao — sirf user ke
+     * dabane par. Provider/pata/model ChatGPT ke ho
+     * jate hain; stored key aur Google login waisi ki
+     * waisi kataar me bachi rehti hain. Login na ho
+     * toh kuch nahi badalta.
+     */
+    fun useChatGptFirst(): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            if (!isChatGptLoggedIn()) {
+                return@synchronized false
+            }
+            val chosen = chatGptModel().ifBlank { "gpt-5.5" }
+            prefs.edit()
+                .putString(
+                    KEY_PROVIDER_URL, "https://api.openai.com/v1"
+                )
+                .putString(
+                    KEY_PROVIDER_KIND,
+                    ProviderKind.CHATGPT_LOGIN.id
+                )
+                .putString(KEY_MODEL, chosen)
+                .commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * ChatGPT logout — sirf user ke dabane par. Token
+     * aur account pehchan mitao; app-pehchan (client/
+     * host) aur model bache rehte hain taaki phir login
+     * usi registration se ho. Provider/model/key waisi
+     * ki waisi (stored chunav apne aap nahi badalta).
+     */
+    fun clearChatGptLogin(): Boolean =
+        synchronized(SHARED_LOCK) {
+            val ok = vault.clear(KeyVault.SLOT_CHATGPT_LOGIN)
+            prefs.edit()
+                .remove(KEY_CHATGPT_EMAIL)
+                .remove(KEY_CHATGPT_SUBJECT)
+                .commit()
+            ok && vault.get(KeyVault.SLOT_CHATGPT_LOGIN)
+                .isBlank()
+        }
+
     /**
      * Kuch bhi pehle se stored hai kya. Koi seed/default nahi hai —
      * provider/model/key sirf user Settings se chunta hai, aur
@@ -1910,6 +2182,14 @@ class SettingsStore(context: Context) {
         private const val KEY_PROVIDER_KIND = "provider_kind"
         private const val KEY_GOOGLE_LOGIN_EMAIL =
             "google_login_email"
+        private const val KEY_CHATGPT_CLIENT_ID =
+            "chatgpt_client_id"
+        private const val KEY_CHATGPT_HOST_ID =
+            "chatgpt_host_id"
+        private const val KEY_CHATGPT_EMAIL = "chatgpt_email"
+        private const val KEY_CHATGPT_MODEL = "chatgpt_model"
+        private const val KEY_CHATGPT_SUBJECT =
+            "chatgpt_subject"
         private const val KEY_TELEGRAM_CHAT = "telegram_chat_id"
         private const val KEY_TELEGRAM_OFFSET = "telegram_offset"
         private const val KEY_TELEGRAM_PAIR = "telegram_pair_code"

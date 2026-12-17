@@ -2332,7 +2332,9 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun geminiState(): String = if (locked()) {
             "{\"provider\":\"\",\"isGemini\":false," +
-                "\"keySet\":false,\"model\":\"\"}"
+                "\"keySet\":false,\"model\":\"\"," +
+                "\"chatGptLoggedIn\":false," +
+                "\"chatGptEmail\":\"\",\"isChatGpt\":false}"
         } else try {
             val settings = AssistantApp.from(this@JennaActivity).settings
             val kind = settings.providerKind()
@@ -2354,11 +2356,23 @@ class JennaActivity : Activity() {
                     settings.isGoogleLoggedIn()
                 )
                 .put("googleEmail", settings.googleLoginEmail())
+                .put(
+                    "chatGptLoggedIn",
+                    settings.isChatGptLoggedIn()
+                )
+                .put("chatGptEmail", settings.chatGptEmail())
+                .put(
+                    "isChatGpt",
+                    kind == com.radhe.assistant.providers
+                        .ProviderKind.CHATGPT_LOGIN
+                )
                 .put("model", settings.model)
                 .toString()
         } catch (ignored: Throwable) {
             "{\"provider\":\"\",\"isGemini\":false," +
-                "\"keySet\":false,\"model\":\"\"}"
+                "\"keySet\":false,\"model\":\"\"," +
+                "\"chatGptLoggedIn\":false," +
+                "\"chatGptEmail\":\"\",\"isChatGpt\":false}"
         }
 
         /**
@@ -2490,6 +2504,81 @@ class JennaActivity : Activity() {
                 com.radhe.assistant.providers.GoogleLogin
                     .clearCaches()
                 ok
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * ChatGPT login shuru karo (teen dimag wala
+         * teesra raasta): browser me ChatGPT login,
+         * natija page ko __jennaChatGptLogin se; token
+         * page ko kabhi nahi jata. Login pura hone par
+         * stored provider/model/key apne aap nahi
+         * badalta — pehla dimag banana alag button se
+         * hai. Tala laga ho toh band.
+         */
+        @JavascriptInterface
+        fun startChatGptLogin(): Boolean {
+            if (locked()) return false
+            return try {
+                val settings =
+                    AssistantApp.from(this@JennaActivity).settings
+                return com.radhe.assistant.providers.ChatGptLogin
+                    .startLogin(
+                        this@JennaActivity, settings
+                    ) { ok, message ->
+                        try {
+                            val quotedOk = if (ok) "true" else "false"
+                            val quotedMsg =
+                                JSONObject.quote(message)
+                            web?.evaluateJavascript(
+                                "window.__jennaChatGptLogin && " +
+                                    "window.__jennaChatGptLogin(" +
+                                    "$quotedOk,$quotedMsg)",
+                                null
+                            )
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * ChatGPT logout — sirf user ke dabane par.
+         * Chal raha login pehle roko, warna woh logout
+         * ke baad khud save hokar login wapas laga
+         * dega. Token mitao, cache saaf.
+         */
+        @JavascriptInterface
+        fun chatGptLogout(): Boolean {
+            if (locked()) return false
+            return try {
+                com.radhe.assistant.providers.ChatGptLogin
+                    .cancelLogin()
+                val ok = AssistantApp.from(this@JennaActivity)
+                    .settings.clearChatGptLogin()
+                com.radhe.assistant.providers.ChatGptLogin
+                    .clearCaches()
+                ok
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * ChatGPT ko pehla dimag banao — sirf user ke
+         * dabane par, login ho tabhi safal hota hai.
+         * Tala laga ho toh band.
+         */
+        @JavascriptInterface
+        fun useChatGptFirst(): Boolean {
+            if (locked()) return false
+            return try {
+                AssistantApp.from(this@JennaActivity)
+                    .settings.useChatGptFirst()
             } catch (ignored: Throwable) {
                 false
             }

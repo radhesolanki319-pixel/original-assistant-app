@@ -1,0 +1,1039 @@
+package com.radhe.assistant.providers
+
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.UsageRecorder
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/**
+ * ChatGPT login wala model client — OpenAI Responses
+ * API (POST /v1/responses) SSE streaming ke saath.
+ * Token [ChatGptLogin] se aata hai; apiKey khane me
+ * refresh token hota hai aur woh sirf ChatGptLogin
+ * chhuta hai.
+ *
+ * Niyam jo Rin namune aur baaki client se seekhe:
+ * - POST hamesha https://api.openai.com/v1/responses
+ *   par — baseUrl editable hai, account token waha
+ *   kabhi nahi jayega.
+ * - Tools "harness" namespace dabbe me jate hain;
+ *   function_call par namespace alag aaye toh galti,
+ *   woh maang chalegi nahi.
+ * - Tool maang sirf response.completed ke terminal
+ *   output se banti hai (wahi authoritative hai);
+ *   stream bina completed band ho toh aadhi maang
+ *   kabhi nahi chalegi.
+ * - Reasoning items (encrypted_content wale) pehli
+ *   tool maang ke responseState me JSON array bankar
+ *   agle round me function_call se pehle wapas jate
+ *   hain — chat/history me kabhi nahi dikhte.
+ * - 401 aaye aur jawab ka ek akshar bhi chat me na
+ *   gaya ho toh forceRefresh karke ek baar dobara;
+ *   text dikh chuka ho toh dohra jawab kabhi nahi,
+ *   kata-note wala bartav (baaki client jaisa).
+ * - Cancellation par network call bhi band hoti hai.
+ * - Galti sandesh me token/key kabhi nahi; wajah ke
+ *   code (subscription_sharing_usage_limit_exceeded
+ *   aadi) saar me bache rehte hain taaki fallback
+ *   pehchan sake.
+ */
+class ChatGptClient(
+    private val clientId: String,
+    private val onRefreshRotated: ((String, String) -> Unit)? = null
+) : ModelClient {
+
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(300, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            // Redirect band: token + baatcheet jis pate
+            // par bheji, wahi jayegi — ghuma kar dusre
+            // host ya http par nahi. 3xx imaandar galti
+            // banega.
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Ek chat turn stream karo. [baseUrl] yaha istemal
+     * nahi hota — pata pakka api.openai.com hai.
+     * [apiKey] refresh token hai. Har text tukda
+     * onDelta se milega. Galti par ModelCallException
+     * — bulane wala Throwable jaal rakhe.
+     */
+    override suspend fun streamChat(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>,
+        onDelta: (String) -> Unit
+    ): ChatResult = withContext(Dispatchers.IO) {
+        val cleanModel = cleanModelName(model)
+            .ifBlank { ChatGptLogin.DEFAULT_MODEL }
+        // Tool naam seema-band saaf bankar jayega;
+        // jawab me wahi saaf naam aayega, use asal
+        // naam par wapas lao taaki agent tool pehchane.
+        val toolNames = linkedMapOf<String, String>()
+        for (tool in tools) {
+            val clean = cleanToolName(tool.name)
+            if (clean !in toolNames) {
+                toolNames[clean] = tool.name
+            }
+        }
+        val body = buildRequestBody(
+            cleanModel, messages, tools, toolNames
+        )
+        // Stream par 401 aaye (access token beech me mar
+        // gaya ho) toh forceRefresh karke EK baar phir
+        // koshish — par sirf tab jab jawab ka koi text
+        // abhi chat me gaya hi na ho, warna dohra jawab
+        // banega. Dusri baar bhi 401 toh
+        // chatgpt-login-expired nishan, taaki Jenna ki
+        // boli me "phir login karo" wali line bane.
+        // Sirf mood tag/soch aaya ho toh woh "jawab
+        // gaya" nahi hai — gate use rokta hai, isliye
+        // 401 par taaza token wali koshish chalegi aur
+        // adhura <think> us koshish ka jawab nahi
+        // niglega (GeminiClient wala jaal).
+        val gate = VisibleDeltaGate(onDelta)
+        var attempt = 0
+        while (true) {
+            try {
+                val accessToken = ChatGptLogin.accessToken(
+                    refreshToken = apiKey,
+                    clientId = clientId,
+                    forceRefresh = attempt > 0,
+                    onRefreshRotated = onRefreshRotated
+                )
+                val request = Request.Builder()
+                    .url(ChatGptLogin.BASE_URL + "/responses")
+                    .header(
+                        "Authorization", "Bearer $accessToken"
+                    )
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .post(body.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                // Har koshish taaza: pichli ka roka
+                // adrishya hissa saaf.
+                gate.resetHeld()
+                val result = executeStream(
+                    request, cleanModel, toolNames
+                ) { piece -> gate.accept(piece) }
+                gate.finish()
+                return@withContext result
+            } catch (error: ModelCallException) {
+                val is401 =
+                    "HTTP 401" in (error.message ?: "")
+                if (!is401) throw error
+                if (attempt == 0 && !gate.forwarded) {
+                    attempt++
+                    continue
+                }
+                throw ModelCallException(
+                    "chatgpt-login-expired: login purana pad gaya"
+                )
+            }
+        }
+        // Yaha tak kabhi nahi pahuncha jata — loop sirf
+        // return ya throw se nikalta hai.
+        @Suppress("UNREACHABLE_CODE")
+        throw ModelCallException(
+            "chatgpt-login-expired: login purana pad gaya"
+        )
+    }
+
+    /** Taiyaar request chalao, jawab stream padho. */
+    private suspend fun executeStream(
+        request: Request,
+        model: String,
+        toolNames: Map<String, String>,
+        onDelta: (String) -> Unit
+    ): ChatResult {
+        val call = http.newCall(request)
+        // Rukna asal me network bhi band kare: blocking
+        // read sirf coroutine cancel se nahi rukta,
+        // warna naya message purane atke turn ke peeche
+        // phas jata hai aur timeout (aux saar) bhi kaam
+        // nahi karta.
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    try { call.cancel() } catch (ignored: Throwable) {}
+                }
+            }
+        return try {
+            call.execute().use { response ->
+                val responseBody = response.body
+                    ?: throw ModelCallException(
+                        "Server ne khaali jawab diya " +
+                            "(HTTP ${response.code})"
+                    )
+                if (!response.isSuccessful) {
+                    val preview = try {
+                        BoundedRead.text(responseBody, 8_192)
+                            .take(4_000)
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                    throw ModelCallException(
+                        httpErrorMessage(
+                            response.code, preview,
+                            response.header("Retry-After")
+                        )
+                    )
+                }
+                readStream(
+                    responseBody, model, toolNames, onDelta
+                )
+            }
+        } catch (error: CancellationException) {
+            call.cancel()
+            throw error
+        } catch (error: ModelCallException) {
+            throw error
+        } catch (error: IOException) {
+            // Cancel par call band hoti hai aur
+            // IOException aata hai — woh network galti
+            // nahi, rukna hai.
+            currentCoroutineContext().ensureActive()
+            throw ModelCallException(
+                "Network galti: " + cleanNetworkError(error)
+            )
+        } finally {
+            try {
+                cancelHandle?.dispose()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    private suspend fun readStream(
+        body: okhttp3.ResponseBody,
+        model: String,
+        toolNames: Map<String, String>,
+        onDelta: (String) -> Unit
+    ): ChatResult {
+        val text = StringBuilder()
+        // Model mana kare toh jawab output_text me nahi,
+        // refusal me aata hai — pehle woh gayab hokar
+        // khaali jawab banta tha.
+        val refusal = StringBuilder()
+        // Beech-stream jama tool tukde: pragati aur
+        // "tool aaya tha" pehchan ke liye. Asal maang
+        // sirf completed ke terminal output se banti
+        // hai, aadhe tukdo se kabhi nahi.
+        val partialCalls = linkedMapOf<String, ToolBuilder>()
+        // output_item.done wale poore item: terminal
+        // output khaali aaye toh yahi authoritative
+        // bante hain (Rin namuna), tukde nahi.
+        val finishedItems = mutableListOf<JsonObject>()
+        var finalCalls: List<ToolCall> = emptyList()
+        var finishReason: String? = null
+        var promptTokens: Int? = null
+        var completionTokens: Int? = null
+        var completed = false
+        // Stream beech me kata / server error aaya toh
+        // tool maang aadhi ho sakti hai — woh kabhi
+        // nahi chalegi.
+        var streamCut = false
+        var serverError: String? = null
+        var streamChars = 0L
+        var streamTruncated = false
+        // Slow-drip jaal: keepalive aata rahe par jawab
+        // na badhe toh stream kata maana jayega (tool
+        // nahi chalega).
+        val stallGuard = StreamStallGuard()
+        val source = SseReassemblingInputStream(
+            body.byteStream().buffered()
+        )
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val line = try {
+                BoundedRead.line(
+                    source, BoundedRead.MAX_STREAM_LINE_BYTES
+                )
+            } catch (error: IOException) {
+                currentCoroutineContext().ensureActive()
+                // Beech me kata stream: jo text aa chuka
+                // hai wohi natija; aadhi tool maang neeche
+                // chhod di jayegi.
+                if (hasVisibleText(text) ||
+                    partialCalls.isNotEmpty()
+                ) {
+                    streamCut = true
+                    break
+                }
+                throw ModelCallException(
+                    "Stream beech me kat gaya: " +
+                        cleanNetworkError(error)
+                )
+            } ?: break
+
+            if (stallGuard.stalled()) {
+                if (hasVisibleText(text) ||
+                    partialCalls.isNotEmpty()
+                ) {
+                    streamCut = true
+                    break
+                }
+                throw ModelCallException(
+                    "Server jawab nahi de raha — stream rok diya gaya"
+                )
+            }
+            streamChars += line.length
+            if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
+                streamTruncated = true
+                break
+            }
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("data:")) continue
+            val data = trimmed.removePrefix("data:").trim()
+            if (data.isEmpty() || data == "[DONE]") continue
+
+            val root = try {
+                json.parseToJsonElement(data) as? JsonObject
+            } catch (ignored: Throwable) {
+                null
+            } ?: continue
+            val type = root["type"].primitiveContent()
+
+            when (type) {
+                "response.output_text.delta" -> {
+                    root["delta"].primitiveContent()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { piece ->
+                            stallGuard.progressed()
+                            text.append(piece)
+                            onDelta(piece)
+                        }
+                }
+                "response.refusal.delta" -> {
+                    root["delta"].primitiveContent()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { piece ->
+                            stallGuard.progressed()
+                            refusal.append(piece)
+                        }
+                }
+                // Soch ka saar chat me nahi dikhayenge —
+                // sirf pragati gin lo taaki lambi soch
+                // stall jaal me na phanse.
+                "response.reasoning_summary_text.delta",
+                "response.reasoning_text.delta" -> {
+                    if (!root["delta"].primitiveContent()
+                            .isNullOrEmpty()
+                    ) {
+                        stallGuard.progressed()
+                    }
+                }
+                "response.output_item.added",
+                "response.output_item.done" -> {
+                    val item = root["item"] as? JsonObject
+                    if (item != null) {
+                        if (type == "response.output_item.done" &&
+                            finishedItems.size < MAX_FINISHED_ITEMS
+                        ) {
+                            finishedItems.add(item)
+                        }
+                        if (item["type"].primitiveContent() ==
+                            "function_call"
+                        ) {
+                            val namespace = item["namespace"]
+                                .primitiveContent()
+                            if (namespace != null &&
+                                namespace != TOOL_NAMESPACE
+                            ) {
+                                // Ajnabi namespace ki maang
+                                // hamari tool nahi hai —
+                                // galti, chalegi nahi.
+                                serverError =
+                                    "unknown tool namespace " +
+                                        "[chatgpt-namespace]"
+                                streamCut = true
+                                break
+                            }
+                            val itemId = item["id"]
+                                .primitiveContent().orEmpty()
+                            val callId = item["call_id"]
+                                .primitiveContent().orEmpty()
+                            val key = itemId.ifBlank { callId }
+                            if (key.isNotBlank() &&
+                                (key in partialCalls ||
+                                    partialCalls.size <
+                                    BoundedRead.MAX_TOOL_CALLS)
+                            ) {
+                                val builder = partialCalls
+                                    .getOrPut(key) {
+                                        ToolBuilder()
+                                    }
+                                if (callId.isNotBlank()) {
+                                    builder.callId = callId
+                                }
+                                item["name"].primitiveContent()
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { builder.name = it }
+                                if (type ==
+                                    "response.output_item.done"
+                                ) {
+                                    // Kuch server arguments
+                                    // tukdo me bhejte hi nahi;
+                                    // poora item hi asal hai.
+                                    val args = argumentsText(
+                                        item["arguments"]
+                                    )
+                                    if (args != null &&
+                                        builder.arguments
+                                            .isEmpty()
+                                    ) {
+                                        builder.arguments
+                                            .append(args)
+                                    }
+                                }
+                                stallGuard.progressed()
+                            }
+                        }
+                    }
+                }
+                "response.function_call_arguments.delta" -> {
+                    val itemId = root["item_id"]
+                        .primitiveContent().orEmpty()
+                    val piece = root["delta"]
+                        .primitiveContent().orEmpty()
+                    if (piece.isNotEmpty()) {
+                        stallGuard.progressed()
+                        partialCalls[itemId]?.arguments
+                            ?.append(piece)
+                    }
+                }
+                "response.function_call_arguments.done" -> {
+                    val itemId = root["item_id"]
+                        .primitiveContent().orEmpty()
+                    val args = argumentsText(root["arguments"])
+                    val builder = partialCalls[itemId]
+                    if (args != null && builder != null) {
+                        builder.arguments.setLength(0)
+                        builder.arguments.append(args)
+                        stallGuard.progressed()
+                    }
+                }
+                "response.completed" -> {
+                    val response = root["response"]
+                        as? JsonObject
+                    val status = response?.get("status")
+                        .primitiveContent()
+                    (response?.get("usage") as? JsonObject)
+                        ?.let { usage ->
+                            usageInt(usage["input_tokens"])
+                                ?.let { promptTokens = it }
+                            usageInt(usage["output_tokens"])
+                                ?.let { completionTokens = it }
+                        }
+                    if (status != null && status != "completed") {
+                        serverError = errorSummary(root)
+                        streamCut = true
+                        break
+                    }
+                    // Terminal output authoritative hai;
+                    // khaali aaye toh output_item.done
+                    // wale poore item (Rin namuna). Aadhe
+                    // tukde kabhi maang nahi bante.
+                    val terminalItems =
+                        (response?.get("output") as? JsonArray)
+                            ?.mapNotNull { it as? JsonObject }
+                            .orEmpty()
+                    val output = terminalItems
+                        .ifEmpty { finishedItems }
+                    val reasoningItems = output.filter { item ->
+                        item["type"].primitiveContent() ==
+                            "reasoning" &&
+                            !item["encrypted_content"]
+                                .primitiveContent()
+                                .isNullOrBlank()
+                    }
+                    // Text tukdo me aaya hi na ho aur
+                    // terminal message me poora ho toh
+                    // wahi jawab hai, khaali bulbula nahi.
+                    if (text.isEmpty()) {
+                        val terminalText = output
+                            .filter { item ->
+                                item["type"]
+                                    .primitiveContent() ==
+                                    "message"
+                            }
+                            .flatMap { item ->
+                                (item["content"] as? JsonArray)
+                                    ?.mapNotNull {
+                                        it as? JsonObject
+                                    }.orEmpty()
+                            }
+                            .filter { part ->
+                                part["type"]
+                                    .primitiveContent() ==
+                                    "output_text"
+                            }
+                            .joinToString("") { part ->
+                                part["text"]
+                                    .primitiveContent().orEmpty()
+                            }
+                        if (terminalText.isNotEmpty()) {
+                            text.append(terminalText)
+                            onDelta(terminalText)
+                        }
+                        if (refusal.isEmpty()) {
+                            output
+                                .filter { item ->
+                                    item["type"]
+                                        .primitiveContent() ==
+                                        "message"
+                                }
+                                .flatMap { item ->
+                                    (item["content"]
+                                        as? JsonArray)
+                                        ?.mapNotNull {
+                                            it as? JsonObject
+                                        }.orEmpty()
+                                }
+                                .filter { part ->
+                                    part["type"]
+                                        .primitiveContent() ==
+                                        "refusal"
+                                }
+                                .forEach { part ->
+                                    refusal.append(
+                                        part["refusal"]
+                                            .primitiveContent()
+                                            .orEmpty()
+                                    )
+                                }
+                        }
+                    }
+                    val calls = mutableListOf<ToolCall>()
+                    var namespaceBad = false
+                    for (item in output) {
+                        if (item["type"].primitiveContent() !=
+                            "function_call"
+                        ) {
+                            continue
+                        }
+                        val namespace = item["namespace"]
+                            .primitiveContent()
+                        if (namespace != null &&
+                            namespace != TOOL_NAMESPACE
+                        ) {
+                            namespaceBad = true
+                            break
+                        }
+                        if (calls.size >=
+                            BoundedRead.MAX_TOOL_CALLS
+                        ) {
+                            continue
+                        }
+                        val serverCallId = item["call_id"]
+                            .primitiveContent()?.trim()
+                            .orEmpty()
+                        val serverName = item["name"]
+                            .primitiveContent()?.trim()
+                            .orEmpty()
+                        if (serverName.isBlank()) continue
+                        val rawArgs = argumentsText(
+                            item["arguments"]
+                        )
+                        val valid = rawArgs != null &&
+                            validToolArgs(
+                                rawArgs.ifBlank { "{}" }
+                            )
+                        calls.add(
+                            ToolCall(
+                                id = serverCallId.ifBlank {
+                                    // Har round index 0 se
+                                    // shuru hota hai — bina
+                                    // unique hisse ke do
+                                    // call_0 takra kar 400
+                                    // dete the.
+                                    "call_${calls.size}_" +
+                                        System.nanoTime()
+                                            .toString(36)
+                                },
+                                name = toolNames[serverName]
+                                    ?: serverName,
+                                // Kharab args history me
+                                // wapas nahi jayenge
+                                // (server 400 de sakta
+                                // hai); maang phir bhi
+                                // rehti hai taaki model ko
+                                // wajah mile.
+                                argumentsJson = if (valid) {
+                                    rawArgs!!.ifBlank { "{}" }
+                                } else {
+                                    "{}"
+                                },
+                                argumentsValid = valid,
+                                idFromServer =
+                                    serverCallId.isNotBlank(),
+                                // Reasoning haalat sirf
+                                // pehli maang par — agle
+                                // round me usi se pehle
+                                // replay hogi, dohra nahi.
+                                responseState = if (
+                                    calls.isEmpty() &&
+                                    reasoningItems.isNotEmpty()
+                                ) {
+                                    JsonArray(reasoningItems)
+                                        .toString()
+                                } else {
+                                    null
+                                }
+                            )
+                        )
+                    }
+                    if (namespaceBad) {
+                        serverError =
+                            "unknown tool namespace " +
+                                "[chatgpt-namespace]"
+                        streamCut = true
+                        break
+                    }
+                    finalCalls = calls.withUniqueIds()
+                    finishReason = if (finalCalls.isEmpty()) {
+                        "stop"
+                    } else {
+                        "tool_calls"
+                    }
+                    completed = true
+                    break
+                }
+                "response.failed", "response.incomplete",
+                "error" -> {
+                    val response = root["response"]
+                        as? JsonObject
+                    (response?.get("usage") as? JsonObject)
+                        ?.let { usage ->
+                            usageInt(usage["input_tokens"])
+                                ?.let { promptTokens = it }
+                            usageInt(usage["output_tokens"])
+                                ?.let { completionTokens = it }
+                        }
+                    val incompleteReason =
+                        (response?.get("incomplete_details")
+                            as? JsonObject)?.get("reason")
+                            .primitiveContent()
+                    if (type == "response.incomplete" &&
+                        incompleteReason == "max_output_tokens"
+                    ) {
+                        // Seema par ruka jawab (length
+                        // wala bartav): tool arguments
+                        // aadhe ho sakte hain, tool chhodo;
+                        // text dikha ho toh kata-note.
+                        finishReason = "length"
+                    } else {
+                        // Wajah ke code saar me bache
+                        // rahenge (usage limit aadi) taaki
+                        // fallback pehchan sake.
+                        serverError = errorSummary(root)
+                        if (finishReason == null) {
+                            finishReason = "error"
+                        }
+                    }
+                    streamCut = true
+                    break
+                }
+                else -> {
+                    // created/in_progress/content_part
+                    // aadi — pragati nahi, jawab bhi nahi.
+                }
+            }
+        }
+
+        if (!completed) streamCut = true
+
+        if (streamTruncated) {
+            // Aadhi tool maang chalana surakshit nahi —
+            // chhodo.
+            finalCalls = emptyList()
+            if (hasVisibleText(text)) {
+                val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
+                text.append(note)
+                onDelta(note)
+            } else {
+                throw ModelCallException(
+                    "Server ka jawab seema se bada tha, rok diya gaya"
+                )
+            }
+        } else if (streamCut) {
+            // Kata stream / server error / length par
+            // ruka jawab: tool maang aadhi ho sakti hai,
+            // chahe JSON galti se sahi aakar ka lage.
+            // Tool chhodo; sirf tool hi aaya tha toh
+            // imaandar galti — bulane wala (koi text
+            // stream nahi hua) dobara koshish/fallback
+            // kar sakta hai.
+            val hadTools = finalCalls.isNotEmpty() ||
+                partialCalls.isNotEmpty()
+            finalCalls = emptyList()
+            if (!hasVisibleText(text)) {
+                serverError?.let {
+                    throw ModelCallException("Server galti: $it")
+                }
+                if (finishReason == "length") {
+                    throw ModelCallException(
+                        "abnormal-finish: jawab beech me ruk gaya"
+                    )
+                }
+                if (hadTools) {
+                    throw ModelCallException(
+                        "Network galti: stream beech me kat gaya, " +
+                            "aadha tool kaam nahi chalaya gaya"
+                    )
+                }
+                throw ModelCallException(
+                    "Network galti: stream beech me kat gaya"
+                )
+            }
+            // Sirf text wala jawab kata ho toh bhi note
+            // lazmi hai — warna aadha jawab pura bankar
+            // chat aur history dono me chala jata tha.
+            val note = if (hadTools) {
+                "\n\n[Jawab beech me kat gaya tha, " +
+                    "isliye aadha kaam nahi chalaya gaya.]"
+            } else {
+                "\n\n[Jawab beech me kat gaya tha — " +
+                    "yeh pura jawab nahi hai.]"
+            }
+            text.append(note)
+            onDelta(note)
+            if (finishReason == null) finishReason = "error"
+        }
+
+        // Mana kiya gaya jawab khaali nahi hai — wajah
+        // wali safety line jayegi.
+        if (refusal.isNotBlank() && !hasVisibleText(text) &&
+            finalCalls.isEmpty()
+        ) {
+            throw ModelCallException(
+                "safety-block: jawab udhar se rok diya gaya"
+            )
+        }
+        if (!hasVisibleText(text) && finalCalls.isEmpty()) {
+            throw ModelCallException(
+                "Server se koi jawab nahi aaya — model ya login jaancho"
+            )
+        }
+
+        return ChatResult(
+            text = text.toString(),
+            toolCalls = finalCalls,
+            finishReason = finishReason,
+            promptTokens = promptTokens,
+            completionTokens = completionTokens
+        ).also {
+            UsageRecorder.record(
+                model, it.promptTokens, it.completionTokens
+            )
+        }
+    }
+
+    /**
+     * Stream ke error event ka saar — sirf message
+     * nahi, wajah ke code bhi
+     * (subscription_sharing_usage_limit_exceeded aadi),
+     * warna quota par fallback andha reh jata tha.
+     * Error dabba root["error"] me, response ke andar,
+     * ya "error" event me seedha upar hota hai.
+     */
+    private fun errorSummary(root: JsonObject): String {
+        val error = (root["error"] as? JsonObject)
+            ?: ((root["response"] as? JsonObject)
+                ?.get("error") as? JsonObject)
+            ?: root.takeIf {
+                it["code"] != null || it["message"] != null
+            }
+        if (error == null) return "koi wajah nahi mili"
+        val wrapped = buildJsonObject { put("error", error) }
+        return ProviderErrorText.extract(wrapped.toString())
+    }
+
+    /**
+     * Tool arguments aam taur par JSON string hota hai,
+     * par kuch server poora object bhej dete hain.
+     * Object ko waisa hi rakho; suchi/ank jaisa ajnabi
+     * aakar aaye toh null — maang invalid nishan ke
+     * saath rahegi, khaali args se galat tool kabhi
+     * nahi chalega.
+     */
+    private fun argumentsText(element: JsonElement?): String? =
+        when (element) {
+            null, is JsonNull -> null
+            is JsonObject -> element.toString()
+            is JsonPrimitive ->
+                if (element.isString) element.contentOrNull
+                else null
+            else -> null
+        }
+
+    /**
+     * Tool arguments poora JSON object hona chahiye.
+     * Kata stream aadha JSON de sakta hai
+     * ({"path":"/x) — woh chalana surakshit nahi.
+     * Khaali arguments = bina-arg tool, woh theek hai.
+     */
+    private fun validToolArgs(args: String): Boolean {
+        if (args.isBlank()) return true
+        return try {
+            json.parseToJsonElement(args) is JsonObject
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Tool naam seema-band saaf: 80 akshar tak, sirf
+     * akshar/ank/_/- (Responses API ka niyam). Asal
+     * naam jawab par wapas milta hai (toolNames naksha).
+     */
+    private fun cleanToolName(raw: String): String {
+        val clean = raw.trim()
+            .map { ch ->
+                if (ch.isLetterOrDigit() || ch == '_' ||
+                    ch == '-'
+                ) {
+                    ch
+                } else {
+                    '_'
+                }
+            }
+            .joinToString("")
+            .take(80)
+        return clean.ifBlank { "tool" }
+    }
+
+    private fun buildRequestBody(
+        model: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>,
+        toolNames: Map<String, String>
+    ): String {
+        val systemText = messages
+            .filter { it.role == "system" }
+            .joinToString("\n\n") { it.content }
+        val root = buildJsonObject {
+            put("model", model)
+            put("stream", true)
+            // Stateless: poori history har baar yahi se
+            // jati hai, server par kuch rakha nahi jata.
+            put("store", false)
+            if (systemText.isNotBlank()) {
+                put("instructions", systemText)
+            }
+            putJsonArray("include") {
+                add(JsonPrimitive("reasoning.encrypted_content"))
+            }
+            putJsonArray("input") {
+                for (message in messages) {
+                    for (item in serializeMessage(message)) {
+                        add(item)
+                    }
+                }
+            }
+            if (tools.isNotEmpty()) {
+                // Saare tool ek "harness" namespace dabbe
+                // me — plan wala raasta yahi aakar maangta
+                // hai (Rin namuna). Dohra saaf naam ek hi
+                // baar jayega, warna server 400 deta hai.
+                putJsonArray("tools") {
+                    addJsonObject {
+                        put("type", "namespace")
+                        put("name", TOOL_NAMESPACE)
+                        put("description", "Jenna tools")
+                        putJsonArray("tools") {
+                            val sent = mutableSetOf<String>()
+                            for (tool in tools) {
+                                val clean =
+                                    cleanToolName(tool.name)
+                                if (toolNames[clean] !=
+                                    tool.name ||
+                                    !sent.add(clean)
+                                ) {
+                                    continue
+                                }
+                                addJsonObject {
+                                    put("type", "function")
+                                    put("name", clean)
+                                    put(
+                                        "description",
+                                        tool.description
+                                    )
+                                    put(
+                                        "parameters",
+                                        objectToolSchema(
+                                            json,
+                                            tool.parametersJson
+                                        )
+                                    )
+                                    put("strict", false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return root.toString()
+    }
+
+    /**
+     * Ek chat message → Responses input item(s).
+     * System instructions me gaya, input me nahi.
+     * Tool maang aur uska natija alag item hain —
+     * wahi aakar server wapas maangta hai.
+     */
+    private fun serializeMessage(
+        message: ChatMessage
+    ): List<JsonObject> = when (message.role) {
+        "system" -> emptyList()
+        "tool" -> buildList {
+            add(buildJsonObject {
+                put("type", "function_call_output")
+                put("call_id", message.toolCallId ?: "")
+                put(
+                    "output",
+                    message.content.ifBlank { "(khaali natija)" }
+                )
+            })
+            if (message.imageBase64 != null) {
+                // Tasveer tool natije ke andar nahi ja
+                // sakti — apna user item bankar jayegi.
+                add(imageMessage(message))
+            }
+        }
+        "assistant" -> buildList {
+            if (message.content.isNotBlank()) {
+                add(buildJsonObject {
+                    put("role", "assistant")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "output_text")
+                            put("text", message.content)
+                        }
+                    }
+                })
+            }
+            for (toolCall in message.toolCalls) {
+                // Reasoning haalat function_call se PEHLE
+                // waisi hi wapas — server use usi maang
+                // se jodta hai. Kharab/ajnabi aakar ho
+                // toh chhod do, maang phir bhi jayegi.
+                toolCall.responseState
+                    ?.let { state ->
+                        try {
+                            (json.parseToJsonElement(state)
+                                as? JsonArray)
+                                ?.mapNotNull {
+                                    it as? JsonObject
+                                }
+                                ?.filter { item ->
+                                    item["type"]
+                                        .primitiveContent() ==
+                                        "reasoning"
+                                }
+                                ?.take(MAX_FINISHED_ITEMS)
+                                ?.forEach { add(it) }
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                add(buildJsonObject {
+                    put("type", "function_call")
+                    put("call_id", toolCall.id)
+                    put("name", cleanToolName(toolCall.name))
+                    put(
+                        "arguments",
+                        toolCall.argumentsJson.ifBlank { "{}" }
+                    )
+                    put("namespace", TOOL_NAMESPACE)
+                })
+            }
+        }
+        else -> listOf(buildJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                if (message.content.isNotBlank() ||
+                    message.imageBase64 == null
+                ) {
+                    addJsonObject {
+                        put("type", "input_text")
+                        put("text", message.content)
+                    }
+                }
+                if (message.imageBase64 != null) {
+                    addJsonObject {
+                        put("type", "input_image")
+                        put(
+                            "image_url",
+                            "data:" + message.imageMime +
+                                ";base64," + message.imageBase64
+                        )
+                    }
+                }
+            }
+        })
+    }
+
+    private fun imageMessage(message: ChatMessage): JsonObject =
+        buildJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "input_image")
+                    put(
+                        "image_url",
+                        "data:" + message.imageMime +
+                            ";base64," + message.imageBase64
+                    )
+                }
+            }
+        }
+
+    private class ToolBuilder {
+        var callId: String = ""
+        var name: String = ""
+        val arguments = StringBuilder()
+    }
+
+    companion object {
+        private const val TOOL_NAMESPACE = "harness"
+        // output_item.done / reasoning replay ki seema —
+        // asal jawab isse kahin chhota hota hai; seema
+        // sirf bina-ruke item bheed rokne ke liye hai.
+        private const val MAX_FINISHED_ITEMS = 64
+        private val JSON_MEDIA_TYPE =
+            "application/json; charset=utf-8".toMediaType()
+    }
+}

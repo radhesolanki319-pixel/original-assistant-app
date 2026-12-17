@@ -70,7 +70,15 @@ data class ToolCall(
      * — agle round me waisa hi wapas bhejna lazmi hai.
      * Apna banaya id server ko kabhi nahi bhejte.
      */
-    val idFromServer: Boolean = false
+    val idFromServer: Boolean = false,
+    /**
+     * ChatGPT Responses ki reasoning haalat (encrypted
+     * reasoning items ka JSON array) — agle round me
+     * function_call se pehle waisa hi wapas bhejna hai.
+     * Dusre provider ise nahi chhute, aur yeh chat/
+     * history me kabhi nahi dikhta.
+     */
+    val responseState: String? = null
 ) {
     /** Kharab-args maang ka tool-natija (model ke liye). */
     fun invalidArgsResult(): String =

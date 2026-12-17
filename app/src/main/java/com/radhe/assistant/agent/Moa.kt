@@ -6,12 +6,9 @@ import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
-import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
-import com.radhe.assistant.providers.GeminiClient
 import com.radhe.assistant.providers.ModelClient
-import com.radhe.assistant.providers.OpenAiClient
-import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
@@ -34,13 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 
 private fun moaClientFor(snap: ProviderSnapshot): ModelClient =
-    when (snap.kind) {
-        ProviderKind.OPENAI_COMPAT -> OpenAiClient()
-        ProviderKind.ANTHROPIC -> AnthropicClient()
-        ProviderKind.GEMINI -> GeminiClient()
-        ProviderKind.GOOGLE_LOGIN ->
-            GeminiClient(loginMode = true)
-    }
+    modelClientFor(snap)
 
 class AskModelsTool(private val settings: SettingsStore) : Tool {
 

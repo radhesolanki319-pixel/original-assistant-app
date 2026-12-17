@@ -3409,6 +3409,35 @@ object JennaPersona {
                     "hai 🥺 Settings me Google Gemini khol " +
                     "kar ek baar phir Login with Google " +
                     "kar do na, phir main jawab dungi 😊"
+            // ChatGPT akela dimag ho aur quota atke —
+            // dusra dimag jodne ka ishara.
+            "quota-brain-hint" in wajah ->
+                "arre, udhar ka quota ruk gaya hai 🥺 " +
+                    "Settings me Google Gemini khol kar " +
+                    "dusra dimag bhi jod lo na — Google " +
+                    "login ya Gemini key — fir quota full " +
+                    "hone par main khud dusre raaste se " +
+                    "jawab dungi 😊"
+            // ChatGPT login purana/plan-access band —
+            // angrezi galti chat me kabhi nahi.
+            "chatgpt-login" in wajah ||
+                "subscription_sharing_invalid_user" in wajah ||
+                "subscription_sharing_user_not_eligible" in wajah ||
+                "subscription_sharing_route_not_supported" in wajah ||
+                "chatpass_v2" in wajah ->
+                "arre, mera ChatGPT login purana pad gaya " +
+                    "hai 🥺 Settings me Google Gemini khol " +
+                    "kar ek baar phir Login with ChatGPT " +
+                    "kar do na, phir main jawab dungi 😊"
+            "subscription_sharing_usage_limit_exceeded" in wajah ->
+                "arre, ChatGPT wala quota ruk gaya hai 🥺 " +
+                    "thodi der ruk kar phir bolo na, ya " +
+                    "Settings me dusra dimag jod lo toh " +
+                    "main khud udhar chali jaungi 😊"
+            "subscription_sharing_unsupported_capability" in wajah ->
+                "arre, yeh wala kaam udhar se nahi ho " +
+                    "raha 🥺 ek baar phir bolo na, dusre " +
+                    "raaste se koshish karungi 😊"
             "malformed-tool-call" in wajah ->
                 "arre, mera ek kaam atak gaya 🥺 wahi baat " +
                     "ek baar phir bolo na, is baar kar dungi"

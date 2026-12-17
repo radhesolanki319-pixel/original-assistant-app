@@ -1,0 +1,1135 @@
+package com.radhe.assistant.providers
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.SettingsStore
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.math.BigInteger
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLEncoder
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.RSAPublicKeySpec
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * ChatGPT login wala model raasta (Rin/AndroidHarness
+ * wala andaaz): API key nahi, user apne ChatGPT account
+ * se login karta hai aur Jenna usi account ke plan wale
+ * model se jawab deti hai.
+ *
+ * Asal jaanch (Rin namuna, 2026-12-17):
+ * - OAuth auth.openai.com par: pehle login par
+ *   client_id "dynamic_agent_client" jata hai aur
+ *   callback asal client_id wapas deta hai (dynamic
+ *   registration); baad ke login par wahi stored
+ *   client_id jata hai aur callback me alag aaye toh
+ *   mana. ext_agent_host_id har baar wahi stable
+ *   urn:uuid (SettingsStore rakhta hai).
+ * - Login: PKCE S256 + state/nonce + loopback
+ *   (127.0.0.1 random port /auth/callback) — browser
+ *   me ChatGPT login, code seedha phone ke andar
+ *   wapas. Refresh token Keystore tijori me
+ *   (SettingsStore), access token sirf yaad me,
+ *   kabhi disk/log/chat/HTML me nahi.
+ * - ID token RS256 JWKS se jaancha jata hai
+ *   (discovery se jwks_uri, sirf auth.openai.com
+ *   host par bharosa), scope me
+ *   chatgpt.tokens.use.direct lazmi hai — na mile
+ *   toh plan wala access nahi mila, save nahi hota.
+ * - Model suchi login ke baad /v1/models se aati hai
+ *   (visibility "list" wala pehla slug); suchi fail
+ *   ya khaali ho toh DEFAULT_MODEL, login phir bhi
+ *   save hota hai.
+ *
+ * Seema sach: yeh ChatGPT plan wala andar ka raasta
+ * hai, public API key wala nahi — OpenAI kabhi bhi
+ * band ya badal sakta hai. Isliye key/Google-login
+ * wale raaste waise hi rakhe hain; yeh login sirf
+ * tab chalta hai jab user khud chune, stored
+ * provider/key kabhi override nahi hota.
+ * Phone par asal login+jawab test baki hai.
+ */
+object ChatGptLogin {
+
+    const val BASE_URL = "https://api.openai.com/v1"
+    const val DEFAULT_MODEL = "gpt-5.5"
+
+    private const val ISSUER = "https://auth.openai.com"
+    private const val AUTHORIZE_URL =
+        "$ISSUER/api/accounts/authorize"
+    private const val TOKEN_URL =
+        "$ISSUER/api/accounts/oauth/token"
+    private const val DISCOVERY_URL =
+        "$ISSUER/.well-known/openid-configuration"
+    private const val DYNAMIC_CLIENT_ID =
+        "dynamic_agent_client"
+    private const val PLAN_SCOPE =
+        "chatgpt.tokens.use.direct"
+    private const val SCOPES =
+        "openid profile email offline_access " +
+            "resource.invoke $PLAN_SCOPE"
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            // Kul seema: yeh saari call chhoti JSON wali
+            // hain (token/discovery/model suchi), stream
+            // nahi. Slow-drip jawab har tukde par
+            // readTimeout taaza karke call bina seema
+            // phansa sakta tha — login thread ke paas
+            // coroutine cancel bhi nahi hai, isliye
+            // loginRunning atka rehta aur onDone kabhi
+            // aata hi nahi tha (GoogleLogin wala jaal).
+            .callTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    private val loginRunning = AtomicBoolean(false)
+
+    // Login peedhi (generation): logout/cancel par badhti
+    // hai. Chal raha login purani peedhi ka ho toh save
+    // kabhi nahi hoga — logout ke baad login khud wapas
+    // nahi lagega. loginStateLock save-jaanch aur cancel
+    // ko ek hi taale me rakhta hai taaki beech ki daud
+    // me save logout ko paar na kar jaye.
+    private val loginGeneration = AtomicLong(0)
+    private val loginStateLock = Any()
+    @Volatile private var loginServer: ServerSocket? = null
+    @Volatile private var loginClientSocket: Socket? = null
+
+    // Access token sirf yaad me (process bhar).
+    // Refresh-token + clientId hash se bandha hai —
+    // dusre account/registration ka cache kabhi nahi
+    // ghumega. cacheLock ke andar hi padho/likho taaki
+    // aadha-badla cache (naya token, purana hash)
+    // kabhi na dikhe.
+    private val cacheLock = Any()
+    private val cacheGeneration = AtomicLong(0)
+    @Volatile private var cachedAccessToken = ""
+    @Volatile private var cachedAccessExpiryMs = 0L
+    @Volatile private var cachedForHash = ""
+
+    // Ek saath kai turn taaza token maangein toh ek hi
+    // refresh call jaye, baaki cache se lein.
+    private val tokenMutex = Mutex()
+
+    /** Cache saaf + peedhi badhao: peeche chal rahi
+     *  purani fetch natija cache me wapas nahi bharegi. */
+    fun clearCaches() {
+        synchronized(cacheLock) {
+            cacheGeneration.incrementAndGet()
+            cachedAccessToken = ""
+            cachedAccessExpiryMs = 0L
+            cachedForHash = ""
+        }
+    }
+
+    /**
+     * Chal raha login roko (logout ke samay, stored
+     * token mitane se PEHLE bulao): peedhi badhao aur
+     * loopback socket band karo taaki intezaar turant
+     * toote. Uske baad woh login save nahi kar payega
+     * aur uska onDone bhi nahi aayega.
+     */
+    fun cancelLogin() {
+        synchronized(loginStateLock) {
+            loginGeneration.incrementAndGet()
+        }
+        try { loginServer?.close() } catch (ignored: Throwable) {}
+        try {
+            loginClientSocket?.close()
+        } catch (ignored: Throwable) {}
+    }
+
+    /** User ne browser me login mana kar diya. */
+    private class LoginDeniedException : Exception()
+
+    /**
+     * Login shuru karo: loopback server khada karke
+     * browser me ChatGPT login kholo. Natija [onDone]
+     * se UI thread par — (safal, Jenna-boli wala
+     * sandesh). Har galti yahi pakdi jati hai, app
+     * band nahi hoga. Pehle se login chal raha ho toh
+     * false laut-ta hai (onDone phir bhi UI thread se
+     * aayega) — bulane wala "browser me login karo"
+     * wala jhootha sandesh na dikhaye. Cancel (logout)
+     * hue login ka onDone nahi aata, logout ka apna
+     * sandesh hi sach hai.
+     */
+    fun startLogin(
+        activity: Activity,
+        settings: SettingsStore,
+        onDone: (Boolean, String) -> Unit
+    ): Boolean {
+        if (!loginRunning.compareAndSet(false, true)) {
+            finish(activity, onDone, false,
+                "Login pehle se chal raha hai, ek minute ruko na 🥺")
+            return false
+        }
+        val generation = loginGeneration.get()
+        try {
+            val storedClientId = settings.chatGptClientId()
+                .trim()
+            // Stored pehchan na ho (ya galti se dynamic
+            // wala naam hi stored ho) toh dynamic
+            // registration: callback asal client_id dega.
+            val dynamic = storedClientId.isBlank() ||
+                storedClientId == DYNAMIC_CLIENT_ID
+            val hostId = settings.chatGptHostId().trim()
+                .ifBlank { "urn:uuid:" + UUID.randomUUID() }
+            val verifier = randomToken(32)
+            val state = randomToken(32)
+            val nonce = randomToken(32)
+            val challenge = pkceChallenge(verifier)
+            Thread {
+                var server: ServerSocket? = null
+                var ok = false
+                var message =
+                    "Login nahi ho paya 🥺 ek baar phir try karo na"
+                val browserFailed = AtomicBoolean(false)
+                try {
+                    // Random port: dusri app pehle se kisi
+                    // pakke port par baithi ho toh login
+                    // wahi nahi marega.
+                    server = ServerSocket(
+                        0, 4,
+                        InetAddress.getByName("127.0.0.1")
+                    )
+                    loginServer = server
+                    if (generation != loginGeneration.get()) {
+                        throw IllegalStateException(
+                            "login-cancelled"
+                        )
+                    }
+                    val redirectUri = "http://127.0.0.1:" +
+                        server.localPort + "/auth/callback"
+                    val authUrl = AUTHORIZE_URL +
+                        "?client_id=" + enc(
+                            if (dynamic) {
+                                DYNAMIC_CLIENT_ID
+                            } else {
+                                storedClientId
+                            }
+                        ) +
+                        // Agent ka naam sirf dynamic
+                        // registration par — stored pehchan
+                        // par server use pehle se janta hai.
+                        (if (dynamic) {
+                            "&agent_name_hint=" + enc("Jenna")
+                        } else {
+                            ""
+                        }) +
+                        "&ext_agent_host_id=" + enc(hostId) +
+                        "&response_type=code" +
+                        "&redirect_uri=" + enc(redirectUri) +
+                        "&scope=" + enc(SCOPES) +
+                        "&resource=" + enc(BASE_URL) +
+                        "&state=" + enc(state) +
+                        "&nonce=" + enc(nonce) +
+                        "&code_challenge_method=S256" +
+                        "&code_challenge=" + enc(challenge)
+                    // Browser server khada hone ke BAAD hi
+                    // khulega — pehle khul jaye toh callback
+                    // sunne wala hi na ho aur code kho jaye.
+                    activity.runOnUiThread {
+                        if (generation !=
+                            loginGeneration.get()
+                        ) {
+                            return@runOnUiThread
+                        }
+                        try {
+                            activity.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse(authUrl)
+                                )
+                            )
+                        } catch (ignored: Throwable) {
+                            // Browser na khule toh 180 second
+                            // intezaar nahi — loopback band
+                            // karke turant imaandar galti do.
+                            browserFailed.set(true)
+                            try {
+                                server.close()
+                            } catch (ignored2: Throwable) {
+                            }
+                        }
+                    }
+                    val callback = awaitCallback(
+                        server, state, generation
+                    )
+                    if (generation != loginGeneration.get()) {
+                        throw IllegalStateException(
+                            "login-cancelled"
+                        )
+                    }
+                    // Asal client_id: dynamic par callback
+                    // wala hi registration hai; stored ho
+                    // toh callback me wahi aana chahiye,
+                    // alag aaye toh mana (dusri pehchan ka
+                    // token stored pehchan par nahi lagega).
+                    val callbackClientId = callback.second
+                        .trim()
+                    val clientId = if (dynamic) {
+                        if (callbackClientId.isBlank() ||
+                            callbackClientId ==
+                            DYNAMIC_CLIENT_ID
+                        ) {
+                            throw IllegalStateException(
+                                "login-client-missing"
+                            )
+                        }
+                        callbackClientId
+                    } else {
+                        if (callbackClientId.isNotBlank() &&
+                            callbackClientId != storedClientId
+                        ) {
+                            throw IllegalStateException(
+                                "login-client-mismatch"
+                            )
+                        }
+                        storedClientId
+                    }
+                    val grant = runBlocking {
+                        val root = tokenPost(
+                            "grant_type" to
+                                "authorization_code",
+                            "client_id" to clientId,
+                            "code" to callback.first,
+                            "code_verifier" to verifier,
+                            "redirect_uri" to redirectUri,
+                            "resource" to BASE_URL
+                        )
+                        validateGrant(
+                            root = root,
+                            clientId = clientId,
+                            nonce = nonce,
+                            requireIdToken = true,
+                            requirePlanScope = true,
+                            expectedSubject = ""
+                        )
+                    }
+                    val refresh = grant.refreshToken
+                    if (refresh.isNullOrBlank()) {
+                        throw IllegalStateException(
+                            "login-token"
+                        )
+                    }
+                    val identity = grant.identity
+                        ?: throw IllegalStateException(
+                            "login-token"
+                        )
+                    // Model suchi fail/khaali ho toh bhi
+                    // login save hoga — pehla model ya
+                    // DEFAULT_MODEL, jo mile.
+                    val model = runBlocking {
+                        fetchFirstModel(grant.accessToken)
+                    } ?: DEFAULT_MODEL
+                    // Save aur cancel ek hi taale me:
+                    // cancel pehle aaya ho toh save nahi,
+                    // save pehle ho toh logout uske baad
+                    // stored token mita dega.
+                    var saveCancelled = false
+                    val saved = synchronized(loginStateLock) {
+                        if (generation !=
+                            loginGeneration.get()
+                        ) {
+                            saveCancelled = true
+                            false
+                        } else {
+                            settings.saveChatGptLogin(
+                                refreshToken = refresh,
+                                email = identity.email,
+                                clientId = clientId,
+                                hostId = hostId,
+                                model = model,
+                                subject = identity.subject
+                            )
+                        }
+                    }
+                    if (saveCancelled) {
+                        throw IllegalStateException(
+                            "login-cancelled"
+                        )
+                    }
+                    if (!saved) {
+                        message = "Login ho gaya par save " +
+                            "nahi hua 🥺 ek baar phir try karo na"
+                    } else {
+                        synchronized(loginStateLock) {
+                            if (generation ==
+                                loginGeneration.get()
+                            ) {
+                                clearCaches()
+                                cacheAccess(
+                                    refresh, clientId,
+                                    grant.accessToken,
+                                    grant.expiresInSeconds,
+                                    cacheGeneration.get()
+                                )
+                            }
+                        }
+                        ok = true
+                        message = "Ho gaya 😊 ChatGPT login " +
+                            "lag gaya, ab usi se jawab dungi"
+                    }
+                } catch (error: Throwable) {
+                    if (generation == loginGeneration.get()) {
+                        message = when {
+                            browserFailed.get() ->
+                                "Browser nahi khula 🥺 " +
+                                    "ek baar phir try karo na"
+                            error is LoginDeniedException ->
+                                "Koi baat nahi 🥺 login mana " +
+                                    "kar diya gaya, jab man " +
+                                    "kare phir try kar lena"
+                            error is ModelCallException &&
+                                (error.message ?: "")
+                                    .startsWith("chatgpt-plan") ->
+                                "Login ho gaya par tumhare " +
+                                    "plan se yaha jawab wala " +
+                                    "access nahi mila 🥺 " +
+                                    "ChatGPT plan jaanch kar " +
+                                    "phir try karo na"
+                            error.message == "login-timeout" ->
+                                "Login ka samay khatm ho " +
+                                    "gaya 🥺 ek baar phir " +
+                                    "try karo na"
+                            else -> message
+                        }
+                    }
+                }
+                try { server?.close() } catch (ignored: Throwable) {}
+                if (loginServer === server) loginServer = null
+                // loginRunning pehle saaf, phir callback —
+                // callback se turant phir login dabaye toh
+                // "pehle se chal raha hai" jhooth na mile.
+                loginRunning.set(false)
+                if (generation == loginGeneration.get()) {
+                    finish(activity, onDone, ok, message)
+                }
+            }.apply { isDaemon = true }.start()
+            return true
+        } catch (error: Throwable) {
+            loginRunning.set(false)
+            finish(activity, onDone, false,
+                "Login nahi ho paya 🥺 ek baar phir try karo na")
+            return false
+        }
+    }
+
+    private fun finish(
+        activity: Activity,
+        onDone: (Boolean, String) -> Unit,
+        ok: Boolean,
+        message: String
+    ) {
+        try {
+            activity.runOnUiThread { onDone(ok, message) }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Ek judav par kachra zyada aaya — woh judav chhodo,
+     *  asal callback ka intezaar jaari rakho. */
+    private class LoginJunkException : Exception()
+
+    /** Loopback par ChatGPT ka code pakdo; state jaancho.
+     *  Ek hi accept par rukna nahi: login khidki me koi
+     *  dusri local app pehle jud kar kachra bhej de toh
+     *  asal callback bhi mar jata tha. State na mile toh
+     *  woh judav chhod kar deadline tak agla intezaar;
+     *  line seema-band, ek judav par kul padhai bhi
+     *  seema-band (bina-seema kachra yaad/waqt kha sakta
+     *  tha). State+PKCE jaal waisa hi — nakli code kabhi
+     *  kaam ka nahi banta.
+     *  Lautta hai (code, callback wala client_id). */
+    private fun awaitCallback(
+        server: ServerSocket,
+        expectedState: String,
+        generation: Long
+    ): Pair<String, String> {
+        val deadline = System.currentTimeMillis() + 180_000L
+        while (true) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) {
+                throw IllegalStateException("login-timeout")
+            }
+            server.soTimeout = remaining.coerceAtMost(180_000L)
+                .toInt().coerceAtLeast(1)
+            val socket = server.accept()
+            loginClientSocket = socket
+            try {
+                if (generation != loginGeneration.get()) {
+                    throw IllegalStateException("login-cancelled")
+                }
+                val readRemaining =
+                    deadline - System.currentTimeMillis()
+                if (readRemaining <= 0) {
+                    throw IllegalStateException("login-timeout")
+                }
+                socket.soTimeout = minOf(30_000L, readRemaining)
+                    .toInt().coerceAtLeast(1)
+                val reader = BufferedReader(
+                    InputStreamReader(socket.getInputStream())
+                )
+                // Ek judav par kul ~64KB se zyada padhai
+                // nahi — asal browser header isse bohot
+                // chhota hota hai.
+                val budget = intArrayOf(0)
+                val requestLine: String
+                try {
+                    requestLine = readLineCapped(
+                        reader, 8_192, deadline, budget
+                    ).orEmpty()
+                    var guard = 0
+                    while (guard++ < 50) {
+                        val line = readLineCapped(
+                            reader, 8_192, deadline, budget
+                        ) ?: break
+                        if (line.isEmpty()) break
+                    }
+                } catch (junk: LoginJunkException) {
+                    continue
+                }
+                val parts = requestLine.split(' ')
+                val target = parts.getOrNull(1).orEmpty()
+                val uri = Uri.parse("http://127.0.0.1$target")
+                if (parts.getOrNull(0) != "GET" ||
+                    uri.path != "/auth/callback"
+                ) {
+                    // Kachra/nakli judav — asal callback
+                    // ka intezaar jaari rakho.
+                    continue
+                }
+                // Ek hi state/code/client_id aana chahiye;
+                // dohre khane wala callback bharosemand
+                // nahi, woh bhi kachra hi maano.
+                val states = uri.getQueryParameters("state")
+                val codes = uri.getQueryParameters("code")
+                val clients = uri.getQueryParameters("client_id")
+                val state = states.firstOrNull().orEmpty()
+                if (states.size != 1 ||
+                    !MessageDigest.isEqual(
+                        state.toByteArray(Charsets.UTF_8),
+                        expectedState.toByteArray(
+                            Charsets.UTF_8
+                        )
+                    ) ||
+                    codes.size > 1 || clients.size > 1
+                ) {
+                    continue
+                }
+                val error = uri.getQueryParameter("error")
+                    .orEmpty()
+                val code = codes.firstOrNull().orEmpty()
+                val ok = error.isEmpty() && code.isNotBlank()
+                val page = if (ok) {
+                    "<html><body style=\"font-family:sans-serif;" +
+                        "text-align:center;padding:40px\">" +
+                        "<h2>Ho gaya 😊</h2><p>Jenna par wapas " +
+                        "jao, login lag gaya hai.</p></body></html>"
+                } else {
+                    "<html><body style=\"font-family:sans-serif;" +
+                        "text-align:center;padding:40px\">" +
+                        "<h2>Login nahi hua 🥺</h2><p>Jenna par " +
+                        "wapas jaakar phir try karo.</p></body></html>"
+                }
+                val bytes = page.toByteArray(Charsets.UTF_8)
+                val out = socket.getOutputStream()
+                out.write(
+                    ("HTTP/1.1 200 OK\r\nContent-Type: " +
+                        "text/html; charset=utf-8\r\n" +
+                        "Content-Length: ${bytes.size}\r\n" +
+                        "Cache-Control: no-store\r\n" +
+                        "Referrer-Policy: no-referrer\r\n" +
+                        "Connection: close\r\n\r\n")
+                        .toByteArray(Charsets.UTF_8)
+                )
+                out.write(bytes)
+                out.flush()
+                if (error == "access_denied") {
+                    throw LoginDeniedException()
+                }
+                if (!ok) {
+                    throw IllegalStateException("login-code")
+                }
+                return code to clients.firstOrNull().orEmpty()
+            } finally {
+                try { socket.close() } catch (ignored: Throwable) {}
+                if (loginClientSocket === socket) {
+                    loginClientSocket = null
+                }
+            }
+        }
+    }
+
+    /** Seema-band line: seema paar par baaki line padh
+     *  kar chhod do, yaad me sirf seema tak rakho. Kul
+     *  padhai [budget] se ~64KB bandhi hai aur padhte
+     *  hue deadline bhi jaanchi jati hai — dheere-dheere
+     *  kachra bhejne wala judav login ko deadline se
+     *  aage nahi kheench sakta. */
+    private fun readLineCapped(
+        reader: BufferedReader,
+        cap: Int,
+        deadline: Long,
+        budget: IntArray
+    ): String? {
+        val builder = StringBuilder()
+        while (true) {
+            val ch = reader.read()
+            if (ch < 0) {
+                return if (builder.isEmpty()) null
+                else builder.toString()
+            }
+            budget[0]++
+            if (budget[0] > 65_536) throw LoginJunkException()
+            if (budget[0] % 64 == 0 &&
+                System.currentTimeMillis() > deadline
+            ) {
+                throw IllegalStateException("login-timeout")
+            }
+            if (ch == '\n'.code) {
+                return builder.toString().trimEnd('\r')
+            }
+            if (ch != '\r'.code && builder.length < cap) {
+                builder.append(ch.toChar())
+            }
+        }
+    }
+
+    private data class Identity(
+        val subject: String,
+        val email: String
+    )
+
+    private data class TokenGrant(
+        val accessToken: String,
+        val refreshToken: String?,
+        val expiresInSeconds: Long,
+        val identity: Identity?
+    )
+
+    /**
+     * Token jawab ki poori jaanch — login aur refresh
+     * dono par ek hi jaal: token_type Bearer, access
+     * token maujud, expires_in seema ke andar, plan
+     * scope (login par lazmi; refresh par scope aaya
+     * ho toh usme plan hona chahiye, na aaya ho toh
+     * purana grant hi chalta hai), aur ID token aaya
+     * ho toh RS256 JWKS jaanch ke saath pehchan.
+     * Galti sandesh me token kabhi nahi — sirf nishan
+     * wala chhota saar, Jenna ki boli upar banti hai.
+     */
+    private suspend fun validateGrant(
+        root: JsonObject,
+        clientId: String,
+        nonce: String?,
+        requireIdToken: Boolean,
+        requirePlanScope: Boolean,
+        expectedSubject: String
+    ): TokenGrant {
+        val tokenType = root["token_type"].primitiveContent()
+        if (!tokenType.equals("Bearer", ignoreCase = true)) {
+            throw ModelCallException(
+                "chatgpt-login-invalid: login ka jawab " +
+                    "sahi nahi aaya"
+            )
+        }
+        val access = root["access_token"].primitiveContent()
+            ?.trim().orEmpty()
+        if (access.isBlank()) {
+            throw ModelCallException(
+                "chatgpt-login-invalid: login ka jawab " +
+                    "sahi nahi aaya"
+            )
+        }
+        val expiresIn = (root["expires_in"] as? JsonPrimitive)
+            ?.longOrNull
+        if (expiresIn == null || expiresIn !in 1..86_400) {
+            throw ModelCallException(
+                "chatgpt-login-invalid: login ka jawab " +
+                    "sahi nahi aaya"
+            )
+        }
+        val scopeText = root["scope"].primitiveContent()
+        val scopes = scopeText?.split(Regex("\\s+"))
+            ?.filter { it.isNotBlank() }?.toSet()
+        if (requirePlanScope || scopes != null) {
+            if (scopes == null || PLAN_SCOPE !in scopes) {
+                throw ModelCallException(
+                    "chatgpt-plan: plan wala access " +
+                        "nahi mila"
+                )
+            }
+        }
+        val idToken = root["id_token"].primitiveContent()
+            ?.trim().orEmpty()
+        val identity = when {
+            idToken.isNotBlank() -> validateIdToken(
+                idToken, clientId, nonce
+            )
+            requireIdToken -> throw ModelCallException(
+                "chatgpt-login-invalid: pehchan jaanch " +
+                    "nahi hui"
+            )
+            else -> null
+        }
+        if (identity != null &&
+            expectedSubject.isNotBlank() &&
+            identity.subject != expectedSubject
+        ) {
+            // Refresh par dusre account ki pehchan —
+            // stored login se milan nahi, woh login
+            // purana/mara hi maano.
+            throw ModelCallException(
+                "chatgpt-login-expired: login purana " +
+                    "pad gaya"
+            )
+        }
+        return TokenGrant(
+            accessToken = access,
+            refreshToken = root["refresh_token"]
+                .primitiveContent()?.trim()
+                ?.takeIf { it.isNotBlank() },
+            expiresInSeconds = expiresIn,
+            identity = identity
+        )
+    }
+
+    /**
+     * ID token ki RS256 jaanch: discovery se issuer
+     * pakka aur jwks_uri sirf https://auth.openai.com
+     * host par; phir kid wali RSA chaabi se signature,
+     * iss, aud/azp, exp, nbf, nonce, sub, email.
+     * Koi bhi jaanch fail toh pehchan nahi mani jayegi.
+     */
+    private suspend fun validateIdToken(
+        token: String,
+        clientId: String,
+        nonce: String?
+    ): Identity {
+        fun invalid(): Nothing = throw ModelCallException(
+            "chatgpt-login-invalid: pehchan jaanch nahi hui"
+        )
+        val discovery = getJson(DISCOVERY_URL)
+        if (discovery["issuer"].primitiveContent() != ISSUER) {
+            invalid()
+        }
+        val jwksUrl = discovery["jwks_uri"]
+            .primitiveContent()?.trim().orEmpty()
+        val jwks = getJson(jwksUrl)
+        val parts = token.split('.')
+        if (parts.size != 3) invalid()
+        val decoder = Base64.getUrlDecoder()
+        fun decodeJson(part: String): JsonObject = try {
+            json.parseToJsonElement(
+                String(decoder.decode(part), Charsets.UTF_8)
+            ) as? JsonObject ?: invalid()
+        } catch (error: ModelCallException) {
+            throw error
+        } catch (ignored: Throwable) {
+            invalid()
+        }
+        val header = decodeJson(parts[0])
+        if (header["alg"].primitiveContent() != "RS256") {
+            invalid()
+        }
+        val kid = header["kid"].primitiveContent()
+            ?.takeIf { it.isNotBlank() } ?: invalid()
+        val keys = (jwks["keys"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+        val key = keys.singleOrNull { candidate ->
+            candidate["kid"].primitiveContent() == kid &&
+                candidate["kty"].primitiveContent() == "RSA" &&
+                (candidate["use"] == null ||
+                    candidate["use"].primitiveContent() ==
+                    "sig") &&
+                (candidate["alg"] == null ||
+                    candidate["alg"].primitiveContent() ==
+                    "RS256")
+        } ?: invalid()
+        val modulus = key["n"].primitiveContent() ?: invalid()
+        val exponent = key["e"].primitiveContent() ?: invalid()
+        val verified = try {
+            val publicKey = KeyFactory.getInstance("RSA")
+                .generatePublic(
+                    RSAPublicKeySpec(
+                        BigInteger(1, decoder.decode(modulus)),
+                        BigInteger(1, decoder.decode(exponent))
+                    )
+                )
+            Signature.getInstance("SHA256withRSA").run {
+                initVerify(publicKey)
+                update(
+                    (parts[0] + "." + parts[1])
+                        .toByteArray(Charsets.US_ASCII)
+                )
+                verify(decoder.decode(parts[2]))
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!verified) invalid()
+        val claims = decodeJson(parts[1])
+        if (claims["iss"].primitiveContent() != ISSUER) {
+            invalid()
+        }
+        val audiences = when (val aud = claims["aud"]) {
+            is JsonArray -> aud.mapNotNull {
+                it.primitiveContent()
+            }
+            is JsonPrimitive ->
+                listOfNotNull(aud.contentOrNull)
+            else -> emptyList()
+        }
+        if (clientId !in audiences ||
+            (audiences.size != 1 &&
+                claims["azp"].primitiveContent() != clientId)
+        ) {
+            invalid()
+        }
+        val nowSeconds = System.currentTimeMillis() / 1_000
+        val exp = (claims["exp"] as? JsonPrimitive)?.longOrNull
+        if (exp == null || exp <= nowSeconds) invalid()
+        val nbf = (claims["nbf"] as? JsonPrimitive)?.longOrNull
+        if (nbf != null && nbf > nowSeconds + 30) invalid()
+        if (nonce != null &&
+            claims["nonce"].primitiveContent() != nonce
+        ) {
+            invalid()
+        }
+        val subject = claims["sub"].primitiveContent()
+            ?.trim().orEmpty()
+        if (subject.isBlank()) invalid()
+        return Identity(
+            subject = subject,
+            email = claims["email"].primitiveContent()
+                ?.trim().orEmpty()
+        )
+    }
+
+    /**
+     * Account ko mili model suchi ka pehla model
+     * (visibility "list" wala slug). Suchi fail, khaali
+     * ya aakar ajnabi ho toh null — bulane wala
+     * DEFAULT_MODEL rakhega, login nahi marega.
+     */
+    private suspend fun fetchFirstModel(
+        accessToken: String
+    ): String? = try {
+        val request = Request.Builder()
+            .url("$BASE_URL/models")
+            .header("Authorization", "Bearer $accessToken")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        val root = executeJson(request, 1_000_000)
+        (root["models"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.firstOrNull { model ->
+                model["visibility"].primitiveContent() ==
+                    "list" &&
+                    !model["slug"].primitiveContent()
+                        .isNullOrBlank()
+            }
+            ?.get("slug").primitiveContent()?.trim()
+            ?.takeIf { it.isNotBlank() }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    private fun cacheKey(refresh: String, clientId: String) =
+        sha256Hex(clientId.trim() + "\n" + refresh.trim())
+
+    private fun cachedAccessIfValid(hash: String): String? =
+        synchronized(cacheLock) {
+            if (cachedAccessToken.isNotBlank() &&
+                cachedForHash == hash &&
+                System.currentTimeMillis() <
+                cachedAccessExpiryMs - 60_000
+            ) {
+                cachedAccessToken
+            } else {
+                null
+            }
+        }
+
+    /**
+     * Refresh token se taaza access token (yaad-cache
+     * ke saath, ek hi refresh call taale ke andar).
+     * [forceRefresh] par cache chhod kar taaza lao
+     * (401 ke baad wala jaal). Server naya refresh
+     * token de toh [onRefreshRotated] (purana, naya)
+     * bulaya jata hai aur cache naye hash par chala
+     * jata hai — tijori me pakka karna bulane wale ka
+     * kaam hai. Login mar gaya ho
+     * (invalid_grant/invalid_client/401) toh
+     * chatgpt-login-expired nishan wali galti — Jenna
+     * ki boli me "phir login karo" wali line banti
+     * hai, error code chat me kabhi nahi jata.
+     * [subject] diya ho aur refresh ke saath ID token
+     * aaye toh pehchan ka milan lazmi hai.
+     * Rukna (cancel) asal me network call bhi band
+     * karta hai aur CancellationException waisa hi
+     * upar jata hai, "Network galti" bankar nahi.
+     */
+    suspend fun accessToken(
+        refreshToken: String,
+        clientId: String,
+        forceRefresh: Boolean = false,
+        onRefreshRotated: ((String, String) -> Unit)? = null,
+        subject: String = ""
+    ): String {
+        val refresh = refreshToken.trim()
+        val client = clientId.trim()
+        if (refresh.isBlank() || client.isBlank() ||
+            client == DYNAMIC_CLIENT_ID
+        ) {
+            throw ModelCallException(
+                "chatgpt-login-expired: login nahi hai"
+            )
+        }
+        val hash = cacheKey(refresh, client)
+        if (!forceRefresh) {
+            cachedAccessIfValid(hash)?.let { return it }
+        }
+        return tokenMutex.withLock {
+            // Taale ke andar dobara jaancho — intezaar ke
+            // beech dusra turn taaza token la chuka hoga.
+            if (!forceRefresh) {
+                cachedAccessIfValid(hash)?.let {
+                    return@withLock it
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            val generation = cacheGeneration.get()
+            val grant = try {
+                val root = tokenPost(
+                    "grant_type" to "refresh_token",
+                    "client_id" to client,
+                    "refresh_token" to refresh,
+                    "resource" to BASE_URL
+                )
+                validateGrant(
+                    root = root,
+                    clientId = client,
+                    nonce = null,
+                    requireIdToken = false,
+                    requirePlanScope = false,
+                    expectedSubject = subject.trim()
+                )
+            } catch (error: ModelCallException) {
+                val message = (error.message ?: "").lowercase()
+                if ("invalid_grant" in message ||
+                    "invalid_client" in message ||
+                    "http 401" in message
+                ) {
+                    clearCaches()
+                    throw ModelCallException(
+                        "chatgpt-login-expired: login " +
+                            "purana pad gaya"
+                    )
+                }
+                throw error
+            }
+            val rotated = grant.refreshToken
+                ?.takeIf { it != refresh }
+            if (rotated != null) {
+                // Naya refresh token tijori me pakka
+                // karna bulane wale ka kaam; waha galti
+                // ho toh bhi is turn ka access token
+                // kaam karega, turn nahi marega.
+                try {
+                    onRefreshRotated?.invoke(refresh, rotated)
+                } catch (ignored: Throwable) {
+                }
+            }
+            cacheAccess(
+                rotated ?: refresh, client,
+                grant.accessToken, grant.expiresInSeconds,
+                generation
+            )
+            grant.accessToken
+        }
+    }
+
+    /** Cache me rakho — par fetch ke beech cache saaf
+     *  (logout/401) ho gaya ho toh purani fetch cache
+     *  wapas nahi bharegi. */
+    private fun cacheAccess(
+        refresh: String,
+        clientId: String,
+        access: String,
+        expiresInSeconds: Long,
+        generation: Long
+    ) {
+        synchronized(cacheLock) {
+            if (generation != cacheGeneration.get()) return
+            cachedAccessToken = access
+            cachedForHash = cacheKey(refresh, clientId)
+            cachedAccessExpiryMs = System.currentTimeMillis() +
+                expiresInSeconds.coerceIn(60, 86_400) * 1_000
+        }
+    }
+
+    private suspend fun tokenPost(
+        vararg fields: Pair<String, String>
+    ): JsonObject {
+        val form = FormBody.Builder().apply {
+            fields.forEach { (key, value) -> add(key, value) }
+        }.build()
+        val request = Request.Builder()
+            .url(TOKEN_URL)
+            .header("Accept", "application/json")
+            .post(form)
+            .build()
+        return executeJson(request, 65_536)
+    }
+
+    /** Bharose wala auth pata: sirf https aur sirf
+     *  auth.openai.com host — discovery se aaya
+     *  jwks_uri kisi aur host par le jaye toh mana,
+     *  warna nakli chaabi se pehchan jaanch ho jati. */
+    private suspend fun getJson(url: String): JsonObject {
+        val uri = try {
+            Uri.parse(url)
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (uri == null || uri.scheme != "https" ||
+            uri.host != "auth.openai.com" ||
+            !uri.userInfo.isNullOrEmpty() ||
+            (uri.port != -1 && uri.port != 443)
+        ) {
+            throw ModelCallException(
+                "chatgpt-login-invalid: pehchan jaanch " +
+                    "nahi hui"
+            )
+        }
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        return executeJson(request, 262_144)
+    }
+
+    /** JSON call, cancel-bandhi: coroutine ruke toh
+     *  OkHttp call bhi band, aur CancellationException
+     *  waisa hi upar — "Network galti" bankar nahi.
+     *  Redirect follow band hai (http client par),
+     *  3xx imaandar galti banega. */
+    private suspend fun executeJson(
+        request: Request,
+        maxBytes: Int
+    ): JsonObject {
+        currentCoroutineContext().ensureActive()
+        val call = http.newCall(request)
+        val cancelHandle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    try { call.cancel() } catch (ignored: Throwable) {}
+                }
+            }
+        try {
+            return call.execute().use { response ->
+                val body = response.body
+                    ?: throw ModelCallException(
+                        "Server ne khaali jawab diya " +
+                            "(HTTP ${response.code})"
+                    )
+                val text = BoundedRead.text(body, maxBytes)
+                if (!response.isSuccessful) {
+                    throw ModelCallException(
+                        httpErrorMessage(
+                            response.code, text.take(4_000),
+                            response.header("Retry-After")
+                        )
+                    )
+                }
+                try {
+                    json.parseToJsonElement(text) as? JsonObject
+                        ?: JsonObject(emptyMap())
+                } catch (ignored: Throwable) {
+                    JsonObject(emptyMap())
+                }
+            }
+        } catch (error: CancellationException) {
+            call.cancel()
+            throw error
+        } catch (error: ModelCallException) {
+            throw error
+        } catch (error: Throwable) {
+            // Cancel par call band hoti hai aur IOException
+            // aata hai — woh network galti nahi, rukna hai.
+            currentCoroutineContext().ensureActive()
+            throw ModelCallException(
+                "Network galti: " + cleanNetworkError(error)
+            )
+        } finally {
+            try {
+                cancelHandle?.dispose()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    private fun enc(value: String): String =
+        URLEncoder.encode(value, "UTF-8")
+
+    private fun randomToken(bytes: Int): String {
+        val raw = ByteArray(bytes)
+        SecureRandom().nextBytes(raw)
+        return Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(raw)
+    }
+
+    private fun pkceChallenge(verifier: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(verifier.toByteArray(Charsets.US_ASCII))
+        return Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(digest)
+    }
+
+    private fun sha256Hex(value: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+}

@@ -22,6 +22,26 @@ import kotlinx.coroutines.delay
  * stored chunav ko haath nahi lagta, sirf is call ka raasta
  * badalta hai. Zyada se zyada do model, dohra chakkar nahi.
  */
+/**
+ * Tasveer ke prakar ka sahi client — ChatGPT par
+ * app-pehchan aur ghumta refresh token tijori tak
+ * pahunchane wala raasta bhi saath jata hai. Har
+ * jagah yahi ek factory hai taaki koi raasta galat
+ * client par na chale.
+ */
+fun modelClientFor(snap: ProviderSnapshot): ModelClient =
+    when (snap.kind) {
+        ProviderKind.OPENAI_COMPAT -> OpenAiClient()
+        ProviderKind.ANTHROPIC -> AnthropicClient()
+        ProviderKind.GEMINI -> GeminiClient()
+        ProviderKind.GOOGLE_LOGIN ->
+            GeminiClient(loginMode = true)
+        ProviderKind.CHATGPT_LOGIN -> ChatGptClient(
+            snap.chatGptClientId,
+            snap.onChatGptRefreshRotated
+        )
+    }
+
 suspend fun streamWithKeyPool(
     client: ModelClient,
     snap: ProviderSnapshot,
@@ -33,67 +53,71 @@ suspend fun streamWithKeyPool(
 ): ChatResult {
     // Adrishya shuruaat (mood tag/soch) gate me rukti
     // hai: woh "jawab dikha" nahi hai, isliye beech-
-    // stream quota par backup/dusra raasta chalega aur
+    // stream quota par backup/agla dimag chalega aur
     // adhura <think> agli koshish ka jawab nahi niglega.
     val gate = VisibleDeltaGate(onDelta)
-    try {
-        val result = streamWithKeyPoolRoute(
-            client, snap, model, messages, tools,
-            fallbackModel, gate,
-            // Dusra raasta khada ho toh 429 par isi
-            // raaste par ruk-ruk kar retry nahi — quota
-            // wahi jalta tha, dusra raasta der se aata
-            // tha (asal chat wala hi niyam). Akele
-            // raaste par retry waisa hi.
-            retryRateLimit = snap.alternate == null
-        )
-        gate.finish()
-        return result
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: ModelCallException) {
-        // Dusra Gemini raasta (key <-> Google login):
-        // asal raasta quota/key/login par atka, ek
-        // akshar bhi nahi aaya, aur dusra raasta setup
-        // hai toh wahi apne aap aazmao (user order
-        // 2026-12-16: quota full ho toh Antigravity/
-        // Gemini dusra raasta khud aa jaye). Stored
-        // chunav ko haath nahi lagta, sirf is call ka
-        // raasta badalta hai. Dusra bhi atke toh usi
-        // ki wajah aage jati hai — woh zyada kaam ki
-        // hai (login purana ho toh wahi kehna hai).
-        val alternate = snap.alternate
-        if (gate.forwarded || alternate == null ||
-            !isRouteProblem((error.message ?: "").lowercase())
-        ) {
+    // Teen dimag ki kataar: pehla user ka chuna
+    // dimag, phir bache hue jude dimag pakke kram me
+    // (Antigravity-login, ChatGPT, Gemini key — kram
+    // tasveer banate samay tay hota hai). Har dimag
+    // ek call me ek hi baar; ek akshar bhi dikh gaya
+    // ho toh switch kabhi nahi, dohra jawab nahi
+    // banta. Stored chunav ko haath nahi lagta, sirf
+    // is call ka raasta badalta hai.
+    val routes = listOf(snap) + snap.fallbacks
+    var lastError: ModelCallException? = null
+    for ((index, route) in routes.withIndex()) {
+        val routeModel = when {
+            index == 0 -> model
+            model == snap.auxModel &&
+                snap.auxModel != snap.model -> route.auxModel
+            else -> route.model
+        }
+        try {
+            val result = streamWithKeyPoolRoute(
+                if (index == 0) client else modelClientFor(route),
+                route, routeModel, messages, tools,
+                // Chhota (aux) naam is raaste par na mile
+                // toh wahan ka asal model peeche khada
+                // rahe; pehle raaste par bulane wale ka
+                // diya fallbackModel hi chalega.
+                fallbackModel = if (index == 0) {
+                    fallbackModel
+                } else if (routeModel != route.model) {
+                    route.model
+                } else {
+                    null
+                },
+                gate = gate,
+                // Peeche agla dimag khada ho toh 429 par
+                // isi raaste par ruk-ruk kar retry nahi
+                // — quota wahi jalta tha, agla dimag der
+                // se aata tha (asal chat wala hi niyam).
+                // Aakhri/akele raaste par retry waisa hi.
+                retryRateLimit = index == routes.lastIndex
+            )
+            gate.finish()
+            return result
+        } catch (error: CancellationException) {
             throw error
+        } catch (error: ModelCallException) {
+            lastError = error
+            if (gate.forwarded ||
+                index == routes.lastIndex ||
+                !isRouteProblem(
+                    (error.message ?: "").lowercase()
+                )
+            ) {
+                throw error
+            }
+            // Agla dimag apne aap aazmayega; aakhri
+            // dimag bhi atke toh usi ki wajah aage jati
+            // hai — woh zyada kaam ki hai (login purana
+            // ho toh wahi kehna hai).
         }
-        val altModel = when (model) {
-            snap.model -> alternate.model
-            snap.auxModel -> alternate.auxModel
-            else -> alternate.model
-        }
-        val altResult = streamWithKeyPoolRoute(
-            GeminiClient(
-                loginMode =
-                    alternate.kind == ProviderKind.GOOGLE_LOGIN
-            ),
-            alternate, altModel, messages, tools,
-            // Chhota (aux) naam dusre raaste par na mile
-            // toh wahan ka asal model peeche khada rahe —
-            // pehle fallbackModel null tha, isliye galat
-            // aux naam dusre raaste par bhi wahi maarta
-            // tha jabki asal raaste par yeh jaal tha.
-            fallbackModel = if (altModel != alternate.model) {
-                alternate.model
-            } else {
-                null
-            },
-            gate = gate
-        )
-        gate.finish()
-        return altResult
     }
+    throw lastError
+        ?: ModelCallException("Model jawab nahi aaya.")
 }
 
 /** Ek raaste par key-pool + model-naam fallback. */
@@ -297,15 +321,26 @@ private fun normalizedModelName(
 }
 
 /**
- * Raasta badalne layak galti: key/quota wali, ya Google
+ * Raasta badalne layak galti: key/quota wali, Google
  * login wali (login purana, purane Antigravity version
- * par Google ki rok). Server bheed/network par raasta
- * badalna ilaaj nahi — woh retry ka kaam hai.
+ * par Google ki rok), ya ChatGPT login wali (login
+ * purana, plan quota khatam, plan-access band, model/
+ * feature is raaste par nahi chalta). Server bheed/
+ * network par raasta badalna ilaaj nahi — woh retry
+ * ka kaam hai.
  */
 fun isRouteProblem(lowerMessage: String): Boolean =
     isKeyProblem(lowerMessage) || listOf(
         "google-login", "unsupported_client",
-        "no longer supported"
+        "no longer supported",
+        "chatgpt-login",
+        "subscription_sharing_usage_limit_exceeded",
+        "subscription_sharing_invalid_user",
+        "subscription_sharing_user_not_eligible",
+        "subscription_sharing_route_not_supported",
+        "subscription_sharing_unsupported_capability",
+        "chatpass_v2_scope_not_authorized",
+        "chatpass_v2_invalid_authorization_context"
     ).any { it in lowerMessage }
 
 private val KEY_PROBLEM_MARKERS = listOf(

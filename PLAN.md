@@ -14115,3 +14115,102 @@ append link paar na likhe, image kharcha dabbe
 wale model par hi ho. Yeh §257-§290 fix agle
 bade build me jayenge; push/APK main agent ki
 haan se.
+
+## §291 Teen dimag — Gemini key + Antigravity/Google-login + ChatGPT login (2026-12-17, user order pakka)
+
+User order: Jenna ke andar teeno dimag connect
+karke chalana, ek chat/yaad/persona, quota full
+ya key/login atke toh dusra dimag apne aap.
+Stored provider/model/key kabhi override/reset
+nahi. Jawab ka ek akshar bhi screen par aa chuka
+ho toh switch kabhi nahi (dohra jawab band).
+
+- **ChatGPT login (naya):** ProviderKind
+  `chatgpt-login`. `providers/ChatGptLogin.kt` —
+  OAuth PKCE + loopback (Rin namuna sirf padha,
+  Rin chhua nahi), dynamic client registration
+  (agent_name_hint Jenna, stable host id), ID
+  token RS256/JWKS jaanch, model suchi account
+  se (`models[].slug`, visibility list), na mile
+  toh pakka default `gpt-5.5`. Refresh token
+  KeyVault naye slot `chatgpt_login` me (tijori),
+  access token sirf yaad me, ghuma refresh token
+  purane se milaan karke hi tijori me (logout ke
+  baad zinda nahi). Backup/Drive me token kabhi
+  nahi (settings/vault backup se bahar pehle se).
+- **ChatGPT client (naya):**
+  `providers/ChatGptClient.kt` —
+  `api.openai.com/v1/responses` pakka pata
+  (badla hua base URL par account token kabhi
+  nahi), streaming, tool-calling (namespace
+  `harness`), reasoning encrypted content tool
+  round me wapas (ToolCall.responseState), 401
+  par dikhai dene se pehle ek force-refresh
+  koshish. Quota sanket
+  `subscription_sharing_usage_limit_exceeded`
+  aadi fallback pehchan me.
+- **Fallback kataar:** ProviderSnapshot.alternate
+  (ek) ki jagah `fallbacks` suchi. Pehla user ka
+  chuna dimag, phir bache jude dimag pakke kram
+  me — Antigravity/Google-login, ChatGPT,
+  Gemini key. Har dimag ek turn me ek hi baar.
+  Pehla dimag adhoora ho par kataar me dimag
+  juda ho toh kataar wala pehla ban jata hai
+  (sirf us turn ki tasveer me, stored chunav
+  nahi badalta). Dusra custom provider chuna ho
+  toh teen dimag beech me nahi ghuste, uski key
+  Gemini maan kar Google par kabhi nahi jati.
+  Yahi kataar peeche wali call par bhi —
+  subagent, MoA, aux (modelClientFor ek jagah).
+- **Settings card:** teen dimag ki haalat saaf —
+  Gemini key lagi hai/nahi, Google login
+  hai/nahi, ChatGPT login hai/nahi + dono ke
+  Login/Logout + "ChatGPT ko pehla dimag banao".
+  Jenna page (geminibox) me bhi wahi andaaz me
+  ChatGPT login/logout/pehla-dimag, tala jaal
+  waisa hi, token page ko kabhi nahi. Design/
+  boli/persona nahi badla.
+- **Galti boli:** ChatGPT quota/login/plan galti
+  JennaPersona.errorLine se Jenna ki boli me —
+  raw English/HTTP/provider code chat me kabhi
+  nahi. ChatGPT akela dimag ho aur quota atke
+  toh dusra dimag jodne ka ishara
+  (`quota-brain-hint`).
+- **Login se chunav nahi badalta:** ChatGPT
+  login pura hone par stored provider/model/key
+  waisa hi, ChatGPT kataar me jud jata hai; kuch
+  bhi stored na ho tabhi woh pehla dimag banta
+  hai. Logout par stored chunav nahi badalta.
+
+**Jaanch:** poora tree 96 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, 1093 classes, sirf
+purani/chhoti warnings. `git diff --check` saaf,
+key grep saaf (koi key/token value nahi).
+index.html script `node --check` pass.
+
+**⚠️ Drive sync rok (2026-12-17):** user ne
+Antigravity ka naya APK bheja — versionCode 174
+/ 0.174.0, wahi signing mohar, copy
+`apk/Jenna-Antigravity-v174-2026-12-17.apk`.
+Us APK ke andar Google Drive sync hai
+(drive.file, jenna-drive-backup.zip). Local
+source me jaanch: `drive.file` /
+`jenna-drive-backup` / DriveSync — **kuch nahi
+mila, Drive sync local source me NAHI hai**
+(Antigravity ne joda hai). Is run me port nahi
+kiya. **Agla build versionCode 175+ hoga, aur
+bina Drive sync local source me laaye build
+bhejna chalti Jenna ka kaam peeche le jayega —
+pehle Drive sync port/merge, phir ek bada
+build.** Push/APK main agent ki haan se.
+
+**Phone proof pending (175+ build par):** teeno
+dimag pehla bana kar seedha jawab + ek tool
+kaam; quota/key/login atke par kataar switch
+bina dohre jawab ke; dikhai diye jawab ke baad
+switch na hona; ChatGPT login/logout/phir
+login, model suchi, tool round; app restart par
+dono login bache rehna; peeche wali call par
+kataar; chat me raw English kabhi nahi.

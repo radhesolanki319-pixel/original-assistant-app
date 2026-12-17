@@ -580,7 +580,12 @@ enum class ProviderKind(val id: String, val label: String) {
     // nahi, user ke Google account login se Gemini.
     // Snapshot ke apiKey khane me refresh token aata hai
     // aur sirf GoogleLogin/GeminiClient use chhuta hai.
-    GOOGLE_LOGIN("google-login", "Google login");
+    GOOGLE_LOGIN("google-login", "Google login"),
+    // ChatGPT login wala raasta (Rin wala andaaz): key
+    // nahi, user ke ChatGPT account login se model.
+    // Snapshot ke apiKey khane me refresh token aata hai
+    // aur sirf ChatGptLogin/ChatGptClient use chhuta hai.
+    CHATGPT_LOGIN("chatgpt-login", "ChatGPT login");
 
     companion object {
         fun fromId(id: String): ProviderKind? =

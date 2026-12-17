@@ -669,7 +669,7 @@ class SettingsActivity : Activity() {
             setOnClickListener {
                 val order = listOf(
                     "", "openai", "anthropic", "gemini",
-                    "google-login"
+                    "google-login", "chatgpt-login"
                 )
                 val next = (order.indexOf(chosenKindId) + 1) % order.size
                 chosenKindId = order[next]
@@ -884,6 +884,230 @@ class SettingsActivity : Activity() {
         }
         mainBox.addView(googleLogoutButton)
 
+        // Teen dimag: Gemini key + Google login + ChatGPT
+        // login — teeno ki asal haalat ek saaf line me.
+        // ChatGPT login se stored provider/model/key apne
+        // aap nahi badalta (sirf pehle kuch stored hi na
+        // ho toh core khud ChatGPT ko pehla bana deta
+        // hai); pehla dimag banana user ke button se hi
+        // hota hai. Logout/pehla-dimag button hamesha
+        // bante hain, login na ho toh chhupe: login isi
+        // screen par pura ho toh bina screen dobara khole
+        // dono dikh jate hain.
+        val teenStatus = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(dp(2), dp(16), dp(2), dp(2))
+        }
+        mainBox.addView(teenStatus)
+        lateinit var chatGptLoginButton: Button
+        lateinit var chatGptLogoutButton: Button
+        lateinit var chatGptFirstButton: Button
+        fun refreshTeenDimag() {
+            try {
+                val keyLine = if (settings.apiKey.isNotBlank()) {
+                    "Gemini key lagi hai"
+                } else {
+                    "Gemini key nahi lagi"
+                }
+                val googleLine = if (settings.isGoogleLoggedIn()) {
+                    "Google login hai"
+                } else {
+                    "Google login nahi hai"
+                }
+                val chatGptLine = if (settings.isChatGptLoggedIn()) {
+                    "ChatGPT login hai"
+                } else {
+                    "ChatGPT login nahi hai"
+                }
+                teenStatus.text =
+                    "Teen dimag: $keyLine • $googleLine • $chatGptLine"
+                chatGptLoginButton.text =
+                    if (settings.isChatGptLoggedIn()) {
+                        "ChatGPT login laga hai — phir login karo"
+                    } else {
+                        "Login with ChatGPT"
+                    }
+                val chatGptVisibility =
+                    if (settings.isChatGptLoggedIn()) {
+                        View.VISIBLE
+                    } else {
+                        View.GONE
+                    }
+                chatGptLogoutButton.visibility = chatGptVisibility
+                chatGptFirstButton.visibility = chatGptVisibility
+            } catch (ignored: Throwable) {
+            }
+        }
+        // Dabbe stored haalat se taaza: login/logout/pehla
+        // dimag stored pata/model/prakar badal sakte hain,
+        // warna agla Save purane dabbon se woh badlav
+        // palat deta tha. Andaaz se kuch nahi badalta.
+        fun refreshProviderFields() {
+            urlField.setText(settings.providerUrl)
+            modelField.setText(settings.model)
+            chosenKindId = settings.providerKindId
+            kindButton.text = kindLabel()
+        }
+        chatGptLoginButton = Button(this).apply {
+            text = if (settings.isChatGptLoggedIn()) {
+                "ChatGPT login laga hai — phir login karo"
+            } else {
+                "Login with ChatGPT"
+            }
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                try {
+                    val started =
+                        com.radhe.assistant.providers.ChatGptLogin
+                            .startLogin(
+                                this@SettingsActivity, settings
+                            ) { ok, message ->
+                                Toast.makeText(
+                                    this@SettingsActivity, message,
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                if (ok) {
+                                    refreshProviderFields()
+                                    try {
+                                        summaryRefresh?.invoke()
+                                    } catch (ignored: Throwable) {
+                                    }
+                                }
+                                refreshTeenDimag()
+                            }
+                    // Login pehle se chal raha ho toh
+                    // "browser me login karo" wala jhootha
+                    // sandesh nahi — asal wajah callback
+                    // se aayegi.
+                    if (started) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Browser me ChatGPT login karo, " +
+                                "phir Jenna par wapas aao",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        mainBox.addView(chatGptLoginButton)
+        chatGptLogoutButton = Button(this).apply {
+            text = "Logout ChatGPT"
+            visibility = if (settings.isChatGptLoggedIn()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background =
+                Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                try {
+                    // Chal raha login pehle roko, warna
+                    // woh logout ke baad khud save hokar
+                    // login wapas laga dega.
+                    com.radhe.assistant.providers
+                        .ChatGptLogin.cancelLogin()
+                    val cleared = settings.clearChatGptLogin()
+                    com.radhe.assistant.providers
+                        .ChatGptLogin.clearCaches()
+                    if (cleared) {
+                        refreshProviderFields()
+                        try {
+                            summaryRefresh?.invoke()
+                        } catch (ignored: Throwable) {
+                        }
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "ChatGPT logout ho gaya",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "ChatGPT logout nahi hua — " +
+                                "phir try karo",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    refreshTeenDimag()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        mainBox.addView(chatGptLogoutButton)
+        chatGptFirstButton = Button(this).apply {
+            text = "ChatGPT ko pehla dimag banao"
+            visibility = if (settings.isChatGptLoggedIn()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background =
+                Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                try {
+                    val ok = settings.useChatGptFirst()
+                    if (ok) {
+                        refreshProviderFields()
+                        try {
+                            summaryRefresh?.invoke()
+                        } catch (ignored: Throwable) {
+                        }
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "ChatGPT ab pehla dimag hai",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "ChatGPT pehla dimag nahi bana — " +
+                                "phir try karo",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    refreshTeenDimag()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        mainBox.addView(chatGptFirstButton)
+        // Saar taaza hone par teen-dimag line/button bhi
+        // taaza: Google login/logout, key remove aur
+        // screen par wapas aana (onResume) purani haalat
+        // nahi dikhayega.
+        val summaryRefreshBeforeTeen = summaryRefresh
+        summaryRefresh = {
+            summaryRefreshBeforeTeen?.invoke()
+            refreshTeenDimag()
+        }
+        refreshTeenDimag()
 
         // Telegram darwaza (Phase 6): BotFather se bot banao, token
         // yaha dalo, phir bot ko "/pair CODE" bhejo — wahi chat malik.

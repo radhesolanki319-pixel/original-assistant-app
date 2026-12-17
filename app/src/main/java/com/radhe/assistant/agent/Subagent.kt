@@ -7,12 +7,9 @@ import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
-import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
-import com.radhe.assistant.providers.GeminiClient
 import com.radhe.assistant.providers.ModelClient
-import com.radhe.assistant.providers.OpenAiClient
-import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.tools.ApprovalGate
@@ -74,13 +71,7 @@ private val SUBAGENT_BANNED = setOf(
 )
 
 private fun clientFor(snap: ProviderSnapshot): ModelClient =
-    when (snap.kind) {
-        ProviderKind.OPENAI_COMPAT -> OpenAiClient()
-        ProviderKind.ANTHROPIC -> AnthropicClient()
-        ProviderKind.GEMINI -> GeminiClient()
-        ProviderKind.GOOGLE_LOGIN ->
-            GeminiClient(loginMode = true)
-    }
+    modelClientFor(snap)
 
 class DelegateTaskTool(
     private val settings: SettingsStore,
@@ -238,9 +229,15 @@ class DelegateTaskTool(
                     // context me phir jata tha (main loop
                     // wala hi jaal).
                     content = BoundedRead.takeSafe(
-                        JennaPersona.cleanForChat(
-                            JennaPersona.stripAllMoodTags(
-                                result.text
+                        // Main loop ki tarah scrub bhi:
+                        // yaha woh gayab tha, model ka
+                        // dohraaya rahasya agle round me
+                        // kachcha jata tha.
+                        SecretGuard.scrub(
+                            JennaPersona.cleanForChat(
+                                JennaPersona.stripAllMoodTags(
+                                    result.text
+                                )
                             )
                         ),
                         MAX_RESULT_CHARS
@@ -272,7 +269,13 @@ class DelegateTaskTool(
                             // Yeh chhoti wajah bhi budget ke
                             // andar — lamba tool naam use
                             // phula sakta tha.
-                            val invalid = call.invalidArgsResult()
+                            // Scrub kataav se pehle: bahar
+                            // wala scrub kataav ke baad hai,
+                            // seema par kata aadha rahasya
+                            // usse bachta tha.
+                            val invalid = SecretGuard.scrub(
+                                call.invalidArgsResult()
+                            )
                             if (invalid.length > perResultCap) {
                                 invalid.take(
                                     BoundedRead.chunkEnd(
@@ -378,17 +381,21 @@ class DelegateTaskTool(
             // Khaali natija khaali content nahi banega;
             // kata natija nishan ke saath (main loop wala
             // hi jaal — aadha natija pura na lage).
-            if (out.isBlank()) {
+            // Scrub kataav se pehle: bulane wale ka
+            // scrub kataav ke baad hota hai, seema par
+            // kata aadha rahasya usse bachta tha.
+            val cleanOut = SecretGuard.scrub(out)
+            if (cleanOut.isBlank()) {
                 "(khaali natija)"
-            } else if (out.length > resultCap) {
-                out.take(
+            } else if (cleanOut.length > resultCap) {
+                cleanOut.take(
                     BoundedRead.chunkEnd(
-                        out, 0, resultCap
+                        cleanOut, 0, resultCap
                     )
                 ) + "\n... [natija lamba tha, kata gaya — " +
                     "$resultCap akshar rakhe]"
             } else {
-                out
+                cleanOut
             }
         } catch (error: CancellationException) {
             // Kataav me bhi safai (NonCancellable bina

@@ -3012,6 +3012,10 @@
             <div class="gemininote googleloginnote">Ya bina key ke — apne Google account se login karo, Jenna usi se jawab degi.</div>
             <button class="geminisave googleloginbtn" type="button">Login with Google</button>
             <button class="geminisave googlelogoutbtn" type="button" style="display:none;background:transparent;border:1px solid rgba(128,128,128,.45);color:inherit">Logout Google</button>
+            <div class="gemininote chatgptloginnote">Ya apne ChatGPT account se login karo, quota full ho toh Jenna khud udhar chali jayegi.</div>
+            <button class="geminisave chatgptloginbtn" type="button">Login with ChatGPT</button>
+            <button class="geminisave chatgptlogoutbtn" type="button" style="display:none;background:transparent;border:1px solid rgba(128,128,128,.45);color:inherit">Logout ChatGPT</button>
+            <button class="geminisave chatgptfirstbtn" type="button" style="display:none;background:transparent;border:1px solid rgba(128,128,128,.45);color:inherit">ChatGPT ko pehla dimag banao</button>
             <div class="geminimsg" aria-live="polite"></div>
           </div>
           <button class="setitem notifrow" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="setname">Notifications</span><span class="switch on notifswitch"></span></button>
@@ -3447,14 +3451,20 @@
     var googleLoginBtn = phone.querySelector('.googleloginbtn');
     var googleLogoutBtn = phone.querySelector('.googlelogoutbtn');
     var googleLoginNote = phone.querySelector('.googleloginnote');
+    var chatGptLoginBtn = phone.querySelector('.chatgptloginbtn');
+    var chatGptLogoutBtn = phone.querySelector('.chatgptlogoutbtn');
+    var chatGptFirstBtn = phone.querySelector('.chatgptfirstbtn');
+    var chatGptLoginNote = phone.querySelector('.chatgptloginnote');
     function refreshGeminiState() {
       if (!geminiVal) return;
       try {
         if (window.JennaBridge && JennaBridge.geminiState) {
           var st = JSON.parse(JennaBridge.geminiState() || '{}');
-          geminiVal.textContent = st.isGoogleLogin && st.googleLoggedIn
+          geminiVal.textContent = st.isChatGpt && st.chatGptLoggedIn
+            ? 'ChatGPT login'
+            : (st.isGoogleLogin && st.googleLoggedIn
             ? 'Google login' : (st.isGemini && st.keySet
-            ? 'Key set' : (st.keySet ? st.provider : 'Add key'));
+            ? 'Key set' : (st.keySet ? st.provider : 'Add key')));
           if (googleLoginBtn) {
             googleLoginBtn.textContent = st.googleLoggedIn
               ? 'Login again with Google' : 'Login with Google';
@@ -3469,6 +3479,27 @@
                   ? ' (' + st.googleEmail + ')' : '') +
                   '. Jenna bina key ke jawab degi.')
               : 'Ya bina key ke \u2014 apne Google account se login karo, Jenna usi se jawab degi.';
+          }
+          if (chatGptLoginBtn) {
+            chatGptLoginBtn.textContent = st.chatGptLoggedIn
+              ? 'Login again with ChatGPT' : 'Login with ChatGPT';
+          }
+          if (chatGptLogoutBtn) {
+            chatGptLogoutBtn.style.display =
+              st.chatGptLoggedIn ? 'block' : 'none';
+          }
+          if (chatGptFirstBtn) {
+            chatGptFirstBtn.style.display =
+              st.chatGptLoggedIn ? 'block' : 'none';
+          }
+          if (chatGptLoginNote) {
+            chatGptLoginNote.textContent = st.chatGptLoggedIn
+              ? ('ChatGPT login laga hai' + (st.chatGptEmail
+                  ? ' (' + st.chatGptEmail + ')' : '') +
+                  (st.isChatGpt
+                    ? '. Yeh Jenna ka pehla dimag hai.'
+                    : '. Quota full ho toh Jenna khud udhar chali jayegi.'))
+              : 'Ya apne ChatGPT account se login karo, quota full ho toh Jenna khud udhar chali jayegi.';
           }
           if (geminiRemove) {
             geminiRemove.style.display =
@@ -3592,6 +3623,76 @@
       /* Login ka natija tala lagne ke baad aaye toh
          Settings DOM me nahi paint hoga — PIN khulne
          par haalat taaza refresh hoti hai. */
+      if (__jennaNativeLocked()) return;
+      if (geminiMsg) geminiMsg.textContent = message || '';
+      refreshGeminiState();
+    };
+    if (chatGptLoginBtn) {
+      chatGptLoginBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var ok = false;
+        try {
+          ok = !!(window.JennaBridge &&
+            JennaBridge.startChatGptLogin &&
+            JennaBridge.startChatGptLogin());
+        } catch (err) { ok = false; }
+        if (geminiMsg) {
+          geminiMsg.textContent = ok
+            ? 'Browser me ChatGPT login karo, phir Jenna par wapas aao.'
+            : 'Login shuru nahi hua, phir try karo.';
+        }
+      });
+    }
+    if (chatGptLogoutBtn) {
+      var chatGptLogoutArmed = false;
+      chatGptLogoutBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (!chatGptLogoutArmed) {
+          chatGptLogoutArmed = true;
+          chatGptLogoutBtn.textContent =
+            'Pakka? Logout ho jayega \u2014 phir dabao';
+          setTimeout(function () {
+            chatGptLogoutArmed = false;
+            chatGptLogoutBtn.textContent = 'Logout ChatGPT';
+          }, 4000);
+          return;
+        }
+        chatGptLogoutArmed = false;
+        chatGptLogoutBtn.textContent = 'Logout ChatGPT';
+        var ok = false;
+        try {
+          ok = !!(window.JennaBridge &&
+            JennaBridge.chatGptLogout &&
+            JennaBridge.chatGptLogout());
+        } catch (err) { ok = false; }
+        if (geminiMsg) {
+          geminiMsg.textContent = ok
+            ? 'ChatGPT logout ho gaya.'
+            : 'Logout nahi hua, phir try karo.';
+        }
+        refreshGeminiState();
+      });
+    }
+    if (chatGptFirstBtn) {
+      chatGptFirstBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var ok = false;
+        try {
+          ok = !!(window.JennaBridge &&
+            JennaBridge.useChatGptFirst &&
+            JennaBridge.useChatGptFirst());
+        } catch (err) { ok = false; }
+        if (geminiMsg) {
+          geminiMsg.textContent = ok
+            ? 'Ho gaya \u2713 ChatGPT ab pehla dimag hai.'
+            : 'ChatGPT pehla dimag nahi bana, phir try karo.';
+        }
+        refreshGeminiState();
+      });
+    }
+    window.__jennaChatGptLogin = function (ok, message) {
+      /* Google wala hi jaal: natija tala lagne ke baad
+         aaye toh Settings DOM me nahi paint hoga. */
       if (__jennaNativeLocked()) return;
       if (geminiMsg) geminiMsg.textContent = message || '';
       refreshGeminiState();
@@ -8855,11 +8956,12 @@
           '[data-page="goals"] .goalcard, ' +
           '.memorypage .memitem').forEach(
           function (el) { el.remove(); });
-        /* Settings: Google email wali line, login
-           sandesh, phone-status dabba. Key wala dabba
-           neeche input safai me hai. */
+        /* Settings: Google/ChatGPT email wali line,
+           login sandesh, phone-status dabba. Key wala
+           dabba neeche input safai me hai. */
         phone.querySelectorAll(
-          '.googleloginnote, .geminimsg').forEach(
+          '.googleloginnote, .chatgptloginnote, ' +
+          '.geminimsg').forEach(
           function (el) { el.textContent = ''; });
         var psBox = phone.querySelector('.phonestatusbox');
         if (psBox) {
