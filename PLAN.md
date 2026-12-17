@@ -16253,3 +16253,11 @@ ListenableFuture stub sirf /tmp me) — exit 0, error 0,
 **WAITING_USER:** v183 par dabbe me Tailscale pata
 sabse pehle dikhe aur Muse Tailscale se
 /muse/status par asal jawab le — tabhi pakka.
+
+## §324 Build 183 (2026-12-17)
+
+Darwaza sudhaar (§323) wala build: Tailscale pata
+ConnectivityManager se sabse pehle, imaandar haalat,
+IPv6 ULA jaal, khaali jawab band.
+Version 183 / 0.183.0. Debug mohar (v180–v182 wali
+hi, purane ke upar chadh jayega, chat bachegi).
