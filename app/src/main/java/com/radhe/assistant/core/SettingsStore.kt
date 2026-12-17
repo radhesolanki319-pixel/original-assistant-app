@@ -50,14 +50,25 @@ data class ProviderSnapshot(
     /** ChatGPT login ki app-pehchan (rahasya nahi) —
      *  refresh token apiKey khane me aata hai. */
     val chatGptClientId: String = "",
+    /** ChatGPT account pehchan (subject, rahasya nahi)
+     *  — refresh ke saath ID token aaye toh milan isi
+     *  se hota hai. Pehle yeh tasveer me aata hi nahi
+     *  tha, isliye jaanch hamesha khaali naam par ruk
+     *  jati thi aur dusre account ki pehchan bhi paar
+     *  ho sakti thi. */
+    val chatGptSubject: String = "",
     /**
      * ChatGPT refresh token ghume (server naya de) toh
      * tijori me pakka karne ka raasta: (purana, naya).
      * Logout ke baad purana token zinda nahi hoga —
      * SettingsStore jaanch karke hi likhta hai.
+     * Natija (pakka hua ya nahi) wapas jata hai taaki
+     * likhai fail ho toh bulane wala phir koshish kare
+     * — pehle safalta dikhti hi nahi thi aur mara
+     * purana token tijori me pada reh jata tha.
      */
     val onChatGptRefreshRotated:
-        ((String, String) -> Unit)? = null
+        ((String, String) -> Boolean)? = null
 )
 
 class SettingsStore(context: Context) {
@@ -381,6 +392,7 @@ class SettingsStore(context: Context) {
         val googleToken = googleRefreshToken()
         val chatGptToken = chatGptRefreshToken()
         val chatGptClient = chatGptClientId()
+        val chatGptSubjectValue = chatGptSubject()
         // Teen dimag sirf tab kataar me aate hain jab
         // pehla dimag unhi teen me se ek ho. Dusra
         // provider (OpenAI-compatible/Anthropic) user ka
@@ -456,6 +468,7 @@ class SettingsStore(context: Context) {
                     transcriptionModel = "",
                     videoModel = "",
                     chatGptClientId = chatGptClient,
+                    chatGptSubject = chatGptSubjectValue,
                     onChatGptRefreshRotated =
                         { expected, fresh ->
                             updateChatGptRefreshToken(
@@ -605,6 +618,13 @@ class SettingsStore(context: Context) {
                 kind == ProviderKind.CHATGPT_LOGIN
             ) {
                 chatGptClient
+            } else {
+                ""
+            },
+            chatGptSubject = if (
+                kind == ProviderKind.CHATGPT_LOGIN
+            ) {
+                chatGptSubjectValue
             } else {
                 ""
             },

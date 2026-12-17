@@ -97,6 +97,20 @@ object DriveSyncManager {
         message: String
     ) : Exception(message)
 
+    // Token revoke/consent wapas chahiye — system ka
+    // consent dabba (KEY_INTENT) saath rakho, taaki
+    // Backup Now/Restore wahi se anumati maang sake.
+    // Pehle yeh intent phenk diya jata tha aur sirf
+    // "Drive token nahi mila" par baat atak jati thi.
+    private class ConsentNeededException(
+        val consentIntent: Intent?
+    ) : Exception("Drive permission phir chahiye")
+
+    // Consent ke baad kaun sa kaam aage badhe
+    // ("backup"/"restore"; null = sirf connect-check).
+    @Volatile
+    private var sPendingConsentAction: String? = null
+
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(
             PREFS_NAME, Context.MODE_PRIVATE
@@ -364,12 +378,24 @@ object DriveSyncManager {
                 REQ_CONSENT -> {
                     val email = prefs(activity)
                         .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+                    val pending = sPendingConsentAction
+                    sPendingConsentAction = null
                     if (resultCode == Activity.RESULT_OK &&
                         email.isNotBlank()
                     ) {
-                        authorizeAccountAndCheckDrive(
-                            activity, email
-                        )
+                        // Consent jis kaam ke beech me aaya
+                        // tha wahi aage badhe — user ko
+                        // phir se dabana nahi padega.
+                        when (pending) {
+                            "backup" ->
+                                manualBackupNow(activity)
+                            "restore" ->
+                                startRestore(activity, email)
+                            else ->
+                                authorizeAccountAndCheckDrive(
+                                    activity, email
+                                )
+                        }
                     } else {
                         setStatus(
                             activity,
@@ -411,6 +437,21 @@ object DriveSyncManager {
                                 activity,
                                 "Drive token nahi mila."
                             )
+                            return@getAuthToken
+                        }
+                        // Consent ke liye ruka kaam token
+                        // milte hi aage badhe, connect-
+                        // check use na roke.
+                        val pending = sPendingConsentAction
+                        if (pending != null) {
+                            sPendingConsentAction = null
+                            when (pending) {
+                                "backup" ->
+                                    manualBackupNow(activity)
+                                "restore" -> startRestore(
+                                    activity, email
+                                )
+                            }
                             return@getAuthToken
                         }
                         runInThread {
@@ -495,6 +536,13 @@ object DriveSyncManager {
                                 activity.runOnUiThread {
                                     refreshUi(activity)
                                 }
+                            } catch (
+                                consent: ConsentNeededException
+                            ) {
+                                launchConsent(
+                                    activity, email,
+                                    consent.consentIntent, null
+                                )
                             } catch (error: Throwable) {
                                 setStatus(
                                     activity,
@@ -522,6 +570,39 @@ object DriveSyncManager {
         }
     }
 
+    /**
+     * Consent dabba kholo; intent na ho toh activity
+     * wala getAuthToken raasta wahi dabba layega.
+     * [pendingAction] consent ke baad aage badhega.
+     */
+    private fun launchConsent(
+        activity: Activity,
+        email: String,
+        consentIntent: Intent?,
+        pendingAction: String?
+    ) {
+        sPendingConsentAction = pendingAction
+        setStatus(
+            activity, "Drive permission phir chahiye..."
+        )
+        if (consentIntent == null) {
+            authorizeAccountAndCheckDrive(activity, email)
+            return
+        }
+        activity.runOnUiThread {
+            try {
+                activity.startActivityForResult(
+                    consentIntent, REQ_CONSENT
+                )
+            } catch (ignored: Throwable) {
+                sPendingConsentAction = null
+                authorizeAccountAndCheckDrive(
+                    activity, email
+                )
+            }
+        }
+    }
+
     private fun showDisconnectOrSwitchDialog(
         activity: Activity,
         email: String
@@ -545,6 +626,7 @@ object DriveSyncManager {
     }
 
     private fun disconnect(activity: Activity) {
+        sPendingConsentAction = null
         try {
             prefs(activity).edit()
                 .remove(KEY_ACCOUNT_EMAIL)
@@ -590,6 +672,15 @@ object DriveSyncManager {
                     .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
                     .commit()
                 toast(activity, "Drive backup ho gaya 😊")
+            } catch (consent: ConsentNeededException) {
+                launchConsent(
+                    activity, email,
+                    consent.consentIntent, "backup"
+                )
+            } catch (auth: HttpAuthException) {
+                // Taaza token par bhi anumati nahi —
+                // consent dabba hi raasta hai.
+                launchConsent(activity, email, null, "backup")
             } catch (error: Throwable) {
                 setStatus(
                     activity, "Upload fail: " + errText(error)
@@ -655,8 +746,18 @@ object DriveSyncManager {
                     )
                 }
                 downloadDriveFile(token, existing.id, tmp)
+                // Restore fail ho toh yeh throw karega —
+                // neeche wala "sync ho gaya / restore-
+                // check khatam" tab nahi chalega, warna
+                // auto-sync achhe cloud backup ko
+                // kuchal sakta tha.
                 val result = SmartMemoryBackup
                     .restoreFromZip(activity, tmp)
+                // Restore sabit ho gaya — usi naam ki
+                // purani dohri copy ab mit sakti hain.
+                deleteDuplicateCopies(
+                    token, existing.id
+                )
                 prefs(activity).edit()
                     .putString(KEY_FILE_ID, existing.id)
                     .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
@@ -667,6 +768,15 @@ object DriveSyncManager {
                     .commit()
                 setStatus(activity, result)
                 toast(activity, result)
+            } catch (consent: ConsentNeededException) {
+                launchConsent(
+                    activity, email,
+                    consent.consentIntent, "restore"
+                )
+            } catch (auth: HttpAuthException) {
+                launchConsent(
+                    activity, email, null, "restore"
+                )
             } catch (error: Throwable) {
                 setStatus(
                     activity,
@@ -712,6 +822,18 @@ object DriveSyncManager {
             if (!sSyncBusy.compareAndSet(false, true)) return
             try {
                 uploadOrUpdateSingleFile(context, email, zipFile)
+            } catch (consent: ConsentNeededException) {
+                // Peeche se consent dabba nahi khul
+                // sakta — wajah status me dikhe, user
+                // Settings se Connect/Backup dabaye.
+                try {
+                    store.edit().putString(
+                        KEY_LAST_STATUS,
+                        "Drive permission phir chahiye — " +
+                            "Settings me Backup Now dabao."
+                    ).commit()
+                } catch (ignored: Throwable) {
+                }
             } catch (ignored: Throwable) {
                 // Auto-sync chup-chaap fail — agli baar phir.
             } finally {
@@ -767,32 +889,99 @@ object DriveSyncManager {
         zipFile: File
     ) {
         val store = prefs(context)
-        var fileId = store.getString(KEY_FILE_ID, "") ?: ""
-        if (fileId.isBlank()) {
-            fileId = findExistingDriveFile(token)?.id ?: ""
-        }
-        if (fileId.isNotBlank()) {
-            val code = patchMedia(token, fileId, zipFile)
-            if (code == 401 || code == 403) {
-                throw HttpAuthException(
-                    "Drive update HTTP $code"
-                )
-            }
+        // Har upload se pehle usi naam ki saari
+        // (trashed=false) copy ki suchi — stored id
+        // us suchi me ho tabhi wahi PATCH hogi.
+        // Stored file trash me chali gayi ho toh
+        // pehle wahi trashed file PATCH hoti thi:
+        // sync "ho gaya" dikhta, backup kachre me
+        // rehta aur restore use kabhi na paata.
+        val all = findAllDriveFiles(token)
+        val storedId =
+            store.getString(KEY_FILE_ID, "") ?: ""
+        val chosen = all.firstOrNull { it.id == storedId }
+            ?: all.firstOrNull()
+        if (chosen != null) {
+            val (code, body) =
+                patchMedia(token, chosen.id, zipFile)
             if (code in 200..299) {
-                store.edit().putString(KEY_FILE_ID, fileId)
+                store.edit()
+                    .putString(KEY_FILE_ID, chosen.id)
                     .commit()
+                // Nayi copy sabit — purani dohri
+                // copy ab mit sakti hain.
+                deleteDuplicates(token, all, chosen.id)
                 return
             }
             if (code != 404) {
-                throw IllegalStateException(
-                    "Drive update HTTP $code"
-                )
+                throwHttpError(code, body, "update")
             }
-            // File Drive se gayab — nayi banao.
+            // File suchi ke baad gayab — nayi banao,
+            // baaki purani copy bhi saaf karo.
             store.edit().remove(KEY_FILE_ID).commit()
+            val newId = createMultipartFile(token, zipFile)
+            store.edit().putString(KEY_FILE_ID, newId)
+                .commit()
+            deleteDuplicates(token, all, newId)
+            return
         }
         val newId = createMultipartFile(token, zipFile)
         store.edit().putString(KEY_FILE_ID, newId).commit()
+    }
+
+    /** [keepId] chhod kar suchi ki baaki copy mitao. */
+    private fun deleteDuplicates(
+        token: String,
+        all: List<DriveFileMeta>,
+        keepId: String
+    ) {
+        for (meta in all) {
+            if (meta.id != keepId) {
+                deleteDriveFileBestEffort(token, meta.id)
+            }
+        }
+    }
+
+    /**
+     * Restore ke baad dohri copy saaf karo. Yeh
+     * best-effort hai — safai fail ho toh restore
+     * ka natija nahi bigdega, agli backup phir
+     * koshish karegi.
+     */
+    private fun deleteDuplicateCopies(
+        token: String,
+        keepId: String
+    ) {
+        try {
+            deleteDuplicates(
+                token, findAllDriveFiles(token), keepId
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun deleteDriveFileBestEffort(
+        token: String,
+        fileId: String
+    ) {
+        try {
+            val url = "https://www.googleapis.com/" +
+                "drive/v3/files/$fileId"
+            val connection =
+                openConnection(url, token, "DELETE")
+            val code = connection.responseCode
+            try {
+                readStream(
+                    if (code in 200..299) {
+                        connection.inputStream
+                    } else {
+                        connection.errorStream
+                    }
+                )
+            } catch (ignored: Throwable) {
+            }
+        } catch (ignored: Throwable) {
+        }
     }
 
     private fun markSyncSuccess(
@@ -818,46 +1007,155 @@ object DriveSyncManager {
     private fun blockingGetAuthToken(
         context: Context,
         email: String
-    ): String? = try {
-        val account = Account(email, "com.google")
-        val bundle = AccountManager.get(context)
-            .getAuthToken(
-                account, DRIVE_SCOPE, null, false, null, null
+    ): String? {
+        val bundle = try {
+            val account = Account(email, "com.google")
+            AccountManager.get(context)
+                .getAuthToken(
+                    account, DRIVE_SCOPE, null,
+                    false, null, null
+                )
+                .result
+        } catch (ignored: Throwable) {
+            null
+        }
+        // Anumati wapas li gayi ho toh bundle me token
+        // ki jagah consent dabba aata hai — use phenko
+        // mat, bulane wala use kholega.
+        val consent = try {
+            bundle?.getParcelable<Intent>(
+                AccountManager.KEY_INTENT
             )
-            .result
-        bundle?.getString(AccountManager.KEY_AUTHTOKEN)
-    } catch (ignored: Throwable) {
-        null
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (consent != null) {
+            throw ConsentNeededException(consent)
+        }
+        return bundle?.getString(
+            AccountManager.KEY_AUTHTOKEN
+        )
     }
 
     private fun findExistingDriveFile(
         token: String
-    ): DriveFileMeta? {
-        val url = "https://www.googleapis.com/drive/v3/" +
-            "files?q=name%3D%27jenna-drive-backup.zip%27" +
-            "%20and%20trashed%3Dfalse" +
-            "&orderBy=modifiedTime%20desc&pageSize=1" +
-            "&fields=files(id%2Cname%2Csize)"
-        val connection = openConnection(url, token, "GET")
-        val code = connection.responseCode
-        if (code == 401 || code == 403) {
-            throw HttpAuthException("Drive list HTTP $code")
+    ): DriveFileMeta? = findAllDriveFiles(token)
+        .firstOrNull()
+
+    /**
+     * Usi naam ki saari zinda (trashed=false) copy,
+     * nayi pehle. drive.file scope me sirf app ki
+     * banayi/kholi file dikhti hain, isliye suchi
+     * ki har copy isi backup ki dohri copy hai.
+     */
+    private fun findAllDriveFiles(
+        token: String
+    ): List<DriveFileMeta> {
+        val out = ArrayList<DriveFileMeta>()
+        var pageToken: String? = null
+        var pages = 0
+        while (pages < 20) {
+            pages++
+            var url = "https://www.googleapis.com/" +
+                "drive/v3/files" +
+                "?q=name%3D%27jenna-drive-backup.zip%27" +
+                "%20and%20trashed%3Dfalse" +
+                "&orderBy=modifiedTime%20desc" +
+                "&pageSize=100" +
+                "&fields=nextPageToken%2C" +
+                "files(id%2Cname%2Csize)"
+            if (!pageToken.isNullOrBlank()) {
+                url += "&pageToken=" +
+                    java.net.URLEncoder.encode(
+                        pageToken, "UTF-8"
+                    )
+            }
+            val connection =
+                openConnection(url, token, "GET")
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throwHttpError(
+                    code,
+                    readStream(connection.errorStream),
+                    "list"
+                )
+            }
+            val root = JSONObject(
+                readStream(connection.inputStream)
+            )
+            val files = root.optJSONArray("files")
+            if (files != null) {
+                for (i in 0 until files.length()) {
+                    val item =
+                        files.optJSONObject(i) ?: continue
+                    val id = item.optString("id", "")
+                    if (id.isBlank()) continue
+                    val size = item.optString("size", "0")
+                        .toLongOrNull() ?: 0L
+                    out.add(DriveFileMeta(id, size))
+                }
+            }
+            val next = root.optString(
+                "nextPageToken", ""
+            )
+            if (next.isBlank() || next == pageToken) {
+                break
+            }
+            pageToken = next
         }
-        if (code !in 200..299) {
-            throw IllegalStateException(
-                "Drive list HTTP $code: " +
-                    trimMsg(readStream(connection.errorStream))
+        return out
+    }
+
+    /**
+     * HTTP galti ko wajah ke hisab se baanto. 403
+     * hamesha token-galat nahi hota: jagah full
+     * (storageQuotaExceeded) ya rate-limit par
+     * token bhool kar dobara upload karna bekaar
+     * tha aur wajah bhi galat dikhti thi.
+     */
+    private fun throwHttpError(
+        code: Int,
+        body: String,
+        action: String
+    ): Nothing {
+        val reason = try {
+            JSONObject(body)
+                .optJSONObject("error")
+                ?.optJSONArray("errors")
+                ?.optJSONObject(0)
+                ?.optString("reason", "") ?: ""
+        } catch (ignored: Throwable) {
+            ""
+        }
+        when {
+            code == 401 -> throw HttpAuthException(
+                "Drive $action HTTP $code"
+            )
+            code == 403 && reason ==
+                "storageQuotaExceeded" ->
+                throw IllegalStateException(
+                    "Drive me jagah full hai — " +
+                        "kuch hata kar phir try karo."
+                )
+            code == 403 && (reason ==
+                "rateLimitExceeded" || reason ==
+                "userRateLimitExceeded") ->
+                throw IllegalStateException(
+                    "Drive abhi busy hai, thoda ruk " +
+                        "kar phir try karo."
+                )
+            code == 403 && (reason ==
+                "insufficientPermissions" || reason ==
+                "insufficientFilePermissions" ||
+                reason == "authError") ->
+                throw HttpAuthException(
+                    "Drive $action HTTP $code"
+                )
+            else -> throw IllegalStateException(
+                "Drive $action HTTP $code: " +
+                    trimMsg(body)
             )
         }
-        val body = readStream(connection.inputStream)
-        val files = JSONObject(body).optJSONArray("files")
-        if (files == null || files.length() == 0) return null
-        val first = files.optJSONObject(0) ?: return null
-        val id = first.optString("id", "")
-        if (id.isBlank()) return null
-        val size = first.optString("size", "0")
-            .toLongOrNull() ?: 0L
-        return DriveFileMeta(id, size)
     }
 
     private fun createMultipartFile(
@@ -894,13 +1192,11 @@ object DriveSyncManager {
             out.write(tailBytes)
         }
         val code = connection.responseCode
-        if (code == 401 || code == 403) {
-            throw HttpAuthException("Drive create HTTP $code")
-        }
         if (code !in 200..299) {
-            throw IllegalStateException(
-                "Drive create HTTP $code: " +
-                    trimMsg(readStream(connection.errorStream))
+            throwHttpError(
+                code,
+                readStream(connection.errorStream),
+                "create"
             )
         }
         val body = readStream(connection.inputStream)
@@ -913,11 +1209,12 @@ object DriveSyncManager {
         return id
     }
 
+    /** Natija: [HTTP code, jawab ki body]. */
     private fun patchMedia(
         token: String,
         fileId: String,
         zipFile: File
-    ): Int {
+    ): Pair<Int, String> {
         val url = "https://www.googleapis.com/upload/" +
             "drive/v3/files/$fileId?uploadType=media"
         val connection = openConnection(url, token, "PATCH")
@@ -932,17 +1229,16 @@ object DriveSyncManager {
             }
         }
         val code = connection.responseCode
-        try {
-            readStream(
-                if (code in 200..299) {
-                    connection.inputStream
-                } else {
-                    connection.errorStream
-                }
-            )
-        } catch (ignored: Throwable) {
-        }
-        return code
+        // Body wajah (quota/rate-limit/permission)
+        // batati hai — phenko mat.
+        val body = readStream(
+            if (code in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+        )
+        return Pair(code, body)
     }
 
     private fun downloadDriveFile(
@@ -954,15 +1250,11 @@ object DriveSyncManager {
             "files/$fileId?alt=media"
         val connection = openConnection(url, token, "GET")
         val code = connection.responseCode
-        if (code == 401 || code == 403) {
-            throw HttpAuthException(
-                "Drive download HTTP $code"
-            )
-        }
         if (code !in 200..299) {
-            throw IllegalStateException(
-                "Drive download HTTP $code: " +
-                    trimMsg(readStream(connection.errorStream))
+            throwHttpError(
+                code,
+                readStream(connection.errorStream),
+                "download"
             )
         }
         target.parentFile?.mkdirs()

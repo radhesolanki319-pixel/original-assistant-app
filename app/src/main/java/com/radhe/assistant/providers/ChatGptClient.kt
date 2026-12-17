@@ -62,7 +62,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 class ChatGptClient(
     private val clientId: String,
-    private val onRefreshRotated: ((String, String) -> Unit)? = null
+    private val onRefreshRotated:
+        ((String, String) -> Boolean)? = null,
+    /** Stored account pehchan — refresh ID token ka
+     *  milan isi se hoga (tasveer se aata hai). */
+    private val subject: String = ""
 ) : ModelClient {
 
     private val http: OkHttpClient by lazy {
@@ -131,7 +135,8 @@ class ChatGptClient(
                     refreshToken = apiKey,
                     clientId = clientId,
                     forceRefresh = attempt > 0,
-                    onRefreshRotated = onRefreshRotated
+                    onRefreshRotated = onRefreshRotated,
+                    subject = subject
                 )
                 val request = Request.Builder()
                     .url(ChatGptLogin.BASE_URL + "/responses")

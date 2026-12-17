@@ -243,6 +243,84 @@ object ChatGptLogin {
         } catch (ignored: Throwable) {}
     }
 
+    /**
+     * Logout ke baad server par bhi refresh token
+     * band karo (best-effort, peeche thread me) —
+     * pehle sirf phone se mit-ta tha, token ki copy
+     * kahin bachi ho toh woh server par zinda rehta
+     * tha. Pata discovery ke revocation_endpoint se
+     * hi aayega aur sirf https://auth.openai.com par
+     * hoga toh hi token bheja jayega; endpoint na
+     * mile ya koi galti ho toh chup-chaap chhod do —
+     * local logout pehle hi ho chuka hai, user ko
+     * intezaar ya galti nahi dikhegi. Bulane wala
+     * token/clientId mitane se PEHLE pakde aur local
+     * mitna safal ho tabhi bulaye.
+     */
+    fun revokeAsync(refreshToken: String, clientId: String) {
+        val refresh = refreshToken.trim()
+        val client = clientId.trim()
+        if (refresh.isBlank() || client.isBlank() ||
+            client == DYNAMIC_CLIENT_ID
+        ) {
+            return
+        }
+        Thread {
+            try {
+                runBlocking {
+                    val discovery = getJson(DISCOVERY_URL)
+                    if (discovery["issuer"]
+                            .primitiveContent() != ISSUER
+                    ) {
+                        return@runBlocking
+                    }
+                    val endpoint = discovery[
+                        "revocation_endpoint"
+                    ].primitiveContent()?.trim().orEmpty()
+                    val parsed = endpoint.toHttpUrlOrNull()
+                    if (parsed == null ||
+                        parsed.scheme != "https" ||
+                        parsed.host != "auth.openai.com" ||
+                        parsed.username.isNotEmpty() ||
+                        parsed.password.isNotEmpty() ||
+                        parsed.port != 443
+                    ) {
+                        return@runBlocking
+                    }
+                    val form = FormBody.Builder()
+                        .add("token", refresh)
+                        .add(
+                            "token_type_hint",
+                            "refresh_token"
+                        )
+                        .add("client_id", client)
+                        .build()
+                    val request = Request.Builder()
+                        .url(parsed)
+                        .header("Accept", "application/json")
+                        .post(form)
+                        .build()
+                    // Ek phir-koshish (Rin namuna): pehli
+                    // call network par atke toh token
+                    // server par zinda na reh jaye.
+                    var attempt = 0
+                    while (true) {
+                        try {
+                            executeJson(request, 65_536)
+                            break
+                        } catch (error: Throwable) {
+                            attempt++
+                            if (attempt >= 2) throw error
+                            Thread.sleep(1_000)
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
+                // Best-effort hai; local logout asal hai.
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
     /** User ne browser me login mana kar diya. */
     private class LoginDeniedException : Exception()
 
@@ -831,9 +909,31 @@ object ChatGptLogin {
         val idToken = root["id_token"].primitiveContent()
             ?.trim().orEmpty()
         val identity = when {
-            idToken.isNotBlank() -> validateIdToken(
-                idToken, clientId, nonce
-            )
+            idToken.isNotBlank() -> try {
+                validateIdToken(idToken, clientId, nonce)
+            } catch (error: ModelCallException) {
+                // Faisla (refresh par): discovery/JWKS
+                // network ya server galti se atke toh
+                // sahi refresh ka access token nahi
+                // marega — woh token pate se seedha TLS
+                // par aaya hai, pehchan jaanch yaha
+                // dusri parat hai. Pehle JWKS ek baar
+                // atke toh poora turn "login sahi nahi"
+                // bankar girta tha (aur ghuma refresh
+                // token bhi kho sakta tha). Par asal
+                // nakli pehchan (chatgpt-login-invalid:
+                // signature/iss/aud/exp/host galat) aur
+                // pehle login par har galti waise hi
+                // rukegi — waha pehchan lazmi hai.
+                if (requireIdToken ||
+                    (error.message ?: "").startsWith(
+                        "chatgpt-login-invalid"
+                    )
+                ) {
+                    throw error
+                }
+                null
+            }
             requireIdToken -> throw ModelCallException(
                 "chatgpt-login-invalid: pehchan jaanch " +
                     "nahi hui"
@@ -1065,7 +1165,8 @@ object ChatGptLogin {
         refreshToken: String,
         clientId: String,
         forceRefresh: Boolean = false,
-        onRefreshRotated: ((String, String) -> Unit)? = null,
+        onRefreshRotated:
+            ((String, String) -> Boolean)? = null,
         subject: String = ""
     ): String {
         val refresh = refreshToken.trim()
@@ -1082,6 +1183,15 @@ object ChatGptLogin {
         // hai, use phir bhejna login ko jhootha mara
         // dikhata tha (vansh-soochi upar dekho).
         var current = resolveRotated(refresh, client)
+        // Pichli ghumav-likhai fail hui ho toh tijori me
+        // ab bhi purana (mara) token pada hoga — har
+        // call par ek baar phir pakka karne ki koshish.
+        // CAS jaanch hai: pakka ho chuka ho ya logout
+        // ho gaya ho toh yeh kuch nahi badlega. Pehle
+        // likhai fail ho toh naya token sirf yaad me
+        // rehta tha aur app band hote hi login mar
+        // jata tha, koi phir-koshish thi hi nahi.
+        retryPersistRotated(refresh, current, onRefreshRotated)
         if (!forceRefresh) {
             cachedAccessIfValid(cacheKey(current, client))
                 ?.let { return it }
@@ -1091,6 +1201,9 @@ object ChatGptLogin {
             // intezaar ke beech dusra turn token ghuma/
             // taaza la chuka hoga.
             current = resolveRotated(refresh, client)
+            retryPersistRotated(
+                refresh, current, onRefreshRotated
+            )
             val hash = cacheKey(current, client)
             if (!forceRefresh) {
                 cachedAccessIfValid(hash)?.let {
@@ -1130,61 +1243,56 @@ object ChatGptLogin {
                 }
                 throw error
             }
-            val grant = validateGrant(
-                root = root,
-                clientId = client,
-                nonce = null,
-                requireIdToken = false,
-                requirePlanScope = false,
-                expectedSubject = subject.trim()
-            )
+            val grant = try {
+                validateGrant(
+                    root = root,
+                    clientId = client,
+                    nonce = null,
+                    requireIdToken = false,
+                    requirePlanScope = false,
+                    expectedSubject = subject.trim()
+                )
+            } catch (error: Throwable) {
+                // Token call safal ho chuki hai aur
+                // server refresh token ghuma chuka ho
+                // sakta hai — jaanch fail ho (plan
+                // band, pehchan atki) ya turn beech me
+                // ruke (cancel) toh naya token yahi kho
+                // jata tha aur tijori wala purana mara
+                // token login ko hamesha ke liye maar
+                // deta tha. Isliye galti upar bhejne se
+                // pehle ghumav pakka karo. Sirf pehchan-
+                // milan fail (dusra account) par nahi —
+                // woh token bharose ka nahi, phir login
+                // hi raasta hai.
+                val rotatedEarly = root["refresh_token"]
+                    .primitiveContent()?.trim()
+                    ?.takeIf {
+                        it.isNotBlank() && it != current
+                    }
+                val subjectMismatch =
+                    error is ModelCallException &&
+                        (error.message ?: "").startsWith(
+                            "chatgpt-login-expired"
+                        )
+                if (rotatedEarly != null &&
+                    !subjectMismatch
+                ) {
+                    recordRotation(
+                        refresh, current, client,
+                        rotatedEarly, generation,
+                        onRefreshRotated
+                    )
+                }
+                throw error
+            }
             val rotated = grant.refreshToken
                 ?.takeIf { it != current }
             if (rotated != null) {
-                // Vansh-soochi pehle: iske baad purani
-                // tasveer wala har call naye token par
-                // suljhega. Fetch ke beech logout/cache
-                // saaf ho gaya ho (peedhi badli) toh
-                // kadi wapas nahi lagegi.
-                synchronized(cacheLock) {
-                    if (generation ==
-                        cacheGeneration.get()
-                    ) {
-                        rotationLineage[hash] = rotated
-                        if (refresh != current) {
-                            rotationLineage[
-                                cacheKey(refresh, client)
-                            ] = rotated
-                        }
-                        while (rotationLineage.size > 8) {
-                            rotationLineage.remove(
-                                rotationLineage.keys.first()
-                            )
-                        }
-                    }
-                }
-                // Naya refresh token tijori me pakka
-                // karna bulane wale ka kaam; waha galti
-                // ho toh bhi is turn ka access token
-                // kaam karega, turn nahi marega. Tijori
-                // me purana ya suljha hua, jo bhi pada ho
-                // (pichli likhai fail hui ho sakti hai) —
-                // dono naam se koshish, bulane wale ki
-                // jaanch (CAS) galat naam ko rok deti
-                // hai, logout ke baad token zinda nahi
-                // hoga.
-                if (refresh != current) {
-                    try {
-                        onRefreshRotated?.invoke(
-                            refresh, rotated
-                        )
-                    } catch (ignored: Throwable) {
-                    }
-                }
-                try {
-                    onRefreshRotated?.invoke(current, rotated)
-                } catch (ignored: Throwable) {
-                }
+                recordRotation(
+                    refresh, current, client,
+                    rotated, generation, onRefreshRotated
+                )
             }
             cacheAccess(
                 rotated ?: current, client,
@@ -1192,6 +1300,79 @@ object ChatGptLogin {
                 generation
             )
             grant.accessToken
+        }
+    }
+
+    /**
+     * Ghuma refresh token pakka karo: vansh-soochi
+     * pehle (purani tasveer wala har call naye token
+     * par suljhega; fetch ke beech logout/cache saaf
+     * ho gaya ho toh kadi wapas nahi lagegi), phir
+     * tijori likhai dono purane naamon se — tijori me
+     * tasveer wala ya suljha hua, jo bhi pada ho
+     * (pichli likhai fail hui ho sakti hai), CAS
+     * jaanch galat naam ko rok deti hai aur logout
+     * ke baad token zinda nahi hoga. Likhai fail ho
+     * toh bhi turn nahi marega; agli call par
+     * [retryPersistRotated] phir koshish karega.
+     */
+    private fun recordRotation(
+        refresh: String,
+        current: String,
+        client: String,
+        rotated: String,
+        generation: Long,
+        onRefreshRotated: ((String, String) -> Boolean)?
+    ) {
+        synchronized(cacheLock) {
+            if (generation == cacheGeneration.get()) {
+                rotationLineage[cacheKey(current, client)] =
+                    rotated
+                if (refresh != current) {
+                    rotationLineage[
+                        cacheKey(refresh, client)
+                    ] = rotated
+                }
+                while (rotationLineage.size > 8) {
+                    rotationLineage.remove(
+                        rotationLineage.keys.first()
+                    )
+                }
+            }
+        }
+        for (expected in listOf(refresh, current)
+            .distinct()
+        ) {
+            val persisted = try {
+                onRefreshRotated?.invoke(expected, rotated)
+                    ?: false
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (persisted) break
+        }
+    }
+
+    /**
+     * Tasveer wala token ghum chuka hai par tijori
+     * likhai pehle fail hui ho sakti hai — ek baar
+     * phir pakka karo. Pakka ho chuka ho (tijori me
+     * naya hai) ya logout ho gaya ho toh CAS kuch
+     * nahi badlega.
+     */
+    private fun retryPersistRotated(
+        refresh: String,
+        current: String,
+        onRefreshRotated: ((String, String) -> Boolean)?
+    ) {
+        if (refresh == current ||
+            onRefreshRotated == null
+        ) {
+            return
+        }
+        try {
+            onRefreshRotated.invoke(refresh, current)
+        } catch (ignored: Throwable) {
         }
     }
 

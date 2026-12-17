@@ -70,6 +70,11 @@ object SmartMemoryBackup {
     // paar ho toh exportTruncated sach bolta hai.
     private const val MAX_EXPORT_TOTAL_CHARS =
         64 * 1024 * 1024
+    // Chat JSON export 64M akshar tak ja sakta
+    // hai — restore ki aam 50MB entry seema use
+    // chup-chaap chhod deti thi.
+    private const val MAX_CHAT_RESTORE_BYTES =
+        128L * 1024L * 1024L
 
     private val SNAPSHOT_ITEMS = listOf(
         "memory", "skills", "workspace", "goals.json",
@@ -978,105 +983,247 @@ object SmartMemoryBackup {
     // Restore
     // --------------------------------------------------
 
+    /**
+     * Restore do hisso me hota hai:
+     * 1) Jaanch — poori zip padh kar entry/size/
+     *    settings/chat JSON sab pakka karo. Kuch
+     *    galat ho toh kuch bhi nahi badlega.
+     * 2) Lagana — har file badalne se pehle purani
+     *    copy rollback dabbe me; beech me kuch fail
+     *    ho toh purani filein aur safe settings
+     *    wapas, chat sabse aakhir me (uski DB
+     *    transaction khud rollback karti hai).
+     * Fail par yeh throw karta hai — bulane wala
+     * use success maan kar sync-check band nahi
+     * karega. Mirror sirf poori safalta par.
+     */
     fun restoreFromZip(
         context: Context,
         zipFile: File
     ): String {
-        var filesRestored = 0
-        var settingsApplied = false
-        var chatResult = intArrayOf(0, 0)
+        val filesDir = context.filesDir.canonicalFile
+        // ---- 1) Jaanch, bina kuch badle ----
+        var settingsText: String? = null
+        var chatText: String? = null
+        var restorable = 0
         try {
-            val filesDir = context.filesDir.canonicalFile
             var entries = 0
-            var restoredTotal = 0L
+            var totalBytes = 0L
             ZipInputStream(zipFile.inputStream().buffered())
                 .use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         entries++
-                        if (entries > MAX_RESTORE_ENTRIES ||
-                            restoredTotal >
-                            MAX_RESTORE_TOTAL_BYTES
-                        ) {
-                            break
+                        if (entries > MAX_RESTORE_ENTRIES) {
+                            throw IllegalStateException(
+                                "backup me bahut zyada " +
+                                    "filein hain"
+                            )
                         }
-                        val rel = normalizeRelPath(entry.name)
-                        if (rel != null && !entry.isDirectory &&
+                        val rel =
+                            normalizeRelPath(entry.name)
+                        if (rel != null &&
+                            !entry.isDirectory &&
                             isAllowedTopItem(rel) &&
                             !isSecretRelPath(rel) &&
-                            !isBlockedRestoreRel(rel)
+                            !isBlockedRestoreRel(rel) &&
+                            rel !=
+                            "CHAT_TIMELINE_READABLE.txt"
                         ) {
+                            val cap = when (rel) {
+                                "settings_safe.json" ->
+                                    256L * 1024L
+                                "workspace/exports/" +
+                                    "sessions_full_backup" +
+                                    ".json" ->
+                                    MAX_CHAT_RESTORE_BYTES
+                                else ->
+                                    MAX_RESTORE_ENTRY_BYTES
+                            }
                             val bytes = readZipEntryBytes(
-                                zip, MAX_RESTORE_ENTRY_BYTES
+                                zip, cap
+                            ) ?: throw IllegalStateException(
+                                "backup ki ek file kharab " +
+                                    "ya bahut badi hai"
                             )
-                            if (bytes != null) {
-                                restoredTotal += bytes.size
-                                when (rel) {
-                                    "settings_safe.json" -> {
-                                        settingsApplied =
-                                            bytes.size <=
-                                                256 * 1024 &&
-                                            applySafeSettingsJson(
-                                                context,
-                                                String(
-                                                    bytes,
-                                                    Charsets.UTF_8
-                                                )
-                                            )
-                                    }
-                                    "workspace/exports/" +
-                                        "sessions_full_backup.json" -> {
-                                        chatResult =
-                                            importChatsToDb(
-                                                context,
-                                                String(
-                                                    bytes,
-                                                    Charsets.UTF_8
-                                                )
-                                            )
-                                        writeRestoredFile(
-                                            filesDir, rel, bytes
+                            totalBytes += bytes.size
+                            if (totalBytes >
+                                MAX_RESTORE_TOTAL_BYTES
+                            ) {
+                                throw IllegalStateException(
+                                    "backup bahut bada hai"
+                                )
+                            }
+                            when (rel) {
+                                "settings_safe.json" -> {
+                                    val text = String(
+                                        bytes,
+                                        Charsets.UTF_8
+                                    )
+                                    if (JSONObject(text)
+                                            .optJSONObject(
+                                                "prefs"
+                                            ) == null
+                                    ) {
+                                        throw IllegalStateException(
+                                            "backup ki settings " +
+                                                "kharab hain"
                                         )
-                                        filesRestored++
                                     }
-                                    "CHAT_TIMELINE_READABLE.txt" -> {
-                                        // Timeline sirf padhne
-                                        // ke liye hai, chat
-                                        // JSON se aati hai —
-                                        // file roop me restore
-                                        // nahi hoti (v174).
-                                    }
-                                    else -> {
-                                        if (writeRestoredFile(
-                                                filesDir, rel,
-                                                bytes
-                                            )
-                                        ) {
-                                            filesRestored++
-                                        }
-                                    }
+                                    settingsText = text
                                 }
+                                "workspace/exports/" +
+                                    "sessions_full_backup" +
+                                    ".json" -> {
+                                    val text = String(
+                                        bytes,
+                                        Charsets.UTF_8
+                                    )
+                                    if (JSONObject(text)
+                                            .optJSONArray(
+                                                "sessions"
+                                            ) == null
+                                    ) {
+                                        throw IllegalStateException(
+                                            "backup ki chat " +
+                                                "kharab hai"
+                                        )
+                                    }
+                                    chatText = text
+                                }
+                            }
+                            restorable++
+                        }
+                        entry = zip.nextEntry
+                    }
+                }
+        } catch (error: IllegalStateException) {
+            throw error
+        } catch (error: Throwable) {
+            throw IllegalStateException(
+                "backup file padhi nahi gayi"
+            )
+        }
+        if (restorable == 0) {
+            // Nakli/khaali zip achhe mirror ko bhi
+            // nahi kuchlegi aur "Restore poora" ka
+            // jhooth bhi nahi bolegi.
+            throw IllegalStateException(
+                "backup me restore karne layak " +
+                    "kuch nahi mila"
+            )
+        }
+        // ---- 2) Lagana, rollback ke saath ----
+        val rollbackDir = File(
+            context.cacheDir,
+            "restore-rollback-" +
+                System.currentTimeMillis()
+        )
+        // rel -> pehle file thi ya nahi
+        val backedUp = LinkedHashMap<String, Boolean>()
+        var settingsSnapshot:
+            Pair<Map<String, Any?>, Set<String>>? = null
+        var filesRestored = 0
+        var settingsApplied = false
+        var chatResult = intArrayOf(0, 0)
+        try {
+            val written = HashSet<String>()
+            ZipInputStream(zipFile.inputStream().buffered())
+                .use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val rel =
+                            normalizeRelPath(entry.name)
+                        if (rel != null &&
+                            !entry.isDirectory &&
+                            isAllowedTopItem(rel) &&
+                            !isSecretRelPath(rel) &&
+                            !isBlockedRestoreRel(rel) &&
+                            rel != "settings_safe.json" &&
+                            rel !=
+                            "CHAT_TIMELINE_READABLE.txt"
+                        ) {
+                            val cap = if (rel ==
+                                "workspace/exports/" +
+                                "sessions_full_backup.json"
+                            ) {
+                                MAX_CHAT_RESTORE_BYTES
+                            } else {
+                                MAX_RESTORE_ENTRY_BYTES
+                            }
+                            val bytes = readZipEntryBytes(
+                                zip, cap
+                            ) ?: throw IllegalStateException(
+                                "backup ki ek file kharab " +
+                                    "ya bahut badi hai"
+                            )
+                            if (!snapshotForRollback(
+                                    filesDir, rollbackDir,
+                                    rel, backedUp
+                                )
+                            ) {
+                                throw IllegalStateException(
+                                    "purani file sambhali " +
+                                        "nahi gayi"
+                                )
+                            }
+                            if (!writeRestoredFile(
+                                    filesDir, rel, bytes
+                                )
+                            ) {
+                                throw IllegalStateException(
+                                    "file likhi nahi gayi"
+                                )
+                            }
+                            if (written.add(rel)) {
+                                filesRestored++
                             }
                         }
                         entry = zip.nextEntry
                     }
                 }
-        } catch (error: Throwable) {
-            return "Restore fail hua: " +
-                (error.message ?: "wajah nahi mili")
-        }
-        // Zip padhna fail ho toh khaali file se achha
-        // mirror kuchalna galat tha — sirf asal zip
-        // ho tabhi mirror karo, woh bhi stream se
-        // (poori zip RAM me nahi).
-        if (zipFile.isFile && zipFile.length() > 30L) {
-            mirrorToDownloads(
-                context, "Jenna-Latest-Backup.zip",
-                "application/zip"
-            ) { out ->
-                zipFile.inputStream().buffered().use { input ->
-                    input.copyTo(out)
+            val settings = settingsText
+            if (settings != null) {
+                settingsSnapshot =
+                    snapshotSafeSettings(context, settings)
+                if (!applySafeSettingsJson(
+                        context, settings
+                    )
+                ) {
+                    throw IllegalStateException(
+                        "safe settings lagi nahi"
+                    )
                 }
+                settingsApplied = true
+            }
+            // Chat sabse aakhir me — file/settings
+            // fail hon toh chat achhuti rahegi.
+            val chat = chatText
+            if (chat != null) {
+                chatResult = importChatsToDb(context, chat)
+            }
+        } catch (error: Throwable) {
+            rollbackRestore(
+                context, filesDir, rollbackDir,
+                backedUp, settingsSnapshot
+            )
+            throw IllegalStateException(
+                "purani haalat wapas rakh di (" +
+                    (error.message ?: "wajah nahi mili") +
+                    ")"
+            )
+        } finally {
+            try {
+                rollbackDir.deleteRecursively()
+            } catch (ignored: Throwable) {
+            }
+        }
+        mirrorToDownloads(
+            context, "Jenna-Latest-Backup.zip",
+            "application/zip"
+        ) { out ->
+            zipFile.inputStream().buffered().use { input ->
+                input.copyTo(out)
             }
         }
         return "Restore poora! ${chatResult[0]} nayi chat " +
@@ -1089,6 +1236,164 @@ object SmartMemoryBackup {
             } +
             " App dobara kholne par saari purani chat " +
             "dikhengi."
+    }
+
+    /**
+     * [rel] badalne se pehle purani copy rollback
+     * dabbe me rakho (sirf pehli baar — zip me wahi
+     * file do baar ho toh asal purani hi bache).
+     */
+    private fun snapshotForRollback(
+        filesDir: File,
+        rollbackDir: File,
+        rel: String,
+        backedUp: MutableMap<String, Boolean>
+    ): Boolean = try {
+        if (backedUp.containsKey(rel)) {
+            true
+        } else {
+            val canonical =
+                File(filesDir, rel).canonicalFile
+            if (!canonical.path.startsWith(
+                    filesDir.path + File.separator
+                )
+            ) {
+                false
+            } else if (canonical.isFile) {
+                val copy = File(rollbackDir, rel)
+                copy.parentFile?.mkdirs()
+                canonical.inputStream().buffered()
+                    .use { input ->
+                        copy.outputStream().buffered()
+                            .use { out ->
+                                input.copyTo(out)
+                            }
+                    }
+                backedUp[rel] = true
+                true
+            } else {
+                backedUp[rel] = false
+                true
+            }
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    /** Fail hue restore ki purani haalat wapas lao. */
+    private fun rollbackRestore(
+        context: Context,
+        filesDir: File,
+        rollbackDir: File,
+        backedUp: Map<String, Boolean>,
+        settingsSnapshot:
+            Pair<Map<String, Any?>, Set<String>>?
+    ) {
+        for ((rel, existed) in
+            backedUp.entries.reversed()) {
+            try {
+                val canonical =
+                    File(filesDir, rel).canonicalFile
+                if (!canonical.path.startsWith(
+                        filesDir.path + File.separator
+                    )
+                ) {
+                    continue
+                }
+                if (existed) {
+                    val copy = File(rollbackDir, rel)
+                    if (copy.isFile) {
+                        canonical.parentFile?.mkdirs()
+                        copy.inputStream().buffered()
+                            .use { input ->
+                                canonical.outputStream()
+                                    .buffered()
+                                    .use { out ->
+                                        input.copyTo(out)
+                                    }
+                            }
+                    }
+                } else {
+                    canonical.delete()
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+        val snapshot = settingsSnapshot ?: return
+        try {
+            val prefs = context.applicationContext
+                .getSharedPreferences(
+                    "assistant_settings",
+                    Context.MODE_PRIVATE
+                )
+            val editor = prefs.edit()
+            for ((key, value) in snapshot.first) {
+                if (key !in snapshot.second) {
+                    editor.remove(key)
+                } else {
+                    when (value) {
+                        is String ->
+                            editor.putString(key, value)
+                        is Boolean ->
+                            editor.putBoolean(key, value)
+                        is Float ->
+                            editor.putFloat(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        else -> editor.remove(key)
+                    }
+                }
+            }
+            editor.commit()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Settings lagane se pehle unhi key ki purani
+     * value (aur kaun si thi hi nahi) yaad rakho.
+     * Natija: [key -> purani value, maujood key].
+     */
+    private fun snapshotSafeSettings(
+        context: Context,
+        text: String
+    ): Pair<Map<String, Any?>, Set<String>> {
+        val values = HashMap<String, Any?>()
+        val present = HashSet<String>()
+        try {
+            val prefJson = JSONObject(text)
+                .optJSONObject("prefs") ?: return Pair(
+                values, present
+            )
+            val prefs = context.applicationContext
+                .getSharedPreferences(
+                    "assistant_settings",
+                    Context.MODE_PRIVATE
+                )
+            val keys = prefJson.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val allowed = key in SAFE_PREF_KEYS ||
+                    key.startsWith("power_on_")
+                if (!allowed || isSecretKeyName(key)) {
+                    continue
+                }
+                if (!isSafePrefValue(
+                        key, prefJson.opt(key)
+                    )
+                ) {
+                    continue
+                }
+                if (prefs.contains(key)) {
+                    present.add(key)
+                    values[key] = prefs.all[key]
+                } else {
+                    values[key] = null
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        return Pair(values, present)
     }
 
     private fun writeRestoredFile(
@@ -1105,8 +1410,25 @@ object SmartMemoryBackup {
             false
         } else {
             canonical.parentFile?.mkdirs()
-            canonical.writeBytes(bytes)
-            true
+            // Seedha upar likhne se beech me band ho
+            // toh file kati reh jati thi — pehle
+            // bagal wali tmp, phir rename.
+            val tmp = File(
+                canonical.parentFile,
+                canonical.name + ".restore.tmp"
+            )
+            tmp.writeBytes(bytes)
+            if (tmp.renameTo(canonical)) {
+                true
+            } else {
+                canonical.delete()
+                if (tmp.renameTo(canonical)) {
+                    true
+                } else {
+                    tmp.delete()
+                    false
+                }
+            }
         }
     } catch (ignored: Throwable) {
         false

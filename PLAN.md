@@ -14648,3 +14648,57 @@ jayega. Signing ka faisla (Antigravity se
 sign ya password bhej kar Muse sign kare)
 abhi bhi WAITING_USER hai; signed bina
 phone par nahi bhejna.
+
+## 298. §297 bache audit point — ChatGPT + Drive (2026-12-17 11:33 run)
+
+v179 taiyaar, signing faisla user ke paas; yeh fix
+push/APK nahi, commit local, agle build (180+) ke
+saath jayenge. Design/persona/boli/stored chunav
+achhuta; naye user-text maujooda boli me hi.
+
+- **ChatGPT:** subject jaanch wiring teeno jagah
+  (snapshot+factory+client) — pehle subject tasveer
+  me aata hi nahi tha, pehchan-milan khaali naam
+  par rukta tha. Refresh par discovery/JWKS network
+  galti sahi token nahi maregi; asal nakli pehchan
+  aur pehla login waise hi rukega. Token ghumne ke
+  baad jaanch fail/cancel ho toh ghuma naya refresh
+  token kho nahi hoga (subject-mismatch chhod kar);
+  likhai fail par agli call par phir koshish.
+  `chatgpt-namespace` galti kataar ko dikhegi —
+  dusra dimag aazmaya jayega. Logout par server
+  revocation (sirf auth.openai.com endpoint,
+  best-effort, local logout achhuta).
+- **Drive sync:** upload/restore safal hote hi usi
+  naam ki purani dohri copy mit-ti hain (connect-
+  check par nahi — fallback bacha rahe). Trashed
+  stored file PATCH nahi hogi — zinda copy ya nayi
+  file. 403 wajah se: quota full / rate-limit par
+  token bhool kar retry nahi, saaf wajah dikhegi;
+  sirf 401/permission-403 auth raaste par. Token
+  revoke par consent dabba Backup Now/Restore se
+  khulta hai aur anumati par wahi kaam aage badhta
+  hai; auto-sync wajah status me dikhata hai.
+- **Restore rollback:** pehle poori zip jaanch bina
+  badlav, phir lagana purani copy rollback dabbe
+  ke saath, chat sabse aakhir me; fail ho toh
+  purani filein/settings wapas, success ka jhootha
+  daawa nahi, `needs_restore_check` band nahi hota.
+  Nakli/khaali zip achha mirror nahi kuchalegi;
+  chat entry seema 128MB (kul 512MB cap waisa hi);
+  restored file tmp+rename se.
+
+**Jaanch:** saari 98 Kotlin file standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars +
+ListenableFuture stub sirf jaanch ke liye) compile
+— exit 0, error 0, 696 classes (compiler setup se
+ginti alag), sirf purani onBackPressed warning.
+git diff --check saaf, key grep diff me 0 hits.
+**WAITING_USER:** (1) v179 signing faisla —
+Antigravity se sign ya password bhej kar Muse
+sign kare; signed bina phone par nahi bhejna.
+(2) browser peeche ho toh screen saamne aaye ya
+page peeche load ho? (3) phone proof v179 par —
+teen dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna. 'Sab chalta hai'
+phone proof se pehle nahi kehna.

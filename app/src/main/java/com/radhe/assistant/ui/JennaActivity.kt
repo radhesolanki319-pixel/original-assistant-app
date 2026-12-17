@@ -2603,10 +2603,20 @@ class JennaActivity : Activity() {
             return try {
                 com.radhe.assistant.providers.ChatGptLogin
                     .cancelLogin()
-                val ok = AssistantApp.from(this@JennaActivity)
-                    .settings.clearChatGptLogin()
+                val settings = AssistantApp
+                    .from(this@JennaActivity).settings
+                // Server par band karne ke liye token
+                // mitane se pehle pakdo; local mitna
+                // safal ho tabhi peeche se revoke.
+                val revokeToken = settings.chatGptRefreshToken()
+                val revokeClient = settings.chatGptClientId()
+                val ok = settings.clearChatGptLogin()
                 com.radhe.assistant.providers.ChatGptLogin
                     .clearCaches()
+                if (ok) {
+                    com.radhe.assistant.providers.ChatGptLogin
+                        .revokeAsync(revokeToken, revokeClient)
+                }
                 ok
             } catch (ignored: Throwable) {
                 false

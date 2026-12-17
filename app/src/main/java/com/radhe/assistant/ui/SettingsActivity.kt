@@ -1025,9 +1025,22 @@ class SettingsActivity : Activity() {
                     // login wapas laga dega.
                     com.radhe.assistant.providers
                         .ChatGptLogin.cancelLogin()
+                    // Server par band karne ke liye token
+                    // mitane se pehle pakdo; local mitna
+                    // safal ho tabhi peeche se revoke.
+                    val revokeToken =
+                        settings.chatGptRefreshToken()
+                    val revokeClient =
+                        settings.chatGptClientId()
                     val cleared = settings.clearChatGptLogin()
                     com.radhe.assistant.providers
                         .ChatGptLogin.clearCaches()
+                    if (cleared) {
+                        com.radhe.assistant.providers
+                            .ChatGptLogin.revokeAsync(
+                                revokeToken, revokeClient
+                            )
+                    }
                     if (cleared) {
                         refreshProviderFields()
                         try {

@@ -38,7 +38,8 @@ fun modelClientFor(snap: ProviderSnapshot): ModelClient =
             GeminiClient(loginMode = true)
         ProviderKind.CHATGPT_LOGIN -> ChatGptClient(
             snap.chatGptClientId,
-            snap.onChatGptRefreshRotated
+            snap.onChatGptRefreshRotated,
+            snap.chatGptSubject
         )
     }
 
@@ -334,6 +335,11 @@ fun isRouteProblem(lowerMessage: String): Boolean =
         "google-login", "unsupported_client",
         "no longer supported",
         "chatgpt-login",
+        // Ajnabi tool namespace is raaste ki seema hai,
+        // jawab ki galti nahi — pehle yeh nishan kataar
+        // ko dikhta hi nahi tha, dusra dimag aazmaya hi
+        // nahi jata tha (plan-scope wala hi jaal).
+        "chatgpt-namespace",
         "subscription_sharing_usage_limit_exceeded",
         "subscription_sharing_invalid_user",
         "subscription_sharing_user_not_eligible",
