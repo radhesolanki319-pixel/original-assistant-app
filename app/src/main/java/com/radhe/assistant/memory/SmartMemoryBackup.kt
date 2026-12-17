@@ -19,6 +19,7 @@ import com.radhe.assistant.kanban.KanbanStore
 import com.radhe.assistant.mcp.McpStore
 import com.radhe.assistant.plugins.PluginStore
 import com.radhe.assistant.tools.Checkpoints
+import com.radhe.assistant.tools.ShellBackupGate
 import com.radhe.assistant.tools.WorkspaceFileLock
 import com.radhe.assistant.tools.todoLocked
 import java.io.File
@@ -199,16 +200,45 @@ object SmartMemoryBackup {
             try {
                 Thread({
                     try {
-                        val zip = buildDriveBackupZip(app)
-                        if (zip != null) {
+                        // Shell chal raha ho toh snapshot
+                        // is baar rukega — aadhi file zip
+                        // me jaakar achha cloud backup
+                        // kuchal sakti thi. Marker aage
+                        // nahi badhega, agle turn par
+                        // phir koshish hogi. Darwaza build
+                        // se upload tak band rehta hai
+                        // (sync wahi thread gehraai se
+                        // lega).
+                        if (ShellBackupGate
+                                .tryBeginBackupOrRestore()
+                            == null
+                        ) {
                             try {
-                                marker.parentFile?.mkdirs()
-                                marker.writeText(now.toString())
-                            } catch (ignored: Throwable) {
+                                val zip =
+                                    buildDriveBackupZip(app)
+                                if (zip != null) {
+                                    DriveSyncManager
+                                        .syncBackupIfReady(
+                                            app, zip,
+                                            countMessagesInDb(
+                                                app
+                                            )
+                                        )
+                                    try {
+                                        marker.parentFile
+                                            ?.mkdirs()
+                                        marker.writeText(
+                                            now.toString()
+                                        )
+                                    } catch (
+                                        ignored: Throwable
+                                    ) {
+                                    }
+                                }
+                            } finally {
+                                ShellBackupGate
+                                    .endBackupOrRestore()
                             }
-                            DriveSyncManager.syncBackupIfReady(
-                                app, zip, countMessagesInDb(app)
-                            )
                         }
                     } catch (ignored: Throwable) {
                     } finally {

@@ -52,7 +52,7 @@ import java.nio.charset.StandardCharsets
  * Darwaze (sab par chaabi):
  * - GET  /muse/status        zinda, version, battery, gaana
  * - POST /muse/music         {action} music_control se
- * - POST /muse/open-app      {name} app kholo
+ * - POST /muse/open-app      {name, package?} app kholo
  * - GET  /muse/notifications anumati ho toh taaza suchna
  * - GET  /muse/files?path=   Download/Documents suchi
  * - GET  /muse/file?path=    chhoti text file padho
@@ -730,20 +730,33 @@ object MuseDoorServer {
     }
 
     private fun openApp(context: Context, body: String): JSONObject {
-        val name = try {
-            JSONObject(body).optString("name").trim()
+        val json = try {
+            JSONObject(body)
         } catch (ignored: Throwable) {
-            ""
+            JSONObject()
         }
-        if (name.isBlank()) {
+        val name = json.optString("name").trim()
+        val pkg = json.optString("package").trim()
+        if (name.isBlank() && pkg.isBlank()) {
             return JSONObject().put("ok", false)
                 .put("error", "Kaunsa app kholu, naam khaali hai.")
+        }
+        if (name.length > 100 || pkg.length > 200) {
+            // Kaat kar milta-julta dusra app kholna
+            // andaza hai — saaf mana.
+            return JSONObject().put("ok", false).put(
+                "error",
+                "App ka naam/package bahut lamba hai."
+            )
         }
         val result = try {
             runBlocking {
                 withTimeoutOrNull(15_000L) {
                     OpenAppTool(context).run(
-                        JSONObject().put("name", name.take(100)).toString()
+                        JSONObject()
+                            .put("name", name)
+                            .put("package", pkg)
+                            .toString()
                     )
                 } ?: "App khulne ka jawab samay par nahi aaya."
             }
@@ -753,7 +766,22 @@ object MuseDoorServer {
         val ok = result.startsWith("App khol diya:")
         val out = JSONObject().put("ok", ok)
             .put("result", result)
-        if (!ok) out.put("error", result)
+        // Khula package jawab me bandha hai — caller
+        // ko pata chale asal me kaunsa app khula.
+        val openedPackage = Regex(
+            "\\(([a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z0-9_]+)+)\\)"
+        ).find(result)?.groupValues?.getOrNull(1)
+        if (openedPackage != null) {
+            out.put("package", openedPackage)
+        }
+        if (!ok) {
+            out.put("error", result)
+            if (result.startsWith("App kholne bheja:")) {
+                // Launch bheja gaya, saamne aana pakka
+                // nahi — blind retry dohra launch karega.
+                out.put("outcome_unknown", true)
+            }
+        }
         return out
     }
 

@@ -667,6 +667,12 @@ internal object ShellBackupGate {
 
     private val lock = Any()
     private var backupOrRestoreActive = false
+    // Ek hi thread ke andar ghusa hua backup (local
+    // backup ke beech se Drive auto-sync) apna hi
+    // darwaza dobara le sakta hai — gehraai ginati se.
+    // Dusra thread/shell tab bhi bahar rahega.
+    private var gateOwnerThreadId = -1L
+    private var gateDepth = 0
 
     /**
      * Gate me darj shell ki chhodne-waali jaankari:
@@ -721,6 +727,12 @@ internal object ShellBackupGate {
     fun tryBeginBackupOrRestore(): String? = synchronized(lock) {
         pruneDeadLocked()
         when {
+            backupOrRestoreActive &&
+                gateOwnerThreadId ==
+                Thread.currentThread().id -> {
+                gateDepth++
+                null
+            }
             backupOrRestoreActive ->
                 "ek backup/restore pehle se chal raha hai — " +
                     "uske pura hone ke baad phir try karo."
@@ -732,13 +744,29 @@ internal object ShellBackupGate {
                     "process_kill se roko, phir try karo."
             else -> {
                 backupOrRestoreActive = true
+                gateOwnerThreadId =
+                    Thread.currentThread().id
+                gateDepth = 1
                 null
             }
         }
     }
 
     fun endBackupOrRestore() {
-        synchronized(lock) { backupOrRestoreActive = false }
+        synchronized(lock) {
+            if (!backupOrRestoreActive) return
+            // Coroutine thread badal sakta hai, isliye
+            // chhodna gehraai ginati se hai, thread
+            // pehchan se nahi — warna darwaza atka
+            // reh jata. Har begin ke saath ek end
+            // jodna bulane wale ki zimmedari hai.
+            gateDepth--
+            if (gateDepth <= 0) {
+                backupOrRestoreActive = false
+                gateOwnerThreadId = -1L
+                gateDepth = 0
+            }
+        }
     }
 
     fun isBackupOrRestoreActive(): Boolean =

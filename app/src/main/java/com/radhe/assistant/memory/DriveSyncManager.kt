@@ -28,7 +28,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import com.radhe.assistant.tools.ShellBackupGate
 import org.json.JSONObject
 
 /**
@@ -136,6 +139,15 @@ object DriveSyncManager {
     // ("backup"/"restore"; null = sirf connect-check).
     @Volatile
     private var sPendingConsentAction: String? = null
+
+    // Ek user-tap par consent dabba sirf ek baar.
+    // Consent OK ke baad bhi auth fail ho (anumati
+    // turant wapas li gayi / file permission na
+    // sudhra) toh pehle dabba baar-baar khulta tha,
+    // bina ruke. Naya tap ginati phir se shuru karta
+    // hai; consent ke baad wala apne-aap ka retry
+    // nahi karta.
+    private val sConsentAttempts = AtomicInteger(0)
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(
@@ -391,6 +403,7 @@ object DriveSyncManager {
                         ?: return
                     sAccountGeneration.incrementAndGet()
                     sPendingConsentAction = null
+                    sConsentAttempts.set(0)
                     // Naya account = purane account ki
                     // file id aur sync samay bekaar hai.
                     // File id reh jaye toh upload purani
@@ -423,10 +436,14 @@ object DriveSyncManager {
                         // tha wahi aage badhe — user ko
                         // phir se dabana nahi padega.
                         when (pending) {
-                            "backup" ->
-                                manualBackupNow(activity)
-                            "restore" ->
-                                startRestore(activity, email)
+                            "backup" -> manualBackupNow(
+                                activity,
+                                userInitiated = false
+                            )
+                            "restore" -> startRestore(
+                                activity, email,
+                                userInitiated = false
+                            )
                             else ->
                                 authorizeAccountAndCheckDrive(
                                     activity, email
@@ -467,8 +484,12 @@ object DriveSyncManager {
                                 AccountManager.KEY_INTENT
                             )
                         if (consent != null) {
-                            activity.startActivityForResult(
-                                consent, REQ_CONSENT
+                            // Yeh dabba bhi ginati me —
+                            // seedha kholne se ek-koshish
+                            // seema bypass ho jati thi.
+                            launchConsent(
+                                activity, email, consent,
+                                sPendingConsentAction
                             )
                             return@getAuthToken
                         }
@@ -489,10 +510,13 @@ object DriveSyncManager {
                         if (pending != null) {
                             sPendingConsentAction = null
                             when (pending) {
-                                "backup" ->
-                                    manualBackupNow(activity)
+                                "backup" -> manualBackupNow(
+                                    activity,
+                                    userInitiated = false
+                                )
                                 "restore" -> startRestore(
-                                    activity, email
+                                    activity, email,
+                                    userInitiated = false
                                 )
                             }
                             return@getAuthToken
@@ -553,32 +577,52 @@ object DriveSyncManager {
                                             "backup bana " +
                                             "rahi hu..."
                                     )
-                                    val zip =
-                                        SmartMemoryBackup
-                                            .buildDriveBackupZip(
-                                                activity
-                                            )
-                                    if (zip == null) {
+                                    // Shell chal raha ho toh
+                                    // zip aadhi file se ban
+                                    // sakti thi — darwaza
+                                    // build se upload tak.
+                                    val gateRefusal =
+                                        ShellBackupGate
+                                            .tryBeginBackupOrRestore()
+                                    if (gateRefusal != null) {
                                         setStatus(
                                             activity,
-                                            "Local backup zip " +
-                                                "nahi ban payi."
+                                            "Connected! Pehli " +
+                                                "backup abhi nahi " +
+                                                "bani: " +
+                                                gateRefusal
                                         )
-                                    } else {
-                                        uploadOrUpdateSingleFile(
-                                            activity, email, zip,
-                                            generation
-                                        )
-                                        requireAccountCurrent(
-                                            activity, email,
-                                            generation
-                                        )
-                                        prefs(activity).edit()
-                                            .putBoolean(
-                                                KEY_NEEDS_RESTORE_CHECK,
-                                                false
+                                    } else try {
+                                        val zip =
+                                            SmartMemoryBackup
+                                                .buildDriveBackupZip(
+                                                    activity
+                                                )
+                                        if (zip == null) {
+                                            setStatus(
+                                                activity,
+                                                "Local backup zip " +
+                                                    "nahi ban payi."
                                             )
-                                            .commit()
+                                        } else {
+                                            uploadOrUpdateSingleFile(
+                                                activity, email,
+                                                zip, generation
+                                            )
+                                            requireAccountCurrent(
+                                                activity, email,
+                                                generation
+                                            )
+                                            prefs(activity).edit()
+                                                .putBoolean(
+                                                    KEY_NEEDS_RESTORE_CHECK,
+                                                    false
+                                                )
+                                                .commit()
+                                        }
+                                    } finally {
+                                        ShellBackupGate
+                                            .endBackupOrRestore()
                                     }
                                 }
                                 activity.runOnUiThread {
@@ -641,6 +685,22 @@ object DriveSyncManager {
         consentIntent: Intent?,
         pendingAction: String?
     ) {
+        if (sConsentAttempts.get() >= 1) {
+            // Ek baar dabba dikh chuka, phir bhi auth
+            // nahi sudhra — dobara kholna loop hai.
+            // User khud Backup Now/Restore dabaye toh
+            // ginati nayi hogi.
+            sPendingConsentAction = null
+            setStatus(
+                activity,
+                "Drive permission ek baar maang li, " +
+                    "phir bhi nahi mili. Thodi der baad " +
+                    "Backup Now ya Restore dabakar " +
+                    "phir try karo."
+            )
+            return
+        }
+        sConsentAttempts.incrementAndGet()
         sPendingConsentAction = pendingAction
         setStatus(
             activity, "Drive permission phir chahiye..."
@@ -688,6 +748,7 @@ object DriveSyncManager {
     private fun disconnect(activity: Activity) {
         sAccountGeneration.incrementAndGet()
         sPendingConsentAction = null
+        sConsentAttempts.set(0)
         try {
             prefs(activity).edit()
                 .remove(KEY_ACCOUNT_EMAIL)
@@ -705,7 +766,11 @@ object DriveSyncManager {
     // Backup / Restore (haath se)
     // --------------------------------------------------
 
-    private fun manualBackupNow(activity: Activity) {
+    private fun manualBackupNow(
+        activity: Activity,
+        userInitiated: Boolean = true
+    ) {
+        if (userInitiated) sConsentAttempts.set(0)
         val email = prefs(activity)
             .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
         if (email.isBlank()) {
@@ -717,12 +782,27 @@ object DriveSyncManager {
             return
         }
         val generation = sAccountGeneration.get()
+        // Shell ke saath zip bane toh aadhi file cloud
+        // par ja sakti thi; local backup/restore ke
+        // saath bhi takraav tha. Darwaza build se
+        // upload tak band; consent par finally use
+        // chhod dega, retry phir le lega.
+        val gateRefusal =
+            ShellBackupGate.tryBeginBackupOrRestore()
+        if (gateRefusal != null) {
+            sSyncBusy.set(false)
+            setStatus(
+                activity, "Drive backup abhi nahi: " +
+                    gateRefusal
+            )
+            return
+        }
         setStatus(
             activity,
             "Chat, yaad aur settings Drive par upload " +
                 "ho rahi hai..."
         )
-        runInThread {
+        val started = runInThread {
             try {
                 val zip = SmartMemoryBackup
                     .buildDriveBackupZip(activity)
@@ -754,9 +834,21 @@ object DriveSyncManager {
                     activity, "Upload fail: " + errText(error)
                 )
             } finally {
+                ShellBackupGate.endBackupOrRestore()
                 sSyncBusy.set(false)
                 activity.runOnUiThread { refreshUi(activity) }
             }
+        }
+        if (!started) {
+            // Thread hi na utha toh busy/gate hamesha
+            // atke rehte — yahi chhodo.
+            ShellBackupGate.endBackupOrRestore()
+            sSyncBusy.set(false)
+            setStatus(
+                activity,
+                "Drive backup shuru nahi ho paya, " +
+                    "phir try karo."
+            )
         }
     }
 
@@ -786,16 +878,34 @@ object DriveSyncManager {
         }
     }
 
-    private fun startRestore(activity: Activity, email: String) {
+    private fun startRestore(
+        activity: Activity,
+        email: String,
+        userInitiated: Boolean = true
+    ) {
+        if (userInitiated) sConsentAttempts.set(0)
         val generation = sAccountGeneration.get()
         if (!sSyncBusy.compareAndSet(false, true)) {
             toast(activity, "Sync busy hai, thoda ruko...")
             return
         }
+        // Shell restore ke beech file kuchal sakta tha
+        // aur restore phir bhi "poora" bolta tha.
+        // Darwaza download se restore lagne tak band.
+        val gateRefusal =
+            ShellBackupGate.tryBeginBackupOrRestore()
+        if (gateRefusal != null) {
+            sSyncBusy.set(false)
+            setStatus(
+                activity, "Drive restore abhi nahi: " +
+                    gateRefusal
+            )
+            return
+        }
         setStatus(
             activity, "Drive se backup download ho raha hai..."
         )
-        runInThread {
+        val started = runInThread {
             val tmp = File(
                 activity.cacheDir, "drive-restore-tmp.zip"
             )
@@ -876,9 +986,19 @@ object DriveSyncManager {
                     tmp.delete()
                 } catch (ignored: Throwable) {
                 }
+                ShellBackupGate.endBackupOrRestore()
                 sSyncBusy.set(false)
                 activity.runOnUiThread { refreshUi(activity) }
             }
+        }
+        if (!started) {
+            ShellBackupGate.endBackupOrRestore()
+            sSyncBusy.set(false)
+            setStatus(
+                activity,
+                "Drive restore shuru nahi ho paya, " +
+                    "phir try karo."
+            )
         }
     }
 
@@ -908,6 +1028,16 @@ object DriveSyncManager {
             }
             val generation = sAccountGeneration.get()
             if (!sSyncBusy.compareAndSet(false, true)) return
+            // Local backup ke andar se aaya ho toh wahi
+            // thread darwaza gehraai se le lega; shell
+            // chal raha ho toh auto-sync is baar rukega
+            // (zip shell ke haath badal sakti thi).
+            if (ShellBackupGate
+                    .tryBeginBackupOrRestore() != null
+            ) {
+                sSyncBusy.set(false)
+                return
+            }
             try {
                 uploadOrUpdateSingleFile(
                     context, email, zipFile, generation
@@ -927,6 +1057,7 @@ object DriveSyncManager {
             } catch (ignored: Throwable) {
                 // Auto-sync chup-chaap fail — agli baar phir.
             } finally {
+                ShellBackupGate.endBackupOrRestore()
                 sSyncBusy.set(false)
             }
         } catch (ignored: Throwable) {
@@ -1149,7 +1280,9 @@ object DriveSyncManager {
                     account, DRIVE_SCOPE, null,
                     false, null, null
                 )
-                .result
+                // Bina seema ke atka token busy flag ko
+                // hamesha ke liye band kar deta tha.
+                .getResult(30L, TimeUnit.SECONDS)
         } catch (ignored: Throwable) {
             null
         }
@@ -1467,15 +1600,21 @@ object DriveSyncManager {
         trimMsg(error.message ?: "unknown")
             .ifBlank { error.javaClass.simpleName }
 
-    private fun runInThread(block: () -> Unit) {
-        Thread({
-            try {
-                block()
-            } catch (ignored: Throwable) {
+    /** False = thread utha hi nahi; bulane wala
+     *  busy/gate khud chhodega, warna hamesha atke. */
+    private fun runInThread(block: () -> Unit): Boolean =
+        try {
+            Thread({
+                try {
+                    block()
+                } catch (ignored: Throwable) {
+                }
+            }, "jenna-drive-sync").apply {
+                isDaemon = true
+                start()
             }
-        }, "jenna-drive-sync").apply {
-            isDaemon = true
-            start()
+            true
+        } catch (ignored: Throwable) {
+            false
         }
-    }
 }

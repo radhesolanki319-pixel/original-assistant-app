@@ -11,10 +11,12 @@ import android.os.Build
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -184,10 +186,13 @@ class OpenUrlTool(private val context: Context) : Tool {
 class OpenAppTool(private val context: Context) : Tool {
     override val name = "open_app"
     override val description =
-        "Phone par laga koi app naam se kholo, jaise WhatsApp, YouTube, Camera."
+        "Phone par laga koi app naam se kholo, jaise WhatsApp, YouTube, Camera. " +
+            "Package pata ho toh package bhi do — wahi app pakka khulega. " +
+            "Naam se ek se zyada app mile toh andaza nahi, suchi milegi."
     override val parametersJson =
         "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"," +
-            "\"description\":\"App ka naam\"}},\"required\":[\"name\"]}"
+            "\"description\":\"App ka naam\"},\"package\":{\"type\":\"string\"," +
+            "\"description\":\"App ka package (pata ho toh)\"}}}"
     override val needsApproval = true
 
     // Har baar ka target/args alag hota hai — ek baar ki
@@ -207,64 +212,178 @@ class OpenAppTool(private val context: Context) : Tool {
     // (dabbe me dikha app aur khula app alag). Token
     // har taiyaari ka apna hai — saajha haal hi nahi.
 
-    private fun resolveApp(wanted: String): Pair<String, String>? {
+    private class ResolvedApp(
+        val label: String,
+        val packageName: String,
+        val component: String
+    )
+
+    // resolved null + candidates khaali = mila hi nahi;
+    // candidates bhare = ek se zyada mile, andaza mana.
+    private class Resolution(
+        val resolved: ResolvedApp?,
+        val candidates: List<ResolvedApp>
+    )
+
+    private fun resolveApp(
+        wanted: String,
+        wantedPackage: String
+    ): Resolution {
         val manager = context.packageManager
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launcher = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = manager.queryIntentActivities(launcher, 0)
-        val match = apps.firstOrNull {
-            it.loadLabel(manager).toString().equals(wanted, ignoreCase = true)
-        } ?: apps.firstOrNull {
-            it.loadLabel(manager).toString().contains(wanted, ignoreCase = true)
-        } ?: return null
-        return match.loadLabel(manager).toString() to match.activityInfo.packageName
+            .map { info ->
+                ResolvedApp(
+                    info.loadLabel(manager).toString(),
+                    info.activityInfo.packageName,
+                    info.activityInfo.name
+                )
+            }
+        if (wantedPackage.isNotBlank()) {
+            // Package diya hai toh wahi, naam ka andaza
+            // bilkul nahi. Ek package ke kai launcher
+            // chehre hon toh naam se chehra chuno, warna
+            // pehla chehra pakka bandha jata hai.
+            val inPackage = apps.filter {
+                it.packageName == wantedPackage
+            }
+            if (inPackage.isEmpty()) {
+                return Resolution(null, emptyList())
+            }
+            val byName = inPackage.filter {
+                it.label.equals(wanted, ignoreCase = true)
+            }
+            val pick = when {
+                byName.size == 1 -> byName[0]
+                inPackage.size == 1 -> inPackage[0]
+                wanted.isBlank() -> inPackage[0]
+                else -> return Resolution(null, inPackage)
+            }
+            return Resolution(pick, emptyList())
+        }
+        val exact = apps.filter {
+            it.label.equals(wanted, ignoreCase = true)
+        }
+        if (exact.size == 1) {
+            return Resolution(exact[0], emptyList())
+        }
+        if (exact.size > 1) {
+            return Resolution(null, exact)
+        }
+        val partial = apps.filter {
+            it.label.contains(wanted, ignoreCase = true)
+        }
+        return when {
+            partial.size == 1 ->
+                Resolution(partial[0], emptyList())
+            partial.size > 1 -> Resolution(null, partial)
+            else -> Resolution(null, emptyList())
+        }
+    }
+
+    private fun candidateText(
+        candidates: List<ResolvedApp>
+    ): String = candidates.take(8).joinToString(", ") {
+        PromptFence.strip(it.label) + " (" +
+            it.packageName + ")"
+    } + if (candidates.size > 8) {
+        " aur " + (candidates.size - 8) + " aur"
+    } else {
+        ""
     }
 
     private fun summaryFor(
         wanted: String,
-        resolved: Pair<String, String>?
+        resolution: Resolution
     ): String {
-        val shown = if (wanted.length > 200) wanted.take(200) + "…" else wanted
-        return if (resolved == null) {
-            "App kholna hai: $shown\n(Is naam ka app phone par nahi mila — kuch nahi khulega)"
+        val shown = if (wanted.length > 200) {
+            wanted.take(200) + "…"
         } else {
-            "App kholna hai: ${resolved.first}\nPackage: ${resolved.second}" +
-                if (resolved.first.equals(wanted, ignoreCase = true)) ""
-                else "\n(\"$shown\" se yahi app mila hai)"
+            wanted
+        }
+        val resolved = resolution.resolved
+        return when {
+            resolved != null ->
+                "App kholna hai: ${resolved.label}\n" +
+                    "Package: ${resolved.packageName}" +
+                    if (resolved.label.equals(
+                            wanted, ignoreCase = true
+                        )
+                    ) {
+                        ""
+                    } else {
+                        "\n(\"$shown\" se yahi app mila hai)"
+                    }
+            resolution.candidates.isNotEmpty() ->
+                "App kholna hai: $shown\n" +
+                    "(Ek se zyada app mile: " +
+                    candidateText(resolution.candidates) +
+                    " — andaza nahi lagega, kuch nahi " +
+                    "khulega. Package dekar phir bolo.)"
+            else ->
+                "App kholna hai: $shown\n" +
+                    "(Is naam ka app phone par nahi mila" +
+                    " — kuch nahi khulega)"
         }
     }
 
     private fun resolveQuietly(
-        wanted: String
-    ): Pair<String, String>? = try {
-        if (wanted.isBlank()) null else resolveApp(wanted)
+        wanted: String,
+        wantedPackage: String
+    ): Resolution = try {
+        if (wanted.isBlank() && wantedPackage.isBlank()) {
+            Resolution(null, emptyList())
+        } else {
+            resolveApp(wanted, wantedPackage)
+        }
     } catch (ignored: Throwable) {
-        null
+        Resolution(null, emptyList())
+    }
+
+    private fun wantedOf(
+        argsJson: String
+    ): Pair<String, String> {
+        val args = ToolArgs.parse(argsJson)
+        return ToolArgs.string(args, "name").trim() to
+            ToolArgs.string(args, "package").trim()
     }
 
     override fun approvalSummary(argsJson: String): String {
-        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
-        return summaryFor(wanted, resolveQuietly(wanted))
+        val (wanted, wantedPackage) = wantedOf(argsJson)
+        return summaryFor(
+            wanted.ifBlank { wantedPackage },
+            resolveQuietly(wanted, wantedPackage)
+        )
     }
 
     /**
      * Taiyaari me mila app token me bandha jata hai:
-     * khaali token = app mila hi nahi tha (haan par bhi
-     * kuch nahi khulega), warna package + naam. Package
-     * me nayi line hoti hi nahi, isliye pehli nayi line
-     * hi alag karne ka nishan hai.
+     * khaali token = app pakka mila hi nahi tha (haan
+     * par bhi kuch nahi khulega), warna package +
+     * component + naam. Package/component me nayi line
+     * hoti hi nahi, isliye pehli do nayi linein hi
+     * alag karne ke nishan hain. Component bandhne se
+     * wahi launcher chehra khulta hai jo dabbe me
+     * dikha tha — package ka koi dusra chehra nahi.
      */
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval {
-        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
+        val (wanted, wantedPackage) = wantedOf(argsJson)
         // App suchi + har label padhna bhaari hai —
         // bulane wale (kabhi main) thread par nahi.
-        val resolved = withContext(Dispatchers.IO) {
-            resolveQuietly(wanted)
+        val resolution = withContext(Dispatchers.IO) {
+            resolveQuietly(wanted, wantedPackage)
         }
         return PreparedApproval(
-            dialogDetail = summaryFor(wanted, resolved),
-            token = resolved?.let { it.second + "\n" + it.first } ?: ""
+            dialogDetail = summaryFor(
+                wanted.ifBlank { wantedPackage }, resolution
+            ),
+            token = resolution.resolved?.let {
+                it.packageName + "\n" + it.component +
+                    "\n" + it.label.replace("\n", " ")
+            } ?: ""
         )
     }
 
@@ -273,59 +392,156 @@ class OpenAppTool(private val context: Context) : Tool {
         prepared: PreparedApproval
     ): String {
         val token = prepared.token ?: return run(argsJson)
-        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
-        if (wanted.isBlank()) return "name khaali hai — kaunsa app kholu?"
-        // Token khaali = dabbe ke samay app mila hi nahi
-        // tha; beech me lag gaya ho toh bhi purani haan
-        // uspar nahi chalegi — nayi anumati lagegi.
+        val (wanted, wantedPackage) = wantedOf(argsJson)
+        if (wanted.isBlank() && wantedPackage.isBlank()) {
+            return "name khaali hai — kaunsa app kholu?"
+        }
+        // Token khaali = dabbe ke samay app pakka mila
+        // hi nahi tha; beech me lag gaya ho toh bhi
+        // purani haan uspar nahi chalegi.
         val resolved = if (token.isEmpty()) {
             null
         } else {
-            val packageName = token.substringBefore("\n")
-            val label = token.substringAfter("\n", "")
-            // Naam khaali wala app bhi asal app hai —
-            // sirf package ka hona hi pehchan hai.
+            val parts = token.split("\n", limit = 3)
+            val packageName = parts.getOrNull(0) ?: ""
             if (packageName.isBlank()) {
                 null
             } else {
-                label to packageName
+                ResolvedApp(
+                    label = parts.getOrNull(2) ?: "",
+                    packageName = packageName,
+                    component = parts.getOrNull(1) ?: ""
+                )
             }
         }
-        return openResolved(wanted, resolved)
+        return openResolved(
+            wanted.ifBlank { wantedPackage },
+            Resolution(resolved, emptyList())
+        )
     }
 
     override suspend fun run(argsJson: String): String {
-        val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
-        if (wanted.isBlank()) return "name khaali hai — kaunsa app kholu?"
-        // Dabba bina chale (user ka auto mode) tabhi
-        // taaza khoj; dabbe wala raasta runPrepared hai.
-        val resolved = try {
-            withContext(Dispatchers.IO) { resolveApp(wanted) }
-        } catch (error: Throwable) {
-            return "App nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
+        val (wanted, wantedPackage) = wantedOf(argsJson)
+        if (wanted.isBlank() && wantedPackage.isBlank()) {
+            return "name khaali hai — kaunsa app kholu?"
         }
-        return openResolved(wanted, resolved)
+        if (wanted.length > 100) {
+            // Lamba naam kaat kar milta-julta dusra app
+            // kholna andaza hai — saaf mana.
+            return "App ka naam bahut lamba hai — " +
+                "chhota asal naam ya package do."
+        }
+        // Dabba bina chale (user ka auto mode / darwaza)
+        // tabhi taaza khoj; dabbe wala raasta
+        // runPrepared hai.
+        val resolution = try {
+            withContext(Dispatchers.IO) {
+                resolveApp(wanted, wantedPackage)
+            }
+        } catch (error: Throwable) {
+            return "App nahi khula: " +
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { error.javaClass.simpleName }
+        }
+        return openResolved(
+            wanted.ifBlank { wantedPackage }, resolution
+        )
     }
 
     private suspend fun openResolved(
         wanted: String,
-        resolvedOrNull: Pair<String, String>?
-    ): String = withContext(Dispatchers.Main) {
-        try {
-            val resolved = resolvedOrNull
-                ?: return@withContext "Is naam ka app phone par " +
-                "nahi mila: ${PromptFence.strip(wanted)}"
-            val (label, packageName) = resolved
-            val launch = context.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return@withContext "App mila par khulne ka " +
-                    "raasta nahi: ${PromptFence.strip(label)}"
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(launch)
-            // Label laga-hua app deta hai — nishan saaf.
-            "App khol diya: ${PromptFence.strip(label)}"
-        } catch (error: Throwable) {
-            "App nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
+        resolution: Resolution
+    ): String {
+        val resolved = resolution.resolved
+        if (resolved == null) {
+            return if (resolution.candidates.isNotEmpty()) {
+                "Ek se zyada app mile, andaza nahi " +
+                    "lagaya: " +
+                    candidateText(resolution.candidates) +
+                    ". Package dekar bolo, wahi khulega."
+            } else {
+                "Is naam ka app phone par nahi mila: " +
+                    PromptFence.strip(wanted)
+            }
         }
+        // Pehle se saamne hai toh dobara launch karke
+        // user ko uske gehare page se ghar nahi
+        // phenkna.
+        val service = ScreenControlService.instance
+        if (service?.foregroundApp()?.second ==
+            resolved.packageName
+        ) {
+            return "App khol diya: " +
+                PromptFence.strip(resolved.label) +
+                " (" + resolved.packageName +
+                ") — pehle se saamne tha."
+        }
+        val launchError = withContext(Dispatchers.Main) {
+            try {
+                val launch = if (resolved.component
+                        .isNotBlank()
+                ) {
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(
+                            Intent.CATEGORY_LAUNCHER
+                        )
+                        .setClassName(
+                            resolved.packageName,
+                            resolved.component
+                        )
+                } else {
+                    context.packageManager
+                        .getLaunchIntentForPackage(
+                            resolved.packageName
+                        )
+                } ?: return@withContext "App mila par " +
+                    "khulne ka raasta nahi: " +
+                    PromptFence.strip(resolved.label)
+                launch.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+                )
+                context.startActivity(launch)
+                null
+            } catch (error: Throwable) {
+                "App nahi khula: " +
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(
+                            error.message
+                        )
+                    ).ifBlank {
+                        error.javaClass.simpleName
+                    }
+            }
+        }
+        if (launchError != null) return launchError
+        // startActivity phenka nahi matlab khul gaya,
+        // yeh jhooth tha (peeche se launch rukna, lock
+        // screen, splash par crash). Screen seva ho
+        // toh saamne aana jaancho; na ho toh imaandar
+        // "jaancha nahi" saath bolo.
+        if (service == null) {
+            return "App khol diya: " +
+                PromptFence.strip(resolved.label) +
+                " (" + resolved.packageName +
+                ") — saamne aana jaancha nahi, " +
+                "screen seva band hai."
+        }
+        repeat(10) {
+            delay(250L)
+            if (service.foregroundApp()?.second ==
+                resolved.packageName
+            ) {
+                return "App khol diya: " +
+                    PromptFence.strip(resolved.label) +
+                    " (" + resolved.packageName + ")"
+            }
+        }
+        return "App kholne bheja: " +
+            PromptFence.strip(resolved.label) +
+            " (" + resolved.packageName +
+            ") — saamne aana pakka nahi hua " +
+            "(lock screen ya launch ruka ho sakta hai)."
     }
 }
 

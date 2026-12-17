@@ -16880,3 +16880,62 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §342 Open-app pakka + Drive shell gate/consent (2026-12-18 raat, 01:33 run)
+
+§341 ke bache jaalon me se teen band (design/boli/
+persona achhuta):
+
+- **Open-app andaza band:** naam se ek se zyada app
+  mile (exact dohre ya partial kai) toh pehla wala
+  chup-chaap nahi khulta — candidates ki suchi
+  (label + package) ke saath saaf mana. Darwaza aur
+  tool dono `package` lete hain, package diya toh
+  wahi app; 100 akshar se lamba naam kaat kar
+  milta-julta app kholna band. Approval token me
+  component bhi bandha — dabbe me dikha launcher
+  chehra hi khulta hai, package ka dusra chehra
+  nahi. Pehle se saamne wala app dobara launch
+  karke user ko gehare page se nahi phenkta.
+  Screen seva ho toh khulne ke baad saamne aana
+  2.5s tak jaancha jata hai; na aaye toh "kholne
+  bheja — pakka nahi" + darwaze par
+  outcome_unknown, jhootha ok nahi. Jawab me
+  khula package bhi aata hai.
+- **Drive shell gate:** manual backup, restore,
+  connect-check pehli backup, auto-snapshot aur
+  auto-sync — sab ShellBackupGate ke andar (build
+  se upload/restore lagne tak). Shell chal raha ho
+  toh Drive kaam imaandar rukta hai, aadhi file
+  cloud par nahi jati, restore ke beech shell
+  file nahi kuchal sakta. Gate ek hi thread ke
+  liye gehraai-ginati se dobara ghusne layak hai
+  (local backup ke andar se auto-sync na atke);
+  auto-snapshot gate na mile toh marker aage nahi
+  badhta, agle turn par phir koshish.
+- **Drive consent ek-koshish:** ek user-tap par
+  consent dabba sirf ek baar; consent OK ke baad
+  bhi auth fail ho toh dobara dabba loop nahi,
+  imaandar status aur naya tap ginati nayi karta
+  hai. Authorize wala seedha consent intent bhi
+  ginati se guzarta hai. Saath me: thread na uthe
+  toh busy/gate wahi chhut-te hain (hamesha atka
+  nahi), auth token ki 30s seema.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, JAVA_OPTS -Xmx3g) exit 0,
+error 0, 1240 class (sirf purani warnings).
+git diff --check saaf. Local commit, push/APK
+nahi — §337–§342 agle ek-saath build me jayenge,
+v187 proof pehle.
+Bache jaal: Drive corrupt store validation,
+adhura backup khabar/status, atka operation
+watchdog (kul deadline), music ladder
+peedhi/deadline har kadam, dohra skip/real-title
+play/pause pick, listener-band proof.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.
