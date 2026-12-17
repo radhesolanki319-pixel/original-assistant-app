@@ -28,6 +28,19 @@ interface Tool {
         get() = false
 
     /**
+     * Peeche wale turn (cron/Telegram/gateway) me chal
+     * sakta hai kya. Kuch padhne wale tool anumati nahi
+     * maangte, par unka natija rahasya-bhara ho sakta
+     * hai (workspace khoj, process output) — cron
+     * prompt har baari bina dekhe woh utha kar chat/
+     * notification me la sakta tha (§345). Aise tool
+     * par false: peeche band, saamne waisa hi; MCP
+     * jaise bahari bulave par anumati dabba lagega.
+     */
+    val backgroundAllowed: Boolean
+        get() = true
+
+    /**
      * "Ek baar haan" permission mode me is tool ki haan yaad
      * rakhi jaye ya nahi. Terminal jaise tool par false —
      * waha har command alag hota hai, har baar dabba khulega.

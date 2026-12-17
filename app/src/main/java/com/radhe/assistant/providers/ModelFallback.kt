@@ -121,17 +121,34 @@ suspend fun streamWithKeyPool(
                 retryRateLimit = retryRateLimit
                     ?: (index == routes.lastIndex)
             )
+            // Khaali jawab safal nahi — dusra dimag
+            // khada ho toh wahi aazmayega; aakhri par
+            // purana bartav (saar/naam null) waisa hi
+            // (§345). Safety-khaali exception hai,
+            // yaha nahi aata.
+            if (index != routes.lastIndex &&
+                !gate.forwarded &&
+                result.toolCalls.isEmpty() &&
+                !hasVisibleText(result.text)
+            ) {
+                gate.resetHeld()
+                continue
+            }
             gate.finish()
             return result
         } catch (error: CancellationException) {
             throw error
         } catch (error: ModelCallException) {
             lastError = error
+            // Retry khatm hone ke baad 5xx/network par
+            // bhi agla dimag (§345) — retry pehle isi
+            // raaste par chal chuka hai.
+            val lowerError =
+                (error.message ?: "").lowercase()
             if (gate.forwarded ||
                 index == routes.lastIndex ||
-                !isRouteProblem(
-                    (error.message ?: "").lowercase()
-                )
+                !(isRouteProblem(lowerError) ||
+                    isTransientRouteProblem(lowerError))
             ) {
                 throw error
             }
@@ -332,7 +349,7 @@ private suspend fun streamWithKeyPoolOnce(
  * galat ho toh asal model bhi wahi 404 dega, ek tez call
  * aur lagegi, asal wajah chhupati nahi.
  */
-private fun isModelNotFound(lowerMessage: String): Boolean {
+fun isModelNotFound(lowerMessage: String): Boolean {
     val markers = listOf(
         "model_not_found", "model not found",
         "not_found_error", "not found for api version",
@@ -431,6 +448,25 @@ fun isRouteProblem(lowerMessage: String): Boolean =
         "chatpass_v2_scope_not_authorized",
         "chatpass_v2_invalid_authorization_context"
     ).any { it in lowerMessage }
+
+/**
+ * Asthaayi server/network gadbad: isi raaste par retry
+ * khatm hone ke baad dusra dimag aazmane layak hai
+ * (§345). Pehle retry waisa hi chalta hai — bheed par
+ * turant switch nahi hota, switch retry ke baad hi.
+ */
+fun isTransientRouteProblem(lowerMessage: String): Boolean =
+    listOf(
+        "network galti", "stream beech me kat",
+        "jawab nahi de raha",
+        "http 408", "http 500", "http 502",
+        "http 503", "http 504", "http 529",
+        "overloaded_error", "overloaded",
+        "unavailable", "deadline_exceeded",
+        "internal_error", "internal error"
+    ).any { it in lowerMessage } ||
+        listOf("408", "500", "502", "503", "504", "529")
+            .any { hasErrorTag(lowerMessage, it) }
 
 private val KEY_PROBLEM_MARKERS = listOf(
     "http 401", "http 403", "http 429", "http 402",

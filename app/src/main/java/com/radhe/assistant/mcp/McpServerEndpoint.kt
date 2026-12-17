@@ -240,7 +240,12 @@ object McpServerEndpoint {
                 } catch (ignored: Throwable) {
                 }
                 try {
-                    if (tool.needsApproval) {
+                    // Peeche-band tool bahari MCP bulave
+                    // par bhi bina dabbe nahi chalega
+                    // (§345) — wahi anumati raasta.
+                    if (tool.needsApproval ||
+                        !tool.backgroundAllowed
+                    ) {
                         if (!ApprovalGate.canRequest()) {
                             return@runBlocking "User ne anumati " +
                                 "nahi di, kaam nahi hua." to true

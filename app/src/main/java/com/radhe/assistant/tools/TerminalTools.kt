@@ -100,8 +100,30 @@ class TerminalRunTool(context: Context) : Tool {
         } else {
             ""
         }
-        return "Run this command in the workspace?\n$mode\n\n" +
-            command + gateNote
+        // Seema imaandar (§345): cwd workspace hai par
+        // command wahi bandha nahi hai — cd .. karke
+        // app data tak ja sakta hai, net par bhej bhi
+        // sakta hai. Dabbe me saaf likho, khatarnak
+        // nishan par alag chetaavni line.
+        val lower = command.lowercase()
+        val risky = listOf(
+            "cd ..", "../", "/data/", "curl", "wget",
+            "rm -rf", "rm -fr", "> /", "chmod", "su ",
+            "pm ", "settings put", "appops"
+        ).any { it in lower }
+        val warning = "\n\nDhyaan: command workspace se " +
+            "shuru hoga par wahi bandha nahi hai — yeh " +
+            "app ke data tak ja sakta hai aur net par " +
+            "bhej bhi sakta hai." +
+            if (risky) {
+                "\n⚠ Is command me khatarnak nishan hai " +
+                    "(upar wala folder / data / net / " +
+                    "mitana) — pakka samajh kar hi haan do."
+            } else {
+                ""
+            }
+        return "Run this command?\n$mode\n\n" +
+            command + warning + gateNote
     }
 
     override suspend fun run(argsJson: String): String {
@@ -1233,6 +1255,9 @@ object ProcessRegistry {
 }
 
 class ProcessListTool : Tool {
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String =
+        "Peeche wale kaamo ki suchi dikhau?"
     override val name = "process_list"
     override val description =
         "List background terminal jobs started with " +
@@ -1242,6 +1267,9 @@ class ProcessListTool : Tool {
 }
 
 class ProcessOutputTool : Tool {
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String =
+        "Peeche wale kaam ka output dikhau?"
     override val name = "process_output"
     override val description =
         "Read the latest output of a background terminal job by id."

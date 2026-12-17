@@ -263,6 +263,12 @@ class TodoListTool(context: Context) : Tool {
 
 class TodoDoneTool(context: Context) : Tool {
     private val store = TodoStore(context.applicationContext)
+    // Pura-nishan peeche se nahi: cron prompt bina
+    // dekhe suchi badal deta tha, mitane par anumati
+    // thi par done par nahi — asangat tha (§345).
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String =
+        "Suchi ke kaam par pura nishan lagau?"
     override val name = "todo_done"
     override val description = "Suchi ke kaam ko pura (done) nishan lagao, id se."
     override val parametersJson =
@@ -593,6 +599,9 @@ object Checkpoints {
 
 class CheckpointListTool(context: Context) : Tool {
     private val appContext = context.applicationContext
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String =
+        "Checkpoint suchi bahari app ko dikhau?"
     override val name = "checkpoint_list"
     override val description =
         "Bachi hui purani file-copy (checkpoint) ki suchi — patch se pehle khud banti hain."
@@ -1025,6 +1034,13 @@ class PatchFileTool(
 }
 
 class SearchFilesTool(private val workspace: Workspace) : Tool {
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String {
+        val query = ToolArgs.string(
+            ToolArgs.parse(argsJson), "query"
+        ).trim().take(80)
+        return "Workspace files me \"$query\" khoju?"
+    }
     override val name = "search_files"
     override val description =
         "Workspace ki text files ke andar shabd khojo — konsi file, konsi line. " +

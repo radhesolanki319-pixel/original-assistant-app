@@ -17077,3 +17077,63 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §345 Dimag kataar/khaali-jawab, screen rahasya, peeche-tool (2026-12-18 raat, 03:03 run)
+
+Do-agent audit (teen-dimag/chat + cron/screen/shizuku;
+design/boli/persona achhuta) ke pakke jaal band:
+
+- **Kataar kho jana band:** pehla dimag setup na ho
+  toh turn dusre dimag se shuru hota tha, par us
+  snapshot ke andar kataar khaali thi — dusra quota
+  par atke toh teesra kabhi aazmaya hi nahi jata
+  tha (aux me bhi). Ab bachi kataar saath rehti hai.
+- **Khaali jawab par dusra dimag:** na dikhne wala
+  text, na tool — aisa khaali jawab safal bankar
+  laut-ta tha, dusra dimag setup hote hue bhi.
+  Ab chat + aux dono me agla dimag aazmayega;
+  aakhri par purana bartav. Safety-khaali
+  exception hai, switch nahi hota.
+- **Retry ke baad 5xx/network par switch:** isi
+  raaste par retry khatm hone ke baad bhi kataar
+  ruki rehti thi. Ab retry ke baad agla dimag
+  (bheed par turant switch nahi). Model-naam galat
+  ho toh asal chat me "unavailable" shabd par wahi
+  mari call 2s+5s nahi ghumegi.
+- **Screen rahasya-pehchan:** inputType password-
+  variation (visible/web/number samet) jaanch —
+  "show password" + generic hint/id par bhi dabba
+  rahasya rahega. Aadhaar/PAN/UPI/IFSC/bank-account
+  nishan jude. tapByText: chhupa/disabled node
+  match nahi, exact khoj substring-seema se nahi
+  rukti, ek jaise do exact button alag jagah hon
+  toh mana + bindu maango (pehla chup-chaap nahi).
+- **Peeche wale tool bandish:** naya
+  `backgroundAllowed` nishan — search_files,
+  process_list/output, checkpoint_list, todo_done
+  peeche (cron/Telegram/gateway) nahi chalenge,
+  MCP bahari bulave par anumati dabba lagega.
+  todo_add rakha hai (cron ka asal kaam ho sakta
+  hai, ulta aasan hai).
+- **Terminal seema imaandar:** dabbe me saaf
+  chetaavni ki command workspace se bandha nahi
+  hai (app data/net tak ja sakta hai); cd ../data/
+  curl/rm -rf jaise nishan par alag ⚠ line.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, JAVA_OPTS -Xmx3g)
+exit 0, error 0, 1244 class, sirf purani warnings.
+git diff --check saaf. Local commit, push/APK nahi
+— §337–§345 agle ek-saath build me jayenge, v187
+proof pehle. Relay bina chaabi 401 — zinda hai.
+Bache jaal (audit se): anumati-pin screen/focus se
+bandhna, cron baari kho jane ki khabar, proactive
+text-milan safai, ScreenVision samay-seema,
+ChatGPT login cancel Job, Gemini/ChatGPT error-
+preview exact-secret scrub.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

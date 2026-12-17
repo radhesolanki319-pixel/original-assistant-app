@@ -21,6 +21,7 @@ import com.radhe.assistant.providers.clearToolsOnSafetyStop
 import com.radhe.assistant.providers.hasErrorTag
 import com.radhe.assistant.providers.hasVisibleText
 import com.radhe.assistant.providers.isRouteProblem
+import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.retryAfterSeconds
 import com.radhe.assistant.providers.streamWithKeyPool
@@ -503,8 +504,18 @@ class AssistantAgent(
         val snap = if (usable(chosenSnap)) {
             chosenSnap
         } else {
+            // Kataar wale snapshot ke andar kataar khaali
+            // hoti hai — waisa hi utha lene par baaki
+            // dimag kho jate the: dusra dimag quota par
+            // atke toh teesra kabhi aazmaya hi nahi jata
+            // tha (§345). Bachi kataar saath rakho.
             chosenSnap.fallbacks.firstOrNull { usable(it) }
-                ?: chosenSnap
+                ?.let { route ->
+                    route.copy(
+                        fallbacks = chosenSnap.fallbacks
+                            .filter { it !== route }
+                    )
+                } ?: chosenSnap
         }
         val baseUrl = snap.url
         val model = snap.model
@@ -2100,16 +2111,42 @@ class AssistantAgent(
                             "koshish kar rahi hu…"
                     )
                 }
-                return tryRoute(
+                val result = tryRoute(
                     route,
                     retryAlone = index == routes.lastIndex
                 )
+                // Khaali jawab (na dikhne wala text, na
+                // tool) safal nahi hai — dusra dimag
+                // khada ho toh wahi aazmayega, warna
+                // purana bartav (bina-tool dohraav /
+                // khaali-jawab line) waisa hi (§345).
+                // Safety par khaali jawab exception
+                // bankar aata hai, yaha nahi pahunchta.
+                if (index != routes.lastIndex &&
+                    !streamedAny &&
+                    result.toolCalls.isEmpty() &&
+                    !hasVisibleText(result.text)
+                ) {
+                    onStatus(
+                        "ek raasta khaali jawab de gaya, " +
+                            "dusre raaste se koshish kar " +
+                            "rahi hu…"
+                    )
+                    continue
+                }
+                return result
             } catch (error: ModelCallException) {
                 lastError = error
+                // Retry khatm hone ke baad bhi 5xx/
+                // network par kataar ruki rehti thi —
+                // dusra dimag theek khada hote hue bhi
+                // turn fail (§345). Retry pehle waisa
+                // hi chala hai, switch uske baad hi.
+                val lowerError =
+                    (error.message ?: "").lowercase()
                 if (streamedAny ||
-                    !isRouteProblem(
-                        (error.message ?: "").lowercase()
-                    )
+                    !(isRouteProblem(lowerError) ||
+                        isTransientRouteProblem(lowerError))
                 ) {
                     throw error
                 }
@@ -2280,6 +2317,18 @@ class AssistantAgent(
                 // akeli hone par do baar aur ghumti thi
                 // (peeche wali call me yeh jaal pehle
                 // se hai, asal chat me bacha tha).
+                // Model-naam hi galat ho toh "unavailable"
+                // jaise aam shabd par wahi mari call
+                // 2s+5s ghumti thi, dusra dimag der se
+                // aata tha (peeche wali call me jaal
+                // pehle se hai, §345). Key/quota nishan
+                // saath ho toh backup-key niyam waisa hi.
+                if (!keyProblem &&
+                    com.radhe.assistant.providers
+                        .isModelNotFound(lowerRetry)
+                ) {
+                    throw error
+                }
                 val rateLimitProblem = listOf(
                     "http 429", "resource_exhausted",
                     "rate_limit", "rate limit",
@@ -2389,6 +2438,13 @@ class AssistantAgent(
             }
         }
         try {
+            if (!tool.backgroundAllowed &&
+                ApprovalGate.backgroundTurns.get() > 0
+            ) {
+                return "Yeh kaam peeche wale turn me nahi " +
+                    "chalta — saamne chat me bolo toh kar " +
+                    "dungi."
+            }
             if (tool.needsApproval) {
                 if (!ApprovalGate.canRequest()) {
                     return "User ne anumati nahi di, isliye " +

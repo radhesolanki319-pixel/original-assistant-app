@@ -81,6 +81,32 @@ class ScreenControlService : AccessibilityService() {
      */
     private fun isSensitiveField(node: AccessibilityNodeInfo): Boolean {
         if (node.isPassword) return true
+        // inputType ki pehchan (§345): "show password"
+        // par isPassword band ho jata hai, par dabbe
+        // ka inputType password-variation hi rehta
+        // hai (visible/web/number password samet).
+        // Hint/id generic hon tab bhi yahi pakdega.
+        try {
+            val inputType = node.inputType
+            val variation = inputType and
+                android.text.InputType.TYPE_MASK_VARIATION
+            if (variation ==
+                android.text.InputType
+                    .TYPE_TEXT_VARIATION_PASSWORD ||
+                variation ==
+                android.text.InputType
+                    .TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation ==
+                android.text.InputType
+                    .TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                variation ==
+                android.text.InputType
+                    .TYPE_NUMBER_VARIATION_PASSWORD
+            ) {
+                return true
+            }
+        } catch (ignored: Throwable) {
+        }
         // Nishan seema-band: dusri app ka lakhon-akshar
         // varnan har node par regex me ghusna thread
         // phasa sakta tha; pehchan shuru me hi hoti hai.
@@ -284,7 +310,11 @@ class ScreenControlService : AccessibilityService() {
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 // Badi/gehri screen par bina seema khoj thread
                 // phasa sakti thi — node + gehraai seema-band.
-                if (found.size >= 20 || seen >= MAX_SEARCH_NODES ||
+                // Substring match 20 bhar jayein toh bhi
+                // exact khoj aage chalegi (§345): pehle
+                // baad wala asal "Delete" button khoj me
+                // aata hi nahi tha, substring dab jata tha.
+                if (seen >= MAX_SEARCH_NODES ||
                     depth > MAX_DEPTH
                 ) return
                 seen++
@@ -299,8 +329,25 @@ class ScreenControlService : AccessibilityService() {
                 val desc = if (isSensitiveField(node) ||
                     looksLikeSecretText(rawDesc)
                 ) "" else rawDesc
-                if (text.contains(target, ignoreCase = true) ||
-                    desc.contains(target, ignoreCase = true)
+                // Chhupa/band node match nahi hoga
+                // (§345): pehle dikhai na dene wala ya
+                // disabled node milkar uske clickable
+                // purvaj ko daba deta tha.
+                val nodeBounds = Rect()
+                try {
+                    node.getBoundsInScreen(nodeBounds)
+                } catch (ignored: Throwable) {
+                }
+                val tappableShape = try {
+                    node.isVisibleToUser && node.isEnabled &&
+                        nodeBounds.width() > 0 &&
+                        nodeBounds.height() > 0
+                } catch (ignored: Throwable) {
+                    false
+                }
+                if (tappableShape &&
+                    (text.contains(target, ignoreCase = true) ||
+                        desc.contains(target, ignoreCase = true))
                 ) {
                     // Pakka barabar wala match pehle:
                     // "Delete" khojne par chhota substring
@@ -323,12 +370,12 @@ class ScreenControlService : AccessibilityService() {
                             Int.MAX_VALUE
                         }
                     )
-                    found.add(Triple(node, exact, matchLen))
+                    if (exact || found.size < 20) {
+                        found.add(Triple(node, exact, matchLen))
+                    }
                 }
                 for (i in 0 until node.childCount) {
-                    if (found.size >= 20 ||
-                        seen >= MAX_SEARCH_NODES
-                    ) break
+                    if (seen >= MAX_SEARCH_NODES) break
                     val child = try {
                         node.getChild(i)
                     } catch (ignored: Throwable) {
@@ -340,6 +387,37 @@ class ScreenControlService : AccessibilityService() {
             walk(root, 0)
             if (found.isEmpty()) {
                 return "\"${PromptFence.strip(target)}\" screen par nahi mila — pehle screen_read karo."
+            }
+            // Ek jaise do exact button alag jagah hon
+            // toh pehla chup-chaap nahi dabega (§345)
+            // — konsa wala, user ko pata hi nahi
+            // chalta tha. Ek hi button ke parent/
+            // child node ek hi bindu par hote hain,
+            // woh dohra nahi gina jayega.
+            val exactCenters = found.filter { it.second }
+                .map { item ->
+                    val b = Rect()
+                    try {
+                        item.first.getBoundsInScreen(b)
+                    } catch (ignored: Throwable) {
+                    }
+                    b.centerX() to b.centerY()
+                }
+                .fold(mutableListOf<Pair<Int, Int>>()) { acc, c ->
+                    if (acc.none {
+                            kotlin.math.abs(it.first - c.first) <= 24 &&
+                                kotlin.math.abs(it.second - c.second) <= 24
+                        }
+                    ) {
+                        acc.add(c)
+                    }
+                    acc
+                }
+            if (exactCenters.size > 1) {
+                return "\"${PromptFence.strip(target)}\" " +
+                    "screen par ${exactCenters.size} jagah " +
+                    "hai — konsa wala dabau, pakka nahi. " +
+                    "screen_read karke bindu (x,y) do."
             }
             // Pakka barabar match ho toh wahi, warna
             // sabse chhota (sabse theek) substring match.
@@ -656,6 +734,12 @@ class ScreenControlService : AccessibilityService() {
             "(?i)(password|passwd|passcode|one[\\s_-]?time|otp|cvv|cvc|" +
                 "credit[\\s_-]?card|cardnumber|cardno|verification|security|" +
                 "secret|token|mpin|pincode|upipin|" +
+                // Aadhaar/PAN/UPI/bank dabbe (§345):
+                // pehle suchi me the hi nahi, text
+                // dikh bhi jata tha aur type bhi.
+                "aadhaar|aadhar|ifsc|bank[\\s_-]?account|" +
+                "account[\\s_-]?(number|no)|" +
+                "(^|[\\s_/-])(pan|upi|vpa)($|[\\s_/-])|" +
                 "(^|[\\s_/-])card($|[\\s_/-])|" +
                 // "etPass"/"user_pwd" jaise naam: pass/pwd
                 // shabd-seema par hi, "passenger" par nahi.
