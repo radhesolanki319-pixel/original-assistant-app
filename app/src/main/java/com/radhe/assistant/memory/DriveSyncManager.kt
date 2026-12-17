@@ -1303,10 +1303,25 @@ object DriveSyncManager {
         return connection
     }
 
+    // Jawab seema-band padho: suchi/id/gali ki body
+    // chhoti hoti hai — hadd-badi body poori memory
+    // me lena (readText) sync thread ko gira sakta
+    // tha. Seema ke aage ka hissa padha hi nahi jata.
     private fun readStream(stream: InputStream?): String =
         try {
-            stream?.bufferedReader(Charsets.UTF_8)
-                ?.use { it.readText() } ?: ""
+            stream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                val out = StringBuilder()
+                val buffer = CharArray(8_192)
+                while (out.length < 262_144) {
+                    val read = reader.read(
+                        buffer, 0,
+                        minOf(buffer.size, 262_144 - out.length)
+                    )
+                    if (read < 0) break
+                    out.append(buffer, 0, read)
+                }
+                out.toString()
+            } ?: ""
         } catch (ignored: Throwable) {
             ""
         }

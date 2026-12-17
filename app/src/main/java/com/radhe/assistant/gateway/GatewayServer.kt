@@ -670,6 +670,16 @@ object GatewayServer {
         // kataav sirf likhai girne se pakda nahi jata tha;
         // rakhwala padhai taraf se EOF dekh kar turn rokta hai.
         watch.start()
+        // Bheje hue tukdo ka nishan (seema-band): aakhri
+        // jawab me aisi line bhi ho sakti hai jo tukdo me
+        // kabhi aayi hi nahi — khaali-jawab wali fallback
+        // line, ya tool-seema wali note jo jawab ke aakhir
+        // me judti hai. Pehle aakhri jawab yaha phenk diya
+        // jata tha, isliye khaali-jawab par stream client ko
+        // bilkul khaali content milta tha aur tool-seema
+        // wali note gayab ho jati thi.
+        val streamedText = StringBuilder()
+        var streamedTotal = 0L
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
@@ -684,6 +694,19 @@ object GatewayServer {
                             userText, onStatus = {}, background = true
                         ) { piece ->
                             if (piece.isNotEmpty()) {
+                                synchronized(lock) {
+                                    streamedTotal += piece.length
+                                    if (streamedText.length <
+                                        MAX_STREAM_TRACK_CHARS
+                                    ) {
+                                        streamedText.append(
+                                            piece.take(
+                                                MAX_STREAM_TRACK_CHARS -
+                                                    streamedText.length
+                                            )
+                                        )
+                                    }
+                                }
                                 send(
                                     chunk(
                                         JSONObject()
@@ -708,6 +731,35 @@ object GatewayServer {
         if (answer == null) {
             send("data: " + errorJson("Jawab samay par nahi aaya.") + "\n\n")
         } else {
+            // Aakhri jawab ka woh hissa jo tukdo me gaya hi
+            // nahi, ab bhej do: kuch gaya hi na ho toh poora
+            // jawab, bheja hissa aakhri jawab ki shuruaat ho
+            // toh sirf bacha hissa. Bheja hissa aakhri jawab
+            // se alag ho (safai me kata jawab) toh wapas
+            // lena mumkin nahi — waisa hi chhodo, dohra
+            // hissa mat bhejo. Seema se lamba bheja hissa
+            // jaanch me nahi aata (nishan seema-band hai).
+            val sentPrefix: String
+            val sentTotal: Long
+            synchronized(lock) {
+                sentPrefix = streamedText.toString()
+                sentTotal = streamedTotal
+            }
+            val missing = when {
+                sentTotal == 0L -> answer
+                sentTotal <= MAX_STREAM_TRACK_CHARS &&
+                    answer.length > sentPrefix.length &&
+                    answer.startsWith(sentPrefix) ->
+                    answer.substring(sentPrefix.length)
+                else -> ""
+            }
+            if (missing.isNotEmpty()) {
+                send(
+                    chunk(
+                        JSONObject().put("content", missing), null
+                    )
+                )
+            }
             send(chunk(JSONObject(), "stop"))
         }
         send("data: [DONE]\n\n")
@@ -979,6 +1031,10 @@ object GatewayServer {
 
     private const val MAX_BODY_BYTES = 200_000
     private const val MAX_USER_CHARS = 32_000
+    // Streaming me bheje tukdo ka nishan itna hi rakho —
+    // aakhri jawab se milan ke liye kaafi hai, lamba jawab
+    // memory me dohra nahi rakha jayega.
+    private const val MAX_STREAM_TRACK_CHARS = 64_000
     private const val MAX_LINE_BYTES = 8192
     private const val MAX_HEADER_LINES = 64
     private const val MAX_CONNECTIONS = 16

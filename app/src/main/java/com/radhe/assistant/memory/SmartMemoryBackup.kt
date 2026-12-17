@@ -8,6 +8,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.SecretGuard
+import com.radhe.assistant.goals.GoalStore
+import com.radhe.assistant.kanban.KanbanStore
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -151,26 +155,35 @@ object SmartMemoryBackup {
             if (!sSnapshotRunning.compareAndSet(false, true)) {
                 return
             }
-            Thread({
-                try {
-                    val zip = buildDriveBackupZip(app)
-                    if (zip != null) {
-                        try {
-                            marker.parentFile?.mkdirs()
-                            marker.writeText(now.toString())
-                        } catch (ignored: Throwable) {
+            try {
+                Thread({
+                    try {
+                        val zip = buildDriveBackupZip(app)
+                        if (zip != null) {
+                            try {
+                                marker.parentFile?.mkdirs()
+                                marker.writeText(now.toString())
+                            } catch (ignored: Throwable) {
+                            }
+                            DriveSyncManager.syncBackupIfReady(
+                                app, zip, countMessagesInDb(app)
+                            )
                         }
-                        DriveSyncManager.syncBackupIfReady(
-                            app, zip, countMessagesInDb(app)
-                        )
+                    } catch (ignored: Throwable) {
+                    } finally {
+                        sSnapshotRunning.set(false)
                     }
-                } catch (ignored: Throwable) {
-                } finally {
-                    sSnapshotRunning.set(false)
+                }, "jenna-auto-snap").apply {
+                    isDaemon = true
+                    start()
                 }
-            }, "jenna-auto-snap").apply {
-                isDaemon = true
-                start()
+            } catch (ignored: Throwable) {
+                // Thread hi na utha ho toh nishan wapas
+                // kholo — pehle flag hamesha ke liye
+                // atka rehta tha aur auto-snapshot is
+                // process me kabhi dobara chalta hi
+                // nahi tha (skill-seed wala hi jaal).
+                sSnapshotRunning.set(false)
             }
         } catch (ignored: Throwable) {
         }
@@ -234,6 +247,7 @@ object SmartMemoryBackup {
         val tmp = File(backupsDir, "jenna-drive-backup.zip.tmp")
         val chat = exportChatsFromDb(context)
         val seen = HashSet<String>()
+        val visitedDirs = HashSet<String>()
         ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
             val buffer = ByteArray(16 * 1024)
             for (item in SNAPSHOT_ITEMS) {
@@ -241,7 +255,7 @@ object SmartMemoryBackup {
                 if (!root.exists()) continue
                 addTree(
                     zip, seen, root, item, buffer, 0,
-                    filesDirCanonical
+                    filesDirCanonical, visitedDirs
                 )
             }
             addBytesIfMissing(
@@ -306,11 +320,15 @@ object SmartMemoryBackup {
             if (!zipFile.isFile) return
             val chat = exportChatsFromDb(context)
             val existing = HashSet<String>()
+            var hasSecretEntry = false
             ZipInputStream(zipFile.inputStream().buffered())
                 .use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         existing.add(entry.name)
+                        if (isSecretRelPath(entry.name)) {
+                            hasSecretEntry = true
+                        }
                         entry = zip.nextEntry
                     }
                 }
@@ -333,7 +351,11 @@ object SmartMemoryBackup {
             wanted["workspace/exports/sessions_full_backup.json"] =
                 chat.json.toByteArray(Charsets.UTF_8)
             val missing = wanted.filterKeys { it !in existing }
-            if (missing.isNotEmpty()) {
+            // Rahasya entry ho toh kuch missing na ho
+            // tab bhi zip dobara bane — pehle aisi zip
+            // bina saaf hue mirror/Drive par chali
+            // jati thi, .env samet.
+            if (missing.isNotEmpty() || hasSecretEntry) {
                 val tmp = File(
                     zipFile.parentFile,
                     zipFile.name + ".enrich.tmp"
@@ -440,7 +462,8 @@ object SmartMemoryBackup {
         rel: String,
         buffer: ByteArray,
         depth: Int,
-        filesDirCanonical: File
+        filesDirCanonical: File,
+        visitedDirs: MutableSet<String>
     ) {
         try {
             if (depth > 8 || seen.size > MAX_TREE_FILES) return
@@ -469,13 +492,25 @@ object SmartMemoryBackup {
                 ) {
                     return
                 }
+                // Ek asal folder ek hi baar: workspace
+                // me apne hi parent ki taraf symlink
+                // ho toh bina is jaanch ke har raasta
+                // alag rel bankar depth 8 tak phailta
+                // tha — khaali folderon wala loop seen
+                // seema ko chhuta hi nahi tha aur
+                // snapshot thread phans sakta tha.
+                // Content pehli jagah se zip me aa hi
+                // jata hai, dohra raasta bekaar hai.
+                if (!visitedDirs.add(canonical.path)) {
+                    return
+                }
                 file.listFiles()?.sortedBy { it.name }
                     ?.forEach { child ->
                         addTree(
                             zip, seen, child,
                             rel + "/" + child.name,
                             buffer, depth + 1,
-                            filesDirCanonical
+                            filesDirCanonical, visitedDirs
                         )
                     }
                 return
@@ -699,8 +734,15 @@ object SmartMemoryBackup {
                             sessions.moveToNext()
                         ) {
                             val id = sessions.getLong(0)
-                            val title = sessions.getString(1)
-                                ?: ""
+                            // Naam/content me chipki key
+                            // backup zip (Drive + Download
+                            // mirror) me nahi jayegi —
+                            // SessionStore export wala hi
+                            // jaal, yaha pehle kachcha
+                            // text jata tha.
+                            val title = SecretGuard.scrub(
+                                sessions.getString(1) ?: ""
+                            )
                             val createdAt =
                                 sessions.getLong(2)
                             val updatedAt =
@@ -726,20 +768,25 @@ object SmartMemoryBackup {
                                 arrayOf(id.toString())
                             ).use { messages ->
                                 while (messages.moveToNext()) {
-                                    val role =
+                                    val role = SecretGuard.scrub(
                                         messages.getString(0)
                                             ?: "user"
+                                    )
                                     var content =
-                                        messages.getString(1)
-                                            ?: ""
+                                        SecretGuard.scrub(
+                                            messages.getString(1)
+                                                ?: ""
+                                        )
                                     val at =
                                         messages.getLong(2)
                                     if (content.length >
                                         MAX_JSON_CONTENT_CHARS
                                     ) {
-                                        content = content.take(
-                                            MAX_JSON_CONTENT_CHARS
-                                        )
+                                        content =
+                                            BoundedRead.takeSafe(
+                                                content,
+                                                MAX_JSON_CONTENT_CHARS
+                                            )
                                         truncated = true
                                     }
                                     // Poora export RAM me
@@ -785,6 +832,11 @@ object SmartMemoryBackup {
                 }
             }
         } catch (ignored: Throwable) {
+            // Beech me DB fail ho toh aadha export
+            // poora bankar nahi jayega — flag sach
+            // bolega (pehle truncated jhooth rehta
+            // tha aur restore use poora samajhta tha).
+            truncated = true
         }
         val root = JSONObject()
         root.put("format", "original-assistant-chat-v1")
@@ -806,6 +858,10 @@ object SmartMemoryBackup {
     ): IntArray {
         var sessionsAdded = 0
         var messagesAdded = 0
+        // Transaction asal me commit hua ya nahi —
+        // beech me fail par rollback hota hai, phir
+        // ginati "jod diya" ka jhooth nahi bolegi.
+        var committed = false
         try {
             val root = JSONObject(text)
             val sessions = root.optJSONArray("sessions")
@@ -840,14 +896,29 @@ object SmartMemoryBackup {
                     for (i in 0 until sessions.length()) {
                         val session =
                             sessions.optJSONObject(i) ?: continue
-                        val title =
-                            session.optString("title", "")
+                        // Bahar ki file ka naam/samay
+                        // seema-band: hadd-bada naam
+                        // suchi/export phulayega, bhavishya
+                        // ka updatedAt session ko hamesha
+                        // sabse upar chipka dega, aur naam
+                        // me chipki key DB me pakki nahi
+                        // bachegi (SessionStore import
+                        // wala hi jaal).
+                        val now = System.currentTimeMillis()
+                        val title = BoundedRead.takeSafe(
+                            SecretGuard.scrub(
+                                session.optString("title", "")
+                                    .replace(Regex("\\s+"), " ")
+                                    .trim()
+                            ), 200
+                        )
                         val createdAt =
                             session.optLong("createdAt", 0L)
+                                .coerceIn(0L, now)
                         val updatedAt =
                             session.optLong(
                                 "updatedAt", createdAt
-                            )
+                            ).coerceIn(0L, now)
                         var sessionId = -1L
                         db.rawQuery(
                             "SELECT id FROM sessions WHERE " +
@@ -900,21 +971,47 @@ object SmartMemoryBackup {
                                 val msg =
                                     messages.optJSONObject(j)
                                         ?: continue
+                                // Sirf asal role; content
+                                // seema-band aur rahasya-
+                                // saaf — ek hadd-badi row
+                                // (crafted zip me ~100MB)
+                                // CursorWindow phod kar
+                                // history har baar gira
+                                // sakti thi. Apna export
+                                // 32k par kaat-ta hai,
+                                // isliye 50k seema apni
+                                // copy ko nahi rokegi.
+                                val role =
+                                    msg.optString("role", "user")
+                                if (role != "user" &&
+                                    role != "assistant" &&
+                                    role != "note"
+                                ) {
+                                    continue
+                                }
+                                val content =
+                                    BoundedRead.takeSafe(
+                                        SecretGuard.scrub(
+                                            msg.optString(
+                                                "content", ""
+                                            )
+                                        ), 50_000
+                                    )
+                                if (content.isBlank()) continue
                                 val values = ContentValues()
                                 values.put(
                                     "sessionId", sessionId
                                 )
-                                values.put(
-                                    "role",
-                                    msg.optString("role", "user")
-                                )
-                                values.put(
-                                    "content",
-                                    msg.optString("content", "")
-                                )
+                                values.put("role", role)
+                                values.put("content", content)
                                 values.put(
                                     "createdAt",
                                     msg.optLong("createdAt", 0L)
+                                        .coerceIn(
+                                            0L,
+                                            System
+                                                .currentTimeMillis()
+                                        )
                                 )
                                 if (db.insert(
                                         "messages", null, values
@@ -936,6 +1033,7 @@ object SmartMemoryBackup {
                 } finally {
                     db.endTransaction()
                 }
+                committed = true
                 try {
                     var hasFts = false
                     db.rawQuery(
@@ -975,6 +1073,11 @@ object SmartMemoryBackup {
                 db.close()
             }
         } catch (ignored: Throwable) {
+            // Commit se pehle fail = rollback, kuch
+            // joda hi nahi — ginati shunya. Commit ke
+            // baad ki galti (db band hona) ginati
+            // nahi badlegi.
+            if (!committed) return intArrayOf(0, 0)
         }
         return intArrayOf(sessionsAdded, messagesAdded)
     }
@@ -1070,7 +1173,15 @@ object SmartMemoryBackup {
                                                 "kharab hain"
                                         )
                                     }
-                                    settingsText = text
+                                    // Dohri entry me pehli
+                                    // hi lagegi (lagane wala
+                                    // hissa bhi pehli rakhta
+                                    // hai) — doosri entry
+                                    // beech me hue badlav ko
+                                    // kuchal nahi sakegi.
+                                    if (settingsText == null) {
+                                        settingsText = text
+                                    }
                                 }
                                 "workspace/exports/" +
                                     "sessions_full_backup" +
@@ -1089,7 +1200,9 @@ object SmartMemoryBackup {
                                                 "kharab hai"
                                         )
                                     }
-                                    chatText = text
+                                    if (chatText == null) {
+                                        chatText = text
+                                    }
                                 }
                             }
                             restorable++
@@ -1128,10 +1241,25 @@ object SmartMemoryBackup {
         var chatResult = intArrayOf(0, 0)
         try {
             val written = HashSet<String>()
+            // Jaanch ke baad zip file badal gayi ho
+            // toh bhi entry/kul seema yahi phir lagegi
+            // — pehle lagane wale hisse me ginati thi
+            // hi nahi.
+            var applyEntries = 0
+            var applyBytes = 0L
             ZipInputStream(zipFile.inputStream().buffered())
                 .use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
+                        applyEntries++
+                        if (applyEntries >
+                            MAX_RESTORE_ENTRIES
+                        ) {
+                            throw IllegalStateException(
+                                "backup me bahut zyada " +
+                                    "filein hain"
+                            )
+                        }
                         val rel =
                             normalizeRelPath(entry.name)
                         if (rel != null &&
@@ -1157,25 +1285,41 @@ object SmartMemoryBackup {
                                 "backup ki ek file kharab " +
                                     "ya bahut badi hai"
                             )
-                            if (!snapshotForRollback(
-                                    filesDir, rollbackDir,
-                                    rel, backedUp
-                                )
+                            applyBytes += bytes.size
+                            if (applyBytes >
+                                MAX_RESTORE_TOTAL_BYTES
                             ) {
                                 throw IllegalStateException(
-                                    "purani file sambhali " +
-                                        "nahi gayi"
+                                    "backup bahut bada hai"
                                 )
                             }
-                            if (!writeRestoredFile(
-                                    filesDir, rel, bytes
-                                )
-                            ) {
-                                throw IllegalStateException(
-                                    "file likhi nahi gayi"
-                                )
-                            }
-                            if (written.add(rel)) {
+                            // Dohri entry doosri baar nahi
+                            // lagegi: pehli ke baad taala
+                            // khulta hai, beech me hua
+                            // asal badlav doosri entry
+                            // kuchal deti thi.
+                            if (rel !in written) {
+                                // Snapshot + likhai ek hi
+                                // store-taale me, warna
+                                // beech wala badlav ya toh
+                                // kho jata ya rollback use
+                                // ulta kar deta tha.
+                                val ok = withRestoreLock(
+                                    context, rel
+                                ) {
+                                    snapshotForRollback(
+                                        filesDir, rollbackDir,
+                                        rel, backedUp
+                                    ) && writeRestoredFile(
+                                        filesDir, rel, bytes
+                                    )
+                                }
+                                if (!ok) {
+                                    throw IllegalStateException(
+                                        "file likhi nahi gayi"
+                                    )
+                                }
+                                written.add(rel)
                                 filesRestored++
                             }
                         }
@@ -1292,29 +1436,35 @@ object SmartMemoryBackup {
         for ((rel, existed) in
             backedUp.entries.reversed()) {
             try {
-                val canonical =
-                    File(filesDir, rel).canonicalFile
-                if (!canonical.path.startsWith(
-                        filesDir.path + File.separator
-                    )
-                ) {
-                    continue
-                }
-                if (existed) {
-                    val copy = File(rollbackDir, rel)
-                    if (copy.isFile) {
-                        canonical.parentFile?.mkdirs()
-                        copy.inputStream().buffered()
-                            .use { input ->
-                                canonical.outputStream()
-                                    .buffered()
-                                    .use { out ->
-                                        input.copyTo(out)
+                // Rollback bhi wahi store-taala lega:
+                // taale ke bahar purani file wapas
+                // likhne se beech me chalta badlav
+                // restored suchi padh kar rollback ke
+                // baad use phir kuchal deta tha.
+                withRestoreLock(context, rel) {
+                    val canonical =
+                        File(filesDir, rel).canonicalFile
+                    if (canonical.path.startsWith(
+                            filesDir.path + File.separator
+                        )
+                    ) {
+                        if (existed) {
+                            val copy = File(rollbackDir, rel)
+                            if (copy.isFile) {
+                                canonical.parentFile?.mkdirs()
+                                copy.inputStream().buffered()
+                                    .use { input ->
+                                        canonical.outputStream()
+                                            .buffered()
+                                            .use { out ->
+                                                input.copyTo(out)
+                                            }
                                     }
                             }
+                        } else {
+                            canonical.delete()
+                        }
                     }
-                } else {
-                    canonical.delete()
                 }
             } catch (ignored: Throwable) {
             }
@@ -1412,21 +1562,30 @@ object SmartMemoryBackup {
             canonical.parentFile?.mkdirs()
             // Seedha upar likhne se beech me band ho
             // toh file kati reh jati thi — pehle
-            // bagal wali tmp, phir rename.
+            // bagal wali tmp, phir rename. Tmp ka
+            // naam har baar alag: pakka naam ho toh
+            // pehle se pada symlink writeBytes ko
+            // bahar ki file par le jata tha, aur do
+            // saath wale restore ek hi tmp kaat-te the.
             val tmp = File(
                 canonical.parentFile,
-                canonical.name + ".restore.tmp"
+                canonical.name + "." +
+                    System.nanoTime() + ".restore.tmp"
             )
-            tmp.writeBytes(bytes)
-            if (tmp.renameTo(canonical)) {
-                true
+            if (tmp.exists()) {
+                false
             } else {
-                canonical.delete()
+                tmp.writeBytes(bytes)
                 if (tmp.renameTo(canonical)) {
                     true
                 } else {
-                    tmp.delete()
-                    false
+                    canonical.delete()
+                    if (tmp.renameTo(canonical)) {
+                        true
+                    } else {
+                        tmp.delete()
+                        false
+                    }
                 }
             }
         }
@@ -1443,11 +1602,55 @@ object SmartMemoryBackup {
         return parts.joinToString("/")
     }
 
+    // Snapshot ke folder-hisse aur file-hisse alag:
+    // restore me "memory" naam ki FILE aa jaye toh
+    // yaad wala folder hi khatam ho jata tha (append
+    // hamesha fail, screen kharab), aur
+    // "goals.json/evil" goals.json ko folder bana
+    // deta tha. Folder-hissa sirf uske andar ki file
+    // bankar aayega, file-hissa sirf pakka wahi naam.
+    private val SNAPSHOT_DIRS = setOf(
+        "memory", "skills", "workspace", "cron",
+        "plugins", "mcp", "checkpoints"
+    )
+    private val SNAPSHOT_FILES = setOf(
+        "goals.json", "kanban.json", "learnings.json",
+        "jenna-todo.json", "usage.json"
+    )
+
     private fun isAllowedTopItem(rel: String): Boolean {
         val top = rel.substringBefore('/')
-        return top in SNAPSHOT_ITEMS ||
+        return (top in SNAPSHOT_DIRS && '/' in rel) ||
+            rel in SNAPSHOT_FILES ||
             rel == "settings_safe.json" ||
             rel == "CHAT_TIMELINE_READABLE.txt"
+    }
+
+    /**
+     * Restore ki file-badlav usi store ke taale me
+     * jo uske aam badlav lete hain (BackupTools
+     * restore wala hi niyam). Taale ke bahar swap ho
+     * toh beech me chalta badlav purani suchi padh
+     * kar swap ke baad wahi purani suchi restored
+     * file par likh deta tha — restore chup-chaap
+     * ulta, aur woh badlav bhi kho jata tha.
+     * Cron/plugins/mcp/checkpoints/workspace ke
+     * taale unke apne hisso ke hain, yaha nahi liye.
+     */
+    private fun <T> withRestoreLock(
+        context: Context,
+        rel: String,
+        block: () -> T
+    ): T = when {
+        rel == "goals.json" -> GoalStore.locked(block)
+        rel == "kanban.json" -> KanbanStore.locked(block)
+        rel == "learnings.json" ->
+            LearningStore.locked(block)
+        rel.startsWith("memory/") ->
+            MemoryFiles(context).locked(block)
+        rel.startsWith("skills/") ->
+            SkillStore(context).locked(block)
+        else -> block()
     }
 
     /**

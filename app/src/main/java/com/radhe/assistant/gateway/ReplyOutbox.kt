@@ -493,24 +493,51 @@ object ReplyOutbox {
             return quarantineCorrupt(context, target)
         }
         val out = mutableListOf<Entry>()
+        val now = System.currentTimeMillis()
         for (i in 0 until minOf(array.length(), MAX_ENTRIES)) {
             val item = array.optJSONObject(i) ?: continue
             val text = item.optString("text", "")
             if (text.isBlank()) continue
+            // Field seema-band (restore/haath se bani file
+            // ke liye, cron suchi wala hi niyam): negative
+            // attempts koshish-seema ko peeche dhakel deta
+            // tha, bhavishya ka createdMs umr-seema ko
+            // (ghataav ulta pad kar) kabhi aane hi nahi
+            // deta tha, aur hadd se aage ka nextTryMs entry
+            // ko hamesha ke liye due-hone se rok kar jagah
+            // ghire rakhta tha.
+            val rawNextTry = item.optLong("nextTryMs", 0L)
             out.add(
                 Entry(
                     id = item.optLong("id", 0L),
-                    kind = item.optString("kind", ""),
-                    target = item.optString("target", ""),
-                    guard = item.optString("guard", ""),
+                    kind = BoundedRead.takeSafe(
+                        item.optString("kind", ""), 32
+                    ),
+                    target = BoundedRead.takeSafe(
+                        item.optString("target", ""), 128
+                    ),
+                    guard = BoundedRead.takeSafe(
+                        item.optString("guard", ""), 64
+                    ),
                     text = BoundedRead.takeSafe(text, MAX_TEXT_CHARS),
-                    attempts = item.optInt("attempts", 0),
-                    nextTryMs = item.optLong("nextTryMs", 0L),
+                    attempts = item.optInt("attempts", 0)
+                        .coerceIn(0, MAX_ATTEMPTS),
+                    nextTryMs = if (rawNextTry > now + MAX_AGE_MS) {
+                        now
+                    } else {
+                        rawNextTry.coerceAtLeast(0L)
+                    },
                     createdMs = item.optLong("createdMs", 0L)
+                        .coerceIn(0L, now)
                 )
             )
         }
-        return out
+        // Dohri id (restore file) me pehli entry bachegi:
+        // pehle due() dono deta tha, flush dono bhejta tha
+        // (dohra jawab) aur remove(id) dono ko ek saath
+        // hatata tha — dusri ka bacha hissa bhi kho jata
+        // tha. Cron suchi wala hi niyam.
+        return out.distinctBy { it.id }.toMutableList()
     }
 
     private fun save(context: Context, entries: List<Entry>): Boolean {

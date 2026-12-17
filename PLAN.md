@@ -15194,3 +15194,91 @@ saamne aaye ya page peeche load ho? (3) 5xx/
 khaali-jawab par dusra dimag aazmana hai ya
 nahi (design faisla). 'Sab chalta hai' phone
 proof se pehle nahi kehna.
+
+## 307. Gateway + backup/restore jaal (2026-12-17 15:33 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. Do agent: gateway/cron aur
+goals/kanban/memory audit.
+
+- **Gateway streaming aakhri hissa:** SSE stream
+  me agent ke return ka woh hissa jo delta tukdo
+  me gaya hi nahi (khaali-jawab fallback line,
+  tool-seema note) client ko milta hi nahi tha.
+  Ab bheje tukdo ka seema-band nishan rakh kar
+  bacha hissa ek aakhri delta chunk me jata hai;
+  dohra kabhi nahi.
+- **Kharab message-id cursor jaal:** Discord/
+  Slack/Telegram par ank-na-ho ya khaali id
+  cursor me likh kar darwaza hamesha band kar
+  sakti thi, ya wahi message har chakkar dohra
+  agent turn chala sakta tha. Ab kharab-id wala
+  message bina turn, bina cursor chhut-ta hai;
+  baseline nishan sirf asal id par.
+- **ReplyOutbox zehreeli entry:** dohari id =
+  dohra jawab; negative attempts, bhavishya ka
+  createdMs, hadd-se-aage nextTryMs entry ko
+  kabhi marne nahi dete the. Load par distinctBy
+  id + saare khane seema-band (cron wala niyam).
+- **Drive restore lost-update race:**
+  SmartMemoryBackup restore goals/kanban/
+  learnings/memory/skills bina store lock ke
+  likhta tha — restore ke beech ka
+  goal_progress/memory append purani suchi se
+  restored file upar likh sakta tha. Ab har
+  file snapshot+write+rollback usi store ke
+  lock me; dohari zip entry pehli jeet-ti hai;
+  phase-2 entry/byte seema phir jaanchi jati hai.
+- **Backup zip me rahasya leak band:** chat
+  export (sessions_full_backup + timeline, Drive
+  aur Download mirror tak jata hai) title/role/
+  content bina scrub ke rakhta tha — chat me
+  chipki key saaf text me phone se bahar ja
+  sakti thi. Ab export par SecretGuard.scrub,
+  import par scrub + seema (title 200, content
+  50k, role allowlist, samay haal se aage nahi).
+  .env jaisi secret entry wala zip bhi ab
+  enrich me saaf hokar hi mirror/upload hota hai.
+- **Restore allowlist aakar:** "memory" ko file
+  ya "goals.json/evil" ko folder banane wali
+  entry ab mana — folder item ko subpath lazmi,
+  file item exact milan.
+- **Atki haalat ke ilaaj:** symlink-loop snapshot
+  hang (visited canonical-dir set), auto-snapshot
+  flag thread-start fail par atka rehna,
+  import/export ke jhoothe count (rollback par
+  bhi safal ginati), memory folder ki jagah file
+  ho toh quarantine+dobara folder, skill folder
+  ki jagah file ho toh anumati-wala delete use
+  hatata hai, Drive jawab 256k seema-band,
+  restore tmp unique naam (symlink jaal).
+- Cron, goals, kanban, LearningGraph,
+  ContextCompressor, SessionDb/Store audit me
+  koi pakka bug nahi mila — badlav nahi.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + guava sirf jaanch ke liye)
+compile — exit 0, error 0. Agenton ke alag JVM
+test: Discord/Slack id jaanch 13/13,
+isAllowedTopItem 15/15, scrub/cap pass.
+git diff --check saaf, key grep diff me 0 hits.
+Bache point: cron BAND/HATAO chalte turn ko
+kaat deta hai (natija gayab — ui/cancel matlab
+ka faisla); pairing lockout griefing (design
+faisla); restore me cron/plugins/mcp/
+checkpoints/workspace abhi bina unke store
+lock ke (BackupTools restore me lock hai);
+buildDriveBackupZip cross-store ek-pal
+snapshot nahi; partial restore pura restore
+rok sakta hai (dedupe).
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, PIN set hai
+ya nahi. (2) browser peeche ho toh screen
+saamne aaye ya page peeche load ho? (3) 5xx/
+khaali-jawab par dusra dimag aazmana hai ya
+nahi (design faisla). 'Sab chalta hai' phone
+proof se pehle nahi kehna.

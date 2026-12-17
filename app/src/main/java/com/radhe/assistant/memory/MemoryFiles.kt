@@ -141,6 +141,25 @@ class MemoryFiles(context: Context) {
                     "yaad wala folder sahi nahi hai, " +
                     "kuch badla nahi gaya."
             }
+            // Folder ki jagah file padi ho (kharab
+            // restore/shell) toh pehle har append
+            // hamesha fail hota tha aur yaad kabhi
+            // theek hi nahi hoti thi — file kinare
+            // rakh kar (bell ke saath) folder banao,
+            // kharab yaad-file wala hi tareeka.
+            if (dir.exists() && !dir.isDirectory) {
+                if (!kinareRakho(dir)) {
+                    return@synchronized "Yaad me nahi " +
+                        "rakh paya: yaad wala folder sahi " +
+                        "nahi hai, kuch badla nahi gaya."
+                }
+                dir.mkdirs()
+                if (!dir.isDirectory) {
+                    return@synchronized "Yaad me nahi " +
+                        "rakh paya: yaad wala folder sahi " +
+                        "nahi hai, kuch badla nahi gaya."
+                }
+            }
             if (StoreGuard.isSymlink(file)) {
                 if (!kinareRakho(file)) {
                     return@synchronized "Yaad me nahi rakh paya: " +

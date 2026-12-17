@@ -41,6 +41,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 private val JSON_MEDIA = "application/json".toMediaType()
 private const val TURN_TIMEOUT_MS = 10 * 60_000L
 
+/**
+ * Message ki pehchan asal aakar ki hai kya. Kharab jawab
+ * (proxy/tunnel ki gadbad, aadha JSON) me id khaali ya
+ * ank-na-ho toh woh cursor me likh jata tha: Discord par
+ * after=abc har agla fetch 400 par gira kar darwaza hamesha
+ * ke liye band kar deta tha, Slack par oldest=abc wahi
+ * karta tha. Khaali id wala message cursor aage badhata hi
+ * nahi tha, isliye wahi message har chakkar (6 second)
+ * dohra turn chalata rehta tha. Aisa message chhod do —
+ * turn bhi nahi, cursor bhi nahi.
+ */
+private fun validDiscordId(id: String): Boolean =
+    (id.toLongOrNull() ?: 0L) > 0L
+
+private fun validSlackTs(ts: String): Boolean =
+    ts.matches(Regex("[0-9]{1,20}(\\.[0-9]{1,20})?"))
+
 private fun newHttp(): OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
@@ -267,9 +284,16 @@ object DiscordGateway {
                         // warna malik ka pehla message ("/pair
                         // CODE") bhi purani baat samajh kar
                         // chhod diya jata tha.
+                        // Nishan sirf asal id par: aakhri
+                        // message ki id kharab ho toh peeche
+                        // ki asal id hi nishan hai, warna
+                        // cursor zehreela ho jata tha.
                         val baselineId =
-                            sorted.lastOrNull()
-                                ?.optString("id", "") ?: ""
+                            sorted.lastOrNull {
+                                validDiscordId(
+                                    it.optString("id", "")
+                                )
+                            }?.optString("id", "") ?: ""
                         // Fetch chalte token/channel badla
                         // ho toh Settings ka reset (cursor
                         // khaali + jaanch saaf) purane
@@ -282,18 +306,31 @@ object DiscordGateway {
                             settings.discordLastMessageId =
                                 baselineId
                         }
-                        // Khaali id par jaanch ka nishan bhi
-                        // nahi: cursor khaali + nishan laga ho
-                        // toh agla chakkar wahi purane message
-                        // phir chala deta tha.
-                        if (configCurrent &&
-                            (sorted.isEmpty() ||
-                                baselineId.isNotBlank())
-                        ) {
+                        // Jaanch ka nishan hamesha: asal id
+                        // wala nishan upar lag chuka hai, aur
+                        // kharab-id wale message agle chakkar
+                        // me bhi bina turn chhod diye jate
+                        // hain — purani baat dohra nahi
+                        // chalegi. Pehle aakhri id khaali ho
+                        // toh nishan lagta hi nahi tha aur
+                        // asal message bhi baseline me atke
+                        // rehte the.
+                        if (configCurrent) {
                             settings.discordBaselineDone = true
                         }
                     } else {
                         for (message in sorted) {
+                            // Kharab id: turn bhi nahi, cursor
+                            // bhi nahi (upar validDiscordId
+                            // wali wajah). Baad ke asal
+                            // message cursor ko iske paar le
+                            // jayenge.
+                            if (!validDiscordId(
+                                    message.optString("id", "")
+                                )
+                            ) {
+                                continue
+                            }
                             var consumed = true
                             try {
                                 consumed = handle(
@@ -745,9 +782,12 @@ object SlackGateway {
                     // nishan lagao; channel khaali ho toh
                     // jaanch ka nishan hi kaafi hai taaki
                     // pehla "/pair CODE" gayab na ho.
+                    // Discord wala hi niyam: nishan sirf
+                    // asal ts par, warna cursor zehreela.
                     val baselineTs =
-                        sorted.lastOrNull()
-                            ?.optString("ts", "") ?: ""
+                        sorted.lastOrNull {
+                            validSlackTs(it.optString("ts", ""))
+                        }?.optString("ts", "") ?: ""
                     // Discord wala hi niyam: fetch chalte
                     // token/channel badla ho toh purana
                     // nishan Settings ke reset ko nahi
@@ -759,14 +799,24 @@ object SlackGateway {
                         baselineTs.isNotBlank()) {
                         settings.slackLastTs = baselineTs
                     }
-                    if (configCurrent &&
-                        (sorted.isEmpty() ||
-                            baselineTs.isNotBlank())
-                    ) {
+                    // Discord wala hi niyam: kharab-ts
+                    // wale message bina turn chhutte hain,
+                    // isliye jaanch ka nishan hamesha
+                    // lagega, purani baat dohra nahi
+                    // chalegi.
+                    if (configCurrent) {
                         settings.slackBaselineDone = true
                     }
                 } else {
                     for (message in sorted) {
+                        // Kharab ts: turn bhi nahi, cursor
+                        // bhi nahi (validSlackTs wali wajah).
+                        if (!validSlackTs(
+                                message.optString("ts", "")
+                            )
+                        ) {
+                            continue
+                        }
                         var consumed = true
                         try {
                             consumed = handle(

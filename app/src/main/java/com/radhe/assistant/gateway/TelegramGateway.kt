@@ -145,6 +145,13 @@ object TelegramGateway {
                 for (i in 0 until minOf(updates.length(), 20)) {
                     val update = updates.optJSONObject(i) ?: continue
                     val updateId = update.optLong("update_id", -1L)
+                    // Id hi na ho (kharab jawab) toh turn
+                    // mat chalao: cursor aage badhega hi
+                    // nahi, isliye wahi update har chakkar
+                    // dobara aakar dohra turn chalata
+                    // rehta tha. Baad ke asal update offset
+                    // ko iske paar le jayenge.
+                    if (updateId < 0L) continue
                     var consumed = true
                     try {
                         consumed = handleUpdate(context, http, token, update)

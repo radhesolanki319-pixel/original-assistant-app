@@ -383,6 +383,20 @@ class SkillStore(context: Context) {
                     "Skill nahi miti: $clean"
                 }
             }
+            // Folder ki jagah aam file padi ho toh
+            // woh naam hamesha ke liye atka tha: save
+            // folder bana nahi pata tha aur delete
+            // "mili hi nahi" bol kar file chhod deta
+            // tha (buniyadi skill ka seed bhi wahi
+            // rukta tha). Anumati se aaya hai, sirf
+            // woh rokne wali file mitegi.
+            if (folder.exists() && !folder.isDirectory) {
+                return if (folder.delete()) {
+                    "Skill mita di: $clean"
+                } else {
+                    "Skill nahi miti: $clean"
+                }
+            }
             val file = File(folder, "SKILL.md")
             // Toota symlink SKILL.md: exists() false
             // bolta tha, delete "mili hi nahi" keh kar
