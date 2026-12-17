@@ -370,7 +370,11 @@ object MuseDoorServer {
                 return
             }
             client.soTimeout = 30_000
-            val deadline = System.currentTimeMillis() + 60_000L
+            // Header ki seema chhoti: bina chaabi wali
+            // slow connection 8 ke 8 slot lambe samay
+            // tak rok kar asal Muse ko bahar nahi rakh
+            // sakti. Asal Muse header turant bhejti hai.
+            val deadline = System.currentTimeMillis() + 15_000L
             val input = BufferedInputStream(client.getInputStream())
             // Khaali band kabhi nahi: jo bhi ho, saaf
             // jawab mile taaki Muse ko pata chale darwaza
@@ -416,6 +420,19 @@ object MuseDoorServer {
                         expectContinue = true
                 }
             }
+            // Chaabi body padhne se PEHLE: galat chaabi
+            // wali slow body slot nahi rokegi. Galti
+            // ginati wahi authGate karta hai jo dispatch
+            // use karta hai — andaza lagana dheema hi
+            // rahega, tez nahi hoga.
+            val authFail = authGate(
+                context, authorization,
+                remote.hostAddress ?: "?"
+            )
+            if (authFail != null) {
+                respond(client, authFail.first, authFail.second)
+                return
+            }
             if (expectContinue) {
                 try {
                     val out = client.getOutputStream()
@@ -431,10 +448,12 @@ object MuseDoorServer {
                 respond(client, 413, errorJson("Body bahut badi hai."))
                 return
             }
+            val bodyDeadline =
+                System.currentTimeMillis() + 30_000L
             val bodyBytes = ByteArray(contentLength.toInt())
             var read = 0
             while (read < bodyBytes.size) {
-                armTimeout(client, deadline)
+                armTimeout(client, bodyDeadline)
                 val n = input.read(bodyBytes, read, bodyBytes.size - read)
                 if (n < 0) {
                     respond(client, 400, errorJson("Maang adhoori aayi."))
@@ -474,6 +493,36 @@ object MuseDoorServer {
      * taaki chaabi ki jaanch aur raaste ek hi jagah rahein.
      * Relay se aayi maang par bhi chaabi yahi jaanchti hai.
      */
+    /**
+     * Chaabi jaanch ek hi jagah: safal ho toh null,
+     * warna (code, jawab). Chaabi pehle, rok baad me:
+     * sahi chaabi wali asal Muse kabhi band na ho.
+     * Relay ki saari maang ek hi remoteKey par gin ti
+     * hain — pehle rok lagne se chaabi-badlav ke beech
+     * atki galat maangein sahi Muse ko bhi 5 minute
+     * band kar deti thi. Rok sirf galat koshish dheema
+     * kare.
+     */
+    private fun authGate(
+        context: Context,
+        authorization: String,
+        remoteKey: String
+    ): Pair<Int, String>? {
+        val settings = AssistantApp.from(context).settings
+        if (!settings.museDoorEnabled) {
+            return 403 to errorJson("Darwaza band hai.")
+        }
+        if (!tokenMatches(authorization, settings.museToken())) {
+            if (authLocked(remoteKey)) {
+                return 429 to errorJson("Bahut galat koshish — thodi der ruko.")
+            }
+            noteAuthFail(remoteKey)
+            return 401 to errorJson("Chaabi galat ya gayab hai.")
+        }
+        synchronized(authFails) { authFails.remove(remoteKey) }
+        return null
+    }
+
     fun dispatch(
         context: Context,
         method: String,
@@ -484,24 +533,12 @@ object MuseDoorServer {
         remoteKey: String
     ): Pair<Int, String> {
         // Chaabi har maang par — bina chaabi kuch nahi.
-        val settings = AssistantApp.from(context).settings
-        if (!settings.museDoorEnabled) {
-            return 403 to errorJson("Darwaza band hai.")
-        }
-        // Chaabi pehle, rok baad me: sahi chaabi wali
-        // asal Muse kabhi band na ho. Relay ki saari
-        // maang ek hi remoteKey par gin ti hain — pehle
-        // rok lagne se chaabi-badlav ke beech atki galat
-        // maangein sahi Muse ko bhi 5 minute band kar
-        // deti thi. Rok sirf galat koshish dheema kare.
-        if (!tokenMatches(authorization, settings.museToken())) {
-            if (authLocked(remoteKey)) {
-                return 429 to errorJson("Bahut galat koshish — thodi der ruko.")
-            }
-            noteAuthFail(remoteKey)
-            return 401 to errorJson("Chaabi galat ya gayab hai.")
-        }
-        synchronized(authFails) { authFails.remove(remoteKey) }
+        // Seedha darwaza body se pehle bhi yahi jaanch
+        // karta hai; safal jaanch do baar hona harmless
+        // hai, galat koshish ek hi baar gin ti hai kyunki
+        // pehli jaanch par hi maang ruk jati hai.
+        val authFail = authGate(context, authorization, remoteKey)
+        if (authFail != null) return authFail
         val epoch = doorEpoch
         // Ek saath kaam ki seema: relay raasta socket
         // wale 8 slots ko bypass karta tha, har maang

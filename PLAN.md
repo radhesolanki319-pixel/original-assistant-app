@@ -16583,3 +16583,28 @@ hi, purane ke upar chadh jayega, chat bachegi).
 Jaanch: §332 me 105 Kotlin file standalone kotlinc
 exit 0, 1236 class. Phone proof baki: band haalat se
 relay play par asal awaaz + status me gaane ka naam.
+
+## §334 Darwaza slow-connection jaal band (2026-12-17 raat, 23:03 run)
+
+Seedha darwaza (Tailscale/LAN) par bina-chaabi slow
+connection 8 ke 8 slot 60 second tak rok sakti thi —
+asal Muse bahar reh jati. Band kiya: header ki seema
+15 second, chaabi jaanch body padhne se pehle (galat
+chaabi wali slow body slot nahi rokegi; 100-continue
+bhi chaabi ke baad hi), body ko alag 30 second seema.
+Chaabi jaanch ek hi authGate me — seedha darwaza aur
+relay dono wahi; galat koshish ek hi baar gin ti hai,
+sahi chaabi kabhi rok me nahi phasti (purana niyam
+waisa hi). Design/boli/persona achhuta.
+Relay live jaanch: healthz 200.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me dobara banaya — restart
+me /tmp saaf ho gaya tha) exit 0, error 0, 1236 class.
+Local commit, push/APK nahi — v186 abhi user ko gaya
+hai, yeh agle build me jayega.
+**WAITING_USER:** v186 phone proof (band haalat se
+playlist awaaz + status me gaane ka naam), sticker/
+screen proof, Jenna brain key/Google login, nayi
+chaabi. 'Sab chalta hai' proof se pehle nahi kehna.
