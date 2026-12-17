@@ -201,23 +201,46 @@ class OpenAiClient : ModelClient {
             ?.invokeOnCompletion { cause ->
                 if (cause != null) try { call.cancel() } catch (ignored: Throwable) {}
             }
+        // Khata HTTP call se pehle banta hai aur har
+        // ant par band hoga — safal, fail, cancel.
+        // Non-2xx error body me bhi usage aaya ho toh
+        // woh kharcha hisaab me rahega; record ek hi
+        // baar (UsageLedger dekho).
+        val usage = UsageLedger(model)
         try {
             call.execute().use { response ->
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
+                    val rawPreview = try {
+                        BoundedRead.text(
+                            responseBody, 8_192
+                        )
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
                     val preview = try {
                         // Server galti me isi key ko ghuma
                         // sakta hai — kataav se pehle mitao,
                         // warna aadhi key bach sakti thi.
                         scrubExactSecret(
-                            BoundedRead.text(
-                                responseBody, 8_192
-                            ),
-                            apiKey
+                            rawPreview, apiKey
                         ).take(4_000)
                     } catch (ignored: Throwable) {
                         ""
+                    }
+                    // Error body me usage khane hon toh
+                    // khate me rakho — sirf ank niklte
+                    // hain, galti ka sandesh waisa hi.
+                    try {
+                        for (usageObject in
+                            errorBodyUsageObjects(rawPreview)
+                        ) {
+                            readUsage(usageObject, usage)
+                        }
+                    } catch (ignored: Throwable) {
+                        // Usage padhai fail ho toh bhi
+                        // asal HTTP galti hi aage jayegi.
                     }
                     throw ModelCallException(
                         httpErrorMessage(
@@ -226,7 +249,7 @@ class OpenAiClient : ModelClient {
                         )
                     )
                 }
-                readStream(responseBody, model, onDelta)
+                readStream(responseBody, usage, onDelta)
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -248,25 +271,19 @@ class OpenAiClient : ModelClient {
                 )
             )
         } finally {
+            usage.recordOnce()
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
-        model: String,
+        usage: UsageLedger,
         onDelta: (String) -> Unit
     ): ChatResult {
-        // Khata har ant par band hoga — safal, fail,
-        // cancel. Server usage bhej chuka ho aur phir
-        // call gire/ruke toh kharcha hisaab me rahega;
-        // record ek hi baar (UsageLedger dekho).
-        val usage = UsageLedger(model)
-        try {
-            return readStreamInner(body, usage, onDelta)
-        } finally {
-            usage.recordOnce()
-        }
+        // Khata bulane wale ka hai — wahi har ant par
+        // recordOnce se band karta hai.
+        return readStreamInner(body, usage, onDelta)
     }
 
     private suspend fun readStreamInner(

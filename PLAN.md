@@ -15342,3 +15342,83 @@ saamne aaye ya page peeche load ho? (3) 5xx/
 khaali-jawab par dusra dimag aazmana hai ya
 nahi (design faisla). 'Sab chalta hai' phone
 proof se pehle nahi kehna.
+
+## 309. Drive restore alarm + backup snapshot + error usage (2026-12-17 16:33 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. §308/§306 ke bache point, do agent.
+
+- **Drive restore par cron alarm reconcile:**
+  restoreFromZip cron/jobs.json badalta tha par
+  alarm purane reh jate the. Ab likhai se pehle
+  (usi CronStore taale me) purane id + byte-milan
+  se asal badlav jaancha jata hai — hu-ba-hu wahi
+  file ya zip me jobs.json hi na ho toh reconcile
+  nahi (Drive restore file-merge hai, ghayab file
+  matlab kaam hata nahi). Badlav ho toh safal
+  restore par BackupTools wala hi
+  reconcileAfterRestore: chalu kaam par taaza
+  samay, hata/band par cancel, chalta worker kata
+  nahi. Rollback par bhi alarm asal file se milaye
+  jate hain (beech me bane kaam ka bacha alarm
+  katega), restore phir bhi fail hi rehta hai.
+  Natija restore sandesh me imaandari se; poora
+  raasta Throwable jaal me, reconcile gire toh
+  restore fail nahi hota.
+- **Backup ek-pal snapshot:**
+  buildDriveBackupZip saare 12 store-hisse +
+  safe settings saare taale ek saath pakad kar
+  (BackupTools withAllStoreLocks wala hi kram,
+  ulta kram kahin nahi) bytes RAM me leta hai,
+  taale khulne ke baad chat export + zip — zip
+  compression taalo ke bahar, chat likhai lambi
+  der nahi atkegi. Ek hi walk dono raaston ke
+  liye (symlink jaal, rahasya skip, seemayein
+  waisi hi); padhai fail wali file chhut-ti hai,
+  kati file zip me nahi ghusti. RAM seema 96MB:
+  paar ho toh har hissa apne taale me seedha zip
+  me (hisse ke andar sangat, hisso ke beech
+  pal-mix reh sakta hai).
+- **HTTP error body ka usage hisaab:**
+  chaaro provider (OpenAI/Gemini/ChatGPT/
+  Anthropic) non-2xx error body me usage aaye
+  toh kharcha gum ho jata tha. Ab bounded raw
+  (8192) se sirf pehchan wale token khane
+  (root/error/response/message lapete roop,
+  SSE data line samet) usi provider ke readUsage
+  se UsageLedger me — recordOnce, ek hi baar,
+  safal/fail/cancel teeno par. Sirf total ho toh
+  total_only, bantwara andaaz nahi, negative/
+  ajnabi khana khaali. Error sandesh/tag/boli/
+  key-scrub bilkul waisa hi; usage padhai gire
+  toh asal HTTP galti hi aage jati hai. 401-retry
+  ki har koshish ka apna khata.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+/tmp me) compile — exit 0, error 0, 1150
+classes, sirf purani warnings. Error-usage
+helper ke 16 JVM case pass. git diff --check
+saaf, key grep diff me 0 hits.
+Bache point: chat DB export taalo ke bahar hai
+(uska store-taala hai hi nahi; lamba export
+taale pakde rakhta toh chat atakti) — chat
+hisse ka pal store-hisso se mix reh sakta hai;
+enrichAndMirrorBackup abhi bhi MEMORY/USER/
+settings/chat bina taale padhta hai (sirf
+ghayab entry jodta hai); jobs.json hu-ba-hu
+wahi ho toh pehle se bigda alarm-drift theek
+nahi hoga; pairing lockout griefing (design
+faisla); error body 8192 seema ke bahar kata
+usage nahi padhega.
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, PIN set hai
+ya nahi. (2) browser peeche ho toh screen
+saamne aaye ya page peeche load ho? (3) 5xx/
+khaali-jawab par dusra dimag aazmana hai ya
+nahi (design faisla). 'Sab chalta hai' phone
+proof se pehle nahi kehna.

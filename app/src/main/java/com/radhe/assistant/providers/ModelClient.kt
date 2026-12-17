@@ -1465,6 +1465,104 @@ fun usageInt(element: kotlinx.serialization.json.JsonElement?): Int? {
     return primitive.contentOrNull?.trim()?.toIntOrNull()
 }
 
+/** Chaaro provider ke readUsage jo khane padhte hain. */
+private val ERROR_USAGE_KEYS = setOf(
+    "prompt_tokens", "input_tokens",
+    "completion_tokens", "output_tokens",
+    "total_tokens", "totalTokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "promptTokenCount", "candidatesTokenCount",
+    "thoughtsTokenCount", "totalTokenCount"
+)
+
+/**
+ * HTTP non-2xx error body me usage khane hon toh woh
+ * object nikalo — server aam taur par waha usage
+ * bhejta nahi, par kuch gateway/proxy bhej dete hain
+ * aur woh asal kharcha hisaab se gum ho jata tha.
+ *
+ * Sirf pehchan wale khane (upar suchi) jinme asal
+ * ginati (>= 0) ho, wahi object milta hai — ulti/
+ * ajnabi aakar wali ginati khaali hai, bantwara
+ * andaaz kabhi nahi banta (sirf kul ho toh
+ * UsageLedger ka total_only raasta). Lapete roop
+ * sab dekhe jate hain: root, {response:{...}}
+ * (ChatGPT/Code Assist), {error:{...}} aur
+ * {message:{...}} ke andar ka usage/usageMetadata.
+ * Body SSE tukdo me aayi ho (data: line) toh woh
+ * bhi. Ek call ke kai roop aa jayein toh bulane
+ * wala apne readUsage se kram se lagata hai —
+ * woh assignment hai, jod nahi, isliye dohra
+ * khana do baar nahi judta.
+ *
+ * Parse fail/ajnabi aakar par khaali suchi: asal
+ * HTTP galti waisi hi aage jayegi, yeh jaal use
+ * kabhi nahi dhakta. Sirf ank niklte hain — body
+ * ka koi shabd hisaab/log me nahi jata.
+ */
+internal fun errorBodyUsageObjects(
+    raw: String
+): List<JsonObject> {
+    if (raw.isBlank()) return emptyList()
+    return try {
+        val json = Json { ignoreUnknownKeys = true }
+        val roots = mutableListOf<JsonObject>()
+        try {
+            (json.parseToJsonElement(raw) as? JsonObject)
+                ?.let { roots.add(it) }
+        } catch (ignored: Throwable) {
+            // Saada JSON nahi — neeche SSE data: linein.
+        }
+        if (roots.isEmpty()) {
+            for (line in raw.lineSequence()) {
+                val data = line.trim()
+                    .removePrefix("data:").trim()
+                if (data.isEmpty() || data == "[DONE]") {
+                    continue
+                }
+                try {
+                    (json.parseToJsonElement(data)
+                        as? JsonObject)
+                        ?.let { roots.add(it) }
+                } catch (ignored: Throwable) {
+                    // Ajnabi line chhodo, baaki dekho.
+                }
+            }
+        }
+        val found = mutableListOf<JsonObject>()
+        fun addUsageOf(holder: JsonObject?) {
+            if (holder == null) return
+            (holder["usage"] as? JsonObject)
+                ?.let { found.add(it) }
+            (holder["usageMetadata"] as? JsonObject)
+                ?.let { found.add(it) }
+        }
+        for (root in roots) {
+            // Root par seedhe token khane hon toh woh
+            // pehle; lapeta usage baad me aakar wahi
+            // khana asal ginati se badal dega.
+            found.add(root)
+            addUsageOf(root)
+            val response =
+                root["response"] as? JsonObject
+            addUsageOf(response)
+            addUsageOf(root["error"] as? JsonObject)
+            addUsageOf(
+                response?.get("error") as? JsonObject
+            )
+            addUsageOf(root["message"] as? JsonObject)
+        }
+        found.filter { candidate ->
+            ERROR_USAGE_KEYS.any { key ->
+                (usageInt(candidate[key]) ?: -1) >= 0
+            }
+        }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+}
+
 /** Provider ka prakar — taar (wire) ka andaaz tay karta hai. */
 enum class ProviderKind(val id: String, val label: String) {
     OPENAI_COMPAT("openai", "OpenAI-compatible"),

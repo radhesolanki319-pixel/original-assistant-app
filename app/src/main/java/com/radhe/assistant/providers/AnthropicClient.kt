@@ -268,17 +268,40 @@ class AnthropicClient : ModelClient {
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
+                    val rawPreview = try {
+                        BoundedRead.text(
+                            responseBody, 8_192
+                        )
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
                     val preview = try {
                         // Server galti me isi key ko ghuma
                         // sakta hai — kataav se pehle mitao.
                         scrubExactSecret(
-                            BoundedRead.text(
-                                responseBody, 8_192
-                            ),
-                            apiKey
+                            rawPreview, apiKey
                         ).take(4_000)
                     } catch (ignored: Throwable) {
                         ""
+                    }
+                    // Error body me usage khane hon toh
+                    // segment ke khate me rakho — sirf
+                    // ank niklte hain, galti ka sandesh
+                    // waisa hi. Finally me segment turn
+                    // ke khate me ek hi baar judta hai.
+                    try {
+                        var cacheSoFar = 0
+                        for (usageObject in
+                            errorBodyUsageObjects(rawPreview)
+                        ) {
+                            cacheSoFar = readUsage(
+                                usageObject, segmentUsage,
+                                cacheSoFar
+                            )
+                        }
+                    } catch (ignored: Throwable) {
+                        // Usage padhai fail ho toh bhi
+                        // asal HTTP galti hi aage jayegi.
                     }
                     throw ModelCallException(
                         httpErrorMessage(

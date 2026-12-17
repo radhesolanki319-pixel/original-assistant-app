@@ -320,6 +320,14 @@ class GeminiClient(
             ?.invokeOnCompletion { cause ->
                 if (cause != null) try { call.cancel() } catch (ignored: Throwable) {}
             }
+        // Khata HTTP call se pehle banta hai aur har
+        // ant par band hoga — safal, fail, cancel.
+        // Non-2xx error body me usageMetadata aaya ho
+        // toh woh kharcha bhi hisaab me rahega; record
+        // ek hi baar (UsageLedger dekho). Login-retry
+        // ki har koshish ka apna khata hai
+        // (executeStream har baar naya).
+        val usage = UsageLedger(model)
         return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
@@ -329,13 +337,26 @@ class GeminiClient(
                     // bachi rahe — pehle khaali body par
                     // "khaali jawab" bankar quota pehchan
                     // aur kataar-switch dono ruk jate the.
-                    val preview = try {
+                    val rawPreview = try {
                         response.body?.let {
                             BoundedRead.text(it, 8_192)
-                                .take(4_000)
                         } ?: ""
                     } catch (ignored: Throwable) {
                         ""
+                    }
+                    val preview = rawPreview.take(4_000)
+                    // Error body me usageMetadata ho toh
+                    // khate me rakho — sirf ank niklte
+                    // hain, galti ka sandesh waisa hi.
+                    try {
+                        for (usageObject in
+                            errorBodyUsageObjects(rawPreview)
+                        ) {
+                            readUsage(usageObject, usage)
+                        }
+                    } catch (ignored: Throwable) {
+                        // Usage padhai fail ho toh bhi
+                        // asal HTTP galti hi aage jayegi.
                     }
                     // Login token purana pad gaya ho toh
                     // cache saaf — agli koshish taaza token
@@ -373,7 +394,7 @@ class GeminiClient(
                 }
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
-                readStream(responseBody, model, onDelta)
+                readStream(responseBody, usage, onDelta)
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -388,27 +409,19 @@ class GeminiClient(
                 "Network galti: " + cleanNetworkError(error)
             )
         } finally {
+            usage.recordOnce()
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
-        model: String,
+        usage: UsageLedger,
         onDelta: (String) -> Unit
     ): ChatResult {
-        // Khata har ant par band hoga — safal, fail,
-        // cancel. Server usageMetadata bhej chuka ho
-        // aur phir call gire/ruke toh kharcha hisaab
-        // me rahega; record ek hi baar (UsageLedger).
-        // Login-retry ki har koshish ka apna khata hai
-        // (executeStream har baar naya readStream).
-        val usage = UsageLedger(model)
-        try {
-            return readStreamInner(body, usage, onDelta)
-        } finally {
-            usage.recordOnce()
-        }
+        // Khata bulane wale ka hai — wahi har ant par
+        // recordOnce se band karta hai.
+        return readStreamInner(body, usage, onDelta)
     }
 
     private suspend fun readStreamInner(

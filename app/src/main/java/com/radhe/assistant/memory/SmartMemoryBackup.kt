@@ -9,8 +9,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UsageStore
+import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.goals.GoalStore
 import com.radhe.assistant.kanban.KanbanStore
@@ -86,6 +88,13 @@ object SmartMemoryBackup {
     // chup-chaap chhod deti thi.
     private const val MAX_CHAT_RESTORE_BYTES =
         128L * 1024L * 1024L
+    // Ek-pal tasveer RAM me rehti hai — isse badi ho
+    // toh tasveer chhod kar har hissa apne taale me
+    // seedha zip me jata hai (hissa-sangat, par hisso
+    // ke beech pal-mix mumkin). Chat export bhi RAM
+    // me hota hai, isliye seema jaan-bujh kar seemit.
+    private const val MAX_SNAPSHOT_BYTES =
+        96L * 1024L * 1024L
 
     private val SNAPSHOT_ITEMS = listOf(
         "memory", "skills", "workspace", "goals.json",
@@ -252,22 +261,54 @@ object SmartMemoryBackup {
         backupsDir.mkdirs()
         val target = File(backupsDir, "jenna-drive-backup.zip")
         val tmp = File(backupsDir, "jenna-drive-backup.zip.tmp")
+        // Saare store-hisse ek hi pal ki tasveer me:
+        // pehle saare taale (BackupTools wala pakka
+        // kram) pakad kar har file ke bytes RAM me,
+        // phir taale khol kar zip. Pehle har hissa
+        // bina taale ke alag pal par padha jata tha —
+        // beech ka badlav aadha-purana/aadha-naya
+        // backup bana sakta tha, aur likhti file kati
+        // bhi aa sakti thi. Tasveer seema se badi ho
+        // toh snapshot null: phir har hissa apne
+        // taale me seedha zip me jayega (hissa apne
+        // andar sangat, hisso ke beech pal-mix reh
+        // sakta hai — bade backup ki imaandar seema).
+        // Chat DB aur uska export taalo ke bahar hai:
+        // uska koi store-taala hai hi nahi, aur lamba
+        // export saare taale pakde rakhta toh chat
+        // ki likhai atak jati. Safe settings sasti
+        // hai, woh tasveer ke saath hi band hai.
+        val snapshot = captureSnapshot(
+            context, filesDir, filesDirCanonical
+        )
         val chat = exportChatsFromDb(context)
-        val seen = HashSet<String>()
+        val seen = snapshot?.seen ?: HashSet()
         val visitedDirs = HashSet<String>()
         ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
             val buffer = ByteArray(16 * 1024)
-            for (item in SNAPSHOT_ITEMS) {
-                val root = File(filesDir, item)
-                if (!root.exists()) continue
-                addTree(
-                    zip, seen, root, item, buffer, 0,
-                    filesDirCanonical, visitedDirs
-                )
+            if (snapshot != null) {
+                for ((rel, bytes) in snapshot.entries) {
+                    zip.putNextEntry(ZipEntry(rel))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+            } else {
+                for (item in SNAPSHOT_ITEMS) {
+                    val root = File(filesDir, item)
+                    if (!root.exists()) continue
+                    withStoreLock(context, item) {
+                        addTree(
+                            zip, seen, root, item, buffer,
+                            0, filesDirCanonical,
+                            visitedDirs
+                        )
+                    }
+                }
             }
             addBytesIfMissing(
                 zip, seen, "settings_safe.json",
-                exportSafeSettingsJson(context)
+                snapshot?.settingsBytes
+                    ?: exportSafeSettingsJson(context)
             )
             addBytesIfMissing(
                 zip, seen, "CHAT_TIMELINE_READABLE.txt",
@@ -306,6 +347,154 @@ object SmartMemoryBackup {
             null
         }
     }
+
+    /** Tasveer seema paar — bulane wala dusra raasta
+     *  lega, yeh galti nahi hai. */
+    private class SnapshotTooBig : Exception()
+
+    private class DriveSnapshot(
+        val entries: List<Pair<String, ByteArray>>,
+        val seen: HashSet<String>,
+        val settingsBytes: ByteArray
+    )
+
+    /**
+     * Saare store-hisso ki ek-pal tasveer: saare
+     * taale ek saath, pakke kram me (BackupTools
+     * withAllStoreLocks wala hi kram — workspace
+     * checkpoint se pehle, patch/rollback ka bhi
+     * yahi kram hai; baaki store ek dusre ke taale
+     * ke andar kabhi nahi ghuste, isliye is kram se
+     * deadlock ka raasta nahi banta). Taale sirf
+     * bytes padhne tak band hain; zip banana,
+     * chat export aur mirror taalo ke bahar hai,
+     * isliye chat ki likhai lambi der nahi atkegi.
+     * Kul bytes [MAX_SNAPSHOT_BYTES] se zyada hon
+     * toh null — bulane wala har hisse ko uske
+     * apne taale me seedha zip me dalega.
+     */
+    private fun captureSnapshot(
+        context: Context,
+        filesDir: File,
+        filesDirCanonical: File
+    ): DriveSnapshot? {
+        val entries = ArrayList<Pair<String, ByteArray>>()
+        val seen = HashSet<String>()
+        val visitedDirs = HashSet<String>()
+        var totalBytes = 0L
+        return try {
+            withAllStoreLocks(context) {
+                for (item in SNAPSHOT_ITEMS) {
+                    val root = File(filesDir, item)
+                    if (!root.exists()) continue
+                    walkSnapshotTree(
+                        root, item, 0, filesDirCanonical,
+                        visitedDirs, seen
+                    ) { rel, file ->
+                        // Seema pehle ghoshit aakar se,
+                        // phir asal padhai par bhi —
+                        // taale ke bahar wala likhne
+                        // wala (shell) file beech me
+                        // badha de toh bhi RAM seema
+                        // nahi tootegi.
+                        if (totalBytes + file.length() >
+                            MAX_SNAPSHOT_BYTES
+                        ) {
+                            throw SnapshotTooBig()
+                        }
+                        val bytes = readFileBounded(
+                            file,
+                            MAX_SNAPSHOT_BYTES - totalBytes
+                        )
+                        // Padhai fail = woh file chhuti,
+                        // tasveer baaki hisso ki phir
+                        // bhi ek-pal ki hai.
+                        if (bytes != null) {
+                            totalBytes += bytes.size
+                            entries.add(rel to bytes)
+                        }
+                    }
+                }
+                DriveSnapshot(
+                    entries, seen,
+                    exportSafeSettingsJson(context)
+                )
+            }
+        } catch (ignored: SnapshotTooBig) {
+            null
+        }
+    }
+
+    /** File ke bytes. [maxBytes] se zyada hon toh
+     *  [SnapshotTooBig] (aadhi file tasveer me
+     *  nahi jayegi, bulane wala dusra raasta lega).
+     *  Padhai fail ho toh null — woh file backup
+     *  se chhutegi, pura backup nahi girega
+     *  (addTree wala hi bartav, bas kati file
+     *  zip me nahi ghusti). */
+    private fun readFileBounded(
+        file: File,
+        maxBytes: Long
+    ): ByteArray? = try {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        file.inputStream().buffered().use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw SnapshotTooBig()
+                }
+                out.write(buffer, 0, read)
+            }
+        }
+        out.toByteArray()
+    } catch (tooBig: SnapshotTooBig) {
+        throw tooBig
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /**
+     * Saare store-taale ek saath, BackupTools wala
+     * pakka kram. Naya kram kabhi mat banao —
+     * ulta kram hi deadlock banata hai.
+     */
+    private fun <T> withAllStoreLocks(
+        context: Context,
+        block: () -> T
+    ): T =
+        MemoryFiles(context).locked {
+            SkillStore(context).locked {
+                synchronized(PluginStore.LOCK) {
+                    McpStore.locked {
+                        CronStore(context).locked {
+                            GoalStore.locked {
+                                KanbanStore.locked {
+                                    LearningStore.locked {
+                                        UsageStore.locked {
+                                            todoLocked(context) {
+                                                synchronized(
+                                                    WorkspaceFileLock
+                                                        .lock
+                                                ) {
+                                                    Checkpoints
+                                                        .locked {
+                                                            block()
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
     /**
      * Haath se bane backup zip ko pura karo: chat
@@ -462,6 +651,10 @@ object SmartMemoryBackup {
         }
     }
 
+    /** Tasveer-seema paar wala raasta: hissa apne
+     *  taale me seedha zip me. Chalna wahi hai jo
+     *  tasveer wala hai (walkSnapshotTree) — do
+     *  alag chal kabhi alag niyam nahi banayengi. */
     private fun addTree(
         zip: ZipOutputStream,
         seen: MutableSet<String>,
@@ -471,6 +664,42 @@ object SmartMemoryBackup {
         depth: Int,
         filesDirCanonical: File,
         visitedDirs: MutableSet<String>
+    ) {
+        walkSnapshotTree(
+            file, rel, depth, filesDirCanonical,
+            visitedDirs, seen
+        ) { entryRel, entryFile ->
+            zip.putNextEntry(ZipEntry(entryRel))
+            entryFile.inputStream().buffered().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    zip.write(buffer, 0, read)
+                }
+            }
+            zip.closeEntry()
+        }
+    }
+
+    /**
+     * Backup me jane wali fileon ki ek hi chal:
+     * symlink-jaal, backups/exports skip, rahasya
+     * skip, aakar/gehrai/ginati seema — tasveer
+     * (captureSnapshot) aur seedha-zip (addTree)
+     * dono isi se chalte hain. [onFile] har chuni
+     * file par ek baar; uski galti usi file tak
+     * rukti hai, siwaye [SnapshotTooBig] ke —
+     * woh upar jayegi, warna tasveer chup-chaap
+     * aadhi ban jati.
+     */
+    private fun walkSnapshotTree(
+        file: File,
+        rel: String,
+        depth: Int,
+        filesDirCanonical: File,
+        visitedDirs: MutableSet<String>,
+        seen: MutableSet<String>,
+        onFile: (String, File) -> Unit
     ) {
         try {
             if (depth > 8 || seen.size > MAX_TREE_FILES) return
@@ -513,11 +742,10 @@ object SmartMemoryBackup {
                 }
                 file.listFiles()?.sortedBy { it.name }
                     ?.forEach { child ->
-                        addTree(
-                            zip, seen, child,
-                            rel + "/" + child.name,
-                            buffer, depth + 1,
-                            filesDirCanonical, visitedDirs
+                        walkSnapshotTree(
+                            child, rel + "/" + child.name,
+                            depth + 1, filesDirCanonical,
+                            visitedDirs, seen, onFile
                         )
                     }
                 return
@@ -526,15 +754,9 @@ object SmartMemoryBackup {
             if (isSecretRelPath(rel)) return
             if (file.length() > MAX_TREE_FILE_BYTES) return
             if (!seen.add(rel)) return
-            zip.putNextEntry(ZipEntry(rel))
-            file.inputStream().buffered().use { input ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    zip.write(buffer, 0, read)
-                }
-            }
-            zip.closeEntry()
+            onFile(rel, file)
+        } catch (tooBig: SnapshotTooBig) {
+            throw tooBig
         } catch (ignored: Throwable) {
         }
     }
@@ -1347,6 +1569,17 @@ object SmartMemoryBackup {
         var filesRestored = 0
         var settingsApplied = false
         var chatResult = intArrayOf(0, 0)
+        // Cron alarm reconcile ki taiyaari: jobs.json
+        // asal me badle tabhi alarm milenge. Id har
+        // mod par jama hote hain (badlav se pehle,
+        // badlav ke baad, rollback se pehle) taaki
+        // hata/band hue kaam ka purana alarm bhi
+        // kata ja sake — reconcile har id ki taaza
+        // haalat phir padhta hai, isliye beech ka
+        // toggle/delete purani suchi se nahi kuchlega.
+        val cronAlarmIds = LinkedHashSet<String>()
+        var cronJobsChanged = false
+        var cronAlarmsOk: Boolean? = null
         try {
             val written = HashSet<String>()
             // Jaanch ke baad zip file badal gayi ho
@@ -1412,20 +1645,57 @@ object SmartMemoryBackup {
                                 // beech wala badlav ya toh
                                 // kho jata ya rollback use
                                 // ulta kar deta tha.
-                                val ok = withRestoreLock(
+                                var cronChangedHere = false
+                                val ok = withStoreLock(
                                     context, rel
                                 ) {
-                                    snapshotForRollback(
-                                        filesDir, rollbackDir,
-                                        rel, backedUp
-                                    ) && writeRestoredFile(
-                                        filesDir, rel, bytes
-                                    )
+                                    if (rel ==
+                                        "cron/jobs.json"
+                                    ) {
+                                        // Pehle ke id aur
+                                        // asal badlav hai
+                                        // ya nahi — dono
+                                        // likhai se pehle,
+                                        // usi taale me.
+                                        // Hu-ba-hu wahi
+                                        // file ho toh
+                                        // alarm pehle se
+                                        // usi ke hain,
+                                        // reconcile bekaar
+                                        // ka REPLACE karega.
+                                        cronAlarmIds.addAll(
+                                            cronJobIds(context)
+                                        )
+                                        cronChangedHere =
+                                            cronJobsDiffers(
+                                                filesDir, bytes
+                                            )
+                                    }
+                                    val writtenOk =
+                                        snapshotForRollback(
+                                            filesDir,
+                                            rollbackDir,
+                                            rel, backedUp
+                                        ) && writeRestoredFile(
+                                            filesDir, rel,
+                                            bytes
+                                        )
+                                    if (writtenOk &&
+                                        cronChangedHere
+                                    ) {
+                                        cronAlarmIds.addAll(
+                                            cronJobIds(context)
+                                        )
+                                    }
+                                    writtenOk
                                 }
                                 if (!ok) {
                                     throw IllegalStateException(
                                         "file likhi nahi gayi"
                                     )
+                                }
+                                if (cronChangedHere) {
+                                    cronJobsChanged = true
                                 }
                                 written.add(rel)
                                 filesRestored++
@@ -1455,10 +1725,26 @@ object SmartMemoryBackup {
                 chatResult = importChatsToDb(context, chat)
             }
         } catch (error: Throwable) {
+            if (cronJobsChanged) {
+                // Rollback se pehle ke id bhi jama
+                // karo: restore ke beech bana kaam
+                // rollback me file se jayega, uska
+                // alarm bhi katna chahiye.
+                cronAlarmIds.addAll(cronJobIds(context))
+            }
             rollbackRestore(
                 context, filesDir, rollbackDir,
                 backedUp, settingsSnapshot
             )
+            if (cronJobsChanged) {
+                // Alarm ab asal (rollback ke baad
+                // wali) file se milao. Restore fail
+                // hi rahega — reconcile ki galti use
+                // safal nahi banayegi aur asal wajah
+                // bhi nahi dabayegi (reconcileCronAlarms
+                // apni galti jaal me rakhta hai).
+                reconcileCronAlarms(context, cronAlarmIds)
+            }
             throw IllegalStateException(
                 "purani haalat wapas rakh di (" +
                     (error.message ?: "wajah nahi mili") +
@@ -1469,6 +1755,19 @@ object SmartMemoryBackup {
                 rollbackDir.deleteRecursively()
             } catch (ignored: Throwable) {
             }
+        }
+        if (cronJobsChanged) {
+            // Restore pakka ho gaya, ab alarm restored
+            // suchi se milao (BackupTools restore wala
+            // hi reconcile): chalu kaam par taaza
+            // samay, hata/band par cancel, chalta
+            // worker kata nahi jayega (uski aakhri
+            // likhai phir schedule karegi). Galti
+            // restore ko fail nahi karegi — natija
+            // neeche imaandari se bola jayega.
+            cronAlarmsOk = reconcileCronAlarms(
+                context, cronAlarmIds
+            )
         }
         mirrorToDownloads(
             context, "Jenna-Latest-Backup.zip",
@@ -1486,8 +1785,93 @@ object SmartMemoryBackup {
             } else {
                 "."
             } +
+            when (cronAlarmsOk) {
+                true -> " Samay wale kaam ke alarm phir " +
+                    "lag gaye."
+                false -> " Samay wale kaam ke kuch alarm " +
+                    "nahi lag paye — Jobs me dekho."
+                null -> ""
+            } +
             " App dobara kholne par saari purani chat " +
             "dikhengi."
+    }
+
+    /** Abhi ki cron suchi ke id; suchi kharab ho
+     *  toh khaali (purane id pata nahi chal sakte —
+     *  unke bache alarm fire hokar daawa-gate par
+     *  ruk jayenge, BackupTools restoreSwap wala
+     *  hi bartav). CronStore ke taale ke andar se
+     *  bhi bulaya ja sakta hai (taala reentrant). */
+    private fun cronJobIds(context: Context): List<String> =
+        try {
+            CronStore(context).allOrNull()?.map { it.id }
+                ?: emptyList()
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+
+    /** Maujood cron/jobs.json [bytes] se alag hai
+     *  kya. Shak ho (padhai fail, raasta bahar ka)
+     *  toh sach — reconcile chalega, woh taaza
+     *  haalat padh kar hi faisla karta hai. */
+    private fun cronJobsDiffers(
+        filesDir: File,
+        bytes: ByteArray
+    ): Boolean = try {
+        val canonical =
+            File(filesDir, "cron/jobs.json").canonicalFile
+        when {
+            !canonical.path.startsWith(
+                filesDir.path + File.separator
+            ) -> true
+            !canonical.isFile -> true
+            canonical.length() != bytes.size.toLong() ->
+                true
+            else -> !canonical.readBytes()
+                .contentEquals(bytes)
+        }
+    } catch (ignored: Throwable) {
+        true
+    }
+
+    /**
+     * Alarm asal cron file se milao. [knownIds] me
+     * har woh id hai jiska alarm bacha ho sakta hai
+     * (restore se pehle, restored, beech me bana);
+     * aakhri suchi yahi taaza padhi jati hai, isliye
+     * safal restore aur rollback dono par yahi
+     * sahi hai. Kharab suchi par saare jaane hue
+     * alarm band honge aur scheduleAll ki bell
+     * khabar degi. True = saare chalu alarm lag
+     * gaye. Galti bahar nahi jayegi.
+     */
+    private fun reconcileCronAlarms(
+        context: Context,
+        knownIds: Set<String>
+    ): Boolean = try {
+        val current = try {
+            CronStore(context).allOrNull()
+        } catch (ignored: Throwable) {
+            null
+        }
+        val currentIds = current?.map { it.id }
+            ?: emptyList()
+        CronScheduler.reconcileAfterRestore(
+            context.applicationContext,
+            (knownIds + currentIds).distinct(),
+            currentIds,
+            current == null
+        )
+    } catch (error: Throwable) {
+        try {
+            CrashRecorder.record(
+                context,
+                "SmartMemoryBackup.reconcileCronAlarms",
+                error
+            )
+        } catch (ignored: Throwable) {
+        }
+        false
     }
 
     /**
@@ -1549,7 +1933,7 @@ object SmartMemoryBackup {
                 // likhne se beech me chalta badlav
                 // restored suchi padh kar rollback ke
                 // baad use phir kuchal deta tha.
-                withRestoreLock(context, rel) {
+                withStoreLock(context, rel) {
                     val canonical =
                         File(filesDir, rel).canonicalFile
                     if (canonical.path.startsWith(
@@ -1735,27 +2119,34 @@ object SmartMemoryBackup {
     }
 
     /**
-     * Restore ki file-badlav usi store ke taale me
+     * Ek hisse/file ka kaam usi store ke taale me
      * jo uske aam badlav lete hain (BackupTools
-     * restore wala hi niyam). Taale ke bahar swap ho
-     * toh beech me chalta badlav purani suchi padh
-     * kar swap ke baad wahi purani suchi restored
-     * file par likh deta tha — restore chup-chaap
-     * ulta, aur woh badlav bhi kho jata tha.
-     * Har file par ek hi taala lagta hai (snapshot+
-     * likhai, ya rollback), do taale ek saath kabhi
-     * nahi — isliye taala-kram ka deadlock nahi
-     * banta (workspace ke andar se checkpoint taala
-     * lene wala patch/rollback raasta isse alag hai,
-     * waha kram hamesha workspace pehle hai).
-     * Workspace file-dar-file band hai, poora folder
-     * ek taale me nahi: badi copy ke beech saari
-     * likhai atak jati; file ke star par badlav ya
-     * toh restore se pehle (restore use badlega,
-     * yahi anumati thi) ya baad me (restored text
-     * par lagega) — BackupTools wala hi niyam.
+     * wala hi niyam) — restore ki likhai/rollback
+     * aur tasveer-seema paar backup ki padhai
+     * dono. [rel] restore wali file ("cron/jobs.json")
+     * bhi ho sakti hai aur backup wala poora hissa
+     * ("cron") bhi. Taale ke bahar swap ho toh
+     * beech me chalta badlav purani suchi padh kar
+     * swap ke baad wahi purani suchi restored file
+     * par likh deta tha — restore chup-chaap ulta,
+     * aur woh badlav bhi kho jata tha.
+     * Har file/hisse par ek hi taala lagta hai, do
+     * taale ek saath kabhi nahi (saare taale ek
+     * saath sirf withAllStoreLocks leta hai, pakke
+     * kram me) — isliye taala-kram ka deadlock
+     * nahi banta (workspace ke andar se checkpoint
+     * taala lene wala patch/rollback raasta isse
+     * alag hai, waha kram hamesha workspace pehle
+     * hai).
+     * Restore me workspace file-dar-file band hai,
+     * poora folder ek taale me nahi: badi copy ke
+     * beech saari likhai atak jati; file ke star
+     * par badlav ya toh restore se pehle (restore
+     * use badlega, yahi anumati thi) ya baad me
+     * (restored text par lagega) — BackupTools
+     * wala hi niyam.
      */
-    private fun <T> withRestoreLock(
+    private fun <T> withStoreLock(
         context: Context,
         rel: String,
         block: () -> T
@@ -1767,18 +2158,21 @@ object SmartMemoryBackup {
         rel == "usage.json" -> UsageStore.locked(block)
         rel == "jenna-todo.json" ->
             todoLocked(context, block)
-        rel.startsWith("memory/") ->
+        rel == "memory" || rel.startsWith("memory/") ->
             MemoryFiles(context).locked(block)
-        rel.startsWith("skills/") ->
+        rel == "skills" || rel.startsWith("skills/") ->
             SkillStore(context).locked(block)
-        rel.startsWith("cron/") ->
+        rel == "cron" || rel.startsWith("cron/") ->
             CronStore(context).locked(block)
-        rel.startsWith("plugins/") ->
+        rel == "plugins" || rel.startsWith("plugins/") ->
             synchronized(PluginStore.LOCK) { block() }
-        rel.startsWith("mcp/") -> McpStore.locked(block)
-        rel.startsWith("checkpoints/") ->
+        rel == "mcp" || rel.startsWith("mcp/") ->
+            McpStore.locked(block)
+        rel == "checkpoints" ||
+            rel.startsWith("checkpoints/") ->
             Checkpoints.locked(block)
-        rel.startsWith("workspace/") ->
+        rel == "workspace" ||
+            rel.startsWith("workspace/") ->
             synchronized(WorkspaceFileLock.lock) {
                 block()
             }

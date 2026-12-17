@@ -209,6 +209,13 @@ class ChatGptClient(
                     try { call.cancel() } catch (ignored: Throwable) {}
                 }
             }
+        // Khata HTTP call se pehle banta hai aur har
+        // ant par band hoga — safal, fail, cancel.
+        // Non-2xx error body me usage aaya ho toh woh
+        // kharcha bhi hisaab me rahega; record ek hi
+        // baar (UsageLedger dekho). 401-retry ki har
+        // koshish ka apna khata hai.
+        val usage = UsageLedger(model)
         return try {
             call.execute().use { response ->
                 val responseBody = response.body
@@ -217,13 +224,29 @@ class ChatGptClient(
                             "(HTTP ${response.code})"
                     )
                 if (!response.isSuccessful) {
-                    val preview = try {
+                    val rawPreview = try {
                         BoundedRead.text(responseBody, 8_192)
-                            .take(4_000)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (ignored: Throwable) {
                         ""
+                    }
+                    val preview = rawPreview.take(4_000)
+                    // Error body me usage khane hon toh
+                    // khate me rakho — sirf ank niklte
+                    // hain, galti ka sandesh waisa hi.
+                    // Rukna (cancel) aaya ho tab bhi
+                    // kharcha judta hai, isliye yeh
+                    // ensureActive se pehle hai.
+                    try {
+                        for (usageObject in
+                            errorBodyUsageObjects(rawPreview)
+                        ) {
+                            readUsage(usageObject, usage)
+                        }
+                    } catch (ignored: Throwable) {
+                        // Usage padhai fail ho toh bhi
+                        // asal HTTP galti hi aage jayegi.
                     }
                     // Preview padhte samay rukna (cancel)
                     // aaya ho toh HTTP galti use nahi
@@ -239,7 +262,7 @@ class ChatGptClient(
                     )
                 }
                 readStream(
-                    responseBody, model, toolNames, onDelta
+                    responseBody, usage, toolNames, onDelta
                 )
             }
         } catch (error: CancellationException) {
@@ -256,6 +279,7 @@ class ChatGptClient(
                 "Network galti: " + cleanNetworkError(error)
             )
         } finally {
+            usage.recordOnce()
             try {
                 cancelHandle?.dispose()
             } catch (ignored: Throwable) {
@@ -265,24 +289,15 @@ class ChatGptClient(
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
-        model: String,
+        usage: UsageLedger,
         toolNames: Map<String, String>,
         onDelta: (String) -> Unit
     ): ChatResult {
-        // Khata har ant par band hoga — safal, fail,
-        // cancel. response.failed/incomplete me usage
-        // aata hai; pehle woh parse hokar bhi phenke
-        // jaane par gum ho jata tha. Record ek hi
-        // baar (UsageLedger dekho). 401-retry ki har
-        // koshish ka apna khata hai.
-        val usage = UsageLedger(model)
-        try {
-            return readStreamInner(
-                body, usage, toolNames, onDelta
-            )
-        } finally {
-            usage.recordOnce()
-        }
+        // Khata bulane wale ka hai — wahi har ant par
+        // recordOnce se band karta hai.
+        return readStreamInner(
+            body, usage, toolNames, onDelta
+        )
     }
 
     private suspend fun readStreamInner(
