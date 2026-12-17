@@ -28,6 +28,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONObject
 
 /**
@@ -79,6 +80,31 @@ object DriveSyncManager {
         512L * 1024L * 1024L
 
     private val sSyncBusy = AtomicBoolean(false)
+
+    // Account badlav/disconnect peedhi badha deta hai.
+    // Chalta sync purani peedhi pakde rehta hai; uske
+    // prefs-likhai/trash kadam naye account par kabhi
+    // nahi lagenge (purani file-id naye naam par ja
+    // kar restore-check band kar deti thi).
+    private val sAccountGeneration = AtomicLong(0L)
+
+    private class AccountChangedException :
+        Exception("Drive account badal gaya")
+
+    private fun accountCurrent(
+        context: Context, email: String, generation: Long
+    ): Boolean =
+        generation == sAccountGeneration.get() &&
+            (prefs(context).getString(KEY_ACCOUNT_EMAIL, "")
+                ?: "") == email
+
+    private fun requireAccountCurrent(
+        context: Context, email: String, generation: Long
+    ) {
+        if (!accountCurrent(context, email, generation)) {
+            throw AccountChangedException()
+        }
+    }
 
     @Volatile
     private var sStatusRef: java.lang.ref.WeakReference<TextView>? =
@@ -351,10 +377,20 @@ object DriveSyncManager {
                     ) {
                         return
                     }
+                    val accountType = data.getStringExtra(
+                        AccountManager.KEY_ACCOUNT_TYPE
+                    )
+                    if (!accountType.isNullOrBlank() &&
+                        accountType != "com.google"
+                    ) {
+                        return
+                    }
                     val email = data.getStringExtra(
                         AccountManager.KEY_ACCOUNT_NAME
                     ) ?: data.getStringExtra("authAccount")
                         ?: return
+                    sAccountGeneration.incrementAndGet()
+                    sPendingConsentAction = null
                     // Naya account = purane account ki
                     // file id aur sync samay bekaar hai.
                     // File id reh jaye toh upload purani
@@ -412,12 +448,19 @@ object DriveSyncManager {
         activity: Activity,
         email: String
     ) {
+        val generation = sAccountGeneration.get()
         try {
             val account = Account(email, "com.google")
             AccountManager.get(activity).getAuthToken(
                 account, DRIVE_SCOPE, null, activity,
                 { future ->
                     try {
+                        if (!accountCurrent(
+                                activity, email, generation
+                            )
+                        ) {
+                            return@getAuthToken
+                        }
                         val bundle = future.result
                         val consent = bundle
                             .getParcelable<Intent>(
@@ -523,7 +566,12 @@ object DriveSyncManager {
                                         )
                                     } else {
                                         uploadOrUpdateSingleFile(
-                                            activity, email, zip
+                                            activity, email, zip,
+                                            generation
+                                        )
+                                        requireAccountCurrent(
+                                            activity, email,
+                                            generation
                                         )
                                         prefs(activity).edit()
                                             .putBoolean(
@@ -537,12 +585,24 @@ object DriveSyncManager {
                                     refreshUi(activity)
                                 }
                             } catch (
+                                changed: AccountChangedException
+                            ) {
+                                // Naya account apni jaanch
+                                // khud karega; purana chup.
+                            } catch (
                                 consent: ConsentNeededException
                             ) {
-                                launchConsent(
-                                    activity, email,
-                                    consent.consentIntent, null
-                                )
+                                if (accountCurrent(
+                                        activity, email,
+                                        generation
+                                    )
+                                ) {
+                                    launchConsent(
+                                        activity, email,
+                                        consent.consentIntent,
+                                        null
+                                    )
+                                }
                             } catch (error: Throwable) {
                                 setStatus(
                                     activity,
@@ -626,6 +686,7 @@ object DriveSyncManager {
     }
 
     private fun disconnect(activity: Activity) {
+        sAccountGeneration.incrementAndGet()
         sPendingConsentAction = null
         try {
             prefs(activity).edit()
@@ -655,6 +716,7 @@ object DriveSyncManager {
             toast(activity, "Sync pehle se chal raha hai...")
             return
         }
+        val generation = sAccountGeneration.get()
         setStatus(
             activity,
             "Chat, yaad aur settings Drive par upload " +
@@ -667,11 +729,17 @@ object DriveSyncManager {
                     ?: throw IllegalStateException(
                         "Local backup zip nahi ban payi."
                     )
-                uploadOrUpdateSingleFile(activity, email, zip)
+                uploadOrUpdateSingleFile(
+                    activity, email, zip, generation
+                )
+                requireAccountCurrent(
+                    activity, email, generation
+                )
                 prefs(activity).edit()
                     .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
                     .commit()
                 toast(activity, "Drive backup ho gaya 😊")
+            } catch (changed: AccountChangedException) {
             } catch (consent: ConsentNeededException) {
                 launchConsent(
                     activity, email,
@@ -719,6 +787,7 @@ object DriveSyncManager {
     }
 
     private fun startRestore(activity: Activity, email: String) {
+        val generation = sAccountGeneration.get()
         if (!sSyncBusy.compareAndSet(false, true)) {
             toast(activity, "Sync busy hai, thoda ruko...")
             return
@@ -746,17 +815,34 @@ object DriveSyncManager {
                     )
                 }
                 downloadDriveFile(token, existing.id, tmp)
+                // Account beech me badal/disconnect ho
+                // gaya toh purane backup se phone ki
+                // chat/yaad mat badlo.
+                requireAccountCurrent(
+                    activity, email, generation
+                )
                 // Restore fail ho toh yeh throw karega —
                 // neeche wala "sync ho gaya / restore-
                 // check khatam" tab nahi chalega, warna
                 // auto-sync achhe cloud backup ko
                 // kuchal sakta tha.
-                val result = SmartMemoryBackup
+                var result = SmartMemoryBackup
                     .restoreFromZip(activity, tmp)
-                // Restore sabit ho gaya — usi naam ki
-                // purani dohri copy ab mit sakti hain.
-                deleteDuplicateCopies(
+                requireAccountCurrent(
+                    activity, email, generation
+                )
+                // Restore sabit ho gaya — dohri copy
+                // trash me jayengi (permanent delete
+                // kabhi auto nahi, 30-din grace).
+                val trashFailed = deleteDuplicateCopies(
                     token, existing.id
+                )
+                if (trashFailed > 0) {
+                    result += " Dohri copy trash nahi " +
+                        "hui (" + trashFailed + ")."
+                }
+                requireAccountCurrent(
+                    activity, email, generation
                 )
                 prefs(activity).edit()
                     .putString(KEY_FILE_ID, existing.id)
@@ -768,6 +854,7 @@ object DriveSyncManager {
                     .commit()
                 setStatus(activity, result)
                 toast(activity, result)
+            } catch (changed: AccountChangedException) {
             } catch (consent: ConsentNeededException) {
                 launchConsent(
                     activity, email,
@@ -819,9 +906,12 @@ object DriveSyncManager {
                 // auto-sync use kuchal nahi dega.
                 return
             }
+            val generation = sAccountGeneration.get()
             if (!sSyncBusy.compareAndSet(false, true)) return
             try {
-                uploadOrUpdateSingleFile(context, email, zipFile)
+                uploadOrUpdateSingleFile(
+                    context, email, zipFile, generation
+                )
             } catch (consent: ConsentNeededException) {
                 // Peeche se consent dabba nahi khul
                 // sakta — wajah status me dikhe, user
@@ -850,8 +940,10 @@ object DriveSyncManager {
     private fun uploadOrUpdateSingleFile(
         context: Context,
         email: String,
-        zipFile: File
+        zipFile: File,
+        generation: Long
     ) {
+        requireAccountCurrent(context, email, generation)
         // Khaali/kati zip achhe cloud backup ko kabhi
         // nahi kuchlegi — har raasta yahi se guzarta hai.
         if (!zipFile.isFile || zipFile.length() <= 30L) {
@@ -864,8 +956,11 @@ object DriveSyncManager {
             ?: throw IllegalStateException(
                 "Drive token nahi mila."
             )
+        var trashFailed = 0
         try {
-            uploadWithToken(context, token, zipFile)
+            trashFailed = uploadWithToken(
+                context, email, generation, token, zipFile
+            )
         } catch (auth: HttpAuthException) {
             // Token purana pad gaya — system ko bhoolne
             // bolo, taaza token lo, ek baar phir.
@@ -878,16 +973,21 @@ object DriveSyncManager {
                 ?: throw IllegalStateException(
                     "Fresh Drive token nahi mila"
                 )
-            uploadWithToken(context, token, zipFile)
+            trashFailed = uploadWithToken(
+                context, email, generation, token, zipFile
+            )
         }
-        markSyncSuccess(store, zipFile.length())
+        requireAccountCurrent(context, email, generation)
+        markSyncSuccess(store, zipFile.length(), trashFailed)
     }
 
     private fun uploadWithToken(
         context: Context,
+        email: String,
+        generation: Long,
         token: String,
         zipFile: File
-    ) {
+    ): Int {
         val store = prefs(context)
         // Har upload se pehle usi naam ki saari
         // (trashed=false) copy ki suchi — stored id
@@ -901,45 +1001,63 @@ object DriveSyncManager {
             store.getString(KEY_FILE_ID, "") ?: ""
         val chosen = all.firstOrNull { it.id == storedId }
             ?: all.firstOrNull()
+        requireAccountCurrent(context, email, generation)
         if (chosen != null) {
             val (code, body) =
                 patchMedia(token, chosen.id, zipFile)
             if (code in 200..299) {
+                requireAccountCurrent(
+                    context, email, generation
+                )
                 store.edit()
                     .putString(KEY_FILE_ID, chosen.id)
                     .commit()
-                // Nayi copy sabit — purani dohri
-                // copy ab mit sakti hain.
-                deleteDuplicates(token, all, chosen.id)
-                return
+                // Nayi copy sabit — dohri copy trash
+                // me (permanent delete kabhi nahi).
+                return deleteDuplicates(
+                    token, all, chosen.id
+                )
             }
             if (code != 404) {
                 throwHttpError(code, body, "update")
             }
             // File suchi ke baad gayab — nayi banao,
             // baaki purani copy bhi saaf karo.
+            requireAccountCurrent(context, email, generation)
             store.edit().remove(KEY_FILE_ID).commit()
             val newId = createMultipartFile(token, zipFile)
+            requireAccountCurrent(context, email, generation)
             store.edit().putString(KEY_FILE_ID, newId)
                 .commit()
-            deleteDuplicates(token, all, newId)
-            return
+            return deleteDuplicates(token, all, newId)
         }
         val newId = createMultipartFile(token, zipFile)
+        requireAccountCurrent(context, email, generation)
         store.edit().putString(KEY_FILE_ID, newId).commit()
+        return 0
     }
 
-    /** [keepId] chhod kar suchi ki baaki copy mitao. */
+    /**
+     * [keepId] chhod kar baaki copy TRASH me dalo.
+     * Permanent delete kabhi auto nahi — galat copy
+     * chuni gayi ho (dusre phone ki taaza backup)
+     * toh 30 din me wapas aa sakti hai. Natija:
+     * kitni copy trash nahi hui (status sach bole).
+     */
     private fun deleteDuplicates(
         token: String,
         all: List<DriveFileMeta>,
         keepId: String
-    ) {
+    ): Int {
+        var failed = 0
         for (meta in all) {
-            if (meta.id != keepId) {
-                deleteDriveFileBestEffort(token, meta.id)
+            if (meta.id != keepId &&
+                !trashDriveFileBestEffort(token, meta.id)
+            ) {
+                failed++
             }
         }
+        return failed
     }
 
     /**
@@ -951,24 +1069,31 @@ object DriveSyncManager {
     private fun deleteDuplicateCopies(
         token: String,
         keepId: String
-    ) {
-        try {
-            deleteDuplicates(
-                token, findAllDriveFiles(token), keepId
-            )
-        } catch (ignored: Throwable) {
-        }
+    ): Int = try {
+        deleteDuplicates(
+            token, findAllDriveFiles(token), keepId
+        )
+    } catch (ignored: Throwable) {
+        1
     }
 
-    private fun deleteDriveFileBestEffort(
+    private fun trashDriveFileBestEffort(
         token: String,
         fileId: String
-    ) {
-        try {
+    ): Boolean {
+        return try {
             val url = "https://www.googleapis.com/" +
-                "drive/v3/files/$fileId"
+                "drive/v3/files/$fileId?fields=id,trashed"
             val connection =
-                openConnection(url, token, "DELETE")
+                openConnection(url, token, "PATCH")
+            connection.doOutput = true
+            connection.setRequestProperty(
+                "Content-Type", "application/json"
+            )
+            val body = "{\"trashed\":true}"
+                .toByteArray(Charsets.UTF_8)
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
             try {
                 readStream(
@@ -980,13 +1105,16 @@ object DriveSyncManager {
                 )
             } catch (ignored: Throwable) {
             }
+            code in 200..299
         } catch (ignored: Throwable) {
+            false
         }
     }
 
     private fun markSyncSuccess(
         store: SharedPreferences,
-        sizeBytes: Long
+        sizeBytes: Long,
+        trashFailed: Int = 0
     ) {
         try {
             store.edit()
@@ -997,7 +1125,13 @@ object DriveSyncManager {
                 .putString(
                     KEY_LAST_STATUS,
                     "Synced (" + (sizeBytes / 1024) +
-                        " KB) • single file updated"
+                        " KB) • single file updated" +
+                        if (trashFailed > 0) {
+                            " • dohri copy trash nahi " +
+                                "hui (" + trashFailed + ")"
+                        } else {
+                            ""
+                        }
                 )
                 .commit()
         } catch (ignored: Throwable) {

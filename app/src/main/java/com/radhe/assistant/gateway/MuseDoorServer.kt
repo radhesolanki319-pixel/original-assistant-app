@@ -563,10 +563,42 @@ object MuseDoorServer {
                     "Darwaza band ho gaya ya chaabi badal gayi."
                 )
             }
-            return dispatchAuthed(
+            // Side-effect wale kaam expiry ke paas
+            // shuru hi na hon — Muse ko fail milne ke
+            // baad asar + retry par dohra asar hota tha.
+            val sideEffect = method == "POST" && path in
+                setOf(
+                    "/muse/music", "/muse/open-app",
+                    "/muse/message", "/muse/screen"
+                )
+            if (sideEffect && deadlineMs > 0L &&
+                deadlineMs - System.currentTimeMillis() <=
+                5_000L
+            ) {
+                return 503 to errorJson(
+                    "Maang der se pahunchi, kaam shuru " +
+                        "nahi kiya. Phir bhejo."
+                )
+            }
+            val result = dispatchAuthed(
                 context, method, path, query, body, remoteKey,
                 epoch, deadlineMs
             )
+            // Kaam ke beech darwaza band/chaabi badal
+            // gayi ho toh jawab purani chaabi par nahi
+            // jayega; asar ho chuka ho sakta hai, isliye
+            // outcome_unknown saaf — blind retry nahi.
+            if (epoch != doorEpoch) {
+                return 403 to JSONObject()
+                    .put("ok", false)
+                    .put("outcome_unknown", sideEffect)
+                    .put(
+                        "error",
+                        "Darwaza band ho gaya ya chaabi " +
+                            "badal gayi."
+                    ).toString()
+            }
+            return result
         } finally {
             gate.release()
         }
@@ -795,6 +827,18 @@ object MuseDoorServer {
         val expectedPackage = json
             .optString("expected_package").trim()
             .takeIf { it.isNotBlank() }
+        // Tap/type/scroll/global bina expected_package
+        // ke usi app me lagta jo us pal saamne hai —
+        // der se pahunchi maang galat (banking) app me
+        // ghus sakti thi. Pehle read karke package lo.
+        if (action != "read" && expectedPackage == null) {
+            return JSONObject().put("ok", false).put(
+                "error",
+                "expected_package lazmi hai — pehle " +
+                    "screen read karke saamne wali app " +
+                    "ka package bhejo."
+            )
+        }
         return try {
             runBlocking {
                 withTimeoutOrNull(15_000L) {
@@ -864,7 +908,11 @@ object MuseDoorServer {
     private fun musicBudgetMs(deadlineMs: Long): Long {
         if (deadlineMs <= 0L) return 75_000L
         val remaining = deadlineMs - System.currentTimeMillis()
-        return (remaining - 5_000L).coerceIn(1_000L, 75_000L)
+        // Expired/paas wali maang ko 1s budget dekar
+        // kaam shuru karna band — upar wala guard
+        // pehle hi rokta hai, yeh dusri deewar hai.
+        if (remaining <= 5_000L) return 0L
+        return (remaining - 5_000L).coerceAtMost(75_000L)
     }
 
     /**

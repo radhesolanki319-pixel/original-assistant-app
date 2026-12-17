@@ -16830,3 +16830,53 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §341 Drive peedhi + trash, darwaza revoke/expiry (2026-12-18 raat, 01:03 run)
+
+§340 ke bache jaalon me se teen band (design/boli/
+persona achhuta):
+
+- **Drive account peedhi:** account badlav/disconnect
+  peedhi badha deta hai; chalta sync purani peedhi
+  pakde rehta hai — uski file-id/needs_restore_check/
+  last-sync likhai naye account par kabhi nahi lagti,
+  restore download ke baad account badla ho toh phone
+  ki chat/yaad nahi badalti, consent callback purana
+  email nahi chalata. Picker me account type
+  com.google pakka jaancha jata hai.
+- **Dohri copy trash, permanent delete kabhi auto
+  nahi:** pehle DELETE se dusre phone ki taaza backup
+  hamesha ke liye ud sakti thi. Ab PATCH trashed:true
+  (30-din grace), trash fail ginati status/restore
+  jawab me sach dikhti hai ("single file updated"
+  ka jhooth band).
+- **Darwaza revoke/expiry:** relay jawab purani peedhi
+  (door band/chaabi badal ke baad) purani chaabi wale
+  kamre me nahi jata — cached duplicate jawab bhi
+  nahi, retry bhi peedhi jaanchti hai. Seedhe darwaze
+  par kaam ke beech epoch badle toh jawab roka jata
+  hai, side-effect par outcome_unknown:true (blind
+  retry se dohra asar nahi). Expiry ke 5s ke andar
+  side-effect kaam (music/open-app/message/screen)
+  shuru hi nahi hota; music budget expired par 0.
+  Screen tap/type/scroll/global par expected_package
+  ab lazmi — der se pahunchi maang galat app me nahi
+  ghusegi, pehle read karke package lena hoga.
+
+Jaanch: saari 105 Kotlin file standalone compiler
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me dobara banaya) exit 0, error 0, sirf
+purani warnings. git diff --check saaf. Local commit,
+push/APK nahi — §337–§341 agle ek-saath build me
+jayenge, v187 proof pehle.
+Bache jaal: Drive shell gate, corrupt store
+validation, adhura backup khabar, atka operation
+watchdog, consent ek-koshish seema, open-app
+exact/package + foreground proof, music ladder
+peedhi/deadline har kadam, dohra skip/real-title
+play/pause pick.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

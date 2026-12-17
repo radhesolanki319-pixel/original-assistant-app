@@ -147,7 +147,7 @@ object MuseRelayClient {
                             // agli maang bhi aa sake.
                             Thread {
                                 try {
-                                    answer(appContext, base, token, request)
+                                    answer(appContext, base, token, request, gen)
                                 } catch (ignored: Throwable) {
                                 }
                             }.apply { isDaemon = true; start() }
@@ -251,8 +251,13 @@ object MuseRelayClient {
         context: Context,
         base: String,
         token: String,
-        request: JSONObject
+        request: JSONObject,
+        gen: Long
     ) {
+        // Door band/chaabi badal (stop/start) ke baad
+        // purani peedhi ka jawab purani chaabi wale
+        // kamre me kabhi nahi jayega.
+        if (gen != generation) return
         val id = request.optString("id")
         if (id.isBlank()) return
         // Dohra aayi maang: kaam dobara kabhi nahi.
@@ -264,8 +269,11 @@ object MuseRelayClient {
             if (!duplicate) seen[id] = null
         }
         if (duplicate) {
+            if (gen != generation) return
             ack(base, token, id)
-            if (cached != null) sendReply(base, token, cached)
+            if (cached != null && gen == generation) {
+                sendReply(base, token, cached, gen)
+            }
             return
         }
         // Kaam shuru karne se pehle ack — relay ko pata
@@ -320,7 +328,7 @@ object MuseRelayClient {
         }
         synchronized(seen) { seen[id] = payload }
         trimSeen()
-        sendReply(base, token, payload)
+        if (gen == generation) sendReply(base, token, payload, gen)
     }
 
     /** Maang mil gayi — relay dobara na bheje. Best-effort. */
@@ -349,7 +357,8 @@ object MuseRelayClient {
     private fun sendReply(
         base: String,
         token: String,
-        payload: ByteArray
+        payload: ByteArray,
+        gen: Long
     ) {
         // Jawab bhejna fail ho toh 3 koshish — kaam
         // phone par ho chuka hota hai, jawab kho jaye
@@ -358,6 +367,7 @@ object MuseRelayClient {
         // (waiter na mile toh ok).
         var delayMs = 2_000L
         for (attempt in 1..3) {
+            if (gen != generation) return
             try {
                 val conn = open("$base/door/reply", token)
                 conn.readTimeout = 30_000
