@@ -10,6 +10,7 @@ import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
 import com.radhe.assistant.providers.keyPoolOf
+import com.radhe.assistant.providers.providerEndpoint
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -260,8 +261,15 @@ class TranscribeFileTool(
                             "language", language
                         )
                     }
+                    // Raasta query se pehle judega,
+                    // poora endpoint chipka ho toh
+                    // dohra nahi (providerEndpoint).
                     val requestBuilder = Request.Builder()
-                        .url("$base/audio/transcriptions")
+                        .url(
+                            providerEndpoint(
+                                base, "/audio/transcriptions"
+                            )
+                        )
                         .post(builder.build())
                     if (key.isNotEmpty()) {
                         requestBuilder.header(

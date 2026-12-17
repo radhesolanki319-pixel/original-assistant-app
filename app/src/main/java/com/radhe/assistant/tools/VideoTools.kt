@@ -12,6 +12,7 @@ import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
 import com.radhe.assistant.providers.keyPoolOf
+import com.radhe.assistant.providers.providerEndpoint
 import com.radhe.assistant.ui.VideoActivity
 import java.io.File
 import java.text.SimpleDateFormat
@@ -426,7 +427,12 @@ class VideoGenerateTool(
         body: okhttp3.RequestBody?,
         timeoutMs: Long? = null
     ): CallOutcome {
-        val builder = Request.Builder().url(base + path)
+        // Raasta query se pehle judega, poora
+        // endpoint chipka ho toh dohra nahi
+        // (providerEndpoint) — poll wala
+        // "/videos/$id" bhi yahi se jata hai.
+        val builder = Request.Builder()
+            .url(providerEndpoint(base, path))
         if (body != null) builder.post(body) else builder.get()
         val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
@@ -513,7 +519,11 @@ class VideoGenerateTool(
         apiKey: String,
         id: String
     ): DownloadOutcome {
-        val builder = Request.Builder().url("$base/videos/$id/content").get()
+        // Raasta query se pehle judega
+        // (providerEndpoint dekho).
+        val builder = Request.Builder()
+            .url(providerEndpoint(base, "/videos/$id/content"))
+            .get()
         val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
         val dir = checkedWorkspaceSubdir(

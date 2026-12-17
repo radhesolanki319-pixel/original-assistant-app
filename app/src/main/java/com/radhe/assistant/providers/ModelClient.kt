@@ -394,6 +394,22 @@ class VisibleDeltaGate(
  * 400 kar dete the — ek kharab bahari tool = chat band.
  * Type ghayab ho par object ho toh type jod do; warna
  * khaali object schema (tool bina args chalega).
+ *
+ * Safai ab recursive hai: sirf upar wale khane nahi,
+ * properties ke andar ke property, items, anyOf/
+ * oneOf/allOf, $defs aadi ke andar ghusa kharab
+ * aakar (properties me shabd, required me ank,
+ * items me ank, type ajnabi aakar me) bhi poori
+ * maang 400 kar deta tha. Sahi schema bilkul waisa
+ * hi jayega — description, enum, default, format,
+ * anyOf/oneOf/allOf, $defs aadi jo provider lete
+ * hain, koi sahi khana nahi hatta. Kharab khana
+ * hatta hai ya surakshit aakar me badal jata hai.
+ * Gemini iske baad apni alag safai bhi karta hai
+ * (additionalProperties/$defs/anyOf aadi uske liye
+ * band hain) — yeh safai usse takrati nahi: jo
+ * khane Gemini hatata hai woh yaha sahi aakar me
+ * bache rehte hain, baaki provider unhe lete hain.
  */
 fun objectToolSchema(
     json: Json,
@@ -405,102 +421,717 @@ fun objectToolSchema(
     // wahi marti thi. Teh seema se zyada ho toh
     // khaali object schema, jaise kharab schema par.
     if (jsonNestingDepth(raw) > MAX_SCHEMA_DEPTH) {
-        return buildJsonObject {
-            put("type", "object")
-            put("properties", buildJsonObject { })
-        }
+        return emptyObjectSchema()
     }
     val parsed = try {
         json.parseToJsonElement(raw)
     } catch (ignored: Throwable) {
         null
     }
-    if (parsed is JsonObject) {
-        val type = (parsed["type"] as? JsonPrimitive)
-            ?.contentOrNull
-        if (type == null || type == "object") {
-            // Upar wale khano ka aakar bhi jaancho:
-            // properties shabd/suchi ho ya required me
-            // ank/object ho toh provider poori maang
-            // 400 kar deta tha — type object hote
-            // hue bhi ek kharab bahari tool chat band
-            // kar deta tha. Kharab khana saaf karo,
-            // sahi schema waisa hi jayega.
-            val rawProperties =
-                parsed["properties"] as? JsonObject
-            val properties = JsonObject(
-                rawProperties?.mapValues { entry ->
-                    if (entry.value is JsonObject) {
-                        entry.value
-                    } else {
-                        buildJsonObject { }
-                    }
-                } ?: emptyMap()
-            )
-            return buildJsonObject {
-                put("type", "object")
-                for ((key, value) in parsed) {
-                    when (key) {
-                        "type" -> Unit
-                        "properties" -> put(key, properties)
-                        "required" -> {
-                            val required =
-                                (value as? JsonArray)
-                                    ?.mapNotNull { entry ->
-                                        (entry as? JsonPrimitive)
-                                            ?.takeIf { it.isString }
-                                            ?.contentOrNull
-                                    }
-                                    ?.distinct()
-                                    .orEmpty()
-                            if (required.isNotEmpty()) {
-                                put(
-                                    key,
-                                    JsonArray(
-                                        required.map {
-                                            JsonPrimitive(it)
-                                        }
-                                    )
-                                )
-                            }
-                        }
-                        "additionalProperties" -> {
-                            val primitive =
-                                value as? JsonPrimitive
-                            if (value is JsonObject ||
-                                (primitive != null &&
-                                    !primitive.isString &&
-                                    (primitive.contentOrNull ==
-                                        "true" ||
-                                        primitive.contentOrNull ==
-                                        "false"))
-                            ) {
-                                put(key, value)
-                            }
-                        }
-                        "description", "title" -> {
-                            if ((value as? JsonPrimitive)
-                                    ?.isString == true
-                            ) {
-                                put(key, value)
-                            }
-                        }
-                        else -> put(key, value)
-                    }
-                }
-                if ("properties" !in parsed) {
-                    put("properties", properties)
-                }
-            }
-        }
+    if (parsed !is JsonObject) return emptyObjectSchema()
+    // Upar wala type asal me object se alag pakka
+    // prakar ho ("string", ["string","null"]) toh
+    // tool ke args object ban hi nahi sakte — khaali
+    // object schema, pehle jaisa. Par type kharab
+    // aakar me ho (ank, object, ajnabi shabd) aur
+    // saath me properties hon toh poora schema
+    // phenkne ke bajaye properties bacha lo: kharab
+    // sirf type wala khana tha, baaki kaam ka hai.
+    val topTypes = schemaTypeNames(parsed["type"])
+    if (topTypes != null && topTypes.isNotEmpty() &&
+        "object" !in topTypes
+    ) {
+        return emptyObjectSchema()
     }
+    val clean = sanitizeSchemaObject(parsed, depth = 0)
     return buildJsonObject {
         put("type", "object")
-        put("properties", buildJsonObject { })
+        for ((key, value) in clean) {
+            if (key != "type") put(key, value)
+        }
+        if ("properties" !in clean) {
+            put("properties", buildJsonObject { })
+        }
     }
 }
 
+private fun emptyObjectSchema(): JsonObject =
+    buildJsonObject {
+        put("type", "object")
+        put("properties", buildJsonObject { })
+    }
+
 private const val MAX_SCHEMA_DEPTH = 64
+
+// Schema teh ki apni seema: kachche JSON ki teh
+// seema (upar) pehle hi recursion bandhti hai, yeh
+// dusra jaal hai taaki safai kabhi stack na giraye.
+// Seema se gehra hissa khaali schema ban jata hai —
+// woh hissa bina bandish ke chalega, maang nahi
+// giregi.
+private const val MAX_SCHEMA_LEVELS = 32
+
+private val SCHEMA_TYPES = setOf(
+    "string", "number", "integer", "boolean",
+    "object", "array", "null"
+)
+
+// Bahari schema me aam galat-naam: sahi prakar saaf
+// samajh aata hai toh wahi rakho, phenko mat.
+private val SCHEMA_TYPE_ALIASES = mapOf(
+    "str" to "string", "text" to "string",
+    "int" to "integer", "long" to "integer",
+    "float" to "number", "double" to "number",
+    "bool" to "boolean", "dict" to "object",
+    "map" to "object", "list" to "array",
+    "arr" to "array", "none" to "null"
+)
+
+/** Type wala khana saaf karke pakke prakar-naam;
+ *  khana hi na ho ya aakar ajnabi ho toh null. */
+private fun schemaTypeNames(
+    value: kotlinx.serialization.json.JsonElement?
+): List<String>? {
+    fun mapped(entry: kotlinx.serialization.json.JsonElement):
+        String? {
+        val word = (entry as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull?.trim()?.lowercase()
+            ?: return null
+        return when {
+            word in SCHEMA_TYPES -> word
+            else -> SCHEMA_TYPE_ALIASES[word]
+        }
+    }
+    return when (value) {
+        null -> null
+        is JsonArray -> value.mapNotNull { mapped(it) }
+            .distinct()
+        is JsonPrimitive -> mapped(value)?.let {
+            listOf(it)
+        }
+        else -> null
+    }
+}
+
+/** Type khana surakshit aakar me: pakka shabd waisa
+ *  hi, suchi waisa hi (["string","null"] sahi hai,
+ *  Gemini use nullable bana leta hai); kharab hisse
+ *  hat-te hain, kuch na bache toh khana hi hatta hai
+ *  (bina type = bina bandish, maang surakshit). */
+private fun sanitizeTypeValue(
+    value: kotlinx.serialization.json.JsonElement
+): kotlinx.serialization.json.JsonElement? {
+    val names = schemaTypeNames(value)
+    if (names == null || names.isEmpty()) return null
+    return if (value is JsonArray) {
+        JsonArray(names.map { JsonPrimitive(it) })
+    } else {
+        JsonPrimitive(names.first())
+    }
+}
+
+/**
+ * Ek schema object ki recursive safai. Har jaana-
+ * pehchana khana apne sahi aakar me jaanchta hai;
+ * ajnabi/extension khana (x-... aadi) waisa hi
+ * rehta hai — uske andar data ho sakta hai, schema
+ * maan kar haath lagana sahi schema bigaad deta.
+ * default/const/enum/examples bhi data hain: unke
+ * andar "type":5 jaisa kuch ho toh woh mulya hai,
+ * schema nahi, waisa hi jayega.
+ */
+private fun sanitizeSchemaObject(
+    schema: JsonObject,
+    depth: Int
+): JsonObject {
+    if (depth > MAX_SCHEMA_LEVELS) {
+        return buildJsonObject { }
+    }
+    // Purana andaaz: exclusiveMinimum:true ka matlab
+    // tha "minimum se bada"; naye provider waha ank
+    // maangte hain aur bool dekh kar 400 dete hain.
+    // Bool ho toh minimum wala ank wahi chala jata
+    // hai aur minimum hatta hai — matlab wahi raha.
+    val minimum = numericPrimitive(schema["minimum"])
+    val maximum = numericPrimitive(schema["maximum"])
+    val exclusiveMinBool =
+        boolValue(schema["exclusiveMinimum"])
+    val exclusiveMaxBool =
+        boolValue(schema["exclusiveMaximum"])
+    // "if" kharab/false ho toh then/else ka matlab
+    // hi nahi banta; akela then reh jaye toh woh
+    // bina shart bandish ban jata — teeno saath
+    // hat-te hain.
+    val ifUsable = isUsableSchemaShape(schema["if"])
+    return buildJsonObject {
+        for ((key, value) in schema) {
+            when (key) {
+                "type" -> sanitizeTypeValue(value)
+                    ?.let { put(key, it) }
+                // Naam -> schema wale khane. Kharab
+                // mulya khaali schema ban jata hai,
+                // naam nahi hatta: required/$ref usi
+                // naam ko pakde ho sakte hain, naam
+                // hat-te hi woh bhi 400 ban jata.
+                "properties", "patternProperties",
+                "\$defs", "definitions",
+                "dependentSchemas" -> put(
+                    key,
+                    sanitizeSchemaMap(
+                        value, depth,
+                        regexKeys =
+                            key == "patternProperties"
+                    )
+                )
+                "items" -> {
+                    if (value is JsonArray) {
+                        // Purana tuple andaaz: items ki
+                        // suchi naye provider nahi lete.
+                        // Wahi baat prefixItems me keh
+                        // do; jo provider use nahi
+                        // samajhta woh use chhod dega,
+                        // maang nahi giregi. Gemini
+                        // prefixItems hata kar apna
+                        // items jod leta hai.
+                        if ("prefixItems" !in schema) {
+                            val entries =
+                                sanitizeSchemaList(
+                                    value, depth
+                                )
+                            if (entries.isNotEmpty()) {
+                                put(
+                                    "prefixItems",
+                                    JsonArray(entries)
+                                )
+                            }
+                        }
+                    } else {
+                        schemaOrNull(value, depth)
+                            ?.let { put(key, it) }
+                    }
+                }
+                "prefixItems", "allOf", "anyOf",
+                "oneOf" -> {
+                    // Akela object suchi me lapet do;
+                    // kharab hisse hat-te hain, kuch
+                    // na bache toh khana hi hatta hai
+                    // (khaali anyOf bhi 400 hai).
+                    val entries = when (value) {
+                        is JsonArray ->
+                            sanitizeSchemaList(
+                                value, depth
+                            )
+                        is JsonObject -> listOf(
+                            sanitizeSchemaObject(
+                                value, depth + 1
+                            )
+                        )
+                        else -> emptyList()
+                    }
+                    if (entries.isNotEmpty()) {
+                        put(key, JsonArray(entries))
+                    }
+                }
+                // "not":false ka matlab hai "sab chalega"
+                // — use khaali schema bana diya toh
+                // matlab ulta ("kuch nahi chalega") ho
+                // jata, isliye kharab/false not hatta
+                // hai. "not":true khaali schema banta
+                // hai, matlab wahi rehta hai.
+                "not" -> {
+                    if (boolValue(value) != false) {
+                        schemaOrNull(value, depth)
+                            ?.let { put(key, it) }
+                    }
+                }
+                "if" -> {
+                    if (ifUsable) {
+                        schemaOrNull(value, depth)
+                            ?.let { put(key, it) }
+                    }
+                }
+                "then", "else" -> {
+                    if ("if" !in schema || ifUsable) {
+                        schemaOrNull(value, depth)
+                            ?.let { put(key, it) }
+                    }
+                }
+                "contains", "propertyNames",
+                "contentSchema", "unevaluatedProperties",
+                "unevaluatedItems" ->
+                    schemaOrNull(value, depth)
+                        ?.let { put(key, it) }
+                // additionalProperties:false aam aur
+                // pakka andaaz hai, bool waisa hi
+                // jayega (Gemini use apni safai me
+                // hata deta hai). Shabd/ank ho toh
+                // khana hatta hai.
+                "additionalProperties",
+                "additionalItems" -> {
+                    val flag = boolValue(value)
+                    if (flag != null) {
+                        put(key, flag)
+                    } else {
+                        schemaOrNull(value, depth)
+                            ?.let { put(key, it) }
+                    }
+                }
+                "required" -> {
+                    val names = stringList(value)
+                        .orEmpty()
+                    if (names.isNotEmpty()) {
+                        put(
+                            key,
+                            JsonArray(
+                                names.map {
+                                    JsonPrimitive(it)
+                                }
+                            )
+                        )
+                    }
+                }
+                "dependentRequired" -> {
+                    if (value is JsonObject) {
+                        putJsonObjectClean(key) {
+                            for ((name, deps) in value) {
+                                val names =
+                                    stringList(deps)
+                                if (names != null) {
+                                    put(
+                                        name,
+                                        JsonArray(
+                                            names.map {
+                                                JsonPrimitive(it)
+                                            }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                "dependencies" -> {
+                    // Purana khana: mulya ya toh naam-
+                    // suchi hai ya schema — dono
+                    // apne aakar me saaf hote hain.
+                    if (value is JsonObject) {
+                        putJsonObjectClean(key) {
+                            for ((name, dep) in value) {
+                                val names =
+                                    stringList(dep)
+                                when {
+                                    names != null -> put(
+                                        name,
+                                        JsonArray(
+                                            names.map {
+                                                JsonPrimitive(it)
+                                            }
+                                        )
+                                    )
+                                    dep is JsonObject ||
+                                        boolValue(dep) !=
+                                        null -> put(
+                                        name,
+                                        schemaOrEmpty(
+                                            dep, depth
+                                        )
+                                    )
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
+                // enum data hai, andar haath nahi;
+                // sirf aakar: suchi ho, khaali na
+                // ho, dohra mulya ek baar. Akela
+                // mulya suchi me lapet do.
+                "enum" -> {
+                    val entries = if (value is JsonArray) {
+                        value.distinctBy {
+                            it.toString()
+                        }
+                    } else {
+                        listOf(value)
+                    }
+                    if (entries.isNotEmpty()) {
+                        put(key, JsonArray(entries))
+                    }
+                }
+                // Data wale khane waisi hi: inke
+                // andar schema jaisa dikhne wala
+                // hissa bhi mulya hi hai.
+                "const", "default", "example" ->
+                    put(key, value)
+                "examples" -> put(
+                    key,
+                    if (value is JsonArray) {
+                        value
+                    } else {
+                        JsonArray(listOf(value))
+                    }
+                )
+                // Shabd wale khane: shabd na ho toh
+                // hatta hai. format ka ajnabi shabd
+                // ("uuid") bhi rehta hai — provider
+                // use lete hain, Gemini apni safai
+                // me ajnabi format hata deta hai.
+                "title", "description", "format",
+                "\$comment", "\$id", "\$anchor",
+                "\$dynamicAnchor", "\$schema",
+                "\$ref", "\$dynamicRef",
+                "contentEncoding", "contentMediaType" -> {
+                    val word = (value as? JsonPrimitive)
+                        ?.takeIf { it.isString }
+                        ?.contentOrNull
+                    if (!word.isNullOrBlank() ||
+                        (word != null && key != "format" &&
+                            key != "\$ref" &&
+                            key != "\$dynamicRef")
+                    ) {
+                        put(key, value)
+                    }
+                }
+                // Pattern toota ho toh provider poori
+                // maang gira deta hai; bandish chhod
+                // dena surakshit hai, tool apni
+                // jaanch khud karta hai.
+                "pattern" -> {
+                    val word = (value as? JsonPrimitive)
+                        ?.takeIf { it.isString }
+                        ?.contentOrNull
+                    if (word != null &&
+                        isValidRegex(word)
+                    ) {
+                        put(key, value)
+                    }
+                }
+                "minimum" -> {
+                    if (exclusiveMinBool != true) {
+                        minimum?.let { put(key, it) }
+                    }
+                }
+                "maximum" -> {
+                    if (exclusiveMaxBool != true) {
+                        maximum?.let { put(key, it) }
+                    }
+                }
+                "exclusiveMinimum" -> {
+                    val numeric =
+                        numericPrimitive(value)
+                    when {
+                        numeric != null ->
+                            put(key, numeric)
+                        exclusiveMinBool == true &&
+                            minimum != null ->
+                            put(key, minimum)
+                        else -> Unit
+                    }
+                }
+                "exclusiveMaximum" -> {
+                    val numeric =
+                        numericPrimitive(value)
+                    when {
+                        numeric != null ->
+                            put(key, numeric)
+                        exclusiveMaxBool == true &&
+                            maximum != null ->
+                            put(key, maximum)
+                        else -> Unit
+                    }
+                }
+                "multipleOf" -> {
+                    val numeric =
+                        numericPrimitive(value)
+                    val amount = numeric
+                        ?.contentOrNull?.toDoubleOrNull()
+                    if (numeric != null &&
+                        amount != null && amount > 0
+                    ) {
+                        put(key, numeric)
+                    }
+                }
+                // Ginati wale khane: ghata-ank ya
+                // kata-ank provider nahi leta.
+                "minLength", "maxLength", "minItems",
+                "maxItems", "minProperties",
+                "maxProperties", "minContains",
+                "maxContains" -> {
+                    nonNegativeInt(value)?.let {
+                        put(key, it)
+                    }
+                }
+                "uniqueItems", "readOnly", "writeOnly",
+                "deprecated", "nullable" -> {
+                    boolValue(value)?.let {
+                        put(key, it)
+                    }
+                }
+                "discriminator" -> {
+                    // OpenAPI wala khana: propertyName
+                    // shabd na ho toh poora khana
+                    // kharab hai; mapping me sirf
+                    // shabd-se-shabd jodi rehti hai.
+                    val obj = value as? JsonObject
+                    val propName = (obj?.get(
+                        "propertyName"
+                    ) as? JsonPrimitive)
+                        ?.takeIf { it.isString }
+                        ?.contentOrNull
+                    if (obj != null &&
+                        !propName.isNullOrBlank()
+                    ) {
+                        putJsonObjectClean(key) {
+                            put("propertyName", propName)
+                            val mapping = obj["mapping"]
+                                as? JsonObject
+                            if (mapping != null) {
+                                putJsonObjectClean(
+                                    "mapping"
+                                ) {
+                                    for ((from, to) in
+                                        mapping) {
+                                        if ((to as?
+                                                JsonPrimitive)
+                                                ?.isString ==
+                                            true
+                                        ) {
+                                            put(from, to)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "\$vocabulary" -> {
+                    if (value is JsonObject) {
+                        putJsonObjectClean(key) {
+                            for ((name, flag) in value) {
+                                boolValue(flag)?.let {
+                                    put(name, it)
+                                }
+                            }
+                        }
+                    }
+                }
+                // Ajnabi/extension khana waisa hi —
+                // sahi schema ka koi khana is safai
+                // me chup-chaap nahi hatta.
+                else -> put(key, value)
+            }
+        }
+    }
+}
+
+/** buildJsonObject ke andar chhota object jodo. */
+private fun kotlinx.serialization.json.JsonObjectBuilder
+    .putJsonObjectClean(
+        key: String,
+        block: kotlinx.serialization.json
+            .JsonObjectBuilder.() -> Unit
+    ) {
+    put(key, buildJsonObject(block))
+}
+
+/** Naam -> schema map ki safai. Map hi kharab ho
+ *  (shabd/ank) toh khaali map; naam-suchi ho
+ *  (properties:["a","b"]) toh har naam khaali
+ *  schema ke saath. patternProperties ke naam
+ *  regex hain — toota regex wala naam hatta hai,
+ *  warna provider poori maang gira deta hai. */
+private fun sanitizeSchemaMap(
+    value: kotlinx.serialization.json.JsonElement,
+    depth: Int,
+    regexKeys: Boolean
+): JsonObject {
+    return when (value) {
+        is JsonObject -> JsonObject(
+            value.entries
+                .filter { entry ->
+                    !regexKeys ||
+                        isValidRegex(entry.key)
+                }
+                .associate { entry ->
+                    entry.key to schemaOrEmpty(
+                        entry.value, depth
+                    )
+                }
+        )
+        is JsonArray -> JsonObject(
+            value.mapNotNull { entry ->
+                (entry as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.contentOrNull
+            }.distinct().associateWith {
+                buildJsonObject { }
+            }
+        )
+        else -> buildJsonObject { }
+    }
+}
+
+/** Schema-suchi (anyOf aadi) ki safai: kharab ya
+ *  false hisse hat-te hain — false hisse ka matlab
+ *  "yeh raasta kabhi nahi" hai, use khaali schema
+ *  bana diya toh anyOf ka matlab hi badal jata.
+ *  Prakar-naam wala shabd ("string") schema ban
+ *  jata hai, true khaali schema. */
+private fun sanitizeSchemaList(
+    value: JsonArray,
+    depth: Int
+): List<kotlinx.serialization.json.JsonElement> =
+    value.mapNotNull { entry ->
+        when {
+            entry is JsonObject ->
+                sanitizeSchemaObject(entry, depth + 1)
+            boolValue(entry) == true ->
+                buildJsonObject { }
+            entry is JsonPrimitive && entry.isString ->
+                schemaTypeNames(entry)?.firstOrNull()
+                    ?.let { typeName ->
+                        buildJsonObject {
+                            put("type", typeName)
+                        }
+                    }
+            else -> null
+        }
+    }
+
+/** Ek schema jagah (items, contains aadi) ki safai;
+ *  aakar bilkul kharab ho toh null — bulane wala
+ *  khana hata dega. Bool schema khaali schema ban
+ *  jata hai (additionalProperties wala bool upar
+ *  alag se bacha rehta hai, wahi pakka andaaz hai;
+ *  baaki jagah bool schema kuch provider nahi
+ *  lete). Prakar-naam wala shabd schema ban jata
+ *  hai. */
+private fun schemaOrNull(
+    value: kotlinx.serialization.json.JsonElement,
+    depth: Int
+): kotlinx.serialization.json.JsonElement? {
+    return when {
+        value is JsonObject ->
+            sanitizeSchemaObject(value, depth + 1)
+        boolValue(value) != null ->
+            buildJsonObject { }
+        value is JsonPrimitive && value.isString ->
+            schemaTypeNames(value)?.firstOrNull()
+                ?.let { typeName ->
+                    buildJsonObject {
+                        put("type", typeName)
+                    }
+                }
+        else -> null
+    }
+}
+
+private fun schemaOrEmpty(
+    value: kotlinx.serialization.json.JsonElement,
+    depth: Int
+): kotlinx.serialization.json.JsonElement =
+    schemaOrNull(value, depth) ?: buildJsonObject { }
+
+/** "if" wala hissa schema ban sakta hai kya —
+ *  false/kharab ho toh then/else bhi hat-te hain. */
+private fun isUsableSchemaShape(
+    value: kotlinx.serialization.json.JsonElement?
+): Boolean = when {
+    value is JsonObject -> true
+    boolValue(value) == true -> true
+    value is JsonPrimitive && value.isString ->
+        schemaTypeNames(value)?.isNotEmpty() == true
+    else -> false
+}
+
+/** Naam-suchi: suchi me sirf shabd, dohra ek baar;
+ *  akela shabd ek-naam ki suchi. Aakar kharab ho
+ *  toh null. */
+private fun stringList(
+    value: kotlinx.serialization.json.JsonElement
+): List<String>? = when (value) {
+    is JsonArray -> value.mapNotNull { entry ->
+        (entry as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.contentOrNull
+    }.distinct()
+    is JsonPrimitive -> if (value.isString) {
+        listOfNotNull(value.contentOrNull)
+    } else {
+        null
+    }
+    else -> null
+}
+
+/** Ank wala khana: asal ank waisa hi; shabd me
+ *  chipka ank ("5") ank ban jata hai; baaki null. */
+private fun numericPrimitive(
+    value: kotlinx.serialization.json.JsonElement?
+): JsonPrimitive? {
+    val primitive = value as? JsonPrimitive ?: return null
+    val word = primitive.contentOrNull ?: return null
+    if (!primitive.isString) {
+        val amount = word.toDoubleOrNull()
+        return if (amount != null && amount.isFinite()) {
+            primitive
+        } else {
+            null
+        }
+    }
+    val trimmed = word.trim()
+    trimmed.toLongOrNull()?.let {
+        return JsonPrimitive(it)
+    }
+    val amount = trimmed.toDoubleOrNull()
+    return if (amount != null && amount.isFinite()) {
+        JsonPrimitive(amount)
+    } else {
+        null
+    }
+}
+
+/** Ginati wala khana: ghata-na-ho, kata-na-ho ank
+ *  hi chalega; "5"/5.0 bhi 5 ban jata hai. */
+private fun nonNegativeInt(
+    value: kotlinx.serialization.json.JsonElement
+): Int? {
+    val primitive = value as? JsonPrimitive ?: return null
+    val amount = primitive.contentOrNull?.trim()
+        ?.toDoubleOrNull() ?: return null
+    if (!amount.isFinite() || amount < 0 ||
+        amount > Int.MAX_VALUE ||
+        amount != kotlin.math.floor(amount)
+    ) {
+        return null
+    }
+    return amount.toInt()
+}
+
+/** Haan/na wala khana: asal bool, ya chipka shabd
+ *  "true"/"false"; baaki null. */
+private fun boolValue(
+    value: kotlinx.serialization.json.JsonElement?
+): Boolean? {
+    val primitive = value as? JsonPrimitive ?: return null
+    return when (primitive.contentOrNull
+        ?.trim()?.lowercase()) {
+        "true" -> true
+        "false" -> false
+        else -> null
+    }
+}
+
+/** Regex bandhta hai kya. Provider ka regex andaaz
+ *  thoda alag ho sakta hai — jo yaha na bandhe woh
+ *  bandish chhod dena maang girane se behtar hai. */
+private fun isValidRegex(pattern: String): Boolean =
+    try {
+        java.util.regex.Pattern.compile(pattern)
+        true
+    } catch (ignored: Throwable) {
+        false
+    }
 
 /** JSON teh ginati — string ke andar ke bandhi
  *  nishan nahi ginte. Seema paar hote hi ruk jata

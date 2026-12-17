@@ -13,6 +13,7 @@ import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
 import com.radhe.assistant.providers.keyPoolOf
+import com.radhe.assistant.providers.providerEndpoint
 import com.radhe.assistant.ui.ImageActivity
 import java.io.File
 import java.text.SimpleDateFormat
@@ -237,8 +238,15 @@ class ImageGenerateTool(
                         .toRequestBody(
                             "application/json".toMediaType()
                         )
+                    // Raasta query se pehle judega,
+                    // poora endpoint chipka ho toh
+                    // dohra nahi (providerEndpoint).
                     val builder = Request.Builder()
-                        .url("$base/images/generations")
+                        .url(
+                            providerEndpoint(
+                                base, "/images/generations"
+                            )
+                        )
                         .post(body)
                     if (key.isNotEmpty()) {
                         builder.header(

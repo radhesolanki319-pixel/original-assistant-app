@@ -14995,3 +14995,66 @@ peeche load ho? (3) 5xx/khaali-jawab par dusra
 dimag aazmana hai ya nahi (design faisla).
 'Sab chalta hai' phone proof se pehle nahi
 kehna.
+
+## 304. Media endpoint + gehri schema safai (2026-12-17 14:03 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. §303 ke do bache point, do agent.
+
+- **Media endpoint query jaal:** ImageTools /
+  TranscribeTools / VideoTools (create, poll,
+  download) base ke peeche seedha raasta jodte
+  the — base me query (?api-version=x) ho toh
+  raasta query ke peeche chala jata tha, har
+  call galat jagah. Ab teeno providerEndpoint
+  helper se (raasta query se pehle, poora
+  endpoint chipka ho toh dohra nahi). JennaTools
+  pehle se query wala pata mana karta hai,
+  GeminiClient query kaat deta hai — dono
+  jaanche, badlav nahi chahiye tha.
+- **Gehri nested schema safai:** objectToolSchema
+  sirf upar ke khane saaf karta tha; nested
+  kharab schema (properties ke andar properties
+  shabd, required me ank, items kharab, type
+  ajnabi aakar) ek kharab bahari tool par poori
+  maang 400 kar sakta tha. Ab recursive safai
+  har teh par (properties/items/anyOf/oneOf/
+  allOf/$defs/not/if-then-else aadi), gehrai
+  seema 32 (stack jaal). Sahi schema bilkul
+  waisa hi (order samet, enum/default/format/
+  $ref/extension khane achhute; default/const/
+  enum data hai, andar haath nahi). Kharab
+  khana hatta ya surakshit aakar banta hai
+  (str/int jaise galat-naam sahi prakar,
+  purana exclusiveMinimum bool ank banta hai,
+  tuple items prefixItems). Gemini ki apni
+  safai se takraav nahi — uske hatane wale
+  khane yaha sahi aakar me bache rehte hain.
+  Dheele badlav jaan-bujh kar: bool schema
+  (items:false) khaali {} banta hai, Java
+  regex me na bandhne wala pattern hatta hai
+  — maang girane se behtar.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+1123 classes, sirf purani warnings. Schema
+safai ke alag 14 test agent ne chalaye (sahi
+schema waisa hi, gehri kharab saaf, gehrai
+seema). git diff --check saaf, key grep diff
+me 0 hits.
+Bache point: AppLock legacy salt format ajnabi
+(andaaz fix nahi); OpenAI include_usage faisla
+baki; Anthropic pause_turn continuation nahi
+bana (abhi kata-note aata hai).
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna. (2) browser
+peeche ho toh screen saamne aaye ya page
+peeche load ho? (3) 5xx/khaali-jawab par dusra
+dimag aazmana hai ya nahi (design faisla).
+'Sab chalta hai' phone proof se pehle nahi
+kehna.
