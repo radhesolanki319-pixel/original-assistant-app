@@ -1,11 +1,16 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.memory.SkillStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -340,9 +345,17 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             }
             val (text, finalUrl) = try {
                 fetchLimited(url)
+            } catch (error: CancellationException) {
+                // Kataav nigla toh ruke turn par dusra
+                // anumati dabba khul sakta tha.
+                throw error
             } catch (error: Throwable) {
+                // Galti me pate ki query (token) ho sakti
+                // hai — saaf karke hi model ko jayegi.
                 return@withContext "Skill nahi aayi: " +
-                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(error.message)
+                    ).ifBlank { error.javaClass.simpleName }
             }
             if (text.isBlank()) {
                 return@withContext "Us pate par khaali file mili, " +
@@ -365,7 +378,7 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             // manzil bhi chhupi thi. Ab poora text + antim
             // pata dikha kar haan; toolKey null = yaad wali
             // haan bhi nahi chalegi.
-            val detail = "Skill: " + skillName +
+            val detail = "Skill: " + skillName.take(100) +
                 "\nPata: " + url +
                 if (finalUrl != url) {
                     "\nRedirect ke baad asal pata: " + finalUrl
@@ -405,7 +418,9 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
      * warna anumati wala pata ghuma kar ghar/local seva
      * tak ja sakta tha. DNS jaal judav par bhi hai.
      */
-    private fun fetchLimited(startUrl: String): Pair<String, String> {
+    private suspend fun fetchLimited(
+        startUrl: String
+    ): Pair<String, String> {
         val http = okhttp3.OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
@@ -418,9 +433,16 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             .build()
         var url = startUrl
         var hops = 0
+        val job = currentCoroutineContext()[Job]
         while (true) {
+            currentCoroutineContext().ensureActive()
             val request = okhttp3.Request.Builder().url(url).get().build()
-            val redirect = http.newCall(request).execute().use { response ->
+            val call = http.newCall(request)
+            val cancelHandle = job?.invokeOnCompletion {
+                if (job.isCancelled) call.cancel()
+            }
+            val redirect = try {
+                call.execute().use { response ->
                 if (response.code in 300..399) {
                     val location = response.header("Location")?.trim()
                         ?: throw IllegalStateException(
@@ -457,6 +479,14 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
                     out.toByteArray()
                 }
                 return String(bytes, Charsets.UTF_8) to url
+                }
+            } catch (error: java.io.IOException) {
+                if (job?.isCancelled == true) {
+                    throw CancellationException()
+                }
+                throw error
+            } finally {
+                cancelHandle?.dispose()
             }
             if (++hops > 5) {
                 throw IllegalStateException("bahut zyada redirect")

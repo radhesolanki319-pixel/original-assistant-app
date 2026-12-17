@@ -66,7 +66,9 @@ private fun agentAnswer(context: Context, source: String, text: String): String 
                     storedLabel = "📩 $source se: " +
                         text.replace(
                             Regex("\\s+"), " "
-                        ).trim().take(80)
+                        ).trim().let {
+                            BoundedRead.takeSafe(it, 80)
+                        }
                 ) { }
             }
         } ?: "Jawab me der ho gayi (10 minute seema). Phir koshish karo."
@@ -366,10 +368,24 @@ object DiscordGateway {
         if (authorId.isBlank() || authorId == botUserId) return true
         if (author.optBoolean("bot", false)) return true
         val text = message.optString("content", "").trim()
-            .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
+            .let {
+                BoundedRead.takeSafe(
+                    it, BoundedRead.MAX_GATEWAY_IN_CHARS
+                )
+            }
         if (text.isBlank()) return true
 
         val settings = AssistantApp.from(context).settings
+        // Batch chalte token/channel badal gaya ho toh
+        // purane channel ka message turn bhi nahi chalega
+        // (jawab pehle se rukta tha, turn ke asar nahi);
+        // pairing ki galat koshish naye config ki rok me
+        // bhi nahi ginegi.
+        if (settings.discordBotToken != token ||
+            settings.discordChannelId != channel
+        ) {
+            return true
+        }
         val owner = settings.discordOwnerId
         if (owner.isBlank()) {
             val code = text.removePrefix("/pair").trim()
@@ -796,10 +812,21 @@ object SlackGateway {
         val userId = message.optString("user", "")
         if (userId.isBlank() || userId == botUserId) return true
         val text = message.optString("text", "").trim()
-            .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
+            .let {
+                BoundedRead.takeSafe(
+                    it, BoundedRead.MAX_GATEWAY_IN_CHARS
+                )
+            }
         if (text.isBlank()) return true
 
         val settings = AssistantApp.from(context).settings
+        // Discord wala hi niyam: config badla ho toh
+        // purane channel ka turn/pairing-koshish nahi.
+        if (settings.slackBotToken != token ||
+            settings.slackChannelId != channel
+        ) {
+            return true
+        }
         val owner = settings.slackOwnerId
         if (owner.isBlank()) {
             val code = text.removePrefix("/pair").trim()

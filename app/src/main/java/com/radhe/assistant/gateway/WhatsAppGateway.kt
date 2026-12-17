@@ -238,7 +238,8 @@ object WhatsAppGateway {
                         // message phir chal sakega (jawab
                         // khoyega nahi).
                         handled = handleMessage(
-                            appContext, incoming.text, incoming.from
+                            appContext, incoming.text, incoming.from,
+                            token, phoneId, owner
                         )
                     } catch (error: Throwable) {
                         CrashRecorder.record(
@@ -248,7 +249,17 @@ object WhatsAppGateway {
                         synchronized(claimLock) {
                             claimedIds.remove(dedupeKey(incoming))
                             if (handled) {
-                                rememberId(settings, dedupeKey(incoming))
+                                // Yaad likhai gire toh batch ke
+                                // bache message aur unke daawe
+                                // atke rehte the — galti yahi
+                                // niglo, dohra-rok ka bacha
+                                // hissa Meta ke dobara par hai.
+                                try {
+                                    rememberId(
+                                        settings, dedupeKey(incoming)
+                                    )
+                                } catch (ignored: Throwable) {
+                                }
                             }
                         }
                     }
@@ -433,7 +444,7 @@ object WhatsAppGateway {
                         Incoming(
                             id = message.optString("id").take(256),
                             from = from,
-                            text = text.take(32_000),
+                            text = BoundedRead.takeSafe(text, 32_000),
                             timestamp = stamp
                         )
                     )
@@ -448,9 +459,23 @@ object WhatsAppGateway {
      *  Settings me malik number badal jaye toh jawab naye
      *  number par nahi jayega. */
     private fun handleMessage(
-        context: Context, text: String, to: String
+        context: Context, text: String, to: String,
+        token: String, phoneId: String, owner: String
     ): Boolean {
         val app = AssistantApp.from(context)
+        // Batch chalte token/phone/malik badal gaya ho
+        // toh purane batch ka turn nahi chalega (jawab
+        // naye token se purane number par ja sakta tha,
+        // aur turn ke asar bhi hote the). false = id
+        // yaad nahi hoga; Meta dobara bheje toh naye
+        // config par jaanch phir hogi.
+        val settings = app.settings
+        if (settings.whatsappToken != token ||
+            settings.whatsappPhoneNumberId != phoneId ||
+            settings.whatsappOwnerNumber != owner
+        ) {
+            return false
+        }
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {

@@ -345,6 +345,15 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         // ke intezaar me file badh gayi ho toh seema nahi tootegi.
         synchronized(WorkspaceFileLock.lock) {
             try {
+                // Taale ke andar raasta phir jaancho: anumati
+                // ke beech parent folder symlink se bahar/
+                // dusri jagah ghum gaya ho toh purani haan
+                // wahan nahi chalegi (append link ke paar
+                // likh deta tha).
+                val recheck = workspace.resolve(path)
+                if (recheck == null || recheck.path != file.path) {
+                    return@withContext PINNED_FILE_CHANGED_MSG
+                }
                 if (file.isDirectory) {
                     return@withContext "Yeh folder hai, ispar nahi likh sakta: ${PromptFence.strip(path)}"
                 }
@@ -466,16 +475,66 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
         }
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+    /**
+     * Dabbe ke samay ki asal haalat ka nishan: sirf link
+     * mitega, asal file mitegi, ya raasta bahar hai.
+     * Pehle pin tha hi nahi — dabbe me "sirf link mitega"
+     * dikhta, beech me link ki jagah asal file aa jaye
+     * (ya parent folder dusri jagah ghum jaye) toh haan
+     * par woh dusri file mit jati thi.
+     */
+    private fun deleteToken(path: String): String {
+        val clean = path.trim().trimStart('/')
+        if (clean.isEmpty()) return ""
+        val link = linkFile(path)
+        if (link != null) {
+            val parent = try {
+                link.parentFile?.canonicalPath ?: ""
+            } catch (ignored: Throwable) {
+                ""
+            }
+            return "L:" + parent + "/" + link.name
+        }
+        if (finalIsSymlink(path)) return "X"
+        return "F:" + workspace.pinnedTarget(path)
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = pinnedFileApproval(name, {
+        approvalSummary(argsJson)
+    }, deleteToken(
+        ToolArgs.string(ToolArgs.parse(argsJson), "path")
+    ))
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String = withContext(Dispatchers.IO) {
+        deleteNow(argsJson, prepared.token)
+    }
+
+    override suspend fun run(argsJson: String): String =
+        withContext(Dispatchers.IO) { deleteNow(argsJson, null) }
+
+    private fun deleteNow(
+        argsJson: String,
+        expectedToken: String?
+    ): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
-        if (path.isBlank()) return@withContext "path khaali hai — kaunsi file mitau?"
+        if (path.isBlank()) return "path khaali hai — kaunsi file mitau?"
         // Symlink pehle: toota link bhi yahi mitega
         // (resolve use "hai hi nahi" kehta tha), aur
         // sahi link ka target achhuta rahega. Taale ke
         // andar dobara jaanch — beech me raasta badal
         // gaya ho toh kuch nahi mitayenge.
         if (linkFile(path) != null) {
-            return@withContext synchronized(WorkspaceFileLock.lock) {
+            return synchronized(WorkspaceFileLock.lock) {
+                if (expectedToken != null &&
+                    deleteToken(path) != expectedToken
+                ) {
+                    return@synchronized PINNED_FILE_CHANGED_MSG
+                }
                 try {
                     val link = linkFile(path)
                     when {
@@ -494,13 +553,18 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
         // Link hai par parent bandish ke bahar — target
         // mitane wale raaste par kabhi nahi girenge.
         if (finalIsSymlink(path)) {
-            return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+            return "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
         }
         val file = workspace.resolve(path)
-            ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
-        if (!file.exists()) return@withContext "File hai hi nahi: ${PromptFence.strip(path)}"
-        if (file.isDirectory) return@withContext "Folder mitana mana hai: ${PromptFence.strip(path)}"
-        synchronized(WorkspaceFileLock.lock) {
+            ?: return "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+        if (!file.exists()) return "File hai hi nahi: ${PromptFence.strip(path)}"
+        if (file.isDirectory) return "Folder mitana mana hai: ${PromptFence.strip(path)}"
+        return synchronized(WorkspaceFileLock.lock) {
+            if (expectedToken != null &&
+                deleteToken(path) != expectedToken
+            ) {
+                return@synchronized PINNED_FILE_CHANGED_MSG
+            }
             try {
                 if (!file.exists()) {
                     "File hai hi nahi: ${PromptFence.strip(path)}"

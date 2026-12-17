@@ -325,7 +325,10 @@ object McpServerEndpoint {
                     CrashRecorder.cleanMessage(error.message)
                 ).ifBlank { error.javaClass.simpleName }) to true
         }
-        return callResult(text.take(MAX_RESULT_CHARS), isError = isError)
+        return callResult(
+            BoundedRead.takeSafe(text, MAX_RESULT_CHARS),
+            isError = isError
+        )
     }
 
     private fun callResult(text: String, isError: Boolean): JSONObject =

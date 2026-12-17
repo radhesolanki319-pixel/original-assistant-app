@@ -215,10 +215,20 @@ object TelegramGateway {
         // sakta tha). Group/channel se kuch nahi chalega.
         if (chat?.optString("type", "") != "private") return true
         val text = message.optString("text", "").trim()
-            .take(BoundedRead.MAX_GATEWAY_IN_CHARS)
+            .let {
+                BoundedRead.takeSafe(
+                    it, BoundedRead.MAX_GATEWAY_IN_CHARS
+                )
+            }
         if (chatId == 0L || text.isBlank()) return true
 
         val settings = AssistantApp.from(context).settings
+        // Batch chalte token badal gaya ho toh purane bot
+        // ka message turn bhi nahi chalega — pehle jawab
+        // rukta tha, par turn (model kharcha + bina-anumati
+        // tool ke asar) phir bhi ho jata tha. Pairing ki
+        // galat koshish bhi naye bot ki rok me nahi ginegi.
+        if (settings.telegramBotToken != token) return true
         // Purani group-pairing (negative id) khud saaf — warna
         // private me dobara pair hi nahi hoga.
         if (settings.telegramAllowedChatId < 0L) {
@@ -253,8 +263,16 @@ object TelegramGateway {
             return true
         }
 
-        callApi(http, token, "sendChatAction",
-            JSONObject().put("chat_id", chatId).put("action", "typing"))
+        // Typing nishan sirf dikhawa hai: iski network/
+        // parse galti upar jaati thi, handleUpdate girta
+        // tha aur cursor aage badh kar malik ka message
+        // bina jawab kho jata tha. Galti yahi niglo.
+        try {
+            callApi(http, token, "sendChatAction",
+                JSONObject().put("chat_id", chatId)
+                    .put("action", "typing"))
+        } catch (ignored: Throwable) {
+        }
 
         val answer = try {
             runBlocking {
@@ -267,7 +285,9 @@ object TelegramGateway {
                         storedLabel = "📩 Telegram se: " +
                             text.replace(
                                 Regex("\\s+"), " "
-                            ).trim().take(80)
+                            ).trim().let {
+                            BoundedRead.takeSafe(it, 80)
+                        }
                     ) { }
                 }
             } ?: "Jawab me der ho gayi (10 minute seema). Phir koshish karo."

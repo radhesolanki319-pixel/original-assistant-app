@@ -392,13 +392,21 @@ object FeedEngine {
         topic: Topic
     ): List<JSONObject> {
         val items = mutableListOf<JSONObject>()
-        val itemPattern = Regex(
-            "<item>(.*?)</item>",
-            setOf(RegexOption.DOT_MATCHES_ALL)
-        )
-        for (match in itemPattern.findAll(xml)) {
-            if (items.size >= MAX_PER_TOPIC) break
-            val block = match.groupValues[1]
+        // Seedha indexOf ghumav, regex nahi: bina-band
+        // "<item>" ki bheed (1.5MB seema ke andar) par
+        // lazy regex chaukor samay leta tha — refresh
+        // thread ghanto phans sakta tha, callTimeout
+        // parse ko nahi rokta. Ek item ka block bhi
+        // seema-band hai, asal khabar isse chhoti hoti hai.
+        var pos = 0
+        while (items.size < MAX_PER_TOPIC) {
+            val itemStart = xml.indexOf("<item>", pos)
+            if (itemStart < 0) break
+            val itemEnd = xml.indexOf("</item>", itemStart + 6)
+            if (itemEnd < 0) break
+            val block = xml.substring(itemStart + 6, itemEnd)
+                .take(65_536)
+            pos = itemEnd + 7
             val source = clean(tagText(block, "source"))
                 .take(60)
             var title = clean(tagText(block, "title"))
@@ -408,7 +416,7 @@ object FeedEngine {
             ) {
                 title = title.removeSuffix(" - $source").trim()
             }
-            title = title.take(180)
+            title = BoundedRead.takeSafe(title, 180)
             if (title.isBlank()) continue
             val link = clean(tagText(block, "link")).take(600)
             val ts = parseDate(tagText(block, "pubDate"))
@@ -433,24 +441,90 @@ object FeedEngine {
         return items
     }
 
+    /** Ek tag ka andar wala text; CDATA khula hua milega. */
     private fun tagText(block: String, tag: String): String {
-        val match = Regex(
-            "<$tag(?:\\s[^>]*)?>(.*?)</$tag>",
-            setOf(RegexOption.DOT_MATCHES_ALL)
-        ).find(block) ?: return ""
-        return match.groupValues[1]
-            .replace(Regex("<!\\[CDATA\\[(.*?)]]>",
-                RegexOption.DOT_MATCHES_ALL), "$1")
+        var pos = 0
+        while (true) {
+            val open = block.indexOf("<$tag", pos)
+            if (open < 0) return ""
+            val afterName = open + tag.length + 1
+            if (afterName >= block.length) return ""
+            val next = block[afterName]
+            if (next != '>' && !next.isWhitespace()) {
+                pos = afterName
+                continue
+            }
+            val openEnd = block.indexOf('>', afterName)
+            if (openEnd < 0) return ""
+            // Khud-band tag (<source/>) ka text khaali hai;
+            // aage ka </source> kisi aur ka ho sakta hai.
+            if (openEnd > afterName &&
+                block[openEnd - 1] == '/'
+            ) {
+                return ""
+            }
+            val close = block.indexOf("</$tag>", openEnd + 1)
+            if (close < 0) return ""
+            return unwrapCdata(
+                block.substring(openEnd + 1, close)
+            )
+        }
     }
 
-    private fun clean(raw: String): String = raw
-        .replace(Regex("<[^>]+>"), " ")
-        .replace("&lt;", "<").replace("&gt;", ">")
-        .replace("&quot;", "\"").replace("&#39;", "'")
-        .replace("&apos;", "'").replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private fun unwrapCdata(raw: String): String {
+        if (!raw.contains("<![CDATA[")) return raw
+        val out = StringBuilder(raw.length)
+        var pos = 0
+        while (pos < raw.length) {
+            val start = raw.indexOf("<![CDATA[", pos)
+            if (start < 0) {
+                out.append(raw, pos, raw.length)
+                break
+            }
+            val end = raw.indexOf("]]>", start + 9)
+            if (end < 0) {
+                out.append(raw, pos, raw.length)
+                break
+            }
+            out.append(raw, pos, start)
+            out.append(raw, start + 9, end)
+            pos = end + 3
+        }
+        return out.toString()
+    }
+
+    private fun clean(raw: String): String {
+        // Tag hatana bhi seedha ghumav: bina-band "<" ki
+        // bheed par <[^>]+> regex chaukor ho jata tha.
+        val noTags = StringBuilder(raw.length)
+        var pos = 0
+        while (pos < raw.length) {
+            val open = raw.indexOf('<', pos)
+            if (open < 0) {
+                noTags.append(raw, pos, raw.length)
+                break
+            }
+            val close = raw.indexOf('>', open + 1)
+            if (close < 0) {
+                noTags.append(raw, pos, raw.length)
+                break
+            }
+            noTags.append(raw, pos, open)
+            if (close == open + 1) {
+                noTags.append("<>")
+            } else {
+                noTags.append(' ')
+            }
+            pos = close + 1
+        }
+        return noTags.toString()
+            .replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&#39;", "'")
+            .replace("&apos;", "'").replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
 
     private fun parseDate(raw: String): Long = try {
         SimpleDateFormat(

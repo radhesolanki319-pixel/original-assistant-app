@@ -9,7 +9,9 @@ import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -584,14 +586,18 @@ class McpClient(
             }
         }
         var fallback: JsonObject? = null
-        for (line in text.lineSequence()) {
-            val data = line.trim().removePrefix("data:").trim()
-            if (!data.startsWith("{")) continue
+        // Ek event ka JSON kai data: line me banta ho sakta
+        // hai (SSE niyam: linein judti hain) — pehle har
+        // line alag parse hoti thi, aisa jawab kabhi milta
+        // hi nahi tha. Khaali line = event khatam.
+        fun evaluate(data: String): JsonObject? {
+            val clean = data.trim()
+            if (!clean.startsWith("{")) return null
             val obj = try {
-                json.parseToJsonElement(data).jsonObject
+                json.parseToJsonElement(clean).jsonObject
             } catch (ignored: Throwable) {
                 null
-            } ?: continue
+            } ?: return null
             val msgId = obj["id"]?.jsonPrimitive?.contentOrNull
             if (msgId == id.toString()) return obj
             // Dusri id wala jawab is call ka nahi hai — sirf
@@ -602,6 +608,31 @@ class McpClient(
             ) {
                 fallback = obj
             }
+            return null
+        }
+        val dataLines = mutableListOf<String>()
+        for (line in text.lineSequence()) {
+            when {
+                line.isBlank() -> {
+                    if (dataLines.isNotEmpty()) {
+                        evaluate(dataLines.joinToString("\n"))
+                            ?.let { return it }
+                        dataLines.clear()
+                    }
+                }
+                line.startsWith("data:") -> dataLines.add(
+                    line.removePrefix("data:")
+                        .removePrefix(" ")
+                )
+                // Bina data: wali JSON line (kuch server
+                // NDJSON bhejte hain) — purana bartav.
+                line.trim().startsWith("{") ->
+                    evaluate(line)?.let { return it }
+            }
+        }
+        if (dataLines.isNotEmpty()) {
+            evaluate(dataLines.joinToString("\n"))
+                ?.let { return it }
         }
         return fallback
     }
@@ -738,6 +769,8 @@ class McpRemoteTool(
                 }
                 McpClient(server.url, token)
                     .callTool(spec.originalName, argsJson)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 // Naam server ka diya hai — nishan saaf karke.
                 // Galti ka text server ka natija hai, woh
@@ -876,6 +909,12 @@ class McpAddTool(context: Context) : Tool {
                         // suchi me nahi ghusega.
                         val tools = McpClient(url, discoveryToken)
                             .discoverTools()
+                        // Jaanch lambi network call hai; beech
+                        // me turn kata ho toh server/token
+                        // phir bhi jud jata tha (blocking call
+                        // ke baad koi kataav-jaanch thi hi
+                        // nahi). Likhne se pehle jaancho.
+                        ensureActive()
                         // Pehle suchi, phir token: ulta kram me
                         // suchi fail hone par purane server ka
                         // token naye se badal chuka hota tha aur
@@ -956,6 +995,8 @@ class McpAddTool(context: Context) : Tool {
                             "\n[MCP-DATA khatam]\n" +
                             "Agle message se yeh auzaar uplabdh honge."
                     }
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Throwable) {
                     "MCP server nahi juda: " +
                         mcpFenceStrip(error.message ?: error.javaClass.simpleName)
@@ -1118,6 +1159,9 @@ class McpRefreshTool(context: Context) : Tool {
                     ""
                 }
                 val tools = McpClient(server.url, token).discoverTools()
+                // McpAdd wala hi niyam: kata turn suchi
+                // nahi badlega.
+                ensureActive()
                 // Likhai taaza suchi par merge se — jaanch
                 // ke beech restore se suchi/pata badal gaya
                 // ho toh purani suchi wapas nahi chadhegi.
@@ -1138,6 +1182,8 @@ class McpRefreshTool(context: Context) : Tool {
                         tools.joinToString(", ") { it.originalName }
                             .take(400)
                     ) + "\n[MCP-DATA khatam]"
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 "Taaza suchi nahi aayi (purani suchi waisi hi hai): " +
                     mcpFenceStrip(error.message ?: error.javaClass.simpleName)

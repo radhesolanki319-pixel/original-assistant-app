@@ -46,6 +46,28 @@ object ReplyOutbox {
 
     private val lock = Any()
 
+    // Bhej kar hatayi entry ki yaad (id:createdMs -> samay):
+    // remove() ki likhai fail ho (disk bhari) toh entry file
+    // me reh jati thi aur har chakkar wahi jawab dobara
+    // jata tha, bina seema. Process bhar yeh yaad use
+    // dobara due nahi hone degi; file theek hote hi due()
+    // use saaf bhi kar dega.
+    private val removedRecently = mutableMapOf<String, Long>()
+
+    private fun entryKey(entry: Entry): String =
+        "${entry.id}:${entry.createdMs}"
+
+    private fun pruneRemoved(now: Long) {
+        removedRecently.entries.removeAll {
+            now - it.value > MAX_AGE_MS
+        }
+        while (removedRecently.size > MAX_ENTRIES * 4) {
+            removedRecently.remove(
+                removedRecently.keys.firstOrNull() ?: break
+            )
+        }
+    }
+
     /** Token/target ki ungli-nishan — asal rahasya file me nahi. */
     fun guardOf(vararg parts: String): String {
         val joined = parts.joinToString("\u0000")
@@ -90,18 +112,18 @@ object ReplyOutbox {
                 }
                 val now = System.currentTimeMillis()
                 val id = maxOf(now, (entries.maxOfOrNull { it.id } ?: 0L) + 1L)
-                entries.add(
-                    Entry(
-                        id = id,
-                        kind = kind,
-                        target = target,
-                        guard = guard,
-                        text = BoundedRead.takeSafe(text, MAX_TEXT_CHARS),
-                        attempts = 0,
-                        nextTryMs = now + FIRST_RETRY_MS,
-                        createdMs = now
-                    )
+                val fresh = Entry(
+                    id = id,
+                    kind = kind,
+                    target = target,
+                    guard = guard,
+                    text = BoundedRead.takeSafe(text, MAX_TEXT_CHARS),
+                    attempts = 0,
+                    nextTryMs = now + FIRST_RETRY_MS,
+                    createdMs = now
                 )
+                removedRecently.remove(entryKey(fresh))
+                entries.add(fresh)
                 save(context, entries)
             } catch (ignored: Throwable) {
                 false
@@ -118,12 +140,14 @@ object ReplyOutbox {
         return synchronized(lock) {
             try {
                 val now = System.currentTimeMillis()
+                pruneRemoved(now)
                 val all = loadOrNull(context) ?: return emptyList()
                 val kept = all.filter {
-                    it.kind != kind ||
+                    entryKey(it) !in removedRecently &&
+                        (it.kind != kind ||
                         (it.guard == guard &&
                             now - it.createdMs <= MAX_AGE_MS &&
-                            it.attempts < MAX_ATTEMPTS)
+                            it.attempts < MAX_ATTEMPTS))
                 }
                 // Umr/koshish seema par chhoda jawab chup-
                 // chaap gayab nahi hoga — bell khabar.
@@ -152,7 +176,14 @@ object ReplyOutbox {
         synchronized(lock) {
             try {
                 val entries = loadOrNull(context) ?: return
-                if (entries.removeAll { it.id == id }) {
+                val gone = entries.filter { it.id == id }
+                if (gone.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    pruneRemoved(now)
+                    gone.forEach {
+                        removedRecently[entryKey(it)] = now
+                    }
+                    entries.removeAll { it.id == id }
                     save(context, entries)
                 }
             } catch (ignored: Throwable) {
@@ -200,7 +231,10 @@ object ReplyOutbox {
         synchronized(lock) {
             try {
                 (loadOrNull(context) ?: emptyList())
-                    .count { it.kind == kind }
+                    .count {
+                        it.kind == kind &&
+                            entryKey(it) !in removedRecently
+                    }
             } catch (ignored: Throwable) {
                 0
             }

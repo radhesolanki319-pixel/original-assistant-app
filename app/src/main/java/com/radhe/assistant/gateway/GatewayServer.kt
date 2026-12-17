@@ -2,6 +2,7 @@ package com.radhe.assistant.gateway
 
 import android.content.Context
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.CancellationException
@@ -515,7 +516,7 @@ object GatewayServer {
                     last = messageText(message)
                 }
             }
-            last.trim().take(MAX_USER_CHARS)
+            BoundedRead.takeSafe(last.trim(), MAX_USER_CHARS)
         } catch (ignored: Throwable) {
             ""
         }
@@ -786,7 +787,7 @@ object GatewayServer {
                 if (out.length >= MAX_USER_CHARS) break
             }
         }
-        return out.toString().take(MAX_USER_CHARS)
+        return BoundedRead.takeSafe(out.toString(), MAX_USER_CHARS)
     }
 
     private fun errorJson(message: String): String =

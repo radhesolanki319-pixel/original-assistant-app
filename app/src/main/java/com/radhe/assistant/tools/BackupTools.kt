@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
@@ -22,6 +23,7 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -106,14 +108,19 @@ private fun secretLike(name: String): Boolean {
     // dekhne se woh rahasya backup me chala jata tha. Ab
     // seema-band shabd kahin bhi mile toh roko ("tokenizer"
     // jaisa naam nahi rukega, "my-token.txt" rukega).
+    // SSH/GPG chaabi ke aam naam bhi: pehle sirf id_rsa
+    // tha — .ssh/id_ed25519 aur keystore.txt/privatekey
+    // backup zip me chale jate the.
     val word = Regex(
         "(^|[-_.])(env|secret|secrets|credential|credentials|" +
             "password|passwd|token|apikey|api_key|private_key|" +
-            "id_rsa|key)([-_.]|$)"
+            "privatekey|keystore|ssh|gnupg|netrc|npmrc|auth|" +
+            "id_rsa|id_ed25519|id_ecdsa|id_dsa|key)([-_.]|$)"
     )
     return word.containsMatchIn(lower) ||
         lower.endsWith(".key") || lower.endsWith(".pem") ||
-        lower.endsWith(".p12") || lower.endsWith(".keystore")
+        lower.endsWith(".p12") || lower.endsWith(".keystore") ||
+        lower.endsWith(".ppk") || lower.endsWith(".kdbx")
 }
 
 private const val BACKUP_DIR_REFUSAL =
@@ -615,6 +622,12 @@ class BackupCreateTool(private val context: Context) : Tool {
             "banao. Key aur settings kabhi nahi jati."
     override val needsApproval = true
 
+    // Har backup ka samay/content alag hai — yaad wali
+    // haan par model baar-baar 100 MB tak ke backup bana
+    // kar jagah bhar sakta tha (prune roz wala chakkar
+    // hi karta hai). Baaki khatarnak tool wala hi niyam.
+    override val rememberApproval = false
+
     override fun approvalSummary(argsJson: String): String {
         val head = "Poora backup banana hai (key/settings nahi jayegi)"
         return when {
@@ -665,19 +678,13 @@ class BackupCreateTool(private val context: Context) : Tool {
                     attempt++
                     suffix = "-$attempt"
                 }
-                val target = File(dir, "backup-$stamp$suffix.zip")
-                val tmp = File(dir, "backup-$stamp$suffix.zip.tmp")
-                // Tmp naam par pehle se link pada ho toh
-                // outputStream link ke paar ki file kaat
-                // deta tha — sirf link hatao, target
-                // achhuta; link phir bhi bache toh mana.
-                if (StoreGuard.isSymlink(tmp)) {
-                    tmp.delete()
-                    if (StoreGuard.isSymlink(tmp)) {
-                        return@withContext "Backup nahi bana: " +
-                            BACKUP_DIR_REFUSAL
-                    }
-                }
+                var target = File(dir, "backup-$stamp$suffix.zip")
+                // Khaali tmp naam pakka karke: pehle pakka
+                // naam tha — wahan padi user ki file/link
+                // outputStream se kat jati thi.
+                val tmp = WorkspaceFileLock.uniqueTmp(
+                    dir, "backup-$stamp$suffix.zip"
+                ) ?: return@withContext "Backup nahi bana — jagah jaancho."
                 // Ek hi pal ki tasveer yaha banti hai; zip
                 // isi se banta hai, zinda fileon se nahi.
                 // Rahasya-jaisi file tasveer me bhi nahi
@@ -935,7 +942,28 @@ class BackupCreateTool(private val context: Context) : Tool {
                     return@withContext "Backup nahi bana: " +
                         BACKUP_DIR_REFUSAL
                 }
-                if (!tmp.renameTo(target)) {
+                // Manzil beech me ban gayi ho (dusra tool)
+                // toh rename use kuchal deta tha — bina-
+                // badle move, takraav par agla naam.
+                var moved = false
+                for (moveAttempt in 0 until 100) {
+                    try {
+                        java.nio.file.Files.move(
+                            tmp.toPath(), target.toPath()
+                        )
+                        moved = true
+                        break
+                    } catch (ignored: java.nio.file.FileAlreadyExistsException) {
+                        attempt++
+                        suffix = "-$attempt"
+                        target = File(
+                            dir, "backup-$stamp$suffix.zip"
+                        )
+                    } catch (ignored: Throwable) {
+                        break
+                    }
+                }
+                if (!moved) {
                     tmp.delete()
                     return@withContext "Backup nahi bana — jagah jaancho."
                 }
@@ -948,7 +976,9 @@ class BackupCreateTool(private val context: Context) : Tool {
                     } + "). Key/settings isme nahi hai."
             } catch (error: Throwable) {
                 "Backup nahi bana: " +
-                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(error.message)
+                    ).ifBlank { error.javaClass.simpleName }
             } finally {
                 ShellBackupGate.endBackupOrRestore()
             }
@@ -1002,7 +1032,9 @@ class BackupListTool(private val context: Context) : Tool {
                 }
             } catch (error: Throwable) {
                 "Suchi nahi mili: " +
-                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(error.message)
+                    ).ifBlank { error.javaClass.simpleName }
             }
         }
 }
@@ -1024,8 +1056,13 @@ class BackupRestoreTool(private val context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        val shownName = if (name.length > 300) {
+            name.take(300) + "… (kul ${name.length} akshar)"
+        } else {
+            name
+        }
         val head = "Backup wapas lana hai (maujooda data " +
-            "badal jayega): $name"
+            "badal jayega): $shownName"
         // Restore ek hi haan me woh sab le aata hai jinke
         // liye alag-alag anumati lagti hai — samay wale
         // kaam (khud chalenge), plugin/MCP (bahar ke
@@ -1056,6 +1093,67 @@ class BackupRestoreTool(private val context: Context) : Tool {
         } else {
             head + "\n\n" + detail + gateNote
         }
+    }
+
+    /**
+     * Dabbe me dikhi zip hi restore hogi: taiyaari file
+     * ka aakar+samay token me bandh deti hai (peek se
+     * pehle aur baad dono jaanch — beech me badli ho
+     * toh token khaali). Pehle pin tha hi nahi: dabba
+     * khula rehte zip badal jaye toh purani haan nayi
+     * zip par lag jati thi (session_import wala jaal).
+     */
+    private fun restoreStamp(rawName: String): String {
+        val raw = rawName.trim()
+            .substringAfterLast('/').substringAfterLast('\\')
+        if (!raw.endsWith(".zip")) return ""
+        val dir = checkedBackupDir(context) ?: return ""
+        val zipFile = File(dir, raw)
+        if (StoreGuard.isSymlink(zipFile) || !zipFile.isFile) {
+            return ""
+        }
+        return raw + "\n" + zipFile.length() + ":" +
+            zipFile.lastModified()
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        val before = restoreStamp(name)
+        val detail = approvalSummary(argsJson)
+        val after = restoreStamp(name)
+        PreparedApproval(
+            dialogDetail = detail,
+            token = if (before.isNotEmpty() && before == after) {
+                before
+            } else {
+                ""
+            }
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val token = prepared.token ?: return run(argsJson)
+        val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        if (token.isEmpty() || restoreStamp(name) != token) {
+            return "Backup file dabbe ke samay wali haalat " +
+                "me nahi hai — restore nahi hua, phir se " +
+                "bolo toh nayi file dikha kar poochhungi."
+        }
+        return run(argsJson)
     }
 
     /** Zip khole bina (sirf suchi + do chhoti file) andar
@@ -1116,6 +1214,10 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 if (entry.size in 0..MAX_ENTRY_BYTES) {
                     accepted++
                 }
+                // Seema se badi entry restore chhodta hai —
+                // dabbe me uska cron/MCP/skill dikhana
+                // jhoothi anumati hoti.
+                if (entry.size > MAX_ENTRY_BYTES) continue
                 val parts = clean.split('/')
                 when {
                     parts.size >= 3 && parts[0] == "plugins" &&
@@ -1288,6 +1390,12 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 var entries = 0
                 var skipped = 0
                 var seen = 0
+                // Jin hisso ki koi file seema par chhodi
+                // gayi, woh hissa aadha hai — use swap
+                // karna asal data mitata tha (51 MB wali
+                // cron/jobs.json chhodi, khaali cron folder
+                // swap hua, saare kaam gaye, jawab safal).
+                val incompleteItems = mutableSetOf<String>()
                 // Khule hue kul byte — likhe gaye aur chhodi
                 // gayi entry ke bhi. Pehle chhodi entry
                 // closeEntry() se bina ginati ke poori khulti
@@ -1346,6 +1454,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             !secretLikePath(clean) &&
                             seenPaths.add(clean)
                         if (!allowed || entries >= MAX_ENTRIES) {
+                            if (allowed) incompleteItems.add(top)
                             skipped++
                             drainSkipped()
                             zip.closeEntry()
@@ -1389,6 +1498,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         }
                         if (tooBig) {
                             target.delete()
+                            incompleteItems.add(top)
                             skipped++
                         } else {
                             entries++
@@ -1516,6 +1626,10 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 var cronAlarmsOk = true
                 for (item in BACKUP_ITEMS) {
                     val fresh = File(staging, item)
+                    if (item in incompleteItems) {
+                        failed.add("$item (badi file chhodi gayi)")
+                        continue
+                    }
                     if (!fresh.exists()) continue
                     // Kharab/purani JSON file swap nahi
                     // hogi — woh hissa fail gina jayega aur
@@ -1695,7 +1809,9 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 } catch (ignored: Throwable) {
                 }
                 "Restore nahi hua: " +
-                    PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(error.message)
+                    ).ifBlank { error.javaClass.simpleName }
             } finally {
                 ShellBackupGate.endBackupOrRestore()
             }

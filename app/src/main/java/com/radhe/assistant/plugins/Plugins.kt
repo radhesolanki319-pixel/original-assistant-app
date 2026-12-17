@@ -212,7 +212,11 @@ object PluginStore {
             name = name,
             description = json.optString("description", "").take(500),
             prompt = json.optString("prompt", "").take(MAX_PROMPT_CHARS),
-            tools = tools
+            // Ek hi saaf-naam ke do tool ("a" aur "A!")
+            // dohra function-naam bana kar har turn
+            // provider se 400 kha sakte the — pehla bachega
+            // (MCP suchi wala hi niyam).
+            tools = tools.distinctBy { it.tool }
         )
     }
 

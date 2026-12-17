@@ -120,6 +120,13 @@ class GatewayFailWatch(private val name: String) {
     fun onSendFailure(context: Context, kind: FailKind) {
         try {
             val now = System.currentTimeMillis()
+            // Ghadi peeche gayi ho toh bhavishya ka nishan
+            // bell ko utne samay tak rok deta tha (NewsStore
+            // wala hi jaal) — nishan haal par lao.
+            if (sendFirstAt > now + 60_000L) sendFirstAt = now
+            if (sendAuthFirstAt > now + 60_000L) {
+                sendAuthFirstAt = now
+            }
             if (sendTotal == 0) sendFirstAt = now
             sendTotal++
             if (kind == FailKind.AUTH) {
@@ -159,6 +166,8 @@ class GatewayFailWatch(private val name: String) {
     fun onFailure(context: Context, kind: FailKind) {
         try {
             val now = System.currentTimeMillis()
+            if (firstAt > now + 60_000L) firstAt = now
+            if (authFirstAt > now + 60_000L) authFirstAt = now
             if (total == 0) firstAt = now
             total++
             if (kind == FailKind.AUTH) {

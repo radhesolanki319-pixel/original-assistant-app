@@ -13645,3 +13645,95 @@ draft/feed na khoye/na dikhe, notification
 anumati maangi jaye, cancel par download/bridge
 command na jaye. Yeh §257-§285 fix agle bade
 build me jayenge; push/APK main agent ki haan se.
+
+## 286. Gateway/MCP + file/web/backup/tools jaal (2026-12-17 07:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne gateway/mcp/plugins/feed/
+automation aur file/web/backup/memory/session/
+cron/screen/voice tools + goals/kanban audit
+karke pakke bug sabit karke theek kiye;
+Automation/CronTools/SessionTools/VoiceTools
+me pakka bug nahi mila, achhute.
+
+- **Gateway config-badlav turn jaal:** batch
+  chalte token/channel badlo toh purane channel
+  ke message par agent turn (kharcha + bina-
+  anumati tool asar) phir bhi chalta tha, galat
+  /pair naye config ki lockout-ginati khata tha,
+  WhatsApp jawab naye token se purane number par
+  ja sakta tha. Ab handle ke shuru me config-
+  taaza jaanch (Telegram/Discord/Slack/WhatsApp).
+  Telegram typing fail par malik ka message
+  kho jata tha — typing ab apne jaal me.
+  WhatsApp dedupe-yaad fail batch maar deta tha.
+  ReplyOutbox bheji entry remove-save fail par
+  har chakkar dohra bhejti thi — process-bhar
+  yaad jaal. GatewayFailWatch ghadi-peeche bell
+  atka (NewsStore wala jaal yaha bacha tha).
+- **MCP/plugin/feed:** MCP SSE kai data: line
+  wala event kabhi parse nahi hota tha — jodkar
+  parse. Kata turn mcp_add/refresh ki suchi/
+  token likh deta tha — likhne se pehle kataav
+  jaanch, cancellation nigalna band. Plugin
+  dohre saaf-naam tool provider 400 kha sakte
+  the — distinctBy. Feed RSS regex bina-band
+  item bheed par chaukor phansta tha (sabit,
+  1.2MB par 30s+) — seedha indexOf ghumav,
+  item 64k seema. Kataav har jagah takeSafe.
+- **File/web/skill:** delete_file par approval
+  pin tha hi nahi (dabbe me link, haan par asal
+  file mit sakti thi) — state-token pin.
+  write_file append symlink-escape race taale
+  me re-resolve. web_search/fetch cancel asal
+  me call kaatta hai (75s atka nahi). Bing
+  snippet galat natije par chipakta tha.
+  skill_install kataav nigalta tha + error me
+  token leak — rethrow + cleanMessage.
+- **Backup:** SSH/GPG chaabi (id_ed25519,
+  keystore, .ppk/.kdbx) zip me ja sakti thi —
+  secretLike badha. backup_create yaad-wali
+  haan se baar-baar bade backup — band. Tmp/
+  target user file kuchalna band (uniqueTmp +
+  bina-badle move). Restore approval pin
+  (aakar+samay stamp), seema par chhoda hissa
+  swap hokar data mitata tha (khaali cron) —
+  woh hissa ab swap nahi, failed me naam.
+  Error raw ki jagah cleanMessage.
+- **Goals/Kanban/screen:** goal_delete naam-
+  milan se naya milta-julta goal mit sakta tha
+  — id token pin. Seema par "sabse purana pura"
+  asal me file-kram pehla tha — createdAt se.
+  Dohra id takraav band. kanban_add par rahasya
+  jaanch thi hi nahi — SecretGuard. screen_tap
+  dabba long, run int — dabba jhootha bindu
+  dikhata tha, ab int.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1020 classes,
+sirf purani warnings (main agent ne poora tree
+dobara compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): pichle
+§285 wale saare design/user-faisla point waisi
+ke waisi, aur naye: speak bina anumati (UX
+faisla), goal_add dohra title detail chup
+(design), hardlink backup (bada badlav),
+MCP endpoint exposed suchi (policy), ReplyOutbox
+defer save-fail replay (design), WhatsApp
+webhook catch-all 200 (design), approval dabba
+bada args aakar (UI faisla), feed headline
+prompt me kachcha (design).
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — token/
+channel badalne par purana turn na chale,
+backup me chaabi na jaye, restore aadha data
+na mitaye, delete dabbe wali file hi mite.
+Yeh §257-§286 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

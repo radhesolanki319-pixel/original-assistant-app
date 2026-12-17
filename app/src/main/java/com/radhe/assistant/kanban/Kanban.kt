@@ -3,6 +3,7 @@ package com.radhe.assistant.kanban
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
@@ -133,12 +134,14 @@ object KanbanStore {
                 if (card.id > 0L && seen.add(card.id)) {
                     card
                 } else {
-                    nextId =
-                        if (nextId >= Long.MAX_VALUE - 1L) {
-                            System.currentTimeMillis()
-                        } else {
-                            nextId + 1L
-                        }
+                    do {
+                        nextId =
+                            if (nextId >= Long.MAX_VALUE - 1L) {
+                                System.currentTimeMillis()
+                            } else {
+                                nextId + 1L
+                            }
+                    } while (nextId <= 0L || nextId in seen)
                     seen.add(nextId)
                     card.copy(id = nextId)
                 }
@@ -216,8 +219,11 @@ object KanbanStore {
     ): KanbanCard? {
         val cards = (loadForChange(context) ?: return null).toMutableList()
         if (cards.size >= MAX_CARDS) {
-            val oldestDone = cards.firstOrNull { it.column == "done" }
-                ?: return null
+            val oldestDone = cards.filter { it.column == "done" }
+                .minWithOrNull(
+                    compareBy<KanbanCard> { it.createdAt }
+                        .thenBy { it.id }
+                ) ?: return null
             cards.remove(oldestDone)
         }
         val maxId = cards.maxOfOrNull { it.id } ?: 0L
@@ -302,6 +308,16 @@ class KanbanAddTool(context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val title = ToolArgs.string(args, "title").trim()
         if (title.isBlank()) return "Card ka title khaali hai."
+        // Card backup me jata hai aur suchi model ko
+        // milti hai — rahasya isme nahi (goal wala niyam;
+        // pehle card par jaanch thi hi nahi).
+        if (SecretGuard.looksSecret(
+                title + " " + ToolArgs.string(args, "note")
+            )
+        ) {
+            return "Rahasya jaisi baat (password/key/OTP/card) " +
+                "card me nahi rakhi jati."
+        }
         val columnArg = ToolArgs.string(args, "column")
         if (columnArg.isNotBlank() &&
             !KanbanStore.isKnownColumn(columnArg)

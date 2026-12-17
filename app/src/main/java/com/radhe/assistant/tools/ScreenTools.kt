@@ -203,8 +203,11 @@ class ScreenTapTool : Tool {
                     ""
                 }
         } else {
-            val x = ToolArgs.long(args, "x", -1)
-            val y = ToolArgs.long(args, "y", -1)
+            // Dabbe me wahi bindu jo asal me chalega —
+            // hadd se bada ank run me -1 bankar mana
+            // hota tha, dabba use sahi bindu dikhata tha.
+            val x = ToolArgs.int(args, "x", -1)
+            val y = ToolArgs.int(args, "y", -1)
             "Screen par bindu ($x, $y) par tap karu?"
         }
         val (line, token) = appApprovalCapture(argsJson)

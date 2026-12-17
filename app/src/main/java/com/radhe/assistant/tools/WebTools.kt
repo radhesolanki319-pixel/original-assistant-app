@@ -5,10 +5,14 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -44,10 +48,16 @@ class WebTools {
             .build()
     }
 
-    private fun get(startUrl: String): Pair<Int, String> {
+    // Kataav asal kataav: turn ruke toh HTTP call usi pal
+    // katti hai. Pehle blocking execute() kataav ko dekhta
+    // hi nahi tha — user rok de, phir bhi page 75s tak
+    // aata rehta tha (download wala hi jaal, §285).
+    private suspend fun get(startUrl: String): Pair<Int, String> {
         var url = startUrl
         var hops = 0
+        val job = currentCoroutineContext()[Job]
         while (true) {
+            currentCoroutineContext().ensureActive()
             if (!UrlGuard.isPublicHttpUrl(url)) {
                 throw IllegalArgumentException(
                     "Yeh pata ghar/local network ka lagta hai — " +
@@ -63,7 +73,12 @@ class WebTools {
                 )
                 .get()
                 .build()
-            val redirect = http.newCall(request).execute()
+            val call = http.newCall(request)
+            val cancelHandle = job?.invokeOnCompletion {
+                if (job.isCancelled) call.cancel()
+            }
+            val redirect = try {
+                call.execute()
                 .use { response ->
                     if (response.code in REDIRECT_CODES) {
                         val location = response.header("Location")
@@ -104,6 +119,14 @@ class WebTools {
                     }
                     return response.code to out.toString(charset.name())
                 }
+            } catch (error: IOException) {
+                if (job?.isCancelled == true) {
+                    throw CancellationException()
+                }
+                throw error
+            } finally {
+                cancelHandle?.dispose()
+            }
             if (++hops > MAX_REDIRECTS) {
                 throw IllegalStateException(
                     "Bahut zyada redirect — page rok diya."
@@ -268,12 +291,15 @@ class WebTools {
             .take(MAX_RESULTS * 2)
             .map { cleanInline(it.groupValues[1]) }.toList()
         val results = mutableListOf<SearchResult>()
-        for (match in linkPattern.findAll(html)) {
+        for ((index, match) in linkPattern.findAll(html).withIndex()) {
             val title = cleanInline(match.groupValues[2])
             val url = decodeEntities(match.groupValues[1])
             if (title.isBlank() || url.contains("bing.com")) continue
+            // Snippet ka number match wala hi hai — chhoda
+            // gaya bing-link ginati bigaad kar dusre natije
+            // ka varnan ispar chipka deta tha.
             results.add(
-                SearchResult(title, url, snippets.getOrElse(results.size) { "" })
+                SearchResult(title, url, snippets.getOrElse(index) { "" })
             )
             if (results.size >= MAX_RESULTS) break
         }

@@ -164,12 +164,17 @@ object GoalStore {
                 if (goal.id > 0L && seen.add(goal.id)) {
                     goal
                 } else {
-                    nextId =
-                        if (nextId >= Long.MAX_VALUE - 1L) {
-                            System.currentTimeMillis()
-                        } else {
-                            nextId + 1L
-                        }
+                    // Naya id pehle se maujood id se takraye
+                    // nahi — ghadi wala id bhi suchi me ho
+                    // sakta tha, dohra id bach jata tha.
+                    do {
+                        nextId =
+                            if (nextId >= Long.MAX_VALUE - 1L) {
+                                System.currentTimeMillis()
+                            } else {
+                                nextId + 1L
+                            }
+                    } while (nextId <= 0L || nextId in seen)
                     seen.add(nextId)
                     goal.copy(id = nextId)
                 }
@@ -250,8 +255,13 @@ object GoalStore {
         // pura goal hatakar jagah banao; saare chalu hon toh
         // imaandar mana (null) — jhootha "rakha gaya" nahi.
         if (goals.size >= MAX_GOALS) {
-            val oldestDone = goals.firstOrNull { it.done }
-                ?: return null
+            // Asal sabse purana pura goal — file-kram
+            // restore ke baad purana-naya nahi batata.
+            val oldestDone = goals.filter { it.done }
+                .minWithOrNull(
+                    compareBy<Goal> { it.createdAt }
+                        .thenBy { it.id }
+                ) ?: return null
             goals.remove(oldestDone)
         }
         val maxId = goals.maxOfOrNull { it.id } ?: 0L
@@ -345,6 +355,18 @@ object GoalStore {
     fun delete(context: Context, query: String): Goal? {
         val loaded = loadForChange(context) ?: return null
         val target = findIn(displayOrder(loaded), query) ?: return null
+        val goals = loaded.filter { it.id != target.id }
+        return if (save(context, goals)) target else null
+    }
+
+    /** Dabbe me dikha goal hi mitega — id se, naam ke
+     *  hisse se nahi (beech me naya goal jud jaye toh
+     *  naam-milan dusre goal par ja sakta tha). */
+    @Synchronized
+    fun deleteById(context: Context, id: Long): Goal? {
+        val loaded = loadForChange(context) ?: return null
+        val target = loaded.firstOrNull { it.id == id }
+            ?: return null
         val goals = loaded.filter { it.id != target.id }
         return if (save(context, goals)) target else null
     }
@@ -509,10 +531,44 @@ class GoalDeleteTool(private val context: Context) : Tool {
         val goal = GoalStore.find(context, query)
         return if (goal == null) {
             "Goal hatana hai (is naam ka koi goal nahi mila): " +
-                query.ifBlank { "?" }
+                query.ifBlank { "?" }.take(300)
         } else {
             "Yeh goal hamesha ke liye hatana hai:\n\n" + describe(goal)
         }
+    }
+
+    // Dabbe wala goal id token me bandha hai: dabba khula
+    // rehte goal_add (bina anumati) naya milta-julta goal
+    // jod de toh naam-milan naye goal ko hata sakta tha,
+    // jabki dabbe me purana dikha tha.
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): com.radhe.assistant.tools.PreparedApproval {
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "goal")
+        val goal = GoalStore.find(context, query)
+        return com.radhe.assistant.tools.PreparedApproval(
+            dialogDetail = if (goal == null) {
+                "Goal hatana hai (is naam ka koi goal nahi mila): " +
+                    query.ifBlank { "?" }.take(300)
+            } else {
+                "Yeh goal hamesha ke liye hatana hai:\n\n" +
+                    describe(goal)
+            },
+            token = goal?.id?.toString() ?: ""
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: com.radhe.assistant.tools.PreparedApproval
+    ): String {
+        val token = prepared.token ?: return run(argsJson)
+        val id = token.toLongOrNull()
+            ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
+        val goal = GoalStore.deleteById(context, id)
+            ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
+        return "Goal hataya gaya: " +
+            PromptFence.strip(goal.title)
     }
 
     override suspend fun run(argsJson: String): String {

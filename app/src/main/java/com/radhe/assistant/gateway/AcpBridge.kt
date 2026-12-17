@@ -2,6 +2,7 @@ package com.radhe.assistant.gateway
 
 import android.content.Context
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.CancellationException
@@ -221,7 +222,7 @@ object AcpBridge {
         // JSON bankar jati thi. Kism pehle jaancho.
         val raw = params.opt("prompt")
         if (raw is String && raw.isNotBlank()) {
-            return raw.take(MAX_PROMPT_CHARS)
+            return BoundedRead.takeSafe(raw, MAX_PROMPT_CHARS)
         }
         val blocks = raw as? JSONArray ?: return ""
         val parts = mutableListOf<String>()
@@ -232,7 +233,9 @@ object AcpBridge {
                 if (text.isNotBlank()) parts.add(text)
             }
         }
-        return parts.joinToString("\n").take(MAX_PROMPT_CHARS)
+        return BoundedRead.takeSafe(
+            parts.joinToString("\n"), MAX_PROMPT_CHARS
+        )
     }
 
     private fun result(id: Any?, value: JSONObject): String =
