@@ -271,7 +271,17 @@ object ProactiveMessages {
         // message chat me hai hi. Is run me aur koi
         // pehle-message nahi jayega.
         val healedRow = proof.latestHealedRow(healedKinds)
-        if (healedRow != null && !silent && !recentChat) {
+        // Heal khabar sirf taaze message par (§346):
+        // ghanton purani line, ya uske baad user baat
+        // kar chuka ho, toh sirf nishan heal hoga —
+        // purani baat ki bell dobara nahi bajegi.
+        val healedFresh = healedRow != null &&
+            healedRow.createdAt in 1..now &&
+            now - healedRow.createdAt < 60L * 60_000L &&
+            lastChat <= healedRow.createdAt
+        if (healedRow != null && healedFresh &&
+            !silent && !recentChat
+        ) {
             notify(ctx, healedRow.content)
             return healedRow.content
         }
@@ -445,19 +455,16 @@ object ProactiveMessages {
                     }
                 }
             }
-            // Sabse pehla bacha, dohre mite — mitana fail
-            // ho toh agla run phir koshish karega.
-            for (extra in extras) {
-                try {
-                    app.sessions.deleteMessage(extra.id)
-                } catch (error: Throwable) {
-                    if (error is
-                        kotlinx.coroutines.CancellationException
-                    ) {
-                        throw error
-                    }
-                }
-            }
+            // Dohre text-milan par MITAYE nahi jate
+            // (§346): pehchan sirf text se hai, koi
+            // provenance nahi — aam baatcheet me Jenna
+            // wahi line bol de toh asal jawab mit
+            // sakta tha. Pehla saboot nishan heal +
+            // dohra rokne ke liye kaafi hai; dohra
+            // pehle-message bane toh woh chat me
+            // dikhega, par asal baat kabhi nahi mitegi.
+            @Suppress("UNUSED_EXPRESSION")
+            extras.size
             val atByKind = HashMap<String, Long>()
             for ((kind, row) in firstRowByKind) {
                 atByKind[kind] = row.createdAt
@@ -659,31 +666,21 @@ object ProactiveMessages {
             emptyList()
         }
 
-    /** Sabse pehla haal rakho, uske baad ke dohre mitao. */
+    /**
+     * Pehle dohre haal text-milan par mitaye jate the.
+     * §346 se band: pehchan sirf prefix/tukdon se hai,
+     * provenance nahi — aam jawab bhi mil sakta hai
+     * aur asal baat mit sakti thi. Nishan heal hi
+     * dohra rokega; purana dohra chat me rahega.
+     */
     private fun deleteExtraMorningBriefs(
         context: Context,
         briefs: List<com.radhe.assistant.memory.MessageEntity>
     ) {
-        if (briefs.size <= 1) return
-        try {
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                return
-            }
-            val app = AssistantApp.from(
-                context.applicationContext
-            )
-            runBlocking {
-                for (extra in briefs.drop(1)) {
-                    try {
-                        app.sessions.deleteMessage(extra.id)
-                    } catch (ignored: Throwable) {
-                    }
-                }
-            }
-        } catch (ignored: Throwable) {
-            // Mitana fail ho toh agli subah-jaanch phir
-            // koshish karegi; chat me galti nahi jayegi.
-        }
+        @Suppress("UNUSED_EXPRESSION")
+        briefs.size
+        @Suppress("UNUSED_EXPRESSION")
+        context
     }
 
     /**

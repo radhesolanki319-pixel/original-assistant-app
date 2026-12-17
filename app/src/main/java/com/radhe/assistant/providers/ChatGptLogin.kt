@@ -128,6 +128,14 @@ object ChatGptLogin {
     // me save logout ko paar na kar jaye.
     private val loginGeneration = AtomicLong(0)
     private val loginStateLock = Any()
+
+    // Callback ke baad wala network (token exchange +
+    // jaanch + model suchi) is Job se bandha hai —
+    // pehle koi Job tha hi nahi, cancel ke baad bhi
+    // callen ~4 minute tak chalti rehti thi aur
+    // loginRunning atka rehta tha (GoogleLogin wala
+    // jaal, §346).
+    @Volatile private var loginJob: Job? = null
     @Volatile private var loginServer: ServerSocket? = null
     @Volatile private var loginClientSocket: Socket? = null
 
@@ -237,6 +245,7 @@ object ChatGptLogin {
         synchronized(loginStateLock) {
             loginGeneration.incrementAndGet()
         }
+        try { loginJob?.cancel() } catch (ignored: Throwable) {}
         try { loginServer?.close() } catch (ignored: Throwable) {}
         try {
             loginClientSocket?.close()
@@ -477,7 +486,25 @@ object ChatGptLogin {
                         }
                         storedClientId
                     }
-                    val grant = runBlocking {
+                    // Token exchange + jaanch + model
+                    // suchi EK hi runBlocking me, Job
+                    // bandha hua — cancel asal me network
+                    // bhi kaatega. Job lagte hi peedhi
+                    // jaanch us khidki ko bhi band karti
+                    // hai jisme cancel Job lagne se pehle
+                    // aa gaya ho.
+                    val (grant, fetchedModel) = runBlocking {
+                        val job =
+                            currentCoroutineContext()[Job]
+                        loginJob = job
+                        try {
+                            if (generation !=
+                                loginGeneration.get()
+                            ) {
+                                throw CancellationException(
+                                    "login-cancelled"
+                                )
+                            }
                         val root = tokenPost(
                             "grant_type" to
                                 "authorization_code",
@@ -487,7 +514,7 @@ object ChatGptLogin {
                             "redirect_uri" to redirectUri,
                             "resource" to BASE_URL
                         )
-                        validateGrant(
+                        val validated = validateGrant(
                             root = root,
                             clientId = clientId,
                             nonce = nonce,
@@ -495,6 +522,14 @@ object ChatGptLogin {
                             requirePlanScope = true,
                             expectedSubject = ""
                         )
+                        validated to fetchFirstModel(
+                            validated.accessToken
+                        )
+                        } finally {
+                            if (loginJob === job) {
+                                loginJob = null
+                            }
+                        }
                     }
                     val refresh = grant.refreshToken
                     if (refresh.isNullOrBlank()) {
@@ -515,9 +550,8 @@ object ChatGptLogin {
                     // par /models ek baar atke toh chalta
                     // model khokar taiyaar naam lag jata
                     // tha, jo account par ho hi na.
-                    val model = runBlocking {
-                        fetchFirstModel(grant.accessToken)
-                    } ?: settings.chatGptModel().trim()
+                    val model = fetchedModel
+                        ?: settings.chatGptModel().trim()
                         .ifBlank { DEFAULT_MODEL }
                     // Save aur cancel ek hi taale me:
                     // cancel pehle aaya ho toh save nahi,

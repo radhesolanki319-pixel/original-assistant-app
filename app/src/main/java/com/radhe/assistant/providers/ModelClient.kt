@@ -1823,6 +1823,17 @@ internal fun scrubBareProviderKeys(text: String): String =
  * tool-natije tak ja sakta tha. Sirf lambi key
  * mit-ti hai, chhota aam shabd sandesh nahi bigadega.
  */
+internal fun scrubExactSecrets(
+    text: String,
+    secrets: List<String>
+): String {
+    var result = text
+    for (secret in secrets) {
+        result = scrubExactSecret(result, secret)
+    }
+    return result
+}
+
 internal fun scrubExactSecret(
     text: String,
     secret: String

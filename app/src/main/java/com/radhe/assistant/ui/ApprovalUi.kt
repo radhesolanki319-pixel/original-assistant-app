@@ -45,17 +45,32 @@ class ApprovalUi(private val activity: Activity) {
     // me atka dabba peeche wali screen par khul sakta tha.
     @Volatile private var attached = false
 
-    private val handler: suspend (String, String) -> Boolean =
-        { title, detail -> ask(title, detail) }
+    // Peedhi (generation): har attach/detach par badhti
+    // hai aur handler har attach par NAYA banta hai.
+    // Pehle handler ek hi lambda tha — kataar me atka
+    // request screen peeche jaakar wapas aane ke baad
+    // bhi wahi handler dekh kar purane context me dabba
+    // khol deta tha. Ab peedhi badli toh kataar wala
+    // request identity jaanch par hi ruk jata hai, aur
+    // dabba khulne se theek pehle peedhi phir jaanchi
+    // jati hai.
+    @Volatile private var generation = 0L
+    private var handler:
+        (suspend (String, String) -> Boolean)? = null
+    private var askHandler:
+        (suspend (String, List<String>, Boolean) -> String?)? =
+        null
 
-    private val askHandler:
-        suspend (String, List<String>, Boolean) -> String? =
+    private fun newAskHandler(
+        gen: Long
+    ): suspend (String, List<String>, Boolean) -> String? =
         { question, options, multi ->
             // Chat wala raasta bhi wahi jaanch: kataar me
             // atka sawaal screen peeche jaane / tala lagne
             // ke baad card bankar na khule (dabbe wale
             // raaste me yeh jaanch pehle se thi, yaha nahi).
-            if (!attached || AppLock.isLocked(activity) ||
+            if (!attached || gen != generation ||
+                AppLock.isLocked(activity) ||
                 activity.isFinishing || activity.isDestroyed
             ) {
                 null
@@ -72,7 +87,7 @@ class ApprovalUi(private val activity: Activity) {
                 // se seedha (inline) chalta hai, beech me
                 // onPause ghus hi nahi sakta.
                 withContext(Dispatchers.Main) {
-                    if (!attached ||
+                    if (!attached || gen != generation ||
                         AppLock.isLocked(activity) ||
                         activity.isFinishing ||
                         activity.isDestroyed
@@ -84,7 +99,7 @@ class ApprovalUi(private val activity: Activity) {
                     }
                 }
             } else {
-                askChoice(question, options, multi)
+                askChoice(question, options, multi, gen)
             }
         }
 
@@ -101,15 +116,23 @@ class ApprovalUi(private val activity: Activity) {
             return
         }
         attached = true
+        generation++
+        val gen = generation
+        val newHandler: suspend (String, String) -> Boolean =
+            { title, detail -> ask(title, detail, gen) }
+        val newAsk = newAskHandler(gen)
+        handler = newHandler
+        askHandler = newAsk
         try {
-            ApprovalGate.handler = handler
-            AskUserGate.handler = askHandler
+            ApprovalGate.handler = newHandler
+            AskUserGate.handler = newAsk
         } catch (ignored: Throwable) {
         }
     }
 
     fun detach() {
         attached = false
+        generation++
         try {
             val cancels = synchronized(activeCancels) {
                 activeCancels.toList().also { activeCancels.clear() }
@@ -137,9 +160,11 @@ class ApprovalUi(private val activity: Activity) {
     private suspend fun askChoice(
         question: String,
         options: List<String>,
-        multiSelect: Boolean = false
+        multiSelect: Boolean = false,
+        gen: Long = generation
     ): String? = withContext(Dispatchers.Main) {
-        if (!attached || AppLock.isLocked(activity) ||
+        if (!attached || gen != generation ||
+            AppLock.isLocked(activity) ||
             activity.isFinishing ||
             activity.isDestroyed
         ) {
@@ -199,9 +224,12 @@ class ApprovalUi(private val activity: Activity) {
      * karna bhi na hai — chuppi haan kabhi nahi. Samay-seema
      * ApprovalGate me hai; turn ruke toh dabba band ho jata hai.
      */
-    private suspend fun ask(title: String, detail: String): Boolean =
+    private suspend fun ask(
+        title: String, detail: String, gen: Long
+    ): Boolean =
         withContext(Dispatchers.Main) {
-            if (!attached || AppLock.isLocked(activity) ||
+            if (!attached || gen != generation ||
+                AppLock.isLocked(activity) ||
             activity.isFinishing ||
                 activity.isDestroyed
             ) {
@@ -233,6 +261,34 @@ class ApprovalUi(private val activity: Activity) {
             activeCancels.add(cancel)
             try {
                 dialog.show()
+                // Tap-through jaal: dabba achanak khule
+                // ya kataar wala dabba pehle wale ki
+                // jagah khule toh neeche wali screen ka
+                // tap / double-tap seedha "Yes" par na
+                // pade — haan wala button kuch pal band.
+                // Upar koi aur window ho (obscured) toh
+                // tap bhi nahi lagega.
+                try {
+                    dialog.window?.decorView
+                        ?.filterTouchesWhenObscured = true
+                    val yes = dialog.getButton(
+                        android.content.DialogInterface
+                            .BUTTON_POSITIVE
+                    )
+                    yes?.isEnabled = false
+                    yes?.postDelayed({
+                        try {
+                            if (dialog.isShowing &&
+                                attached &&
+                                gen == generation
+                            ) {
+                                yes.isEnabled = true
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                    }, 800L)
+                } catch (ignored: Throwable) {
+                }
                 answer.await()
             } finally {
                 activeCancels.remove(cancel)

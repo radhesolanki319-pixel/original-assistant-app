@@ -132,7 +132,11 @@ class GeminiClient(
             )
         }
 
-        executeStream(request, model, onDelta = onDelta)
+        executeStream(
+            request, model,
+            secrets = listOf(apiKey),
+            onDelta = onDelta
+        )
         }
     }
 
@@ -242,7 +246,10 @@ class GeminiClient(
                 // adrishya hissa saaf.
                 gate.resetHeld()
                 val result = executeStream(
-                    request, cleanModel, refreshToken
+                    request, cleanModel, refreshToken,
+                    secrets = listOf(
+                        accessToken, refreshToken
+                    )
                 ) { piece -> gate.accept(piece) }
                 gate.finish()
                 return result
@@ -309,6 +316,7 @@ class GeminiClient(
         request: Request,
         model: String,
         refreshToken: String? = null,
+        secrets: List<String> = emptyList(),
         onDelta: (String) -> Unit
     ): ChatResult {
         val call = http.newCall(request)
@@ -344,7 +352,14 @@ class GeminiClient(
                     } catch (ignored: Throwable) {
                         ""
                     }
-                    val preview = rawPreview.take(4_000)
+                    // Asal key/token galti ke shabdon me
+                    // ghum kar aaye toh kataav se PEHLE
+                    // mitao (§346) — kataav ke baad
+                    // aadha rahasya aakar-jaal se bach
+                    // sakta tha.
+                    val preview = scrubExactSecrets(
+                        rawPreview, secrets
+                    ).take(4_000)
                     // Error body me usageMetadata ho toh
                     // khate me rakho — sirf ank niklte
                     // hain, galti ka sandesh waisa hi.
@@ -400,13 +415,23 @@ class GeminiClient(
             call.cancel()
             throw error
         } catch (error: ModelCallException) {
+            // Beech-stream galti bhi wahi jaal:
+            // sandesh me asal rahasya ho toh mita
+            // kar naya sandesh, warna waisa hi.
+            val message = error.message ?: ""
+            val clean = scrubExactSecrets(message, secrets)
+            if (clean != message) {
+                throw ModelCallException(clean)
+            }
             throw error
         } catch (error: IOException) {
             // Cancel par call band hoti hai aur IOException aata
             // hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
             throw ModelCallException(
-                "Network galti: " + cleanNetworkError(error)
+                "Network galti: " + scrubExactSecrets(
+                    cleanNetworkError(error), secrets
+                )
             )
         } finally {
             usage.recordOnce()

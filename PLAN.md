@@ -17137,3 +17137,57 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §346 Approval peedhi, cron khabar, proactive mitana band, ChatGPT cancel/scrub (2026-12-18 raat, 03:33 run)
+
+Do-agent audit (§345 ke bache jaal; design/boli/
+persona achhuta) ke pakke jaal band:
+
+- **Approval peedhi-pin + tap-through:** handler har
+  attach par naya banta hai, peedhi har attach/detach
+  par badhti hai — kataar wala request screen peeche
+  jaakar wapas aane ke baad purane context me dabba
+  nahi kholega (ask_user bhi wahi). "Yes" button
+  khulne ke 800ms band (achanak/double tap se haan
+  nahi), obscured tap bhi band.
+- **Cron der + mari baari ki khabar:** daawa par asal
+  due samay bachta hai; 30 minute se zyada der /
+  chhooti baariyan agent ko note me sach bolne ko
+  milti hain. Daawa nishan (claimedFor/claimAt)
+  natije par saaf hota hai; beech me process mare
+  toh scheduleAll 12 minute baad ek baar khabar
+  dekar nishan saaf karta hai — dobara chalata
+  nahi (asar dohra na ho).
+- **Proactive text-milan par mitana band:** pehchan
+  sirf text se thi, provenance nahi — aam jawab
+  wahi line ho toh mit sakta tha. Ab pehle-message
+  aur subah-haal dohre kabhi text par nahi mitte;
+  nishan heal hi dohra rokega. Heal bell sirf
+  taaze (1 ghante ke andar, uske baad user ki chat
+  na hui ho) message par.
+- **ChatGPT login cancel asal:** callback ke baad
+  token exchange + jaanch + model suchi ek hi
+  Job-bandhe runBlocking me — cancel network bhi
+  kaat-ta hai, loginRunning ~4 minute nahi atkega
+  (GoogleLogin wala jaal).
+- **Gemini/ChatGPT exact-secret scrub:** asal key/
+  access+refresh token galti-preview me kataav se
+  pehle, beech-stream galti aur network galti me
+  bhi mit-te hain (OpenAI/Anthropic wala jaal;
+  aakar-jaal har key roop nahi pakadta tha).
+
+Jaanch: saari 105 Kotlin file standalone compiler
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, error 0, sirf purani
+warnings. git diff --check saaf. Local commit,
+push/APK nahi — §337–§346 agle ek-saath build me
+jayenge, v187 proof pehle.
+Bache jaal (audit se): ScreenVision start/stop
+daud + idle auto-stop + consent samay-seema,
+ChatGptLogin executeJson secret scrub, proactive
+khoj khidki (50-match) tareekh-seema.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

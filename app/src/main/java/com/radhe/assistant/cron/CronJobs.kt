@@ -54,7 +54,16 @@ data class CronJob(
     val lastRunAt: Long = 0L,
     val lastResult: String = "",
     val enabled: Boolean = true,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    // Daawa (claim) nishan: worker baari pakde toh
+    // asal due samay + daawa samay yaha likhta hai,
+    // natija likhne par saaf hota hai. Beech me
+    // process mare toh scheduleAll isse pehchan kar
+    // khabar dega — baari chup-chaap gayab nahi
+    // hogi (§346). Dobara chalana nahi hai: tool
+    // asar aadha ho chuka ho sakta hai.
+    val claimedFor: Long = 0L,
+    val claimAt: Long = 0L
 )
 
 /** Jobs ki file — app ke apne folder me, har kaam jaal me. */
@@ -138,7 +147,9 @@ class CronStore(context: Context) {
                         lastRunAt = o.optLong("lastRunAt"),
                         lastResult = BoundedRead.takeSafe(o.optString("lastResult"), 2_000),
                         enabled = o.optBoolean("enabled", true),
-                        createdAt = o.optLong("createdAt")
+                        createdAt = o.optLong("createdAt"),
+                        claimedFor = o.optLong("claimedFor"),
+                        claimAt = o.optLong("claimAt")
                     )
                 } catch (ignored: Throwable) {
                     null
@@ -367,6 +378,8 @@ class CronStore(context: Context) {
                     )
                         .put("enabled", job.enabled)
                         .put("createdAt", job.createdAt)
+                        .put("claimedFor", job.claimedFor)
+                        .put("claimAt", job.claimAt)
                 )
             }
             // Likhne se thik pehle dobara jaanch: raasta
@@ -966,6 +979,56 @@ object CronScheduler {
             }
             var enabled = 0
             var ok = 0
+            // Daawa hua par natija nahi aur samay beet
+            // gaya = baari beech me mari. Ek baar khabar
+            // do, nishan saaf karo, dobara mat chalao.
+            // Taaza daawa (worker abhi chal raha ho
+            // sakta hai, 12 minute seema) chhua nahi.
+            val claimNowMs = System.currentTimeMillis()
+            for (job in jobs) {
+                if (job.claimAt > 0L &&
+                    claimNowMs - job.claimAt >
+                    12L * 60_000L
+                ) {
+                    val cleared = store.updateIfPresent(
+                        job.id
+                    ) { current ->
+                        if (current.claimAt == job.claimAt) {
+                            current.copy(
+                                claimedFor = 0L,
+                                claimAt = 0L,
+                                lastResult =
+                                    "Pichhli baari beech me " +
+                                    "ruk gayi — pura hua ya " +
+                                    "nahi, pakka nahi."
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                    if (cleared != null &&
+                        cleared.claimAt == 0L
+                    ) {
+                        try {
+                            com.radhe.assistant.core
+                                .NewsStore.add(
+                                    context, "⏰",
+                                    SecretGuard.scrub(
+                                        job.title
+                                    ),
+                                    "Samay wala kaam beech " +
+                                        "me ruk gaya tha — " +
+                                        "pura hua ya nahi, " +
+                                        "pakka nahi. Dobara " +
+                                        "nahi chalaya, taaki " +
+                                        "asar dohra na ho.",
+                                    "main"
+                                )
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }
+            }
             for (job in jobs) {
                 if (!job.enabled) continue
                 // Samay nikal gaya ho (phone band tha) toh jald
@@ -1062,7 +1125,9 @@ class CronWorker(
         // jayegi. Keemat imaandar hai: beech me process mare
         // toh woh baari chhoot sakti hai, dohari nahi chalegi.
         val claimNow = System.currentTimeMillis()
+        var scheduledFor = 0L
         val job = store.updateIfPresent(jobId) { current ->
+            scheduledFor = current.nextRunAt
             when {
                 !current.enabled -> null
                 // Samay abhi aaya nahi (ya pehli koshish daawa
@@ -1080,10 +1145,16 @@ class CronWorker(
                     current.copy(
                         nextRunAt = nextGridAfter(
                             current.nextRunAt, step, claimNow
-                        )
+                        ),
+                        claimedFor = current.nextRunAt,
+                        claimAt = claimNow
                     )
                 }
-                else -> current.copy(enabled = false)
+                else -> current.copy(
+                    enabled = false,
+                    claimedFor = current.nextRunAt,
+                    claimAt = claimNow
+                )
             }
         }
         if (job == null) {
@@ -1133,9 +1204,40 @@ class CronWorker(
         var agentSavedAnswer = false
         try {
             val app = AssistantApp.from(applicationContext)
+            // Der ki khabar (§346): phone band/doze ke
+            // baad kaam der se chale toh agent ko sach
+            // pata ho — purana kaam taaza samajh kar
+            // jawab na de. 30 minute se zyada deri ya
+            // chhooti baariyan hon tabhi note judta hai.
+            val lateMs = claimNow - scheduledFor
+            val missed = if (job.intervalMinutes > 0L &&
+                scheduledFor > 0L
+            ) {
+                (lateMs / (job.intervalMinutes * 60_000L))
+                    .coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val lateNote = if (scheduledFor > 0L &&
+                lateMs > 30L * 60_000L
+            ) {
+                "(Note: yeh kaam apne samay se " +
+                    "${lateMs / 60_000L} minute der se " +
+                    "chal raha hai" +
+                    (if (missed > 0L) {
+                        ", beech ki $missed baari chhoot " +
+                            "gayi"
+                    } else {
+                        ""
+                    }) +
+                    " — natije me yeh sach saaf bolo.)\n"
+            } else {
+                ""
+            }
             val answer = withTimeoutOrNull(TURN_TIMEOUT_MS) {
                 app.agent.reply(
                     "[Samay wala kaam: ${job.title}] ${job.prompt}\n" +
+                        lateNote +
                         "(Yeh kaam peeche chal raha hai; anumati wala " +
                         "khatarnak tool nahi chalega. Natija saaf, " +
                         "chhota rakho.)",
@@ -1214,7 +1316,8 @@ class CronWorker(
             val updated = store.updateIfPresent(jobId) { current ->
                 when {
                     !current.enabled -> current.copy(
-                        lastRunAt = now, lastResult = resultText
+                        lastRunAt = now, lastResult = resultText,
+                        claimedFor = 0L, claimAt = 0L
                     )
                     current.intervalMinutes > 0L -> {
                         // Agla samay claim ne grid par rakha
@@ -1241,7 +1344,8 @@ class CronWorker(
                         current.copy(
                             lastRunAt = now,
                             lastResult = resultText,
-                            nextRunAt = next
+                            nextRunAt = next,
+                            claimedFor = 0L, claimAt = 0L
                         )
                     }
                     // Ek-baar wala: daave ne use band kiya
@@ -1258,7 +1362,8 @@ class CronWorker(
                     // hai toh chalu aur usi ka samay bachega.
                     else -> current.copy(
                         lastRunAt = now,
-                        lastResult = resultText
+                        lastResult = resultText,
+                        claimedFor = 0L, claimAt = 0L
                     )
                 }
             }
