@@ -3407,6 +3407,12 @@ class JennaActivity : Activity() {
                                     } else {
                                         val fresh = settings
                                             .rotateMuseToken()
+                                        // Purani chaabi ka chalta
+                                        // kaam bhi turant ruke.
+                                        com.radhe.assistant
+                                            .gateway
+                                            .MuseDoorServer
+                                            .revokeInFlight()
                                         com.radhe.assistant
                                             .gateway
                                             .MuseRelayClient

@@ -16468,3 +16468,20 @@ jodna (§328). (2) Jenna ke andar Gemini key/Google
 login. (3) darwaze ki nayi chaabi (purani chat me
 gayi thi) — dabbe ke "Chaabi" button se. 'Sab
 chalta hai' phone proof se pehle nahi kehna.
+
+## §330 Build 185 (2026-12-17)
+
+Music play sudhaar (§327) + meme sticker pack (§328,
+sticker-door-v184 se joda) + darwaza/relay jaal
+(uncommitted kaam jaanch kar joda: sahi chaabi par rok
+nahi, ek-saath kaam seema, /muse/screen raasta
+Accessibility seva se, relay imaandar haalat, der wali
+maang par kaam shuru nahi, bada jawab saaf galti,
+jawab bhejne ki 3 koshish, relay kamra seema/safai)
+ek hi build me — user ko do baar install na karna pade.
+Version 185 / 0.185.0. Debug mohar (v180–v184 wali
+hi, purane ke upar chadh jayega, chat bachegi).
+Jaanch: 105 Kotlin file standalone kotlinc exit 0,
+1225 class. Phone proof baki: band haalat se Lark
+playlist play, sticker chat/WhatsApp pack, screen
+raasta.

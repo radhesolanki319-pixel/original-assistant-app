@@ -62,6 +62,19 @@ object MuseRelayClient {
     private var generation = 0L
     private var thread: Thread? = null
 
+    // Maang id -> taiyaar jawab payload (null = kaam
+    // chal raha hai). Relay poll-jawab kho jane par
+    // maang dobara bhej sakta hai (ack na mile toh);
+    // yahi suchi dohra kaam rok ti hai — chal raha ho
+    // toh sirf ack dobara, jawab taiyaar ho toh wahi
+    // jawab dobara. Seema 64, purana apne aap hatta.
+    private val seen =
+        object : LinkedHashMap<String, ByteArray?>() {
+            override fun removeEldestEntry(
+                eldest: Map.Entry<String, ByteArray?>
+            ): Boolean = size > 64
+        }
+
     /** Settings ke hisaab se chalu/band rakho (idempotent). */
     fun refresh(context: Context) {
         val enabled = try {
@@ -173,7 +186,7 @@ object MuseRelayClient {
      * hai, isliye timeout lamba rakha hai.
      */
     private fun poll(base: String, token: String): JSONObject? {
-        val conn = open("$base/door/poll", token)
+        val conn = open("$base/door/poll", token, ack = true)
         conn.readTimeout = 90_000
         try {
             conn.outputStream.use { it.write(ByteArray(0)) }
@@ -217,6 +230,24 @@ object MuseRelayClient {
     ) {
         val id = request.optString("id")
         if (id.isBlank()) return
+        // Dohra aayi maang: kaam dobara kabhi nahi.
+        val duplicate: Boolean
+        val cached: ByteArray?
+        synchronized(seen) {
+            duplicate = seen.containsKey(id)
+            cached = seen[id]
+            if (!duplicate) seen[id] = null
+        }
+        if (duplicate) {
+            ack(base, token, id)
+            if (cached != null) sendReply(base, token, cached)
+            return
+        }
+        // Kaam shuru karne se pehle ack — relay ko pata
+        // chale maang mil gayi, dobara na bheje. Ack
+        // kho bhi jaye toh upar wali suchi dohra kaam
+        // rok ti hai.
+        ack(base, token, id)
         // Muse ka intezaar khatam ho chuka ho toh kaam
         // shuru hi mat karo — warna Muse ko "fail"
         // milne ke baad bhi side-effect ho jata tha aur
@@ -256,6 +287,35 @@ object MuseRelayClient {
             .put("body", safeJson)
             .toString()
             .toByteArray(StandardCharsets.UTF_8)
+        synchronized(seen) { seen[id] = payload }
+        sendReply(base, token, payload)
+    }
+
+    /** Maang mil gayi — relay dobara na bheje. Best-effort. */
+    private fun ack(base: String, token: String, id: String) {
+        try {
+            val conn = open("$base/door/ack", token)
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 10_000
+            try {
+                val body = JSONObject().put("id", id).toString()
+                    .toByteArray(StandardCharsets.UTF_8)
+                conn.outputStream.use { it.write(body) }
+                conn.responseCode
+            } finally {
+                conn.disconnect()
+            }
+        } catch (ignored: Throwable) {
+            // Purana relay ack nahi jaanta (404) ya
+            // network atka — dohra-rok suchi sambhalegi.
+        }
+    }
+
+    private fun sendReply(
+        base: String,
+        token: String,
+        payload: ByteArray
+    ) {
         // Jawab bhejna fail ho toh 3 koshish — kaam
         // phone par ho chuka hota hai, jawab kho jaye
         // toh Muse dobara bhejegi aur kaam do baar
@@ -285,12 +345,21 @@ object MuseRelayClient {
         }
     }
 
-    private fun open(url: String, token: String): HttpURLConnection {
+    private fun open(
+        url: String,
+        token: String,
+        ack: Boolean = false
+    ): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.connectTimeout = 20_000
         conn.setRequestProperty("Authorization", "Bearer $token")
+        // Relay ko batao: yeh Jenna ack bhejti hai,
+        // ack na mile toh maang dobara bhej sakte ho.
+        // Purani Jenna yeh nahi bhejti, uske liye
+        // dobara bhejna band rehta hai.
+        if (ack) conn.setRequestProperty("X-Door-Ack", "1")
         conn.setRequestProperty(
             "Content-Type", "application/json; charset=utf-8"
         )

@@ -14,6 +14,9 @@ import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.service.MusicListenerService
 import com.radhe.assistant.tools.MusicControlTool
 import com.radhe.assistant.tools.OpenAppTool
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -71,6 +74,19 @@ object MuseDoorServer {
 
     @Volatile
     private var generation = 0L
+
+    // Darwaza band / chaabi badlav par badhta hai.
+    // Chalta lamba kaam (message turn) isse dekh kar
+    // turant rukta hai — pehle band karne ke baad bhi
+    // purani chaabi wala kaam pura ho jata tha.
+    @Volatile
+    private var doorEpoch = 0L
+
+    /** Chalte darwaza-kaam turant roko (band/chaabi badlav). */
+    fun revokeInFlight() {
+        doorEpoch++
+    }
+
     private var serverSocket: ServerSocket? = null
     private var serverThread: Thread? = null
 
@@ -210,6 +226,7 @@ object MuseDoorServer {
     }
 
     fun stop() {
+        revokeInFlight()
         val socket: ServerSocket?
         val thread: Thread?
         synchronized(this) {
@@ -485,6 +502,7 @@ object MuseDoorServer {
             return 401 to errorJson("Chaabi galat ya gayab hai.")
         }
         synchronized(authFails) { authFails.remove(remoteKey) }
+        val epoch = doorEpoch
         // Ek saath kaam ki seema: relay raasta socket
         // wale 8 slots ko bypass karta tha, har maang
         // naya thread banati thi. Message ek hi chale
@@ -500,8 +518,16 @@ object MuseDoorServer {
             )
         }
         try {
+            // Auth aur kaam ke beech darwaza band/chaabi
+            // badal gayi ho toh kaam shuru hi na ho.
+            if (epoch != doorEpoch) {
+                return 403 to errorJson(
+                    "Darwaza band ho gaya ya chaabi badal gayi."
+                )
+            }
             return dispatchAuthed(
-                context, method, path, query, body, remoteKey
+                context, method, path, query, body, remoteKey,
+                epoch
             )
         } finally {
             gate.release()
@@ -514,7 +540,8 @@ object MuseDoorServer {
         path: String,
         query: String,
         body: String,
-        remoteKey: String
+        remoteKey: String,
+        epoch: Long
     ): Pair<Int, String> {
         return when {
             // /status aur / bhi wahi haalat — Muse
@@ -536,7 +563,8 @@ object MuseDoorServer {
             method == "GET" && path == "/muse/file" ->
                 200 to fileRead(query).toString()
             method == "POST" && path == "/muse/message" ->
-                200 to message(context, body, remoteKey).toString()
+                200 to message(context, body, remoteKey, epoch)
+                    .toString()
             method == "POST" && path == "/muse/screen" ->
                 200 to screen(body).toString()
             else -> 404 to errorJson(
@@ -897,7 +925,8 @@ object MuseDoorServer {
     private fun message(
         context: Context,
         body: String,
-        remoteKey: String
+        remoteKey: String,
+        epoch: Long
     ): JSONObject {
         val text = try {
             JSONObject(body).optString("text").trim()
@@ -910,6 +939,7 @@ object MuseDoorServer {
         }
         val app = AssistantApp.from(context)
         var kata = false
+        var revoked = false
         val answer = try {
             // Relay par Muse ka intezaar 280s hai —
             // usse lamba turn jawab kho deta tha aur
@@ -922,16 +952,35 @@ object MuseDoorServer {
             }
             runBlocking {
                 withTimeoutOrNull(seemaMs) {
-                    // storedLabel lazmi: Muse ki hidayat
-                    // user ke bulbule bankar chat me na
-                    // ghuse, sirf chhota note bache
-                    // (cron/Telegram wala hi niyam).
-                    app.agent.reply(
-                        text.take(32_000),
-                        background = true,
-                        storedLabel = "🔌 Muse Connection se: " +
-                            text.take(80)
-                    ) { }
+                    coroutineScope {
+                        // storedLabel lazmi: Muse ki
+                        // hidayat user ke bulbule bankar
+                        // chat me na ghuse, sirf chhota
+                        // note bache (cron/Telegram wala
+                        // hi niyam).
+                        val turn = async {
+                            app.agent.reply(
+                                text.take(32_000),
+                                background = true,
+                                storedLabel =
+                                    "🔌 Muse Connection se: " +
+                                        text.take(80)
+                            ) { }
+                        }
+                        // Darwaza band / chaabi badlav
+                        // beech me ho toh turn turant
+                        // kata — purani chaabi ka kaam
+                        // band darwaze ke baad pura na ho.
+                        while (!turn.isCompleted) {
+                            if (epoch != doorEpoch) {
+                                revoked = true
+                                turn.cancel()
+                                break
+                            }
+                            delay(400L)
+                        }
+                        if (revoked) null else turn.await()
+                    }
                 }
             }
         } catch (error: kotlinx.coroutines.CancellationException) {
@@ -947,11 +996,16 @@ object MuseDoorServer {
             JSONObject().put("ok", false)
                 .put(
                     "error",
-                    if (kata) {
-                        "Chat chal rahi thi, isliye yeh " +
-                            "kaam kata — thodi der baad " +
-                            "phir bhejo."
-                    } else {
+                    when {
+                        revoked ->
+                            "Darwaza band ho gaya ya " +
+                                "chaabi badal gayi, kaam " +
+                                "beech me rok diya."
+                        kata ->
+                            "Chat chal rahi thi, isliye " +
+                                "yeh kaam kata — thodi der " +
+                                "baad phir bhejo."
+                        else ->
                         "Jenna ka jawab samay par nahi aaya."
                     }
                 )
