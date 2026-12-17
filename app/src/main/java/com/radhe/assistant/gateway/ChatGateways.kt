@@ -427,9 +427,7 @@ object DiscordGateway {
         if (owner.isBlank()) {
             // Rok per-sender hai (PairingGuard, Telegram
             // wala hi niyam): ajnabi ki galat koshishon se
-            // malik ka darwaza band nahi hoga. Purani
-            // global rok sirf saaf karne ke liye best-
-            // effort, uska natija sahi code nahi rokega.
+            // malik ka darwaza band nahi hoga.
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
                 PairingGuard.tryPair(
@@ -442,10 +440,6 @@ object DiscordGateway {
                 settings.discordChannelId == channel &&
                 settings.discordPairCode() == code
             ) {
-                try {
-                    settings.tryDiscordPair(code)
-                } catch (ignored: Throwable) {
-                }
                 settings.discordOwnerId = authorId
                 settings.rotateDiscordPairCode()
                 send(context, http, token, channel,
@@ -907,9 +901,7 @@ object SlackGateway {
         if (owner.isBlank()) {
             // Rok per-sender hai (PairingGuard, Telegram
             // wala hi niyam): ajnabi ki galat koshishon se
-            // malik ka darwaza band nahi hoga. Purani
-            // global rok sirf saaf karne ke liye best-
-            // effort, uska natija sahi code nahi rokega.
+            // malik ka darwaza band nahi hoga.
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
                 PairingGuard.tryPair(
@@ -920,10 +912,6 @@ object SlackGateway {
                 settings.slackChannelId == channel &&
                 settings.slackPairCode() == code
             ) {
-                try {
-                    settings.trySlackPair(code)
-                } catch (ignored: Throwable) {
-                }
                 settings.slackOwnerId = userId
                 settings.rotateSlackPairCode()
                 send(context, http, token, channel,

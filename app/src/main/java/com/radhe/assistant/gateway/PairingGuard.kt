@@ -13,14 +13,12 @@ import java.security.MessageDigest
  * ginati, sthir-samay code tulna aur pakki (commit)
  * storage sambhalta hai.
  *
- * Purani global rok (SettingsStore.tryPair) ab galat
- * koshishon par bulayi hi nahi jati: galat code yahi ruk
- * jata hai, isliye ajnabi ki galtiyaan malik ka darwaza
- * band nahi kar sakti. Sahi code par bulane wala purani
- * rok ko best-effort saaf karne ke liye tryPair bula sakta
- * hai, par uska natija pairing nahi rokega — warna purani
- * global rok (update se pehle lagi hui) sahi code par bhi
- * malik ko roke rakhti, wahi griefing wapas aa jata.
+ * Purani global rok (SettingsStore wali) hata di gayi
+ * hai: galat code yahi ruk jata hai, isliye ajnabi ki
+ * galtiyaan malik ka darwaza band nahi kar sakti, aur
+ * update se pehle lagi purani rok bhi sahi code par
+ * malik ko nahi rokegi — uski bachi kunji code badalne
+ * par SettingsStore saaf kar deta hai.
  * Code ki tulna yaha usi tijori wale code se hoti hai jo
  * Settings me dikhta hai; koi naya rahasya nahi banta aur
  * code kahin likha/log nahi hota.

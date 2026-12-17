@@ -148,6 +148,30 @@ object SmartMemoryBackup {
         val messageCount: Int
     )
 
+    // Chat ki kachchi katarein, ek-pal snapshot se.
+    // Scrub abhi nahi hua hai — yeh RAM ke bahar
+    // kabhi nahi jati, buildChatExport scrub karke
+    // hi JSON/timeline banata hai.
+    private class RawChatMessage(
+        val role: String,
+        val content: String,
+        val createdAt: Long
+    )
+
+    private class RawChatSession(
+        val id: Long,
+        val title: String,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val messages: MutableList<RawChatMessage> =
+            ArrayList()
+    )
+
+    private class RawChat(
+        val sessions: List<RawChatSession>,
+        val truncated: Boolean
+    )
+
     // --------------------------------------------------
     // Auto-snapshot (har ~30 minute, turn ke baad)
     // --------------------------------------------------
@@ -273,21 +297,43 @@ object SmartMemoryBackup {
         // taale me seedha zip me jayega (hissa apne
         // andar sangat, hisso ke beech pal-mix reh
         // sakta hai — bade backup ki imaandar seema).
-        // Chat DB aur uska export taalo ke bahar hai:
-        // uska koi store-taala hai hi nahi, aur lamba
-        // export saare taale pakde rakhta toh chat
-        // ki likhai atak jati. Safe settings sasti
-        // hai, woh tasveer ke saath hi band hai.
-        val snapshot = captureSnapshot(
-            context, filesDir, filesDirCanonical
+        // Chat bhi usi pal ki tasveer me hai, par
+        // taalo ke andar sirf kachchi katarein RAM
+        // me aati hain (ek hi SELECT — captureChat-
+        // Snapshot dekho); scrub/JSON/timeline wala
+        // lamba kaam taale khulne ke baad hota hai,
+        // isliye chat ki likhai lambi der nahi
+        // atkegi. Store-hisse taalo me band hain
+        // aur chat ka pal usi khidki ke andar ka
+        // hai, isliye dono ka pal ek hi hai. Safe
+        // settings sasti hai, woh tasveer ke saath
+        // hi band hai. Tasveer seema se badi nikle
+        // toh chat kachchi katarein taalo ke bahar
+        // aayengi (chat apne andar ek-pal ki phir
+        // bhi hai, hisso ke beech pal-mix wali
+        // bade backup ki imaandar seema waisi hi).
+        var snapshot: DriveSnapshot? = null
+        var rawChat: RawChat? = null
+        try {
+            withAllStoreLocks(context) {
+                snapshot = captureSnapshotLocked(
+                    context, filesDir, filesDirCanonical
+                )
+                rawChat = captureChatSnapshot(context)
+            }
+        } catch (ignored: SnapshotTooBig) {
+            snapshot = null
+        }
+        val chat = buildChatExport(
+            rawChat ?: captureChatSnapshot(context)
         )
-        val chat = exportChatsFromDb(context)
-        val seen = snapshot?.seen ?: HashSet()
+        val snap = snapshot
+        val seen = snap?.seen ?: HashSet()
         val visitedDirs = HashSet<String>()
         ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
             val buffer = ByteArray(16 * 1024)
-            if (snapshot != null) {
-                for ((rel, bytes) in snapshot.entries) {
+            if (snap != null) {
+                for ((rel, bytes) in snap.entries) {
                     zip.putNextEntry(ZipEntry(rel))
                     zip.write(bytes)
                     zip.closeEntry()
@@ -307,7 +353,7 @@ object SmartMemoryBackup {
             }
             addBytesIfMissing(
                 zip, seen, "settings_safe.json",
-                snapshot?.settingsBytes
+                snap?.settingsBytes
                     ?: exportSafeSettingsJson(context)
             )
             addBytesIfMissing(
@@ -359,70 +405,67 @@ object SmartMemoryBackup {
     )
 
     /**
-     * Saare store-hisso ki ek-pal tasveer: saare
-     * taale ek saath, pakke kram me (BackupTools
-     * withAllStoreLocks wala hi kram — workspace
+     * Saare store-hisso ki ek-pal tasveer.
+     * Bulane wala saare taale (withAllStoreLocks,
+     * BackupTools wala pakka kram — workspace
      * checkpoint se pehle, patch/rollback ka bhi
      * yahi kram hai; baaki store ek dusre ke taale
      * ke andar kabhi nahi ghuste, isliye is kram se
-     * deadlock ka raasta nahi banta). Taale sirf
-     * bytes padhne tak band hain; zip banana,
-     * chat export aur mirror taalo ke bahar hai,
-     * isliye chat ki likhai lambi der nahi atkegi.
-     * Kul bytes [MAX_SNAPSHOT_BYTES] se zyada hon
-     * toh null — bulane wala har hisse ko uske
-     * apne taale me seedha zip me dalega.
+     * deadlock ka raasta nahi banta) pakde hue hai
+     * aur usi khidki me chat ki kachchi katarein
+     * bhi leta hai, taaki chat ka pal bhi wahi ho.
+     * Taale sirf bytes/katarein padhne tak band
+     * hain; zip banana, chat scrub/JSON aur mirror
+     * taalo ke bahar hai, isliye chat ki likhai
+     * lambi der nahi atkegi. Kul bytes
+     * [MAX_SNAPSHOT_BYTES] se zyada hon toh
+     * [SnapshotTooBig] — bulane wala har hisse ko
+     * uske apne taale me seedha zip me dalega.
      */
-    private fun captureSnapshot(
+    private fun captureSnapshotLocked(
         context: Context,
         filesDir: File,
         filesDirCanonical: File
-    ): DriveSnapshot? {
+    ): DriveSnapshot {
         val entries = ArrayList<Pair<String, ByteArray>>()
         val seen = HashSet<String>()
         val visitedDirs = HashSet<String>()
         var totalBytes = 0L
-        return try {
-            withAllStoreLocks(context) {
-                for (item in SNAPSHOT_ITEMS) {
-                    val root = File(filesDir, item)
-                    if (!root.exists()) continue
-                    walkSnapshotTree(
-                        root, item, 0, filesDirCanonical,
-                        visitedDirs, seen
-                    ) { rel, file ->
-                        // Seema pehle ghoshit aakar se,
-                        // phir asal padhai par bhi —
-                        // taale ke bahar wala likhne
-                        // wala (shell) file beech me
-                        // badha de toh bhi RAM seema
-                        // nahi tootegi.
-                        if (totalBytes + file.length() >
-                            MAX_SNAPSHOT_BYTES
-                        ) {
-                            throw SnapshotTooBig()
-                        }
-                        val bytes = readFileBounded(
-                            file,
-                            MAX_SNAPSHOT_BYTES - totalBytes
-                        )
-                        // Padhai fail = woh file chhuti,
-                        // tasveer baaki hisso ki phir
-                        // bhi ek-pal ki hai.
-                        if (bytes != null) {
-                            totalBytes += bytes.size
-                            entries.add(rel to bytes)
-                        }
-                    }
+        for (item in SNAPSHOT_ITEMS) {
+            val root = File(filesDir, item)
+            if (!root.exists()) continue
+            walkSnapshotTree(
+                root, item, 0, filesDirCanonical,
+                visitedDirs, seen
+            ) { rel, file ->
+                // Seema pehle ghoshit aakar se,
+                // phir asal padhai par bhi —
+                // taale ke bahar wala likhne
+                // wala (shell) file beech me
+                // badha de toh bhi RAM seema
+                // nahi tootegi.
+                if (totalBytes + file.length() >
+                    MAX_SNAPSHOT_BYTES
+                ) {
+                    throw SnapshotTooBig()
                 }
-                DriveSnapshot(
-                    entries, seen,
-                    exportSafeSettingsJson(context)
+                val bytes = readFileBounded(
+                    file,
+                    MAX_SNAPSHOT_BYTES - totalBytes
                 )
+                // Padhai fail = woh file chhuti,
+                // tasveer baaki hisso ki phir
+                // bhi ek-pal ki hai.
+                if (bytes != null) {
+                    totalBytes += bytes.size
+                    entries.add(rel to bytes)
+                }
             }
-        } catch (ignored: SnapshotTooBig) {
-            null
         }
+        return DriveSnapshot(
+            entries, seen,
+            exportSafeSettingsJson(context)
+        )
     }
 
     /** File ke bytes. [maxBytes] se zyada hon toh
@@ -539,6 +582,7 @@ object SmartMemoryBackup {
             val needUser = "memory/USER.md" !in existing
             val needSettings =
                 "settings_safe.json" !in existing
+            var rawChat: RawChat? = null
             if (needMemory || needUser || needSettings) {
                 // Yaad + safe settings ek hi pal ki
                 // tasveer me, MemoryFiles wale taale me
@@ -547,7 +591,7 @@ object SmartMemoryBackup {
                 // kati ya aadhi-purani/aadhi-nayi nahi
                 // aayegi. Sirf yahi ek store-taala hai
                 // (withAllStoreLocks me bhi memory sabse
-                // bahar hai aur captureSnapshot settings
+                // bahar hai aur captureSnapshotLocked settings
                 // usi ke andar padhta hai); andar dusra
                 // store-taala nahi liya jata, isliye
                 // ulta-kram/deadlock ka raasta nahi
@@ -555,8 +599,9 @@ object SmartMemoryBackup {
                 // taala hai hi nahi — prefs.all andar se
                 // ek saath ki copy deta hai, aur yaha
                 // woh yaad wale pal ke saath band hai.
-                // Taale me sirf bytes snapshot hai; zip
-                // likhna/mirror/Drive sab bahar hai.
+                // Taale me sirf bytes snapshot aur chat
+                // ki kachchi katarein hain; zip likhna/
+                // scrub/mirror/Drive sab bahar hai.
                 MemoryFiles(context).locked {
                     if (needMemory) {
                         readMemoryFileBytes(
@@ -578,20 +623,30 @@ object SmartMemoryBackup {
                         wanted["settings_safe.json"] =
                             exportSafeSettingsJson(context)
                     }
+                    // Chat ki kachchi katarein bhi isi
+                    // taale ke andar (buildDriveBackupZip
+                    // wala hi bartav): ek hi SELECT ka
+                    // ek-pal snapshot, pal yaad/settings
+                    // wala hi. SessionStore ka WRITE_LOCK
+                    // coroutine Mutex hai, sync raaste se
+                    // lena atak ka khatra hai — uski
+                    // zaroorat bhi nahi, SQLite ka ek
+                    // statement khud ek-pal ki committed
+                    // haalat deta hai. Taale me sirf
+                    // katarein RAM me aati hain, scrub/
+                    // JSON bahar hai, isliye yaad-likhai
+                    // lambi der nahi atkegi.
+                    rawChat = captureChatSnapshot(context)
                 }
             }
-            // Chat export taalo ke bahar hi rahega
-            // (buildDriveBackupZip wala hi bartav):
-            // session DB ka koi store-taala hai hi nahi
-            // (SessionStore ka WRITE_LOCK coroutine
-            // Mutex hai, sync raaste se lena atak ka
-            // khatra hai) aur lamba export yaad-taala
-            // pakde rakhta toh yaad-likhai atak jati.
-            // SQLite readonly har query par committed
-            // haalat deta hai — kati file nahi aati;
-            // chat ka pal yaad/settings ke pal se mix
-            // reh sakta hai, yeh imaandar seema hai.
-            val chat = exportChatsFromDb(context)
+            // Kuch ghayab hi na ho toh koi taala nahi
+            // laga tha — chat katarein bina taale ke
+            // (apne andar ek-pal ki phir bhi); zip ke
+            // purane hisso ka pal usse mix reh sakta
+            // hai, woh zip pehle ke pal ki hai hi.
+            val chat = buildChatExport(
+                rawChat ?: captureChatSnapshot(context)
+            )
             wanted["CHAT_TIMELINE_READABLE.txt"] =
                 chat.timeline.toByteArray(Charsets.UTF_8)
             wanted["workspace/exports/sessions_full_backup.json"] =
@@ -772,7 +827,7 @@ object SmartMemoryBackup {
      * Backup me jane wali fileon ki ek hi chal:
      * symlink-jaal, backups/exports skip, rahasya
      * skip, aakar/gehrai/ginati seema — tasveer
-     * (captureSnapshot) aur seedha-zip (addTree)
+     * (captureSnapshotLocked) aur seedha-zip (addTree)
      * dono isi se chalte hain. [onFile] har chuni
      * file par ek baar; uski galti usi file tak
      * rukti hai, siwaye [SnapshotTooBig] ke —
@@ -1018,15 +1073,52 @@ object SmartMemoryBackup {
     // Chat export / import (session DB)
     // --------------------------------------------------
 
-    private fun exportChatsFromDb(
+    /**
+     * Chat ki kachchi katarein ek hi SELECT se —
+     * ek-pal snapshot. Pehle sessions ki query aur
+     * har session ki alag messages query thi: har
+     * query apne pal ki committed haalat deti thi,
+     * isliye beech me aaya/mita message aadha-
+     * purana/aadha-naya export bana sakta tha, aur
+     * poora scrub/JSON bhi khule cursor ke saath
+     * chalta tha. Ek statement SQLite me khud
+     * ek-pal ki haalat deta hai (WAL me likhne
+     * wala rukta hi nahi; rollback journal me
+     * SHARED taala sirf katarein RAM me aane tak
+     * rehta hai — pehle woh poore scrub/JSON tak
+     * rehta tha). Android ka beginTransaction
+     * EXCLUSIVE/IMMEDIATE leta hai, woh likhne
+     * wale ko jaan-bujh kar rokta — isliye woh
+     * raasta nahi liya; ek statement hi kaafi hai.
+     * Bulane wala store-taale pakde ho toh chat ka
+     * pal unhi hisso wala hota hai; taale yaha
+     * nahi liye jate, isliye taala-kram ulta
+     * hone ka raasta nahi banta (kram hamesha
+     * store-taala pehle, DB padhai baad me).
+     *
+     * Seema: kachche akshar kul
+     * [MAX_EXPORT_TOTAL_CHARS] tak RAM me aate
+     * hain, paar par yahi ruk kar truncated sach
+     * bolta hai. Content kata karke nahi rakha
+     * jata — scrub se pehle kaatne se lamba
+     * rahasya-mulya (quote wala password aadi)
+     * aadha scrub hokar leak ho sakta tha; poora
+     * content aata hai, scrub/truncate bahar
+     * hota hai. Hadd-bade message (32k se upar)
+     * bahut saare hon toh export pehle se kuch
+     * pehle ruk sakta hai — truncated nishan
+     * imaandar rehta hai, aam chat par farak nahi.
+     * Padhai beech me gire toh chalti session
+     * chhut-ti hai (purana bartav), pehle ki
+     * sessionein rehti hain, truncated sach.
+     */
+    private fun captureChatSnapshot(
         context: Context
-    ): ChatExport {
-        val sessionsJson = JSONArray()
-        val timeline = StringBuilder()
-        var messageCount = 0
+    ): RawChat {
+        val sessions = ArrayList<RawChatSession>()
         var truncated = false
-        var totalChars = 0
-        var stopExport = false
+        var totalChars = 0L
+        var current: RawChatSession? = null
         try {
             val dbFile = context.getDatabasePath(
                 "assistant_sessions.db"
@@ -1037,111 +1129,73 @@ object SmartMemoryBackup {
                     SQLiteDatabase.OPEN_READONLY
                 )
                 try {
-                    val stamp = SimpleDateFormat(
-                        "yyyy-MM-dd HH:mm", Locale.US
-                    )
                     db.rawQuery(
-                        "SELECT id, title, createdAt, " +
-                            "updatedAt FROM sessions " +
-                            "ORDER BY id ASC",
+                        "SELECT s.id, s.title, " +
+                            "s.createdAt, s.updatedAt, " +
+                            "m.id, m.role, m.content, " +
+                            "m.createdAt FROM sessions s " +
+                            "LEFT JOIN messages m " +
+                            "ON m.sessionId = s.id " +
+                            "ORDER BY s.id ASC, m.id ASC",
                         null
-                    ).use { sessions ->
-                        while (!stopExport &&
-                            sessions.moveToNext()
-                        ) {
-                            val id = sessions.getLong(0)
-                            // Naam/content me chipki key
-                            // backup zip (Drive + Download
-                            // mirror) me nahi jayegi —
-                            // SessionStore export wala hi
-                            // jaal, yaha pehle kachcha
-                            // text jata tha.
-                            val title = SecretGuard.scrub(
-                                sessions.getString(1) ?: ""
-                            )
-                            val createdAt =
-                                sessions.getLong(2)
-                            val updatedAt =
-                                sessions.getLong(3)
-                            val sessionJson = JSONObject()
-                            sessionJson.put("id", id)
-                            sessionJson.put("title", title)
-                            sessionJson.put(
-                                "createdAt", createdAt
-                            )
-                            sessionJson.put(
-                                "updatedAt", updatedAt
-                            )
-                            timeline.append("=== Session #")
-                                .append(id).append(" ")
-                                .append(title).append(" ===\n")
-                            val messagesJson = JSONArray()
-                            db.rawQuery(
-                                "SELECT role, content, " +
-                                    "createdAt FROM messages " +
-                                    "WHERE sessionId=? " +
-                                    "ORDER BY id ASC",
-                                arrayOf(id.toString())
-                            ).use { messages ->
-                                while (messages.moveToNext()) {
-                                    val role = SecretGuard.scrub(
-                                        messages.getString(0)
-                                            ?: "user"
-                                    )
-                                    var content =
-                                        SecretGuard.scrub(
-                                            messages.getString(1)
-                                                ?: ""
-                                        )
-                                    val at =
-                                        messages.getLong(2)
-                                    if (content.length >
-                                        MAX_JSON_CONTENT_CHARS
-                                    ) {
-                                        content =
-                                            BoundedRead.takeSafe(
-                                                content,
-                                                MAX_JSON_CONTENT_CHARS
-                                            )
-                                        truncated = true
-                                    }
-                                    // Poora export RAM me
-                                    // banta hai — kul seema
-                                    // paar ho toh yahi ruk
-                                    // jao, flag sach bolega
-                                    // (OOM par aadha export
-                                    // chup-chaap jata tha).
-                                    if (totalChars +
-                                        content.length >
-                                        MAX_EXPORT_TOTAL_CHARS
-                                    ) {
-                                        truncated = true
-                                        stopExport = true
-                                        break
-                                    }
-                                    totalChars += content.length
-                                    val msg = JSONObject()
-                                    msg.put("role", role)
-                                    msg.put("content", content)
-                                    msg.put("createdAt", at)
-                                    messagesJson.put(msg)
-                                    messageCount++
-                                    timeline.append("[")
-                                        .append(
-                                            stamp.format(Date(at))
-                                        )
-                                        .append("] ")
-                                        .append(role)
-                                        .append(": ")
-                                        .append(content)
-                                        .append("\n\n")
+                    ).use { cursor ->
+                        var stop = false
+                        while (!stop && cursor.moveToNext()) {
+                            val id = cursor.getLong(0)
+                            if (current?.id != id) {
+                                current?.let {
+                                    sessions.add(it)
                                 }
+                                val title =
+                                    cursor.getString(1) ?: ""
+                                totalChars += title.length
+                                if (totalChars >
+                                    MAX_EXPORT_TOTAL_CHARS
+                                ) {
+                                    // Seema paar: yeh
+                                    // session nahi
+                                    // aayegi, pehle ki
+                                    // rehengi.
+                                    truncated = true
+                                    current = null
+                                    break
+                                }
+                                current = RawChatSession(
+                                    id, title,
+                                    cursor.getLong(2),
+                                    cursor.getLong(3)
+                                )
                             }
-                            sessionJson.put(
-                                "messages", messagesJson
+                            val session = current ?: break
+                            // LEFT JOIN ki khaali kataar:
+                            // session hai, message nahi.
+                            if (cursor.isNull(4)) continue
+                            val role =
+                                cursor.getString(5) ?: "user"
+                            val content =
+                                cursor.getString(6) ?: ""
+                            if (totalChars + role.length +
+                                content.length >
+                                MAX_EXPORT_TOTAL_CHARS
+                            ) {
+                                // Chalti session jitni
+                                // aayi utni rahegi
+                                // (purana stopExport
+                                // wala hi bartav).
+                                truncated = true
+                                stop = true
+                                break
+                            }
+                            totalChars +=
+                                role.length + content.length
+                            session.messages.add(
+                                RawChatMessage(
+                                    role, content,
+                                    cursor.getLong(7)
+                                )
                             )
-                            sessionsJson.put(sessionJson)
                         }
+                        current?.let { sessions.add(it) }
                     }
                 } finally {
                     db.close()
@@ -1150,9 +1204,91 @@ object SmartMemoryBackup {
         } catch (ignored: Throwable) {
             // Beech me DB fail ho toh aadha export
             // poora bankar nahi jayega — flag sach
-            // bolega (pehle truncated jhooth rehta
-            // tha aur restore use poora samajhta tha).
+            // bolega, aur chalti (aadhi) session
+            // nahi jayegi (purana bartav).
             truncated = true
+        }
+        return RawChat(sessions, truncated)
+    }
+
+    /**
+     * Kachchi katarein se export banao — scrub,
+     * truncate, JSON, timeline. Yeh lamba kaam
+     * hamesha taalo/cursor ke bahar chalta hai.
+     * Naam/content me chipki key backup zip
+     * (Drive + Download mirror) me nahi jayegi —
+     * SessionStore export wala hi jaal.
+     */
+    private fun buildChatExport(
+        raw: RawChat
+    ): ChatExport {
+        val sessionsJson = JSONArray()
+        val timeline = StringBuilder()
+        var messageCount = 0
+        var truncated = raw.truncated
+        var totalChars = 0
+        var stopExport = false
+        val stamp = SimpleDateFormat(
+            "yyyy-MM-dd HH:mm", Locale.US
+        )
+        for (session in raw.sessions) {
+            if (stopExport) break
+            val title = SecretGuard.scrub(session.title)
+            val sessionJson = JSONObject()
+            sessionJson.put("id", session.id)
+            sessionJson.put("title", title)
+            sessionJson.put("createdAt", session.createdAt)
+            sessionJson.put("updatedAt", session.updatedAt)
+            timeline.append("=== Session #")
+                .append(session.id).append(" ")
+                .append(title).append(" ===\n")
+            val messagesJson = JSONArray()
+            for (message in session.messages) {
+                val role = SecretGuard.scrub(message.role)
+                var content =
+                    SecretGuard.scrub(message.content)
+                if (content.length >
+                    MAX_JSON_CONTENT_CHARS
+                ) {
+                    content = BoundedRead.takeSafe(
+                        content, MAX_JSON_CONTENT_CHARS
+                    )
+                    truncated = true
+                }
+                // Poora export RAM me banta hai — kul
+                // seema paar ho toh yahi ruk jao, flag
+                // sach bolega (scrub text lamba bhi
+                // kar sakta hai, isliye jaanch yaha
+                // bhi hai, sirf capture par nahi).
+                if (totalChars + content.length >
+                    MAX_EXPORT_TOTAL_CHARS
+                ) {
+                    truncated = true
+                    stopExport = true
+                    break
+                }
+                totalChars += content.length
+                val msg = JSONObject()
+                msg.put("role", role)
+                msg.put("content", content)
+                msg.put("createdAt", message.createdAt)
+                messagesJson.put(msg)
+                messageCount++
+                timeline.append("[")
+                    .append(
+                        stamp.format(Date(message.createdAt))
+                    )
+                    .append("] ")
+                    .append(role)
+                    .append(": ")
+                    .append(content)
+                    .append("\n\n")
+            }
+            // Kachchi katarein is session ki ab
+            // nahi chahiye — RAM peak kam rakho.
+            session.messages.clear()
+            sessionJson.put("messages", messagesJson)
+            sessionsJson.put(sessionJson)
         }
         val root = JSONObject()
         root.put("format", "original-assistant-chat-v1")

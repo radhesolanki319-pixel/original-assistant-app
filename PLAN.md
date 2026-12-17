@@ -15654,3 +15654,62 @@ asal awaaz, background zinda, teen dimag quota
 switch, Drive connect/backup/restore. (3) browser
 peeche design faisla, 5xx/khaali-jawab design
 faisla. 'Sab chalta hai' proof se pehle nahi kehna.
+
+## 312. Pairing dead-code safai + chat export ek-pal (2026-12-17 18:03 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. §311 ke bache point, do agent.
+
+- **Purani global pairing-rok dead code hata:**
+  try*Pair sirf PairingGuard safal hone ke baad
+  best-effort bultay the, natija ignore, galat
+  code waha pahunchta hi nahi tha. ~213 line
+  machinery hati; bacha sirf clearPairLock jo
+  purani 5 legacy kunji mita deta hai — code
+  rotate (pairing safal/reset) par hamesha
+  chalta hai, update se pehle ka kachra apne
+  aap saaf. Dikhne wala behavior waisa hi.
+  SettingsStore zehreela-restore audit me pakka
+  bug nahi mila (safe-settings type-jaanch,
+  allowlist, seema-band consumer) — badlav nahi.
+- **Chat export ek-pal snapshot:** backup chat
+  ab ek hi LEFT JOIN SELECT se kachchi katarein
+  RAM me — ek SQLite statement ek-pal ki
+  committed haalat deta hai, beech me aaya/mita
+  message aadha export nahi banata. Kachchi
+  katarein usi withAllStoreLocks khidki me
+  jisme store-hisso ki tasveer banti hai, isliye
+  chat aur store-hisso ka pal ek hi; scrub/JSON
+  lamba kaam cursor/taalo ke bahar. Taala-kram
+  wahi purana, ulta kahin nahi. 64M cap +
+  exportTruncated imaandar, scrub se pehle kata
+  nahi (aadha rahasya leak nahi), key/token/
+  password backup me jaane ka naya raasta nahi.
+
+**Jaanch:** saari 100 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+/tmp me) compile — exit 0, error 0, 1172
+classes, sirf purani warnings (khud dobara
+chalaya). Agenton ke test: asal SQLite par
+snapshot query 7/7 (WAL me writer rukta nahi).
+git diff --check saaf, key grep diff me 0 hits.
+Bache point: 96MB se bade backup me chat
+taalo ke bahar (chat apne andar ek-pal ki,
+hisso ke beech pal-mix seema waisi hi);
+SessionStore.exportJson abhi per-session query
+wala hai (backup raasta nahi, agla chhota kadam
+ho sakta hai); restore lambai-seema nahi lagata
+(consumer seema-band, crash ka saboot nahi);
+targetSdk 35 se pehle Android 15 dataSync FGS
+onTimeout lagega.
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, PIN set hai
+ya nahi. (2) browser peeche ho toh screen
+saamne aaye ya page peeche load ho? (3) 5xx/
+khaali-jawab par dusra dimag aazmana hai ya
+nahi (design faisla). 'Sab chalta hai' phone
+proof se pehle nahi kehna.
