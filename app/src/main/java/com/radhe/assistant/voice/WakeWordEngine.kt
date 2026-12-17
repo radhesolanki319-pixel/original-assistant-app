@@ -75,6 +75,35 @@ object WakeWordEngine {
     @Volatile
     private var sessionActive = false
 
+    // Cancel kiye session ka der se aaya callback naye
+    // session ka bankar na chale: Bundle me session id
+    // hai hi nahi, isliye pehchan mumkin nahi. Cancel
+    // (viram/jagna/recognizer badalna) par yeh jhanda
+    // lagta hai; naye session ki taiyaari (onReady)
+    // milte hi hat jata hai. Taiyaari se pehle aaya
+    // pehla natija/ERROR_CLIENT purana maana jayega —
+    // taiyaari ke baad aaya der wala callback ab bhi
+    // pehchanna mumkin nahi, yeh imaandar seema hai
+    // (viram+tail ke baad utni der ka callback asal
+    // me aata bhi nahi). Taiyaari kabhi na dene wale
+    // phone par sirf ek natija chhutega, phir jhanda
+    // hat kar aam bartav chalega.
+    @Volatile
+    private var staleQuarantine = false
+
+    // Session shuru ka samay + lagatar chhote session
+    // ki ginti: seva turant no-match/khaali natija
+    // dene lage toh pehle har 500-600ms par naya
+    // session khulta tha (restart toofan, battery) aur
+    // markAlive galti-ginti saaf karke haal bhi "sun
+    // raha hai" rakhta tha. Chhota session dohrane par
+    // viram badhega; aam lamba session ginti saaf karega.
+    @Volatile
+    private var sessionStartedAtMs = 0L
+
+    @Volatile
+    private var shortSessionStreak = 0
+
     private val pauseLock = Any()
 
     // Chat mic dialog khula hai — samay-andaze se nahi,
@@ -181,32 +210,40 @@ object WakeWordEngine {
 
     /** Settings/service se bulao — haal ke hisaab se chalu ya band. */
     fun refresh(context: Context) {
-        val ctx = context.applicationContext
-        appContext = ctx
-        generation++
-        main.post {
-            try {
-                val settings = AssistantApp.from(ctx).settings
-                if (settings.wakeWordEnabled && hasMicPermission(ctx)) {
-                    startLocked(ctx)
-                } else {
-                    stopLocked()
+        try {
+            val ctx = context.applicationContext
+            appContext = ctx
+            generation++
+            main.post {
+                try {
+                    val settings = AssistantApp.from(ctx).settings
+                    if (settings.wakeWordEnabled &&
+                        hasMicPermission(ctx)
+                    ) {
+                        startLocked(ctx)
+                    } else {
+                        stopLocked()
+                    }
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
             }
+        } catch (ignored: Throwable) {
         }
     }
 
     fun stop() {
-        // Service band hone par band karo, par beech me
-        // refresh() aa gaya ho (service phir uth gayi)
-        // toh naya chalu engine mat maro.
-        val gen = generation
-        main.post {
-            try {
-                if (gen == generation) stopLocked()
-            } catch (ignored: Throwable) {
+        try {
+            // Service band hone par band karo, par beech me
+            // refresh() aa gaya ho (service phir uth gayi)
+            // toh naya chalu engine mat maro.
+            val gen = generation
+            main.post {
+                try {
+                    if (gen == generation) stopLocked()
+                } catch (ignored: Throwable) {
+                }
             }
+        } catch (ignored: Throwable) {
         }
     }
 
@@ -239,28 +276,53 @@ object WakeWordEngine {
             deadline = deadlineOf(reason)
             sessionActive = false
             sessionSeq++
+            staleQuarantine = true
         }
-        main.post {
-            try {
-                main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
-                // Viram lagne ke baad par is runnable se
-                // pehle beginListen jaanch paar karke
-                // session chalu kar chuka ho sakta hai
-                // (woh main par tha, yeh post peeche khada
-                // tha) — woh session bhi bekaar karo,
-                // warna cancel ke baad aaya natija/galatii
-                // naye session ki bankar chal sakta tha.
-                sessionActive = false
-                sessionSeq++
+        try {
+            main.post {
                 try {
-                    recognizer?.cancel()
+                    val nowMs = System.currentTimeMillis()
+                    val micOpen = micSessionOpen &&
+                        nowMs < micSessionUntilMs
+                    if (nowMs < pausedUntilMs || micOpen ||
+                        VoiceEngine.isSpeaking()
+                    ) {
+                        main.removeCallbacksAndMessages(
+                            WATCHDOG_TOKEN
+                        )
+                        // Viram lagne ke baad par is runnable
+                        // se pehle beginListen jaanch paar
+                        // karke session chalu kar chuka ho
+                        // sakta hai (woh main par tha, yeh
+                        // post peeche khada tha) — woh
+                        // session bhi bekaar karo, warna
+                        // cancel ke baad aaya natija/galti
+                        // naye session ki bankar chal sakta
+                        // tha. Par post itna der se aaye ki
+                        // viram beet gaya ho aur naya asal
+                        // session chal raha ho (na viram,
+                        // na mic, na boli) toh use mat
+                        // kaato — pehle woh bhi cancel ho
+                        // jata tha aur wake shabd kho sakta
+                        // tha.
+                        sessionActive = false
+                        sessionSeq++
+                        staleQuarantine = true
+                        try {
+                            recognizer?.cancel()
+                        } catch (ignored: Throwable) {
+                        }
+                        scheduleRestart(
+                            pausedUntilMs -
+                                System.currentTimeMillis()
+                        )
+                    } else if (!sessionActive) {
+                        scheduleRestart(300L)
+                    }
                 } catch (ignored: Throwable) {
                 }
-                scheduleRestart(
-                    pausedUntilMs - System.currentTimeMillis()
-                )
-            } catch (ignored: Throwable) {
             }
+        } catch (ignored: Throwable) {
         }
         return deadline
     }
@@ -302,14 +364,18 @@ object WakeWordEngine {
             ) return
             setDeadline(reason, now + tailMs.coerceAtLeast(0L))
         }
-        main.post {
-            try {
-                scheduleRestart(
-                    (pausedUntilMs - System.currentTimeMillis())
-                        .coerceAtLeast(300L)
-                )
-            } catch (ignored: Throwable) {
+        try {
+            main.post {
+                try {
+                    scheduleRestart(
+                        (pausedUntilMs -
+                            System.currentTimeMillis())
+                            .coerceAtLeast(300L)
+                    )
+                } catch (ignored: Throwable) {
+                }
             }
+        } catch (ignored: Throwable) {
         }
     }
 
@@ -329,7 +395,14 @@ object WakeWordEngine {
             return
         }
         lastAttemptAtMs = System.currentTimeMillis()
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+        val available = try {
+            SpeechRecognizer.isRecognitionAvailable(ctx)
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!available) {
+            // Pehle yeh jaanch jaal ke bahar thi: girne par
+            // na wajah, na bell, haal bhi jhootha rehta tha.
             deadReason = "phone par sunne wali seva nahi hai"
             bellDead(ctx)
             return
@@ -360,6 +433,9 @@ object WakeWordEngine {
 
     private fun recreateLocked(ctx: Context) {
         sessionActive = false
+        // Purana recognizer tha toh uska der wala
+        // callback naye session ka na bane (quarantine).
+        if (recognizer != null) staleQuarantine = true
         try {
             recognizer?.cancel()
         } catch (ignored: Throwable) {
@@ -407,6 +483,8 @@ object WakeWordEngine {
         } catch (ignored: Throwable) {
         }
         recognizer = null
+        shortSessionStreak = 0
+        staleQuarantine = false
         if (!keepReason) {
             deadReason = null
             failStreak = 0
@@ -425,11 +503,45 @@ object WakeWordEngine {
         errorStreak = 0
         deadReason = null
         if (wasFailing) {
-            appContext?.let {
-                NewsStore.clearThrottle(it, "wake_word_dead")
+            // Yeh jaal ke bahar tha: clearThrottle girne
+            // par bulane wale ka scheduleRestart reh jata
+            // tha aur wake refresh tak behra padta tha.
+            try {
+                appContext?.let {
+                    NewsStore.clearThrottle(it, "wake_word_dead")
+                }
+            } catch (ignored: Throwable) {
             }
         }
     }
+
+    /**
+     * Session khatm hone par restart ka viram. Aam lamba
+     * session (bol sunne ki asal khidki) par wahi chhota
+     * viram; lagatar turant khatm hone wale session par
+     * viram dugna hota jayega (seema 15 second) — seva
+     * turant no-match dene lage toh restart toofan nahi.
+     */
+    private fun sessionRestartDelay(baseMs: Long): Long {
+        val durationMs =
+            System.currentTimeMillis() - sessionStartedAtMs
+        shortSessionStreak = if (
+            sessionStartedAtMs > 0L && durationMs in 0L..1_500L
+        ) {
+            (shortSessionStreak + 1).coerceAtMost(5)
+        } else {
+            0
+        }
+        return shortSessionDelayMs(baseMs, shortSessionStreak)
+    }
+
+    /** Jaanch ke liye alag rakha saaf hisaab. */
+    internal fun shortSessionDelayMs(
+        baseMs: Long,
+        streak: Int
+    ): Long =
+        (baseMs shl streak.coerceIn(0, 5))
+            .coerceAtMost(15_000L)
 
     private fun noteFail(reason: String) {
         val now = System.currentTimeMillis()
@@ -499,6 +611,19 @@ object WakeWordEngine {
             micSessionOpen = false
             micSessionUntilMs = 0L
         }
+        // Anumati beech me chhin jaye (system setting/
+        // AppOps) toh har restart par jaanch: pehle
+        // beginListen anumati dekhta hi nahi tha, seva
+        // ki galtiyon par backoff ghumta rehta tha aur
+        // wajah bhi imaandar nahi milti thi. Anumati
+        // na ho toh band, wajah ke saath — dobara mile
+        // toh refresh (watchdog/Settings) jaga dega.
+        val ctxNow = appContext
+        if (ctxNow != null && !hasMicPermission(ctxNow)) {
+            deadReason = "mic anumati nahi mili"
+            stopLocked(keepReason = true)
+            return
+        }
         if (recognizer == null) {
             // Recreate gira tha: pehle null par
             // startListening chup-chaap kuch nahi karta
@@ -525,6 +650,7 @@ object WakeWordEngine {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             }
             lastAttemptAtMs = System.currentTimeMillis()
+            sessionStartedAtMs = lastAttemptAtMs
             val seq = ++sessionSeq
             sessionActive = true
             recognizer?.startListening(intent)
@@ -597,6 +723,18 @@ object WakeWordEngine {
                                 }
                             }
                         } catch (ignored: Throwable) {
+                            // Rakhwala khud gir jaye toh bhi
+                            // restart ka raasta bache —
+                            // pehle chuppi me wake refresh
+                            // tak behra pad sakta tha.
+                            try {
+                                if (listening &&
+                                    !sessionActive
+                                ) {
+                                    scheduleRestart(backoffMs())
+                                }
+                            } catch (ignored2: Throwable) {
+                            }
                         }
                     },
                     WATCHDOG_TOKEN,
@@ -614,14 +752,35 @@ object WakeWordEngine {
     }
 
     private fun scheduleRestart(delayMs: Long) {
-        if (!listening) return
-        main.removeCallbacksAndMessages(RESTART_TOKEN)
-        if (appContext == null) return
-        main.postAtTime(
-            { beginListen() },
-            RESTART_TOKEN,
-            android.os.SystemClock.uptimeMillis() + delayMs.coerceAtLeast(300L)
-        )
+        try {
+            if (!listening) return
+            main.removeCallbacksAndMessages(RESTART_TOKEN)
+            if (appContext == null) return
+            main.postAtTime(
+                {
+                    // Restart runnable jaal me: beginListen
+                    // ka ajnabi throw main thread gira
+                    // sakta tha. Girne par backoff se phir
+                    // koshish, app kabhi nahi giregi.
+                    try {
+                        beginListen()
+                    } catch (ignored: Throwable) {
+                        try {
+                            sessionActive = false
+                            noteFail(
+                                "sunne wali seva shuru nahi hui"
+                            )
+                            scheduleRestart(backoffMs())
+                        } catch (ignored2: Throwable) {
+                        }
+                    }
+                },
+                RESTART_TOKEN,
+                android.os.SystemClock.uptimeMillis() +
+                    delayMs.coerceAtLeast(300L)
+            )
+        } catch (ignored: Throwable) {
+        }
     }
 
     private fun backoffMs(): Long {
@@ -641,6 +800,27 @@ object WakeWordEngine {
                 val nowMs = System.currentTimeMillis()
                 if (nowMs < pausedUntilMs) {
                     scheduleRestart(pausedUntilMs - nowMs)
+                    return
+                }
+                if (staleQuarantine) {
+                    staleQuarantine = false
+                    if (readySeq < sessionSeq) {
+                        // Cancel kiye session ka der wala
+                        // natija (apni boli/chat mic ki
+                        // awaaz ho sakti hai) — jagana
+                        // nahi, naya session phir sunega.
+                        scheduleRestart(500L)
+                        return
+                    }
+                }
+                // Anumati beech me gayi ho toh suna hua
+                // jagayega nahi; wajah ke saath band.
+                val ctxPerm = appContext
+                if (ctxPerm != null &&
+                    !hasMicPermission(ctxPerm)
+                ) {
+                    deadReason = "mic anumati nahi mili"
+                    stopLocked(keepReason = true)
                     return
                 }
                 val heard = results
@@ -665,20 +845,35 @@ object WakeWordEngine {
                 }
             } catch (ignored: Throwable) {
             }
-            scheduleRestart(500L)
+            scheduleRestart(sessionRestartDelay(500L))
         }
 
         override fun onError(error: Int) {
             try {
                 if (!listening || !sessionActive) return
-                sessionActive = false
                 val nowMs = System.currentTimeMillis()
                 if (nowMs < pausedUntilMs) {
+                    sessionActive = false
                     // Apne cancel ki galti fail-ginti me
                     // nahi jayegi.
                     scheduleRestart(pausedUntilMs - nowMs)
                     return
                 }
+                if (staleQuarantine &&
+                    error == SpeechRecognizer.ERROR_CLIENT &&
+                    readySeq < sessionSeq
+                ) {
+                    // Cancel kiye session ki der wali
+                    // ERROR_CLIENT: naya session asal me
+                    // chal raha ho sakta hai, use bekaar
+                    // mat karo aur fail-ginti bhi mat
+                    // badhao. Yeh asal naye session ki
+                    // galti ho toh watchdog (30s, taiyaari
+                    // nahi) recognizer badal kar jaga dega.
+                    staleQuarantine = false
+                    return
+                }
+                sessionActive = false
                 when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         deadReason = "mic anumati nahi mili"
@@ -688,12 +883,20 @@ object WakeWordEngine {
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                         // Seva ne jawab diya, bas kuch suna
                         // nahi — yeh zinda hone ka saboot hai.
+                        // Turant dohrane par viram badhega
+                        // (restart toofan band).
                         markAlive()
-                        scheduleRestart(600L)
+                        scheduleRestart(sessionRestartDelay(600L))
                     }
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                        // Mic lambe samay busy ho toh pehle
+                        // har 3 second par koshish + har
+                        // teesri par recognizer badalna
+                        // ghumta rehta tha. Ab backoff:
+                        // pehli koshish jaldi (mic chhut-te
+                        // hi), dohrane par viram badhega.
                         noteFail("mic kisi aur kaam me hai")
-                        scheduleRestart(3_000L)
+                        scheduleRestart(backoffMs())
                     }
                     else -> {
                         // Pakki galtiyaan (internet nahi,
@@ -729,6 +932,9 @@ object WakeWordEngine {
                 // Purane session ki taiyaari naye session
                 // ke watchdog ko dhokha na de.
                 if (!sessionActive) return
+                // Naye session ki taiyaari mil gayi —
+                // purane callback ki quarantine khatm.
+                staleQuarantine = false
                 markAlive()
             } catch (ignored: Throwable) {
             }
@@ -753,6 +959,8 @@ object WakeWordEngine {
         }
         sessionSeq++
         sessionActive = false
+        staleQuarantine = true
+        shortSessionStreak = 0
         main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
         try {
             recognizer?.cancel()
@@ -796,7 +1004,16 @@ object WakeWordEngine {
         // khulne par imaandar note degi — purana kaam
         // khulne ke baad apne aap kabhi nahi chalega.
         // Screen phir bhi khulegi taaki PIN daal sake.
-        if (command.isBlank() && !AppLock.isLocked(ctx)) {
+        // Tala-jaanch gir jaye toh tala laga hi maano
+        // (boli nahi) par screen phir bhi khulegi —
+        // pehle throw onResults ke jaal me jaakar
+        // jagna hi chup-chaap kho deta tha.
+        val locked = try {
+            AppLock.isLocked(ctx)
+        } catch (ignored: Throwable) {
+            true
+        }
+        if (command.isBlank() && !locked) {
             try {
                 VoiceEngine.speak(ctx, "Haan, bolo")
             } catch (ignored: Throwable) {

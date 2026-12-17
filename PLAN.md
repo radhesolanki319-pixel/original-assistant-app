@@ -15822,3 +15822,72 @@ Version 181 / 0.181.0. Debug mohar (user ka order:
 bas banao'). Dusre agent ke uncommitted badlav
 (CronJobs, SessionDb, SessionStore, WakeWordEngine)
 build me nahi gaye.
+
+## 316. Chat export ek-pal + wake/cron jaal (2026-12-17 18:33 run)
+
+v181 ban chuka hai; yeh fix push/APK nahi, commit
+local, agle build (182+) ke saath jayenge.
+Design/persona/boli/stored chunav achhuta. Do agent:
+session-store aur wake/cron parat.
+
+- **SessionStore.exportJson ek-pal snapshot:** pehle
+  sessions + har session ki alag query thi — beech me
+  aaya/mita message aadha-purana/aadha-naya export
+  banata tha. Ab ek LEFT JOIN SELECT, format/seema/
+  scrub/truncated niyam bilkul waisi, kachcha content
+  RAM me jama nahi (cursor se behta hai, scrub sirf
+  ummeedvaar par), JSON cursor band hone ke baad.
+  Key/token/password ka naya raasta nahi.
+- **messages(sessionId, id) index:** bina index nayi
+  query badi DB par quadratic thi (120x3000 par 120s
+  me bhi poori nahi); index ke saath 0.86s, roz ki
+  recentMessages bhi tez. FTS wala raasta —
+  onCreate/onOpen me CREATE INDEX IF NOT EXISTS,
+  version/migration jokhim phone DB par nahi.
+- **Import race band:** bina taale insert par nayi
+  baatcheet mit jaye toh baaki message anath bankar
+  DB/FTS me hamesha reh jate the. Ab pehle poori file
+  parse/saaf, phir har session WRITE_LOCK me.
+  latestSession/allSessions tie par id DESC;
+  bekaar messagesForSession DAO hata.
+- **WakeWordEngine jaanch:** turant NO_MATCH dene
+  wali seva par 500ms restart toofan tha — ab chhote
+  session par viram dugna (seema 15s), BUSY par bhi
+  backoff. Purane session ke der wale callback par
+  quarantine (taiyaari se pehle aaya natija jagayega
+  nahi; taiyaari ke baad wala pehchanna mumkin nahi —
+  imaandar seema comment me). Viram-post daud me asal
+  session nahi katega. Anumati chhin jaye toh wajah
+  ke saath band, suna hua jagayega nahi. Restart/
+  watchdog/onWake raaste Throwable jaal me. Default
+  band + mic anumati niyam waisa hi, recording save
+  nahi hoti waisa hi.
+- **Cron anath alarm (§310 bacha point):** har alarm
+  par cron-job-<id> tag registry; sweepOrphans
+  scheduleAll/restore-reconcile par hata/band kaam ke
+  kataar wale alarm saaf karta hai. Chalta turn kabhi
+  nahi katega — ENQUEUED sirf tab jab samay 60s se
+  door ho, paas wala fire hokar daawa-gate par
+  rukega, natija kabhi nahi khoyega (§308 waisa hi).
+  Is sudhaar se pehle ke bina-tag alarm pehchanne
+  mumkin nahi — gate par rukenge, imaandar seema.
+
+**Jaanch:** saari 102 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, -J-Xmx2560m, android-34, .compile-jars
++ ListenableFuture stub sirf /tmp me) compile — exit 0,
+error 0, 1181 classes, sirf purani warnings (dusre
+agent ki 3 file HEAD wali rakh kar jaancha, unka kaam
+baad me §313-§315 me commit ho gaya). Agenton ke test:
+export purana-vs-naya 300/300 barabar + WAL snapshot
+pass, wake/cron tark 21/21. git diff --check saaf,
+key grep diff me 0 hits.
+Bache point: taiyaari ke baad stale wake callback;
+bina-tag purane cron alarm; targetSdk 35 se pehle
+Android 15 dataSync FGS onTimeout lagega.
+**WAITING_USER:** (1) v181 phone proof — teen dimag
+jawab, quota switch, Drive connect/backup/restore,
+chat bachi rehna, Lark music control. (2) browser
+peeche ho toh screen saamne aaye ya page peeche load
+ho? (3) 5xx/khaali-jawab par dusra dimag aazmana hai
+ya nahi (design faisla). 'Sab chalta hai' phone proof
+se pehle nahi kehna.

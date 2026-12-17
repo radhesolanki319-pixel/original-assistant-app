@@ -36,7 +36,15 @@ interface SessionDao {
     @Insert
     suspend fun insertSession(session: SessionEntity): Long
 
-    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC LIMIT 1")
+    // Barabar updatedAt (ek hi millisecond me bani/
+    // chhui baatcheetein) par badi pehchan pehle:
+    // pehle kram SQLite ke andaaz par tha aur "aakhri
+    // session" purani baatcheet chun kar chunav me
+    // pakka likh sakta tha.
+    @Query(
+        "SELECT * FROM sessions ORDER BY updatedAt DESC, " +
+            "id DESC LIMIT 1"
+    )
     suspend fun latestSession(): SessionEntity?
 
     @Query("SELECT * FROM sessions WHERE id = :sessionId")
@@ -117,25 +125,14 @@ interface SessionDao {
     )
     suspend fun searchLike(term: String, limit: Int): List<MessageEntity>
 
-    /** Export ke liye: taaza sessions pehle, seema ke andar. */
-    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC LIMIT :limit")
-    suspend fun allSessions(limit: Int): List<SessionEntity>
-
-    /**
-     * Export ke liye: ek session ke TAAZA message, purane-se-naye
-     * kram me. Seedha ASC LIMIT purane 2000 rakhta tha aur taaza
-     * baat gayab ho jati thi — pehle DESC se taaza chuno, phir
-     * kram seedha karo.
-     */
+    /** Taaza sessions pehle, seema ke andar (barabar
+     *  updatedAt par badi pehchan pehle, latestSession
+     *  wala hi pakka kram). */
     @Query(
-        "SELECT * FROM (SELECT * FROM messages " +
-            "WHERE sessionId = :sessionId " +
-            "ORDER BY id DESC LIMIT :limit) ORDER BY id ASC"
+        "SELECT * FROM sessions ORDER BY updatedAt DESC, " +
+            "id DESC LIMIT :limit"
     )
-    suspend fun messagesForSession(
-        sessionId: Long,
-        limit: Int
-    ): List<MessageEntity>
+    suspend fun allSessions(limit: Int): List<SessionEntity>
 }
 
 /**
@@ -176,14 +173,43 @@ abstract class SessionDb : RoomDatabase() {
                 .fallbackToDestructiveMigration()
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
+                        installMessageIndex(db)
                         installFts(db)
                     }
 
                     override fun onOpen(db: SupportSQLiteDatabase) {
+                        installMessageIndex(db)
                         if (ftsAvailable == null) installFts(db)
                     }
                 })
                 .build()
+        }
+
+        /**
+         * messages(sessionId, id) index — FTS ki tarah
+         * entity ke bahar, jaal ke saath, version badhaye
+         * bina (migration/validation ka jokhim phone ki
+         * asal DB par nahi lena). Bina index ke har
+         * session-query (taaza message, ginati, mitana,
+         * export ka JOIN) poori messages table scan
+         * karti thi — badi DB par export wala ek-statement
+         * JOIN toh har kataar par subquery scan karke
+         * chaukor (quadratic) ho jata tha. Index na bane
+         * (disk bhari aadi) toh query waisi hi sahi
+         * chalegi, sirf dheemi — app nahi rukegi.
+         * Naam Room wala rakha hai: aage kabhi version
+         * badhe toh entity me yahi index ghoshit karna
+         * hoga, warna migration validation atke gi.
+         */
+        private fun installMessageIndex(db: SupportSQLiteDatabase) {
+            try {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "index_messages_sessionId_id " +
+                        "ON messages (sessionId, id)"
+                )
+            } catch (ignored: Throwable) {
+            }
         }
 
         /**

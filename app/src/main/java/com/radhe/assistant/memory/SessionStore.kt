@@ -435,99 +435,212 @@ class SessionStore(context: Context) {
      * chhoda gaya ho toh exportTruncated sach batata hai.
      * Import-seema se lamba content kata jata hai (warna import
      * poora message chhod deta) aur truncated nishan lagta hai.
+     *
+     * Ek hi SELECT se ek-pal snapshot (backup wala hi raasta):
+     * pehle sessions ki query aur har session ki alag messages
+     * query thi — har query apne pal ki haalat deti thi, isliye
+     * beech me aaya message kuch session me aur mitaya message
+     * dusre me dikh sakta tha, aadha-purana/aadha-naya export
+     * banta tha. Ek statement SQLite me khud ek-pal ki
+     * committed haalat deta hai. Katarein cursor se behti hain:
+     * kachcha content RAM me jama nahi hota (100 session x
+     * 2001 message ka kachcha dher budget se kahin bada ho
+     * sakta tha), sirf chuna hua saaf hissa rehta hai jo
+     * budget ke andar hai. Scrub sirf ummeedvaar message par
+     * hota hai, budget/seema par rukne ke baad us session ke
+     * purane message ka content padha bhi nahi jata; lamba
+     * JSON cursor band hone ke baad banta hai. WAL me likhne
+     * wala cursor ke dauraan rukta nahi.
      */
     suspend fun exportJson(): String? = quietly {
-        // Ek zyada maango taaki seema ke aage ki
-        // baatcheet chhodi gayi ho toh exportTruncated
-        // sach bole — pehle 101vi chat chup-chaap
-        // gayab hoti thi aur nishan jhooth bolta tha.
-        val fetchedSessions =
-            dao.allSessions(MAX_EXPORT_SESSIONS + 1)
-        val sessions = fetchedSessions.take(MAX_EXPORT_SESSIONS)
-        val sessionArray = JSONArray()
+        val exported = mutableListOf<ExportSession>()
         var messageCount = 0
         var usedBytes = 0L
-        var truncated = fetchedSessions.size > MAX_EXPORT_SESSIONS
-        for (session in sessions) {
-            if (messageCount >= MAX_IMPORT_MESSAGES ||
-                usedBytes >= MAX_EXPORT_BYTES
-            ) {
-                truncated = true
-                break
-            }
-            // Yahan bhi ek zyada: 2000 se aage ke purane
-            // message chhode gaye hon toh nishan sach
-            // bole, pehle woh bhi chup-chaap gayab the.
-            val fetchedMessages = dao.messagesForSession(
-                session.id, MAX_EXPORT_MESSAGES_PER_SESSION + 1
-            )
-            if (fetchedMessages.size >
-                MAX_EXPORT_MESSAGES_PER_SESSION
-            ) {
-                truncated = true
-            }
-            val messages = fetchedMessages
-                .takeLast(MAX_EXPORT_MESSAGES_PER_SESSION)
-            // Budget kam pade toh is session ke TAAZA message
-            // bachein, purane chhodein — peeche se gin kar chuno.
-            val kept = ArrayDeque<MessageEntity>()
-            var sessionBytes = 256L +
-                SecretGuard.scrub(session.title).length * 3L
-            for (message in messages.asReversed()) {
-                if (messageCount + kept.size >= MAX_IMPORT_MESSAGES) {
-                    truncated = true
-                    break
-                }
-                val cost = exportMessageBytes(message)
-                if (usedBytes + sessionBytes + cost > MAX_EXPORT_BYTES) {
-                    truncated = true
-                    break
-                }
-                sessionBytes += cost
-                kept.addFirst(message)
-            }
-            if (kept.size < messages.size) truncated = true
-            if (kept.isEmpty()) {
+        var truncated = false
+
+        // Chalti session ki haalat (katarein taaza session
+        // pehle, session ke andar taaza message pehle aati
+        // hain — chunav ka kram purana wala hi hai).
+        var started = false
+        var currentId: Long? = null
+        var sessionIndex = 0
+        var curTitle = ""
+        var curCreatedAt = 0L
+        var curUpdatedAt = 0L
+        var curSessionBytes = 0L
+        var curSeenMessages = 0
+        var curHasMessages = false
+        var curSelectionClosed = false
+        val curKept = ArrayDeque<ExportMessage>()
+
+        fun finishSession() {
+            if (!started) return
+            started = false
+            if (curKept.isEmpty()) {
+                // Message the par ek bhi budget/seema me
+                // nahi aaya — session chhodegi, nishan
+                // chunav rukte samay sach bol chuka hai.
+                if (curHasMessages) return
                 // Khaali baatcheet (naam wali bhi) export
                 // me rahegi — pehle woh chup-chaap gayab
                 // ho jati thi aur wapas import par banti
                 // hi nahi thi. Budget na ho toh nishan
                 // sach bolega.
-                if (messages.isNotEmpty()) continue
-                if (usedBytes + sessionBytes >
+                if (usedBytes + curSessionBytes >
                     MAX_EXPORT_BYTES
+                ) {
+                    truncated = true
+                    return
+                }
+            }
+            usedBytes += curSessionBytes
+            messageCount += curKept.size
+            exported.add(
+                ExportSession(
+                    title = curTitle,
+                    createdAt = curCreatedAt,
+                    updatedAt = curUpdatedAt,
+                    // Chunav taaza-pehle hua tha, export
+                    // ka kram purane-se-naye hai.
+                    messages = curKept.toList().reversed()
+                )
+            )
+        }
+
+        // Ek zyada session maango taaki seema ke aage ki
+        // baatcheet chhodi gayi ho toh exportTruncated
+        // sach bole — pehle 101vi chat chup-chaap gayab
+        // hoti thi aur nishan jhooth bolta tha. 101vi ke
+        // message JOIN me aate hi nahi (sirf uska hona
+        // jaanna hai). Har session ke taaza 2001 message:
+        // 2001va sirf "aur purane chhode gaye" ka saboot
+        // hai, chunav pehle 2000 ka hi hai. Barabar
+        // updatedAt par badi pehchan pehle — kram pakka,
+        // har baar wahi (pehle SQLite ke andaaz par tha).
+        db.openHelper.readableDatabase.query(
+            "SELECT s.id, s.title, s.createdAt, " +
+                "s.updatedAt, m.id, m.role, m.content, " +
+                "m.createdAt FROM (SELECT id, title, " +
+                "createdAt, updatedAt FROM sessions " +
+                "ORDER BY updatedAt DESC, id DESC " +
+                "LIMIT ?) s LEFT JOIN messages m " +
+                "ON m.sessionId = s.id AND s.id IN " +
+                "(SELECT id FROM sessions ORDER BY " +
+                "updatedAt DESC, id DESC LIMIT ?) " +
+                "AND m.id IN (SELECT id FROM messages " +
+                "WHERE sessionId = s.id ORDER BY id " +
+                "DESC LIMIT ?) ORDER BY s.updatedAt " +
+                "DESC, s.id DESC, m.id DESC",
+            arrayOf<Any>(
+                MAX_EXPORT_SESSIONS + 1,
+                MAX_EXPORT_SESSIONS,
+                MAX_EXPORT_MESSAGES_PER_SESSION + 1
+            )
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val sessionId = cursor.getLong(0)
+                if (sessionId != currentId) {
+                    finishSession()
+                    sessionIndex++
+                    if (sessionIndex >
+                        MAX_EXPORT_SESSIONS
+                    ) {
+                        truncated = true
+                        break
+                    }
+                    if (messageCount >=
+                        MAX_IMPORT_MESSAGES ||
+                        usedBytes >= MAX_EXPORT_BYTES
+                    ) {
+                        truncated = true
+                        break
+                    }
+                    currentId = sessionId
+                    started = true
+                    curTitle = SecretGuard.scrub(
+                        cursor.getString(1) ?: ""
+                    )
+                    curCreatedAt = cursor.getLong(2)
+                    curUpdatedAt = cursor.getLong(3)
+                    curSessionBytes = 256L +
+                        curTitle.length * 3L
+                    curSeenMessages = 0
+                    curHasMessages = false
+                    curSelectionClosed = false
+                    curKept.clear()
+                }
+                // LEFT JOIN ki khaali kataar: session
+                // hai, message nahi.
+                if (cursor.isNull(4)) continue
+                curHasMessages = true
+                curSeenMessages++
+                if (curSeenMessages >
+                    MAX_EXPORT_MESSAGES_PER_SESSION
                 ) {
                     truncated = true
                     continue
                 }
-            }
-            usedBytes += sessionBytes
-            messageCount += kept.size
-            val messageArray = JSONArray()
-            for (message in kept) {
-                val item = JSONObject()
-                    .put(
-                        "role",
-                        BoundedRead.takeSafe(
-                            SecretGuard.scrub(message.role), 32
-                        )
-                    )
-                    .put(
-                        "content",
-                        BoundedRead.takeSafe(
-                            SecretGuard.scrub(message.content),
+                // Chunav ruk gaya ho toh purane message
+                // ka content padho hi mat — kataar sirf
+                // aage badhti hai.
+                if (curSelectionClosed) continue
+                if (messageCount + curKept.size >=
+                    MAX_IMPORT_MESSAGES
+                ) {
+                    truncated = true
+                    curSelectionClosed = true
+                    continue
+                }
+                val rawContent = cursor.getString(6) ?: ""
+                val role = BoundedRead.takeSafe(
+                    SecretGuard.scrub(
+                        cursor.getString(5) ?: ""
+                    ), 32
+                )
+                val content = BoundedRead.takeSafe(
+                    SecretGuard.scrub(rawContent),
+                    MAX_IMPORT_CONTENT_CHARS
+                )
+                val cost = exportMessageBytes(role, content)
+                if (usedBytes + curSessionBytes + cost >
+                    MAX_EXPORT_BYTES
+                ) {
+                    truncated = true
+                    curSelectionClosed = true
+                    continue
+                }
+                curSessionBytes += cost
+                curKept.addLast(
+                    ExportMessage(
+                        role = role,
+                        content = content,
+                        createdAt = cursor.getLong(7),
+                        truncated = rawContent.length >
                             MAX_IMPORT_CONTENT_CHARS
-                        )
                     )
+                )
+            }
+        }
+        finishSession()
+
+        // JSON cursor ke bahar: chuna hua saaf hissa hi
+        // RAM me hai, budget ke andar.
+        val sessionArray = JSONArray()
+        for (session in exported) {
+            val messageArray = JSONArray()
+            for (message in session.messages) {
+                val item = JSONObject()
+                    .put("role", message.role)
+                    .put("content", message.content)
                     .put("createdAt", message.createdAt)
-                if (message.content.length > MAX_IMPORT_CONTENT_CHARS) {
+                if (message.truncated) {
                     item.put("truncated", true)
                 }
                 messageArray.put(item)
             }
             sessionArray.put(
                 JSONObject()
-                    .put("title", SecretGuard.scrub(session.title))
+                    .put("title", session.title)
                     .put("createdAt", session.createdAt)
                     .put("updatedAt", session.updatedAt)
                     .put("messages", messageArray)
@@ -543,27 +656,38 @@ class SessionStore(context: Context) {
             .toString(2)
     }
 
+    /** Export ke liye chuna saaf message (scrub ho chuka). */
+    private data class ExportMessage(
+        val role: String,
+        val content: String,
+        val createdAt: Long,
+        val truncated: Boolean
+    )
+
+    /** Export ke liye chuni baatcheet, message purane-se-naye. */
+    private data class ExportSession(
+        val title: String,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val messages: List<ExportMessage>
+    )
+
     /**
      * Ek message ka JSON me lagbhag byte kharcha: UTF-8 byte +
      * escape hone wale akshar ka badha kharcha + sajawat.
      * Andaza upar ki taraf rakha hai taaki asal file budget
-     * se neeche hi rahe.
+     * se neeche hi rahe. Ginati usi saaf roop par jo asal me
+     * export hoga: scrub "otp:1" ko "otp: ***" bana kar text
+     * lamba kar deta hai — kachche content ki ginati se file
+     * budget se bahar nikal sakti thi aur apni hi export
+     * import-seema (5 MB) par atak jati thi.
      */
-    private fun exportMessageBytes(message: MessageEntity): Long {
-        // Ginati usi roop par jo asal me export hoga:
-        // scrub "otp:1" ko "otp: ***" bana kar text
-        // lamba kar deta hai — pehle kachche content ki
-        // ginati se file budget se bahar nikal sakti
-        // thi aur apni hi export import-seema (5 MB)
-        // par atak jati thi.
-        val content = BoundedRead.takeSafe(
-            SecretGuard.scrub(message.content),
-            MAX_IMPORT_CONTENT_CHARS
-        )
-        var bytes = 128L + BoundedRead.takeSafe(
-            SecretGuard.scrub(message.role), 32
-        ).length * 6L
-        for (ch in content) {
+    private fun exportMessageBytes(
+        scrubbedRole: String,
+        scrubbedContent: String
+    ): Long {
+        var bytes = 128L + scrubbedRole.length * 6L
+        for (ch in scrubbedContent) {
             bytes += when {
                 ch == '"' || ch == '\\' -> 2L
                 ch < ' ' -> 6L
@@ -574,6 +698,12 @@ class SessionStore(context: Context) {
         }
         return bytes
     }
+
+    /** Import ke liye taiyaar saaf baatcheet (DB se pehle). */
+    private data class ImportSession(
+        val entity: SessionEntity,
+        val messages: List<MessageEntity>
+    )
 
     /**
      * Export ki gayi baatcheet wapas lao. Hamesha NAYE session
@@ -591,17 +721,14 @@ class SessionStore(context: Context) {
         }
         val sessions = root.optJSONArray("sessions") ?: return@quietly null
         val now = System.currentTimeMillis()
-        var sessionCount = 0
-        var messageCount = 0
         val sessionLimit = minOf(sessions.length(), MAX_EXPORT_SESSIONS)
-        // Aadha import = dohra import ka jaal: beech me galti
-        // ya cancel ho toh is baar bane saare session saaf
-        // honge, warna "import nahi hua" sunkar dobara chalane
-        // par pehle wale session dohre ban jayenge.
-        val importedIds = mutableListOf<Long>()
-        try {
+        // Pehle poori file padh/saaf kar lo, DB baad me:
+        // parse beech me gire toh kuch bana hi nahi hoga,
+        // aadha import saaf karne ka jaal hi nahi bachega.
+        val prepared = mutableListOf<ImportSession>()
+        var preparedMessages = 0
         for (index in 0 until sessionLimit) {
-            if (messageCount >= MAX_IMPORT_MESSAGES) break
+            if (preparedMessages >= MAX_IMPORT_MESSAGES) break
             val session = sessions.optJSONObject(index) ?: continue
             val messages = session.optJSONArray("messages") ?: continue
             val clean = mutableListOf<MessageEntity>()
@@ -611,7 +738,9 @@ class SessionStore(context: Context) {
                 0, messages.length() - MAX_EXPORT_MESSAGES_PER_SESSION
             )
             for (m in messageStart until messages.length()) {
-                if (messageCount + clean.size >= MAX_IMPORT_MESSAGES) break
+                if (preparedMessages + clean.size >=
+                    MAX_IMPORT_MESSAGES
+                ) break
                 val item = messages.optJSONObject(m) ?: continue
                 val role = item.optString("role")
                 if (role != "user" && role != "assistant" &&
@@ -653,35 +782,66 @@ class SessionStore(context: Context) {
                     .takeIf { it in 1..now } ?: createdAt,
                 now - 1_000L
             )
-            val newId = dao.insertSession(
-                SessionEntity(
-                    title = BoundedRead.takeSafe(
-                        SecretGuard.scrub(
-                            session.optString("title")
-                                .replace(Regex("\\s+"), " ")
-                                .trim()
+            prepared.add(
+                ImportSession(
+                    entity = SessionEntity(
+                        title = BoundedRead.takeSafe(
+                            SecretGuard.scrub(
+                                session.optString("title")
+                                    .replace(Regex("\\s+"), " ")
+                                    .trim()
+                            ),
+                            60
                         ),
-                        60
+                        createdAt = createdAt,
+                        updatedAt = updatedAt
                     ),
-                    createdAt = createdAt,
-                    updatedAt = updatedAt
+                    messages = clean
                 )
             )
-            importedIds.add(newId)
-            for (message in clean) {
-                dao.insertMessage(message.copy(sessionId = newId))
-            }
-            sessionCount++
-            messageCount += clean.size
+            preparedMessages += clean.size
         }
+        // Aadha import = dohra import ka jaal: beech me galti
+        // ya cancel ho toh is baar bane saare session saaf
+        // honge, warna "import nahi hua" sunkar dobara chalane
+        // par pehle wale session dohre ban jayenge.
+        var sessionCount = 0
+        var messageCount = 0
+        val importedIds = mutableListOf<Long>()
+        try {
+            for (session in prepared) {
+                // Ek session ka insert usi taale me jo
+                // save/delete lete hain: pehle import
+                // bina taale ke chalta tha — nayi
+                // baatcheet suchi me dikh kar mit jaye
+                // ya chalu ban kar saaf ho jaye toh
+                // baaki message miti chat ke anath bankar
+                // DB/FTS me hamesha reh jate the
+                // (saveMessage wala hi jaal). Taala ek
+                // session tak hai, poore import tak nahi —
+                // chat ka save zyada der nahi rukta.
+                WRITE_LOCK.withLock {
+                    val newId = dao.insertSession(session.entity)
+                    importedIds.add(newId)
+                    for (message in session.messages) {
+                        dao.insertMessage(
+                            message.copy(sessionId = newId)
+                        )
+                    }
+                }
+                sessionCount++
+                messageCount += session.messages.size
+            }
         } catch (error: Throwable) {
             try {
                 withContext(NonCancellable) {
-                    for (id in importedIds) {
-                        try {
-                            dao.deleteMessages(id)
-                            dao.deleteSession(id)
-                        } catch (ignored: Throwable) {
+                    WRITE_LOCK.withLock {
+                        for (id in importedIds) {
+                            try {
+                                dao.deleteMessages(id)
+                                dao.deleteSession(id)
+                            } catch (ignored: Throwable) {
+                            }
                         }
                     }
                 }

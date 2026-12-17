@@ -499,6 +499,13 @@ object CronScheduler {
                     Data.Builder().putString(CronWorker.KEY_JOB_ID, job.id).build()
                 )
                 .addTag(TAG)
+                // Kaam ki pehchan tag me bhi: WorkInfo
+                // input data nahi deta, isliye bina iske
+                // hata diye kaam ke anath alarm pehchanne
+                // ka koi raasta nahi tha (registry hai hi
+                // nahi). Ab scheduleAll tag se saare cron
+                // alarm gin kar anath saaf kar sakta hai.
+                .addTag(jobTag(job.id))
                 .build()
             val effectivePolicy = if (
                 policy == ExistingWorkPolicy.REPLACE &&
@@ -584,27 +591,193 @@ object CronScheduler {
      * fail ho ya alarm beech me uth jaye toh bhi
      * daawa-gate band/hata kaam ko chalne nahi dega
      * — bacha alarm fire hokar wahi ruk jayega.
+     *
+     * Daud (race) ka jaal: ENQUEUED dikha alarm
+     * cancelWorkById lagne se pehle RUNNING ho jaye
+     * toh wahi call chalte turn ko kaat deti thi —
+     * WorkManager me "sirf kataar wala kaato" wala
+     * atomic raasta hai hi nahi. Isliye ENQUEUED
+     * alarm tabhi katega jab uska samay abhi door
+     * ho (60 second se zyada): utni der me woh uth
+     * hi nahi sakta, cancel pakka kataar par lagega.
+     * Samay paas wala alarm chhod diya jata hai —
+     * fire hokar daawa-gate par rukega, natija
+     * kabhi nahi khoyega. BLOCKED kabhi chala hi
+     * nahi hota, use kaatna hamesha surakshit hai.
+     * Jaanch do baar hoti hai (dusri taaza tasveer
+     * par hi kaat), aur jaanch fail ho jaye toh
+     * bacha anath alarm scheduleAll ki sweep saaf
+     * kar degi.
      */
     fun cancel(context: Context, id: String) {
         try {
             val manager = WorkManager
                 .getInstance(context.applicationContext)
-            val future = manager
-                .getWorkInfosForUniqueWork(workName(id))
+            fun queryAndCancel(secondLook: Boolean) {
+                val future = manager
+                    .getWorkInfosForUniqueWork(workName(id))
+                future.addListener(
+                    {
+                        try {
+                            val infos = future.get()
+                            if (!secondLook) {
+                                // Pehli tasveer par kuch
+                                // kaatne layak ho tabhi dusri
+                                // taaza jaanch; kaat dusri par.
+                                val now =
+                                    System.currentTimeMillis()
+                                if (infos.any { info ->
+                                        shouldCancelAlarm(
+                                            info.state ==
+                                                WorkInfo.State
+                                                    .BLOCKED,
+                                            info.state ==
+                                                WorkInfo.State
+                                                    .ENQUEUED,
+                                            info
+                                                .nextScheduleTimeMillis,
+                                            now
+                                        )
+                                    }
+                                ) {
+                                    queryAndCancel(true)
+                                }
+                            } else {
+                                // Beech me wahi kaam phir
+                                // chalu/ban gaya ho toh uska
+                                // naya alarm purane cancel se
+                                // na kate — taaza suchi hi
+                                // faisla karegi. (Cancel ke
+                                // saare bulane wale hata/band
+                                // haalat par hi bulate hain.)
+                                val current = try {
+                                    CronStore(
+                                        context
+                                            .applicationContext
+                                    ).find(id)
+                                } catch (ignored: Throwable) {
+                                    null
+                                }
+                                if (current != null &&
+                                    current.enabled
+                                ) {
+                                    return@addListener
+                                }
+                                val now =
+                                    System.currentTimeMillis()
+                                for (info in infos) {
+                                    cancelInfoSafely(
+                                        manager, info, now
+                                    )
+                                }
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                    },
+                    { runnable -> runnable.run() }
+                )
+            }
+            queryAndCancel(false)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Alarm kaatna surakshit hai kya — saaf hisaab.
+     * BLOCKED: kabhi chala nahi, hamesha haan.
+     * ENQUEUED: samay 60 second se door ho tabhi
+     * (beech me uth kar chalta turn ban hi nahi
+     * sakta). Baaki haalat (RUNNING/khatm): kabhi
+     * nahi.
+     */
+    internal fun shouldCancelAlarm(
+        isBlocked: Boolean,
+        isEnqueued: Boolean,
+        nextScheduleTimeMillis: Long,
+        nowMs: Long
+    ): Boolean = when {
+        isBlocked -> true
+        isEnqueued ->
+            nextScheduleTimeMillis > nowMs + CANCEL_SAFE_MS
+        else -> false
+    }
+
+    private fun cancelInfoSafely(
+        manager: WorkManager,
+        info: WorkInfo,
+        nowMs: Long
+    ) {
+        try {
+            if (shouldCancelAlarm(
+                    info.state == WorkInfo.State.BLOCKED,
+                    info.state == WorkInfo.State.ENQUEUED,
+                    info.nextScheduleTimeMillis,
+                    nowMs
+                )
+            ) {
+                manager.cancelWorkById(info.id)
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Anath alarm sweep: tag se saare cron alarm gino,
+     * jiska kaam suchi me nahi hai ya band hai uska
+     * kataar wala alarm saaf karo. Pehle registry hi
+     * nahi thi — delete/toggle par cancel fail ho
+     * jaye (jaanch gir jaye, samay paas ho) toh anath
+     * alarm fire hone tak bacha rehta tha. Ab
+     * scheduleAll (app khulna/service/maintenance)
+     * aur restore-reconcile dono sweep chalate hain.
+     * Chal raha turn kabhi nahi katega (wahi
+     * shouldCancelAlarm niyam); taaza suchi har alarm
+     * par phir padhi jati hai, taaki beech me bana/
+     * chalu hua kaam purani tasveer se na kate.
+     * Bina pehchan-tag wale purane alarm (is sudhaar
+     * se pehle ke) pehchanne mumkin nahi — woh fire
+     * hokar daawa-gate par rukenge ya worker ke
+     * agle alarm par tag lag jayega; imaandar seema.
+     * Suchi kharab ho toh sweep nahi (ajnabi ko hata
+     * hua mat maano).
+     */
+    fun sweepOrphans(context: Context) {
+        try {
+            val appContext = context.applicationContext
+            val manager = WorkManager.getInstance(appContext)
+            val future = manager.getWorkInfosByTag(TAG)
             future.addListener(
                 {
                     try {
+                        val store = CronStore(appContext)
+                        if (store.allOrNull() == null) {
+                            return@addListener
+                        }
+                        val now = System.currentTimeMillis()
                         for (info in future.get()) {
-                            if (info.state ==
-                                WorkInfo.State.ENQUEUED ||
-                                info.state ==
+                            // Khatm/chalta alarm sweep ke
+                            // kaam ka nahi — suchi padhne
+                            // ki mehnat bhi bachegi.
+                            if (info.state !=
+                                WorkInfo.State.ENQUEUED &&
+                                info.state !=
                                 WorkInfo.State.BLOCKED
                             ) {
-                                try {
-                                    manager.cancelWorkById(info.id)
-                                } catch (ignored: Throwable) {
-                                }
+                                continue
                             }
+                            val jobId = info.tags
+                                .firstOrNull { tag ->
+                                    tag.startsWith(JOB_TAG_PREFIX)
+                                }
+                                ?.removePrefix(JOB_TAG_PREFIX)
+                                ?: continue
+                            val current = store.find(jobId)
+                            if (current != null &&
+                                current.enabled
+                            ) {
+                                continue
+                            }
+                            cancelInfoSafely(manager, info, now)
                         }
                     } catch (ignored: Throwable) {
                     }
@@ -719,6 +892,9 @@ object CronScheduler {
                     cancel(context, id)
                 }
             }
+            // Jaane hue id ke bahar ke anath alarm bhi
+            // saaf (delete par cancel fail hua ho toh).
+            sweepOrphans(context)
             return allOk
         } catch (error: Throwable) {
             CrashRecorder.record(
@@ -815,6 +991,10 @@ object CronScheduler {
                 }
             } catch (ignored: Throwable) {
             }
+            // Hata/band kaam ke bache anath alarm bhi
+            // yahi saaf hon (tag registry se) — chalta
+            // turn sweep kabhi nahi kaategi.
+            sweepOrphans(context)
             return RescheduleResult(enabled, ok, false)
         } catch (error: Throwable) {
             CrashRecorder.record(
@@ -826,7 +1006,15 @@ object CronScheduler {
 
     private fun workName(id: String) = "cron-$id"
 
+    private fun jobTag(id: String) = JOB_TAG_PREFIX + id
+
     private const val TAG = "assistant-cron"
+    private const val JOB_TAG_PREFIX = "cron-job-"
+
+    // ENQUEUED alarm itni der se pehle uth hi nahi
+    // sakta — cancel pakka kataar par lagega, chalte
+    // turn par kabhi nahi (§308).
+    private const val CANCEL_SAFE_MS = 60_000L
     const val MIN_INTERVAL_MINUTES = 15L
     const val MAX_JOBS = 50
     private const val MAX_MINUTES = 525_600L
