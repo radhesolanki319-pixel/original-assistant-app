@@ -15282,3 +15282,63 @@ saamne aaye ya page peeche load ho? (3) 5xx/
 khaali-jawab par dusra dimag aazmana hai ya
 nahi (design faisla). 'Sab chalta hai' phone
 proof se pehle nahi kehna.
+
+## 308. Restore lock pure + cron chalta turn (2026-12-17 16:03 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. §307 ke do bache point, do agent.
+
+- **Restore lock ab har hisse par:**
+  SmartMemoryBackup restore me cron/plugins/mcp/
+  checkpoints/workspace (file-dar-file) + usage.json
+  + jenna-todo.json bhi apne store ke wahi taale me
+  band jo BackupTools restore leta hai. Snapshot ke
+  saare 12 hisse ab band; ek file par ek hi taala,
+  deadlock-kram nahi. Restore ke beech ka concurrent
+  write lost-update nahi karega.
+- **Partial restore dedupe:** aadha backup pehle
+  restore ho jaye toh pura backup us session ki bachi
+  baat la hi nahi sakta tha (title+samay milte hi
+  pura session chhut jata tha). Ab maujood baat
+  backup ki suchi ka shuru wala hissa (prefix,
+  hu-ba-hu) ho toh sirf bacha hissa kram me judta
+  hai; baat alag ho ya chalti chat aage badh chuki
+  ho toh kuch nahi chhuta, dohra nahi judta.
+- **Cron BAND/HATAO chalta turn nahi kaatega:**
+  cancel() cancelUniqueWork se RUNNING worker bhi
+  kaat deta tha — natija na notification, na chat
+  history, na lastResult me, gayab. Ab sirf
+  ENQUEUED/BLOCKED alarm kat-te hain; chalta turn
+  pura hokar natija deta hai. Delete ke baad record
+  dobara zinda nahi hota (updateIfPresent), band
+  par enabled=false hi rehta hai, agla alarm nahi
+  lagta. Daawa-gate band/hata kaam ko dobara
+  chalne bhi nahi deta.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+1136 classes, sirf purani warnings. Agenton ke
+alag test: restore-lock 12/12 hisse band +
+prefix-merge 8 case, cron cancel chunaav 6/6.
+git diff --check saaf, key grep diff me 0 hits.
+Bache point: Drive restore (restoreFromZip) cron
+file badalta hai par alarm reconcile nahi karta
+(BackupTools wala reconcileAfterRestore yaha
+nahi) — restored/hate kaam ke alarm purane reh
+sakte hain; pairing lockout griefing (design
+faisla); buildDriveBackupZip cross-store ek-pal
+snapshot nahi; wahi 8-akshar id takra kar naya
+cron bane toh REPLACE purana chalta turn kaatega
+(jaan-bujh kar likha, achhuta).
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, PIN set hai
+ya nahi. (2) browser peeche ho toh screen
+saamne aaye ya page peeche load ho? (3) 5xx/
+khaali-jawab par dusra dimag aazmana hai ya
+nahi (design faisla). 'Sab chalta hai' phone
+proof se pehle nahi kehna.

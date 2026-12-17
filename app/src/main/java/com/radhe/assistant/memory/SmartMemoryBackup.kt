@@ -10,8 +10,15 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.SecretGuard
+import com.radhe.assistant.core.UsageStore
+import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.goals.GoalStore
 import com.radhe.assistant.kanban.KanbanStore
+import com.radhe.assistant.mcp.McpStore
+import com.radhe.assistant.plugins.PluginStore
+import com.radhe.assistant.tools.Checkpoints
+import com.radhe.assistant.tools.WorkspaceFileLock
+import com.radhe.assistant.tools.todoLocked
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -934,37 +941,38 @@ object SmartMemoryBackup {
                         }
                         val messages =
                             session.optJSONArray("messages")
-                        if (sessionId < 0L) {
-                            val values = ContentValues()
-                            values.put("title", title)
-                            values.put("createdAt", createdAt)
-                            values.put("updatedAt", updatedAt)
-                            sessionId = db.insert(
-                                "sessions", null, values
-                            )
-                            if (sessionId < 0L) continue
-                            sessionsAdded++
-                        } else {
-                            var existing = 0
+                        if (sessionId >= 0L &&
+                            (messages?.length() ?: 0) > 0
+                        ) {
+                            // Wahi backup dobara restore:
+                            // maujood baat ginati me kam
+                            // nahi hai toh saaf suchi
+                            // banane ki mehnat hi mat karo.
+                            var existingCount = 0
                             db.rawQuery(
-                                "SELECT COUNT(*) FROM messages " +
-                                    "WHERE sessionId=?",
-                                arrayOf(sessionId.toString())
+                                "SELECT COUNT(*) FROM " +
+                                    "messages WHERE " +
+                                    "sessionId=?",
+                                arrayOf(
+                                    sessionId.toString()
+                                )
                             ).use { cursor ->
                                 if (cursor.moveToFirst()) {
-                                    existing = cursor.getInt(0)
+                                    existingCount =
+                                        cursor.getInt(0)
                                 }
                             }
-                            // Wahi session pehle se hai aur
-                            // usme baat hai — dohra mat jodo.
-                            // Active session bhi mat badlo:
-                            // kuch joda hi nahi, chalti chat
-                            // wahi rahe jo user dekh raha hai.
-                            if (existing > 0) {
+                            if (existingCount >=
+                                (messages?.length() ?: 0)
+                            ) {
                                 continue
                             }
                         }
-                        val messagesBefore = messagesAdded
+                        // Pehle saaf suchi banao (role/
+                        // content/samay) — neeche aadhi
+                        // session ki pehchan isi se hogi.
+                        val clean = ArrayList<
+                            Triple<String, String, Long>>()
                         if (messages != null) {
                             for (j in 0 until
                                 messages.length()) {
@@ -998,27 +1006,84 @@ object SmartMemoryBackup {
                                         ), 50_000
                                     )
                                 if (content.isBlank()) continue
-                                val values = ContentValues()
-                                values.put(
-                                    "sessionId", sessionId
+                                clean.add(
+                                    Triple(
+                                        role, content,
+                                        msg.optLong(
+                                            "createdAt", 0L
+                                        ).coerceIn(0L, now)
+                                    )
                                 )
-                                values.put("role", role)
-                                values.put("content", content)
-                                values.put(
-                                    "createdAt",
-                                    msg.optLong("createdAt", 0L)
-                                        .coerceIn(
-                                            0L,
-                                            System
-                                                .currentTimeMillis()
-                                        )
-                                )
-                                if (db.insert(
-                                        "messages", null, values
-                                    ) >= 0L
-                                ) {
-                                    messagesAdded++
+                            }
+                        }
+                        var skipFirst = 0
+                        if (sessionId < 0L) {
+                            val values = ContentValues()
+                            values.put("title", title)
+                            values.put("createdAt", createdAt)
+                            values.put("updatedAt", updatedAt)
+                            sessionId = db.insert(
+                                "sessions", null, values
+                            )
+                            if (sessionId < 0L) continue
+                            sessionsAdded++
+                        } else {
+                            var existing = 0
+                            db.rawQuery(
+                                "SELECT COUNT(*) FROM messages " +
+                                    "WHERE sessionId=?",
+                                arrayOf(sessionId.toString())
+                            ).use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    existing = cursor.getInt(0)
                                 }
+                            }
+                            if (existing > 0) {
+                                // Wahi session pehle se hai.
+                                // Aam haal me dohra mat jodo
+                                // aur active session bhi mat
+                                // badlo. Ek apvaad: maujood
+                                // baat backup ki baat ka
+                                // shuru wala hissa (prefix)
+                                // hi ho — aadha/truncated
+                                // backup pehle restore hua
+                                // tha — toh bacha hissa kram
+                                // me jud jayega. Pehle aisi
+                                // aadhi session pure backup
+                                // ko hamesha rok deti thi:
+                                // bachi baat kabhi aati hi
+                                // nahi thi. Maujood baat
+                                // alag/aage badhi ho (chalti
+                                // chat) toh purana niyam:
+                                // kuch mat chhuo.
+                                if (existing >= clean.size ||
+                                    !isMessagePrefix(
+                                        db, sessionId,
+                                        clean, existing
+                                    )
+                                ) {
+                                    continue
+                                }
+                                skipFirst = existing
+                            }
+                        }
+                        val messagesBefore = messagesAdded
+                        for (index in skipFirst until
+                            clean.size) {
+                            val (role, content, at) =
+                                clean[index]
+                            val values = ContentValues()
+                            values.put(
+                                "sessionId", sessionId
+                            )
+                            values.put("role", role)
+                            values.put("content", content)
+                            values.put("createdAt", at)
+                            if (db.insert(
+                                    "messages", null, values
+                                ) >= 0L
+                            ) {
+                                messagesAdded++
                             }
                         }
                         // Active sirf wahi session bane
@@ -1080,6 +1145,49 @@ object SmartMemoryBackup {
             if (!committed) return intArrayOf(0, 0)
         }
         return intArrayOf(sessionsAdded, messagesAdded)
+    }
+
+    /**
+     * Maujood session ki baat (id kram me) backup ki
+     * saaf suchi ke pehle [existing] message se
+     * hu-ba-hu milti hai ya nahi. Sirf tab sach jab
+     * har role/content/samay barabar ho — aadhe
+     * restore ki pehchan yahi hai. Padhai fail ho
+     * (hadd-badi row) toh jhooth: woh session
+     * achhuta rahega, pura import nahi girega.
+     */
+    private fun isMessagePrefix(
+        db: SQLiteDatabase,
+        sessionId: Long,
+        clean: List<Triple<String, String, Long>>,
+        existing: Int
+    ): Boolean = try {
+        var index = 0
+        var prefix = true
+        db.rawQuery(
+            "SELECT role, content, createdAt FROM " +
+                "messages WHERE sessionId=? " +
+                "ORDER BY id ASC",
+            arrayOf(sessionId.toString())
+        ).use { cursor ->
+            while (prefix && cursor.moveToNext()) {
+                if (index >= existing ||
+                    cursor.getString(0) !=
+                    clean[index].first ||
+                    cursor.getString(1) !=
+                    clean[index].second ||
+                    cursor.getLong(2) !=
+                    clean[index].third
+                ) {
+                    prefix = false
+                } else {
+                    index++
+                }
+            }
+        }
+        prefix && index == existing
+    } catch (ignored: Throwable) {
+        false
     }
 
     // --------------------------------------------------
@@ -1634,8 +1742,18 @@ object SmartMemoryBackup {
      * kar swap ke baad wahi purani suchi restored
      * file par likh deta tha — restore chup-chaap
      * ulta, aur woh badlav bhi kho jata tha.
-     * Cron/plugins/mcp/checkpoints/workspace ke
-     * taale unke apne hisso ke hain, yaha nahi liye.
+     * Har file par ek hi taala lagta hai (snapshot+
+     * likhai, ya rollback), do taale ek saath kabhi
+     * nahi — isliye taala-kram ka deadlock nahi
+     * banta (workspace ke andar se checkpoint taala
+     * lene wala patch/rollback raasta isse alag hai,
+     * waha kram hamesha workspace pehle hai).
+     * Workspace file-dar-file band hai, poora folder
+     * ek taale me nahi: badi copy ke beech saari
+     * likhai atak jati; file ke star par badlav ya
+     * toh restore se pehle (restore use badlega,
+     * yahi anumati thi) ya baad me (restored text
+     * par lagega) — BackupTools wala hi niyam.
      */
     private fun <T> withRestoreLock(
         context: Context,
@@ -1646,10 +1764,24 @@ object SmartMemoryBackup {
         rel == "kanban.json" -> KanbanStore.locked(block)
         rel == "learnings.json" ->
             LearningStore.locked(block)
+        rel == "usage.json" -> UsageStore.locked(block)
+        rel == "jenna-todo.json" ->
+            todoLocked(context, block)
         rel.startsWith("memory/") ->
             MemoryFiles(context).locked(block)
         rel.startsWith("skills/") ->
             SkillStore(context).locked(block)
+        rel.startsWith("cron/") ->
+            CronStore(context).locked(block)
+        rel.startsWith("plugins/") ->
+            synchronized(PluginStore.LOCK) { block() }
+        rel.startsWith("mcp/") -> McpStore.locked(block)
+        rel.startsWith("checkpoints/") ->
+            Checkpoints.locked(block)
+        rel.startsWith("workspace/") ->
+            synchronized(WorkspaceFileLock.lock) {
+                block()
+            }
         else -> block()
     }
 

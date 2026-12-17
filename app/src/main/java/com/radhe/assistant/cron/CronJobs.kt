@@ -565,10 +565,52 @@ object CronScheduler {
         }
     }
 
+    /**
+     * Aage ke alarm band karo, chal raha turn NAHI.
+     * Pehle cancelUniqueWork tha: woh RUNNING worker
+     * ko bhi kaat deta tha, isliye kaam chalte-chalte
+     * BAND KARO / HATAO (Jobs screen, cron_delete)
+     * dabane par turn beech me mar jata tha —
+     * CancellationException isStopped ke saath bahar,
+     * na natija notification me, na chat history me,
+     * jabki worker ki aakhri likhai band/hata haalat
+     * ke liye bani hi isliye hai (band band rahe,
+     * hata dobara zinda na ho, natija phir bhi aaye).
+     * Ab sirf kataar wale (ENQUEUED/BLOCKED) alarm
+     * kat-te hain; chal raha turn pura hokar natija
+     * dega aur taaza haalat dekh kar aage kuch nahi
+     * lagayega. Jaanch async hai (bulane wala aksar
+     * UI thread hai, intezaar nahi lagega); jaanch
+     * fail ho ya alarm beech me uth jaye toh bhi
+     * daawa-gate band/hata kaam ko chalne nahi dega
+     * — bacha alarm fire hokar wahi ruk jayega.
+     */
     fun cancel(context: Context, id: String) {
         try {
-            WorkManager.getInstance(context.applicationContext)
-                .cancelUniqueWork(workName(id))
+            val manager = WorkManager
+                .getInstance(context.applicationContext)
+            val future = manager
+                .getWorkInfosForUniqueWork(workName(id))
+            future.addListener(
+                {
+                    try {
+                        for (info in future.get()) {
+                            if (info.state ==
+                                WorkInfo.State.ENQUEUED ||
+                                info.state ==
+                                WorkInfo.State.BLOCKED
+                            ) {
+                                try {
+                                    manager.cancelWorkById(info.id)
+                                } catch (ignored: Throwable) {
+                                }
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                    }
+                },
+                { runnable -> runnable.run() }
+            )
         } catch (ignored: Throwable) {
         }
     }
