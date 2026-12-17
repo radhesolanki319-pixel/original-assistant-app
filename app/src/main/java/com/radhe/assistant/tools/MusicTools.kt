@@ -1,9 +1,11 @@
 package com.radhe.assistant.tools
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.browse.MediaBrowser
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -12,7 +14,10 @@ import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.service.MusicListenerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * Phone ke music app (khaaskar Lark Player) ka control.
@@ -26,6 +31,16 @@ import kotlinx.coroutines.withContext
  *    button raaste se chalte hain (jo app aakhri me baja,
  *    usi ko), sirf gaane ka naam nahi milta. Tab Jenna
  *    apni boli me anumati maangti hai, raw English nahi.
+ *
+ * Band haalat ki seekh (phone par sabit): gaana band ho
+ * aur Lark ka process so raha ho toh koi media session
+ * hota hi nahi. Tab media-button dabav khaali jagah
+ * jata hai aur gaana nahi bajta — isliye play par pehle
+ * Lark ko jagaya jata hai (media-browser judai, service
+ * ko media-button intent, fir app khol kar session ka
+ * intezaar), aur jawab hamesha asal haalat padh kar
+ * milta hai. Jhootha "chala diya" kabhi nahi: na baje
+ * toh saaf bola jata hai ki gaana shuru nahi hua.
  */
 class MusicControlTool(private val context: Context) : Tool {
     override val name = "music_control"
@@ -106,6 +121,9 @@ class MusicControlTool(private val context: Context) : Tool {
             }
             ?: list.firstOrNull()
 
+    private fun larkSession(): MediaController? =
+        sessions().firstOrNull { it.packageName == LARK_PACKAGE }
+
     private fun appLabel(packageName: String): String {
         if (packageName == LARK_PACKAGE) return "Lark Player"
         return try {
@@ -116,6 +134,25 @@ class MusicControlTool(private val context: Context) : Tool {
         } catch (ignored: Throwable) {
             packageName
         }
+    }
+
+    private fun isPlaying(controller: MediaController): Boolean =
+        try {
+            val state = controller.playbackState?.state
+            state == PlaybackState.STATE_PLAYING ||
+                state == PlaybackState.STATE_BUFFERING
+        } catch (ignored: Throwable) {
+            false
+        }
+
+    /** Koi bhi app asal me awaaz baja raha hai ya nahi. */
+    private fun musicActive(): Boolean = try {
+        val audio = context.getSystemService(
+            Context.AUDIO_SERVICE
+        ) as? AudioManager
+        audio?.isMusicActive == true
+    } catch (ignored: Throwable) {
+        false
     }
 
     private fun describe(controller: MediaController): String {
@@ -132,8 +169,6 @@ class MusicControlTool(private val context: Context) : Tool {
                 meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
                     ?.trim().orEmpty()
             }
-        val playing =
-            controller.playbackState?.state == PlaybackState.STATE_PLAYING
         val app = appLabel(controller.packageName)
         val song = when {
             title.isNotBlank() && artist.isNotBlank() ->
@@ -141,9 +176,11 @@ class MusicControlTool(private val context: Context) : Tool {
             title.isNotBlank() -> "\"$title\""
             else -> "gaane ka naam app ne nahi diya"
         }
-        return (if (playing) "Abhi baj raha hai: " else "Ruka hua hai: ") +
-            PromptFence.strip(song).take(200) +
-            " ($app me)"
+        return (if (isPlaying(controller)) {
+            "Abhi baj raha hai: "
+        } else {
+            "Ruka hua hai: "
+        }) + PromptFence.strip(song).take(200) + " ($app me)"
     }
 
     private fun permissionHint(): String =
@@ -160,103 +197,424 @@ class MusicControlTool(private val context: Context) : Tool {
             return permissionHint()
         }
         val controller = pick(sessions())
-            ?: return "Abhi koi gaana nahi baj raha. " +
-                "Lark Player kholne ko bolo toh khol dungi 😊"
+            ?: return if (musicActive()) {
+                "Gaana baj toh raha hai, par app ka session " +
+                    "nahi dikh raha, isliye naam nahi bata " +
+                    "pa rahi 🫠"
+            } else {
+                "Abhi koi gaana nahi baj raha. " +
+                    "Lark Player kholne ko bolo toh khol dungi 😊"
+            }
         return describe(controller)
+    }
+
+    /** Asal haalat bajne ki ho jaye, utna intezaar karo. */
+    private suspend fun awaitPlaying(
+        controller: MediaController?,
+        timeoutMs: Long = 3000
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (controller != null && isPlaying(controller)) {
+                return true
+            }
+            val fresh = pick(sessions())
+            if (fresh != null && isPlaying(fresh)) return true
+            if (controller == null && fresh == null &&
+                musicActive()
+            ) {
+                return true
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return false
+            }
+            delay(300)
+        }
+    }
+
+    /** Asal haalat rukne ki ho jaye, utna intezaar karo. */
+    private suspend fun awaitStopped(
+        controller: MediaController?,
+        timeoutMs: Long = 2500
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val fresh = pick(sessions()) ?: controller
+            val playing = fresh?.let { isPlaying(it) } ?: false
+            if (!playing && !musicActive()) return true
+            if (System.currentTimeMillis() >= deadline) {
+                return false
+            }
+            delay(300)
+        }
+    }
+
+    /**
+     * Session par play dabao. Session band/stopped haalat
+     * me ho toh sirf play() aksar kuch nahi karta — pehle
+     * kataar ka pehla gaana ya metadata wala gaana uthao,
+     * fir play.
+     */
+    private fun pressPlay(controller: MediaController) {
+        val controls = controller.transportControls
+        val state = try {
+            controller.playbackState?.state
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (state == PlaybackState.STATE_NONE ||
+            state == PlaybackState.STATE_STOPPED ||
+            state == PlaybackState.STATE_ERROR
+        ) {
+            val queueId = try {
+                controller.queue?.firstOrNull()?.queueId
+            } catch (ignored: Throwable) {
+                null
+            }
+            val mediaId = try {
+                controller.metadata
+                    ?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+            } catch (ignored: Throwable) {
+                null
+            }
+            when {
+                queueId != null -> controls.skipToQueueItem(queueId)
+                !mediaId.isNullOrBlank() ->
+                    controls.playFromMediaId(mediaId, null)
+                else -> controls.prepare()
+            }
+        }
+        controls.play()
     }
 
     private suspend fun control(action: String): String {
         val controller = pick(sessions())
         if (controller != null) {
-            try {
-                val controls = controller.transportControls
-                when (action) {
-                    "play" -> controls.play()
-                    "pause" -> controls.pause()
-                    "toggle" ->
-                        if (controller.playbackState?.state ==
-                            PlaybackState.STATE_PLAYING
-                        ) {
-                            controls.pause()
-                        } else {
-                            controls.play()
-                        }
-                    "next" -> controls.skipToNext()
-                    "previous" -> controls.skipToPrevious()
-                }
-                // App ko haalat badalne ka pal do, fir asal
-                // haalat batao — andaaz wala "ho gaya" nahi.
-                delay(600)
-                return describe(controller)
+            val done = try {
+                transport(action, controller)
             } catch (ignored: Throwable) {
-                // Session mar gaya ho toh media-button raasta.
+                null
+            }
+            if (done != null) return done
+            // Session mar gaya ya dabav nahi chala — Lark
+            // ko jaga kar dobara koshish, fir imaandar jawab.
+        }
+        return when (action) {
+            "pause" -> pauseWithoutSession()
+            else -> startWithoutSession(action)
+        }
+    }
+
+    /**
+     * Session hai toh dabav wahi jaye, fir asal haalat
+     * jaanch kar jawab mile. Kaam na bane toh null —
+     * upar wala jagane wala raasta chalega.
+     */
+    private suspend fun transport(
+        action: String,
+        controller: MediaController
+    ): String? {
+        val controls = controller.transportControls
+        return when (action) {
+            "play" -> {
+                pressPlay(controller)
+                if (awaitPlaying(controller)) {
+                    describe(pick(sessions()) ?: controller)
+                } else {
+                    null
+                }
+            }
+            "pause" -> {
+                if (!isPlaying(controller) && !musicActive()) {
+                    "Koi gaana baj hi nahi raha, rokne ko " +
+                        "kuch hai hi nahi 😊"
+                } else {
+                    controls.pause()
+                    if (awaitStopped(controller)) {
+                        describe(pick(sessions()) ?: controller)
+                    } else {
+                        null
+                    }
+                }
+            }
+            "toggle" -> if (isPlaying(controller)) {
+                transport("pause", controller)
+            } else {
+                transport("play", controller)
+            }
+            "next", "previous" -> {
+                if (action == "next") {
+                    controls.skipToNext()
+                } else {
+                    controls.skipToPrevious()
+                }
+                delay(600)
+                // Ruka hua tha toh agla/pichhla baja bhi do,
+                // sirf badal kar chhodna kaam ka nahi.
+                val fresh = pick(sessions()) ?: controller
+                if (!isPlaying(fresh)) pressPlay(fresh)
+                if (awaitPlaying(fresh)) {
+                    describe(pick(sessions()) ?: fresh)
+                } else {
+                    null
+                }
+            }
+            else -> null
+        }
+    }
+
+    /** Bina session pause: baj hi nahi raha toh saaf bolo. */
+    private suspend fun pauseWithoutSession(): String {
+        if (!musicActive()) {
+            return "Koi gaana baj hi nahi raha, rokne ko " +
+                "kuch hai hi nahi 😊"
+        }
+        mediaButton("pause")
+        return if (awaitStopped(null)) {
+            "Gaana rok diya."
+        } else {
+            "Gaana rokne ki koshish ki, par woh abhi bhi " +
+                "baj raha hai 🫠 Lark Player khol kar ek " +
+                "baar rok do, fir main sambhal lungi."
+        }
+    }
+
+    /**
+     * Bina session play/next/previous: pehle Lark ko
+     * jagao, session mile toh wahi se chalao. Fir bhi na
+     * baje toh imaandar jawab — jhootha "chala diya" nahi.
+     */
+    private suspend fun startWithoutSession(action: String): String {
+        val woken = wakeLark()
+        if (woken != null) {
+            val done = try {
+                transport(action, woken)
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (done != null) return done
+        }
+        // Aakhri koshish: media-button dabav, fir jaanch.
+        mediaButton(if (action == "toggle") "play" else action)
+        if (awaitPlaying(null, 2000)) {
+            val fresh = pick(sessions())
+            return if (fresh != null) {
+                describe(fresh)
+            } else {
+                "Gaana baj raha hai 🎵"
             }
         }
-        return mediaButton(action)
+        return "Lark Player khola, par gaana shuru nahi " +
+            "hua 🫠 Ek baar Lark me apni playlist wala " +
+            "gaana dabaa do, fir play, pause, agla, " +
+            "pichhla sab main kar dungi."
+    }
+
+    /**
+     * Lark ko jagao, bina user ke haath lagaye:
+     * 1) media-browser judai — app ka session service
+     *    uth jata hai aur asal controller milta hai.
+     * 2) service ko seedha media-button intent.
+     * 3) app khol kar session aane ka intezaar.
+     * Jo pehle session de de, wahi controller lautao.
+     */
+    private suspend fun wakeLark(): MediaController? {
+        larkSession()?.let { return it }
+        connectBrowser()?.let { return it }
+        sendMediaButtonToLarkService()
+        repeat(6) {
+            delay(400)
+            larkSession()?.let { return it }
+        }
+        openLarkActivity()
+        repeat(12) {
+            delay(400)
+            larkSession()?.let { return it }
+        }
+        return connectBrowser()
+    }
+
+    /** Lark ke media service hisse (browser/session). */
+    private fun larkMediaServices(): List<ComponentName> {
+        val found = LinkedHashSet<ComponentName>()
+        for (action in listOf(
+            "android.media.browse.MediaBrowserService",
+            "android.media.session.MediaSessionService"
+        )) {
+            try {
+                val intent = Intent(action).setPackage(LARK_PACKAGE)
+                val services = context.packageManager
+                    .queryIntentServices(intent, 0)
+                for (info in services.orEmpty()) {
+                    val service = info.serviceInfo ?: continue
+                    found += ComponentName(
+                        service.packageName, service.name
+                    )
+                }
+            } catch (ignored: Throwable) {
+                // Suchi na mile toh agla raasta chalega.
+            }
+        }
+        return found.toList()
+    }
+
+    /**
+     * Media-browser se jud kar Lark ka session uthao.
+     * Judai pakad kar rakhi jati hai taaki session zinda
+     * rahe; purani judai pehle band hoti hai.
+     */
+    private suspend fun connectBrowser(): MediaController? {
+        for (component in larkMediaServices().take(2)) {
+            val controller = withTimeoutOrNull(4000) {
+                suspendCancellableCoroutine<MediaController?> { cont ->
+                    var browser: MediaBrowser? = null
+                    val callback = object :
+                        MediaBrowser.ConnectionCallback() {
+                        override fun onConnected() {
+                            val token = try {
+                                browser?.sessionToken
+                            } catch (ignored: Throwable) {
+                                null
+                            }
+                            if (token == null) {
+                                if (cont.isActive) cont.resume(null)
+                                return
+                            }
+                            heldBrowser?.let { old ->
+                                try {
+                                    old.disconnect()
+                                } catch (ignored: Throwable) {
+                                }
+                            }
+                            heldBrowser = browser
+                            if (cont.isActive) {
+                                cont.resume(
+                                    try {
+                                        MediaController(context, token)
+                                    } catch (ignored: Throwable) {
+                                        null
+                                    }
+                                )
+                            }
+                        }
+
+                        override fun onConnectionFailed() {
+                            if (cont.isActive) cont.resume(null)
+                        }
+
+                        override fun onConnectionSuspended() {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                    browser = try {
+                        MediaBrowser(context, component, callback, null)
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    if (browser == null) {
+                        if (cont.isActive) cont.resume(null)
+                    } else {
+                        try {
+                            browser.connect()
+                        } catch (ignored: Throwable) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                    cont.invokeOnCancellation {
+                        try {
+                            browser?.disconnect()
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }
+            }
+            if (controller != null) return controller
+        }
+        return null
+    }
+
+    /**
+     * Lark ke media service ko seedha play wala media-
+     * button intent bhejo — kai player isi se uthte hain.
+     * Background rok lage toh chup chaap agla raasta.
+     */
+    private fun sendMediaButtonToLarkService() {
+        for (component in larkMediaServices()) {
+            for (keyAction in listOf(
+                KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP
+            )) {
+                try {
+                    val intent = Intent(Intent.ACTION_MEDIA_BUTTON)
+                        .setComponent(component)
+                        .putExtra(
+                            Intent.EXTRA_KEY_EVENT,
+                            KeyEvent(
+                                keyAction,
+                                KeyEvent.KEYCODE_MEDIA_PLAY
+                            )
+                        )
+                    context.startService(intent)
+                } catch (ignored: Throwable) {
+                    return
+                }
+            }
+        }
     }
 
     /**
      * Bina anumati wala raasta: media button ka sanket
-     * aakhri baje app ko jata hai. Naam nahi milta, isliye
-     * natije me woh saaf likha hai.
+     * aakhri baje app ko jata hai. Yeh sirf dabav bhejta
+     * hai — asal me baja ya nahi, bulane wala jaanchta
+     * hai. Yahan se safalta ka daawa kabhi nahi hota.
      */
-    private fun mediaButton(action: String): String {
+    private fun mediaButton(action: String): Boolean {
         val keyCode = when (action) {
             "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
             "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
             "toggle" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
             "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
             "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            else -> return "Music ka yeh kaam samajh nahi aaya."
+            else -> return false
         }
         return try {
             val audio = context.getSystemService(
                 Context.AUDIO_SERVICE
-            ) as? AudioManager
-                ?: return "Phone par music control nahi chala."
+            ) as? AudioManager ?: return false
             audio.dispatchMediaKeyEvent(
                 KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
             )
             audio.dispatchMediaKeyEvent(
                 KeyEvent(KeyEvent.ACTION_UP, keyCode)
             )
-            val done = when (action) {
-                "play" -> "Gaana chala diya 🎵"
-                "pause" -> "Gaana rok diya."
-                "toggle" -> "Gaana chala/rok diya."
-                "next" -> "Agla gaana laga diya 🎵"
-                else -> "Pichhla gaana laga diya 🎵"
-            }
-            if (MusicListenerService.isEnabled(context)) {
-                done
-            } else {
-                done + " Gaane ka naam jaanna ho toh mujhe " +
-                    "notification wali anumati de do, fir " +
-                    "naam bhi bata dungi."
-            }
+            true
         } catch (ignored: Throwable) {
-            "Phone par music control nahi chala. Lark Player " +
-                "khol kar ek baar gaana chala do, fir main " +
-                "sambhal lungi."
+            false
         }
     }
 
-    private fun openLark(): String {
+    private fun openLarkActivity(): Boolean {
         val launch = try {
             context.packageManager
                 .getLaunchIntentForPackage(LARK_PACKAGE)
         } catch (ignored: Throwable) {
             null
-        } ?: return "Lark Player phone par nahi mila. " +
-            "Woh laga ho toh ek baar khol kar gaana chala do."
+        } ?: return false
         return try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launch)
-            "Lark Player khol diya 🎵"
+            true
         } catch (ignored: Throwable) {
-            "Lark Player nahi khula. Phone se ek baar khol do."
+            false
         }
     }
+
+    private fun openLark(): String =
+        if (openLarkActivity()) {
+            "Lark Player khol diya 🎵"
+        } else {
+            "Lark Player phone par nahi mila ya khula nahi. " +
+                "Woh laga ho toh ek baar khol kar gaana chala do."
+        }
 
     private fun requestPermission(): String {
         if (MusicListenerService.isEnabled(context)) {
@@ -274,5 +632,10 @@ class MusicControlTool(private val context: Context) : Tool {
 
     private companion object {
         const val LARK_PACKAGE = "com.dywx.larkplayer"
+
+        // Media-browser judai pakad kar rakho, warna
+        // session fir so sakta hai.
+        @Volatile
+        var heldBrowser: MediaBrowser? = null
     }
 }

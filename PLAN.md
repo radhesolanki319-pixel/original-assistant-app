@@ -16324,3 +16324,30 @@ Version 184 / 0.184.0. Debug mohar (v180–v183 wali
 hi, purane ke upar chadh jayega, chat bachegi).
 Relay Render par 'jenna-relay' free service se
 chalega; phone par asal proof uske baad hoga.
+
+## §327 Music play jagana + imaandar jawab (2026-12-17)
+
+Phone par sabit: relay se open_lark chalta tha, par
+band haalat me play par "Gaana chala diya" jawab aata
+tha aur gaana bajta nahi tha. Wajah: gaana band ho aur
+Lark so raha ho toh media session hota hi nahi, play
+dabav media-button raaste se khaali jagah jata tha, aur
+jawab bina haalat jaanche safalta bol deta tha. User ne
+khud chalaya tha tab session tha, isliye status sahi tha.
+
+- **Jagana:** bina session play/next/previous par pehle
+  Lark jagta hai — media-browser judai se session
+  service uthakar asal controller, fir service ko seedha
+  media-button intent, fir app khol kar session ka
+  intezaar (lagbhag 5 second tak jaanch).
+- **Stopped session:** sirf play() nahi — kataar ka
+  pehla gaana ya metadata wala gaana utha kar play.
+- **Imaandar jawab:** har dabav ke baad asal haalat
+  (session state / awaaz chal rahi hai) jaanch kar hi
+  jawab. Na baje toh saaf: "Lark Player khola, par
+  gaana shuru nahi hua" aur ek baar playlist dabane ko
+  kaha jata hai. Jhootha "chala diya" band. Pause par
+  baj hi nahi raha ho toh woh bhi saaf bola jata hai.
+- Design/boli/persona achhuta. Push/APK nahi — agle
+  build me jayega, phone par band haalat se play ka
+  asal proof tabhi hoga.
