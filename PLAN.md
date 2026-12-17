@@ -16608,3 +16608,39 @@ hai, yeh agle build me jayega.
 playlist awaaz + status me gaane ka naam), sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi. 'Sab chalta hai' proof se pehle nahi kehna.
+
+## §335 Lark bajne ka jhootha daawa band (2026-12-17 raat)
+
+v186 phone proof fir jhooth: status "Gaana baj toh
+raha hai, par app ka session nahi dikh raha", play
+jawab "Gaana baj raha hai", par user ko awaaz aayi
+hi nahi. Wajah isMusicActive thi — kisi bhi awaaz
+(video/notification) par true ho jata hai, aur bina
+session ke bhi usi par bajne ka daawa ho raha tha.
+
+Sudhaar (sirf MusicTools, design/boli/persona
+achhuta): isMusicActive poori tarah hata diya.
+"Baj raha hai" sirf tab bola jata hai jab session
+asal me STATE_PLAYING ho AUR metadata me asal gaane
+ka naam ho — placeholder "Lark Player / Tap to
+play", khaali/unknown naam asal naam nahi hai.
+STATE_BUFFERING bhi bajna nahi maana jata. Band
+haalat se play seedhi (§332) waisi hi hai, par har
+kadam ke baad jaanch sirf Lark session + asal naam
+par hoti hai; kisi aur app ki awaaz par seedhi
+safal nahi maani jati. Session bajta dikhe par naam
+na ho toh jawab "Gaana shuru hua pakka nahi hai",
+session hi na ho toh "Abhi Lark me koi gaana nahi
+baj raha". Bina session pause par andha media-button
+dabav bhi band — rokne ko kuch pakka na ho toh saaf
+bola jata hai. Na baje toh wahi imaandar jawab,
+jhootha "chala diya/baj raha hai" kabhi nahi.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, JAVA_OPTS -Xmx3g)
+exit 0, error 0, 1235 class. git diff --check saaf.
+Local commit, push/APK nahi — agle build me jayega.
+Phone proof tabhi: band haalat se relay play par
+asal awaaz + status me gaane ka naam; awaaz na aaye
+toh jawab imaandar "shuru nahi hua" hi aana chahiye.

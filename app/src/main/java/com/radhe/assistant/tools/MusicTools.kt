@@ -58,6 +58,16 @@ import kotlin.coroutines.resume
  * intent, fir accessibility se Lark ke andar play
  * dabana, aakhir me media-button. Jo kadam baja de,
  * wahi jeet; koi na baje toh imaandar jawab.
+ *
+ * v186 phone proof ki seekh: isMusicActive kisi bhi
+ * awaaz (video/notification) par true ho jata hai —
+ * uske bharose "gaana baj raha hai" jhooth nikla,
+ * user ko awaaz aayi hi nahi. Isliye bajne ka daawa
+ * sirf tab hota hai jab Lark session asal me
+ * STATE_PLAYING ho AUR metadata me asal gaane ka
+ * naam ho (placeholder "Lark Player / Tap to play"
+ * naam nahi hai). isMusicActive ab kahin istemal
+ * hi nahi hota.
  */
 class MusicControlTool(private val context: Context) : Tool {
     override val name = "music_control"
@@ -132,14 +142,23 @@ class MusicControlTool(private val context: Context) : Tool {
      * baj raha hai, fir jo aakhri me baja.
      */
     private fun pick(list: List<MediaController>): MediaController? =
-        list.firstOrNull { it.packageName == LARK_PACKAGE }
-            ?: list.firstOrNull {
-                it.playbackState?.state == PlaybackState.STATE_PLAYING
-            }
+        list.firstOrNull {
+            it.packageName == LARK_PACKAGE && isPlaying(it)
+        }
+            ?: list.firstOrNull { isPlaying(it) }
+            ?: list.firstOrNull { it.packageName == LARK_PACKAGE }
             ?: list.firstOrNull()
 
     private fun larkSession(): MediaController? =
         sessions().firstOrNull { it.packageName == LARK_PACKAGE }
+
+    /** Usi app ka taaza session, na mile toh purana hi. */
+    private fun freshOf(
+        controller: MediaController
+    ): MediaController =
+        sessions().firstOrNull {
+            it.packageName == controller.packageName
+        } ?: controller
 
     private fun appLabel(packageName: String): String {
         if (packageName == LARK_PACKAGE) return "Lark Player"
@@ -153,24 +172,60 @@ class MusicControlTool(private val context: Context) : Tool {
         }
     }
 
+    /**
+     * Metadata me asal gaane ka naam, warna null.
+     * Placeholder haalat ("Lark Player / Tap to play",
+     * khaali/unknown naam) asal naam nahi hai — aisi
+     * haalat me chalane ko gaana load hi nahi hota.
+     */
+    private fun realTitle(controller: MediaController): String? {
+        val meta = try {
+            controller.metadata
+        } catch (ignored: Throwable) {
+            null
+        } ?: return null
+        val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?.trim().orEmpty()
+        if (artist.equals("Tap to play", ignoreCase = true)) {
+            return null
+        }
+        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?.trim().orEmpty()
+            .ifBlank {
+                meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                    ?.trim().orEmpty()
+            }
+        if (title.isBlank()) return null
+        val placeholder = setOf(
+            "lark player", "tap to play", "unknown",
+            "unknown title", "<unknown>", "no title"
+        )
+        if (title.lowercase() in placeholder) return null
+        if (title.equals(
+                appLabel(controller.packageName),
+                ignoreCase = true
+            )
+        ) {
+            return null
+        }
+        return title
+    }
+
+    /**
+     * Asal me baj raha hai ya nahi. Sirf STATE_PLAYING
+     * kaafi nahi (placeholder session bhi waisa dikh
+     * sakta hai) aur isMusicActive toh bilkul nahi
+     * (kisi bhi awaaz par true ho jata hai) — asal
+     * gaane ka naam metadata me hona lazmi hai.
+     */
     private fun isPlaying(controller: MediaController): Boolean =
         try {
-            val state = controller.playbackState?.state
-            state == PlaybackState.STATE_PLAYING ||
-                state == PlaybackState.STATE_BUFFERING
+            controller.playbackState?.state ==
+                PlaybackState.STATE_PLAYING &&
+                realTitle(controller) != null
         } catch (ignored: Throwable) {
             false
         }
-
-    /** Koi bhi app asal me awaaz baja raha hai ya nahi. */
-    private fun musicActive(): Boolean = try {
-        val audio = context.getSystemService(
-            Context.AUDIO_SERVICE
-        ) as? AudioManager
-        audio?.isMusicActive == true
-    } catch (ignored: Throwable) {
-        false
-    }
 
     private fun describe(controller: MediaController): String {
         val meta = try {
@@ -193,10 +248,18 @@ class MusicControlTool(private val context: Context) : Tool {
             title.isNotBlank() -> "\"$title\""
             else -> "gaane ka naam app ne nahi diya"
         }
-        return (if (isPlaying(controller)) {
-            "Abhi baj raha hai: "
-        } else {
-            "Ruka hua hai: "
+        val state = try {
+            controller.playbackState?.state
+        } catch (ignored: Throwable) {
+            null
+        }
+        return (when {
+            isPlaying(controller) -> "Abhi baj raha hai: "
+            state == PlaybackState.STATE_PLAYING ->
+                // Session bajta dikhta hai par asal gaane
+                // ka naam nahi — daawa nahi karenge.
+                "Gaana shuru hua pakka nahi hai: "
+            else -> "Ruka hua hai: "
         }) + PromptFence.strip(song).take(200) + " ($app me)"
     }
 
@@ -213,33 +276,34 @@ class MusicControlTool(private val context: Context) : Tool {
         if (!MusicListenerService.isEnabled(context)) {
             return permissionHint()
         }
+        // Session hi nahi toh bajne ka daawa kabhi nahi,
+        // chahe phone par koi aur awaaz chal rahi ho.
         val controller = pick(sessions())
-            ?: return if (musicActive()) {
-                "Gaana baj toh raha hai, par app ka session " +
-                    "nahi dikh raha, isliye naam nahi bata " +
-                    "pa rahi 🫠"
-            } else {
-                "Abhi koi gaana nahi baj raha. " +
-                    "Lark Player kholne ko bolo toh khol dungi 😊"
-            }
+            ?: return "Abhi Lark me koi gaana nahi baj " +
+                "raha. Lark Player kholne ko bolo toh " +
+                "khol dungi 😊"
         return describe(controller)
     }
 
-    /** Asal haalat bajne ki ho jaye, utna intezaar karo. */
+    /**
+     * Asal haalat bajne ki ho jaye, utna intezaar karo.
+     * Jaanch sirf usi app ke taaza session par hoti hai
+     * jise chalaya gaya tha (controller na diya ho toh
+     * Lark) — session STATE_PLAYING ho aur metadata me
+     * asal gaane ka naam ho, tabhi true. Kisi aur app
+     * ki awaaz ya isMusicActive par kabhi nahi.
+     */
     private suspend fun awaitPlaying(
         controller: MediaController?,
         timeoutMs: Long = 3000
     ): Boolean {
+        val targetPackage = controller?.packageName ?: LARK_PACKAGE
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
-            if (controller != null && isPlaying(controller)) {
-                return true
-            }
-            val fresh = pick(sessions())
+            val fresh = sessions()
+                .firstOrNull { it.packageName == targetPackage }
             if (fresh != null && isPlaying(fresh)) return true
-            if (controller == null && fresh == null &&
-                musicActive()
-            ) {
+            if (controller != null && isPlaying(controller)) {
                 return true
             }
             if (System.currentTimeMillis() >= deadline) {
@@ -256,9 +320,13 @@ class MusicControlTool(private val context: Context) : Tool {
     ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
-            val fresh = pick(sessions()) ?: controller
+            val fresh = controller?.let { target ->
+                sessions().firstOrNull {
+                    it.packageName == target.packageName
+                }
+            } ?: controller
             val playing = fresh?.let { isPlaying(it) } ?: false
-            if (!playing && !musicActive()) return true
+            if (!playing) return true
             if (System.currentTimeMillis() >= deadline) {
                 return false
             }
@@ -336,19 +404,19 @@ class MusicControlTool(private val context: Context) : Tool {
             "play" -> {
                 pressPlay(controller)
                 if (awaitPlaying(controller)) {
-                    describe(pick(sessions()) ?: controller)
+                    describe(freshOf(controller))
                 } else {
                     null
                 }
             }
             "pause" -> {
-                if (!isPlaying(controller) && !musicActive()) {
+                if (!isPlaying(controller)) {
                     "Koi gaana baj hi nahi raha, rokne ko " +
                         "kuch hai hi nahi 😊"
                 } else {
                     controls.pause()
                     if (awaitStopped(controller)) {
-                        describe(pick(sessions()) ?: controller)
+                        describe(freshOf(controller))
                     } else {
                         null
                     }
@@ -368,10 +436,10 @@ class MusicControlTool(private val context: Context) : Tool {
                 delay(600)
                 // Ruka hua tha toh agla/pichhla baja bhi do,
                 // sirf badal kar chhodna kaam ka nahi.
-                val fresh = pick(sessions()) ?: controller
+                val fresh = freshOf(controller)
                 if (!isPlaying(fresh)) pressPlay(fresh)
                 if (awaitPlaying(fresh)) {
-                    describe(pick(sessions()) ?: fresh)
+                    describe(freshOf(fresh))
                 } else {
                     null
                 }
@@ -380,21 +448,16 @@ class MusicControlTool(private val context: Context) : Tool {
         }
     }
 
-    /** Bina session pause: baj hi nahi raha toh saaf bolo. */
-    private suspend fun pauseWithoutSession(): String {
-        if (!musicActive()) {
-            return "Koi gaana baj hi nahi raha, rokne ko " +
-                "kuch hai hi nahi 😊"
-        }
-        mediaButton("pause")
-        return if (awaitStopped(null)) {
-            "Gaana rok diya."
-        } else {
-            "Gaana rokne ki koshish ki, par woh abhi bhi " +
-                "baj raha hai 🫠 Lark Player khol kar ek " +
-                "baar rok do, fir main sambhal lungi."
-        }
-    }
+    /**
+     * Bina session pause: Lark session asal me bajta
+     * dikhe hi nahi toh rokne ko kuch pakka hai hi
+     * nahi. Media-button dabav bhej kar "rok diya"
+     * ka daawa nahi hota, kyunki bina session ke asal
+     * haalat jaanchi hi nahi ja sakti.
+     */
+    private fun pauseWithoutSession(): String =
+        "Lark me bajta gaana dikh hi nahi raha, " +
+            "rokne ko kuch pakka hai hi nahi 😊"
 
     /**
      * Bina session play/next/previous: pehle Lark ko
@@ -418,11 +481,11 @@ class MusicControlTool(private val context: Context) : Tool {
             }
         }
         if (playLadder(woken)) {
-            val fresh = pick(sessions())
-            return if (fresh != null) {
-                describe(fresh)
-            } else {
-                "Gaana baj raha hai 🎵"
+            // Seedhi tabhi true deti hai jab Lark session
+            // asal gaane ke naam ke saath baj raha ho.
+            val fresh = larkSession()
+            if (fresh != null && isPlaying(fresh)) {
+                return describe(fresh)
             }
         }
         return "Lark Player khola, par gaana shuru nahi " +
