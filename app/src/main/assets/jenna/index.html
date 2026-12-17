@@ -919,6 +919,24 @@
   .d3 .attachitem:active { background:rgba(255,255,255,.12); }
   .d5 .attachitem:active { background:rgba(255,255,255,.10); }
 
+  /* Meme sticker: WhatsApp sticker jaise chhote, poster nahi */
+  .stickerimg { width:140px; height:140px; display:block; }
+  .msgrow.me .stickerimg { margin-left:auto; }
+  .stickerpanel { position:absolute; left:10px; right:10px; bottom:calc(100% + 8px);
+    z-index:45; border-radius:20px; padding:12px; opacity:0; pointer-events:none;
+    transform:translateY(6px); transition:opacity .18s, transform .18s; }
+  .stickerpanel.open { opacity:1; pointer-events:auto; transform:translateY(0); }
+  .d3 .stickerpanel { background:#17335c; color:#eaf1fb; border:1px solid rgba(255,255,255,.14); }
+  .d5 .stickerpanel { background:#2b2b2e; color:#f0f0f2; border:1px solid rgba(255,255,255,.08); }
+  .stickerhead { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+  .stickerhead b { font-size:15px; }
+  .stickerwa { border:none; border-radius:999px; padding:7px 12px; font-size:13px;
+    font-weight:600; cursor:pointer; background:#25d366; color:#07351a; }
+  .stickergrid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+  .stickerpick { border:none; background:none; padding:0; cursor:pointer; }
+  .stickerpick img { width:100%; aspect-ratio:1; display:block; }
+  .stickernote { font-size:12.5px; opacity:.75; margin-top:9px; min-height:15px; }
+
   /* Photo chunna + chat me photo */
   .photopick { position:absolute; left:12px; right:12px; bottom:158px; z-index:45;
                border-radius:24px; padding:14px; opacity:0; pointer-events:none;
@@ -3406,7 +3424,7 @@
         </div>
       </div>
       <div class="composer"><div class="box">
-        <span class="pluswrap"><button class="plusbtn" type="button" aria-label="Add" aria-haspopup="true" aria-expanded="false">+</button><span class="attachmenu" role="menu" aria-hidden="true"><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Camera</span></button><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L16 12l3 3"/></svg><span>Photos</span></button><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/></svg><span>Videos</span></button><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m20 12.5-8.5 8.5a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7L9 19a1.7 1.7 0 0 1-2.4-2.4L14 9.2"/></svg><span>Files</span></button></span></span><input class="msginput" type="text" placeholder="Message..." aria-label="Message" autocomplete="off">
+        <span class="pluswrap"><button class="plusbtn" type="button" aria-label="Add" aria-haspopup="true" aria-expanded="false">+</button><span class="attachmenu" role="menu" aria-hidden="true"><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Camera</span></button><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L16 12l3 3"/></svg><span>Photos</span></button><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/></svg><span>Videos</span></button><button class="attachitem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m20 12.5-8.5 8.5a5 5 0 0 1-7-7L13 5.5a3.3 3.3 0 0 1 4.7 4.7L9 19a1.7 1.7 0 0 1-2.4-2.4L14 9.2"/></svg><span>Files</span></button><button class="attachitem stickeritem" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/></svg><span>Stickers</span></button></span></span><input class="msginput" type="text" placeholder="Message..." aria-label="Message" autocomplete="off">
         <button class="mic micbtn" type="button" aria-label="Speak to Jenna"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
         <button class="voice sendbtn" type="button" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
       </div></div>
@@ -5714,6 +5732,10 @@
              judaa nahi — imaandar line, nakli photo
              kabhi nahi. Bina bridge wala design namuna
              waisa ka waisa (dusra handler). */
+          if (item.classList.contains('stickeritem')) {
+            if (window.__jennaToggleStickers) window.__jennaToggleStickers();
+            return;
+          }
           if (window.JennaBridge && JennaBridge.send) {
             var name = item.textContent.trim();
             var question = msgInput ? msgInput.value.trim() : '';
@@ -6004,10 +6026,39 @@
     function scrollChat() {
       if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
     }
+    /* Meme sticker pack (assets/1) — marker [[sticker:id]]
+       message ke saath save hota hai, chat khulne par wahi
+       chhota sticker phir dikhta hai. */
+    var STICKERS = ['no_no_no','chaliye','arey_yaar','samajh_gaya',
+      'nahi_yaar','khana_khaya','so_jao','kaam_ho_gaya','sach_me','pakka'];
+    function stickerId(text) {
+      var m = String(text || '').match(/\[\[sticker:([a-z_]+)\]\]/);
+      return (m && STICKERS.indexOf(m[1]) > -1) ? m[1] : null;
+    }
+    function stickerImg(id) {
+      var img = document.createElement('img');
+      img.className = 'stickerimg'; img.alt = 'Sticker';
+      img.src = '../1/' + id + '.webp';
+      return img;
+    }
     function addMe(text) {
       var row = document.createElement('div'); row.className = 'msgrow me';
-      var b = document.createElement('div'); b.className = 'msgbubble';
-      b.textContent = text; row.appendChild(b); chatBox.appendChild(row);
+      var sid = stickerId(text);
+      var clean = String(text || '').replace(/\[\[sticker:[a-z_]+\]\]/g, '').trim();
+      if (sid) {
+        var wrap = document.createElement('div');
+        wrap.appendChild(stickerImg(sid));
+        if (clean) {
+          var cap = document.createElement('div');
+          cap.className = 'msgbubble photocap'; cap.textContent = clean;
+          wrap.appendChild(cap);
+        }
+        row.appendChild(wrap);
+      } else {
+        var b = document.createElement('div'); b.className = 'msgbubble';
+        b.textContent = text; row.appendChild(b);
+      }
+      chatBox.appendChild(row);
       scrollChat();
     }
     /* Lambaa jawab 2 line me — pehle 2 vaakya, zyada lamba ho toh kaat kar */
@@ -6073,15 +6124,19 @@
       return kept.join('').replace(/\s+$/, '');
     }
     function addJenna(text, extra, shortText) {
+      var sid = stickerId(text);
+      text = String(text || '').replace(/\[\[sticker:[a-z_]+\]\]/g, '').trim();
       text = tidyJennaText(text);
-      text = jennaEmoji(text);
+      if (text) text = jennaEmoji(text);
       var row = document.createElement('div'); row.className = 'msgrow jenna';
       var img = document.createElement('img'); img.className = 'msgface';
       img.alt = 'Jenna'; if (av) img.src = av.src;
       var col = document.createElement('div'); col.className = 'msgcol';
       var nm = document.createElement('div'); nm.className = 'msgname'; nm.textContent = 'Jenna';
       var b = document.createElement('div'); b.className = 'msgbubble'; b.textContent = text;
-      col.appendChild(nm); col.appendChild(b);
+      col.appendChild(nm);
+      if (text) col.appendChild(b);
+      if (sid) col.appendChild(stickerImg(sid));
       if (extra) col.appendChild(extra);
       /* Lambaa jawab ho toh neeche "Short me batao" — wahi baat 2 line me, dobara dabao toh pura wapas */
       if (text && text.length > 300) {
@@ -9756,6 +9811,56 @@
         }
       }, 1150);
     }
+
+    /* Sticker panel: plus menu ke Stickers se khulta hai.
+       Sticker dabao = wahi message Jenna ko jata hai. */
+    (function () {
+      var composer = phone.querySelector('.composer');
+      if (!composer) return;
+      var panel = document.createElement('div');
+      panel.className = 'stickerpanel';
+      panel.setAttribute('aria-hidden', 'true');
+      var head = document.createElement('div'); head.className = 'stickerhead';
+      var title = document.createElement('b'); title.textContent = 'Jenna Meme';
+      var wa = document.createElement('button');
+      wa.type = 'button'; wa.className = 'stickerwa';
+      wa.textContent = 'WhatsApp me jodo';
+      head.appendChild(title); head.appendChild(wa);
+      var grid = document.createElement('div'); grid.className = 'stickergrid';
+      STICKERS.forEach(function (id) {
+        var btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'stickerpick';
+        btn.setAttribute('aria-label', 'Sticker ' + id);
+        btn.appendChild(stickerImg(id));
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          panel.classList.remove('open');
+          panel.setAttribute('aria-hidden', 'true');
+          sendMessage('[[sticker:' + id + ']]');
+        });
+        grid.appendChild(btn);
+      });
+      var note = document.createElement('div'); note.className = 'stickernote';
+      panel.appendChild(head); panel.appendChild(grid); panel.appendChild(note);
+      composer.appendChild(panel);
+      panel.addEventListener('click', function (e) { e.stopPropagation(); });
+      window.__jennaToggleStickers = function () {
+        var open = panel.classList.toggle('open');
+        panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+      };
+      wa.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (window.JennaBridge && JennaBridge.addWhatsAppStickers) {
+          var st = '';
+          try { st = JennaBridge.addWhatsAppStickers(); } catch (err) {}
+          note.textContent = st === 'ok'
+            ? 'WhatsApp khul raha hai, waha Add daba do'
+            : 'WhatsApp nahi mila is phone me';
+        } else {
+          note.textContent = 'Ye asal app me chalega';
+        }
+      });
+    })();
     if (msgInput && sendBtn) {
       msgInput.addEventListener('input', function () {
         sendBtn.innerHTML = msgInput.value.trim() ? sendArrow : idleIcon;

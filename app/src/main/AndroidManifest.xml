@@ -24,6 +24,9 @@
         <package android:name="moe.shizuku.privileged.api" />
         <!-- music_control tool: Lark Player kholna -->
         <package android:name="com.dywx.larkplayer" />
+        <!-- WhatsApp sticker pack jodna -->
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -244,6 +247,15 @@
              grant mile camera app ko hi likhne milega.
              CAMERA permission nahi — photo phone ki camera
              app leti hai, hum nahi. -->
+        <!-- Meme sticker pack: WhatsApp isi se pack padhta
+             hai; readPermission se sirf WhatsApp ko milega. -->
+        <provider
+            android:name=".stickers.StickerContentProvider"
+            android:authorities="com.radhe.assistant.stickercontentprovider"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="com.whatsapp.sticker.READ" />
+
         <provider
             android:name=".service.CaptureProvider"
             android:authorities="${applicationId}.capture"
