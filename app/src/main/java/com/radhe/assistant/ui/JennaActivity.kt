@@ -3213,6 +3213,103 @@ class JennaActivity : Activity() {
          * Backup Now, Restore — sab native dabbe me.
          * Tala laga ho toh band.
          */
+        /**
+         * Muse Connection ki chhoti haalat (Off/On) —
+         * Settings dabbe ke saamne. Chaabi page ko kabhi
+         * nahi jati, woh sirf native dabbe me dikhti hai.
+         */
+        @JavascriptInterface
+        fun museConnectionStatus(): String {
+            if (locked()) return "Locked"
+            return try {
+                if (AssistantApp.from(this@JennaActivity)
+                        .settings.museDoorEnabled
+                ) {
+                    "On"
+                } else {
+                    "Off"
+                }
+            } catch (ignored: Throwable) {
+                "Off"
+            }
+        }
+
+        /**
+         * Muse Connection dabba: darwaza chalu/band,
+         * pata (Tailscale IP + port) aur chaabi — chaabi
+         * copy karke Muse ko deni hai. Tala laga ho toh
+         * band, chaabi kahin log nahi hoti.
+         */
+        @JavascriptInterface
+        fun openMuseConnection() {
+            if (locked()) return
+            runOnUiThread {
+                try {
+                    if (!locked()) showMuseConnectionDialog()
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+
+        private fun showMuseConnectionDialog() {
+            val settings =
+                AssistantApp.from(this@JennaActivity).settings
+            val enabled = settings.museDoorEnabled
+            val addresses =
+                com.radhe.assistant.gateway.MuseDoorServer.addresses()
+            val addressText = if (addresses.isEmpty()) {
+                "Pata nahi mila — Tailscale chalu karke " +
+                    "phir kholo."
+            } else {
+                addresses.joinToString("\n") {
+                    "http://$it:" +
+                        com.radhe.assistant.gateway.MuseDoorServer.PORT
+                }
+            }
+            val token = settings.museToken()
+            val message =
+                (if (enabled) {
+                    "Darwaza chalu hai. Muse is pate par " +
+                        "chaabi ke saath andar aa sakti hai:\n\n"
+                } else {
+                    "Darwaza band hai. Chalu karne par Muse " +
+                        "Tailscale se is pate par chaabi ke " +
+                        "saath andar aa sakegi:\n\n"
+                }) + addressText +
+                    "\n\nChaabi (Muse ko do):\n" + token
+            val builder = android.app.AlertDialog.Builder(
+                this@JennaActivity
+            )
+                .setTitle("Muse Connection")
+                .setMessage(message)
+                .setPositiveButton(
+                    if (enabled) "Darwaza band karo"
+                    else "Darwaza chalu karo"
+                ) { _, _ ->
+                    try {
+                        settings.museDoorEnabled = !enabled
+                        com.radhe.assistant.gateway.MuseDoorServer
+                            .refresh(this@JennaActivity)
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                .setNeutralButton("Chaabi copy karo") { _, _ ->
+                    try {
+                        val clipboard = getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE
+                        ) as? android.content.ClipboardManager
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "Muse chaabi", token
+                            )
+                        )
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                .setNegativeButton("Band karo", null)
+            builder.show()
+        }
+
         @JavascriptInterface
         fun openDriveSync() {
             if (locked()) return

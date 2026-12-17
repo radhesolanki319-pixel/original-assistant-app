@@ -16148,3 +16148,49 @@ aaye ya page peeche load ho? (3) 5xx/khaali-jawab
 par dusra dimag aazmana hai ya nahi (design
 faisla). 'Sab chalta hai' phone proof se pehle
 nahi kehna.
+
+## §321 Muse Connection darwaza (2026-12-17)
+
+User order: "andar aana ka rasta banao" — Tailscale jud
+gaya, phone tailnet par hai, par phone par sunne wala
+koi nahi tha. Maujooda gateway (127.0.0.1:8643, chat/
+ACP/MCP) achhuta; uske paas alag darwaza bana:
+
+- **MuseDoorServer (port 8644):** pehle se BAND, user
+  Settings > Muse Connection se chalu kare tabhi sunta
+  hai. Sirf private/Tailscale pate (100.64/10, LAN,
+  loopback) — bahar ka internet seedha mana. Har maang
+  par alag chaabi (Bearer, constant-time, galat chaabi
+  par 10 koshish ke baad 5 minute rok), bina chaabi
+  kuch nahi. Chaabi KeyVault tijori me (SLOT_MUSE_DOOR),
+  chat/log/backup me nahi, rotate ka raasta hai.
+- **Kaam:** GET /muse/status (zinda, version, battery,
+  chal raha gaana), POST /muse/music (maujooda
+  music_control: play/pause/toggle/next/previous/
+  open_lark/now_playing), POST /muse/open-app (maujooda
+  open_app), GET /muse/notifications (notification
+  anumati ho toh taaza 30, kuch rakha nahi jata —
+  MusicListenerService ab instance pakadta hai),
+  GET /muse/files + /muse/file (sirf Download/
+  Documents, chhupi/chaabi jaisi file mana, text
+  200 KB seema, canonical jaal), POST /muse/message
+  (Jenna ko bolo, jawab lo — background turn).
+- **Settings:** HTML me ek line "Muse Connection"
+  (Off/On), dabane par native dabba: pata
+  (http://<Tailscale IP>:8644) + chaabi + chalu/band +
+  chaabi copy. Chaabi page/DOM ko kabhi nahi jati.
+  Design/boli/persona achhuta.
+- **Wiring:** AssistantService shuru + watchdog
+  refresh (chalu ho toh marne par phir uthe, band ho
+  toh band rahe), stopGateways me band.
+
+**Jaanch:** saari 103 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub sirf /tmp me) — exit 0, error 0,
+1207 classes. git diff --check saaf, key grep 0.
+Push/APK nahi — v182 me jayega.
+**WAITING_USER:** v182 phone par Muse Connection
+chalu karke chaabi Muse ko dena, fir Tailscale se
+status/music/message ka asal proof. HTTP hai (Tailscale
+ke andar encrypted raasta), chaabi ghar ke Wi-Fi par
+saade me jayegi — isliye pehle se band + chaabi lazmi.

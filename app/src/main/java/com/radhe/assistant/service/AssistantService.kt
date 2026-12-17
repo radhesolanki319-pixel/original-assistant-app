@@ -14,6 +14,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.NewsStore
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.gateway.MuseDoorServer
 import com.radhe.assistant.gateway.DiscordGateway
 import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
@@ -153,6 +154,11 @@ class AssistantService : Service() {
                 GatewayServer.start(this)
             } catch (ignored: Throwable) {
             }
+            // Muse darwaza sirf user ke chalu karne par.
+            if (serviceAlive) try {
+                MuseDoorServer.refresh(this)
+            } catch (ignored: Throwable) {
+            }
             if (serviceAlive) try {
                 TelegramGateway.start(this)
             } catch (ignored: Throwable) {
@@ -249,6 +255,13 @@ class AssistantService : Service() {
                     }
                 } catch (ignored: Throwable) {
                     allUp = false
+                }
+                // Muse darwaza Settings ke hisaab se —
+                // chalu ho aur mar gaya ho toh phir uthao,
+                // band kiya ho toh band hi rakho.
+                try {
+                    MuseDoorServer.refresh(appContext)
+                } catch (ignored: Throwable) {
                 }
                 // Local darwaza lagatar band rahe (do baar
                 // uthane ki koshish ke baad bhi) toh bell me
@@ -372,6 +385,10 @@ class AssistantService : Service() {
     private fun stopGateways() {
         try {
             GatewayServer.stop()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            MuseDoorServer.stop()
         } catch (ignored: Throwable) {
         }
         try {

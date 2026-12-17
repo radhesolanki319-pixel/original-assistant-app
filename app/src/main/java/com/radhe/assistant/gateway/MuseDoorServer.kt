@@ -1,0 +1,677 @@
+package com.radhe.assistant.gateway
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Environment
+import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.service.MusicListenerService
+import com.radhe.assistant.tools.MusicControlTool
+import com.radhe.assistant.tools.OpenAppTool
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+
+/**
+ * Muse ke andar aane ka darwaza (user order 2026-12-17:
+ * "andar aana ka rasta banao").
+ *
+ * Tailscale raasta deta hai, par phone par sunne wala koi
+ * chahiye — yahi woh hai. Alag port (8644), alag chaabi,
+ * maujooda local gateway (127.0.0.1:8643) achhuta.
+ *
+ * Suraksha ki paratein:
+ * 1) Pehle se BAND — user Settings > Muse Connection se
+ *    khud chalu kare tabhi sunta hai.
+ * 2) Sirf private/Tailscale pate se aane wali maang —
+ *    bahar ke internet ka pata seedha mana.
+ * 3) Har maang par chaabi (Bearer token) lazmi, bina
+ *    chaabi kuch nahi, /health bhi nahi. Tulna
+ *    constant-time, galat chaabi par thodi der ki rok.
+ * 4) Chaabi tijori (KeyVault) me, chat/log me kabhi nahi.
+ *
+ * Darwaze (sab par chaabi):
+ * - GET  /muse/status        zinda, version, battery, gaana
+ * - POST /muse/music         {action} music_control se
+ * - POST /muse/open-app      {name} app kholo
+ * - GET  /muse/notifications anumati ho toh taaza suchna
+ * - GET  /muse/files?path=   Download/Documents suchi
+ * - GET  /muse/file?path=    chhoti text file padho
+ * - POST /muse/message       {text} Jenna ko bolo, jawab lo
+ */
+object MuseDoorServer {
+
+    const val PORT = 8644
+
+    @Volatile
+    var running: Boolean = false
+        private set
+
+    private var claimed = false
+    private var generation = 0L
+    private var serverSocket: ServerSocket? = null
+    private var serverThread: Thread? = null
+
+    // Galat chaabi ki rok: ek pate se lagatar galti ho
+    // toh kuch der jawab hi nahi (chaabi andaza rok).
+    private val authFails = mutableMapOf<String, Pair<Int, Long>>()
+
+    fun statusWord(): String = synchronized(this) {
+        when {
+            running -> "chal raha hai"
+            claimed -> "shuru ho raha hai"
+            else -> "band hai"
+        }
+    }
+
+    /** Settings ke hisaab se chalu/band rakho (idempotent). */
+    fun refresh(context: Context) {
+        val enabled = try {
+            AssistantApp.from(context).settings.museDoorEnabled
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (enabled) start(context) else stop()
+    }
+
+    fun start(context: Context) {
+        val gen: Long
+        synchronized(this) {
+            if (running || claimed) return
+            claimed = true
+            gen = ++generation
+        }
+        val appContext = context.applicationContext
+        try {
+            val thread = Thread {
+                var own: ServerSocket? = null
+                try {
+                    // Sab pate par bandho taaki Tailscale
+                    // (100.x) aur ghar ka Wi-Fi dono milein;
+                    // asal rok neeche hai — private pata +
+                    // chaabi, dono lazmi.
+                    val socket = ServerSocket(PORT, 8)
+                    own = socket
+                    synchronized(this@MuseDoorServer) {
+                        if (gen != generation) {
+                            try { socket.close() } catch (ignored: Throwable) {}
+                            return@Thread
+                        }
+                        serverSocket = socket
+                        running = true
+                    }
+                    var acceptFails = 0
+                    while (!socket.isClosed) {
+                        val client = try {
+                            socket.accept().also { acceptFails = 0 }
+                        } catch (ignored: Throwable) {
+                            if (socket.isClosed || ++acceptFails > 20) break
+                            try { Thread.sleep(250L) } catch (ignored2: Throwable) {}
+                            continue
+                        }
+                        if (gen != generation) {
+                            try { client.close() } catch (ignored: Throwable) {}
+                            break
+                        }
+                        if (!slots.tryAcquire()) {
+                            try { client.close() } catch (ignored: Throwable) {}
+                            continue
+                        }
+                        try {
+                            Thread {
+                                try {
+                                    handle(appContext, client, gen)
+                                } finally {
+                                    slots.release()
+                                }
+                            }.apply { isDaemon = true; start() }
+                        } catch (ignored: Throwable) {
+                            slots.release()
+                            try { client.close() } catch (ignored2: Throwable) {}
+                        }
+                    }
+                } catch (error: Throwable) {
+                    if (gen == generation) {
+                        CrashRecorder.record(appContext, "MuseDoor.start", error)
+                    }
+                } finally {
+                    synchronized(this@MuseDoorServer) {
+                        if (gen == generation) {
+                            running = false
+                            claimed = false
+                            serverSocket = null
+                        }
+                        if (serverThread === Thread.currentThread()) {
+                            serverThread = null
+                        }
+                    }
+                    try { own?.close() } catch (ignored: Throwable) {}
+                }
+            }
+            thread.isDaemon = true
+            thread.name = "muse-door"
+            synchronized(this) {
+                if (gen == generation) serverThread = thread
+            }
+            thread.start()
+        } catch (ignored: Throwable) {
+            synchronized(this) {
+                if (gen == generation) claimed = false
+            }
+        }
+    }
+
+    fun stop() {
+        val socket: ServerSocket?
+        val thread: Thread?
+        synchronized(this) {
+            generation++
+            running = false
+            claimed = false
+            socket = serverSocket
+            serverSocket = null
+            thread = serverThread
+            serverThread = null
+        }
+        try { socket?.close() } catch (ignored: Throwable) {}
+        try {
+            if (thread != null && thread !== Thread.currentThread()) {
+                thread.join(500L)
+            }
+        } catch (ignored: Throwable) {}
+    }
+
+    /** Phone ke private/Tailscale pate (Settings me dikhane ko). */
+    fun addresses(): List<String> = try {
+        val out = mutableListOf<String>()
+        val interfaces = NetworkInterface.getNetworkInterfaces()
+        while (interfaces.hasMoreElements()) {
+            val iface = interfaces.nextElement()
+            if (!iface.isUp || iface.isLoopback) continue
+            val addrs = iface.inetAddresses
+            while (addrs.hasMoreElements()) {
+                val addr = addrs.nextElement()
+                if (addr is Inet4Address && isPrivate(addr)) {
+                    out.add(addr.hostAddress ?: continue)
+                }
+            }
+        }
+        // Tailscale wala pata (100.64-127) pehle.
+        out.sortedByDescending { it.startsWith("100.") }
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    /** Sirf ghar/Tailscale ke pate — bahar ka internet mana. */
+    private fun isPrivate(addr: InetAddress): Boolean {
+        if (addr.isLoopbackAddress || addr.isSiteLocalAddress) return true
+        val bytes = addr.address
+        if (bytes.size == 4) {
+            val a = bytes[0].toInt() and 0xFF
+            val b = bytes[1].toInt() and 0xFF
+            // Tailscale CGNAT: 100.64.0.0/10
+            if (a == 100 && b in 64..127) return true
+        }
+        return false
+    }
+
+    private fun handle(context: Context, client: Socket, gen: Long) {
+        try {
+            val remote = client.inetAddress
+            if (remote == null || !isPrivate(remote)) {
+                respond(client, 403, errorJson("Yeh darwaza sirf ghar/Tailscale ke liye hai."))
+                return
+            }
+            client.soTimeout = 30_000
+            val deadline = System.currentTimeMillis() + 60_000L
+            val input = BufferedInputStream(client.getInputStream())
+            val requestLine = readLine(input, client, deadline) ?: return
+            val parts = requestLine.split(" ")
+            if (parts.size < 2) return
+            val method = parts[0]
+            val path = parts[1].substringBefore("?")
+            val query = parts[1].substringAfter("?", "")
+
+            var contentLength = 0L
+            var authorization = ""
+            var headerLines = 0
+            while (true) {
+                val line = readLine(input, client, deadline) ?: return
+                if (line.isEmpty()) break
+                if (++headerLines > 64) {
+                    respond(client, 400, errorJson("Header bahut zyada hain."))
+                    return
+                }
+                val lower = line.lowercase()
+                when {
+                    lower.startsWith("content-length:") ->
+                        contentLength = line.substringAfter(":").trim()
+                            .toLongOrNull() ?: -1L
+                    lower.startsWith("authorization:") ->
+                        authorization = line.substringAfter(":").trim()
+                }
+            }
+            if (contentLength < 0 || contentLength > MAX_BODY) {
+                respond(client, 413, errorJson("Body bahut badi hai."))
+                return
+            }
+            val bodyBytes = ByteArray(contentLength.toInt())
+            var read = 0
+            while (read < bodyBytes.size) {
+                armTimeout(client, deadline)
+                val n = input.read(bodyBytes, read, bodyBytes.size - read)
+                if (n < 0) return
+                read += n
+            }
+            val body = String(bodyBytes, StandardCharsets.UTF_8)
+
+            if (gen != generation) {
+                respond(client, 503, errorJson("Darwaza band ho raha hai."))
+                return
+            }
+
+            // Chaabi har maang par — bina chaabi kuch nahi.
+            val settings = AssistantApp.from(context).settings
+            if (!settings.museDoorEnabled) {
+                respond(client, 403, errorJson("Darwaza band hai."))
+                return
+            }
+            val remoteKey = remote.hostAddress ?: "?"
+            if (authLocked(remoteKey)) {
+                respond(client, 429, errorJson("Bahut galat koshish — thodi der ruko."))
+                return
+            }
+            if (!tokenMatches(authorization, settings.museToken())) {
+                noteAuthFail(remoteKey)
+                respond(client, 401, errorJson("Chaabi galat ya gayab hai."))
+                return
+            }
+            synchronized(authFails) { authFails.remove(remoteKey) }
+
+            when {
+                method == "GET" && path == "/muse/status" ->
+                    respond(client, 200, status(context).toString())
+                method == "POST" && path == "/muse/music" ->
+                    respond(client, 200, music(context, body).toString())
+                method == "POST" && path == "/muse/open-app" ->
+                    respond(client, 200, openApp(context, body).toString())
+                method == "GET" && path == "/muse/notifications" ->
+                    respond(client, 200, notifications(context).toString())
+                method == "GET" && path == "/muse/files" ->
+                    respond(client, 200, files(query).toString())
+                method == "GET" && path == "/muse/file" ->
+                    respond(client, 200, fileRead(query).toString())
+                method == "POST" && path == "/muse/message" ->
+                    respond(client, 200, message(context, body).toString())
+                else -> respond(
+                    client, 404,
+                    errorJson(
+                        "Darwaza nahi mila: " +
+                            "${PromptFence.strip(method)} " +
+                            PromptFence.strip(path)
+                    )
+                )
+            }
+        } catch (ignored: Throwable) {
+            // Ek kharab connection darwaza nahi girayega.
+        } finally {
+            try { client.close() } catch (ignored: Throwable) {}
+        }
+    }
+
+    private fun status(context: Context): JSONObject {
+        val version = try {
+            context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName ?: ""
+        } catch (ignored: Throwable) {
+            ""
+        }
+        val battery = try {
+            val intent = context.registerReceiver(
+                null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            )
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            if (level >= 0 && scale > 0) level * 100 / scale else -1
+        } catch (ignored: Throwable) {
+            -1
+        }
+        val music = try {
+            runBlocking {
+                withTimeoutOrNull(5_000L) {
+                    MusicControlTool(context)
+                        .run("""{"action":"now_playing"}""")
+                } ?: ""
+            }
+        } catch (ignored: Throwable) {
+            ""
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("jenna", "zinda hai")
+            .put("version", version)
+            .put("battery", battery)
+            .put("music", music)
+            .put("port", PORT)
+    }
+
+    private fun music(context: Context, body: String): JSONObject {
+        val action = try {
+            JSONObject(body).optString("action").trim().lowercase()
+        } catch (ignored: Throwable) {
+            ""
+        }
+        if (action !in MUSIC_ACTIONS) {
+            return JSONObject().put("ok", false)
+                .put("error", "Music ka yeh kaam samajh nahi aaya.")
+        }
+        val result = try {
+            runBlocking {
+                withTimeoutOrNull(10_000L) {
+                    MusicControlTool(context).run(
+                        JSONObject().put("action", action).toString()
+                    )
+                } ?: "Music ka jawab samay par nahi aaya."
+            }
+        } catch (ignored: Throwable) {
+            "Music control nahi chala."
+        }
+        return JSONObject().put("ok", true).put("result", result)
+    }
+
+    private fun openApp(context: Context, body: String): JSONObject {
+        val name = try {
+            JSONObject(body).optString("name").trim()
+        } catch (ignored: Throwable) {
+            ""
+        }
+        if (name.isBlank()) {
+            return JSONObject().put("ok", false)
+                .put("error", "Kaunsa app kholu, naam khaali hai.")
+        }
+        val result = try {
+            runBlocking {
+                withTimeoutOrNull(15_000L) {
+                    OpenAppTool(context).run(
+                        JSONObject().put("name", name.take(100)).toString()
+                    )
+                } ?: "App khulne ka jawab samay par nahi aaya."
+            }
+        } catch (ignored: Throwable) {
+            "App nahi khula."
+        }
+        return JSONObject().put("ok", true).put("result", result)
+    }
+
+    private fun notifications(context: Context): JSONObject {
+        if (!MusicListenerService.isEnabled(context)) {
+            return JSONObject().put("ok", false).put(
+                "error",
+                "Notification padhne ki anumati nahi mili hai. " +
+                    "Settings me Jenna ko woh anumati de do."
+            )
+        }
+        val list = MusicListenerService.activeNotifications()
+        val array = JSONArray()
+        for (item in list.take(30)) {
+            array.put(
+                JSONObject()
+                    .put("app", item.first)
+                    .put("title", item.second)
+                    .put("text", item.third)
+            )
+        }
+        return JSONObject().put("ok", true)
+            .put("count", array.length())
+            .put("notifications", array)
+    }
+
+    /** Sirf Download aur Documents — poora phone nahi. */
+    private fun safeRoot(name: String): File? {
+        val type = when (name.lowercase()) {
+            "download", "downloads" -> Environment.DIRECTORY_DOWNLOADS
+            "documents", "document" -> Environment.DIRECTORY_DOCUMENTS
+            else -> return null
+        }
+        return try {
+            Environment.getExternalStoragePublicDirectory(type)
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+
+    private fun safeFile(query: String): File? {
+        val params = query.split('&').mapNotNull {
+            val kv = it.split('=', limit = 2)
+            if (kv.size == 2) {
+                URLDecoder.decode(kv[0], "UTF-8") to
+                    URLDecoder.decode(kv[1], "UTF-8")
+            } else {
+                null
+            }
+        }.toMap()
+        val root = safeRoot(params["root"] ?: "download") ?: return null
+        val rel = (params["path"] ?: "").trim().trimStart('/')
+        // Chhupi/chaabi jaisi file kabhi nahi.
+        if (rel.split('/').any {
+                it.startsWith(".") || it.contains("..") ||
+                    SECRET_NAME.containsMatchIn(it)
+            }
+        ) {
+            return null
+        }
+        val target = if (rel.isBlank()) root else File(root, rel)
+        val rootPath = root.canonicalPath
+        val targetPath = target.canonicalPath
+        if (targetPath != rootPath &&
+            !targetPath.startsWith(rootPath + File.separator)
+        ) {
+            return null
+        }
+        return target
+    }
+
+    private fun files(query: String): JSONObject {
+        val dir = safeFile(query)
+            ?: return JSONObject().put("ok", false)
+                .put("error", "Yeh jagah darwaze ke bahar hai.")
+        if (!dir.exists()) {
+            return JSONObject().put("ok", false)
+                .put("error", "Folder nahi mila.")
+        }
+        if (dir.isFile) {
+            return JSONObject().put("ok", true)
+                .put("file", dir.name).put("size", dir.length())
+        }
+        val array = JSONArray()
+        val children = try {
+            dir.listFiles()?.sortedByDescending { it.lastModified() }
+                ?: emptyList()
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        for (child in children.take(100)) {
+            if (child.name.startsWith(".") ||
+                SECRET_NAME.containsMatchIn(child.name)
+            ) {
+                continue
+            }
+            array.put(
+                JSONObject()
+                    .put("name", child.name)
+                    .put("folder", child.isDirectory)
+                    .put("size", if (child.isFile) child.length() else 0)
+            )
+        }
+        return JSONObject().put("ok", true)
+            .put("count", array.length()).put("files", array)
+    }
+
+    private fun fileRead(query: String): JSONObject {
+        val file = safeFile(query)
+            ?: return JSONObject().put("ok", false)
+                .put("error", "Yeh file darwaze ke bahar hai.")
+        if (!file.isFile) {
+            return JSONObject().put("ok", false)
+                .put("error", "File nahi mili.")
+        }
+        if (file.length() > MAX_FILE_BYTES) {
+            return JSONObject().put("ok", false)
+                .put("error", "File bahut badi hai, darwaze se nahi jayegi.")
+        }
+        val text = try {
+            file.readText(StandardCharsets.UTF_8)
+        } catch (ignored: Throwable) {
+            return JSONObject().put("ok", false)
+                .put("error", "File padhi nahi gayi (text file hai na?).")
+        }
+        return JSONObject().put("ok", true)
+            .put("name", file.name).put("text", text)
+    }
+
+    /** Jenna ko message bhejo, jawab lo — Muse kaam karwaye. */
+    private fun message(context: Context, body: String): JSONObject {
+        val text = try {
+            JSONObject(body).optString("text").trim()
+        } catch (ignored: Throwable) {
+            ""
+        }
+        if (text.isBlank()) {
+            return JSONObject().put("ok", false)
+                .put("error", "Message khaali hai.")
+        }
+        val app = AssistantApp.from(context)
+        val answer = try {
+            runBlocking {
+                withTimeoutOrNull(10 * 60_000L) {
+                    app.agent.reply(text.take(32_000), background = true) { }
+                }
+            }
+        } catch (error: Throwable) {
+            CrashRecorder.record(context, "MuseDoor.message", error)
+            null
+        }
+        return if (answer == null) {
+            JSONObject().put("ok", false)
+                .put("error", "Jenna ka jawab samay par nahi aaya.")
+        } else {
+            JSONObject().put("ok", true).put("answer", answer)
+        }
+    }
+
+    private fun authLocked(key: String): Boolean = synchronized(authFails) {
+        val entry = authFails[key] ?: return false
+        entry.first >= 10 &&
+            System.currentTimeMillis() - entry.second < 5 * 60_000L
+    }
+
+    private fun noteAuthFail(key: String) {
+        synchronized(authFails) {
+            val now = System.currentTimeMillis()
+            val old = authFails[key]
+            val count = if (old != null &&
+                now - old.second < 5 * 60_000L
+            ) {
+                old.first + 1
+            } else {
+                1
+            }
+            authFails[key] = count to now
+            if (authFails.size > 64) authFails.clear()
+        }
+    }
+
+    private fun tokenMatches(authorization: String, token: String): Boolean {
+        if (token.isEmpty()) return false
+        val split = authorization.indexOf(' ')
+        if (split <= 0) return false
+        if (!authorization.substring(0, split)
+                .equals("Bearer", ignoreCase = true)
+        ) {
+            return false
+        }
+        val given = authorization.substring(split + 1).trim()
+        return java.security.MessageDigest.isEqual(
+            given.toByteArray(StandardCharsets.UTF_8),
+            token.toByteArray(StandardCharsets.UTF_8)
+        )
+    }
+
+    private fun armTimeout(client: Socket, deadlineMs: Long) {
+        val left = deadlineMs - System.currentTimeMillis()
+        if (left <= 0) throw IllegalStateException("dheere")
+        client.soTimeout = left.coerceAtMost(30_000L).toInt().coerceAtLeast(1)
+    }
+
+    private fun readLine(
+        input: BufferedInputStream,
+        client: Socket,
+        deadlineMs: Long
+    ): String? {
+        val bytes = java.io.ByteArrayOutputStream()
+        while (true) {
+            armTimeout(client, deadlineMs)
+            val b = input.read()
+            if (b < 0) return if (bytes.size() == 0) null else bytes.toString("UTF-8")
+            if (b == '\n'.code) break
+            if (b != '\r'.code) {
+                bytes.write(b)
+                if (bytes.size() > 8192) return null
+            }
+        }
+        return bytes.toString("UTF-8")
+    }
+
+    private fun errorJson(message: String): String =
+        JSONObject().put("ok", false).put("error", message).toString()
+
+    private fun respond(client: Socket, code: Int, json: String) {
+        try {
+            val bytes = json.toByteArray(StandardCharsets.UTF_8)
+            val reason = when (code) {
+                200 -> "OK"
+                400 -> "Bad Request"
+                401 -> "Unauthorized"
+                403 -> "Forbidden"
+                404 -> "Not Found"
+                413 -> "Payload Too Large"
+                429 -> "Too Many Requests"
+                503 -> "Service Unavailable"
+                else -> "OK"
+            }
+            val head = "HTTP/1.1 $code $reason\r\n" +
+                "Content-Type: application/json; charset=utf-8\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Connection: close\r\n\r\n"
+            val out = client.getOutputStream()
+            out.write(head.toByteArray(StandardCharsets.UTF_8))
+            out.write(bytes)
+            out.flush()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private val MUSIC_ACTIONS = setOf(
+        "now_playing", "play", "pause", "toggle",
+        "next", "previous", "open_lark"
+    )
+    private val SECRET_NAME = Regex(
+        "(?i)(key|token|secret|password|passwd|credential|\\.env|keystore|\\.pem|\\.key$)"
+    )
+    private const val MAX_BODY = 200_000L
+    private const val MAX_FILE_BYTES = 200_000L
+    private val slots = java.util.concurrent.Semaphore(8)
+}

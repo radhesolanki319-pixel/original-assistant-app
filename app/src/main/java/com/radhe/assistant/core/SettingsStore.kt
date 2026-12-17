@@ -646,6 +646,51 @@ class SettingsStore(context: Context) {
     }
 
     /**
+     * Muse Connection darwaza chalu hai ya nahi — pehle
+     * se BAND. User Settings se khud chalu kare tabhi
+     * MuseDoorServer sunta hai (Tailscale/LAN + chaabi).
+     */
+    var museDoorEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MUSE_DOOR, false)
+        set(value) {
+            synchronized(SHARED_LOCK) {
+                prefs.edit().putBoolean(KEY_MUSE_DOOR, value).apply()
+            }
+        }
+
+    /**
+     * Muse darwaze ki chaabi — gateway token se alag,
+     * tijori me. Settings ke Muse Connection dabbe me
+     * dikhti hai, user Muse ko deta hai. Chat/log me
+     * kabhi nahi likhi jati.
+     */
+    fun museToken(): String = synchronized(SHARED_LOCK) {
+        if (cachedMuseToken.isNotBlank()) return@synchronized cachedMuseToken
+        val token = vaultToken(KeyVault.SLOT_MUSE_DOOR, KEY_MUSE_DOOR_TOKEN) {
+            java.util.UUID.randomUUID().toString() +
+                java.util.UUID.randomUUID().toString()
+        }
+        cachedMuseToken = token
+        token
+    }
+
+    /** Muse chaabi nayi banao (purani turant bekaar). */
+    fun rotateMuseToken(): String = synchronized(SHARED_LOCK) {
+        val fresh = rotateVaultToken(
+            KeyVault.SLOT_MUSE_DOOR, KEY_MUSE_DOOR_TOKEN
+        ) {
+            java.util.UUID.randomUUID().toString() +
+                java.util.UUID.randomUUID().toString()
+        }
+        if (vault.get(KeyVault.SLOT_MUSE_DOOR) != fresh) {
+            ""
+        } else {
+            cachedMuseToken = fresh
+            fresh
+        }
+    }
+
+    /**
      * Provider prakar — khaali matlab Auto (URL se pehchan).
      * Sirf user ke chunne par badlega; stored chunav kabhi
      * apne aap reset nahi hoga.
@@ -2161,6 +2206,9 @@ class SettingsStore(context: Context) {
         // code darwaze wale se alag ho jata.
         private val SHARED_LOCK = Any()
         @Volatile private var cachedGatewayToken = ""
+        @Volatile private var cachedMuseToken = ""
+        private const val KEY_MUSE_DOOR = "muse_door_enabled"
+        private const val KEY_MUSE_DOOR_TOKEN = "muse_door_token_plain"
         @Volatile private var cachedWhatsappVerify = ""
         private val cachedPairCodes = mutableMapOf<String, String>()
         private const val PREFS_NAME = "assistant_settings"

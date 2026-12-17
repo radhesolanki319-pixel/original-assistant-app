@@ -19,7 +19,63 @@ import android.service.notification.NotificationListenerService
  */
 class MusicListenerService : NotificationListenerService() {
 
+    override fun onListenerConnected() {
+        instance = this
+    }
+
+    override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
     companion object {
+        @Volatile
+        private var instance: MusicListenerService? = null
+
+        /**
+         * Taaza notification (app, title, text) — sirf
+         * Muse darwaze ke liye, chaabi ke peeche. Anumati
+         * na ho ya service judi na ho toh khaali suchi.
+         * Kuch rakha nahi jata, usi pal padha jata hai.
+         */
+        fun activeNotifications(): List<Triple<String, String, String>> {
+            val service = instance ?: return emptyList()
+            return try {
+                service.activeNotifications.orEmpty()
+                    .sortedByDescending { it.postTime }
+                    .take(30)
+                    .map { sbn ->
+                        val extras = sbn.notification.extras
+                        val title = extras
+                            .getCharSequence("android.title")
+                            ?.toString()?.trim().orEmpty()
+                        val text = extras
+                            .getCharSequence("android.text")
+                            ?.toString()?.trim().orEmpty()
+                            .ifBlank {
+                                extras.getCharSequence("android.bigText")
+                                    ?.toString()?.trim().orEmpty()
+                            }
+                        val app = try {
+                            val info = service.packageManager
+                                .getApplicationInfo(sbn.packageName, 0)
+                            service.packageManager
+                                .getApplicationLabel(info).toString()
+                        } catch (ignored: Throwable) {
+                            sbn.packageName
+                        }
+                        Triple(app, title.take(200), text.take(500))
+                    }
+                    .filter { it.second.isNotBlank() || it.third.isNotBlank() }
+            } catch (ignored: Throwable) {
+                emptyList()
+            }
+        }
+
         fun component(context: Context): ComponentName =
             ComponentName(context, MusicListenerService::class.java)
 
