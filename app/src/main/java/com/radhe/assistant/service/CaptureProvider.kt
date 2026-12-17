@@ -24,8 +24,16 @@ class CaptureProvider : ContentProvider() {
 
     private fun fileFor(uri: Uri): File {
         val ctx = context ?: throw FileNotFoundException("no context")
+        // Raasta ek hi tukda ho: URI grant sub-raaste
+        // par bhi lagta hai, isliye camera
+        // .../camera-123.jpg/dusri.jpg khol kar attach
+        // ki koi aur .jpg kuchal sakta tha — pehle
+        // sirf aakhri tukda dekha jata tha.
+        if (uri.pathSegments.size != 1) {
+            throw FileNotFoundException("bad path")
+        }
         val name = uri.lastPathSegment.orEmpty()
-        if (!name.matches(Regex("[A-Za-z0-9._-]+\\.jpg")) ||
+        if (!name.matches(Regex("[A-Za-z0-9._-]{1,120}\\.jpg")) ||
             name.contains("..")
         ) {
             throw FileNotFoundException("bad name")
@@ -56,7 +64,8 @@ class CaptureProvider : ContentProvider() {
         // mkdirs ke baad dobara jaanch: beech me folder
         // ya file symlink ban gaya ho toh kholo mat.
         val dir = file.parentFile
-        if (dir == null || StoreGuard.isSymlink(dir) ||
+        if (dir == null || !dir.isDirectory ||
+            StoreGuard.isSymlink(dir) ||
             StoreGuard.isSymlink(file)
         ) {
             throw FileNotFoundException("bad path")
@@ -65,7 +74,12 @@ class CaptureProvider : ContentProvider() {
         return ParcelFileDescriptor.open(file, parcelMode)
     }
 
-    override fun getType(uri: Uri): String = "image/jpeg"
+    override fun getType(uri: Uri): String {
+        // Galat raaste par bhi "image/jpeg" bolna
+        // jhoothi haalat thi — wahi jaanch jo kholne par.
+        fileFor(uri)
+        return "image/jpeg"
+    }
 
     override fun query(
         uri: Uri,

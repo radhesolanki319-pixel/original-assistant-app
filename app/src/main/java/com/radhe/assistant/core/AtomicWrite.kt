@@ -2,6 +2,7 @@ package com.radhe.assistant.core
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 
 /**
  * Atomic file likhai — saare store ke liye ek hi tareeka.
@@ -25,7 +26,19 @@ object AtomicWrite {
         val parent = target.parentFile ?: return false
         var tmp: File? = null
         return try {
+            // Parent folder khud symlink ho toh tmp+
+            // rename uske paar bahar ki file kuchal
+            // deta tha. Kuch caller jaanch karte hain,
+            // kuch sirf target dekhte hain — jaal yahi
+            // pakka (StoreGuard.quarantine wala hi
+            // niyam). Imaandar false, asal file achhuti.
+            if (StoreGuard.isSymlink(parent)) return false
             if (!parent.exists()) parent.mkdirs()
+            if (!parent.isDirectory ||
+                StoreGuard.isSymlink(parent)
+            ) {
+                return false
+            }
             // Crash/beech-me-mare likhai ke purane tmp saaf
             // karo: pehle woh hamesha pade rehte the, har
             // likhai agla naam leti thi, aur 100 purane tmp
@@ -64,6 +77,17 @@ object AtomicWrite {
                 }
             }
             if (ready.renameTo(target)) {
+                // Folder bhi fsync: sirf file fsync se
+                // bijli jane par rename (naam badlav)
+                // wapas purana ho sakta tha — nayi file
+                // gayab, purani wapas. Fail ho toh bhi
+                // likhai ho chuki hai, true hi sach hai.
+                try {
+                    RandomAccessFile(parent, "r").use {
+                        it.channel.force(true)
+                    }
+                } catch (ignored: Throwable) {
+                }
                 true
             } else {
                 try {

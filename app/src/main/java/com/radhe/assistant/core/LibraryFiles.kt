@@ -201,12 +201,22 @@ object LibraryFiles {
                     scanCapped = true
                     return
                 }
-                val children = try {
-                    dir.listFiles()
+                // listFiles() ek hi folder ki saari file
+                // ek saath memory me lata tha — lakhon
+                // file wala folder scan-seema (MAX_SCAN)
+                // se pehle hi memory phula deta tha.
+                // DirectoryStream ek-ek karke deta hai,
+                // seema par wahi ruk jate hain.
+                val stream = try {
+                    java.nio.file.Files.newDirectoryStream(
+                        dir.toPath()
+                    )
                 } catch (ignored: Throwable) {
                     null
                 } ?: return
-                for (child in children) {
+                stream.use { entries ->
+                for (entryPath in entries) {
+                    val child = entryPath.toFile()
                     if (scanned >= MAX_SCAN) {
                         scanCapped = true
                         return
@@ -259,6 +269,7 @@ object LibraryFiles {
                             found.add(childCanonical)
                         }
                     }
+                }
                 }
             }
             walk(base, 0)
@@ -526,8 +537,12 @@ object LibraryFiles {
             val durationMs = retriever.extractMetadata(
                 MediaMetadataRetriever.METADATA_KEY_DURATION
             )?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            // durationMs kharab file se hadd-bada aa
+            // sakta hai: *500 lapet kar negative ho jata
+            // tha aur frame hamesha fail hota tha.
+            // Pehle seema, phir guna.
             val frameUs = if (durationMs > 0L) {
-                minOf(1_000_000L, durationMs * 500L)
+                minOf(durationMs, 2_000L) * 500L
             } else {
                 0L
             }
@@ -666,7 +681,15 @@ object LibraryFiles {
         var cursor = context.filesDir
         var linked = false
         for (segment in rel.split('/')) {
-            if (segment.isEmpty() || segment == ".") continue
+            if (segment.isEmpty()) continue
+            // "." / ".." hisse allowlist se bahar le jate
+            // the: skills/../SKILL.md regex se guzar kar
+            // filesDir/SKILL.md khol deta tha, jo
+            // allowlist me hai hi nahi. Aisa raasta mana.
+            if (segment == "." || segment == "..") {
+                linked = true
+                break
+            }
             cursor = File(cursor, segment)
             if (StoreGuard.isSymlink(cursor)) {
                 linked = true
@@ -725,10 +748,27 @@ object LibraryFiles {
             } catch (ignored: Throwable) {
                 null
             }
+            // Skills folder bhi ek-ek karke, seema-band:
+            // listFiles() lakhon folder ek saath memory
+            // me lata tha (workspace wali hi baat).
+            val skillDirs = ArrayList<File>()
+            if (skillsCanonical != null) {
+                try {
+                    java.nio.file.Files.newDirectoryStream(
+                        skillsDir.toPath()
+                    ).use { entries ->
+                        for (entryPath in entries) {
+                            if (skillDirs.size >= MAX_SCAN) break
+                            skillDirs.add(entryPath.toFile())
+                        }
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
             val skillFiles = (if (skillsCanonical == null) {
                 emptyList()
             } else {
-                (skillsDir.listFiles() ?: emptyArray())
+                skillDirs
                     .filter {
                         it.isDirectory && !skipName(it.name) &&
                             !StoreGuard.isSymlink(it)

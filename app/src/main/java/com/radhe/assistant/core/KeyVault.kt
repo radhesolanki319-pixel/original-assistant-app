@@ -114,8 +114,18 @@ class KeyVault(context: Context) {
      */
     fun hasSecret(slot: String = SLOT_MAIN): Boolean =
         synchronized(LOCK) {
-            !prefs.getString(cipherKey(slot), null).isNullOrEmpty() &&
-                !prefs.getString(ivKey(slot), null).isNullOrEmpty()
+            // Restore/chhed se prefs me galat type pada
+            // ho toh getString phenkta tha — yeh ek
+            // raasta jaal ke bahar tha, tijori app gira
+            // sakti thi. Galti par imaandar false.
+            try {
+                !prefs.getString(cipherKey(slot), null)
+                    .isNullOrEmpty() &&
+                    !prefs.getString(ivKey(slot), null)
+                        .isNullOrEmpty()
+            } catch (ignored: Throwable) {
+                false
+            }
         }
 
     // Main slot purani keys par hi hai — purani key kabhi nahi khoyegi.
@@ -170,7 +180,14 @@ class KeyVault(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
         private const val MAX_SECRET_CHARS = 16_384
-        private const val MAX_CIPHER_CHARS = 32_768
+        // Cipher seema asal secret se mel khaye:
+        // 16_384 akshar UTF-8 me 65_536 byte tak ja
+        // sakte hain, Base64 ~87_404 akshar. Pehle
+        // seema 32_768 thi — bada (khaas kar gair-
+        // ASCII) rahasya put() me likh jata tha par
+        // get() use hamesha khaali bolta tha, key
+        // atki rehti thi. Ab put jo le, get wahi de.
+        private const val MAX_CIPHER_CHARS = 90_000
         private const val MAX_IV_CHARS = 256
     }
 }

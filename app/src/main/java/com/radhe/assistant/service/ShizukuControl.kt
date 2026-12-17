@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import rikka.shizuku.Shizuku
 
@@ -45,14 +46,27 @@ object ShizukuControl {
     private val timeoutHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
 
-    /** Latka listener saaf karo; callback mile toh wahi do. */
-    private fun clearPending(): List<(Boolean) -> Unit> {
+    /**
+     * Latka listener saaf karo; callback mile toh wahi do.
+     * [expected] diya ho toh sirf wahi maang saaf hogi:
+     * purani maang ka timeout/binder-dead der se jaage
+     * toh woh nayi latki maang ko saaf karke uske
+     * callback ko jhootha "na" de deta tha.
+     */
+    private fun clearPending(
+        expected: Shizuku.OnRequestPermissionResultListener? = null
+    ): List<(Boolean) -> Unit> {
         val listener: Shizuku
             .OnRequestPermissionResultListener?
         val binderDead: Shizuku.OnBinderDeadListener?
         val timeout: Runnable?
         val callbacks: List<(Boolean) -> Unit>
         synchronized(pendingLock) {
+            if (expected != null &&
+                pendingListener !== expected
+            ) {
+                return emptyList()
+            }
             listener = pendingListener
             binderDead = pendingBinderDead
             timeout = pendingTimeout
@@ -137,11 +151,18 @@ object ShizukuControl {
                     return true
                 }
             }
-            val listener =
+            // Turant jawab aa jaye toh return wahi bole
+            // jo callback ko gaya — ulta nahi.
+            var delivered: Boolean? = null
+            lateinit var listener:
+                Shizuku.OnRequestPermissionResultListener
+            listener =
                 Shizuku.OnRequestPermissionResultListener {
                         code, result ->
                     if (code == REQUEST_CODE) {
-                        clearPending().forEach { callback ->
+                        delivered = result ==
+                            PackageManager.PERMISSION_GRANTED
+                        clearPending(listener).forEach { callback ->
                             try {
                                 callback(
                                     result ==
@@ -157,12 +178,12 @@ object ShizukuControl {
                 Shizuku.OnBinderDeadListener {
                     // Binder mar gaya: latka listener hatao,
                     // maang nakam maano.
-                    clearPending().forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
+                    clearPending(listener).forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
                 }
             val timeout = Runnable {
                 // Dabba jawab diye bina band ho gaya ho toh
                 // listener hamesha latka na rahe.
-                clearPending().forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
+                clearPending(listener).forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
             }
             synchronized(pendingLock) {
                 if (pendingListener != null) {
@@ -179,12 +200,20 @@ object ShizukuControl {
                     listener
                 )
                 Shizuku.addBinderDeadListener(binderDead)
+                // Binder turant mara ho toh callback upar
+                // ja chuka hai — phir bhi dabba maangna
+                // aur timeout latkana galat tha (woh
+                // timeout nayi maang saaf kar sakta tha).
+                val stillPending = synchronized(pendingLock) {
+                    pendingListener === listener
+                }
+                if (!stillPending) return delivered == true
                 timeoutHandler.postDelayed(timeout, 60_000L)
                 Shizuku.requestPermission(REQUEST_CODE)
             } catch (error: Throwable) {
                 // Callback ko nakami batao — pehle woh
                 // bina jawab latka reh jata tha.
-                clearPending().forEach { cb ->
+                clearPending(listener).forEach { cb ->
                     try { cb(false) } catch (ignored: Throwable) {}
                 }
                 throw error
@@ -239,7 +268,12 @@ object ShizukuControl {
             }
         } catch (error: Throwable) {
             "Shizuku se haalat nahi mili: " +
-                PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(
+                        error.message
+                            ?: error.javaClass.simpleName
+                    )
+                )
         }
     }
 }

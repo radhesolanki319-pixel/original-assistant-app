@@ -13737,3 +13737,101 @@ backup me chaabi na jaye, restore aadha data
 na mitaye, delete dabbe wali file hi mite.
 Yeh §257-§286 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 287. Terminal/screen/Shizuku/vision + core/service jaal (2026-12-17 08:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne terminal/screen-control/
+Shizuku/screen-vision/capture aur app/service/
+tala/key-tijori/atomic/bounded/library hisse
+audit karke pakke bug sabit karke theek kiye;
+BootReceiver/AppLock/StoreGuard me naya pakka
+bug nahi mila, achhute.
+
+- **Terminal:** trap /proc stat jagah-wale naam
+  par ppid galat padhta tha (bachcha EXIT-trap
+  se bachta tha) — aakhri ") " ke baad se padhai.
+  Kata turn anumati ke baad bhi shell shuru kar
+  deta tha — ensureActive. Watcher galti par
+  30-min seema gayab / gate naam jaldi hatna
+  band; remembered-map 512 par prune; gehra ped
+  iterative; saari seema ek-disha ghadi par;
+  asal exit code; error cleanMessage se.
+- **Screen control:** seema puri hone par bhi
+  lakhon bache ghumte the — loop break. Anumati
+  wali app bandhan seva ke andar (token jaanch
+  aur kaam ke beech app badle toh rukna),
+  tapAt split-screen dusri app par tap band,
+  scroll swipe dusri app me jaana band. Baanta
+  OTP ("48 29 13") screen_read me dikhta tha —
+  spaced-digit jaal + pass/pwd shabd-seema.
+  Bada text seema-band; onUnbind instance saaf.
+- **ScreenTools:** apni-app jaanch aur dabba-
+  capture alag pal me the (beech me Jenna aaye
+  toh dabba Jenna ka, jaanch purani) — ek hi
+  AppCapture pehchan. Galat args par dabba
+  khulta hi nahi (ajnabee scroll direction
+  chup-chaap "down" banta tha). Token milan
+  helper compile jaanch me gayab mila, main
+  agent ne bandha (app+args hash, khaali token
+  mana).
+- **ScreenVision:** pehla frame running=false
+  dekh kar gir jata tha, ruki screen par dusra
+  aata hi nahi — vision chalu par photo kabhi
+  nahi. started ab VD se pehle; purana encode
+  restart/resize ke baad purana frame wapas
+  nahi rakhega (session+reader pehchan); umar
+  ek-disha ghadi; chhoti khidki asal aakar.
+- **Shizuku/Capture:** purana 60s timeout nayi
+  latki maang ko jhootha "na" de sakta tha —
+  identity-jaal har raaste par. CaptureProvider
+  sub-raasta URI grant se dusri .jpg kuchli ja
+  sakti thi — ek hi tukda lazmi, naam seema.
+- **Core/service:** LibraryFiles skills/../
+  SKILL.md allowlist se bahar khulta tha — ./..
+  mana; scan listFiles memory phulata tha —
+  directory-stream seema par rukna; video
+  duration overflow. KeyVault hasSecret jaal
+  ke bahar tha; put 16k leta, get 32k cipher
+  par hamesha khaali — bada rahasya likh kar
+  padha kabhi nahi jata tha, seema 90k.
+  BoundedRead takeSafe(0) 1 akshar, negative
+  phenkta, \r-only line thread phansati thi.
+  AtomicWrite parent symlink se bahar ki file
+  kuchal sakti thi — mana; rename ke baad
+  folder fsync. AssistantApp tala ginati
+  phenkne par atakti thi. AssistantService
+  watchdog nishan atka/dohra — peedhi nishan.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1021 classes,
+sirf purani warnings (main agent ne poora tree
+dobara compile karke sabit kiya; pehli koshish
+me ScreenTools helper + LibraryFiles return
+galti mili, sudhari). Saaf key grep diff me:
+0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): §286
+wale saare design/user-faisla point waise ke
+waise, aur naye: AppLock kharab prefs par tala
+recovery (design), SDK<33 recents thumbnail
+FLAG_SECURE (design), BootReceiver goAsync
+(sabit nahi), Library video frame aakar
+(visual), AtomicWrite .tmp naam-kshetra
+(design), Shizuku 60s timeout (design), screen
+token hashCode majbooti (BrowserTools samet
+faisla), vision capture upar-seema (design),
+CaptureProvider read-mode rok (faisla), gesture
+80ms khidki (accessibility seema).
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — screen
+vision pehla frame aaye, baanta OTP screen
+padhai me na dikhe, split-screen me dusri app
+par tap na ho, bada rahasya save karke wapas
+padha jaye. Yeh §257-§287 fix agle bade build
+me jayenge; push/APK main agent ki haan se.

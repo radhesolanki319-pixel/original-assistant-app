@@ -33,6 +33,13 @@ class AssistantService : Service() {
     @Volatile
     private var watchdogAlive = false
 
+    // Rakhwale ki peedhi: purana thread marte-marte
+    // naye rakhwale ka nishan na khole (dohra
+    // rakhwala), aur mara thread nishan atka na
+    // chhode (rakhwala kabhi wapas nahi).
+    @Volatile
+    private var watchdogGeneration = 0
+
     @Volatile
     private var foregroundType = 0
 
@@ -169,24 +176,30 @@ class AssistantService : Service() {
      * report ka dher na lage. Agent yaha bhi nahi chhuta.
      */
     private fun startWatchdog() {
+        val generation: Int
         synchronized(this) {
             if (watchdogAlive) return
             watchdogAlive = true
+            generation = ++watchdogGeneration
         }
         val appContext = applicationContext
         Thread {
+          try {
             var waitMs = 60_000L
             var gatewayDownStreak = 0
-            while (watchdogAlive) {
+            while (watchdogAlive &&
+                generation == watchdogGeneration
+            ) {
                 try {
                     Thread.sleep(waitMs)
                 } catch (ignored: Throwable) {
-                    // Nishan kholo warna onStartCommand
-                    // rakhwala dobara kabhi nahi lagayega.
-                    watchdogAlive = false
                     break
                 }
-                if (!watchdogAlive) break
+                if (!watchdogAlive ||
+                    generation != watchdogGeneration
+                ) {
+                    break
+                }
                 var allUp = true
                 try {
                     if (!GatewayServer.running) {
@@ -257,6 +270,17 @@ class AssistantService : Service() {
                     minOf(waitMs * 2, 600_000L)
                 }
             }
+          } catch (ignored: Throwable) {
+            // Rakhwala kisi bhi wajah mare, nishan
+            // finally me khulega — agla onStartCommand
+            // use phir lagayega.
+          } finally {
+            synchronized(this@AssistantService) {
+                if (generation == watchdogGeneration) {
+                    watchdogAlive = false
+                }
+            }
+          }
         }.apply {
             isDaemon = true
             name = "gateway-watchdog"
@@ -266,13 +290,20 @@ class AssistantService : Service() {
                 // Thread na uthe toh nishan kholo, taaki
                 // agla onStartCommand phir koshish kare —
                 // pehle watchdogAlive true atka rehta tha.
-                watchdogAlive = false
+                synchronized(this@AssistantService) {
+                    if (generation == watchdogGeneration) {
+                        watchdogAlive = false
+                    }
+                }
             }
         }
     }
 
     override fun onDestroy() {
-        watchdogAlive = false
+        synchronized(this) {
+            watchdogAlive = false
+            watchdogGeneration++
+        }
         // Mic foreground seva gayi toh sunna bhi band —
         // pehle engine bina mic-seva ke chalta rehta tha.
         try {

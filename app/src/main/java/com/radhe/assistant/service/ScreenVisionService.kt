@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
@@ -40,8 +41,13 @@ object ScreenVision {
     @Volatile private var frameBase64: String? = null
     @Volatile private var frameAtMs: Long = 0L
     @Volatile private var stopper: (() -> Unit)? = null
+    // Har shuruaat ki pehchan: purani shuruaat ka
+    // der se khatam hua encode nayi shuruaat me
+    // purana frame nahi rakh payega (running jaanch
+    // akele nayi shuruaat par pass ho jati thi).
+    @Volatile private var session: Long = 0L
 
-    internal fun started(stop: () -> Unit) {
+    internal fun started(stop: () -> Unit): Long {
         // Nayi shuruaat par purana frame kabhi nahi:
         // band hote samay encode khatam hua frame race
         // me bach gaya ho toh woh nayi screen bankar
@@ -49,20 +55,23 @@ object ScreenVision {
         // jaanch-aur-likhai ke beech band hona purana
         // frame wapas nahi rakh payega.
         synchronized(this) {
+            session++
             frameBase64 = null
             frameAtMs = 0L
             stopper = stop
             running = true
+            return session
         }
     }
 
-    internal fun putFrame(base64: String) {
+    internal fun putFrame(base64: String, forSession: Long) {
         // Band hone ke baad khatam hua purana encode frame
-        // wapas na rakhe — band matlab frame saaf.
+        // wapas na rakhe — band matlab frame saaf. Nayi
+        // shuruaat ke baad purana encode bhi nahi.
         synchronized(this) {
-            if (!running) return
+            if (!running || forSession != session) return
             frameBase64 = base64
-            frameAtMs = System.currentTimeMillis()
+            frameAtMs = SystemClock.elapsedRealtime()
         }
     }
 
@@ -104,9 +113,13 @@ object ScreenVision {
     }
 
     /** Frame kitna purana hai (ms), na ho toh -1. */
-    fun frameAgeMs(): Long =
+    fun frameAgeMs(): Long = synchronized(this) {
+        // Ek-disha ghadi: phone ki ghadi badle toh
+        // umar rinatmak/hazaaron saal nahi hogi.
         if (frameBase64 == null) -1L
-        else System.currentTimeMillis() - frameAtMs
+        else (SystemClock.elapsedRealtime() - frameAtMs)
+            .coerceAtLeast(0L)
+    }
 
     fun stop() {
         try { stopper?.invoke() } catch (ignored: Throwable) {}
@@ -137,7 +150,8 @@ class ScreenVisionService : Service() {
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
+    @Volatile private var imageReader: ImageReader? = null
+    @Volatile private var visionSession: Long = 0L
     private var thread: HandlerThread? = null
     @Volatile private var lastEncodeAt = 0L
     @Volatile private var stopping = false
@@ -149,6 +163,8 @@ class ScreenVisionService : Service() {
     // yahi encode hoga, warna aakhri badlav kabhi dikhta
     // hi nahi tha (purana frame taaza bankar jata tha).
     private var pendingImage: Image? = null
+    private var pendingReader: ImageReader? = null
+    private var pendingSession: Long = 0L
     private val pendingScheduled = AtomicBoolean(false)
     // Chal raha capture aakar: screen ghume toh isi se
     // tulna karke virtual display ka aakar badla jata hai.
@@ -228,7 +244,7 @@ class ScreenVisionService : Service() {
         return Triple(
             metrics.widthPixels.coerceAtLeast(320),
             metrics.heightPixels.coerceAtLeast(320),
-            metrics.densityDpi
+            metrics.densityDpi.coerceAtLeast(120)
         )
     }
 
@@ -268,7 +284,7 @@ class ScreenVisionService : Service() {
                 width: Int, height: Int
             ) {
                 try {
-                    if (width >= 320 && height >= 320) {
+                    if (width >= 64 && height >= 64) {
                         contentCallbackSeen = true
                     }
                     resizeCapture(
@@ -293,6 +309,13 @@ class ScreenVisionService : Service() {
             try { onFrame(r) } catch (ignored: Throwable) {}
         }, h)
 
+        // Haalat VD banne se PEHLE chalu: pehla frame
+        // handler thread par turant aa sakta hai, aur
+        // running=false dekh kar woh gir jata tha —
+        // ruki screen par dusra frame aata hi nahi,
+        // vision chalu par photo kabhi nahi milti thi.
+        // VD na bane toh catch stopVision saaf karega.
+        visionSession = ScreenVision.started { stopVision() }
         virtualDisplay = proj.createVirtualDisplay(
             "JennaScreenVision",
             width, height, density,
@@ -339,7 +362,6 @@ class ScreenVisionService : Service() {
             // sirf ghumav par aakar purana rahega.
             displayListener = null
         }
-        ScreenVision.started { stopVision() }
     }
 
     /**
@@ -353,7 +375,10 @@ class ScreenVisionService : Service() {
     private fun resizeCapture(
         width: Int, height: Int, density: Int, gen: Int
     ) {
-        if (width < 320 || height < 320) return
+        // Chhoti khidki (floating/ek-app capture) bhi
+        // asal aakar hai; 320 se chhoti par purana
+        // bada aakar frame ko kheench deta tha.
+        if (width < 64 || height < 64) return
         synchronized(this) {
             if (stopping || gen != generation) return
             val display = virtualDisplay ?: run {
@@ -395,6 +420,8 @@ class ScreenVisionService : Service() {
             // Purane aakar ka pending frame ab bekaar hai.
             try { pendingImage?.close() } catch (ignored: Throwable) {}
             pendingImage = null
+            pendingReader = null
+            pendingSession = 0L
             pendingScheduled.set(false)
             // Naya frame throttle me na atke.
             lastEncodeAt = 0L
@@ -413,7 +440,8 @@ class ScreenVisionService : Service() {
             try { image.close() } catch (ignored: Throwable) {}
             return
         }
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
+        val frameSession = visionSession
         // Lagatar taaza frame: 250ms se tez encode phone
         // garam karega. Par throttle me aaya frame phenkna
         // galat tha: screen wahi ruk jaye toh aakhri badlav
@@ -432,18 +460,27 @@ class ScreenVisionService : Service() {
                 }
                 try { pendingImage?.close() } catch (ignored: Throwable) {}
                 pendingImage = image
+                pendingReader = reader
+                pendingSession = frameSession
             }
             if (pendingScheduled.compareAndSet(false, true)) {
                 val delay = 250L - (now - lastEncodeAt) + 10L
                 val posted = handler?.postDelayed({
                     pendingScheduled.set(false)
-                    val pending = synchronized(this) {
-                        val taken = pendingImage
+                    val taken = synchronized(this) {
+                        val image = pendingImage
+                        val takenReader = pendingReader
+                        val takenSession = pendingSession
                         pendingImage = null
-                        taken
+                        pendingReader = null
+                        pendingSession = 0L
+                        Triple(image, takenReader, takenSession)
                     }
+                    val pending = taken.first
                     if (pending != null && !stopping) {
-                        encodeFrame(pending)
+                        encodeFrame(
+                            pending, taken.second, taken.third
+                        )
                     } else if (pending != null) {
                         try { pending.close() } catch (ignored: Throwable) {}
                     }
@@ -452,16 +489,20 @@ class ScreenVisionService : Service() {
             }
             return
         }
-        encodeFrame(image)
+        encodeFrame(image, reader, frameSession)
     }
 
-    private fun encodeFrame(image: Image) {
+    private fun encodeFrame(
+        image: Image,
+        reader: ImageReader?,
+        frameSession: Long
+    ) {
         val gen = generation
         var bitmap: Bitmap? = null
         var cropped: Bitmap? = null
         var scaled: Bitmap? = null
         try {
-            lastEncodeAt = System.currentTimeMillis()
+            lastEncodeAt = SystemClock.elapsedRealtime()
             val plane = image.planes.firstOrNull() ?: return
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
@@ -498,12 +539,21 @@ class ScreenVisionService : Service() {
             scaled = scl
             val out = ByteArrayOutputStream()
             scl.compress(Bitmap.CompressFormat.JPEG, 60, out)
-            if (!stopping && gen == generation) {
-                ScreenVision.putFrame(
-                    Base64.encodeToString(
-                        out.toByteArray(), Base64.NO_WRAP
+            // Resize ke baad purane aakar ka frame nayi
+            // screen bankar na jaye: reader pehchan +
+            // service taala (resize wahi taala lekar
+            // frame saaf karta hai — kram pakka hai).
+            synchronized(this) {
+                if (!stopping && gen == generation &&
+                    reader === imageReader
+                ) {
+                    ScreenVision.putFrame(
+                        Base64.encodeToString(
+                            out.toByteArray(), Base64.NO_WRAP
+                        ),
+                        frameSession
                     )
-                )
+                }
             }
         } catch (ignored: Throwable) {
             // Ek frame bigde toh agla aa jayega — service
@@ -545,6 +595,8 @@ class ScreenVisionService : Service() {
         synchronized(this) {
             try { pendingImage?.close() } catch (ignored: Throwable) {}
             pendingImage = null
+            pendingReader = null
+            pendingSession = 0L
         }
         pendingScheduled.set(false)
         try { virtualDisplay?.release() } catch (ignored: Throwable) {}

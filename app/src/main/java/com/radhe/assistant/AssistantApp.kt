@@ -67,10 +67,19 @@ class AssistantApp : Application() {
                     override fun onActivityStarted(
                         activity: Activity
                     ) {
-                        if (startedActivities == 0) {
-                            AppLock.onAppForeground(activity)
-                        }
+                        // Ginati pehle pakki, tala-jaanch
+                        // apne jaal me: jaanch phenke toh
+                        // ginati atki rehti thi aur peeche
+                        // jaane ki ghadi (tala) galat
+                        // chalti thi.
+                        val first = startedActivities == 0
                         startedActivities++
+                        if (first) {
+                            try {
+                                AppLock.onAppForeground(activity)
+                            } catch (ignored: Throwable) {
+                            }
+                        }
                     }
 
                     override fun onActivityStopped(
@@ -79,7 +88,10 @@ class AssistantApp : Application() {
                         startedActivities =
                             maxOf(0, startedActivities - 1)
                         if (startedActivities == 0) {
-                            AppLock.onAppBackground()
+                            try {
+                                AppLock.onAppBackground()
+                            } catch (ignored: Throwable) {
+                            }
                         }
                     }
 

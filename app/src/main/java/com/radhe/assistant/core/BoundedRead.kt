@@ -58,23 +58,37 @@ object BoundedRead {
      * 1900/3500/4000 wale tukdo par nahi).
      */
     fun chunkEnd(text: String, start: Int, maxChars: Int): Int {
-        var end = minOf(start + maxChars, text.length)
-        if (end < text.length && end > start &&
+        // Seema 0/negative ho toh tukda khaali — pehle
+        // 1 akshar phir bhi nikal jata tha (seema
+        // lapetna), aur start+maxChars lapet (overflow)
+        // bhi sakta tha. Start bhi bandha hua.
+        val safeStart = start.coerceIn(0, text.length)
+        if (maxChars <= 0) return safeStart
+        var end = safeStart +
+            minOf(maxChars, text.length - safeStart)
+        if (end < text.length && end > safeStart &&
             text[end - 1].isHighSurrogate()
         ) {
             end -= 1
         }
-        return if (end > start) end else minOf(start + 1, text.length)
+        return if (end > safeStart) {
+            end
+        } else {
+            minOf(safeStart + 1, text.length)
+        }
     }
 
     /** Seema par kata text emoji jodi beech me na tode. */
     fun takeSafe(text: String, maxChars: Int): String {
+        if (maxChars <= 0) return ""
         if (text.length <= maxChars) return text
         return text.substring(0, chunkEnd(text, 0, maxChars))
     }
 
     /** Aakhri hissa lete samay aadha akshar shuru me na aaye. */
     fun takeLastSafe(text: String, maxChars: Int): String {
+        // Negative seema par substring phenkta tha.
+        if (maxChars <= 0) return ""
         if (text.length <= maxChars) return text
         var start = text.length - maxChars
         if (start < text.length && text[start].isLowSurrogate()) {
@@ -92,6 +106,12 @@ object BoundedRead {
     fun line(input: InputStream, maxBytes: Int): String? {
         val limit = maxBytes.coerceAtLeast(1)
         val out = ByteArrayOutputStream(minOf(limit, 8192))
+        // Kachche byte bhi gino: pehle '\r' seema me
+        // gin ta hi nahi tha — server sirf '\r' bheje
+        // toh line kabhi seema par rukti hi nahi thi,
+        // thread phansa rehta tha. Ek trailing '\r'
+        // (CRLF) ki chhoot hai, usse zyada mana.
+        var raw = 0
         while (true) {
             val b = input.read()
             if (b < 0) {
@@ -99,6 +119,10 @@ object BoundedRead {
                 else String(out.toByteArray(), StandardCharsets.UTF_8)
             }
             if (b == '\n'.code) break
+            raw++
+            if (raw > limit + 1) {
+                throw java.io.IOException("Stream line seema se badi hai")
+            }
             if (b != '\r'.code) {
                 if (out.size() >= limit) {
                     throw java.io.IOException("Stream line seema se badi hai")

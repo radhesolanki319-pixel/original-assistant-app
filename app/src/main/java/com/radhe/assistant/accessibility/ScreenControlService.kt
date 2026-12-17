@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,6 +44,32 @@ class ScreenControlService : AccessibilityService() {
         }
     }
 
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        // User seva band kare toh instance saaf: warna
+        // isRunning jhootha chalu dikhata rehta tha aur
+        // tool band seva par kaam ki koshish karte the.
+        if (instance === this) instance = null
+        return try {
+            super.onUnbind(intent)
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /** Anumati wali app hi saamne hai kya (root usi pal ka). */
+    private fun appChanged(
+        root: AccessibilityNodeInfo,
+        expectedPackage: String?
+    ): Boolean = expectedPackage != null &&
+        root.packageName?.toString() != expectedPackage
+
+    private fun cappedText(
+        value: CharSequence?,
+        cap: Int
+    ): String = value?.let {
+        it.subSequence(0, minOf(it.length, cap)).toString()
+    }.orEmpty()
+
     /** Event rakhe nahi jate — koi recording nahi. */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     }
@@ -54,10 +81,13 @@ class ScreenControlService : AccessibilityService() {
      */
     private fun isSensitiveField(node: AccessibilityNodeInfo): Boolean {
         if (node.isPassword) return true
+        // Nishan seema-band: dusri app ka lakhon-akshar
+        // varnan har node par regex me ghusna thread
+        // phasa sakta tha; pehchan shuru me hi hoti hai.
         val marks = listOfNotNull(
-            try { node.hintText?.toString() } catch (ignored: Throwable) { null },
-            try { node.viewIdResourceName } catch (ignored: Throwable) { null },
-            node.contentDescription?.toString()
+            try { cappedText(node.hintText, 256) } catch (ignored: Throwable) { null },
+            try { node.viewIdResourceName?.take(256) } catch (ignored: Throwable) { null },
+            cappedText(node.contentDescription, 256)
         ).joinToString(" ")
         // CamelCase id ("pinView", "passCode", "etPin",
         // "secretKey") shabd-seema wale jaal se nikal jate
@@ -79,6 +109,10 @@ class ScreenControlService : AccessibilityService() {
         val clean = text.trim()
         if (SECRET_TEXT.containsMatchIn(clean)) return true
         if (DIGIT_ONLY_SECRET.matches(clean)) return true
+        // Jagah/dash se baanta OTP ("48 29 13",
+        // "4 8 2 9 1 3", "482-913") ank-only jaal se
+        // nikal jata tha aur screen_read me dikhta tha.
+        if (SPACED_DIGIT_SECRET.matches(clean)) return true
         // Alag-alag dabbo wala OTP (har dabbe me ek ank) aur
         // 3-ank CVV: likhne wale dabbe me sirf ank hon toh
         // rahasya maan kar chhupao. Rakam wala dabba bhi
@@ -123,10 +157,14 @@ class ScreenControlService : AccessibilityService() {
     }
 
     /** Abhi dikh rahi screen ka saaf naksha: text + click-layak cheezein. */
-    fun readScreen(): String {
+    fun readScreen(expectedPackage: String? = null): String {
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen padh nahi paya — koi khuli window nahi mili."
+            if (appChanged(root, expectedPackage)) {
+                return "Saamne wali app badal gayi — screen " +
+                    "nahi padhi, nayi anumati lagegi."
+            }
             val app = root.packageName?.toString().orEmpty()
             val lines = mutableListOf<String>()
             var seen = 0
@@ -135,7 +173,10 @@ class ScreenControlService : AccessibilityService() {
                     depth > MAX_DEPTH
                 ) return
                 seen++
-                val rawText = node.text?.toString()?.trim().orEmpty()
+                // Dikhna 160 akshar hai; jaanch ke liye
+                // 512 kaafi — lakhon-akshar text regex/
+                // copy me thread nahi phasayega.
+                val rawText = cappedText(node.text, 512).trim()
                 val text = if (isSensitiveField(node) ||
                     looksLikeSecretText(rawText, node.isEditable)
                 ) {
@@ -144,7 +185,7 @@ class ScreenControlService : AccessibilityService() {
                     rawText
                 }
                 val rawDesc =
-                    node.contentDescription?.toString()?.trim().orEmpty()
+                    cappedText(node.contentDescription, 512).trim()
                 // Description bhi text jitna hi rahasya ho sakta
                 // hai (OTP/card wala varnan) — wahi mask lagega,
                 // warna text chhupa par varnan se rahasya bahar.
@@ -178,6 +219,14 @@ class ScreenControlService : AccessibilityService() {
                     )
                 }
                 for (i in 0 until node.childCount) {
+                    // Seema puri ho toh bhai-behen ginna
+                    // bhi band: pehle walk turant lautta
+                    // tha par getChild har bache par
+                    // chalta rehta tha (lakhon bache =
+                    // thread phasa, seema bekaar).
+                    if (seen >= MAX_NODES ||
+                        lines.size >= MAX_LINES
+                    ) break
                     val child = try {
                         node.getChild(i)
                     } catch (ignored: Throwable) {
@@ -194,17 +243,26 @@ class ScreenControlService : AccessibilityService() {
                     .take(MAX_CHARS)
             }
         } catch (error: Throwable) {
-            "Screen padhne me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
+            "Screen padhne me galti: ${PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { "anjaan wajah" }}"
         }
     }
 
     /** Diye text wali cheez par click — pehle node action, warna tap. */
-    suspend fun tapByText(wanted: String): String {
+    suspend fun tapByText(
+        wanted: String,
+        expectedPackage: String? = null
+    ): String {
         val target = wanted.trim()
         if (target.isEmpty()) return "Click ke liye text khaali hai."
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — click nahi hua."
+            if (appChanged(root, expectedPackage)) {
+                return "Saamne wali app badal gayi — click " +
+                    "nahi hua, nayi anumati lagegi."
+            }
             val found = mutableListOf<AccessibilityNodeInfo>()
             var seen = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
@@ -214,11 +272,11 @@ class ScreenControlService : AccessibilityService() {
                     depth > MAX_DEPTH
                 ) return
                 seen++
-                val rawText = node.text?.toString().orEmpty()
+                val rawText = cappedText(node.text, 8_192)
                 val text = if (isSensitiveField(node) ||
                     looksLikeSecretText(rawText, node.isEditable)
                 ) "" else rawText
-                val rawDesc = node.contentDescription?.toString().orEmpty()
+                val rawDesc = cappedText(node.contentDescription, 8_192)
                 // Rahasya varnan se node khojna bhi band: warna
                 // rahasya value bolkar usi dabbe par click ho
                 // sakta tha jo screen_read me chhupaya gaya tha.
@@ -231,6 +289,9 @@ class ScreenControlService : AccessibilityService() {
                     found.add(node)
                 }
                 for (i in 0 until node.childCount) {
+                    if (found.size >= 20 ||
+                        seen >= MAX_SEARCH_NODES
+                    ) break
                     val child = try {
                         node.getChild(i)
                     } catch (ignored: Throwable) {
@@ -259,20 +320,44 @@ class ScreenControlService : AccessibilityService() {
             }
             val bounds = Rect()
             best.getBoundsInScreen(bounds)
-            if (tapAt(bounds.centerX(), bounds.centerY())) {
+            if (tapAt(
+                    bounds.centerX(), bounds.centerY(),
+                    expectedPackage
+                )
+            ) {
                 "\"${PromptFence.strip(target)}\" par tap ho gaya."
             } else {
                 "\"${PromptFence.strip(target)}\" mila par click nahi ho paya."
             }
         } catch (error: Throwable) {
-            "Click me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
+            "Click me galti: ${PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { "anjaan wajah" }}"
         }
     }
 
     /** Screen ke diye bindu par tap (gesture). */
-    suspend fun tapAt(x: Int, y: Int): Boolean {
+    suspend fun tapAt(
+        x: Int,
+        y: Int,
+        expectedPackage: String? = null
+    ): Boolean {
         if (x < 0 || y < 0) return false
         return try {
+            // Bindu anumati wali window ke andar hi ho:
+            // split-screen me dusri app ke hisse par tap
+            // us app ki bina-anumati click thi, aur
+            // screen se bahar ka bindu "tap ho gaya"
+            // jhootha bhi ban sakta tha.
+            val root = rootInActiveWindow ?: return false
+            if (appChanged(root, expectedPackage)) return false
+            val bounds = Rect()
+            root.getBoundsInScreen(bounds)
+            if (x < bounds.left || x >= bounds.right ||
+                y < bounds.top || y >= bounds.bottom
+            ) {
+                return false
+            }
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
@@ -312,7 +397,11 @@ class ScreenControlService : AccessibilityService() {
      * jaisa rahasya dabba hamesha mana. append=true toh purane
      * text ke aage judta hai.
      */
-    fun typeText(text: String, append: Boolean): String {
+    fun typeText(
+        text: String,
+        append: Boolean,
+        expectedPackage: String? = null
+    ): String {
         if (text.isEmpty()) return "Type karne ke liye text khaali hai."
         if (text.length > MAX_TYPE_CHARS) {
             return "Text bahut lamba hai (seema $MAX_TYPE_CHARS " +
@@ -321,6 +410,10 @@ class ScreenControlService : AccessibilityService() {
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — type nahi hua."
+            if (appChanged(root, expectedPackage)) {
+                return "Saamne wali app badal gayi — type " +
+                    "nahi hua, nayi anumati lagegi."
+            }
             val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: return "Koi dabba chuna hua nahi hai — pehle dabbe par " +
                     "screen_tap karo, phir type karo."
@@ -331,18 +424,20 @@ class ScreenControlService : AccessibilityService() {
             if (!focused.isEditable) {
                 return "Chuni hui cheez type karne wali nahi hai."
             }
-            val old = if (append) {
-                focused.text?.toString().orEmpty()
-            } else {
-                ""
-            }
-            if (old.length + text.length > MAX_SET_TEXT_CHARS) {
+            // Lambai pehle, copy baad me: lakhon-akshar
+            // purana text toString karke memory me
+            // laana hi galti thi, seema baad me lagti thi.
+            val oldSeq = if (append) focused.text else null
+            if ((oldSeq?.length ?: 0) + text.length >
+                MAX_SET_TEXT_CHARS
+            ) {
                 // Purana text lakhon akshar ka ho toh poora
                 // bundle bana kar bhejna transaction seema
                 // par girta tha — imaandar mana, kata nahi.
                 return "Dabbe me pehle se bahut lamba text " +
                     "hai — append nahi hoga, user khud jode."
             }
+            val old = oldSeq?.toString().orEmpty()
             val bundle = Bundle().apply {
                 putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
@@ -358,15 +453,24 @@ class ScreenControlService : AccessibilityService() {
                 "Text likh nahi paya — app ne mana kiya."
             }
         } catch (error: Throwable) {
-            "Type karne me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
+            "Type karne me galti: ${PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { "anjaan wajah" }}"
         }
     }
 
     /** Screen ghumao — pehle scrollable node, warna swipe gesture. */
-    suspend fun scrollScreen(forward: Boolean): String {
+    suspend fun scrollScreen(
+        forward: Boolean,
+        expectedPackage: String? = null
+    ): String {
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — scroll nahi hua."
+            if (appChanged(root, expectedPackage)) {
+                return "Saamne wali app badal gayi — scroll " +
+                    "nahi hua, nayi anumati lagegi."
+            }
             var scrollable: AccessibilityNodeInfo? = null
             var seen = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
@@ -379,6 +483,9 @@ class ScreenControlService : AccessibilityService() {
                     return
                 }
                 for (i in 0 until node.childCount) {
+                    if (scrollable != null ||
+                        seen >= MAX_SEARCH_NODES
+                    ) break
                     val child = try {
                         node.getChild(i)
                     } catch (ignored: Throwable) {
@@ -399,11 +506,19 @@ class ScreenControlService : AccessibilityService() {
             }
             val bounds = Rect()
             root.getBoundsInScreen(bounds)
+            if (bounds.width() <= 0 || bounds.height() <= 0) {
+                return "Screen ghum nahi payi."
+            }
+            // Upar wala kinara jodo: split-screen ke
+            // neeche wale hisse me purana hisaab swipe
+            // ko upar wali app me le jata tha.
             val cx = bounds.centerX().toFloat()
-            val fromY = if (forward) bounds.bottom * 0.75f
-            else bounds.bottom * 0.25f
-            val toY = if (forward) bounds.bottom * 0.25f
-            else bounds.bottom * 0.75f
+            val top = bounds.top.toFloat()
+            val height = bounds.height().toFloat()
+            val fromY = top +
+                if (forward) height * 0.75f else height * 0.25f
+            val toY = top +
+                if (forward) height * 0.25f else height * 0.75f
             val path = Path().apply {
                 moveTo(cx, fromY)
                 lineTo(cx, toY)
@@ -437,28 +552,47 @@ class ScreenControlService : AccessibilityService() {
             } ?: false
             if (ok) "Screen ghum gayi." else "Screen ghum nahi payi."
         } catch (error: Throwable) {
-            "Scroll me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
+            "Scroll me galti: ${PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { "anjaan wajah" }}"
         }
     }
 
     /** Phone ke bade button: back / home / recents / notifications. */
-    fun globalAction(name: String): String {
+    fun globalAction(
+        name: String,
+        expectedPackage: String? = null
+    ): String {
         val action = when (name.trim().lowercase()) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
-            else -> return "Ajnabi action: ${PromptFence.strip(name)} " +
+            else -> return "Ajnabi action: " +
+                "${PromptFence.strip(name.take(40))} " +
                 "(back/home/recents/notifications me se ek do)."
         }
         return try {
+            if (expectedPackage != null) {
+                val pkg = try {
+                    rootInActiveWindow?.packageName?.toString()
+                } catch (ignored: Throwable) {
+                    null
+                }
+                if (pkg != expectedPackage) {
+                    return "Saamne wali app badal gayi — " +
+                        "button nahi daba, nayi anumati lagegi."
+                }
+            }
             if (performGlobalAction(action)) {
                 "$name ho gaya."
             } else {
                 "$name nahi ho paya."
             }
         } catch (error: Throwable) {
-            "$name me galti: ${PromptFence.strip(error.message ?: "anjaan wajah")}"
+            "$name me galti: ${PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                ).ifBlank { "anjaan wajah" }}"
         }
     }
 
@@ -484,16 +618,27 @@ class ScreenControlService : AccessibilityService() {
                 "credit[\\s_-]?card|cardnumber|cardno|verification|security|" +
                 "secret|token|mpin|pincode|upipin|" +
                 "(^|[\\s_/-])card($|[\\s_/-])|" +
-                "(^|[\\s_/-])(pin|code|auth)($|[\\s_/-]))"
+                // "etPass"/"user_pwd" jaise naam: pass/pwd
+                // shabd-seema par hi, "passenger" par nahi.
+                "(^|[\\s_/-])(pin|code|auth|pass|pwd)($|[\\s_/-]))"
         )
         // Rahasya shabd ank se pehle bhi aata hai ("Your code
         // is 482913") aur baad me bhi ("482913 is your OTP")
         // — dono kram pakdo. Sirf "code"/"pin" bhi kaafi hai.
         private val SECRET_TEXT = Regex(
             "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
-                "code|pin|cvv|cvc|password|passcode)\\b[^0-9]{0,40}[0-9]{3,8}" +
-                "|[0-9]{3,8}[^0-9]{0,40}\\b(otp|one[\\s-]?time|" +
-                "verification|security|code|pin|cvv|cvc|passcode)\\b)"
+                "code|pin|cvv|cvc|password|passcode|authentication|" +
+                "authenticator|login|2fa|totp)\\b[^0-9]{0,40}" +
+                "(?:[0-9][ -]?){3,8}" +
+                "|(?:[0-9][ -]?){3,8}[^0-9]{0,40}" +
+                "\\b(otp|one[\\s-]?time|" +
+                "verification|security|code|pin|cvv|cvc|passcode|" +
+                "authentication|authenticator|login|2fa|totp)\\b)"
+        )
+        private val SPACED_DIGIT_SECRET = Regex(
+            "^(?:\\d[ -]){3,7}\\d$" +
+                "|^\\d{2}(?:[ -]\\d{2}){2,3}$" +
+                "|^\\d{3}(?:[ -]\\d{3}){1,2}$"
         )
         private val EDITABLE_DIGITS = Regex("^\\d{1,8}$")
         // Sirf ank wala chhota text (OTP dabbe ka "482913") aur

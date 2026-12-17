@@ -1,6 +1,8 @@
 package com.radhe.assistant.tools
 
 import android.content.Context
+import android.os.SystemClock
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -96,6 +98,10 @@ class TerminalRunTool(context: Context) : Tool {
             .coerceIn(5L, 120L)
         val background = ToolArgs.bool(args, "background")
         return withContext(Dispatchers.IO) {
+            // Anumati ke baad turn kata ho toh shell
+            // shuru hi na ho — peeche wala kaam kataav
+            // ke baad bhi 30 minute chalta rehta tha.
+            currentCoroutineContext().ensureActive()
             if (background) {
                 ProcessRegistry.start(appContext, command)
             } else {
@@ -131,7 +137,11 @@ class TerminalRunTool(context: Context) : Tool {
                 "try karo."
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
-                PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(
+                        error.message ?: error.javaClass.simpleName
+                    )
+                )
         }
 
         // Input band — command kuch puche toh atke nahi, EOF mile.
@@ -180,15 +190,19 @@ class TerminalRunTool(context: Context) : Tool {
         // hain (shuru-samay milan se pid-dohra wala begunah
         // nahi marta).
         val remembered = HashMap<Int, Long>()
-        val deadline = System.currentTimeMillis() + timeoutSec * 1000L
+        // Ek-disha ghadi: phone ki ghadi peeche ho jaye
+        // toh samay-seema ghanto aage khisak jati thi.
+        val deadlineNs = System.nanoTime() +
+            timeoutSec * 1_000_000_000L
         var timedOut = false
         try {
             while (process.isAlive) {
                 remembered.putAll(
                     ProcessTreeKill.snapshotDescendants(process)
                 )
+                ProcessTreeKill.pruneRemembered(remembered)
                 currentCoroutineContext().ensureActive()
-                if (System.currentTimeMillis() > deadline) {
+                if (System.nanoTime() > deadlineNs) {
                     timedOut = true
                     break
                 }
@@ -334,14 +348,21 @@ internal object ProcessTreeKill {
      * lapet sirf andar ki hai.
      */
     fun wrapCommand(command: String): String =
+        // stat ka naam koshthak me hota hai aur usme
+        // jagah ho sakti hai ("my sleep") — shabd-baant
+        // padhne se ppid galat jagah se uthta tha aur
+        // aisa bachcha trap se bach jata tha. Aakhri
+        // ") " ke baad ka hissa hi asal hai: state ppid.
         "__jenna_kill_one() {\n" +
-            "  local __target=\$1 __d __pid __comm __state __ppid __rest\n" +
+            "  local __target=\$1 __d __line __rest __ppid\n" +
             "  for __d in /proc/[0-9]*; do\n" +
-            "    __ppid=\"\"\n" +
-            "    read __pid __comm __state __ppid __rest " +
-            "< \"\$__d/stat\" 2>/dev/null\n" +
+            "    __line=\$(cat \"\$__d/stat\" 2>/dev/null)\n" +
+            "    [ -n \"\$__line\" ] || continue\n" +
+            "    __rest=\${__line##*) }\n" +
+            "    __rest=\${__rest#* }\n" +
+            "    __ppid=\${__rest%% *}\n" +
             "    if [ \"\$__ppid\" = \"\$__target\" ]; then " +
-            "__jenna_kill_one \"\$__pid\"; fi\n" +
+            "__jenna_kill_one \"\${__d#/proc/}\"; fi\n" +
             "  done\n" +
             "  kill \"\$__target\" 2>/dev/null\n" +
             "}\n" +
@@ -421,6 +442,20 @@ internal object ProcessTreeKill {
     }
 
     /**
+     * Yaad-suchi seema-band: lagatar bachche khade
+     * karne wala command (30 minute peeche wala bhi)
+     * suchi ko lakhon tak phula sakta tha — memory
+     * bhi, har jaanch ka kharcha bhi. Seema paar ho
+     * toh mare hue naam hata do; zinda wale rehte
+     * hain, isliye rokne ki taakat nahi ghatti.
+     */
+    fun pruneRemembered(remembered: MutableMap<Int, Long>) {
+        if (remembered.size <= 512) return
+        val alive = rememberedAlive(remembered).toSet()
+        remembered.keys.retainAll(alive)
+    }
+
+    /**
      * Kill ke baad pushti: shell aur yaad wale bachche
      * asal me mare ya nahi. Thodi der (seema-band) ruk
      * kar jaancho; aam SIGKILL par pehli jaanch me hi
@@ -432,7 +467,8 @@ internal object ProcessTreeKill {
         remembered: Map<Int, Long>,
         timeoutMs: Long
     ): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val deadlineNs = System.nanoTime() +
+            timeoutMs * 1_000_000L
         while (true) {
             val shellAlive = try {
                 process.isAlive
@@ -444,7 +480,7 @@ internal object ProcessTreeKill {
             ) {
                 return true
             }
-            if (System.currentTimeMillis() >= deadline) {
+            if (System.nanoTime() >= deadlineNs) {
                 return false
             }
             try {
@@ -536,15 +572,20 @@ internal object ProcessTreeKill {
         }
         val out = mutableListOf<Int>()
         val seen = HashSet<Int>()
-        fun walk(parent: Int) {
-            for (child in childrenByParent[parent].orEmpty()) {
-                if (seen.add(child)) {
-                    out.add(child)
-                    walk(child)
-                }
+        // Gehri zanjeer (hazaaron pid) par recursion
+        // stack gira deta tha — seedha dhakka-suchi
+        // ghumav, kram wahi malik-se-bachche.
+        val stack = java.util.ArrayDeque<Int>()
+        stack.addLast(rootPid)
+        while (stack.isNotEmpty()) {
+            val parent = stack.removeLast()
+            val fresh = childrenByParent[parent].orEmpty()
+                .filter { seen.add(it) }
+            out.addAll(fresh)
+            for (child in fresh.asReversed()) {
+                stack.addLast(child)
             }
         }
-        walk(rootPid)
         return out
     }
 
@@ -622,7 +663,9 @@ internal object ShellBackupGate {
      * Sirf lock ke andar bulao.
      */
     private fun pruneDeadLocked() {
-        val now = System.currentTimeMillis()
+        // Ek-disha ghadi (elapsedRealtime): phone ki
+        // ghadi badalne se nigrani-seema na khiske.
+        val now = SystemClock.elapsedRealtime()
         val iterator = activeShells.entries.iterator()
         while (iterator.hasNext()) {
             val (process, info) = iterator.next()
@@ -757,7 +800,7 @@ internal object ShellBackupGate {
                     ProcessTreeKill.rememberedAlive(remembered)
                         .isEmpty()
             }
-            val deadline = System.currentTimeMillis() +
+            val deadline = SystemClock.elapsedRealtime() +
                 30L * 60_000L
             synchronized(lock) {
                 if (activeShells.containsKey(process)) {
@@ -778,17 +821,25 @@ internal object ShellBackupGate {
                 return
             }
             val watcher = Thread {
-                try {
-                    while (!dead() &&
-                        System.currentTimeMillis() < deadline
-                    ) {
+                // Galti/interrupt par naam turant hatana
+                // galat tha: shell zinda hote hue gate
+                // khul jata aur backup/restore usi pal
+                // shell ke saath chal sakta tha. Naam
+                // sirf marne ya seema nikalne par hate.
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val isDead = try {
+                        dead()
+                    } catch (ignored: Throwable) {
+                        false
+                    }
+                    if (isDead) break
+                    try {
                         Thread.sleep(500L)
+                    } catch (ignored: Throwable) {
                     }
-                } catch (ignored: Throwable) {
-                } finally {
-                    synchronized(lock) {
-                        activeShells.remove(process)
-                    }
+                }
+                synchronized(lock) {
+                    activeShells.remove(process)
                 }
             }
             watcher.isDaemon = true
@@ -823,6 +874,28 @@ object ProcessRegistry {
         val output = StringBuilder()
         @Volatile var exitCode: Int? = null
         @Volatile var timedOut: Boolean = false
+        // Samay-seema ek-disha ghadi se; startedAt
+        // sirf dikhane ke liye hai.
+        val startedElapsed: Long = SystemClock.elapsedRealtime()
+
+        /**
+         * Asal exit code. Reader dhaga pipe band hone
+         * ka intezaar karta hai — bachcha pipe pakde
+         * ho toh shell marne ke baad bhi exitCode null
+         * rehta tha aur haal "exit code ?" jhootha
+         * dikhta tha, jabki code seedha mil sakta hai.
+         */
+        fun exitCodeOrNull(): Int? {
+            exitCode?.let { return it }
+            if (process.isAlive) return null
+            val code = try {
+                process.exitValue()
+            } catch (ignored: Throwable) {
+                return null
+            }
+            exitCode = code
+            return code
+        }
     }
 
     private val entries = LinkedHashMap<Int, Entry>()
@@ -867,7 +940,11 @@ object ProcessRegistry {
                 "try karo."
         } catch (error: Throwable) {
             return "Shell shuru nahi hua: " +
-                PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(
+                        error.message ?: error.javaClass.simpleName
+                    )
+                )
         }
         try {
             process.outputStream.close()
@@ -914,21 +991,34 @@ object ProcessRegistry {
                 // Pakki deadline: peeche wala kaam hamesha ke liye
                 // nahi chalega (battery + 5 jagah band). Samay pura
                 // ho toh ped samet rukta hai.
-                val deadline = entry.startedAt +
+                val deadline = entry.startedElapsed +
                     MAX_BACKGROUND_MINUTES * 60_000L
-                try {
-                    while (process.isAlive) {
+                // Jaanch ki ek galti (gehra ped, OOM) par
+                // pura watcher mar jata tha — phir na
+                // samay-seema lagti, na bachche rukte,
+                // kaam chhup kar chalta rehta. Deadline
+                // jaanch snapshot se pehle, galti par
+                // chakkar jaari.
+                while (process.isAlive) {
+                    if (SystemClock.elapsedRealtime() > deadline) {
+                        entry.timedOut = true
+                        try {
+                            ProcessTreeKill.kill(process)
+                        } catch (ignored: Throwable) {
+                        }
+                        break
+                    }
+                    try {
                         remembered.putAll(
                             ProcessTreeKill.snapshotDescendants(process)
                         )
-                        if (System.currentTimeMillis() > deadline) {
-                            entry.timedOut = true
-                            ProcessTreeKill.kill(process)
-                            break
-                        }
-                        Thread.sleep(300L)
+                        ProcessTreeKill.pruneRemembered(remembered)
+                    } catch (ignored: Throwable) {
                     }
-                } catch (ignored: Throwable) {
+                    try {
+                        Thread.sleep(300L)
+                    } catch (ignored: Throwable) {
+                    }
                 }
                 try {
                     ProcessTreeKill.killRemembered(remembered)
@@ -972,7 +1062,7 @@ object ProcessRegistry {
                 "samay-seema par roka gaya " +
                     "($MAX_BACKGROUND_MINUTES minute)"
             } else {
-                "pura, exit code ${entry.exitCode ?: "?"}"
+                "pura, exit code ${entry.exitCodeOrNull() ?: "?"}"
             }
             "#${entry.id} [$state] ${PromptFence.strip(entry.command.take(80))}"
         }
@@ -988,7 +1078,7 @@ object ProcessRegistry {
         val state = if (entry.process.isAlive) {
             "abhi chal raha hai"
         } else {
-            "pura ho gaya, exit code ${entry.exitCode ?: "?"}"
+            "pura ho gaya, exit code ${entry.exitCodeOrNull() ?: "?"}"
         }
         return "Kaam #${entry.id} ($state):\n" +
             text.ifBlank { "(abhi koi output nahi aaya)" }
@@ -1002,7 +1092,7 @@ object ProcessRegistry {
         val state = if (entry.process.isAlive) {
             "abhi chal raha hai"
         } else {
-            "pehle se pura hai (exit code ${entry.exitCode ?: "?"})"
+            "pehle se pura hai (exit code ${entry.exitCodeOrNull() ?: "?"})"
         }
         return "Background kaam #${entry.id} ($state) roku?\n\n" +
             entry.command
@@ -1016,7 +1106,7 @@ object ProcessRegistry {
             ?: return "Id $id wala kaam nahi mila. process_list dekho."
         if (!entry.process.isAlive) {
             return "Kaam #${entry.id} pehle se pura hai " +
-                "(exit code ${entry.exitCode ?: "?"})."
+                "(exit code ${entry.exitCodeOrNull() ?: "?"})."
         }
         // Pehle bachcho ki pehchan yaad karo: shell marne
         // ke baad bachche naye malik ke ho jate hain aur
