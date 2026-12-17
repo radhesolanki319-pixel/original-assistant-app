@@ -5,5 +5,13 @@
         <item name="android:statusBarColor">#000000</item>
         <item name="android:navigationBarColor">#000000</item>
         <item name="android:textColorPrimary">#FFFFFF</item>
+        <!-- Jenna hamesha gehre rang me hai. Yeh na ho toh
+             system dark mode me WebView page ke rang ulta
+             (halka) kar deta tha — pehle khulne par Chat/
+             Feed halke, drawer/Powers gehre dikhte the
+             (v180 wasmdroid test). -->
+        <item name="android:isLightTheme">false</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

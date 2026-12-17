@@ -119,11 +119,14 @@ class AssistantService : Service() {
                 RuntimeException("startForeground har raaste par fail")
             )
             foregroundFailed = true
-            notifyTapToOpen(this)
+            lastStartFailure = "foreground"
+            notifyTapToOpen(this, "foreground")
             try { stopSelf() } catch (ignored: Throwable) {}
             return
         }
         serviceAlive = true
+        running = true
+        lastStartFailure = null
         // Phase 4: gateway server + cron phir-lagana peeche ke
         // thread par — startup halka rehta hai, agent ab bhi lazy.
         Thread {
@@ -346,6 +349,7 @@ class AssistantService : Service() {
 
     override fun onDestroy() {
         serviceAlive = false
+        running = false
         synchronized(this) {
             watchdogAlive = false
             watchdogGeneration++
@@ -488,6 +492,22 @@ class AssistantService : Service() {
     }
 
     companion object {
+        // Service asal me chal rahi hai kya — screen
+        // saamne aane par dobara koshish isi se tay hoti
+        // hai, jhootha 'chal raha hai' kahin nahi dikhta.
+        @Volatile
+        private var running = false
+
+        val isRunning: Boolean
+            get() = running
+
+        // Aakhri fail ki wajah ka chhota naam:
+        // "not_allowed" (Android ne peeche se roka) ya
+        // "foreground" (foreground nahi bana).
+        @Volatile
+        var lastStartFailure: String? = null
+            private set
+
         private const val CHANNEL_ID = "assistant_service"
         private const val NOTIFICATION_ID = 1001
 
@@ -534,8 +554,9 @@ class AssistantService : Service() {
                         "android.app." +
                         "ForegroundServiceStartNotAllowedException"
                 if (!notAllowed) throw error
+                lastStartFailure = "not_allowed"
                 try {
-                    notifyTapToOpen(context)
+                    notifyTapToOpen(context, "not_allowed")
                 } catch (ignored: Throwable) {
                 }
                 false
@@ -548,7 +569,27 @@ class AssistantService : Service() {
          * nahi — tap wali khabar. Jenna khulte hi service
          * aam raaste se phir uth jati hai.
          */
-        fun notifyTapToOpen(context: Context) {
+        fun notifyTapToOpen(
+            context: Context,
+            reason: String? = null
+        ) {
+            // Wajah saaf shabdon me, Jenna ki boli me —
+            // pehle sirf 'shuru nahi ho payi' tha, kyun
+            // woh kahin nahi tha.
+            val why = when (reason ?: lastStartFailure) {
+                "not_allowed" ->
+                    "Android ne peeche se shuru hone " +
+                        "se roka hai. Jenna kholo, " +
+                        "peeche ka kaam phir shuru ho " +
+                        "jayega."
+                "foreground" ->
+                    "Peeche wali service ban nahi " +
+                        "payi. Jenna kholo, main phir " +
+                        "koshish karungi."
+                else ->
+                    "Jenna kholo, peeche ka kaam phir " +
+                        "shuru ho jayega."
+            }
             // Bell me bhi khabar: notification band ho toh
             // tap wali khabar dikhti hi nahi thi aur peeche
             // ke darwaze chup-chaap mare rehte the. Shabd
@@ -558,8 +599,7 @@ class AssistantService : Service() {
                     context,
                     "🔔",
                     "Jenna peeche shuru nahi ho payi",
-                    "Jenna kholo, peeche ka kaam phir " +
-                        "shuru ho jayega.",
+                    why,
                     "main"
                 )
             } catch (ignored: Throwable) {

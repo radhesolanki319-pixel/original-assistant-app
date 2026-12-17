@@ -21,6 +21,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -134,16 +136,31 @@ object FeedEngine {
     private const val STALE_MS = 6 * 60 * 60_000L
     private const val MAX_RSS_BYTES = 1_500_000
 
+    // Host pakka likha hua hai (news.google.com), query
+    // encode hokar jati hai, redirect band hai aur TLS
+    // certificate usi naam ka hona chahiye — isliye yaha
+    // publicOnlyDns wala jaal nahi hai. Woh jaal
+    // wasmdroid/emulator ke NAT64 (64:ff9b::) pate ko
+    // private maan kar har khabar rok deta tha aur Feed
+    // 'loading' par atki rehti thi (v180 wasmdroid test).
+    // Bahari/user ke diye pate par UrlGuard waisa hi hai.
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .callTimeout(40, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
-            .dns(UrlGuard.publicOnlyDns)
             .build()
     }
+
+    // Aakhri refresh asal me fail hua tha kya — khaali
+    // cache par 'loading' ka jhooth na dikhe, imaandar
+    // 'khabar nahi aa payi' wali line dikhe. Process
+    // restart par bhool jata hai, tab pehla refresh
+    // phir koshish karega.
+    @Volatile
+    private var lastRefreshFailed = false
 
     private fun file(context: Context): File =
         File(context.applicationContext.filesDir, "feed.json")
@@ -276,7 +293,23 @@ object FeedEngine {
         // safal hote hi baaki ki purani khabar bhi mit jati
         // thi aur cache "taaza" maan liya jata tha.
         val freshByTopic = mutableMapOf<String, List<JSONObject>>()
-        for (topic in topics(ctx)) {
+        // Vishay saath-saath: pehle ek-ek karke aate the,
+        // dheeme net par 4 x 40 second tak Feed atki
+        // rehti thi. Ab sabse dheema vishay hi seema hai.
+        val fetched = coroutineScope {
+            topics(ctx).map { topic ->
+                async(Dispatchers.IO) {
+                    topic to try {
+                        fetchTopic(topic)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                }
+            }.map { it.await() }
+        }
+        for ((topic, got) in fetched) {
             try {
                 // Safal par khaali vishay (us vishay ki
                 // khabar hi nahi) fail se alag hai: pehle
@@ -286,7 +319,6 @@ object FeedEngine {
                 // nahi banta tha — har 30 minute phir
                 // network chakkar. Khaali-safal vishay ki
                 // purani khabar ab hate gi, stamp pura hoga.
-                val got = fetchTopic(topic)
                 if (got != null) {
                     freshByTopic[topic.label] = got
                 }
@@ -302,8 +334,12 @@ object FeedEngine {
             // mitana sahi nahi, waisa hi rahega.
             // Net/khabar fail: purani asal khabar hi sahi,
             // namuna ya jhoothi khabar kabhi nahi.
+            // Khaali cache ho toh page ko fail ki khabar
+            // bhi jayegi — 'loading' atki nahi rahegi.
+            lastRefreshFailed = oldItems.isEmpty()
             return@withContext buildJson(ctx, oldItems, updatedAt)
         }
+        lastRefreshFailed = false
         // Sirf chalu vishayon ki purani khabar bachegi.
         // Hataya gaya vishay bhi "taaza nahi aaya" dikhta
         // tha, isliye uski khabar har refresh me wapas
@@ -372,7 +408,9 @@ object FeedEngine {
         val encoded = URLEncoder.encode(topic.query, "UTF-8")
         val url = "https://news.google.com/rss/search?q=" +
             "$encoded&hl=en-IN&gl=IN&ceid=IN:en"
-        if (!UrlGuard.isPublicHttpUrl(url)) return null
+        // DNS wali jaanch yaha nahi (upar http wala
+        // comment): host pakka hai, jaanch sirf NAT64
+        // wale net par asal khabar rokti thi.
         val request = Request.Builder()
             .url(url)
             .header(
@@ -742,6 +780,10 @@ object FeedEngine {
         }
         val root = JSONObject()
             .put("updatedAt", updatedAt)
+            .put(
+                "newsFailed",
+                shown.isEmpty() && lastRefreshFailed
+            )
             .put("items", JSONArray(shown))
             .put("ideas", JSONArray(ideas(context, shown)))
             .put("brief", brief(context, shown))
@@ -793,8 +835,14 @@ object FeedEngine {
             "news",
             items.firstOrNull()?.optString("title")
                 ?.takeIf { it.isNotBlank() }
-                ?: "Today's news is loading. Open Feed " +
-                    "again in a moment."
+                ?: if (lastRefreshFailed) {
+                    "Khabar abhi nahi aa payi \uD83D\uDE48 " +
+                        "net check karke Feed me Try " +
+                        "again dabao."
+                } else {
+                    "Today's news is loading. Open Feed " +
+                        "again in a moment."
+                }
         )
         return brief
     }

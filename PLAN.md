@@ -15755,3 +15755,58 @@ media-button control aur open_lark wasmdroid me
 sirf 'app nahi mila' wala raasta dikhega (wahan
 Lark nahi hai), asal control phone par hi pakka
 hoga.
+
+## §314 wasmdroid deep test ke 8 bug sudhaar (2026-12-17)
+
+v180 wasmdroid (Android 17, bina key/login) deep test me
+jo toota mila, sab theek; design/boli/persona achhuta,
+neeche wale button par naam nahi joda (design badlav
+hai, user ke guide se hi hoga).
+
+- **Feed khabar atki:** wajah sambhavit NAT64 net par
+  UrlGuard ka DNS jaal (64:ff9b:: private mana gaya) +
+  vishay ek-ek karke 4x40 second + fail par chuppi.
+  Host pakka news.google.com hai (query encode, redirect
+  band, TLS naam-jaanch), isliye Feed par woh DNS jaal
+  hata; bahari pate par UrlGuard waisa hi. Vishay ab
+  saath-saath, timeout 10/15/20 second. Sab fail + khaali
+  cache ho toh newsFailed ke saath Jenna-boli line
+  'Khabar abhi nahi aa payi, net check karke Try again
+  dabao' — brief me bhi, atki 'loading' nahi.
+- **Email Back:** BACK_JS ki suchi me emailpage/notifpage
+  hi nahi the, Back app ko peeche bhej deta tha. Dono
+  jode — Back ab page band karke Chat par laata hai.
+- **Theme halka-gehrा jhatka:** page par dark ghoshna
+  nahi thi, system dark mode me WebView rang ulta kar
+  deta tha. meta color-scheme dark + :root color-scheme
+  + theme me isLightTheme false. Pehle khulne se hi
+  chuna theme (Gehra Neela) lagega.
+- **Ideas upar wala hissa pardarshi:** pagetitle ke
+  peeche ::before par pakka theme-rang (d3 #0a1628,
+  d5 #070708), shabd ka gradient waisa hi.
+- **Shizuku switch:** shuru wala markup 'on + Connected'
+  tha. Ab band + 'Not running' se shuru, ready ho tabhi
+  sync on karega; Powers khulne par haalat taaza bhi.
+- **Email dohra line:** 'Gmail is not connected yet'
+  upar-neeche do baar tha, ab ek baar.
+- **Peeche service:** isRunning/lastStartFailure nishan,
+  wajah saaf Jenna-boli me (Android ne roka / foreground
+  nahi bana), screen saamne aate hi (onResume) dobara
+  koshish. Jhootha 'chal raha hai' kahin nahi.
+- **Khaali screen:** shuruaat parda — Jenna ka chehra +
+  naam, page taiyaar hote hi hatta hai, 20 second me
+  khud bhi hat jata hai. Renderer mare toh naye page
+  par bhi parda.
+
+**Jaanch:** saari 102 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, -J-Xmx2560m, android-34, .compile-jars
++ ListenableFuture stub sirf /tmp me) compile — exit 0,
+error 0, 1183 classes, sirf purani warnings. HTML script
+node --check pass. git diff --check saaf, key grep 0.
+**wasmdroid dobara test (v181):** Feed khabar aaye ya
+imaandar fail line; Email Back Chat par; pehle khulne
+se Gehra Neela har page; Ideas title ke peeche suchi na
+dikhe; Shizuku switch band; Email line ek baar; service
+khabar wajah ke saath/dobara koshish; khulne par chehra
+parda. Asal service zinda rehna aur khabar ka asal
+aana phone par hi pakka hoga.

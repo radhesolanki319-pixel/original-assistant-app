@@ -73,6 +73,10 @@ class JennaActivity : Activity() {
     // turn ki kataar/jawab ko kabhi nahi chhuega.
     private val turnGeneration = AtomicLong(0)
     private var web: WebView? = null
+    // Shuruaat wala parda: page bante tak Jenna ka chehra
+    // dikhe, khaali kaali screen nahi (dheeme phone/
+    // emulator par page banne me samay lagta hai).
+    private var splashView: android.view.View? = null
     private val approvalUi = ApprovalUi(this)
     // Screen saamne hai ya nahi: jawab peeche pura ho toh
     // awaaz achanak peeche se nahi bolegi.
@@ -279,6 +283,7 @@ class JennaActivity : Activity() {
                     return
                 }
                 pageReady = true
+                hideSplash()
                 // Tala laga ho toh purani baatcheet/crash
                 // wajah DOM me paint bilkul nahi hogi —
                 // parda ke peeche bhi nahi. History pending
@@ -328,6 +333,7 @@ class JennaActivity : Activity() {
                                 (error?.description?.toString() ?: "unknown")
                         )
                     )
+                    hideSplash()
                     view?.loadDataWithBaseURL(
                         null,
                         "<html><body style='background:#000;color:#fff;" +
@@ -365,7 +371,7 @@ class JennaActivity : Activity() {
                     if (!isFinishing && !isDestroyed) {
                         val fresh = createWebView()
                         web = fresh
-                        setContentView(fresh)
+                        setContentViewWithSplash(fresh)
                         fresh.loadUrl("file:///android_asset/jenna/index.html")
                     }
                     true
@@ -385,7 +391,7 @@ class JennaActivity : Activity() {
             handleWakeIntent(intent)
             val view = createWebView()
             web = view
-            setContentView(view)
+            setContentViewWithSplash(view)
             view.loadUrl("file:///android_asset/jenna/index.html")
             // Peeche ka kaam (cron, gateway, heartbeat) zinda rahe.
             try {
@@ -1552,9 +1558,94 @@ class JennaActivity : Activity() {
         }
     }
 
+    /** WebView ke upar Jenna-chehre wala shuruaat parda. */
+    private fun setContentViewWithSplash(view: WebView) {
+        try {
+            val frame = android.widget.FrameLayout(this)
+            frame.setBackgroundColor(Color.BLACK)
+            frame.addView(
+                view,
+                android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            val splash = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                setBackgroundColor(
+                    Color.parseColor("#0a1628")
+                )
+            }
+            val face = android.widget.ImageView(this).apply {
+                try {
+                    val faceId = resources.getIdentifier(
+                        "jenna_face", "drawable", packageName
+                    )
+                    if (faceId != 0) setImageResource(faceId)
+                } catch (ignored: Throwable) {
+                }
+                scaleType =
+                    android.widget.ImageView.ScaleType.CENTER_CROP
+            }
+            val size = (120 * resources.displayMetrics.density)
+                .toInt()
+            splash.addView(
+                face,
+                android.widget.LinearLayout.LayoutParams(size, size)
+            )
+            splash.addView(
+                android.widget.TextView(this).apply {
+                    text = "Jenna"
+                    setTextColor(Color.WHITE)
+                    textSize = 22f
+                    gravity = android.view.Gravity.CENTER
+                    setPadding(0, 36, 0, 0)
+                }
+            )
+            frame.addView(
+                splash,
+                android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            splashView = splash
+            setContentView(frame)
+            // Page kabhi taiyaar na ho toh parda hamesha
+            // atka na rahe — 20 second me khud hate,
+            // peeche jo hai woh dikhega.
+            splash.postDelayed({ hideSplash() }, 20_000L)
+        } catch (ignored: Throwable) {
+            splashView = null
+            setContentView(view)
+        }
+    }
+
+    private fun hideSplash() {
+        try {
+            val splash = splashView ?: return
+            splashView = null
+            (splash.parent as? android.view.ViewGroup)
+                ?.removeView(splash)
+        } catch (ignored: Throwable) {
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        // Peeche wali service na uthi ho toh screen saamne
+        // aate hi phir koshish (pehle sirf onCreate par
+        // hoti thi — boot par roki gayi service app
+        // khulne par bhi kabhi-kabhi mari rehti thi).
+        // Chal rahi ho toh start() kuch nahi bigaadta.
+        try {
+            if (!AssistantService.isRunning) {
+                AssistantService.start(this)
+            }
+        } catch (ignored: Throwable) {
+        }
         try { web?.onResume() } catch (ignored: Throwable) {}
         if (AppLock.isLocked(this)) {
             // Tala pehle: wake/draft/mic/anumati kuch nahi
@@ -4357,6 +4448,7 @@ class JennaActivity : Activity() {
                 ".spacepage.open,.settings.open,.powers.open," +
                 ".voicepage.open,.memorypage.open,.connectorspage.open," +
                 ".skillspage.open,.accountpage.open,.feedpage.open," +
+                ".emailpage.open,.notifpage.open," +
                 ".blankpage.open');" +
                 "if(!els.length)return '0';" +
                 "var el=els[els.length-1];" +
