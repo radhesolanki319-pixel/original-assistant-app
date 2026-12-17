@@ -16194,3 +16194,18 @@ chalu karke chaabi Muse ko dena, fir Tailscale se
 status/music/message ka asal proof. HTTP hai (Tailscale
 ke andar encrypted raasta), chaabi ghar ke Wi-Fi par
 saade me jayegi — isliye pehle se band + chaabi lazmi.
+
+## §322 Build 182 (2026-12-17)
+
+User ne 'Do' kaha — andar aane wala darwaza chahiye.
+Bada build: §316–§321 ke saare jama sudhaar ek saath —
+chat export ek-pal snapshot + import race band, wake
+word restart-toofan/quarantine/anumati jaal, cron
+anath-alarm tag registry, Android 15 dataSync onTimeout
+jaal, renderer-maut par draft/streaming bulbula bachav,
+gateway/darwaza asal stop + imaandar haalat, aur Muse
+Connection darwaza (§321, port 8644, chaabi wala,
+Tailscale/LAN only, pehle se band).
+Version 182 / 0.182.0. Debug mohar (user ka order:
+'purane ke upar nahi chadhega iske tension mat lo tum
+bas banao').
