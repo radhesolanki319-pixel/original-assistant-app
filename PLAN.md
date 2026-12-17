@@ -16313,3 +16313,14 @@ kotlinc 1.9.20 (JDK 21, android-34, .compile-jars +
 ListenableFuture stub sirf /tmp me) — exit 0, error 0,
 1209 classes. Relay local node jaanch pass (upar).
 Push/APK nahi — agle build me jayega.
+
+## §326 Build 184 (2026-12-17)
+
+Relay raasta (§325) wala build: Jenna khud relay se
+judti hai, Muse wahan maang bhejti hai — bina
+Tailscale app ke andar aane ka raasta. Tailscale
+darwaza bhi saath rakha hai.
+Version 184 / 0.184.0. Debug mohar (v180–v183 wali
+hi, purane ke upar chadh jayega, chat bachegi).
+Relay Render par 'jenna-relay' free service se
+chalega; phone par asal proof uske baad hoga.
