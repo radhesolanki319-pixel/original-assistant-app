@@ -514,7 +514,12 @@ object SmartMemoryBackup {
     fun enrichAndMirrorBackup(context: Context, zipFile: File) {
         try {
             if (!zipFile.isFile) return
-            val chat = exportChatsFromDb(context)
+            // Pehle zip me kya hai, bina kisi taale ke:
+            // jo entry pehle se hai woh padhi hi nahi
+            // jayegi (sirf ghayab entry jodna hai), isliye
+            // taala sirf asal ghayab hisse par lagega aur
+            // zip dobara banana (compression) hamesha
+            // taalo ke bahar rahega.
             val existing = HashSet<String>()
             var hasSecretEntry = false
             ZipInputStream(zipFile.inputStream().buffered())
@@ -529,19 +534,64 @@ object SmartMemoryBackup {
                     }
                 }
             val wanted = linkedMapOf<String, ByteArray>()
-            val memoryMd = File(
-                context.filesDir, "memory/MEMORY.md"
-            )
-            if (memoryMd.isFile) {
-                wanted["memory/MEMORY.md"] =
-                    memoryMd.readBytes()
+            val needMemory =
+                "memory/MEMORY.md" !in existing
+            val needUser = "memory/USER.md" !in existing
+            val needSettings =
+                "settings_safe.json" !in existing
+            if (needMemory || needUser || needSettings) {
+                // Yaad + safe settings ek hi pal ki
+                // tasveer me, MemoryFiles wale taale me
+                // — wahi taala jo appendNote/removeNote/
+                // restore lete hain, isliye likhti yaad
+                // kati ya aadhi-purani/aadhi-nayi nahi
+                // aayegi. Sirf yahi ek store-taala hai
+                // (withAllStoreLocks me bhi memory sabse
+                // bahar hai aur captureSnapshot settings
+                // usi ke andar padhta hai); andar dusra
+                // store-taala nahi liya jata, isliye
+                // ulta-kram/deadlock ka raasta nahi
+                // banta. Settings ka apna koi store-
+                // taala hai hi nahi — prefs.all andar se
+                // ek saath ki copy deta hai, aur yaha
+                // woh yaad wale pal ke saath band hai.
+                // Taale me sirf bytes snapshot hai; zip
+                // likhna/mirror/Drive sab bahar hai.
+                MemoryFiles(context).locked {
+                    if (needMemory) {
+                        readMemoryFileBytes(
+                            context, "MEMORY.md"
+                        )?.let { bytes ->
+                            wanted["memory/MEMORY.md"] =
+                                bytes
+                        }
+                    }
+                    if (needUser) {
+                        readMemoryFileBytes(
+                            context, "USER.md"
+                        )?.let { bytes ->
+                            wanted["memory/USER.md"] =
+                                bytes
+                        }
+                    }
+                    if (needSettings) {
+                        wanted["settings_safe.json"] =
+                            exportSafeSettingsJson(context)
+                    }
+                }
             }
-            val userMd = File(context.filesDir, "memory/USER.md")
-            if (userMd.isFile) {
-                wanted["memory/USER.md"] = userMd.readBytes()
-            }
-            wanted["settings_safe.json"] =
-                exportSafeSettingsJson(context)
+            // Chat export taalo ke bahar hi rahega
+            // (buildDriveBackupZip wala hi bartav):
+            // session DB ka koi store-taala hai hi nahi
+            // (SessionStore ka WRITE_LOCK coroutine
+            // Mutex hai, sync raaste se lena atak ka
+            // khatra hai) aur lamba export yaad-taala
+            // pakde rakhta toh yaad-likhai atak jati.
+            // SQLite readonly har query par committed
+            // haalat deta hai — kati file nahi aati;
+            // chat ka pal yaad/settings ke pal se mix
+            // reh sakta hai, yeh imaandar seema hai.
+            val chat = exportChatsFromDb(context)
             wanted["CHAT_TIMELINE_READABLE.txt"] =
                 chat.timeline.toByteArray(Charsets.UTF_8)
             wanted["workspace/exports/sessions_full_backup.json"] =
@@ -649,6 +699,43 @@ object SmartMemoryBackup {
             )
         } catch (ignored: Throwable) {
         }
+    }
+
+    /**
+     * Enrich ke liye ek yaad-file ke bytes. Bulane
+     * wala MemoryFiles taala pakde hai. Raasta pakka
+     * wahi file hona chahiye: memory/MEMORY.md naam
+     * ka symlink shared_prefs ki taraf ho toh pehle
+     * readBytes use seedha zip me daal deta tha
+     * (key samet) — naam-jaanch use pakadti hi nahi
+     * thi (BackupTools shapeOk wala hi jaal).
+     * Seema restore wali per-entry seema hai: usse
+     * badi entry restore par poori zip gira deti,
+     * isliye woh file yaha chhutegi, aadhi nahi
+     * jayegi. Padhai fail ho toh bhi null — woh
+     * entry chhutegi, pura enrich/mirror nahi
+     * girega (tasveer wala hi bartav).
+     */
+    private fun readMemoryFileBytes(
+        context: Context,
+        name: String
+    ): ByteArray? = try {
+        val filesDir = context.filesDir.canonicalFile
+        val expected = File(filesDir, "memory/$name")
+        val canonical = expected.canonicalFile
+        if (canonical.path != expected.path ||
+            !canonical.isFile
+        ) {
+            null
+        } else {
+            readFileBounded(
+                canonical, MAX_RESTORE_ENTRY_BYTES
+            )
+        }
+    } catch (ignored: SnapshotTooBig) {
+        null
+    } catch (ignored: Throwable) {
+        null
     }
 
     /** Tasveer-seema paar wala raasta: hissa apne
@@ -1569,16 +1656,28 @@ object SmartMemoryBackup {
         var filesRestored = 0
         var settingsApplied = false
         var chatResult = intArrayOf(0, 0)
-        // Cron alarm reconcile ki taiyaari: jobs.json
-        // asal me badle tabhi alarm milenge. Id har
-        // mod par jama hote hain (badlav se pehle,
+        // Cron alarm reconcile ki taiyaari: zip me
+        // jobs.json aaye toh alarm milenge — file
+        // hu-ba-hu wahi ho tab bhi, warna pehle se
+        // bigda alarm-drift (chalu kaam ka alarm
+        // gayab/galat samay, band kaam ka bacha
+        // alarm) kabhi theek hi nahi hota tha.
+        // Yeh surakshit hai kyunki reconcile har id
+        // ki taaza haalat file se phir padhta hai:
+        // chalu kaam par taaza samay (chal raha
+        // worker ho toh APPEND_OR_REPLACE, kata
+        // nahi), band/hata kaam par sirf kataar wala
+        // alarm kat-ta hai, band kaam zinda nahi
+        // hota. Zip me jobs.json hi na ho toh
+        // reconcile nahi (merge-restore me ghayab
+        // file matlab kaam hata nahi). Id har mod
+        // par jama hote hain (badlav se pehle,
         // badlav ke baad, rollback se pehle) taaki
         // hata/band hue kaam ka purana alarm bhi
-        // kata ja sake — reconcile har id ki taaza
-        // haalat phir padhta hai, isliye beech ka
-        // toggle/delete purani suchi se nahi kuchlega.
+        // kata ja sake — beech ka toggle/delete
+        // purani suchi se nahi kuchlega.
         val cronAlarmIds = LinkedHashSet<String>()
-        var cronJobsChanged = false
+        var cronJobsPresent = false
         var cronAlarmsOk: Boolean? = null
         try {
             val written = HashSet<String>()
@@ -1645,31 +1744,24 @@ object SmartMemoryBackup {
                                 // beech wala badlav ya toh
                                 // kho jata ya rollback use
                                 // ulta kar deta tha.
-                                var cronChangedHere = false
                                 val ok = withStoreLock(
                                     context, rel
                                 ) {
                                     if (rel ==
                                         "cron/jobs.json"
                                     ) {
-                                        // Pehle ke id aur
-                                        // asal badlav hai
-                                        // ya nahi — dono
-                                        // likhai se pehle,
-                                        // usi taale me.
-                                        // Hu-ba-hu wahi
-                                        // file ho toh
-                                        // alarm pehle se
-                                        // usi ke hain,
-                                        // reconcile bekaar
-                                        // ka REPLACE karega.
+                                        // Likhai se pehle
+                                        // ke id, usi taale
+                                        // me. Hu-ba-hu wahi
+                                        // file ho tab bhi
+                                        // id jama honge:
+                                        // reconcile pehle
+                                        // se bigda alarm-
+                                        // drift theek
+                                        // karega.
                                         cronAlarmIds.addAll(
                                             cronJobIds(context)
                                         )
-                                        cronChangedHere =
-                                            cronJobsDiffers(
-                                                filesDir, bytes
-                                            )
                                     }
                                     val writtenOk =
                                         snapshotForRollback(
@@ -1681,8 +1773,16 @@ object SmartMemoryBackup {
                                             bytes
                                         )
                                     if (writtenOk &&
-                                        cronChangedHere
+                                        rel ==
+                                        "cron/jobs.json"
                                     ) {
+                                        // Badlav ho ya
+                                        // hu-ba-hu wahi
+                                        // file, likhai ke
+                                        // baad ke id bhi
+                                        // jama — reconcile
+                                        // taaza suchi se
+                                        // hi faisla karega.
                                         cronAlarmIds.addAll(
                                             cronJobIds(context)
                                         )
@@ -1694,8 +1794,15 @@ object SmartMemoryBackup {
                                         "file likhi nahi gayi"
                                     )
                                 }
-                                if (cronChangedHere) {
-                                    cronJobsChanged = true
+                                if (rel ==
+                                    "cron/jobs.json"
+                                ) {
+                                    // Likhai pakki ho
+                                    // gayi — file wahi
+                                    // ho tab bhi aakhir
+                                    // me alarm-drift
+                                    // reconcile hoga.
+                                    cronJobsPresent = true
                                 }
                                 written.add(rel)
                                 filesRestored++
@@ -1725,7 +1832,7 @@ object SmartMemoryBackup {
                 chatResult = importChatsToDb(context, chat)
             }
         } catch (error: Throwable) {
-            if (cronJobsChanged) {
+            if (cronJobsPresent) {
                 // Rollback se pehle ke id bhi jama
                 // karo: restore ke beech bana kaam
                 // rollback me file se jayega, uska
@@ -1736,7 +1843,7 @@ object SmartMemoryBackup {
                 context, filesDir, rollbackDir,
                 backedUp, settingsSnapshot
             )
-            if (cronJobsChanged) {
+            if (cronJobsPresent) {
                 // Alarm ab asal (rollback ke baad
                 // wali) file se milao. Restore fail
                 // hi rahega — reconcile ki galti use
@@ -1756,15 +1863,19 @@ object SmartMemoryBackup {
             } catch (ignored: Throwable) {
             }
         }
-        if (cronJobsChanged) {
-            // Restore pakka ho gaya, ab alarm restored
+        if (cronJobsPresent) {
+            // Restore pakka ho gaya, ab alarm asal
             // suchi se milao (BackupTools restore wala
-            // hi reconcile): chalu kaam par taaza
-            // samay, hata/band par cancel, chalta
-            // worker kata nahi jayega (uski aakhri
-            // likhai phir schedule karegi). Galti
-            // restore ko fail nahi karegi — natija
-            // neeche imaandari se bola jayega.
+            // hi reconcile) — jobs.json hu-ba-hu wahi
+            // raha ho tab bhi, taaki pehle se bigda
+            // alarm-drift theek ho jaye: chalu kaam
+            // par taaza samay, hata/band par cancel,
+            // chalta worker kata nahi jayega (uski
+            // aakhri likhai phir schedule karegi) aur
+            // band kaam zinda nahi hoga (reconcile
+            // taaza haalat padh kar hi faisla karta
+            // hai). Galti restore ko fail nahi karegi
+            // — natija neeche imaandari se bola jayega.
             cronAlarmsOk = reconcileCronAlarms(
                 context, cronAlarmIds
             )
@@ -1809,30 +1920,6 @@ object SmartMemoryBackup {
         } catch (ignored: Throwable) {
             emptyList()
         }
-
-    /** Maujood cron/jobs.json [bytes] se alag hai
-     *  kya. Shak ho (padhai fail, raasta bahar ka)
-     *  toh sach — reconcile chalega, woh taaza
-     *  haalat padh kar hi faisla karta hai. */
-    private fun cronJobsDiffers(
-        filesDir: File,
-        bytes: ByteArray
-    ): Boolean = try {
-        val canonical =
-            File(filesDir, "cron/jobs.json").canonicalFile
-        when {
-            !canonical.path.startsWith(
-                filesDir.path + File.separator
-            ) -> true
-            !canonical.isFile -> true
-            canonical.length() != bytes.size.toLong() ->
-                true
-            else -> !canonical.readBytes()
-                .contentEquals(bytes)
-        }
-    } catch (ignored: Throwable) {
-        true
-    }
 
     /**
      * Alarm asal cron file se milao. [knownIds] me

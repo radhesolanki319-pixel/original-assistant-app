@@ -982,7 +982,17 @@ class FeedWorker(
 
     override suspend fun doWork(): Result {
         return try {
-            FeedEngine.refresh(applicationContext)
+            // Force lazmi hai: worker ka chakkar bhi 6
+            // ghante ka hai aur stale seema bhi 6 ghante
+            // ki — bina force ke woh chakkar jo haath
+            // wale refresh ke thik peeche pade, cache ko
+            // "taaza" maan kar chhod deta tha aur agla
+            // chakkar 6 ghante baad aata tha; khabar
+            // 12 ghante purani ho sakti thi. Worker
+            // 6 ghante me ek baar hi aata hai, uska
+            // kaam hi taaza lana hai. Fail par purana
+            // cache waisa hi rehta hai (refreshLocked).
+            FeedEngine.refresh(applicationContext, force = true)
             Result.success()
         } catch (error: CancellationException) {
             throw error

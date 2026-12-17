@@ -464,6 +464,15 @@ object WakeWordEngine {
 
     private fun beginListen() {
         if (!listening) return
+        // Session pehle se chalu hai toh dusra
+        // startListening kabhi nahi: resume/onDone se
+        // der se aaya restart runnable chalte session
+        // par beginListen phir chala deta tha —
+        // recognizer busy galti deta, sessionSeq badh
+        // jata aur asal session ka natija bekaar ho
+        // jata tha. Chalu session ka rakhwala watchdog
+        // hai; yaha se sirf wapas.
+        if (sessionActive) return
         if (System.currentTimeMillis() < pausedUntilMs) {
             scheduleRestart(pausedUntilMs - System.currentTimeMillis())
             return
@@ -524,30 +533,79 @@ object WakeWordEngine {
             // hai (mic kisi aur ke paas, seva gir gayi) —
             // pehle koi restart hi nahi lagta tha aur
             // haal hamesha "sun raha hai" rehta tha.
-            main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
-            main.postAtTime(
-                {
-                    try {
-                        if (listening && seq == sessionSeq &&
-                            readySeq < seq &&
-                            System.currentTimeMillis() >=
-                            pausedUntilMs
-                        ) {
-                            noteFail(
-                                "sunne wali seva jawab " +
-                                    "nahi de rahi"
-                            )
-                            appContext?.let {
-                                recreateLocked(it)
+            // Taiyaari mil jaye par session kabhi khatm
+            // hi na ho (na natija, na galti — seva beech
+            // me atki) toh dusra charan 60 second aur
+            // dekh kar wahi ilaaj karta hai; pehle aisa
+            // session hamesha ke liye atka rehta tha,
+            // wake behra aur koi restart bhi nahi lagta
+            // tha. Asal wake bol 90 second se lambi
+            // nahi hoti.
+            fun armWatchdog(delayMs: Long, secondStage: Boolean) {
+                main.postAtTime(
+                    {
+                        try {
+                            if (!listening ||
+                                seq != sessionSeq
+                            ) {
+                                return@postAtTime
                             }
-                            beginListen()
+                            val nowMs =
+                                System.currentTimeMillis()
+                            if (nowMs < pausedUntilMs) {
+                                // Viram ke beech rakhwala
+                                // khatm nahi hoga — viram
+                                // ke baad phir jaancho.
+                                // (pauseFor session bekaar
+                                // kar deta hai, tab seq
+                                // milan par yeh ruk jayega.)
+                                armWatchdog(
+                                    pausedUntilMs - nowMs +
+                                        500L,
+                                    secondStage
+                                )
+                                return@postAtTime
+                            }
+                            when {
+                                readySeq < seq -> {
+                                    noteFail(
+                                        "sunne wali seva " +
+                                            "jawab nahi de rahi"
+                                    )
+                                    appContext?.let {
+                                        recreateLocked(it)
+                                    }
+                                    beginListen()
+                                }
+                                !sessionActive -> {
+                                    // Session asal me khatm
+                                    // ho chuka, restart apne
+                                    // raaste par hai.
+                                }
+                                !secondStage -> armWatchdog(
+                                    60_000L, true
+                                )
+                                else -> {
+                                    noteFail(
+                                        "sunne wali seva " +
+                                            "jawab nahi de rahi"
+                                    )
+                                    appContext?.let {
+                                        recreateLocked(it)
+                                    }
+                                    beginListen()
+                                }
+                            }
+                        } catch (ignored: Throwable) {
                         }
-                    } catch (ignored: Throwable) {
-                    }
-                },
-                WATCHDOG_TOKEN,
-                android.os.SystemClock.uptimeMillis() + 30_000L
-            )
+                    },
+                    WATCHDOG_TOKEN,
+                    android.os.SystemClock.uptimeMillis() +
+                        delayMs
+                )
+            }
+            main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
+            armWatchdog(30_000L, false)
         } catch (ignored: Throwable) {
             sessionActive = false
             noteFail("sunne wali seva shuru nahi hui")

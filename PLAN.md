@@ -15422,3 +15422,76 @@ saamne aaye ya page peeche load ho? (3) 5xx/
 khaali-jawab par dusra dimag aazmana hai ya
 nahi (design faisla). 'Sab chalta hai' phone
 proof se pehle nahi kehna.
+
+## 310. Enrich taala + alarm-drift + wake/feed jaal (2026-12-17 17:03 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. Do agent: backup aur voice/feed.
+
+- **Enrich ek-pal snapshot:** enrichAndMirrorBackup
+  MEMORY/USER/settings bina taale padhta tha.
+  Ab pehle zip scan, sirf ghayab entry ke liye
+  MemoryFiles taale me bytes snapshot (wahi
+  taala jo append/restore lete hain; sirf ek
+  store-taala, ulta-kram nahi), compression/
+  mirror/sync taale ke bahar. Chat export
+  jaan-bujh kar bahar (DB ka store-taala hai
+  hi nahi, lamba export yaad-likhai atkayega)
+  — seema comment me imaandari se.
+- **Symlink se key leak band:** memory/MEMORY.md
+  naam ka symlink shared_prefs ki taraf ho toh
+  enrich use key samet zip me daal sakta tha.
+  Ab canonical raasta pakka wahi file hona
+  chahiye, padhai 50MB seema-band, fail par
+  sirf woh entry chhut-ti hai, pura enrich
+  nahi girta.
+- **Alarm-drift bhi theek:** Drive restore me
+  jobs.json hu-ba-hu wahi ho tab bhi ab cron
+  alarm reconcile chalta hai (zip me jobs.json
+  ho tabhi; na ho toh merge niyam waisa hi).
+  Reconcile chalta worker nahi kaat-ta, band
+  kaam zinda nahi karta — padh kar pakka kiya.
+- **Wake behra hona band:** session taiyaar
+  hokar atke (na natija, na galti) toh koi
+  restart schedule hi nahi hota tha. Watchdog
+  dusra charan: 90s par bhi session khatm na
+  ho toh recognizer dobara ban kar sunna
+  phir chalu. Chalte session par dohra
+  beginListen bhi guard se band (busy galti
+  asal natija bekaar kar sakti thi).
+- **Feed khabar taaza:** worker chakkar aur
+  stale seema dono 6 ghante the, isliye khabar
+  ~12 ghante purani ho sakti thi. Worker ab
+  force refresh karta hai; fail par purana
+  cache waisa hi.
+- VoiceEngine/AutomationEngine audit me pakka
+  bug nahi mila — badlav nahi.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+/tmp me) compile — exit 0, error 0, 1151
+classes, sirf purani warnings. Agenton ke
+alag JVM test: backup tark 21/21, wake/feed
+18/18 (watchdog/guard ka faisla-model, asal
+code compile se jaancha — imaandar seema).
+git diff --check saaf, key grep diff me 0 hits.
+Bache point: chat export ka pal store-hisso
+se mix reh sakta hai; hata diye gaye kaam ke
+anath alarm ka registry hai hi nahi (fire
+hokar daawa-gate par rukega); purane wake
+session ka der se aaya callback naye se alag
+pehchanna mumkin nahi (Bundle me session id
+nahi); pairing lockout griefing (design
+faisla); error body 8192 seema ke bahar kata
+usage nahi padhega.
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, PIN set hai
+ya nahi. (2) browser peeche ho toh screen
+saamne aaye ya page peeche load ho? (3) 5xx/
+khaali-jawab par dusra dimag aazmana hai ya
+nahi (design faisla). 'Sab chalta hai' phone
+proof se pehle nahi kehna.
