@@ -15713,3 +15713,45 @@ saamne aaye ya page peeche load ho? (3) 5xx/
 khaali-jawab par dusra dimag aazmana hai ya
 nahi (design faisla). 'Sab chalta hai' phone
 proof se pehle nahi kehna.
+
+## §313 Music control — Lark Player (2026-12-17)
+
+User order: 'Mere Lark Player se khud ko connect
+karne ka socho'. Muse ke paas Lark connector nahi,
+raasta Jenna hai (phone par hai).
+
+- **music_control tool** (tools/MusicTools.kt):
+  now_playing, play, pause, toggle, next, previous,
+  open_lark, request_permission. Anumati dabba ek
+  baar per session (rememberApproval), summary saaf
+  Hinglish me.
+- **MusicListenerService** (service/): notification
+  access anumati ka darwaza. Service khud koi
+  notification padhti/rakhti nahi. Anumati mile toh
+  MediaSessionManager se asal session: Lark Player
+  (com.dywx.larkplayer, package jaancha hua) pehle,
+  fir jo baj raha hai. Gaane ka naam/gayak + asal
+  haalat (600ms ruk kar dobara padha) natije me.
+- **Bina anumati bhi control:** play/pause/next/
+  previous media-button raaste se (AudioManager
+  dispatchMediaKeyEvent) aakhri baje app ko jate
+  hain; naam nahi milta toh Jenna apni boli me
+  anumati maangti hai, raw English kabhi nahi.
+  request_permission anumati wali Settings screen
+  kholta hai. Design/boli/persona achhuta, Settings
+  me naya page nahi.
+- Manifest: listener service (BIND_NOTIFICATION_
+  LISTENER_SERVICE) + Lark package queries me.
+
+**Jaanch:** saari 102 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf /tmp
+me) compile — exit 0, error 0, 1178 classes, sirf
+purani warnings. git diff --check saaf, key grep 0.
+**Phone proof baki (v181 me jayega):** user ko
+Settings me Jenna ko notification anumati deni
+padegi tabhi gaane ka naam milega; bina anumati
+media-button control aur open_lark wasmdroid me
+sirf 'app nahi mila' wala raasta dikhega (wahan
+Lark nahi hai), asal control phone par hi pakka
+hoga.

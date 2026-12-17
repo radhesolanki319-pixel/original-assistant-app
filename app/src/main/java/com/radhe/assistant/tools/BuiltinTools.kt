@@ -110,6 +110,7 @@ class BuiltinToolRegistry(
             DialNumberTool(appContext),
             SmsComposeTool(appContext),
             ShizukuStatusTool(appContext),
+            MusicControlTool(appContext),
             ShowImageTool(appContext),
             PlayVideoTool(appContext),
             ToolSearchTool { all() },
