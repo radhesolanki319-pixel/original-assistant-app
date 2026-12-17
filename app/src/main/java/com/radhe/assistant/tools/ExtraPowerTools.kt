@@ -14,6 +14,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewRenderProcess
 import java.io.ByteArrayInputStream
 import java.io.File
 import com.radhe.assistant.core.BoundedRead
@@ -55,7 +56,10 @@ import okhttp3.Request
  * galat tha — WebSocket un dono ko dikhta hi nahi.
  * File/content access band, koi storage nahi. Code async
  * function ke andar chalta hai: `return` se natija,
- * console.log pakda jata hai. Samay seema par WebView band.
+ * console.log pakda jata hai. Samay seema par sandbox band;
+ * code asal me atka ho (while(true) jaisa) toh renderer
+ * probe ke baad terminate bhi hota hai — destroy akela
+ * atke renderer ko nahi rok pata (neeche destroyView dekho).
  */
 class JavascriptRunTool(private val context: Context) : Tool {
     override val name = "javascript_run"
@@ -201,30 +205,129 @@ class JavascriptRunTool(private val context: Context) : Tool {
         val evaluated = AtomicBoolean(false)
         var webView: WebView? = null
 
-        fun destroyView() {
+        fun destroyView(killIfHung: Boolean = false) {
             mainHandler.post {
+                // Pakad kar khaali pehle: dusri teardown
+                // koshish isi view ko dobara nahi chhuegi.
+                // Har run ka apna view/closure hai, isliye
+                // purana callback naye run ke natije ko
+                // kuchal hi nahi sakta (finished ka CAS
+                // dusri parat hai).
+                val view = webView
+                webView = null
+                if (view == null) return@post
+                // Har kadam alag catch me: stopLoading
+                // phate toh destroy phir bhi chale — pehle
+                // ek hi try tha, pehla kadam fail hote hi
+                // view band hi nahi hota tha.
                 try {
-                    webView?.stopLoading()
-                    webView?.removeJavascriptInterface(
-                        "AndroidBridge"
-                    )
-                    webView?.destroy()
+                    view.stopLoading()
                 } catch (ignored: Throwable) {
                 }
-                webView = null
+                try {
+                    view.removeJavascriptInterface(
+                        "AndroidBridge"
+                    )
+                } catch (ignored: Throwable) {
+                }
+                fun destroyNow() {
+                    try {
+                        view.destroy()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                // Atka-code jaal (sirf timeout/cancel par,
+                // aur sirf jab code asal me shuru hua ho):
+                // poori app ke WebView ek hi renderer
+                // process share karte hain — Jenna ki
+                // screen bhi wahi hai. while(true) jaisa
+                // code renderer ka main thread phansa deta
+                // hai; tab destroy ka sandesh bhi kataar
+                // me atka rehta hai, screen jami rehti hai
+                // aur agla javascript_run bhi usi atke
+                // renderer par latak jata hai. Seedha
+                // terminate bhi galat hai: lamba await
+                // wala code renderer ko phansata nahi, aur
+                // terminate Jenna screen ko bhi gira kar
+                // dobara banata hai. Isliye pehle chhota
+                // probe: jawab aaye toh renderer zinda hai,
+                // sirf sandbox destroy. Jawab na aaye toh
+                // code asal me atka hai — tab terminate hi
+                // ek raasta hai, Jenna screen apne
+                // onRenderProcessGone se taaza banegi aur
+                // sandbox ka handler bhi true deta hai.
+                // API 29 se neeche terminate hai hi nahi,
+                // wahan sirf destroy (imaandar seema).
+                val renderer: WebViewRenderProcess? =
+                    if (killIfHung && evaluated.get() &&
+                        Build.VERSION.SDK_INT >=
+                        Build.VERSION_CODES.Q
+                    ) {
+                        try {
+                            view.webViewRenderProcess
+                        } catch (ignored: Throwable) {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                if (renderer == null) {
+                    destroyNow()
+                    return@post
+                }
+                val settled = AtomicBoolean(false)
+                val killHung = Runnable {
+                    if (!settled.compareAndSet(false, true)) {
+                        return@Runnable
+                    }
+                    try {
+                        renderer?.terminate()
+                    } catch (ignored: Throwable) {
+                    }
+                    destroyNow()
+                }
+                mainHandler.postDelayed(
+                    killHung, HUNG_GRACE_MS
+                )
+                try {
+                    view.evaluateJavascript("void 0") { _ ->
+                        if (settled.compareAndSet(
+                                false, true
+                            )
+                        ) {
+                            mainHandler.removeCallbacks(
+                                killHung
+                            )
+                            destroyNow()
+                        }
+                    }
+                } catch (ignored: Throwable) {
+                    // Probe hi phat gaya matlab view pehle
+                    // se mara hua hai — andaze par poora
+                    // renderer (screen samet) nahi girayenge.
+                    if (settled.compareAndSet(false, true)) {
+                        mainHandler.removeCallbacks(killHung)
+                        destroyNow()
+                    }
+                }
             }
         }
 
-        fun finish(text: String) {
+        fun finish(text: String, killIfHung: Boolean = false) {
             if (!finished.compareAndSet(false, true)) return
-            destroyView()
+            destroyView(killIfHung)
             if (cont.isActive) cont.resume(text)
         }
 
         val timeout = Runnable {
             finish(
                 "Samay seema khatam — code ${timeoutMs / 1000} " +
-                    "second me pura nahi hua, rok diya gaya."
+                    "second me pura nahi hua, isliye sandbox " +
+                    "band kiya ja raha hai. Screen kuch pal " +
+                    "atki lage toh woh isi atke code ki wajah " +
+                    "se hai, thodi der me khud theek ho " +
+                    "jayegi. Halka code karke dobara chalao.",
+                killIfHung = true
             )
         }
         mainHandler.postDelayed(timeout, timeoutMs)
@@ -232,7 +335,9 @@ class JavascriptRunTool(private val context: Context) : Tool {
         cont.invokeOnCancellation {
             mainHandler.removeCallbacks(timeout)
             if (finished.compareAndSet(false, true)) {
-                destroyView()
+                // Turn ruka par code atka ho toh renderer
+                // phir bhi phansa rahega — wahi jaal.
+                destroyView(killIfHung = true)
             }
         }
 
@@ -384,6 +489,11 @@ class JavascriptRunTool(private val context: Context) : Tool {
     }
     private companion object {
         const val MAX_CODE_CHARS = 20_000
+
+        // Timeout ke baad probe jawab ka intezaar:
+        // zinda renderer ms me jawab deta hai, 3 second
+        // galat-terminate se bachne ki dheel hai.
+        const val HUNG_GRACE_MS = 3_000L
     }
 }
 

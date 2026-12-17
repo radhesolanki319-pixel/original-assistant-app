@@ -15891,3 +15891,62 @@ peeche ho toh screen saamne aaye ya page peeche load
 ho? (3) 5xx/khaali-jawab par dusra dimag aazmana hai
 ya nahi (design faisla). 'Sab chalta hai' phone proof
 se pehle nahi kehna.
+
+## 317. Service timeout jaal + atka JS renderer (2026-12-17 19:03 run)
+
+v181 ban chuka hai; yeh fix push/APK nahi, commit
+local, agle build (182+) ke saath jayenge.
+Design/persona/boli/stored chunav achhuta. Do agent
++ ek joda hua jaal.
+
+- **Android 15 dataSync timeout jaal (§316 bacha
+  point):** AssistantService me API 35 wala
+  onTimeout(startId, fgsType) bina override ke —
+  compileSdk 34 par compile hota hai, Android 15
+  framework khud bulayega, purane phone par kabhi
+  nahi. Timeout par nishan band, watchdog generation
+  band, wake band, stopForeground+stopSelf alag-alag
+  Throwable jaal me, phir tap-khabar imaandar wajah
+  ke saath ("samay-seema poori, Jenna kholo phir
+  shuru hogi"). Mar rahi service ko beech me start
+  mile toh NOT_STICKY — restart loop nahi; taaza
+  instance aam raaste se uthega. compileSdk 35 par
+  override lagana padega (comment me likha hai).
+  Gateway/darwazon ka public stop raasta hai hi
+  nahi — running=false + watchdog band, khabar
+  gateway band hone ka daawa nahi karti.
+- **javascript_run atka renderer:** saare WebView ek
+  hi renderer share karte hain, Jenna screen bhi —
+  while(true) destroy ka sandesh bhi phansa deta
+  tha. Ab timeout/cancel par probe: renderer jawab
+  de (code sirf lamba tha) toh sirf sandbox destroy,
+  screen achhuti; 3 second jawab na aaye (asal atka)
+  toh API 29+ par renderer terminate, Jenna screen
+  apne handler se taaza banti hai. Teardown har
+  kadam alag jaal me, timeout natija imaandar boli
+  me ("rok diya" overclaim hata). API 26-28 par
+  terminate hai hi nahi — imaandar seema.
+- **BrowserActivity renderer-gone handler:** pehle
+  handler hi nahi tha — renderer mare toh poori app
+  gir sakti thi. Ab bridge chhod, mara view mita,
+  screen band karke Jenna par wapas, return true.
+
+**Jaanch:** saari 102 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf /tmp
+me) compile — exit 0, error 0, 1185 classes, sirf
+purani warnings. git diff --check saaf, key grep
+diff me 0 hits.
+Bache point: gateway/darwaza stop raasta nahi;
+API 26-28 atka renderer; terminate par Jenna
+screen reload se chalta turn ruk sakta hai;
+taiyaari ke baad stale wake callback; bina-tag
+purane cron alarm.
+**WAITING_USER:** (1) v181 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, Lark music
+control. (2) browser peeche ho toh screen saamne
+aaye ya page peeche load ho? (3) 5xx/khaali-jawab
+par dusra dimag aazmana hai ya nahi (design
+faisla). 'Sab chalta hai' phone proof se pehle
+nahi kehna.

@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -166,6 +167,44 @@ class BrowserActivity : Activity() {
                     // ke beech ka pal bhi — imaandar seema.)
                     private val hostVerdict =
                         java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+                    // Renderer mare (atka javascript_run
+                    // terminate kare, ya system maar de) toh
+                    // handler na ho toh poori app process gir
+                    // sakti hai. Mara WebView dobara kaam ka
+                    // nahi — bridge chhodo, view mitao, screen
+                    // band karke Jenna par wapas (woh apna
+                    // page taaza banayegi). Design waisa hi.
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        try {
+                            val dead = webView
+                            webView = null
+                            if (dead != null) {
+                                try {
+                                    BrowserBridge.detach(dead)
+                                } catch (ignored: Throwable) {
+                                }
+                                try {
+                                    (dead.parent as? ViewGroup)
+                                        ?.removeView(dead)
+                                } catch (ignored: Throwable) {
+                                }
+                                try {
+                                    dead.destroy()
+                                } catch (ignored: Throwable) {
+                                }
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                        try {
+                            finish()
+                        } catch (ignored: Throwable) {
+                        }
+                        return true
+                    }
 
                     override fun shouldInterceptRequest(
                         view: WebView?,

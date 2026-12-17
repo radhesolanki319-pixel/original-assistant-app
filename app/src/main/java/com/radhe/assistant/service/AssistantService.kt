@@ -52,6 +52,16 @@ class AssistantService : Service() {
     @Volatile
     private var serviceAlive = false
 
+    // Android 15 dataSync samay-seema (onTimeout) lagi
+    // ho toh yeh instance mar raha hai: beech me aaya
+    // onStartCommand rakhwala/wake/foreground phir na
+    // uthaye, warna timeout -> restart -> timeout ka
+    // chakkar banega. Taaza instance par yeh false
+    // hai, isliye Jenna kholne par service aam raaste
+    // se phir uth jati hai.
+    @Volatile
+    private var timedOut = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -207,7 +217,9 @@ class AssistantService : Service() {
     private fun startWatchdog() {
         val generation: Int
         synchronized(this) {
-            if (watchdogAlive) return
+            // Samay-seema par band ho rahi service ke
+            // peeche rakhwala kabhi phir na uthe.
+            if (watchdogAlive || timedOut) return
             watchdogAlive = true
             generation = ++watchdogGeneration
         }
@@ -363,6 +375,70 @@ class AssistantService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * Android 15 (API 35) samay-seema ka jaal.
+     *
+     * dataSync foreground service ko 24 ghante me kul
+     * 6 ghante ki seema hai (targetSdk 35 par). Seema
+     * poori ho toh system yeh bulata hai; kuch hi
+     * second me service band na ho toh system use
+     * galti ke saath gira deta hai. Isliye yaha pehle
+     * nishan band, phir foreground chhodna aur
+     * stopSelf, khabar sabse baad me.
+     *
+     * compileSdk abhi 34 hai, isliye override nahi
+     * lagaya — SDK 34 me yeh method hai hi nahi aur
+     * override compile gira deta. Naam aur signature
+     * bilkul API 35 wale Service jaisa hai, isliye
+     * Android 15 par framework ise khud bula lega;
+     * purane phone par yeh sirf ek aam method hai,
+     * kabhi bulaya nahi jayega. compileSdk 35 karte
+     * samay override lagana hai (Kotlin tab khud
+     * galti dikha kar yaad dila dega).
+     */
+    fun onTimeout(startId: Int, fgsType: Int) {
+        // Pehle nishan: rakhwala aur beech me aaya
+        // onStartCommand ab kuch phir nahi uthayega,
+        // isliye turant restart ka chakkar nahi
+        // banega. running=false isliye bhi zaroori
+        // hai ki Jenna khulte hi onResume service
+        // taaze instance par phir utha de.
+        timedOut = true
+        serviceAlive = false
+        running = false
+        lastStartFailure = "timeout"
+        synchronized(this) {
+            watchdogAlive = false
+            watchdogGeneration++
+        }
+        // Mic sunna band — foreground seva ja rahi
+        // hai, peeche mic khula nahi rehna chahiye.
+        // onDestroy me bhi hai; dohra band surakshit
+        // hai aur destroy tak ka intezaar nahi.
+        try {
+            WakeWordEngine.stop()
+        } catch (ignored: Throwable) {
+        }
+        // Dono alag jaal me — ek gire toh dusra phir
+        // bhi chale, service latki na rahe.
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (ignored: Throwable) {
+        }
+        foregroundType = 0
+        try {
+            stopSelf()
+        } catch (ignored: Throwable) {
+        }
+        // Chuppi nahi: wajah ke saath tap wali
+        // khabar. Yeh ummeed wali system-rok hai,
+        // crash nahi — CrashRecorder me nahi jayegi.
+        try {
+            notifyTapToOpen(this, "timeout")
+        } catch (ignored: Throwable) {
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (foregroundFailed) {
             // Foreground bana hi nahi aur stopSelf ho chuka
@@ -370,6 +446,20 @@ class AssistantService : Service() {
             // ko baar-baar uthata rehta, har baar wahi fail
             // aur wahi khabar. Jenna khulne par taazi
             // koshish hogi.
+            return START_NOT_STICKY
+        }
+        if (timedOut) {
+            // Samay-seema par band ho rahi service ko
+            // beech me aaya start phir zinda na kare:
+            // START_STICKY/rakhwala/wake/foreground
+            // yaha se dobara chalu hue toh timeout ->
+            // restart -> timeout ka chakkar aur khabar
+            // ka dher banega. Jenna khulne par taaza
+            // instance aam raaste se uthega. stopSelf
+            // dohra isliye ki onTimeout wala kisi
+            // wajah gira ho toh band hona phir bhi
+            // pakka ho.
+            try { stopSelf() } catch (ignored: Throwable) {}
             return START_NOT_STICKY
         }
         // Watchdog thread kabhi na utha ho / mar gaya ho
@@ -502,8 +592,9 @@ class AssistantService : Service() {
             get() = running
 
         // Aakhri fail ki wajah ka chhota naam:
-        // "not_allowed" (Android ne peeche se roka) ya
-        // "foreground" (foreground nahi bana).
+        // "not_allowed" (Android ne peeche se roka),
+        // "foreground" (foreground nahi bana) ya
+        // "timeout" (Android 15 samay-seema poori).
         @Volatile
         var lastStartFailure: String? = null
             private set
@@ -565,7 +656,8 @@ class AssistantService : Service() {
 
         /**
          * Service peeche se na uth paye (restart/update par
-         * Android rok de, ya foreground na bane) toh chuppi
+         * Android rok de, foreground na bane, ya Android 15
+         * samay-seema par use band kar de) toh chuppi
          * nahi — tap wali khabar. Jenna khulte hi service
          * aam raaste se phir uth jati hai.
          */
@@ -576,7 +668,8 @@ class AssistantService : Service() {
             // Wajah saaf shabdon me, Jenna ki boli me —
             // pehle sirf 'shuru nahi ho payi' tha, kyun
             // woh kahin nahi tha.
-            val why = when (reason ?: lastStartFailure) {
+            val effectiveReason = reason ?: lastStartFailure
+            val why = when (effectiveReason) {
                 "not_allowed" ->
                     "Android ne peeche se shuru hone " +
                         "se roka hai. Jenna kholo, " +
@@ -586,9 +679,25 @@ class AssistantService : Service() {
                     "Peeche wali service ban nahi " +
                         "payi. Jenna kholo, main phir " +
                         "koshish karungi."
+                "timeout" ->
+                    "Android ne peeche chalne ki " +
+                        "samay-seema poori kar di " +
+                        "hai, isliye peeche wali " +
+                        "service band ho gayi hai. " +
+                        "Jenna kholo, woh phir shuru " +
+                        "ho jayegi."
                 else ->
                     "Jenna kholo, peeche ka kaam phir " +
                         "shuru ho jayega."
+            }
+            // Samay-seema par service chal rahi thi aur
+            // band hui hai — 'shuru nahi ho payi' waha
+            // jhooth hota, isliye title bhi wajah ke
+            // hisaab se.
+            val title = if (effectiveReason == "timeout") {
+                "Jenna peeche ruk gayi hai"
+            } else {
+                "Jenna peeche shuru nahi ho payi"
             }
             // Bell me bhi khabar: notification band ho toh
             // tap wali khabar dikhti hi nahi thi aur peeche
@@ -598,7 +707,7 @@ class AssistantService : Service() {
                 NewsStore.add(
                     context,
                     "🔔",
-                    "Jenna peeche shuru nahi ho payi",
+                    title,
                     why,
                     "main"
                 )
@@ -639,8 +748,7 @@ class AssistantService : Service() {
                     builder
                         .setContentTitle("Jenna")
                         .setContentText(
-                            "Jenna peeche shuru nahi ho payi — " +
-                                "kholne ke liye dabao"
+                            "$title — kholne ke liye dabao"
                         )
                         .setContentIntent(tap)
                         .setSmallIcon(
