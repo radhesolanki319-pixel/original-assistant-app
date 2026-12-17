@@ -119,13 +119,19 @@ class JennaActivity : Activity() {
     // bhi rakha hai: renderer mare toh taaza page par
     // wahi bulbula wapas paint hoga (note "kaam jaari
     // hai" ke saath), warna jawab pura hone tak screen
-    // par sirf note dikhta tha. Snapshot har paint
-    // (90ms) par taaza hota hai. Pura jawab aane par
+    // par sirf note dikhta tha. Snapshot har delta
+    // par taaza hota hai (paint 90ms throttle par hi
+    // rehta hai) — renderer paint se pehle mare toh
+    // bhi aakhri tukda snapshot me hai, purana aadha
+    // bulbula wapas nahi aata. Pura jawab aane par
     // JS restored bulbula hata kar final paint karta
     // hai (DB kataar/sync ya pending ack — §318 wala
     // ek-hi-raasta jaal waisa hi), dohra nahi banta.
     @Volatile private var streamSnapshotGeneration = -1L
-    @Volatile private var streamSnapshotText = ""
+    // StringBuilder: har delta par tukda judta hai,
+    // poora text dobara copy nahi hota. Saare
+    // padhna/likhna synchronized(this) ke andar.
+    private val streamSnapshotText = StringBuilder()
     private var streamRestoredPage = -1L
     private var streamRestoreInFlightPage = -1L
     // Composer me likha draft (bheja nahi gaya) bhi
@@ -1043,7 +1049,11 @@ class JennaActivity : Activity() {
                     return
                 }
                 streamRestoreInFlightPage = page
-                text = streamSnapshotText
+                // Sirf khaali jagah aayi ho toh khaali hi
+                // bhejo — taaza page par typing wale
+                // bindu banein, khaali bulbula nahi.
+                val raw = streamSnapshotText.toString()
+                text = if (raw.isBlank()) "" else raw
             }
             deliverPending(
                 "__jennaStreamRestore", text, page
@@ -2540,7 +2550,7 @@ class JennaActivity : Activity() {
                 // saaf — mita chat/draft reload par
                 // wapas nahi aayega.
                 streamSnapshotGeneration = -1L
-                streamSnapshotText = ""
+                streamSnapshotText.setLength(0)
                 composerDraftText = null
                 composerDraftSelStart = 0
                 composerDraftSelEnd = 0
@@ -4713,7 +4723,7 @@ class JennaActivity : Activity() {
                 // Naya turn: purana aadha bulbula saaf,
                 // is turn ka snapshot khaali se shuru.
                 streamSnapshotGeneration = generation
-                streamSnapshotText = ""
+                streamSnapshotText.setLength(0)
             }
             turnJob?.cancel()
             // Naya message = purani awaaz band, baat kat-ti nahi.
@@ -4749,6 +4759,34 @@ class JennaActivity : Activity() {
                                 }
                             ) { piece ->
                                 synchronized(streamed) { streamed.append(piece) }
+                                // Native snapshot har delta par
+                                // taaza (paint throttle se alag):
+                                // renderer agle paint se pehle
+                                // mare toh bhi aakhri tukda
+                                // snapshot me hai. Pehchan na
+                                // mile (naya send/clear-chat/
+                                // turn-khatam snapshot saaf kar
+                                // chuka) toh purana tukda naye
+                                // snapshot me nahi ghusega —
+                                // mita chat wapas nahi aayega.
+                                synchronized(this@JennaActivity) {
+                                    if (streamSnapshotGeneration ==
+                                        generation
+                                    ) {
+                                        val room = MAX_PAINT_CHARS -
+                                            streamSnapshotText.length
+                                        if (room > 0) {
+                                            if (piece.length <= room) {
+                                                streamSnapshotText
+                                                    .append(piece)
+                                            } else {
+                                                streamSnapshotText.append(
+                                                    piece, 0, room
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 val now = System.currentTimeMillis()
                                 if (now - lastPaintAt >= 90) {
                                     lastPaintAt = now
@@ -4756,23 +4794,6 @@ class JennaActivity : Activity() {
                                         streamed.toString()
                                     }
                                     if (snapshot.isNotBlank()) {
-                                        // Native snapshot taaza:
-                                        // renderer mare toh
-                                        // taaza page par yahi
-                                        // aadha bulbula wapas
-                                        // paint hoga.
-                                        synchronized(
-                                            this@JennaActivity
-                                        ) {
-                                            if (streamSnapshotGeneration ==
-                                                generation
-                                            ) {
-                                                streamSnapshotText =
-                                                    snapshot.take(
-                                                        MAX_PAINT_CHARS
-                                                    )
-                                            }
-                                        }
                                         jsCall("__jennaDelta", snapshot, generation)
                                         // Renderer is turn me
                                         // mara tha aur taaza
@@ -5060,7 +5081,7 @@ class JennaActivity : Activity() {
                             generation
                         ) {
                             streamSnapshotGeneration = -1L
-                            streamSnapshotText = ""
+                            streamSnapshotText.setLength(0)
                         }
                     }
                     // Apna job pehle saaf, phir sync — warna

@@ -65,31 +65,48 @@ object WakeWordEngine {
     @Volatile
     private var generation = 0
 
+    // Har listening session ki generation. Naya session
+    // shuru hone par, aur beech me cancel/viram/band/
+    // jagna hone par badhti hai. Har session ka apna
+    // RecognitionListener yahi generation pakad kar
+    // banta hai — callback ki pehchan yahi hai.
+    @Volatile
     private var sessionSeq = 0
     private var readySeq = 0
 
     // Chalu session ka jhanda: cancel/viram/band par turant
-    // band. Purane session ka der se aaya natija/galatii
-    // naye session ka bankar nahi chalega (sessionSeq sirf
-    // watchdog dekhta tha, callback nahi).
+    // band. Generation milan ke saath milkar purane
+    // session ka der se aaya natija/galti naye session
+    // ka bankar nahi chalega.
     @Volatile
     private var sessionActive = false
 
-    // Cancel kiye session ka der se aaya callback naye
-    // session ka bankar na chale: Bundle me session id
-    // hai hi nahi, isliye pehchan mumkin nahi. Cancel
-    // (viram/jagna/recognizer badalna) par yeh jhanda
-    // lagta hai; naye session ki taiyaari (onReady)
-    // milte hi hat jata hai. Taiyaari se pehle aaya
-    // pehla natija/ERROR_CLIENT purana maana jayega —
-    // taiyaari ke baad aaya der wala callback ab bhi
-    // pehchanna mumkin nahi, yeh imaandar seema hai
-    // (viram+tail ke baad utni der ka callback asal
-    // me aata bhi nahi). Taiyaari kabhi na dene wale
-    // phone par sirf ek natija chhutega, phir jhanda
-    // hat kar aam bartav chalega.
+    // Beech me cancel/invalidate hua session jis
+    // recognizer par tha, woh recognizer "tainted" hai:
+    // uska der wala callback (natija/galti/taiyaari)
+    // kabhi bhi aa sakta hai. Ek hi recognizer par naya
+    // listener laga dene se woh purana callback NAYE
+    // listener ko milta (SpeechRecognizer callback ke
+    // samay ka listener dekhta hai), isliye pehchan
+    // mumkin nahi hoti — pehle quarantine jhanda sirf
+    // taiyaari (onReady) se pehle ke callback rok pata
+    // tha, taiyaari ke baad aaya der wala callback
+    // naye session ko galti se jaga sakta tha.
+    // Ab ilaaj pakka hai: tainted recognizer par naya
+    // session kabhi shuru nahi hota. Agle beginListen
+    // par purana recognizer destroy karke naya banta
+    // hai, naye session ki generation pakde hue naye
+    // listener ke saath. Purane recognizer ka der wala
+    // callback purane listener ko hi jayega, generation
+    // mismatch par chup-chaap ignore — naye session ki
+    // taiyaari ho chuki ho tab bhi. Aam taur par
+    // natija/galti se khatm hue session ke baad wahi
+    // recognizer chalta rehta hai (terminal callback
+    // ke baad us session ka aur callback nahi aata),
+    // isliye har session par naya recognizer banane ki
+    // battery/bandhan lagat bhi nahi padti.
     @Volatile
-    private var staleQuarantine = false
+    private var recognizerTainted = false
 
     // Session shuru ka samay + lagatar chhote session
     // ki ginti: seva turant no-match/khaali natija
@@ -276,7 +293,7 @@ object WakeWordEngine {
             deadline = deadlineOf(reason)
             sessionActive = false
             sessionSeq++
-            staleQuarantine = true
+            recognizerTainted = true
         }
         try {
             main.post {
@@ -307,7 +324,7 @@ object WakeWordEngine {
                         // tha.
                         sessionActive = false
                         sessionSeq++
-                        staleQuarantine = true
+                        recognizerTainted = true
                         try {
                             recognizer?.cancel()
                         } catch (ignored: Throwable) {
@@ -412,17 +429,20 @@ object WakeWordEngine {
             rec = recognizer
                 ?: SpeechRecognizer.createSpeechRecognizer(ctx)
             recognizer = rec
-            rec?.setRecognitionListener(listener)
+            // Listener yaha nahi lagta: woh beginListen
+            // me us session ki generation ke saath
+            // banta hai.
         } catch (ignored: Throwable) {
-            // Listener lagte-lagte gira toh bana hua
-            // recognizer band kiye bina reference phenk
-            // diya jata tha — seva bandhan leak, aur agli
-            // koshish dusra recognizer bana leti thi.
+            // Bana hua recognizer band kiye bina
+            // reference phenk diya jaye toh seva
+            // bandhan leak hota hai, aur agli koshish
+            // dusra recognizer bana leti hai.
             try {
                 rec?.destroy()
             } catch (ignored2: Throwable) {
             }
             recognizer = null
+            recognizerTainted = false
             deadReason = "sunne wali seva shuru nahi hui"
             bellDead(ctx)
             return
@@ -433,9 +453,12 @@ object WakeWordEngine {
 
     private fun recreateLocked(ctx: Context) {
         sessionActive = false
-        // Purana recognizer tha toh uska der wala
-        // callback naye session ka na bane (quarantine).
-        if (recognizer != null) staleQuarantine = true
+        // Purana recognizer destroy: uska der wala
+        // callback usi ke purane listener (purani
+        // generation) ko jayega aur ignore hoga.
+        // Naya recognizer saaf hai, taint khatm.
+        // Listener yaha nahi lagta — beginListen me
+        // naye session ki generation ke saath lagega.
         try {
             recognizer?.cancel()
         } catch (ignored: Throwable) {
@@ -444,14 +467,14 @@ object WakeWordEngine {
             recognizer?.destroy()
         } catch (ignored: Throwable) {
         }
+        recognizerTainted = false
         var fresh: SpeechRecognizer? = null
         recognizer = try {
             fresh = SpeechRecognizer.createSpeechRecognizer(ctx)
-            fresh?.setRecognitionListener(listener)
             fresh
         } catch (ignored: Throwable) {
-            // Bana hua recognizer listener par gira toh
-            // band kiye bina kho jata tha (leak).
+            // Bana hua recognizer band kiye bina kho
+            // jaye toh seva bandhan leak hota hai.
             try {
                 fresh?.destroy()
             } catch (ignored2: Throwable) {
@@ -484,7 +507,7 @@ object WakeWordEngine {
         }
         recognizer = null
         shortSessionStreak = 0
-        staleQuarantine = false
+        recognizerTainted = false
         if (!keepReason) {
             deadReason = null
             failStreak = 0
@@ -624,8 +647,13 @@ object WakeWordEngine {
             stopLocked(keepReason = true)
             return
         }
-        if (recognizer == null) {
-            // Recreate gira tha: pehle null par
+        if (recognizer == null || recognizerTainted) {
+            // Recreate gira tha (null) ya pichhla session
+            // beech me cancel hua tha (tainted): tainted
+            // recognizer par naya session shuru karne se
+            // purana der wala callback naye listener ko
+            // milkar naye session ka ban sakta tha, isliye
+            // pehle naya recognizer. Null par pehle
             // startListening chup-chaap kuch nahi karta
             // tha, sessionActive sach rehta tha aur 30
             // second watchdog tak wake behra rehta tha.
@@ -653,6 +681,15 @@ object WakeWordEngine {
             sessionStartedAtMs = lastAttemptAtMs
             val seq = ++sessionSeq
             sessionActive = true
+            // Is session ka apna listener, generation
+            // pakde hue. Baad me yeh session cancel ho
+            // aur naya session (naye recognizer par)
+            // chalu ho jaye, tab bhi iske der wale
+            // callback isi listener ko aayenge aur
+            // generation mismatch par ignore honge.
+            recognizer?.setRecognitionListener(
+                newSessionListener(seq)
+            )
             recognizer?.startListening(intent)
             // Session rakhwala: 30 second me taiyaari ka
             // saboot na mile toh seva chup-chaap mari hui
@@ -746,6 +783,10 @@ object WakeWordEngine {
             armWatchdog(30_000L, false)
         } catch (ignored: Throwable) {
             sessionActive = false
+            // Start aadha chalu hokar gira ho toh is
+            // recognizer ka der wala callback mumkin
+            // hai — agla session naye recognizer par.
+            recognizerTainted = true
             noteFail("sunne wali seva shuru nahi hui")
             scheduleRestart(backoffMs())
         }
@@ -788,30 +829,55 @@ object WakeWordEngine {
         return (700L shl errorStreak).coerceAtMost(15_000L)
     }
 
-    private val listener = object : RecognitionListener {
+    /**
+     * Callback asal me chalu session ka hai kya.
+     * Generation mismatch (purana/cancel kiya session),
+     * session band, ya engine band — teeno par callback
+     * chup-chaap ignore hoga, chahe naye session ki
+     * taiyaari (onReady) ho chuki ho. Jaanch ke liye
+     * alag rakha saaf hisaab.
+     */
+    internal fun isCurrentSessionCallback(
+        capturedGeneration: Int,
+        currentGeneration: Int,
+        sessionActiveNow: Boolean,
+        listeningNow: Boolean
+    ): Boolean =
+        listeningNow && sessionActiveNow &&
+            capturedGeneration == currentGeneration
+
+    private fun isCurrentSession(
+        capturedGeneration: Int
+    ): Boolean = isCurrentSessionCallback(
+        capturedGeneration,
+        sessionSeq,
+        sessionActive,
+        listening
+    )
+
+    /**
+     * Har session ka apna listener. Generation band
+     * (capture) hai: purane session ka der wala
+     * callback naye session ke chalte hue aaye — taiyaari
+     * ke baad bhi — toh pehchana jayega aur ignore hoga.
+     * Bina haal badalne wale callback (awaaz ka star
+     * aadi) khaali hain, unpar pehchan ki zarurat nahi.
+     */
+    private fun newSessionListener(
+        sessionGeneration: Int
+    ): RecognitionListener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
             try {
                 // Cancel/band ke baad aaya in-flight natija
                 // na jagaye: pehle mic/TTS ke beech purana
                 // natija wake shabd pakad kar screen khol
                 // sakta tha, band engine bhi jag sakta tha.
-                if (!listening || !sessionActive) return
+                if (!isCurrentSession(sessionGeneration)) return
                 sessionActive = false
                 val nowMs = System.currentTimeMillis()
                 if (nowMs < pausedUntilMs) {
                     scheduleRestart(pausedUntilMs - nowMs)
                     return
-                }
-                if (staleQuarantine) {
-                    staleQuarantine = false
-                    if (readySeq < sessionSeq) {
-                        // Cancel kiye session ka der wala
-                        // natija (apni boli/chat mic ki
-                        // awaaz ho sakti hai) — jagana
-                        // nahi, naya session phir sunega.
-                        scheduleRestart(500L)
-                        return
-                    }
                 }
                 // Anumati beech me gayi ho toh suna hua
                 // jagayega nahi; wajah ke saath band.
@@ -850,7 +916,10 @@ object WakeWordEngine {
 
         override fun onError(error: Int) {
             try {
-                if (!listening || !sessionActive) return
+                // Purane session ki der wali galti naye
+                // session ko bekaar na kare, fail-ginti
+                // bhi na badhaye.
+                if (!isCurrentSession(sessionGeneration)) return
                 val nowMs = System.currentTimeMillis()
                 if (nowMs < pausedUntilMs) {
                     sessionActive = false
@@ -859,20 +928,14 @@ object WakeWordEngine {
                     scheduleRestart(pausedUntilMs - nowMs)
                     return
                 }
-                if (staleQuarantine &&
-                    error == SpeechRecognizer.ERROR_CLIENT &&
-                    readySeq < sessionSeq
-                ) {
-                    // Cancel kiye session ki der wali
-                    // ERROR_CLIENT: naya session asal me
-                    // chal raha ho sakta hai, use bekaar
-                    // mat karo aur fail-ginti bhi mat
-                    // badhao. Yeh asal naye session ki
-                    // galti ho toh watchdog (30s, taiyaari
-                    // nahi) recognizer badal kar jaga dega.
-                    staleQuarantine = false
-                    return
-                }
+                // Cancel kiye session ki der wali
+                // ERROR_CLIENT yaha tak aati hi nahi:
+                // woh purane listener ko jaakar generation
+                // mismatch par ruk jati hai. Yaha aayi
+                // galti asal chalu session ki hai, isliye
+                // fail-ginti/backoff aam raaste se chalega
+                // (pehle quarantine use bhi nigal jata tha
+                // aur watchdog tak intezaar hota tha).
                 sessionActive = false
                 when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
@@ -930,11 +993,10 @@ object WakeWordEngine {
         override fun onReadyForSpeech(params: Bundle?) {
             try {
                 // Purane session ki taiyaari naye session
-                // ke watchdog ko dhokha na de.
-                if (!sessionActive) return
-                // Naye session ki taiyaari mil gayi —
-                // purane callback ki quarantine khatm.
-                staleQuarantine = false
+                // ke watchdog ko dhokha na de, aur naye
+                // session ki taiyaari ke baad bhi purana
+                // callback pehchana jata rahega.
+                if (!isCurrentSession(sessionGeneration)) return
                 markAlive()
             } catch (ignored: Throwable) {
             }
@@ -959,7 +1021,11 @@ object WakeWordEngine {
         }
         sessionSeq++
         sessionActive = false
-        staleQuarantine = true
+        // Cancel hone wala recognizer tainted: agla
+        // session naye recognizer par shuru hoga, iska
+        // der wala callback purani generation par
+        // ignore hoga.
+        recognizerTainted = true
         shortSessionStreak = 0
         main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
         try {

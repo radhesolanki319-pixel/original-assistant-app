@@ -16095,3 +16095,56 @@ aaye ya page peeche load ho? (3) 5xx/khaali-jawab
 par dusra dimag aazmana hai ya nahi (design
 faisla). 'Sab chalta hai' phone proof se pehle
 nahi kehna.
+
+## 320. Wake stale callback band + snapshot har delta taaza (2026-12-17 20:33 run)
+
+v181 ban chuka hai; yeh fix push/APK nahi, commit
+local, agle build (182+) ke saath jayenge.
+Design/persona/boli/stored chunav achhuta. Do agent.
+
+- **Wake stale callback asal band (§316/§319 bacha
+  point):** har session ka apna listener generation
+  capture karke; results/error/ready teeno generation
+  mismatch / session band / engine band par ignore —
+  naye session ki taiyaari ke baad bhi purana callback
+  nahi jagayega. Beech me cancel/invalidate hue
+  session ka recognizer tainted — agla session naya
+  recognizer banata hai (ek hi recognizer par listener
+  badalna kaafi nahi tha, pending callback naye
+  listener ko milta tha). Aam natija/galti ke baad
+  wahi recognizer (battery/toofan jaal achhuta).
+  Side sudhaar: asal ERROR_CLIENT ab quarantine me
+  nahi nigalta, backoff aam raaste se.
+- **Snapshot har delta taaza (§319 bacha point):**
+  native streaming snapshot ab har tukde par judta
+  hai (StringBuilder, synchronized, 100k seema),
+  paint throttle 90ms waisa hi — renderer paint se
+  pehle mare toh aakhri tukda nahi khoyega. Peedhi
+  jaal achhuta: purani peedhi ka tukda naye snapshot
+  me nahi, mita chat wapas nahi, dohra jawab nahi.
+  Sirf whitespace ho toh restore typing bindu.
+- **Settings pair-note imaandar:** token (Discord/
+  Slack me channel bhi) khaali ho toh "off — pehle
+  token daalo" hi mukhya line; owner-connected/
+  pairing code uske baad hi. Teeno jagah ek helper.
+
+**Jaanch:** saari 102 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf /tmp me)
+compile khud chalaya — exit 0, error 0, 1191 classes,
+sirf purani warnings. Agenton ke test: wake tark
+ALL PASS (stale ignore taiyaari ke baad bhi, toofan
+600→15000 cap), snapshot/note tark 10/10.
+git diff --check saaf, key grep diff me 0 hits.
+Bache point: terminal ke baad duplicate callback
+Android vaade par tika; viram ke baad naya
+recognizer phone par aproof; API 26-28 atka
+renderer; snapshot process-maut par gaya.
+**WAITING_USER:** (1) v181 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, Lark music
+control. (2) browser peeche ho toh screen saamne
+aaye ya page peeche load ho? (3) 5xx/khaali-jawab
+par dusra dimag aazmana hai ya nahi (design
+faisla). 'Sab chalta hai' phone proof se pehle
+nahi kehna.

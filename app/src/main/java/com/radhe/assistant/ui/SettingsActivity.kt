@@ -1166,6 +1166,45 @@ class SettingsActivity : Activity() {
         }
         refreshTeenDimag()
 
+        // Darwaza note imaandar: token/config khaali ho
+        // toh config wali line hi mukhya — bot hi nahi
+        // hai toh "owner connected" ya "/pair CODE"
+        // bhejne ki line jhooth/gumrah hai (gateway
+        // statusLine wala hi niyam: config sabse pehle,
+        // "chalu" tabhi jab asal me chalu ho).
+        fun telegramPairNoteText(): String = when {
+            settings.telegramBotToken.isBlank() ->
+                "Telegram: off — add the bot token above first."
+            settings.telegramAllowedChatId != 0L ->
+                "Telegram: owner connected."
+            else ->
+                "Pairing: send the bot  /pair " +
+                    settings.telegramPairCode()
+        }
+        fun discordPairNoteText(): String = when {
+            settings.discordBotToken.isBlank() ||
+                !settings.discordChannelId
+                    .matches(Regex("[0-9]{5,25}")) ->
+                "Discord: off — add the bot token and " +
+                    "channel id above first."
+            settings.discordOwnerId.isNotBlank() ->
+                "Discord: owner connected."
+            else ->
+                "Pairing: send in that channel  /pair " +
+                    settings.discordPairCode()
+        }
+        fun slackPairNoteText(): String = when {
+            settings.slackBotToken.isBlank() ||
+                settings.slackChannelId.isBlank() ->
+                "Slack: off — add the bot token and " +
+                    "channel id above first."
+            settings.slackOwnerId.isNotBlank() ->
+                "Slack: owner connected."
+            else ->
+                "Pairing: send in that channel  /pair " +
+                    settings.slackPairCode()
+        }
+
         // Telegram darwaza (Phase 6): BotFather se bot banao, token
         // yaha dalo, phir bot ko "/pair CODE" bhejo — wahi chat malik.
         advancedBox.addView(label("Telegram bot token (from BotFather)"))
@@ -1181,11 +1220,7 @@ class SettingsActivity : Activity() {
         ) { settings.clearTelegramToken() }
 
         val pairNote = TextView(this).apply {
-            text = if (settings.telegramAllowedChatId != 0L) {
-                "Telegram: owner connected."
-            } else {
-                "Pairing: send the bot  /pair ${settings.telegramPairCode()}"
-            }
+            text = telegramPairNoteText()
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 16, 0, 8)
@@ -1202,8 +1237,7 @@ class SettingsActivity : Activity() {
                     try {
                         settings.resetTelegramPairing()
                         visibility = android.view.View.GONE
-                        pairNote.text =
-                            "Pairing: send the bot  /pair ${settings.telegramPairCode()}"
+                        pairNote.text = telegramPairNoteText()
                         Toast.makeText(
                             this@SettingsActivity, "Pairing removed",
                             Toast.LENGTH_SHORT
@@ -1235,11 +1269,7 @@ class SettingsActivity : Activity() {
         )
         advancedBox.addView(discordChannelField)
         val discordPairNote = TextView(this).apply {
-            text = if (settings.discordOwnerId.isNotBlank()) {
-                "Discord: owner connected."
-            } else {
-                "Pairing: send in that channel  /pair ${settings.discordPairCode()}"
-            }
+            text = discordPairNoteText()
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 16, 0, 8)
@@ -1255,8 +1285,7 @@ class SettingsActivity : Activity() {
                     try {
                         settings.resetDiscordPairing()
                         visibility = android.view.View.GONE
-                        discordPairNote.text = "Pairing: send in that channel " +
-                            "/pair ${settings.discordPairCode()}"
+                        discordPairNote.text = discordPairNoteText()
                         Toast.makeText(
                             this@SettingsActivity, "Pairing removed",
                             Toast.LENGTH_SHORT
@@ -1288,11 +1317,7 @@ class SettingsActivity : Activity() {
         )
         advancedBox.addView(slackChannelField)
         val slackPairNote = TextView(this).apply {
-            text = if (settings.slackOwnerId.isNotBlank()) {
-                "Slack: owner connected."
-            } else {
-                "Pairing: send in that channel  /pair ${settings.slackPairCode()}"
-            }
+            text = slackPairNoteText()
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 16, 0, 8)
@@ -1308,8 +1333,7 @@ class SettingsActivity : Activity() {
                     try {
                         settings.resetSlackPairing()
                         visibility = android.view.View.GONE
-                        slackPairNote.text = "Pairing: send in that channel " +
-                            "/pair ${settings.slackPairCode()}"
+                        slackPairNote.text = slackPairNoteText()
                         Toast.makeText(
                             this@SettingsActivity, "Pairing removed",
                             Toast.LENGTH_SHORT
@@ -1325,23 +1349,9 @@ class SettingsActivity : Activity() {
         // bhejkar wapas aana) — wapas aane par note asal
         // haalat dikhaye, purana code nahi.
         pairRefresh = {
-            pairNote.text = if (settings.telegramAllowedChatId != 0L) {
-                "Telegram: owner connected."
-            } else {
-                "Pairing: send the bot  /pair ${settings.telegramPairCode()}"
-            }
-            discordPairNote.text =
-                if (settings.discordOwnerId.isNotBlank()) {
-                    "Discord: owner connected."
-                } else {
-                    "Pairing: send in that channel  /pair ${settings.discordPairCode()}"
-                }
-            slackPairNote.text =
-                if (settings.slackOwnerId.isNotBlank()) {
-                    "Slack: owner connected."
-                } else {
-                    "Pairing: send in that channel  /pair ${settings.slackPairCode()}"
-                }
+            pairNote.text = telegramPairNoteText()
+            discordPairNote.text = discordPairNoteText()
+            slackPairNote.text = slackPairNoteText()
         }
 
         // WhatsApp darwaza: Cloud API token + phone number id +
