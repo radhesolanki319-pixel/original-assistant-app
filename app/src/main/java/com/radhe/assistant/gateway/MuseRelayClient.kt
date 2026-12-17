@@ -42,12 +42,23 @@ object MuseRelayClient {
     fun lastErrorWord(): String = lastErrorWord
 
     fun statusWord(): String = when {
-        connected -> "relay se judi hai"
+        // Aakhri safal poll 40s se purana ho toh "judi
+        // hai" jhooth hai — network marne par bhi wahi
+        // dikhta rehta tha.
+        connected &&
+            System.currentTimeMillis() - lastPollOkMs < 40_000L ->
+            "relay se judi hai"
         claimed -> "relay se jud rahi hai"
         else -> "relay band hai"
     }
 
+    @Volatile
+    private var lastPollOkMs = 0L
+
+    @Volatile
     private var claimed = false
+
+    @Volatile
     private var generation = 0L
     private var thread: Thread? = null
 
@@ -92,6 +103,7 @@ object MuseRelayClient {
                         }
                         val request = poll(base, token)
                         connected = true
+                        lastPollOkMs = System.currentTimeMillis()
                         lastErrorWord = ""
                         backoffMs = 2_000L
                         if (request != null && gen == generation) {
@@ -112,7 +124,7 @@ object MuseRelayClient {
                             connected = false
                             lastErrorWord =
                                 error.message?.takeIf {
-                                    it.startsWith("relay-")
+                                    it.startsWith("relay")
                                 } ?: error.javaClass.simpleName
                         }
                         try {
@@ -205,32 +217,71 @@ object MuseRelayClient {
     ) {
         val id = request.optString("id")
         if (id.isBlank()) return
-        val (code, json) = try {
-            MuseDoorServer.dispatch(
-                context,
-                request.optString("method", "GET"),
-                request.optString("path", "/"),
-                request.optString("query", ""),
-                request.optString("body", ""),
-                request.optString("authorization", ""),
-                "relay"
-            )
-        } catch (ignored: Throwable) {
-            500 to """{"ok":false,"error":"Darwaze ke andar galti hui, phir try karo."}"""
+        // Muse ka intezaar khatam ho chuka ho toh kaam
+        // shuru hi mat karo — warna Muse ko "fail"
+        // milne ke baad bhi side-effect ho jata tha aur
+        // retry par kaam do baar hota tha.
+        val expiresAt = request.optLong("expiresAt", 0L)
+        val (code, json) = if (
+            expiresAt > 0 &&
+            System.currentTimeMillis() > expiresAt
+        ) {
+            503 to """{"ok":false,"error":"Maang der se pahunchi, kaam shuru nahi kiya. Phir bhejo."}"""
+        } else {
+            try {
+                MuseDoorServer.dispatch(
+                    context,
+                    request.optString("method", "GET"),
+                    request.optString("path", "/"),
+                    request.optString("query", ""),
+                    request.optString("body", ""),
+                    request.optString("authorization", ""),
+                    "relay"
+                )
+            } catch (ignored: Throwable) {
+                500 to """{"ok":false,"error":"Darwaze ke andar galti hui, phir try karo."}"""
+            }
+        }
+        // Bada jawab relay par atak/toot jata tha aur
+        // Muse 280s latki rehti thi — seema paar ho toh
+        // saaf galti bhejo.
+        val safeJson = if (json.length > 700_000) {
+            """{"ok":false,"error":"Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango."}"""
+        } else {
+            json
         }
         val payload = JSONObject()
             .put("id", id)
             .put("status", code)
-            .put("body", json)
+            .put("body", safeJson)
             .toString()
             .toByteArray(StandardCharsets.UTF_8)
-        val conn = open("$base/door/reply", token)
-        conn.readTimeout = 30_000
-        try {
-            conn.outputStream.use { it.write(payload) }
-            conn.responseCode
-        } finally {
-            conn.disconnect()
+        // Jawab bhejna fail ho toh 3 koshish — kaam
+        // phone par ho chuka hota hai, jawab kho jaye
+        // toh Muse dobara bhejegi aur kaam do baar
+        // hoga. Relay par dohra jawab surakshit hai
+        // (waiter na mile toh ok).
+        var delayMs = 2_000L
+        for (attempt in 1..3) {
+            try {
+                val conn = open("$base/door/reply", token)
+                conn.readTimeout = 30_000
+                try {
+                    conn.outputStream.use { it.write(payload) }
+                    conn.responseCode
+                } finally {
+                    conn.disconnect()
+                }
+                return
+            } catch (ignored: Throwable) {
+                if (attempt < 3) {
+                    try {
+                        Thread.sleep(delayMs)
+                    } catch (ignored2: Throwable) {
+                    }
+                    delayMs *= 2
+                }
+            }
         }
     }
 

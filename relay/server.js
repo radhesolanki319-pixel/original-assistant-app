@@ -48,10 +48,40 @@ const WAIT_MS = envMs("WAIT_MS", 280_000, 100, 290_000);
 // Ek kamre me ek saath itni hi maang (kataar + intezaar).
 const MAX_WAITING = 16;
 // Kamro ki kul seema — ajnabi chaabiyon se yaad na bhare.
-const MAX_ROOMS = 256;
+const MAX_ROOMS = Math.floor(
+  envMs("MAX_ROOMS", 256, 2, 4096)
+);
 
-// hash -> { hash, poller, pollerTimer, queue, waiting }
+// hash -> { hash, poller, pollerTimer, queue, waiting,
+//           pending, lastTouch }
 const rooms = new Map();
+
+// Kamre full hon toh sabse purana bina-poller kamra
+// hatao — ajnabi nakli chaabiyon se kamre bhar kar asal
+// Jenna (jiska poller kamre me hai) ko 429 nahi milega.
+// Poller wala kamra kabhi nahi hat-ta. Hataye kamre ke
+// intezaar walo ko turant 503, 280s latke nahi rahenge.
+function evictRoom() {
+  let victim = null;
+  for (const room of rooms.values()) {
+    if (room.poller || room.pending > 0) continue;
+    if (!victim || room.lastTouch < victim.lastTouch) {
+      victim = room;
+    }
+  }
+  if (!victim) return false;
+  for (const waiter of victim.waiting.values()) {
+    clearTimeout(waiter.timer);
+    sendJson(waiter.res, 503, {
+      ok: false,
+      error: "Jenna relay se judi nahi hai. Jenna me Muse Connection chalu hai na, jaancho.",
+    });
+  }
+  victim.waiting.clear();
+  victim.queue.length = 0;
+  rooms.delete(victim.hash);
+  return true;
+}
 
 // { room } ya { code, error } — chaabi gayab aur kamra
 // bhara hona alag baatein hain, jawab bhi alag.
@@ -64,23 +94,29 @@ function roomFor(auth) {
     .update(m[1].trim()).digest("hex");
   let room = rooms.get(hash);
   if (!room) {
-    if (rooms.size >= MAX_ROOMS) {
+    if (rooms.size >= MAX_ROOMS && !evictRoom()) {
       return { code: 429, error: "Relay bhara hai, thodi der ruko." };
     }
     room = {
       hash, poller: null, pollerTimer: null,
       queue: [], waiting: new Map(),
+      pending: 0, lastTouch: Date.now(),
     };
     rooms.set(hash, room);
   }
+  room.lastTouch = Date.now();
   return { room };
 }
 
 // Khaali kamra yaad se hatao — warna har ajnabi chaabi
-// ek kamra hamesha ke liye chhod jati thi.
+// ek kamra hamesha ke liye chhod jati thi. pending > 0
+// matlab koi handler body padh raha hai (await ke beech
+// me hai) — us samay kamra hataya toh woh purane orphan
+// kamre me waiter/poller daal dega aur maang 280s
+// atki rahegi, jabki Jenna naye kamre me poll karegi.
 function cleanupRoom(room) {
   if (!room.poller && room.queue.length === 0 &&
-      room.waiting.size === 0) {
+      room.waiting.size === 0 && room.pending === 0) {
     rooms.delete(room.hash);
   }
 }
@@ -107,16 +143,28 @@ function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let overflow = false;
     req.on("data", (c) => {
       size += c.length;
       if (size > max) {
-        reject(new Error("body-badi"));
-        req.destroy();
+        // Socket turant todne se 413 jawab client tak
+        // pahunchta hi nahi tha (reset milta tha). Baaki
+        // body phenkte hue padho, khatam par mana karo;
+        // hadd se zyada aaye toh hi todo.
+        overflow = true;
+        chunks.length = 0;
+        if (size > max + 1_000_000) {
+          reject(new Error("body-badi"));
+          req.destroy();
+        }
         return;
       }
       chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => {
+      if (overflow) reject(new Error("body-badi"));
+      else resolve(Buffer.concat(chunks).toString("utf8"));
+    });
     req.on("error", reject);
   });
 }
@@ -138,6 +186,10 @@ function pump(room) {
     query: item.query,
     body: item.body,
     authorization: item.authorization,
+    // Muse ka intezaar kab khatam hoga — Jenna deri
+    // wali maang dispatch se pehle chhod de, warna
+    // Muse ko "fail" milne ke baad bhi kaam ho jata tha.
+    expiresAt: item.expiresAt,
   });
 }
 
@@ -147,7 +199,12 @@ async function handlePoll(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
-  await readBody(req).catch(() => "");
+  room.pending++;
+  try {
+    await readBody(req).catch(() => "");
+  } finally {
+    room.pending--;
+  }
   // Purana poller hatao — ek kamre me ek Jenna.
   if (room.poller && room.poller !== res &&
       !room.poller.writableEnded) {
@@ -183,9 +240,19 @@ async function handleReply(req, res) {
   }
   const room = found.room;
   let data;
+  room.pending++;
   try {
     data = JSON.parse(await readBody(req, MAX_REPLY_BODY));
   } catch (e) {
+    room.pending--;
+    cleanupRoom(room);
+    return sendJson(res, 400, { ok: false, error: "Jawab samajh nahi aaya." });
+  }
+  room.pending--;
+  // Body "null"/"5"/"\"x\"" bhi JSON hai — data.id par
+  // TypeError se kamra hamesha ke liye leak ho jata tha,
+  // 256 nakli chaabiyon se relay hamesha ke liye band.
+  if (!data || typeof data !== "object") {
     cleanupRoom(room);
     return sendJson(res, 400, { ok: false, error: "Jawab samajh nahi aaya." });
   }
@@ -200,8 +267,13 @@ async function handleReply(req, res) {
     }
     let body = typeof data.body === "string" ? data.body : "";
     if (Buffer.byteLength(body) > MAX_REPLY_BYTES) {
-      body = Buffer.from(body, "utf8")
-        .subarray(0, MAX_REPLY_BYTES).toString("utf8");
+      // Beech se kata jawab toota JSON banta tha —
+      // saaf galti bhejo, Muse samajh kar aage badhe.
+      code = 200;
+      body = JSON.stringify({
+        ok: false,
+        error: "Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango.",
+      });
     }
     if (!waiter.res.writableEnded) {
       waiter.res.writeHead(code, {
@@ -222,12 +294,15 @@ async function handleDoor(req, res, url) {
   }
   const room = found.room;
   let body = "";
+  room.pending++;
   try {
     body = await readBody(req);
   } catch (e) {
+    room.pending--;
     cleanupRoom(room);
     return sendJson(res, 413, { ok: false, error: "Body bahut badi hai." });
   }
+  room.pending--;
   // Kataar hi nahi, kul intezaar ginna hai — Jenna ko
   // ja chuki maang bhi jagah gher ti hai.
   if (room.waiting.size >= MAX_WAITING) {
@@ -242,6 +317,7 @@ async function handleDoor(req, res, url) {
     query: url.search ? url.search.slice(1) : "",
     body,
     authorization: req.headers.authorization || "",
+    expiresAt: Date.now() + WAIT_MS,
   };
   const timer = setTimeout(() => {
     room.waiting.delete(id);

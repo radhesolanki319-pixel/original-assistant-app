@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Environment
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.service.MusicListenerService
@@ -53,6 +54,9 @@ import java.nio.charset.StandardCharsets
  * - GET  /muse/files?path=   Download/Documents suchi
  * - GET  /muse/file?path=    chhoti text file padho
  * - POST /muse/message       {text} Jenna ko bolo, jawab lo
+ * - POST /muse/screen        {action} screen padho/chalao
+ *   (read|tap_text|tap_xy|type|scroll|global; Accessibility
+ *   seva user ne chalu ki ho tabhi, rahasya dabbe band)
  */
 object MuseDoorServer {
 
@@ -62,7 +66,10 @@ object MuseDoorServer {
     var running: Boolean = false
         private set
 
+    @Volatile
     private var claimed = false
+
+    @Volatile
     private var generation = 0L
     private var serverSocket: ServerSocket? = null
     private var serverThread: Thread? = null
@@ -464,14 +471,51 @@ object MuseDoorServer {
         if (!settings.museDoorEnabled) {
             return 403 to errorJson("Darwaza band hai.")
         }
-        if (authLocked(remoteKey)) {
-            return 429 to errorJson("Bahut galat koshish — thodi der ruko.")
-        }
+        // Chaabi pehle, rok baad me: sahi chaabi wali
+        // asal Muse kabhi band na ho. Relay ki saari
+        // maang ek hi remoteKey par gin ti hain — pehle
+        // rok lagne se chaabi-badlav ke beech atki galat
+        // maangein sahi Muse ko bhi 5 minute band kar
+        // deti thi. Rok sirf galat koshish dheema kare.
         if (!tokenMatches(authorization, settings.museToken())) {
+            if (authLocked(remoteKey)) {
+                return 429 to errorJson("Bahut galat koshish — thodi der ruko.")
+            }
             noteAuthFail(remoteKey)
             return 401 to errorJson("Chaabi galat ya gayab hai.")
         }
         synchronized(authFails) { authFails.remove(remoteKey) }
+        // Ek saath kaam ki seema: relay raasta socket
+        // wale 8 slots ko bypass karta tha, har maang
+        // naya thread banati thi. Message ek hi chale
+        // (agent turn ek hai), baaki kaam kul 4.
+        val gate = if (path == "/muse/message") {
+            messageGate
+        } else {
+            workGate
+        }
+        if (!gate.tryAcquire()) {
+            return 429 to errorJson(
+                "Darwaza abhi busy hai — thodi der baad phir bhejo."
+            )
+        }
+        try {
+            return dispatchAuthed(
+                context, method, path, query, body, remoteKey
+            )
+        } finally {
+            gate.release()
+        }
+    }
+
+    private fun dispatchAuthed(
+        context: Context,
+        method: String,
+        path: String,
+        query: String,
+        body: String,
+        remoteKey: String
+    ): Pair<Int, String> {
         return when {
             // /status aur / bhi wahi haalat — Muse
             // pehle wahi try karti hai, khaali/404 par
@@ -492,7 +536,9 @@ object MuseDoorServer {
             method == "GET" && path == "/muse/file" ->
                 200 to fileRead(query).toString()
             method == "POST" && path == "/muse/message" ->
-                200 to message(context, body).toString()
+                200 to message(context, body, remoteKey).toString()
+            method == "POST" && path == "/muse/screen" ->
+                200 to screen(body).toString()
             else -> 404 to errorJson(
                 "Darwaza nahi mila: " +
                     "${PromptFence.strip(method)} " +
@@ -500,7 +546,8 @@ object MuseDoorServer {
                     ". Sahi raaste: GET /muse/status, " +
                     "POST /muse/music, POST /muse/open-app, " +
                     "GET /muse/notifications, " +
-                    "GET /muse/files, POST /muse/message."
+                    "GET /muse/files, POST /muse/message, " +
+                    "POST /muse/screen."
             )
         }
     }
@@ -587,6 +634,137 @@ object MuseDoorServer {
             "App nahi khula."
         }
         return JSONObject().put("ok", true).put("result", result)
+    }
+
+    /**
+     * Screen padho/chalao (user ka phone-control order).
+     * Asal kaam ScreenControlService ka hai — usi ke rahasya
+     * jaal (password/OTP/card dabba padhna/type dono mana)
+     * waisi hi lagte hain, yahan koi raasta unke aas-paas
+     * nahi jata. Seva user ne Accessibility settings se
+     * chalu na ki ho toh imaandar mana, jhootha ok nahi.
+     */
+    private fun screen(body: String): JSONObject {
+        val json = try {
+            JSONObject(body)
+        } catch (ignored: Throwable) {
+            return JSONObject().put("ok", false)
+                .put("error", "Screen ki maang samajh nahi aayi.")
+        }
+        val action = json.optString("action").trim().lowercase()
+        if (action !in SCREEN_ACTIONS) {
+            return JSONObject().put("ok", false).put(
+                "error",
+                "Screen ka yeh kaam samajh nahi aaya. " +
+                    "Sahi action: read, tap_text, tap_xy, " +
+                    "type, scroll, global."
+            )
+        }
+        val service = ScreenControlService.instance
+            ?: return JSONObject().put("ok", false).put(
+                "error",
+                "Screen control seva band hai. Phone ki " +
+                    "Settings > Accessibility me Jenna ki " +
+                    "screen seva chalu karo, phir try karo."
+            )
+        // Input seema pehle, seva baad me — badi/ajnabi
+        // maang seva tak jaye hi nahi.
+        val text = json.optString("text")
+        val name = json.optString("name").trim().lowercase()
+        val x = if (json.has("x")) json.optInt("x", -1) else -1
+        val y = if (json.has("y")) json.optInt("y", -1) else -1
+        when (action) {
+            "tap_text" -> if (text.isBlank()) {
+                return JSONObject().put("ok", false)
+                    .put("error", "Tap ke liye text khaali hai.")
+            }
+            "tap_xy" -> if (x !in 0..10_000 || y !in 0..10_000) {
+                return JSONObject().put("ok", false).put(
+                    "error",
+                    "Tap ka bindu sahi nahi hai (x, y " +
+                        "0 se 10000 ke beech do)."
+                )
+            }
+            "type" -> if (text.isEmpty()) {
+                return JSONObject().put("ok", false)
+                    .put("error", "Type ke liye text khaali hai.")
+            }
+            "global" -> if (name !in SCREEN_GLOBAL_ACTIONS) {
+                return JSONObject().put("ok", false).put(
+                    "error",
+                    "Phone ka yeh button samajh nahi aaya. " +
+                        "Sahi name: back, home, recents, " +
+                        "notifications."
+                )
+            }
+        }
+        val append = json.optBoolean("append", false)
+        val forward = json.optBoolean("forward", true)
+        return try {
+            runBlocking {
+                withTimeoutOrNull(15_000L) {
+                    when (action) {
+                        "read" -> JSONObject().put("ok", true)
+                            .put("action", action)
+                            .put("result", service.readScreen())
+                        "tap_text" -> JSONObject().put("ok", true)
+                            .put("action", action)
+                            .put(
+                                "result",
+                                service.tapByText(text.take(200))
+                            )
+                        "tap_xy" -> {
+                            val tapped = service.tapAt(x, y)
+                            if (tapped) {
+                                JSONObject().put("ok", true)
+                                    .put("action", action)
+                                    .put(
+                                        "result",
+                                        "Bindu ($x, $y) par " +
+                                            "tap ho gaya."
+                                    )
+                            } else {
+                                JSONObject().put("ok", false).put(
+                                    "error",
+                                    "Tap nahi hua — bindu " +
+                                        "screen ke bahar ho " +
+                                        "sakta hai, pehle " +
+                                        "read karo."
+                                )
+                            }
+                        }
+                        "type" -> JSONObject().put("ok", true)
+                            .put("action", action)
+                            .put(
+                                "result",
+                                service.typeText(
+                                    text.take(4_000), append
+                                )
+                            )
+                        "scroll" -> JSONObject().put("ok", true)
+                            .put("action", action)
+                            .put(
+                                "result",
+                                service.scrollScreen(forward)
+                            )
+                        else -> JSONObject().put("ok", true)
+                            .put("action", action)
+                            .put(
+                                "result",
+                                service.globalAction(name)
+                            )
+                    }
+                } ?: JSONObject().put("ok", false).put(
+                    "error",
+                    "Screen ka jawab samay par nahi aaya."
+                )
+            }
+        } catch (ignored: Throwable) {
+            // Galti ka varnan bahar nahi (screen ka text
+            // usme ghus sakta tha) — bas imaandar mana.
+            JSONObject().put("ok", false)
+                .put("error", "Screen control nahi chala.")
+        }
     }
 
     private fun notifications(context: Context): JSONObject {
@@ -716,7 +894,11 @@ object MuseDoorServer {
     }
 
     /** Jenna ko message bhejo, jawab lo — Muse kaam karwaye. */
-    private fun message(context: Context, body: String): JSONObject {
+    private fun message(
+        context: Context,
+        body: String,
+        remoteKey: String
+    ): JSONObject {
         val text = try {
             JSONObject(body).optString("text").trim()
         } catch (ignored: Throwable) {
@@ -729,8 +911,17 @@ object MuseDoorServer {
         val app = AssistantApp.from(context)
         var kata = false
         val answer = try {
+            // Relay par Muse ka intezaar 280s hai —
+            // usse lamba turn jawab kho deta tha aur
+            // retry par dohra kaam hota tha. Relay
+            // raaste par seema 240s, seedha darwaza 600s.
+            val seemaMs = if (remoteKey == "relay") {
+                240_000L
+            } else {
+                10 * 60_000L
+            }
             runBlocking {
-                withTimeoutOrNull(10 * 60_000L) {
+                withTimeoutOrNull(seemaMs) {
                     // storedLabel lazmi: Muse ki hidayat
                     // user ke bulbule bankar chat me na
                     // ghuse, sirf chhota note bache
@@ -866,10 +1057,18 @@ object MuseDoorServer {
         "now_playing", "play", "pause", "toggle",
         "next", "previous", "open_lark"
     )
+    private val SCREEN_ACTIONS = setOf(
+        "read", "tap_text", "tap_xy", "type", "scroll", "global"
+    )
+    private val SCREEN_GLOBAL_ACTIONS = setOf(
+        "back", "home", "recents", "notifications"
+    )
     private val SECRET_NAME = Regex(
         "(?i)(key|token|secret|password|passwd|credential|\\.env|keystore|\\.pem|\\.key$)"
     )
     private const val MAX_BODY = 200_000L
     private const val MAX_FILE_BYTES = 200_000L
     private val slots = java.util.concurrent.Semaphore(8)
+    private val workGate = java.util.concurrent.Semaphore(4)
+    private val messageGate = java.util.concurrent.Semaphore(1)
 }

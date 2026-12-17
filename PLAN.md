@@ -16307,6 +16307,25 @@ raasta bhi rakha hai, yeh uske saath hai.
   jagane me der lag sakti hai. Relay maang/jawab padh
   sakta hai, isliye sirf user ke apne Render par chale.
   Muse ki maang ka relay-intezaar 280 second tak hai.
+- **Relay jaal (21:33 run ki jaanch):** khaali kamre
+  yaad se hatte hain aur kamro ki kul seema hai (ajnabi
+  chaabiyon se yaad nahi bharegi); ek kamre me kul
+  intezaar seema (kataar + Jenna ko ja chuki maang);
+  Muse beech me kat jaye toh maang kataar se hatti
+  hai; 204 jawab bilkul khaali jata hai; Jenna ka bada
+  jawab (file 200 KB) relay par atakega nahi (jawab
+  body seema alag badi, ajeeb status saaf hokar jata
+  hai). Jenna taraf chaabi sirf https pate par jati
+  hai, poll jawab seema-band padha jata hai, purani
+  peedhi ka thread nayi judai ki haalat nahi bigadta.
+  Jaanch: relay asal server chala kar 8/8 pass
+  (healthz, bina chaabi 401, khaali 204, poora chakkar
+  300 KB jawab samet, galat chaabi Jenna tak nahi aur
+  503, ajeeb status 999→200); saari 104 Kotlin file
+  standalone kotlinc compile exit 0, 1209 class, sirf
+  purani warnings. Commit/push is run me nahi kiya —
+  main chat isi kaam par thi, takraav na ho isliye
+  badlav working tree me chhode hain.
 
 **Jaanch (§325):** saari 104 Kotlin file standalone
 kotlinc 1.9.20 (JDK 21, android-34, .compile-jars +
@@ -16380,3 +16399,72 @@ khud chalaya tha tab session tha, isliye status sahi tha.
   bhejta hai; Add user WhatsApp me khud dabayega.
   Phone par asal jodna WAITING_USER test hai.
 
+
+## §329 Relay proof + screen darwaza + relay jaal band (2026-12-17 22:03 run)
+
+- **Relay asal proof (v184 phone par):** relay
+  `https://jenna-relay.onrender.com` Render free par
+  chalu, Muse relay se andar aayi — status (Jenna
+  zinda, battery), notification padhna (anumati mili),
+  Lark khulna aur chal raha gaana dikhna sabit.
+  **Imaandar correction:** band haalat se roz wali
+  playlist play karne par awaaz nahi aayi thi — woh
+  §327 ka kaam hai, phone par bajna sabit hue bina
+  "gaana bajana sabit" nahi kehna. Jenna ke andar
+  Gemini key/Google login abhi nahi, asal jawab nahi.
+- **Screen darwaza:** `POST /muse/screen`
+  {action: read|tap_text|tap_xy|type|scroll|global} —
+  Muse relay/darwaze se screen padh/chala sakti hai
+  (phone-control order). Asal kaam
+  ScreenControlService se, rahasya dabba padhna/type
+  dono mana waisa hi, seva band ho toh imaandar wajah.
+  Chaabi jaanch wahi dispatch wali.
+- **Relay jaal band (gehri jaanch se, kuch sabit kiye):**
+  (1) `/door/reply` par `null` body se kamra hamesha
+  leak hota tha — 256 nakli chaabiyon se relay hamesha
+  ke liye band ho sakta tha; guard laga. (2) Kamre
+  full hon toh sabse purana bina-poller kamra hat-ta
+  hai (poller wala asal kamra kabhi nahi), intezaar
+  walo ko turant 503. (3) Orphan-kamra race: handler
+  body padhte samay kamra hat jane se maang 280s
+  atakti thi — pending ginati lagi. (4) Maang ke saath
+  `expiresAt` jata hai; Jenna deri wali maang kaam
+  shuru kiye bina chhod deti hai (Muse ko fail milne
+  ke baad side-effect/dohra kaam band). (5) Bada jawab
+  beech se kata toota JSON nahi, saaf galti; body
+  badi ho toh 413 asal me pahunchta hai.
+- **Jenna taraf:** jawab bhejna fail ho toh 3 koshish
+  (kaam ho chuka, jawab khoye toh dohra kaam hota
+  tha); bada jawab seema-band; relay par message
+  seema 240s (Muse intezaar 280s se kam, seedha
+  darwaza 600s waisa hi); ek saath kaam seema
+  (message 1, baaki 4 — relay raasta thread-baadh
+  bana sakta tha); sahi chaabi kabhi auth-rok me
+  nahi phasti; "relay se judi hai" aakhri safal poll
+  40s se purana ho toh nahi bolta.
+- Relay badlav Render par redeploy se live hoga
+  (APK nahi chahiye us hisse ko); screen/240s aadi
+  agle build (185+) ke saath. Push/APK is run me
+  nahi — main chat §327/§328 par thi, ek baar me sab.
+
+**Jaanch:** relay asal server chala kar 10/10 pass
+(null reply, nakli kamre bharne ke baad asal flow,
+bada jawab saaf galti, 413, hamle ke baad flow).
+Saari 105 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, -J-Xmx2560m, android-34, .compile-jars +
+ListenableFuture stub jar sirf /tmp me) compile
+khud chalaya — exit 0, error 0, 1221 classes.
+git diff --check saaf, key grep 0.
+Bache point: pump fire-and-forget (poll jawab khoye
+toh maang 280s atakti hai, ack nahi hai); ek hi
+chaabi dono bhumika (relay ko chaabi wapas jati hai,
+hash-nishan wala sudhaar baki); band/chaabi-badlav
+chalte turn ko turant nahi rokta; Render free ghante
+lagatar poll se kharch hote hain.
+**WAITING_USER:** (1) agla build phone par — screen
+darwaza (Accessibility seva chalu karke), band
+haalat se playlist bajna (§327), sticker WhatsApp
+jodna (§328). (2) Jenna ke andar Gemini key/Google
+login. (3) darwaze ki nayi chaabi (purani chat me
+gayi thi) — dabbe ke "Chaabi" button se. 'Sab
+chalta hai' phone proof se pehle nahi kehna.
