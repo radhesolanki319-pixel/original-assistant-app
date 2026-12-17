@@ -26,9 +26,19 @@ class HomeActivity : Activity() {
 
     private val approvalUi = ApprovalUi(this)
 
+    // Chat me mood/samaj badal sakta hai — wapas aane par
+    // purani greeting/mood line na dikhe.
+    private var greetingView: TextView? = null
+    private var moodView: TextView? = null
+
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
+        try {
+            greetingView?.text = greeting()
+            moodView?.text = moodLine()
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onPause() {
@@ -171,7 +181,7 @@ class HomeActivity : Activity() {
             setTextColor(Theme.textPrimary)
             gravity = Gravity.CENTER
             setPadding(0, 56, 0, 8)
-        })
+        }.also { greetingView = it })
         column.addView(TextView(this).apply {
             text = "What shall we do today?"
             textSize = 15f
@@ -229,7 +239,7 @@ class HomeActivity : Activity() {
             setTextColor(Theme.textMuted)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 48)
-        })
+        }.also { moodView = it })
 
         fun bigButton(
             label: String,

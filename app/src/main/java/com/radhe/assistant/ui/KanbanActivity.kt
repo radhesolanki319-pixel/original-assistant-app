@@ -81,6 +81,10 @@ class KanbanActivity : Activity() {
         root.addView(scroller)
 
         val titleInput = EditText(this).apply {
+            // Pakki id: bina id ke ghumane (rotation) par
+            // likha hua card naam mit jata tha — is screen
+            // par configChanges nahi hai.
+            id = 910_001
             hint = "Naya kaam"
             setTextColor(Theme.textPrimary)
             setHintTextColor(Theme.textMuted)

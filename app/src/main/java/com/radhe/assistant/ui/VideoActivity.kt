@@ -31,6 +31,21 @@ class VideoActivity : Activity() {
     private var prepared = false
     private var resumeWhenReady = true
 
+    // Process mar jaye toh video shuru se na chale aur
+    // user ne roka tha toh apne aap bhi na chale.
+    private var pendingSeekMs = 0
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        try {
+            outState.putInt(
+                "video_pos",
+                maxOf(pendingSeekMs, videoView?.currentPosition ?: 0)
+            )
+            outState.putBoolean("video_resume", resumeWhenReady)
+        } catch (ignored: Throwable) { }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
@@ -49,10 +64,12 @@ class VideoActivity : Activity() {
         approvalUi.detach()
         try {
             // Taiyaar hi na hua ho toh shuruaat ka iraada
-            // yaad rakho; taiyaar ho toh sirf tab dobara
-            // chalao jab asal me chal raha tha.
-            resumeWhenReady = !prepared ||
-                videoView?.isPlaying == true
+            // waisa hi rakho (restore hua roka-iraada bhi);
+            // taiyaar ho toh sirf tab dobara chalao jab
+            // asal me chal raha tha.
+            if (prepared) {
+                resumeWhenReady = videoView?.isPlaying == true
+            }
             videoView?.pause()
         } catch (ignored: Throwable) { }
         super.onPause()
@@ -69,6 +86,9 @@ class VideoActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingSeekMs = savedInstanceState?.getInt("video_pos") ?: 0
+        resumeWhenReady =
+            savedInstanceState?.getBoolean("video_resume", true) ?: true
         // Naam (purana raasta: workspace/videos/<naam>) ya
         // workspace-relative raasta (Library se) — dono.
         val relPath = intent?.getStringExtra(EXTRA_FILE_NAME)
@@ -129,6 +149,16 @@ class VideoActivity : Activity() {
             video.setVideoPath(file.path)
             video.setOnPreparedListener { player ->
                 prepared = true
+                try {
+                    // Aakhir ke paas wali jagah par seek karke
+                    // turant khatam na ho.
+                    if (pendingSeekMs > 0 &&
+                        pendingSeekMs < player.duration - 1_000
+                    ) {
+                        player.seekTo(pendingSeekMs)
+                    }
+                    pendingSeekMs = 0
+                } catch (ignored: Throwable) { }
                 if (resumed && resumeWhenReady &&
                     !isFinishing && !isDestroyed
                 ) {

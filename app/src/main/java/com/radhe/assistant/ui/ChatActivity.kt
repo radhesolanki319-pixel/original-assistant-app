@@ -70,6 +70,28 @@ class ChatActivity : Activity() {
     /** Anumati dabba — sirf yeh screen saamne ho tabhi (ApprovalUi). */
     private val approvalUi = ApprovalUi(this)
 
+    /**
+     * Khule ask-card band karne wale kaam (sirf Main thread).
+     * ApprovalUi ke dabbe detach par band hote hain, par ask-card
+     * yahi banta hai — pehle woh is jaal se bahar tha: screen
+     * peeche/marne par card jawab ke intezaar me atka rehta
+     * (DialogGateMutex 3 minute band), aur wapas aakar purane
+     * sawaal ka jawab bhi diya ja sakta tha.
+     */
+    private val pendingAskCancels = mutableSetOf<() -> Unit>()
+
+    private fun cancelPendingAskCards() {
+        if (pendingAskCancels.isEmpty()) return
+        val cancels = pendingAskCancels.toList()
+        pendingAskCancels.clear()
+        for (cancel in cancels) {
+            try {
+                cancel()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var turnJob: Job? = null
     @Volatile private var micInFlight = false
@@ -115,6 +137,49 @@ class ChatActivity : Activity() {
 
     /** Aakhri bheja sawaal — jawab fail ho toh ek-tap dobara. */
     private var lastSentText: String? = null
+
+    /** Screen par laga "Try again" button — ek hi rahega,
+     *  naya bhejte hi purana hat jayega (warna purana button
+     *  purana sawaal dobara bhej deta tha). */
+    private var retryButton: Button? = null
+
+    /**
+     * Wake/retry ne aadha draft hatakar apna text bheja, par
+     * send kataar me atka (history/chat badalna) — draft yaha
+     * rakho, asal send ke baad dabbe me wapas aayega. Pehle
+     * kataar wale raaste par draft kho jata tha.
+     */
+    private var draftAfterQueuedSend: String? = null
+
+    /** Kataar wala send ho gaya / fizzled — rakha draft
+     *  khaali dabbe me wapas rakho. */
+    private fun restoreQueuedDraft() {
+        val draft = draftAfterQueuedSend ?: return
+        draftAfterQueuedSend = null
+        if (draft.isNotBlank() && input.text.isNullOrEmpty()) {
+            input.setText(draft)
+            input.setSelection(input.text.length)
+        }
+    }
+
+    /**
+     * Wake/retry ka text bhejo, aadha draft bachakar. Send
+     * kataar me atke toh draft [draftAfterQueuedSend] me
+     * rehta hai; send ruk jaye (attachment taiyaar ho raha)
+     * toh draft + text dono dabbe me wapas — kuch khoye nahi.
+     */
+    private fun sendPreservingDraft(text: String) {
+        val savedDraft = input.text?.toString().orEmpty()
+        input.setText(text)
+        if (savedDraft.isNotBlank()) {
+            draftAfterQueuedSend = savedDraft
+        }
+        if (!sendCurrentMessage() && savedDraft.isNotBlank()) {
+            draftAfterQueuedSend = null
+            input.setText(savedDraft + "\n" + text)
+            input.setSelection(input.text.length)
+        }
+    }
 
     /**
      * History paint ki peedhi: naya message / nayi chat / purani
@@ -395,8 +460,14 @@ class ChatActivity : Activity() {
         } catch (error: Throwable) {
             CrashRecorder.record(this, "AssistantService.start", error)
         }
-        handleShareIntent(intent)
-        handleWakeIntent(intent)
+        // Restore (process death / recreate) par system asal
+        // intent dobara deta hai — extras saaf karna sirf yaad
+        // me tha, isliye share/wake dobara chal sakta tha
+        // (wake command dobara bhej jata). Sirf taaza khulne par.
+        if (savedInstanceState == null) {
+            handleShareIntent(intent)
+            handleWakeIntent(intent)
+        }
         askNotificationPermissionOnce()
     }
 
@@ -416,10 +487,15 @@ class ChatActivity : Activity() {
             ) return
             val prefs = getSharedPreferences("ui_flags", MODE_PRIVATE)
             if (prefs.getBoolean("notif_asked", false)) return
-            prefs.edit().putBoolean("notif_asked", true).apply()
             window.decorView.postDelayed({
                 try {
                     if (!isFinishing && !isDestroyed) {
+                        // Nishan asal maang ke pal hi lagao —
+                        // pehle lag jane se 900ms ke andar app
+                        // band karne par anumati kabhi maangi
+                        // hi nahi jati thi.
+                        prefs.edit().putBoolean("notif_asked", true)
+                            .apply()
                         requestPermissions(
                             arrayOf(
                                 android.Manifest.permission
@@ -576,21 +652,17 @@ class ChatActivity : Activity() {
             } else if (!command.isNullOrBlank()) {
                 // Aadha likha draft wake command se na mite:
                 // command bhej kar draft dabbe me wapas rakho.
-                val savedDraft = input.text?.toString().orEmpty()
-                input.setText(command)
-                sendCurrentMessage()
-                if (savedDraft.isNotBlank() &&
-                    input.text.isNullOrEmpty()
-                ) {
-                    input.setText(savedDraft)
-                    input.setSelection(input.text.length)
-                }
+                sendPreservingDraft(command)
             } else if (listen) {
                 // Mic sirf apne token wale raaste se
                 // khulega — ACTION_VIEW nakli ban sakta hai.
                 if (trusted) {
                     // "Haan, bolo" ki awaaz ka chhota viram.
-                    input.postDelayed({ startListening() }, 900L)
+                    input.postDelayed({
+                        if (!isFinishing && !isDestroyed) {
+                            startListening()
+                        }
+                    }, 900L)
                 } else {
                     paintStatus("Tap the mic to talk.")
                 }
@@ -605,10 +677,14 @@ class ChatActivity : Activity() {
         // Settings me skin badli ho toh bane hue view purane rang
         // liye rehte hain — turn band ho toh screen taaza banao.
         // Chalta jawab kabhi nahi katega; skin agle khulne par lagegi.
+        // Attachment laga/taiyaar ho raha ho toh bhi nahi —
+        // recreate me photo/file chup-chaap kho jata tha.
         try {
             val skinNow = AssistantApp.from(this).settings.skinId
             if (appliedSkinId.isNotEmpty() && skinNow != appliedSkinId &&
-                turnJob?.isActive != true && !chatSwitching
+                turnJob?.isActive != true && !chatSwitching &&
+                pendingImageBase64 == null && pendingFileText == null &&
+                !attachmentPreparing
             ) {
                 recreate()
             }
@@ -618,6 +694,9 @@ class ChatActivity : Activity() {
 
     override fun onPause() {
         approvalUi.detach()
+        // Ask-card bhi anumati dabbe wala hi niyam: screen
+        // peeche = jawab na, card band.
+        cancelPendingAskCards()
         super.onPause()
     }
 
@@ -629,6 +708,7 @@ class ChatActivity : Activity() {
             )
         }
         approvalUi.detach()
+        cancelPendingAskCards()
         // Sirf chat ka apna turn rukega — peeche chalta cron/
         // Telegram turn chat band hone se nahi marega.
         turnJob?.cancel()
@@ -899,22 +979,27 @@ class ChatActivity : Activity() {
         }
     }
 
-    private fun sendCurrentMessage() {
+    /**
+     * @return true = message gaya ya kataar me pakka hai;
+     * false = ruka, dabbe ka text waisa hi hai (wake/retry
+     * draft bachane ke liye yahi dekhta hai).
+     */
+    private fun sendCurrentMessage(): Boolean {
         if (historyLoading) {
             sendAfterHistory = true
             paintStatus("Ek pal, purani baatcheet aa rahi hai…")
-            return
+            return true
         }
         if (attachmentPreparing) {
             paintStatus("Attachment taiyaar ho raha hai — ek pal ruko…")
-            return
+            return false
         }
         if (chatSwitching) {
             // Message dabbe me waisa hi rehta hai; chat badalte
             // hi apne aap sahi chat me bhej diya jayega.
             sendAfterSwitch = true
             paintStatus("Ek pal, chat badal rahi hai… message uske baad jayega")
-            return
+            return true
         }
         val typed = input.text?.toString()?.trim().orEmpty()
         var image = pendingImageBase64
@@ -927,11 +1012,19 @@ class ChatActivity : Activity() {
             pendingImageBase64 = null
             refreshComposer()
             paintStatus("Photos power is off — photo not sent.")
-            if (typed.isEmpty() && pendingFileText == null) return
+            if (typed.isEmpty() && pendingFileText == null) {
+                restoreQueuedDraft()
+                return false
+            }
         }
         val fileName = pendingFileName
         val fileText = pendingFileText
-        if (typed.isEmpty() && image == null && fileText == null) return
+        if (typed.isEmpty() && image == null && fileText == null) {
+            // Kataar wala send fizzle ho gaya (user ne dabba
+            // saaf kar diya) — rakha draft wapas rakho.
+            restoreQueuedDraft()
+            return false
+        }
         lastSendAtMillis = System.currentTimeMillis()
         val text = when {
             typed.isNotEmpty() -> typed
@@ -940,10 +1033,15 @@ class ChatActivity : Activity() {
         }
         historyGeneration++
         input.setText("")
+        // Wake/retry ka rakha draft ab dabbe me wapas.
+        restoreQueuedDraft()
         attachmentGeneration++
         pendingImageBase64 = null
         pendingFileName = null
         pendingFileText = null
+        // Purana Try again ab bekaar hai — naya message ja raha hai.
+        retryButton?.let { messagesBox.removeView(it) }
+        retryButton = null
         refreshComposer()
         val marks = buildString {
             if (image != null) append("[Tasveer] ")
@@ -971,12 +1069,21 @@ class ChatActivity : Activity() {
         var lastPaintAt = 0L
 
         turnJob = scope.launch {
+            // Apni pehchan: naya message is turn ko rok de toh
+            // iske der se aaye status/stream paint naye turn ki
+            // khabar na mitayein, aur galti par Try again naye
+            // sawaal ka na bane. Apna bulbula phir bhi banta hai.
+            val ownJob = currentCoroutineContext()[Job]
             try {
                 val reply = withContext(Dispatchers.IO) {
                     app.agent.reply(
                         text,
                         onStatus = { status ->
-                            runOnUiThread { paintStatus(status) }
+                            runOnUiThread {
+                                if (turnJob === ownJob) {
+                                    paintStatus(status)
+                                }
+                            }
                         },
                         imageBase64 = image,
                         attachmentName = fileName,
@@ -984,14 +1091,20 @@ class ChatActivity : Activity() {
                     ) { piece ->
                         if (!firstPieceSeen) {
                             firstPieceSeen = true
-                            runOnUiThread { paintStatus("") }
+                            runOnUiThread {
+                                if (turnJob === ownJob) paintStatus("")
+                            }
                         }
                         synchronized(streamed) { streamed.append(piece) }
                         val now = System.currentTimeMillis()
                         if (now - lastPaintAt >= 80) {
                             lastPaintAt = now
                             val snapshot = synchronized(streamed) { streamed.toString() }
-                            runOnUiThread { paintBubble(replyBubble, snapshot) }
+                            runOnUiThread {
+                                if (turnJob === ownJob) {
+                                    paintBubble(replyBubble, snapshot)
+                                }
+                            }
                         }
                     }
                 }
@@ -1005,7 +1118,7 @@ class ChatActivity : Activity() {
                 } catch (ignored: Throwable) {
                 }
             } catch (error: CancellationException) {
-                paintStatus("")
+                if (turnJob === ownJob) paintStatus("")
                 val partial = synchronized(streamed) { streamed.toString() }
                 paintBubble(
                     replyBubble,
@@ -1013,10 +1126,12 @@ class ChatActivity : Activity() {
                 )
                 if (partial.isNotBlank()) attachReplyActions(replyBubble)
             } catch (error: Throwable) {
-                paintStatus("")
+                if (turnJob === ownJob) paintStatus("")
                 CrashRecorder.record(this@ChatActivity, "sendCurrentMessage", error)
                 paintBubble(replyBubble, errorText(error))
-                addRetryButton()
+                // Naya turn chal raha ho toh Try again uske
+                // sawaal (lastSentText badal chuka) ka ban jata.
+                if (turnJob === ownJob) addRetryButton()
             } finally {
                 // Sirf apna turn button wapas kare — naya turn
                 // chal raha ho toh uska ROKO na mite.
@@ -1029,6 +1144,7 @@ class ChatActivity : Activity() {
             }
         }
         refreshComposer()
+        return true
     }
 
     /**
@@ -1521,6 +1637,7 @@ class ChatActivity : Activity() {
         val answer = CompletableDeferred<String?>()
         lateinit var cardRef: LinearLayout
         lateinit var submitRef: Button
+        var cancelAsk: (() -> Unit)? = null
         try {
             val card = LinearLayout(this@ChatActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1655,6 +1772,19 @@ class ChatActivity : Activity() {
             cardRef = card
             submitRef = submit
             messagesBox.addView(card)
+            // Screen peeche/mare toh onPause/onDestroy isse
+            // card band karke jawab na dega — anumati dabbe
+            // wala hi niyam (ApprovalUi.detach).
+            val cancelCard = {
+                if (!cardDone) {
+                    disableCard()
+                    submit.text = "Cancelled"
+                    answer.complete(null)
+                }
+                Unit
+            }
+            cancelAsk = cancelCard
+            pendingAskCancels.add(cancelCard)
             scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
         } catch (error: Throwable) {
             CrashRecorder.record(this@ChatActivity, "Chat.askCard", error)
@@ -1680,6 +1810,8 @@ class ChatActivity : Activity() {
             } catch (ignored: Throwable) {
             }
             throw error
+        } finally {
+            cancelAsk?.let { pendingAskCancels.remove(it) }
         }
     }
 
@@ -1835,6 +1967,7 @@ class ChatActivity : Activity() {
                                 pendingFileName = null
                                 pendingFileText = null
                                 lastSentText = null
+                                retryButton = null
                                 refreshComposer()
                                 messagesBox.removeAllViews()
                                 resetHistoryPaging()
@@ -2190,20 +2323,16 @@ class ChatActivity : Activity() {
                             return@setOnClickListener
                         }
                         messagesBox.removeView(this)
-                        val savedDraft =
-                            input.text?.toString().orEmpty()
-                        input.setText(question)
-                        sendCurrentMessage()
-                        if (savedDraft.isNotBlank() &&
-                            input.text.isNullOrEmpty()
-                        ) {
-                            input.setText(savedDraft)
-                            input.setSelection(input.text.length)
-                        }
+                        if (retryButton === this) retryButton = null
+                        sendPreservingDraft(question)
                     } catch (ignored: Throwable) {
                     }
                 }
             }
+            // Ek hi Try again rahe — purana hatao, warna do
+            // button alag-alag sawaal bhejte the.
+            retryButton?.let { messagesBox.removeView(it) }
+            retryButton = button
             messagesBox.addView(button)
             scrollDown(force = false)
         } catch (ignored: Throwable) {

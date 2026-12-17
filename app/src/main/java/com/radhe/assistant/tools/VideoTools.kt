@@ -217,9 +217,15 @@ class VideoGenerateTool(
                 }
                 var status = created.optString("status").trim()
                     .lowercase(Locale.US)
-                var waitedMs = 0L
+                // Intezaar asal ghadi se: pehle sirf delay
+                // gina jata tha, har poll call callTimeout
+                // (300 second) tak atak sakti thi — 30
+                // dheeme poll matlab ghanto ka atka turn,
+                // "5 minute" wala vaada jhootha tha.
+                val deadlineMs =
+                    System.currentTimeMillis() + MAX_WAIT_MS
                 while (status != "completed" && status != "failed") {
-                    if (waitedMs >= MAX_WAIT_MS) {
+                    if (System.currentTimeMillis() >= deadlineMs) {
                         return@withContext "Video abhi taiyaar nahi " +
                             "(id: ${PromptFence.strip(id)}, haal: " +
                                 "${PromptFence.strip(status.ifBlank { "?" })}). " +
@@ -227,7 +233,6 @@ class VideoGenerateTool(
                             "der baad phir puchho."
                     }
                     delay(POLL_MS)
-                    waitedMs += POLL_MS
                     currentCoroutineContext().ensureActive()
                     val polledOutcome =
                         call(base, jobKey, "/videos/$id", null)
@@ -561,7 +566,13 @@ class PlayVideoTool(private val context: Context) : Tool {
             if (raw.isEmpty() || raw.length > 300) {
                 return@withContext "Video nahi mila."
             }
-            val dir = File(context.filesDir, "workspace/videos")
+            // Folder link ho toh bahar ka video sirf
+            // naam ki haan par chal jata tha — banana
+            // wala hi jaal yaha bhi.
+            val dir = checkedWorkspaceSubdir(
+                File(context.filesDir, "workspace"), "videos"
+            ) ?: return@withContext "Video nahi mila: " +
+                PromptFence.strip(raw)
             val file = try {
                 File(dir, raw).canonicalFile
             } catch (ignored: Throwable) {
@@ -639,7 +650,8 @@ class ToolSearchTool(
         // sakte hain — nishan saaf.
         return PromptFence.strip(
             scored.joinToString("\n") { (tool, _) ->
-                "- ${tool.name}: ${tool.description.take(140)}"
+                "- ${BoundedRead.takeSafe(tool.name, 100)}: " +
+                    tool.description.take(140)
             }
         )
     }

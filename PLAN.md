@@ -13523,3 +13523,125 @@ rahe jo chuni thi, purani baat khoj me mile,
 dohrane wala cron ruke bina chalta rahe. Yeh
 §257-§284 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 285. UI screen + bache tools jaal (2026-12-17 07:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla (Settings me logout fail par ek toast line
+maujooda pattern jaisi judi). Do agent ne ui/
+screen aur bache tools (Android/Phone/Image/
+Video/Power/ExtraPower/Jenna) audit karke pakke
+bug sabit karke theek kiye; Clarify/Builtin/
+ToolArgs/Tool/ImageActivity/Theme/NavBar me
+pakka bug nahi mila, achhute.
+
+- **Settings stale Save stored choice palat deta
+  tha:** Google login stored URL/kind/model badal
+  deta, screen ke dabbe purane rehte, agla Save
+  purana provider wapas likh deta tha. Ab khulte
+  samay ka snapshot — Save sirf is screen par
+  badle dabbe likhta hai, na-badle provider hisse
+  null (= stored waisa hi); login callback dabbe
+  stored se milata hai. Login ke baad logout
+  button banta hi nahi tha — ab hamesha banta hai,
+  login na ho toh GONE. Fetch-models dohra tap/
+  purane server ke model jaal (guard+generation+
+  URL badle par suchi saaf), saar/screen-control
+  haalat onResume par taaza.
+- **Chat/Jenna screen race:** ask-card screen
+  peeche/marne par atka rehta (DialogGate 3 min
+  band) — onPause/onDestroy par card band +
+  complete(null); wake/retry par draft kho jata
+  tha — draft wapas; purana cancel turn naye ki
+  status/Try-again mita/badal sakta tha — ownJob
+  pehchan; Try-again dohra/stale band; notification
+  anumati ka nishan timer se pehle lag jata tha
+  (app band = anumati hamesha gayi) — nishan asal
+  maang ke pal; skin-recreate me attachment bacha;
+  process-death restore par wake/share dobara
+  nahi; wake-mic band hoti screen par nahi.
+- **Jenna tala/attach jaal:** draft/crash-note ack
+  tala lagne ke baad kho jata tha — ack sirf wahi
+  page + tala khula; attach bulbula tala ke
+  peeche paint hota tha — held, khulne par; picker
+  raaste par attach sawaal process-death par kho
+  jata tha — prefs me; dohra tap do picker / dohra
+  "screen dekho" nakli turn — in-flight guard;
+  clear-chat timeout par delete race (held send
+  ke baad delete naye message mita sakta tha) —
+  delete shuru/pura bandhan; feed paint tala ke
+  peeche band; chatSyncPoll mari screen nahi
+  pakadta.
+- **Baaki screen:** Jobs jaanch rotation par dohra
+  + report gayi — process-wide jhanda + aakhri
+  report, likha rotation par bacha (pakki id,
+  Kanban bhi); Powers/Home onResume par taaza
+  haalat; ApprovalUi ask-card attached/lock/
+  finishing jaanch bypass band; widget CLEAR_TOP
+  purani Settings copy mitata tha — SINGLE_TOP;
+  VideoActivity process-death par position +
+  resume-iraada bacha.
+- **Tools rahasya/cancel jaal:** Android/Phone/
+  Power ke raw error.message (intent data me
+  token wala URL/number) ab cleanMessage+strip
+  se; image cancel par khaali file nahi bachegi;
+  show_image/play_video symlink-folder se
+  workspace bahar nahi khulega; video poll asal
+  ghadi deadline (dheeme poll par ghanto atka
+  turn band); tool_search naam seema-band;
+  patch bachaav-copy fail par mana (rollback
+  raasta bina badlav nahi); javascript timeout/
+  cancel ke baad code nahi chalega + WebView leak
+  band; download/bridge/cloud HTTP cancel par
+  asal rukta hai, cancel par file/command aage
+  nahi; cloud_run dabbe me poora pata (2048).
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1011 classes,
+sirf purani/chhoti warnings (main agent ne poora
+tree compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye):
+browser peeche ho toh open saamne laana (user
+faisla, §281), rotation history/configChanges
+(faisla), element-level kharab entry chup
+(jaan-bujh kar pattern), session Room DB kharab
+par Android default handler chup-chaap mita
+sakta hai (design faisla), web/file/browser +
+MCP remote natija bandhi me nahi (bada badlav,
+faisla), cron claim ke baad process maut par
+khabar (design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla), signing
+chaabi public repo (user faisla), screen
+session+overlay (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design), query/fragment wala provider
+pata (faisla), beech-stream quota par backup/
+retry (design), MoA custom model par alternate
+naam sachchai (design), wake onReadyForSpeech
+purana session (sabit nahi), emitClean O(n²)
+(design), cachedSummaryIds seema, waitForTurnIdle
+race (quota takraav, sabit nahi), UrlGuard
+pluginDns localhost/127.0.0.1 (sabit nahi),
+chat attachment process-death par kho jata
+(design), like/dislike pehchan takraav (design),
+held-send ek slot (design), mic natija na aaye
+toh micInFlight atka (sabit nahi), download
+redirect dobara anumati (design).
+
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — Settings
+Save stored provider na palte, tala lagne par
+draft/feed na khoye/na dikhe, notification
+anumati maangi jaye, cancel par download/bridge
+command na jaye. Yeh §257-§285 fix agle bade
+build me jayenge; push/APK main agent ki haan se.

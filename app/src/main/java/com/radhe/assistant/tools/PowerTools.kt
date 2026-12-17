@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.StoreGuard
 
@@ -621,7 +622,7 @@ class CheckpointRollbackTool(
                 }
                 "Wapas rakh diya: ${PromptFence.strip(workspace.relative(target))}"
             } catch (error: Throwable) {
-                "Wapas nahi rakh paya: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+                "Wapas nahi rakh paya: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
             }
         }
     }
@@ -745,6 +746,17 @@ class PatchFileTool(
                         return@withContext "Badlav ke baad file hadd se badi ho jayegi (2 MB seema)."
                     }
                     val snap = Checkpoints.snapshot(appContext, workspace, file)
+                    // Bachaav copy na bane toh badlav mana
+                    // (rollback wala hi niyam) — pehle copy
+                    // fail hone par bhi patch lag jata tha
+                    // aur ulta karne ka raasta hi nahi bachta
+                    // tha, natije me khabar bhi nahi aati thi.
+                    if (snap == null) {
+                        return@withContext "Badlav se pehle " +
+                            "bachaav copy nahi bani (jagah " +
+                            "jaancho) — patch nahi kiya, asal " +
+                            "file surakshit hai."
+                    }
                     // Khaali tmp naam; rename fail par asal file
                     // kaat kar dobara nahi likhenge.
                     val tmp = WorkspaceFileLock.uniqueTmp(
@@ -774,7 +786,7 @@ class PatchFileTool(
                 }
             }
         } catch (error: Throwable) {
-            "Patch nahi ho paya: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+            "Patch nahi ho paya: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }
         }
     }

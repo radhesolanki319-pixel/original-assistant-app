@@ -24,9 +24,36 @@ class PowersActivity : Activity() {
 
     private val approvalUi = ApprovalUi(this)
 
+    // Switch aur uska "wapas palat raha hu" jhanda saath:
+    // wapas aane par asal stored haalat dikhani hai (Jenna
+    // page se power badla ho sakta hai), par woh badlav
+    // listener ko dobara save/toast na karaye.
+    private class ToggleBinding(
+        val powerId: String,
+        val toggle: Switch,
+        var reverting: Boolean = false
+    )
+
+    private val toggleBindings = mutableListOf<ToggleBinding>()
+
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
+        try {
+            val settings = AssistantApp.from(this).settings
+            for (binding in toggleBindings) {
+                val stored = settings.isPowerEnabled(binding.powerId)
+                if (binding.toggle.isChecked != stored) {
+                    binding.reverting = true
+                    try {
+                        binding.toggle.isChecked = stored
+                    } finally {
+                        binding.reverting = false
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onPause() {
@@ -76,6 +103,7 @@ class PowersActivity : Activity() {
     }
 
     private fun buildUi() {
+        toggleBindings.clear()
         val settings = AssistantApp.from(this).settings
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -161,42 +189,45 @@ class PowersActivity : Activity() {
                     settings.isPowerEnabled(power.id)
                 isEnabled = power.available
                 contentDescription = power.title
-                var reverting = false
-                setOnCheckedChangeListener { toggle, checked ->
-                    if (reverting) return@setOnCheckedChangeListener
-                    try {
-                        val saved = settings.setPowerEnabled(
-                            power.id, checked
-                        ) && settings.isPowerEnabled(power.id) == checked
-                        if (saved) {
-                            Toast.makeText(
-                                this@PowersActivity,
-                                if (checked) {
-                                    "${power.title}: ON"
-                                } else {
-                                    "${power.title}: OFF"
-                                },
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            // Likhai fail: switch wapas purani
-                            // haalat par; reverting jaal listener
-                            // ko dobara save karne se rokta hai
-                            // (warna fail par ulta-seedha loop).
-                            reverting = true
-                            try {
-                                toggle.isChecked = !checked
-                            } finally {
-                                reverting = false
-                            }
-                            Toast.makeText(
-                                this@PowersActivity,
-                                "${power.title}: badlav save nahi hua",
-                                Toast.LENGTH_SHORT
-                            ).show()
+            }
+            val binding = ToggleBinding(power.id, toggle)
+            toggleBindings.add(binding)
+            toggle.setOnCheckedChangeListener { toggle, checked ->
+                if (binding.reverting) {
+                    return@setOnCheckedChangeListener
+                }
+                try {
+                    val saved = settings.setPowerEnabled(
+                        power.id, checked
+                    ) && settings.isPowerEnabled(power.id) == checked
+                    if (saved) {
+                        Toast.makeText(
+                            this@PowersActivity,
+                            if (checked) {
+                                "${power.title}: ON"
+                            } else {
+                                "${power.title}: OFF"
+                            },
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        // Likhai fail: switch wapas purani
+                        // haalat par; reverting jaal listener
+                        // ko dobara save karne se rokta hai
+                        // (warna fail par ulta-seedha loop).
+                        binding.reverting = true
+                        try {
+                            toggle.isChecked = !checked
+                        } finally {
+                            binding.reverting = false
                         }
-                    } catch (ignored: Throwable) {
+                        Toast.makeText(
+                            this@PowersActivity,
+                            "${power.title}: badlav save nahi hua",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
+                } catch (ignored: Throwable) {
                 }
             }
             card.addView(toggle)

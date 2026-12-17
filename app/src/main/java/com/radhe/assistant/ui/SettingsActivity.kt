@@ -35,10 +35,21 @@ class SettingsActivity : Activity() {
     private var wakeStatusView: TextView? = null
     private var wakeToggleOn: Boolean? = null
 
+    // Upar wala saar / screen-control button wapas aane par
+    // taaza: Google login, key remove, Accessibility se
+    // wapas — pehle purani haalat hi dikhti rehti thi.
+    private var summaryRefresh: (() -> Unit)? = null
+    private var screenButtonRefresh: (() -> Unit)? = null
+
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
         updateWakeStatus()
+        try { summaryRefresh?.invoke() } catch (ignored: Throwable) {}
+        try {
+            screenButtonRefresh?.invoke()
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -193,6 +204,10 @@ class SettingsActivity : Activity() {
                                     android.view.View.GONE
                                 try { after?.invoke() }
                                 catch (ignored: Throwable) {}
+                                try {
+                                    summaryRefresh?.invoke()
+                                } catch (ignored: Throwable) {
+                                }
                                 Toast.makeText(
                                     this@SettingsActivity,
                                     "$name removed",
@@ -266,7 +281,9 @@ class SettingsActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(4) }
         }
-        fun summaryRow(icon: String, name: String, value: String) {
+        fun summaryRow(
+            icon: String, name: String, value: String
+        ): TextView {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
@@ -291,34 +308,38 @@ class SettingsActivity : Activity() {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                 )
             })
-            row.addView(TextView(this).apply {
+            val valueView = TextView(this).apply {
                 text = value
                 textSize = 13f
                 setTextColor(Theme.textMuted)
-            })
+            }
+            row.addView(valueView)
             row.addView(TextView(this).apply {
                 text = "  ›"
                 textSize = 20f
                 setTextColor(Theme.textMuted)
             })
             summary.addView(row)
+            return valueView
         }
-        summaryRow("P", "Provider", settings.providerKind().label)
-        summaryRow(
+        val summaryProvider = summaryRow(
+            "P", "Provider", settings.providerKind().label
+        )
+        val summaryModel = summaryRow(
             "M", "Model",
             settings.model.ifBlank { "not chosen" }
         )
-        summaryRow(
+        val summaryKey = summaryRow(
             "K", "API Key",
             if (settings.apiKey.isNotBlank()) "set" else "Not set"
         )
-        summaryRow(
+        val summaryVoice = summaryRow(
             "V", "Voice",
             if (settings.voiceReply) "ON" else "OFF"
         )
         summaryRow("!", "Permissions", "asks before every risky task")
         summaryRow("◉", "Memory", "on this phone")
-        summaryRow(
+        val summaryBackup = summaryRow(
             "B", "Backup",
             if (settings.backupApiKey.isNotBlank()) {
                 "backup key set"
@@ -327,6 +348,21 @@ class SettingsActivity : Activity() {
             }
         )
         summaryRow("☾", "Dark mode", "always on")
+        summaryRefresh = {
+            summaryProvider.text = settings.providerKind().label
+            summaryModel.text =
+                settings.model.ifBlank { "not chosen" }
+            summaryKey.text =
+                if (settings.apiKey.isNotBlank()) "set" else "Not set"
+            summaryVoice.text =
+                if (settings.voiceReply) "ON" else "OFF"
+            summaryBackup.text =
+                if (settings.backupApiKey.isNotBlank()) {
+                    "backup key set"
+                } else {
+                    "no backup key"
+                }
+        }
         column.addView(groupTitle("Companion"))
         column.addView(summary)
 
@@ -435,11 +471,42 @@ class SettingsActivity : Activity() {
         // Save phir bhi user ke haath me hai.
         var fetchedModels: List<String> = emptyList()
         var fetchedIndex = -1
+        var fetchingModels = false
+        // Pata badla toh purane server ki suchi bekaar:
+        // pehle profile/pata badalne ke baad bhi tap purane
+        // server ke model ghumata tha aur Save naye pate
+        // ke saath purana model jod deta tha. Chalti fetch
+        // ka natija bhi tab nahi lagega (peedhi jaanch).
+        var fetchGeneration = 0
         val modelsNote = TextView(this).apply {
             textSize = 13f
             setTextColor(Theme.textMuted)
             setPadding(0, 12, 0, 8)
         }
+        urlField.addTextChangedListener(
+            object : android.text.TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?, start: Int,
+                    count: Int, after: Int
+                ) {
+                }
+
+                override fun onTextChanged(
+                    s: CharSequence?, start: Int,
+                    before: Int, count: Int
+                ) {
+                }
+
+                override fun afterTextChanged(
+                    s: android.text.Editable?
+                ) {
+                    fetchGeneration++
+                    fetchedModels = emptyList()
+                    fetchedIndex = -1
+                    modelsNote.text = ""
+                }
+            }
+        )
         val modelsButton = Button(this).apply {
             text = "FETCH SERVER MODELS"
             setTextColor(Theme.textPrimary)
@@ -454,9 +521,15 @@ class SettingsActivity : Activity() {
                         " (tap = next, remember to SAVE)"
                     return@setOnClickListener
                 }
+                // Load hote hue dohra tap dusri fetch nahi
+                // chalayega (dono ka natija takrata tha).
+                if (fetchingModels) return@setOnClickListener
+                fetchingModels = true
+                val generation = fetchGeneration
                 modelsNote.text = "Loading models… (SAVE first if you changed URL/key; " +
                     "the server may take a minute to wake)"
                 Thread {
+                    var fetchedList: List<String> = emptyList()
                     val outcome = try {
                         val (list, chosen) =
                             kotlinx.coroutines.runBlocking {
@@ -465,7 +538,7 @@ class SettingsActivity : Activity() {
                         if (list.isEmpty()) {
                             "The server listed no models."
                         } else {
-                            fetchedModels = list
+                            fetchedList = list
                             "${list.size} models on the server. " +
                                 if (chosen in list) {
                                     "Chosen model '$chosen' is in the list. "
@@ -479,8 +552,13 @@ class SettingsActivity : Activity() {
                         "Could not load models: ${error.message}"
                     }
                     runOnUiThread {
+                        fetchingModels = false
                         try {
-                            modelsNote.text = outcome
+                            if (generation == fetchGeneration) {
+                                fetchedModels = fetchedList
+                                fetchedIndex = -1
+                                modelsNote.text = outcome
+                            }
                         } catch (ignored: Throwable) {
                         }
                     }
@@ -659,6 +737,11 @@ class SettingsActivity : Activity() {
         // key nahi, Google account login se Gemini.
         // Stored key/provider ko haath nahi lagta; login
         // pura ho tabhi provider login wala banta hai.
+        // Logout button hamesha banta hai, login na ho toh
+        // chhupa: pehle login isi screen par pura karne ke
+        // baad logout ka raasta screen dobara khole bina
+        // milta hi nahi tha.
+        lateinit var googleLogoutButton: Button
         val googleLoginButton = Button(this).apply {
             text = if (settings.isGoogleLoggedIn()) {
                 "Google login laga hai — phir login karo"
@@ -688,6 +771,25 @@ class SettingsActivity : Activity() {
                                 if (ok) {
                                     text = "Google login laga hai " +
                                         "— phir login karo"
+                                    // Login ne stored pata/model/
+                                    // prakar badal diye hain —
+                                    // dabbe bhi wahi dikhayein,
+                                    // warna agla Save purane
+                                    // dabbon se login wala
+                                    // provider palat deta tha.
+                                    urlField.setText(
+                                        settings.providerUrl
+                                    )
+                                    modelField.setText(settings.model)
+                                    chosenKindId =
+                                        settings.providerKindId
+                                    kindButton.text = kindLabel()
+                                    googleLogoutButton.visibility =
+                                        View.VISIBLE
+                                    try {
+                                        summaryRefresh?.invoke()
+                                    } catch (ignored: Throwable) {
+                                    }
                                 }
                             }
                     // Login pehle se chal raha ho toh
@@ -707,45 +809,55 @@ class SettingsActivity : Activity() {
             }
         }
         mainBox.addView(googleLoginButton)
-        if (settings.isGoogleLoggedIn()) {
-            val googleLogoutButton = Button(this).apply {
-                text = "Logout Google"
-                isAllCaps = false
-                textSize = 16f
-                setTextColor(Theme.textPrimary)
-                background =
-                    Theme.rounded(Theme.surface, dpF(14f))
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(12) }
-                setOnClickListener {
-                    try {
-                        // Chal raha login pehle roko, warna
-                        // woh logout ke baad khud save hokar
-                        // login wapas laga dega.
-                        com.radhe.assistant.providers
-                            .GoogleLogin.cancelLogin()
-                        val cleared = settings.clearGoogleLogin()
-                        com.radhe.assistant.providers
-                            .GoogleLogin.clearCaches()
-                        if (cleared) {
-                            visibility = View.GONE
-                            googleLoginButton.text =
-                                "Login with Google"
-                            Toast.makeText(
-                                this@SettingsActivity,
-                                "Google logout ho gaya",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    } catch (ignored: Throwable) {
+        googleLogoutButton = Button(this).apply {
+            text = "Logout Google"
+            visibility = if (settings.isGoogleLoggedIn()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background =
+                Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                try {
+                    // Chal raha login pehle roko, warna
+                    // woh logout ke baad khud save hokar
+                    // login wapas laga dega.
+                    com.radhe.assistant.providers
+                        .GoogleLogin.cancelLogin()
+                    val cleared = settings.clearGoogleLogin()
+                    com.radhe.assistant.providers
+                        .GoogleLogin.clearCaches()
+                    if (cleared) {
+                        visibility = View.GONE
+                        googleLoginButton.text =
+                            "Login with Google"
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Google logout ho gaya",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Google logout nahi hua — " +
+                                "phir try karo",
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
+                } catch (ignored: Throwable) {
                 }
             }
-            mainBox.addView(googleLogoutButton)
         }
+        mainBox.addView(googleLogoutButton)
 
 
         // Telegram darwaza (Phase 6): BotFather se bot banao, token
@@ -1159,6 +1271,15 @@ class SettingsActivity : Activity() {
             label("Screen control (never runs without permission)")
         )
         advancedBox.addView(screenButton)
+        // Accessibility settings se wapas aane par asal
+        // haalat dikhe — pehle button purana hi rehta tha.
+        screenButtonRefresh = {
+            screenButton.text = if (ScreenControlService.isRunning) {
+                "Screen control: ON"
+            } else {
+                "Turn on screen control (Accessibility)"
+            }
+        }
 
         // Jenna bridge (jenna-bridge mailbox) + cloud worker.
         // Token/secret tijori me; khaali save purana nahi mitata.
@@ -1209,6 +1330,46 @@ class SettingsActivity : Activity() {
         }
         column.addView(note)
 
+        // Screen khulte samay ki haalat. Save sirf wahi
+        // likhega jo user ne is screen par badla hai —
+        // peeche badli stored choice (Google login ka
+        // provider, Jenna page se voice) purane dabbon se
+        // palat nahi jayegi. Rahasya dabbe khaali shuru
+        // hote hain, unka khaali=purana niyam setter me hai.
+        val initialUrl = urlField.text?.toString().orEmpty()
+        val initialModel = modelField.text?.toString().orEmpty()
+        val initialKindId = chosenKindId
+        val initialAuxModel =
+            auxModelField.text?.toString().orEmpty()
+        val initialMoa = moaField.text?.toString().orEmpty()
+        val initialImageModel =
+            imageModelField.text?.toString().orEmpty()
+        val initialTranscriptionModel =
+            transcriptionModelField.text?.toString().orEmpty()
+        val initialVideoModel =
+            videoModelField.text?.toString().orEmpty()
+        val initialPersona =
+            personaField.text?.toString().orEmpty()
+        val initialDiscordChannel =
+            discordChannelField.text?.toString().orEmpty()
+        val initialSlackChannel =
+            slackChannelField.text?.toString().orEmpty()
+        val initialWhatsappPhoneId =
+            whatsappPhoneIdField.text?.toString().orEmpty()
+        val initialWhatsappOwner =
+            whatsappOwnerField.text?.toString().orEmpty()
+        val initialBridgeRepo =
+            bridgeRepoField.text?.toString().orEmpty()
+        val initialCloudUrl =
+            cloudUrlField.text?.toString().orEmpty()
+        val initialWakePhrase =
+            wakePhraseField.text?.toString().orEmpty()
+        val initialWakeOn = wakeOn
+        val initialVoiceOn = voiceOn
+        val initialReviewOn = reviewOn
+        val initialApprovalOnce = approvalOnce
+        val initialSkinIndex = skinIndex
+
         val saveButton = Button(this).apply {
             text = "Save"
             isAllCaps = false
@@ -1218,6 +1379,17 @@ class SettingsActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 try {
+                    // Sirf badla dabba likho (upar snapshot
+                    // wala niyam).
+                    fun saveIfChanged(
+                        field: EditText,
+                        initial: String,
+                        write: (String) -> Unit
+                    ) {
+                        val now =
+                            field.text?.toString().orEmpty()
+                        if (now != initial) write(now)
+                    }
                     // Pata/model/prakar/key ek hi taale me
                     // ek saath (saveProviderProfile). Pehle
                     // key pehle tijori me jaati thi aur
@@ -1228,12 +1400,40 @@ class SettingsActivity : Activity() {
                     // nahi badalta aur "Saved" ka jhooth
                     // bhi nahi. Khaali key dabba = purani
                     // key waisi hi.
-                    if (!settings.saveProviderProfile(
-                            url = urlField.text?.toString().orEmpty(),
+                    // Na badla hissa null = stored waisa hi
+                    // (saveProviderProfile ka niyam) — sirf
+                    // prakar badla ho toh purana pata/model
+                    // peeche badli choice ko nahi kuchlega.
+                    val urlNow =
+                        urlField.text?.toString().orEmpty()
+                    val modelNow =
+                        modelField.text?.toString().orEmpty()
+                    val keyNow =
+                        keyField.text?.toString().orEmpty()
+                    val providerChanged = urlNow != initialUrl ||
+                        modelNow != initialModel ||
+                        chosenKindId != initialKindId ||
+                        keyNow.isNotBlank()
+                    if (providerChanged &&
+                        !settings.saveProviderProfile(
+                            url = if (urlNow != initialUrl) {
+                                urlNow
+                            } else {
+                                null
+                            },
                             modelName =
-                                modelField.text?.toString().orEmpty(),
-                            kindId = chosenKindId,
-                            key = keyField.text?.toString().orEmpty()
+                                if (modelNow != initialModel) {
+                                    modelNow
+                                } else {
+                                    null
+                                },
+                            kindId =
+                                if (chosenKindId != initialKindId) {
+                                    chosenKindId
+                                } else {
+                                    null
+                                },
+                            key = keyNow
                         )
                     ) {
                         Toast.makeText(
@@ -1245,16 +1445,25 @@ class SettingsActivity : Activity() {
                         ).show()
                         return@setOnClickListener
                     }
-                    settings.auxModel = auxModelField.text?.toString().orEmpty()
-                    settings.moaModels = moaField.text?.toString().orEmpty()
-                    settings.imageModel =
-                        imageModelField.text?.toString().orEmpty()
-                    settings.transcriptionModel =
-                        transcriptionModelField.text?.toString().orEmpty()
-                    settings.videoModel =
-                        videoModelField.text?.toString().orEmpty()
-                    settings.personaInstruction =
-                        personaField.text?.toString().orEmpty()
+                    saveIfChanged(auxModelField, initialAuxModel) {
+                        settings.auxModel = it
+                    }
+                    saveIfChanged(moaField, initialMoa) {
+                        settings.moaModels = it
+                    }
+                    saveIfChanged(imageModelField, initialImageModel) {
+                        settings.imageModel = it
+                    }
+                    saveIfChanged(
+                        transcriptionModelField,
+                        initialTranscriptionModel
+                    ) { settings.transcriptionModel = it }
+                    saveIfChanged(videoModelField, initialVideoModel) {
+                        settings.videoModel = it
+                    }
+                    saveIfChanged(personaField, initialPersona) {
+                        settings.personaInstruction = it
+                    }
                     // Asal key/pata/model/prakar upar ek
                     // saath pakke ho chuke hain.
                     settings.backupApiKey = backupKeyField.text?.toString().orEmpty()
@@ -1262,37 +1471,57 @@ class SettingsActivity : Activity() {
                         telegramField.text?.toString().orEmpty()
                     settings.discordBotToken =
                         discordField.text?.toString().orEmpty()
-                    settings.discordChannelId =
-                        discordChannelField.text?.toString().orEmpty()
+                    saveIfChanged(
+                        discordChannelField, initialDiscordChannel
+                    ) { settings.discordChannelId = it }
                     settings.slackBotToken =
                         slackField.text?.toString().orEmpty()
-                    settings.slackChannelId =
-                        slackChannelField.text?.toString().orEmpty()
+                    saveIfChanged(
+                        slackChannelField, initialSlackChannel
+                    ) { settings.slackChannelId = it }
                     settings.whatsappToken =
                         whatsappField.text?.toString().orEmpty()
-                    settings.whatsappPhoneNumberId =
-                        whatsappPhoneIdField.text?.toString().orEmpty()
-                    settings.whatsappOwnerNumber =
-                        whatsappOwnerField.text?.toString().orEmpty()
+                    saveIfChanged(
+                        whatsappPhoneIdField, initialWhatsappPhoneId
+                    ) { settings.whatsappPhoneNumberId = it }
+                    saveIfChanged(
+                        whatsappOwnerField, initialWhatsappOwner
+                    ) { settings.whatsappOwnerNumber = it }
                     settings.whatsappAppSecret =
                         whatsappSecretField.text?.toString().orEmpty()
-                    settings.bridgeRepo =
-                        bridgeRepoField.text?.toString().orEmpty()
+                    saveIfChanged(bridgeRepoField, initialBridgeRepo) {
+                        settings.bridgeRepo = it
+                    }
                     settings.bridgeToken =
                         bridgeTokenField.text?.toString().orEmpty()
                     settings.bridgeSecret =
                         bridgeSecretField.text?.toString().orEmpty()
-                    settings.cloudWorkerUrl =
-                        cloudUrlField.text?.toString().orEmpty()
-                    settings.wakeWordEnabled = wakeOn
-                    settings.wakePhrase =
-                        wakePhraseField.text?.toString().orEmpty()
-                    settings.voiceReply = voiceOn
-                    settings.backgroundReview = reviewOn
-                    settings.approvalOncePerSession = approvalOnce
+                    saveIfChanged(cloudUrlField, initialCloudUrl) {
+                        settings.cloudWorkerUrl = it
+                    }
+                    if (wakeOn != initialWakeOn) {
+                        settings.wakeWordEnabled = wakeOn
+                    }
+                    saveIfChanged(wakePhraseField, initialWakePhrase) {
+                        settings.wakePhrase = it
+                    }
+                    if (voiceOn != initialVoiceOn) {
+                        settings.voiceReply = voiceOn
+                    }
+                    if (reviewOn != initialReviewOn) {
+                        settings.backgroundReview = reviewOn
+                    }
+                    if (approvalOnce != initialApprovalOnce) {
+                        settings.approvalOncePerSession = approvalOnce
+                    }
+                    // Gate hamesha stored haalat se, purane
+                    // toggle snapshot se nahi.
                     com.radhe.assistant.tools.ApprovalGate
-                        .oncePerSession = approvalOnce
-                    settings.skinId = Theme.skins[skinIndex].id
+                        .oncePerSession =
+                        settings.approvalOncePerSession
+                    if (skinIndex != initialSkinIndex) {
+                        settings.skinId = Theme.skins[skinIndex].id
+                    }
                     Theme.apply(settings.skinId)
                     WakeWordEngine.refresh(this@SettingsActivity)
                     // Service ko bhi jagao taaki mic type

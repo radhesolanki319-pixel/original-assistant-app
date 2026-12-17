@@ -51,9 +51,17 @@ class ApprovalUi(private val activity: Activity) {
     private val askHandler:
         suspend (String, List<String>, Boolean) -> String? =
         { question, options, multi ->
-            val chat = activity as? ChatActivity
-            if (chat != null) {
-                chat.showAskCard(question, options, multi)
+            // Chat wala raasta bhi wahi jaanch: kataar me
+            // atka sawaal screen peeche jaane / tala lagne
+            // ke baad card bankar na khule (dabbe wale
+            // raaste me yeh jaanch pehle se thi, yaha nahi).
+            if (!attached || AppLock.isLocked(activity) ||
+                activity.isFinishing || activity.isDestroyed
+            ) {
+                null
+            } else if (activity is ChatActivity) {
+                (activity as ChatActivity)
+                    .showAskCard(question, options, multi)
             } else {
                 askChoice(question, options, multi)
             }

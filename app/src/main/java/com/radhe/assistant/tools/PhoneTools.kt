@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,7 +25,7 @@ private fun launch(context: Context, intent: Intent): String = try {
     ""
 } catch (error: Throwable) {
     "Phone par yeh screen nahi khuli: " +
-        PromptFence.strip(error.message ?: error.javaClass.simpleName)
+        PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
 }
 
 class SetAlarmTool(private val context: Context) : Tool {

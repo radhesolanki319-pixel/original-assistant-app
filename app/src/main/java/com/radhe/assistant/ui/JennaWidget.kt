@@ -42,8 +42,12 @@ class JennaWidget : AppWidgetProvider() {
                 val settingsIntent = Intent(
                     context, SettingsActivity::class.java
                 ).apply {
+                    // SINGLE_TOP bina, standard Settings par
+                    // CLEAR_TOP purani copy (unsaved badlav
+                    // samet) mita kar nayi bana deta tha.
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
                 }
                 views.setOnClickPendingIntent(
                     resId("widget_new", "id"),

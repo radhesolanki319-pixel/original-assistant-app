@@ -237,9 +237,12 @@ class ImageGenerateTool(
                     file = File(dir, "img-$stamp-${suffix++}.$ext")
                 }
                 // Ruka turn kharcha lagi tasveer bhi file
-                // bankar nahi chhodega.
-                currentCoroutineContext().ensureActive()
+                // bankar nahi chhodega. ensureActive bhi
+                // usi jaal me — pehle woh try ke bahar tha
+                // aur cancel par khaali file peeche reh
+                // jati thi.
                 try {
+                    currentCoroutineContext().ensureActive()
                     file.writeBytes(bytes)
                 } catch (error: Throwable) {
                     try { file.delete() } catch (ignored: Throwable) { }
@@ -442,7 +445,14 @@ class ShowImageTool(private val context: Context) : Tool {
             if (raw.isEmpty() || raw.length > 300) {
                 return@withContext "Tasveer nahi mili."
             }
-            val dir = File(context.filesDir, "workspace/images")
+            // Folder link ho toh bahar ki tasveer sirf
+            // naam ki haan par khul jati thi (canonical
+            // jaanch link ke paar ke pate se milti thi) —
+            // banana wala hi jaal yaha bhi.
+            val dir = checkedWorkspaceSubdir(
+                File(context.filesDir, "workspace"), "images"
+            ) ?: return@withContext "Tasveer nahi mili: " +
+                PromptFence.strip(raw)
             val file = try {
                 File(dir, raw).canonicalFile
             } catch (ignored: Throwable) {

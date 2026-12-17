@@ -36,7 +36,6 @@ class JobsActivity : Activity() {
 
     private lateinit var listBox: LinearLayout
     private lateinit var statusView: TextView
-    private var jaanchChalRahi = false
     private var engineView: TextView? = null
 
     override fun onResume() {
@@ -47,7 +46,10 @@ class JobsActivity : Activity() {
         if (::listBox.isInitialized) refresh()
         // Engine haal (khaas kar wake word) purana snapshot
         // na rahe — wapas aane par taaza banao.
-        engineView?.let { it.text = engineText() }
+        try {
+            engineView?.let { it.text = engineText() }
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onPause() {
@@ -89,10 +91,11 @@ class JobsActivity : Activity() {
         scroller.addView(listBox)
         root.addView(scroller)
 
-        val titleInput = input("Kaam ka naam")
-        val promptInput = input("Kya karna hai (prompt)")
-        val delayInput = input("Kitne minute baad (jaise 60)")
-        val intervalInput = input("Dohrana: har kitne minute (0 = ek baar)")
+        val titleInput = input("Kaam ka naam", 910_101)
+        val promptInput = input("Kya karna hai (prompt)", 910_102)
+        val delayInput = input("Kitne minute baad (jaise 60)", 910_103)
+        val intervalInput =
+            input("Dohrana: har kitne minute (0 = ek baar)", 910_104)
         root.addView(titleInput)
         root.addView(promptInput)
         root.addView(delayInput)
@@ -216,6 +219,13 @@ class JobsActivity : Activity() {
         })
 
         val jaanchView = TextView(this).apply {
+            // Ghumane par screen dobara banti hai: chal rahi
+            // jaanch / aakhri report wahi dikhe, khaali nahi.
+            text = if (jaanchChalRahi) {
+                "Jaanch chal rahi hai…"
+            } else {
+                jaanchReport
+            }
             textSize = 13f
             setTextColor(Theme.textPrimary)
             setPadding(0, 12, 0, 12)
@@ -226,7 +236,10 @@ class JobsActivity : Activity() {
             background = Theme.rounded(Theme.surface, 20f)
             setOnClickListener {
                 // Baar-baar dabane se kai jaanch thread ek saath
-                // nahi chalenge.
+                // nahi chalenge. Jhanda process-wide hai:
+                // pehle sirf is screen ka tha, ghumane par nayi
+                // screen dusri jaanch chala deti thi jab pehli
+                // peeche chal rahi hoti thi.
                 if (jaanchChalRahi) return@setOnClickListener
                 jaanchChalRahi = true
                 jaanchView.text = "Jaanch chal rahi hai…"
@@ -241,7 +254,14 @@ class JobsActivity : Activity() {
                             CrashRecorder.cleanMessage(error.message)
                                 .ifBlank { error.javaClass.simpleName }
                     }
+                    // Report pehle process me rakho: yeh screen
+                    // ghumane se mar chuki ho toh bhi nayi
+                    // screen use dikha payegi.
+                    jaanchReport = report
                     runOnUiThread {
+                        // Jhanda yahi band ho: pehle band karne
+                        // par nayi jaanch ka "chal rahi" text
+                        // is purani report se upar likh jata tha.
                         jaanchChalRahi = false
                         try {
                             jaanchView.text = report
@@ -287,17 +307,22 @@ class JobsActivity : Activity() {
                 "Model: ${app.settings.model.ifBlank { "(set nahi)" }}"
     }
 
-    private fun input(hintText: String): EditText = EditText(this).apply {
-        hint = hintText
-        setHintTextColor(Theme.textMuted)
-        setTextColor(Theme.textPrimary)
-        background = Theme.rounded(Theme.surface, 20f)
-        setPadding(28, 20, 28, 20)
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 10 }
-    }
+    private fun input(hintText: String, viewId: Int): EditText =
+        EditText(this).apply {
+            // Pakki id: bina id ke ghumane (rotation) par
+            // likha hua mit jata tha — is screen par
+            // configChanges nahi hai.
+            id = viewId
+            hint = hintText
+            setHintTextColor(Theme.textMuted)
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(28, 20, 28, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 10 }
+        }
 
     private fun refresh() {
         try {
@@ -463,5 +488,12 @@ class JobsActivity : Activity() {
         } catch (error: Throwable) {
             CrashRecorder.record(this, "JobsActivity.refresh", error)
         }
+    }
+
+    private companion object {
+        // Jaanch ki haalat screen se badi hai (rotation par
+        // screen dobara banti hai, thread nahi rukta).
+        @Volatile var jaanchChalRahi = false
+        @Volatile var jaanchReport = ""
     }
 }

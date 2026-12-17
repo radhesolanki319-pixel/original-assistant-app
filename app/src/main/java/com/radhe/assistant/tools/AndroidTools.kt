@@ -11,6 +11,7 @@ import android.os.Build
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +58,7 @@ class DeviceInfoTool(private val context: Context) : Tool {
                 append("Samay: ").append(now)
             }
         } catch (error: Throwable) {
-            "Phone jaankari nahi mili: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+            "Phone jaankari nahi mili: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }
     }
 }
@@ -116,7 +117,7 @@ class OpenUrlTool(private val context: Context) : Tool {
             context.startActivity(intent)
             "Link khol diya: ${PromptFence.strip(url)}"
         } catch (error: Throwable) {
-            "Link nahi khula: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+            "Link nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }
     }
 }
@@ -238,7 +239,7 @@ class OpenAppTool(private val context: Context) : Tool {
         val resolved = try {
             resolveApp(wanted)
         } catch (error: Throwable) {
-            return "App nahi khula: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+            return "App nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }
         return openResolved(wanted, resolved)
     }
@@ -260,7 +261,7 @@ class OpenAppTool(private val context: Context) : Tool {
             // Label laga-hua app deta hai — nishan saaf.
             "App khol diya: ${PromptFence.strip(label)}"
         } catch (error: Throwable) {
-            "App nahi khula: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+            "App nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }
     }
 }
@@ -342,7 +343,7 @@ class ClipboardTool(private val context: Context) : Tool {
                     PromptFence.strip(action)
             }
         } catch (error: Throwable) {
-            "Clipboard kaam fail: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+            "Clipboard kaam fail: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }
     }
 

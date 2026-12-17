@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -171,6 +172,23 @@ class JennaActivity : Activity() {
         val attachmentText: String?
     )
     @Volatile private var pendingHeldSend: HeldSend? = null
+    // Attach bulbula/note paint tala laga ho ya page
+    // taiyaar na ho toh yahi atka rahega. Pehle encode
+    // khatm hote hi paint seedha DOM me jata tha: tala
+    // ke peeche photo+ sawaal scrub ke baad paint ho
+    // jata, aur process-death se wapas aane par page
+    // taiyaar na ho toh bulbula chup-chaap kho jata.
+    @Volatile private var pendingAttachPaint:
+        Pair<String, String>? = null
+    // Picker/camera ek hi baar khulega: dohra tap do
+    // picker khol deta tha, pehla natija sawaal kha
+    // jata aur dusra bina sawaal dusra turn chalata.
+    @Volatile private var attachInFlight = false
+    // Screen-vision maang ek hi baar: dohra "screen
+    // dekho" do consent/frame-intezaar khade kar deta
+    // tha, dusra intezaar bina sawaal wala nakli turn
+    // chalakar asal turn kaat deta tha.
+    @Volatile private var screenInFlight = false
     // Apne turn ke DB bulbule jo screen par pehle se paint
     // hain. Nishan (lastPaintedMessageId) akela inhe
     // peeche wale bulbulo se alag nahi kar sakta — beech
@@ -660,6 +678,7 @@ class JennaActivity : Activity() {
                 } else if (pageAtStart == pageGeneration.get()) {
                     historySettled = true
                 }
+                deliverPendingAttachPaint()
                 deliverWakeCommand()
                 deliverDraft()
                 deliverWakeDroppedNote()
@@ -715,7 +734,15 @@ class JennaActivity : Activity() {
                     if (draftInFlightPage == page) {
                         draftInFlightPage = -1L
                     }
-                    if (ok && pendingDraft == draft) {
+                    // Ack aate-aate tala lag gaya ho toh
+                    // draft DOM scrub me mit chuka hoga —
+                    // pending saaf karne se woh hamesha ke
+                    // liye kho jata. Purane page ka ack naye
+                    // page ki paint ka saboot bhi nahi hai.
+                    if (ok && pendingDraft == draft &&
+                        page == pageGeneration.get() &&
+                        !AppLock.isLocked(this@JennaActivity)
+                    ) {
                         pendingDraft = null
                     }
                     // Beech me naya draft aa gaya ho toh woh
@@ -747,8 +774,15 @@ class JennaActivity : Activity() {
                     }
                     // Ack par note mit ti nahi: tala lagne
                     // par DOM scrub hota hai aur note PIN
-                    // khulne par phir paint hoti hai.
-                    if (ok && pendingCrashNote == note) {
+                    // khulne par phir paint hoti hai. Ack
+                    // tala lagne ke baad aaye toh delivered
+                    // kehna jhooth hoga — scrub use mita
+                    // chuka hai. Purane page ka ack bhi
+                    // naye page ka saboot nahi.
+                    if (ok && pendingCrashNote == note &&
+                        page == pageGeneration.get() &&
+                        !AppLock.isLocked(this@JennaActivity)
+                    ) {
                         crashNoteDelivered = true
                     }
                 }
@@ -1037,6 +1071,14 @@ class JennaActivity : Activity() {
             if (!text.isNullOrBlank()) {
                 pendingScreenText = text.trim().take(8_000)
             }
+            // Ek maang pehle se consent/frame ke intezaar
+            // me hai toh dusri wahi sawaal taaza karke
+            // ruk jayegi — dusra consent dabba ya dusra
+            // frame-intezaar nahi khada hoga.
+            synchronized(this) {
+                if (screenInFlight) return
+                screenInFlight = true
+            }
             if (ScreenVision.running) {
                 sendWithScreenFrame(
                     System.currentTimeMillis() + 3_000L
@@ -1052,6 +1094,7 @@ class JennaActivity : Activity() {
             )
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ScreenVision.request", error)
+            screenInFlight = false
             pendingScreenText = null
             jsCall(
                 "__jennaDone",
@@ -1065,6 +1108,7 @@ class JennaActivity : Activity() {
     private fun handleScreenConsent(resultCode: Int, data: Intent?) {
         try {
             if (resultCode != RESULT_OK || data == null) {
+                screenInFlight = false
                 pendingScreenText = null
                 jsCall(
                     "__jennaDone",
@@ -1085,6 +1129,7 @@ class JennaActivity : Activity() {
             )
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ScreenVision.consent", error)
+            screenInFlight = false
             pendingScreenText = null
             jsCall(
                 "__jennaDone",
@@ -1103,6 +1148,14 @@ class JennaActivity : Activity() {
      * model andaze se screen bata sakta tha.
      */
     private fun sendWithScreenFrame(deadlineMs: Long = 0L) {
+        // Screen mar chuki ho toh atka intezaar wahi
+        // rukega — mari screen se send/awaaz-band jaisi
+        // side-effect nayi screen par nahi lagegi.
+        if (isFinishing || isDestroyed) {
+            screenInFlight = false
+            pendingScreenText = null
+            return
+        }
         val frame = ScreenVision.latestFrame()
         if (frame == null &&
             System.currentTimeMillis() < deadlineMs
@@ -1116,6 +1169,7 @@ class JennaActivity : Activity() {
         val text = pendingScreenText
             ?: "Meri screen dekho, kya dikh raha hai?"
         pendingScreenText = null
+        screenInFlight = false
         // Reel/BGMI par boli saath-baithe wali ho, report
         // wali nahi — model ko saaf ishara yahi se jata hai.
         val lower = text.lowercase()
@@ -1190,7 +1244,13 @@ class JennaActivity : Activity() {
                     if (wakeInFlightPage == page) {
                         wakeInFlightPage = -1L
                     }
-                    if (ok && pendingWakeCommand == command) {
+                    // Purane page ka ack naye page par
+                    // dobara bheje gaye command ko saaf
+                    // nahi karega — nayi paint fail ho
+                    // toh command kho jata.
+                    if (ok && pendingWakeCommand == command &&
+                        page == pageGeneration.get()
+                    ) {
                         pendingWakeCommand = null
                     }
                     again = ok && pendingWakeCommand != null
@@ -1358,6 +1418,10 @@ class JennaActivity : Activity() {
                 if (resumed) {
                     try { approvalUi.attach() }
                     catch (ignored: Throwable) {}
+                    askNotificationPermissionOnce()
+                    // Attach bulbula pehle, phir atka send —
+                    // warna jawab bina sawaal-bulbule aata.
+                    deliverPendingAttachPaint()
                     deliverHeldSend()
                     deliverPendingActivityResults()
                     // Tala ke peeche history paint nahi hui
@@ -1418,6 +1482,11 @@ class JennaActivity : Activity() {
                 pendingListen = false
                 wakeInFlightPage = -1L
                 noteInFlightPage = -1L
+                // Draft ka inFlight bhi peeche karo —
+                // ack kabhi na aaye toh PIN khulne par
+                // deliverDraft isi page par atka rehta
+                // aur draft kabhi composer me nahi aata.
+                draftInFlightPage = -1L
             }
             // __jennaRelock chat DOM scrub karta hai;
             // history/crash note PIN khulne par phir
@@ -1440,6 +1509,8 @@ class JennaActivity : Activity() {
         // toh woh chup-chaap pending hi reh jati thi.
         // History abhi paint na hui ho toh pehle wahi;
         // uska finally baaki sahi kram me bhejega.
+        askNotificationPermissionOnce()
+        deliverPendingAttachPaint()
         deliverHeldSend()
         deliverPendingActivityResults()
         if (pageReady && !historyDelivered) {
@@ -1504,6 +1575,12 @@ class JennaActivity : Activity() {
 
     override fun onDestroy() {
         resumed = false
+        // Poll runnable mari screen ko 15 second tak
+        // pakde na rahe.
+        try {
+            window.decorView.removeCallbacks(chatSyncPoll)
+        } catch (ignored: Throwable) {
+        }
         if (micInFlight) {
             micInFlight = false
             WakeWordEngine.resume(
@@ -1558,10 +1635,29 @@ class JennaActivity : Activity() {
             ) return
             val prefs = getSharedPreferences("ui_flags", MODE_PRIVATE)
             if (prefs.getBoolean("notif_asked", false)) return
-            prefs.edit().putBoolean("notif_asked", true).apply()
             window.decorView.postDelayed({
                 try {
-                    if (!isFinishing && !isDestroyed) {
+                    // "Poochh liya" nishan asal maang ke
+                    // saath hi lagega. Pehle nishan pehle
+                    // lag jata tha: 1.2 second me app
+                    // peeche chala jaye/process mare toh
+                    // dabba kabhi dikhta hi nahi tha, par
+                    // nishan ki wajah se phir kabhi
+                    // poochha bhi nahi jata tha. Peeche/
+                    // tala laga ho toh abhi nahi — wapas
+                    // aane par onResume phir koshish karega.
+                    if (!isFinishing && !isDestroyed && resumed &&
+                        !AppLock.isLocked(this@JennaActivity) &&
+                        !prefs.getBoolean("notif_asked", false) &&
+                        checkSelfPermission(
+                            android.Manifest.permission
+                                .POST_NOTIFICATIONS
+                        ) != android.content.pm.PackageManager
+                            .PERMISSION_GRANTED
+                    ) {
+                        prefs.edit()
+                            .putBoolean("notif_asked", true)
+                            .apply()
                         requestPermissions(
                             arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
                             41
@@ -1742,6 +1838,20 @@ class JennaActivity : Activity() {
                 turnJob
             }
             var cleared = false
+            // Kaam alag scope me: 5-second seema sirf
+            // jawab ka intezaar rokti hai, peeche chalta
+            // blocking delete nahi. Pehle seema par flag
+            // saaf hokar held send chala jata tha aur
+            // delete uske baad pura hokar naye message
+            // ki kataar bhi mita sakta tha.
+            val deleteStarted =
+                java.util.concurrent.atomic.AtomicBoolean(false)
+            val abandoned =
+                java.util.concurrent.atomic.AtomicBoolean(false)
+            val workOk =
+                java.util.concurrent.atomic.AtomicBoolean(false)
+            var work: kotlinx.coroutines.Deferred<Boolean>? =
+                null
             try {
                 try { VoiceEngine.stop() } catch (ignored: Throwable) {}
                 val app = AssistantApp.from(this@JennaActivity)
@@ -1752,31 +1862,79 @@ class JennaActivity : Activity() {
                 // Join+delete ek hi 5-second seema me: join
                 // pura na ho toh delete hoga hi nahi aur
                 // imaandar false jayega.
-                cleared = runBlocking {
-                    withTimeoutOrNull(5_000) {
-                        job?.cancelAndJoin()
-                        withContext(Dispatchers.IO) {
-                            app.sessions.clearCurrentChat()
+                val started = CoroutineScope(
+                    SupervisorJob() + Dispatchers.IO
+                ).async {
+                    job?.cancelAndJoin()
+                    val go = synchronized(this@JennaActivity) {
+                        if (abandoned.get()) {
+                            false
+                        } else {
+                            deleteStarted.set(true)
+                            true
                         }
                     }
+                    if (!go) {
+                        false
+                    } else {
+                        val ok = app.sessions.clearCurrentChat()
+                        workOk.set(ok)
+                        ok
+                    }
+                }
+                work = started
+                cleared = runBlocking {
+                    withTimeoutOrNull(5_000) { started.await() }
                 } ?: false
             } catch (ignored: Throwable) {
                 cleared = false
             } finally {
+                val pending = work
+                var deliverNow = false
                 synchronized(this@JennaActivity) {
-                    clearChatInFlight = false
-                    // Join pura hua ho tabhi purana job
-                    // chhodo: seema par atka job agli clear
-                    // koshish me phir join hoga, warna uska
-                    // aadha jawab delete ke baad jud sakta tha.
-                    if (cleared && turnJob === job) {
-                        turnJob = null
+                    if (pending == null || pending.isCompleted ||
+                        !deleteStarted.get()
+                    ) {
+                        // Delete shuru hi nahi hua (join par
+                        // seema) toh use chhod do — baad me
+                        // pura hokar naya message nahi
+                        // mitayega.
+                        abandoned.set(true)
+                        clearChatInFlight = false
+                        // Join pura hua ho tabhi purana job
+                        // chhodo: seema par atka job agli
+                        // clear koshish me phir join hoga,
+                        // warna uska aadha jawab delete ke
+                        // baad jud sakta tha.
+                        if (cleared && turnJob === job) {
+                            turnJob = null
+                        }
+                        deliverNow = true
                     }
                 }
-                // Clear ke beech held hua send ab jayega;
-                // tala laga ho toh deliverHeldSend use
-                // waisa hi held rakhega.
-                try { deliverHeldSend() } catch (ignored: Throwable) {}
+                if (deliverNow) {
+                    // Clear ke beech held hua send ab
+                    // jayega; tala laga ho toh
+                    // deliverHeldSend use waisa hi held
+                    // rakhega.
+                    try { deliverHeldSend() }
+                    catch (ignored: Throwable) {}
+                } else if (pending != null) {
+                    // Delete chal raha hai: flag aur held
+                    // send uske pura hone par hi chhutenge.
+                    pending.invokeOnCompletion {
+                        synchronized(this@JennaActivity) {
+                            clearChatInFlight = false
+                            if (workOk.get() &&
+                                turnJob === job
+                            ) {
+                                turnJob = null
+                            }
+                        }
+                        try { deliverHeldSend() }
+                        catch (ignored: Throwable) {}
+                    }
+                }
             }
             return cleared
         }
@@ -2032,10 +2190,29 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun pickAttach(kind: String?, question: String?) {
             if (locked()) return
+            // Dohra tap dusra picker nahi kholega.
+            synchronized(this@JennaActivity) {
+                if (attachInFlight) return
+                attachInFlight = true
+            }
+            pendingAttachQuestion =
+                question?.trim()?.take(8_000)
+            // Picker khule hote hue process mar jaye toh
+            // composer wala sawaal bhi bache — pehle sirf
+            // camera raaste par prefs tha, photo/file par
+            // sawaal kho kar nakli default sawaal jata tha.
+            try {
+                getSharedPreferences("attach", MODE_PRIVATE)
+                    .edit()
+                    .putString(
+                        "attachQuestion",
+                        pendingAttachQuestion ?: ""
+                    )
+                    .apply()
+            } catch (ignored: Throwable) {
+            }
             runOnUiThread {
                 try {
-                    pendingAttachQuestion =
-                        question?.trim()?.take(8_000)
                     if (kind?.trim() == "camera") {
                         startCameraAttach()
                         return@runOnUiThread
@@ -2062,8 +2239,16 @@ class JennaActivity : Activity() {
                         }
                     )
                 } catch (ignored: Throwable) {
+                    attachInFlight = false
                     pendingAttachQuestion = null
-                    jsCallRaw(
+                    try {
+                        getSharedPreferences(
+                            "attach", MODE_PRIVATE
+                        ).edit().remove("attachQuestion")
+                            .apply()
+                    } catch (ignored2: Throwable) {
+                    }
+                    paintAttach(
                         "__jennaNote",
                         "arre, photo/file chunne wali screen " +
                             "khuli nahi \uD83D\uDE48 ek baar " +
@@ -2280,11 +2465,20 @@ class JennaActivity : Activity() {
                         val quoted = JSONObject.quote(json)
                         runOnUiThread {
                             try {
-                                web?.evaluateJavascript(
-                                    "window.__jennaFeed && " +
-                                        "window.__jennaFeed($quoted)",
-                                    null
-                                )
+                                // Taaza khabar aate-aate tala
+                                // lag gaya ho toh DOM me paint
+                                // nahi — cache me hai, khulne
+                                // par page wahi padhega.
+                                if (!AppLock.isLocked(
+                                        this@JennaActivity
+                                    )
+                                ) {
+                                    web?.evaluateJavascript(
+                                        "window.__jennaFeed && " +
+                                            "window.__jennaFeed($quoted)",
+                                        null
+                                    )
+                                }
                             } catch (ignored: Throwable) {
                             }
                         }
@@ -2333,11 +2527,20 @@ class JennaActivity : Activity() {
                         val quoted = JSONObject.quote(json)
                         runOnUiThread {
                             try {
-                                web?.evaluateJavascript(
-                                    "window.__jennaFeed && " +
-                                        "window.__jennaFeed($quoted)",
-                                    null
-                                )
+                                // Taaza khabar aate-aate tala
+                                // lag gaya ho toh DOM me paint
+                                // nahi — cache me hai, khulne
+                                // par page wahi padhega.
+                                if (!AppLock.isLocked(
+                                        this@JennaActivity
+                                    )
+                                ) {
+                                    web?.evaluateJavascript(
+                                        "window.__jennaFeed && " +
+                                            "window.__jennaFeed($quoted)",
+                                        null
+                                    )
+                                }
                             } catch (ignored: Throwable) {
                             }
                         }
@@ -2583,9 +2786,11 @@ class JennaActivity : Activity() {
                 val intent = Intent(
                     this@JennaActivity, VideoActivity::class.java
                 ).putExtra(VideoActivity.EXTRA_FILE_NAME, rel)
-                runOnUiThread {
-                    try { startActivity(intent) } catch (ignored: Throwable) {}
-                }
+                // Seedha yahi kholo: pehle UI kataar me
+                // daalkar true bol diya jata tha, khulna
+                // fail ho toh bhi page ko "khul gaya"
+                // milta tha.
+                startActivity(intent)
                 true
             } catch (ignored: Throwable) {
                 false
@@ -3038,6 +3243,34 @@ class JennaActivity : Activity() {
     }
 
     /**
+     * Attach bulbula/note: tala laga ho ya page/history
+     * taiyaar na ho toh paint atka rahega, PIN khulne/
+     * history ke baad jayega — scrub ke baad tala ke
+     * peeche paint nahi, aur taiyaar-na page me khoya
+     * bhi nahi.
+     */
+    private fun paintAttach(fn: String, text: String) {
+        if (AppLock.isLocked(this) || !pageReady ||
+            !historySettled
+        ) {
+            pendingAttachPaint = fn to text
+            return
+        }
+        jsCallRaw(fn, text)
+    }
+
+    private fun deliverPendingAttachPaint() {
+        if (AppLock.isLocked(this) || !pageReady ||
+            !historySettled
+        ) {
+            return
+        }
+        val paint = pendingAttachPaint ?: return
+        pendingAttachPaint = null
+        jsCallRaw(paint.first, paint.second)
+    }
+
+    /**
      * Camera attach: phone ki camera app khulti hai, photo
      * cache/attach me likhti hai (CaptureProvider grant),
      * wapas aate hi wahi photo-raasta jo Photos picker ka
@@ -3070,8 +3303,14 @@ class JennaActivity : Activity() {
                 )
             }
             if (intent.resolveActivity(packageManager) == null) {
+                attachInFlight = false
                 pendingAttachQuestion = null
-                jsCallRaw(
+                try {
+                    getSharedPreferences("attach", MODE_PRIVATE)
+                        .edit().remove("attachQuestion").apply()
+                } catch (ignored: Throwable) {
+                }
+                paintAttach(
                     "__jennaNote",
                     "arre, camera app mili nahi \uD83D\uDE48 " +
                         "Photos se photo chuno na"
@@ -3090,9 +3329,20 @@ class JennaActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_ATTACH_CAMERA)
         } catch (ignored: Throwable) {
+            attachInFlight = false
             pendingAttachQuestion = null
             pendingCameraName = null
-            jsCallRaw(
+            // Launch fail ho toh prefs wala purana naam/
+            // sawaal bhi saaf — warna agla natija purani
+            // file utha sakta tha.
+            try {
+                getSharedPreferences("attach", MODE_PRIVATE)
+                    .edit().remove("cameraName")
+                    .remove("cameraQuestion")
+                    .remove("attachQuestion").apply()
+            } catch (ignored2: Throwable) {
+            }
+            paintAttach(
                 "__jennaNote",
                 "arre, camera khula nahi \uD83D\uDE48 " +
                     "Photos se photo chuno na"
@@ -3107,6 +3357,7 @@ class JennaActivity : Activity() {
      * kar de toh chup, sawaal composer me rehta hai.
      */
     private fun handleCameraResult(resultCode: Int) {
+        attachInFlight = false
         val prefs = getSharedPreferences("attach", MODE_PRIVATE)
         val name = pendingCameraName
             ?: prefs.getString("cameraName", null)
@@ -3116,7 +3367,8 @@ class JennaActivity : Activity() {
         pendingCameraName = null
         pendingAttachQuestion = null
         prefs.edit().remove("cameraName")
-            .remove("cameraQuestion").apply()
+            .remove("cameraQuestion")
+            .remove("attachQuestion").apply()
         if (name.isNullOrBlank()) return
         val file = java.io.File(
             java.io.File(cacheDir, "attach"), name
@@ -3133,7 +3385,7 @@ class JennaActivity : Activity() {
                 file.delete()
             } catch (ignored: Throwable) {
             }
-            jsCallRaw(
+            paintAttach(
                 "__jennaNote",
                 "arre, photo bani nahi \uD83D\uDE48 " +
                     "ek baar phir try karo na"
@@ -3151,7 +3403,7 @@ class JennaActivity : Activity() {
                 } catch (ignored: Throwable) {
                 }
                 if (encoded == null) {
-                    jsCallRaw(
+                    paintAttach(
                         "__jennaNote",
                         "yeh photo padh nahi payi \uD83D\uDE48 " +
                             "ek baar phir try karo na"
@@ -3160,7 +3412,7 @@ class JennaActivity : Activity() {
                 }
                 val ask = question?.takeIf { it.isNotBlank() }
                     ?: "Is photo me kya hai?"
-                jsCallRaw(
+                paintAttach(
                     "__jennaAttach",
                     JSONObject()
                         .put("kind", "photo")
@@ -3177,7 +3429,7 @@ class JennaActivity : Activity() {
                 CrashRecorder.record(
                     this@JennaActivity, "JennaCamera", error
                 )
-                jsCallRaw(
+                paintAttach(
                     "__jennaNote",
                     "arre, bhejte-bhejte atak gaya " +
                         "\uD83D\uDE48 ek baar phir try karo na"
@@ -3195,12 +3447,19 @@ class JennaActivity : Activity() {
     private fun handleAttachResult(
         photo: Boolean, resultCode: Int, data: Intent?
     ) {
+        attachInFlight = false
+        // Process mar gaya ho toh sawaal prefs se wapas.
+        val prefs = getSharedPreferences("attach", MODE_PRIVATE)
         val question = pendingAttachQuestion
+            ?.takeIf { it.isNotBlank() }
+            ?: prefs.getString("attachQuestion", null)
+                ?.takeIf { it.isNotBlank() }
         pendingAttachQuestion = null
+        prefs.edit().remove("attachQuestion").apply()
         if (resultCode != RESULT_OK) return
         val uri = data?.data
         if (uri == null) {
-            jsCallRaw(
+            paintAttach(
                 "__jennaNote",
                 "arre, kuch chuna hi nahi gaya \uD83D\uDE48 " +
                     "ek baar phir try karo na"
@@ -3214,7 +3473,7 @@ class JennaActivity : Activity() {
                         encodeAttachPhoto(uri)
                     }
                     if (encoded == null) {
-                        jsCallRaw(
+                        paintAttach(
                             "__jennaNote",
                             "yeh photo padh nahi payi \uD83D\uDE48 " +
                                 "dusri photo bhej kar dekho na"
@@ -3223,7 +3482,7 @@ class JennaActivity : Activity() {
                     }
                     val ask = question?.takeIf { it.isNotBlank() }
                         ?: "Is photo me kya hai?"
-                    jsCallRaw(
+                    paintAttach(
                         "__jennaAttach",
                         JSONObject()
                             .put("kind", "photo")
@@ -3239,7 +3498,7 @@ class JennaActivity : Activity() {
                         readAttachTextFile(uri)
                     }
                     if (prepared == null) {
-                        jsCallRaw(
+                        paintAttach(
                             "__jennaNote",
                             "yeh file padh nahi payi \uD83D\uDE48 " +
                                 "PDF/photo wali file ka text yaha " +
@@ -3251,7 +3510,7 @@ class JennaActivity : Activity() {
                     }
                     val ask = question?.takeIf { it.isNotBlank() }
                         ?: "Is file me kya hai, samjhao"
-                    jsCallRaw(
+                    paintAttach(
                         "__jennaAttach",
                         JSONObject()
                             .put("kind", "file")
@@ -3272,7 +3531,7 @@ class JennaActivity : Activity() {
                 CrashRecorder.record(
                     this@JennaActivity, "JennaAttach", error
                 )
-                jsCallRaw(
+                paintAttach(
                     "__jennaNote",
                     "arre, bhejte-bhejte atak gaya " +
                         "\uD83D\uDE48 ek baar phir try karo na"
@@ -3486,6 +3745,10 @@ class JennaActivity : Activity() {
         attachmentText: String? = null
     ) {
         run {
+            // Mari screen ka atka bridge/async send nayi
+            // screen ki awaaz band ya haalat kharab nahi
+            // karega.
+            if (isDestroyed) return
             val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return
             // Aakhri jaal: tala laga ho toh send yahi atka

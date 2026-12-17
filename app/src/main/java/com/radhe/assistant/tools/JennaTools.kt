@@ -13,7 +13,11 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -179,7 +183,7 @@ class JennaTools(context: Context) {
                             )
                         )
                         .build()
-                    http.newCall(request).execute().use { response ->
+                    executeCancellable(http.newCall(request)) { response ->
                         if (response.isSuccessful) {
                             "Bhej diya. Bridge id: $id — natija " +
                                 "bridge_check se isi id par milega."
@@ -189,7 +193,10 @@ class JennaTools(context: Context) {
                                 "Settings me jaancho."
                         }
                     }
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Throwable) {
+                    currentCoroutineContext().ensureActive()
                     "Bridge par bhejna nahi hua: " +
                         PromptFence.strip(
                             BoundedRead.takeSafe(
@@ -240,7 +247,7 @@ class JennaTools(context: Context) {
                         .header("Accept", "application/vnd.github+json")
                         .get()
                         .build()
-                    http.newCall(request).execute().use { response ->
+                    executeCancellable(http.newCall(request)) { response ->
                         when {
                             response.code == 404 ->
                                 "Natija abhi nahi aaya — thodi der " +
@@ -254,7 +261,10 @@ class JennaTools(context: Context) {
                             }
                         }
                     }
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Throwable) {
+                    currentCoroutineContext().ensureActive()
                     "Natija padhna nahi hua: " +
                         PromptFence.strip(
                             BoundedRead.takeSafe(
@@ -360,8 +370,11 @@ class JennaTools(context: Context) {
                 ""
             }
             return "Cloud worker par ye command chalau?\n" +
+                // Pata poora dikhega (run 2048 tak leta
+                // hai) — pehle 500 ke peeche ka raasta
+                // bina dekhe command wahan ja sakta tha.
                 "Pata: " + base.ifBlank { "(juda nahi hai)" }
-                    .take(500) + plainHttpWarning + "\n\n" +
+                    .take(2048) + plainHttpWarning + "\n\n" +
                 command.take(MAX_CLOUD_COMMAND_CHARS) +
                 if (command.length > MAX_CLOUD_COMMAND_CHARS) {
                     "\n… (kul ${command.length} akshar, seema " +
@@ -442,7 +455,7 @@ class JennaTools(context: Context) {
                             )
                         )
                         .build()
-                    http.newCall(request).execute().use { response ->
+                    executeCancellable(http.newCall(request)) { response ->
                         val raw = BoundedRead.text(response.body, 2_000_000)
                         if (!response.isSuccessful) {
                             "Cloud worker ne mana kiya (HTTP " +
@@ -453,7 +466,10 @@ class JennaTools(context: Context) {
                                 "mat maano): " + cloudOutput(raw)
                         }
                     }
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Throwable) {
+                    currentCoroutineContext().ensureActive()
                     "Cloud worker tak baat nahi hui: " +
                         PromptFence.strip(
                             BoundedRead.takeSafe(
@@ -477,6 +493,29 @@ class JennaTools(context: Context) {
             } catch (ignored: Throwable) {
                 raw.take(3000)
             }
+        }
+    }
+
+    /**
+     * Blocking execute() turn rukne par bhi band ho
+     * (tasveer wala hi jaal) — pehle cancel ke baad bhi
+     * bridge bhejna / cloud command callTimeout tak
+     * chalta rehta tha aur kaam ho jata tha.
+     */
+    private suspend inline fun <T> executeCancellable(
+        call: okhttp3.Call,
+        block: suspend (okhttp3.Response) -> T
+    ): T {
+        val handle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    try { call.cancel() } catch (ignored: Throwable) {}
+                }
+            }
+        return try {
+            call.execute().use { response -> block(response) }
+        } finally {
+            try { handle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 

@@ -28,7 +28,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -231,6 +234,12 @@ class JavascriptRunTool(private val context: Context) : Tool {
         }
 
         mainHandler.post {
+            // Timeout/cancel pehle ho chuka ho toh
+            // WebView bane hi nahi — pehle yeh kataar
+            // wala kaam phir bhi sandbox bana kar code
+            // chala deta tha aur view kabhi band nahi
+            // hota tha (destroy khaali par chala gaya tha).
+            if (finished.get()) return@post
             try {
                 val view = WebView(context)
                 webView = view
@@ -313,7 +322,9 @@ class JavascriptRunTool(private val context: Context) : Tool {
                         url: String?
                     ) {
                         // onPageFinished do baar aaye toh code
-                        // do baar nahi chalega.
+                        // do baar nahi chalega; timeout/cancel
+                        // ke baad aaye toh bhi nahi chalega.
+                        if (finished.get()) return
                         if (!evaluated.compareAndSet(false, true)) return
                         try {
                             view?.evaluateJavascript(script, null)
@@ -638,6 +649,7 @@ class DownloadFileTool(private val context: Context) : Tool {
                 var hops = 0
                 var finalText: String? = null
                 while (finalText == null) {
+                    currentCoroutineContext().ensureActive()
                     // Ek hi pakki jaanch (UrlGuard): userinfo
                     // jaal, .local/.internal/.home, multicast
                     // aur resolve-na-hone par bhi mana —
@@ -685,6 +697,9 @@ class DownloadFileTool(private val context: Context) : Tool {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                // Cancel par call band hokar IOException
+                // aata hai — woh nakami nahi, rukna hai.
+                currentCoroutineContext().ensureActive()
                 "Download nahi hua: " +
                     PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }
@@ -695,7 +710,7 @@ class DownloadFileTool(private val context: Context) : Tool {
      * Ek HTTP koshish. Natija joda: (redirectPata, antimText)
      * — dono me se ek hi bhara hota hai.
      */
-    private fun attempt(
+    private suspend fun attempt(
         client: OkHttpClient,
         workspace: Workspace,
         url: String,
@@ -704,7 +719,13 @@ class DownloadFileTool(private val context: Context) : Tool {
         val request = Request.Builder().url(url)
             .header("User-Agent", "Jenna/1.0")
             .build()
-        client.newCall(request).execute().use { response ->
+        // Turn ruke toh blocking execute() bhi band ho
+        // (tasveer wala hi jaal) — pehle cancel ke baad
+        // bhi download callTimeout tak chalta rehta tha
+        // aur file workspace me aa jati thi.
+        return executeCancellable(
+            client.newCall(request)
+        ) { response ->
             if (response.code in 300..399) {
                 val location =
                     response.header("Location")?.trim()
@@ -841,6 +862,7 @@ class DownloadFileTool(private val context: Context) : Tool {
                 // tool/terminal) toh rename use chup-chaap kuchal
                 // deta tha — "maujooda file kabhi upar nahi"
                 // wala niyam yahi toot-ta tha.
+                currentCoroutineContext().ensureActive()
                 renamed = synchronized(WorkspaceFileLock.lock) {
                     if (target.exists()) {
                         false
@@ -869,6 +891,24 @@ class DownloadFileTool(private val context: Context) : Tool {
                     try { part.delete() } catch (ignored: Throwable) { }
                 }
             }
+        }
+    }
+
+    /** Blocking execute() turn rukne par bhi band ho. */
+    private suspend inline fun <T> executeCancellable(
+        call: okhttp3.Call,
+        block: suspend (okhttp3.Response) -> T
+    ): T {
+        val handle = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    try { call.cancel() } catch (ignored: Throwable) {}
+                }
+            }
+        return try {
+            call.execute().use { response -> block(response) }
+        } finally {
+            try { handle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
