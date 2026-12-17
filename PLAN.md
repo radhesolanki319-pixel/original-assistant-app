@@ -16570,3 +16570,16 @@ ListenableFuture stub /tmp me) exit 0, error 0,
 1236 class. Local commit, push/APK nahi — agle
 build me jayega. Phone proof tabhi: band haalat se
 relay play par asal awaaz + status me gaane ka naam.
+
+## §333 Build 186 (2026-12-17 raat)
+
+Lark band haalat play seedhi (§332) ek hi build me:
+placeholder "Tap to play" session par session raaste,
+notification play dabav, search-play intent,
+accessibility Play button, media-button — har kadam
+ke baad asal haalat jaanch, jhootha "chala diya" nahi.
+Version 186 / 0.186.0. Debug mohar (v180–v185 wali
+hi, purane ke upar chadh jayega, chat bachegi).
+Jaanch: §332 me 105 Kotlin file standalone kotlinc
+exit 0, 1236 class. Phone proof baki: band haalat se
+relay play par asal awaaz + status me gaane ka naam.
