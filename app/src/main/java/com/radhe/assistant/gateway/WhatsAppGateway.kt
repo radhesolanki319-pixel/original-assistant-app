@@ -61,8 +61,6 @@ object WhatsAppGateway {
     // jaana (token) alag hain — token band ho toh aana
     // chalta rehta, jawab chup-chaap atakta tha.
     private val failWatch = GatewayFailWatch("WhatsApp")
-    @Volatile private var lastSendFailKind: FailKind =
-        FailKind.TRANSIENT
 
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
@@ -490,24 +488,31 @@ object WhatsAppGateway {
         }
         val reply = answer?.trim().takeUnless { it.isNullOrBlank() }
             ?: "Jawab nahi ban paya — app khol kar dekho."
-        return sendReply(context, reply, to)
+        return sendReply(context, reply, to, token, phoneId, owner)
     }
 
     /**
      * Jawab bhejo; fail ho toh bacha hissa outbox me pakka
      * rakho. true = gaya ya rakha gaya; false = dono fail
      * (ya setting adhoori hai — tab bhi id yaad nahi hoga).
+     * [token]/[phoneId]/[owner] batch shuru wale bandhe
+     * hain: turn chalte config badal jaye toh jawab naye
+     * token/phone se purane number par nahi jayega
+     * (baaki darwazon wala hi niyam — pehle yaha Settings
+     * taaza padh kar wahi ho jata tha).
      */
     private fun sendReply(
-        context: Context, reply: String, to: String
+        context: Context, reply: String, to: String,
+        token: String, phoneId: String, owner: String
     ): Boolean {
         val settings = AssistantApp.from(context).settings
-        val token = settings.whatsappToken
-        val phoneId = settings.whatsappPhoneNumberId
-        // Jawab bhejne wale ko hi jayega, Settings ke
-        // taaza number ko nahi (turn ke beech badlav par
-        // niji jawab galat number par ja sakta tha).
-        val owner = to
+        if (to != owner ||
+            settings.whatsappToken != token ||
+            settings.whatsappPhoneNumberId != phoneId ||
+            settings.whatsappOwnerNumber != owner
+        ) {
+            return false
+        }
         // Phone-number id sirf ank: seedha Graph pate me
         // judta hai, "../" wala id token ko dusre raaste
         // par le ja sakta tha.
@@ -516,12 +521,13 @@ object WhatsAppGateway {
         ) return false
         failWatch.onConfig(token + "|" + phoneId + "|" + owner)
         val clean = BoundedRead.gatewayText(reply)
-        val remaining = sendChunks(token, phoneId, owner, clean)
+        val (remaining, failKind) =
+            sendChunks(context, token, phoneId, owner, clean)
         if (remaining == null) {
             failWatch.onSendSuccess(context)
             return true
         }
-        failWatch.onSendFailure(context, lastSendFailKind)
+        failWatch.onSendFailure(context, failKind)
         return ReplyOutbox.enqueue(
             context, "whatsapp", owner,
             ReplyOutbox.guardOf(token, phoneId, owner), remaining
@@ -529,15 +535,31 @@ object WhatsAppGateway {
     }
 
     /** Tukde kram se; pehla fail ruk jata hai.
-     *  null = sab gaya, warna bacha hua text. */
+     *  Pehla hissa null = sab gaya, warna bacha hua
+     *  text; dusra hissa fail ki kism. Kism yahi se
+     *  lautti hai — pehle saajha lastSendFailKind tha
+     *  aur ek saath chalte batch/flush thread ek
+     *  dusre ki kism badal dete the (AUTH wali fail
+     *  TRANSIENT gin jati, bell der se aati thi).
+     *  Har tukde se pehle config jaanch: beech me
+     *  token/phone/malik badle toh bache tukde purane
+     *  number par nahi jayenge. */
     private fun sendChunks(
+        context: Context,
         token: String,
         phoneId: String,
         owner: String,
         clean: String
-    ): String? {
+    ): Pair<String?, FailKind> {
+        val settings = AssistantApp.from(context).settings
         var rest = clean
         while (rest.isNotEmpty()) {
+            if (settings.whatsappToken != token ||
+                settings.whatsappPhoneNumberId != phoneId ||
+                settings.whatsappOwnerNumber != owner
+            ) {
+                return rest to FailKind.TRANSIENT
+            }
             val chunk = if (rest.length <= MAX_CHUNK) {
                 rest
             } else {
@@ -548,12 +570,13 @@ object WhatsAppGateway {
                     ?: BoundedRead.chunkEnd(rest, 0, MAX_CHUNK)
                 rest.substring(0, cut)
             }
-            if (!postMessage(token, phoneId, owner, chunk)) {
-                return rest
+            val failKind = postMessage(token, phoneId, owner, chunk)
+            if (failKind != null) {
+                return rest to failKind
             }
             rest = rest.substring(chunk.length).trimStart()
         }
-        return null
+        return null to FailKind.TRANSIENT
     }
 
     private val flushing = AtomicBoolean(false)
@@ -583,6 +606,7 @@ object WhatsAppGateway {
                     val due = ReplyOutbox.due(appContext, "whatsapp", guard)
                     var anySent = false
                     var anyFailed = false
+                    var failKind = FailKind.TRANSIENT
                     for (entry in due.take(3)) {
                         // Beech me token/phone/malik badla
                         // toh bachi entry purane number ko
@@ -595,21 +619,21 @@ object WhatsAppGateway {
                         ) {
                             break
                         }
-                        val remaining =
-                            sendChunks(token, phoneId, owner, entry.text)
+                        val (remaining, kind) = sendChunks(
+                            appContext, token, phoneId, owner, entry.text
+                        )
                         if (remaining == null) {
                             anySent = true
                             ReplyOutbox.remove(appContext, entry.id)
                         } else {
                             anyFailed = true
+                            failKind = kind
                             ReplyOutbox.defer(appContext, entry.id, remaining)
                         }
                     }
                     if (anySent) failWatch.onSendSuccess(appContext)
                     else if (anyFailed) {
-                        failWatch.onSendFailure(
-                            appContext, lastSendFailKind
-                        )
+                        failWatch.onSendFailure(appContext, failKind)
                     }
                 }
             } catch (ignored: Throwable) {
@@ -630,12 +654,13 @@ object WhatsAppGateway {
         }
     }
 
+    /** null = gaya; warna fail ki kism. */
     private fun postMessage(
         token: String,
         phoneId: String,
         to: String,
         text: String
-    ): Boolean {
+    ): FailKind? {
         return try {
             val payload = JSONObject()
                 .put("messaging_product", "whatsapp")
@@ -675,7 +700,7 @@ object WhatsAppGateway {
                     } catch (ignored: Throwable) {
                         0
                     }
-                    lastSendFailKind = if (
+                    return@use if (
                         response.code == 401 ||
                         response.code == 403 ||
                         code == 190 || code == 131047 ||
@@ -686,11 +711,10 @@ object WhatsAppGateway {
                         FailKind.TRANSIENT
                     }
                 }
-                response.isSuccessful
+                null
             }
         } catch (ignored: Throwable) {
-            lastSendFailKind = FailKind.TRANSIENT
-            false
+            FailKind.TRANSIENT
         }
     }
 

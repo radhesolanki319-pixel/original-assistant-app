@@ -6,6 +6,7 @@ import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.providers.ProviderKind
@@ -69,11 +70,17 @@ class ImageGenerateTool(
     // dikhte the, peeche 4,000 tak ja sakta tha).
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String {
+    override fun approvalSummary(argsJson: String): String =
+        summaryOf(argsJson, settings.providerSnapshot())
+
+    private fun summaryOf(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String {
         val args = ToolArgs.parse(argsJson)
         val model = BoundedRead.takeSafe(
             ToolArgs.string(args, "model").trim()
-                .ifBlank { settings.imageModel.trim() }
+                .ifBlank { snap.imageModel.trim() }
                 .ifBlank { "(model set nahi)" },
             MAX_MODEL_CHARS
         )
@@ -94,7 +101,75 @@ class ImageGenerateTool(
             "kharcha lag sakta hai:\n\n" + shown
     }
 
+    // Dabbe me dikha model hi kharcha karega: pehle
+    // summary Settings ka model dikhati thi aur run
+    // taaza snapshot leta tha — dabba khula rehte
+    // provider/model/key badal jaye (dusri screen/MCP)
+    // toh haan purane model par, kharcha naye
+    // provider/model/key par lag sakta tha (video/
+    // transcribe wala hi jaal, tasveer par bacha tha).
+    // Pin me sirf hash hai, key kabhi saaf nahi.
+    private fun pinOf(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String {
+        val args = ToolArgs.parse(argsJson)
+        val model = ToolArgs.string(args, "model").trim()
+            .ifBlank { snap.imageModel.trim() }
+        val material = listOf(
+            cleanProviderBaseUrl(snap.url),
+            snap.kind.name,
+            model
+        ) + keyPoolOf(snap)
+        return java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(material.joinToString("\n")
+                .toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val snap = settings.providerSnapshot()
+        PreparedApproval(
+            dialogDetail = summaryOf(argsJson, snap),
+            token = pinOf(argsJson, snap)
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val snap = settings.providerSnapshot()
+        if (prepared.token.isNullOrEmpty() ||
+            prepared.token != pinOf(argsJson, snap)
+        ) {
+            return "Anumati ke beech provider ya model badal " +
+                "gaya, isliye purani haan yahan nahi " +
+                "chalegi. Dobara koshish karo, nayi " +
+                "anumati lagegi."
+        }
+        return runInternal(argsJson, snap)
+    }
+
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, settings.providerSnapshot())
+
+    private suspend fun runInternal(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
             val prompt = ToolArgs.string(args, "prompt").trim()
@@ -105,7 +180,6 @@ class ImageGenerateTool(
                     "$MAX_PROMPT_CHARS) — chhota karke bhejo, " +
                     "chup-chaap kata nahi jayega."
             }
-            val snap = settings.providerSnapshot()
             val base = cleanProviderBaseUrl(snap.url)
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
@@ -432,16 +506,110 @@ class ShowImageTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Tasveer dikhani hai: " + BoundedRead.takeSafe(
-            ToolArgs.string(ToolArgs.parse(argsJson), "name").trim(),
-            300
+    // Dabbe me wahi naam jo asal chalega: pehle poora
+    // raasta 300 akshar tak dikhta tha aur run aakhiri
+    // hissa chalata tha — lamba aage wala hissa asal
+    // file ka naam chhupa deta tha. Link ghum kar asal
+    // file alag ho toh woh bhi dikhegi (play_video
+    // wala hi jaal, show_image par bacha tha).
+    override fun approvalSummary(argsJson: String): String {
+        val raw = baseNameOf(argsJson)
+        return summaryOf(raw, resolveImage(raw)?.name)
+    }
+
+    private fun summaryOf(raw: String, actual: String?): String {
+        return "Tasveer dikhani hai: " +
+            BoundedRead.takeSafe(raw, 300) +
+            if (raw.length > 300) {
+                "… (kul ${raw.length} akshar, seema 300 — " +
+                    "haan par bhi nahi chalega)"
+            } else {
+                ""
+            } +
+            if (actual != null && actual != raw) {
+                "\nAsal file: " +
+                    BoundedRead.takeSafe(actual, 300) +
+                    " (raasta ghum kar wahi jata hai)"
+            } else {
+                ""
+            }
+    }
+
+    private fun baseNameOf(argsJson: String): String =
+        ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            .trim().substringAfterLast('/')
+            .substringAfterLast('\\')
+
+    private fun resolveImage(raw: String): File? {
+        if (raw.isEmpty() || raw.length > 300) return null
+        val dir = checkedWorkspaceSubdir(
+            File(context.filesDir, "workspace"), "images"
+        ) ?: return null
+        val file = try {
+            File(dir, raw).canonicalFile
+        } catch (ignored: Throwable) {
+            return null
+        }
+        // Sirf seedhi baccha file: ImageActivity sirf
+        // naam lekar images/<naam> kholta hai — link
+        // sub-folder ki file par ghume toh activity
+        // usi naam ki dusri (upar wali) file khol
+        // deta tha, aur tool "dikha di" bolta tha.
+        return if (file.parentFile?.path ==
+            dir.canonicalFile.path && file.isFile
+        ) {
+            file
+        } else {
+            null
+        }
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        // Dabba aur pin ek hi khoj se — do khoj ke
+        // beech link ghume toh dabbe me ek file, pin
+        // dusri ka ban sakta tha.
+        val raw = baseNameOf(argsJson)
+        val file = resolveImage(raw)
+        PreparedApproval(
+            dialogDetail = summaryOf(raw, file?.name),
+            token = file?.path ?: ""
         )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val pinned = prepared.token
+        val now = resolveImage(baseNameOf(argsJson))?.path
+        if (pinned.isNullOrEmpty() || pinned != now) {
+            return "Anumati ke beech tasveer badal gayi, " +
+                "isliye purani haan yahan nahi chalegi. " +
+                "Dobara koshish karo, nayi anumati lagegi."
+        }
+        return runInternal(argsJson, pinned)
+    }
 
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        pinnedPath: String?
+    ): String =
         withContext(Dispatchers.Main) {
-            val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
-                .trim().substringAfterLast('/').substringAfterLast('\\')
+            val raw = baseNameOf(argsJson)
             if (raw.isEmpty() || raw.length > 300) {
                 return@withContext "Tasveer nahi mili."
             }
@@ -449,21 +617,13 @@ class ShowImageTool(private val context: Context) : Tool {
             // naam ki haan par khul jati thi (canonical
             // jaanch link ke paar ke pate se milti thi) —
             // banana wala hi jaal yaha bhi.
-            val dir = checkedWorkspaceSubdir(
-                File(context.filesDir, "workspace"), "images"
-            ) ?: return@withContext "Tasveer nahi mili: " +
-                PromptFence.strip(raw)
-            val file = try {
-                File(dir, raw).canonicalFile
-            } catch (ignored: Throwable) {
-                return@withContext "Tasveer nahi mili: " +
+            val file = resolveImage(raw)
+                ?: return@withContext "Tasveer nahi mili: " +
                     PromptFence.strip(raw)
-            }
-            if (!file.path.startsWith(dir.canonicalFile.path + File.separator) ||
-                !file.isFile
-            ) {
-                return@withContext "Tasveer nahi mili: " +
-                    PromptFence.strip(raw)
+            if (pinnedPath != null && file.path != pinnedPath) {
+                return@withContext "Anumati ke beech tasveer " +
+                    "badal gayi, isliye purani haan yahan " +
+                    "nahi chalegi."
             }
             try {
                 val intent = Intent(context, ImageActivity::class.java)

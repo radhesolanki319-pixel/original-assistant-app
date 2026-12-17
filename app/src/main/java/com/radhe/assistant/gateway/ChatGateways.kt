@@ -439,7 +439,7 @@ object DiscordGateway {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
-        val remaining = sendChunks(http, token, channel, clean)
+        val remaining = sendChunks(context, http, token, channel, clean)
         if (remaining == null) {
             failWatch.onSendSuccess(context)
             return true
@@ -452,15 +452,27 @@ object DiscordGateway {
         )
     }
 
-    /** null = sab gaya, warna bacha hua text. */
+    /** null = sab gaya, warna bacha hua text. Har tukde
+     *  se pehle config jaanch: tukdo ke beech token/
+     *  channel badle toh bache tukde purane channel me
+     *  nahi jayenge (send() ki shuru wali jaanch akele
+     *  kaafi nahi thi). */
     private fun sendChunks(
+        context: Context,
         http: OkHttpClient,
         token: String,
         channel: String,
         clean: String
     ): String? {
+        val settings = AssistantApp.from(context).settings
         var start = 0
         while (start < clean.length) {
+            if (settings.discordBotToken != token ||
+                settings.discordChannelId != channel
+            ) {
+                lastSendFailKind = FailKind.TRANSIENT
+                return clean.substring(start)
+            }
             val end = BoundedRead.chunkEnd(clean, start, 1900)
             val body = JSONObject()
                 .put("content", clean.substring(start, end))
@@ -521,7 +533,8 @@ object DiscordGateway {
                 ) {
                     break
                 }
-                val remaining = sendChunks(http, token, channel, entry.text)
+                val remaining =
+                    sendChunks(context, http, token, channel, entry.text)
                 if (remaining == null) {
                     anySent = true
                     ReplyOutbox.remove(context, entry.id)
@@ -876,7 +889,7 @@ object SlackGateway {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
-        val remaining = sendChunks(http, token, channel, clean)
+        val remaining = sendChunks(context, http, token, channel, clean)
         if (remaining == null) {
             failWatch.onSendSuccess(context)
             return true
@@ -889,15 +902,24 @@ object SlackGateway {
         )
     }
 
-    /** null = sab gaya, warna bacha hua text. */
+    /** null = sab gaya, warna bacha hua text. Har tukde
+     *  se pehle config jaanch (Discord wala hi niyam). */
     private fun sendChunks(
+        context: Context,
         http: OkHttpClient,
         token: String,
         channel: String,
         clean: String
     ): String? {
+        val settings = AssistantApp.from(context).settings
         var start = 0
         while (start < clean.length) {
+            if (settings.slackBotToken != token ||
+                settings.slackChannelId != channel
+            ) {
+                lastSendFailKind = FailKind.TRANSIENT
+                return clean.substring(start)
+            }
             val end = BoundedRead.chunkEnd(clean, start, 3500)
             val ok = try {
                 val sent = call(
@@ -940,7 +962,8 @@ object SlackGateway {
                 ) {
                     break
                 }
-                val remaining = sendChunks(http, token, channel, entry.text)
+                val remaining =
+                    sendChunks(context, http, token, channel, entry.text)
                 if (remaining == null) {
                     anySent = true
                     ReplyOutbox.remove(context, entry.id)

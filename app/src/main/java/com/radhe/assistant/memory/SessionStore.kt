@@ -206,9 +206,13 @@ class SessionStore(context: Context) {
             )
     }
 
-    /** Ek message mitao. Ho gaya toh sach. */
+    /** Ek message mitao. Ho gaya toh sach. Taala wahi
+     *  jo copy/save lete hain — copy bante-bante mitaya
+     *  message copy me wapas nahi aayega. */
     suspend fun deleteMessage(messageId: Long): Boolean =
-        quietly { dao.deleteMessage(messageId) > 0 } ?: false
+        quietly {
+            WRITE_LOCK.withLock { dao.deleteMessage(messageId) > 0 }
+        } ?: false
 
     /** Chalu baatcheet ka naam user ke shabdon me rakho. */
     suspend fun renameCurrentSession(title: String): Boolean {
@@ -266,10 +270,16 @@ class SessionStore(context: Context) {
      * hote hain, samay wahi rehta hai. Khaali chat par null.
      */
     suspend fun duplicateCurrentChat(): Long? = quietly {
-        val id = currentSessionId() ?: return@quietly null
-        val session = dao.sessionById(id) ?: return@quietly null
+        // Padhna+copy+chunav ek hi taale me: pehle copy
+        // bante-bante asal chat mit jaye toh mitayi
+        // baatcheet copy bankar wapas aa jati thi, aur
+        // copy khud mit jaye toh uske anath message DB
+        // me reh jate the (saveMessage wala hi jaal).
+        WRITE_LOCK.withLock {
+        val id = currentSessionIdLocked() ?: return@withLock null
+        val session = dao.sessionById(id) ?: return@withLock null
         val messages = dao.recentMessages(id, 2_000).reversed()
-        if (messages.isEmpty()) return@quietly null
+        if (messages.isEmpty()) return@withLock null
         val base = SecretGuard.scrub(session.title)
             .ifBlank { "Chat" }
         val title = BoundedRead.takeSafe(
@@ -296,19 +306,10 @@ class SessionStore(context: Context) {
             }
             throw error
         }
-        // Copy bante-bante nayi baatcheet mit gayi ho toh
-        // chunav miti pehchan par nahi lagega (switchTo
-        // wala hi jaal).
-        val stillThere = WRITE_LOCK.withLock {
-            if (dao.sessionById(newId) != null) {
-                prefs.edit()
-                    .putLong(KEY_ACTIVE_SESSION, newId).commit()
-                true
-            } else {
-                false
-            }
+        prefs.edit()
+            .putLong(KEY_ACTIVE_SESSION, newId).commit()
+        newId
         }
-        if (stillThere) newId else null
     }
 
     /**
@@ -402,16 +403,26 @@ class SessionStore(context: Context) {
         val safeLimit = limit.coerceIn(0, 200)
         val term = query.trim()
         if (term.isEmpty()) return emptyList()
+        // Khoj natija model tak jata hai: rakhe message
+        // me rahasya-aakar ho (assistant ka jawab/import)
+        // toh woh khoj se wapas nahi aayega (export wala
+        // hi jaal; pehle kachcha content milta tha).
+        fun scrubbed(rows: List<MessageEntity>): List<MessageEntity> =
+            rows.map { row ->
+                row.copy(content = SecretGuard.scrub(row.content))
+            }
         if (SessionDb.ftsAvailable == true) {
             val ftsRows = quietly { searchFts(term, safeLimit) }
-            if (ftsRows != null) return ftsRows
+            if (ftsRows != null) return scrubbed(ftsRows)
         }
         val escaped = term
             .replace("\\", "\\\\")
             .replace("%", "\\%")
             .replace("_", "\\_")
-        return quietly { dao.searchLike(escaped, safeLimit) }
-            ?: emptyList()
+        return scrubbed(
+            quietly { dao.searchLike(escaped, safeLimit) }
+                ?: emptyList()
+        )
     }
 
     /**
@@ -426,11 +437,17 @@ class SessionStore(context: Context) {
      * poora message chhod deta) aur truncated nishan lagta hai.
      */
     suspend fun exportJson(): String? = quietly {
-        val sessions = dao.allSessions(MAX_EXPORT_SESSIONS)
+        // Ek zyada maango taaki seema ke aage ki
+        // baatcheet chhodi gayi ho toh exportTruncated
+        // sach bole — pehle 101vi chat chup-chaap
+        // gayab hoti thi aur nishan jhooth bolta tha.
+        val fetchedSessions =
+            dao.allSessions(MAX_EXPORT_SESSIONS + 1)
+        val sessions = fetchedSessions.take(MAX_EXPORT_SESSIONS)
         val sessionArray = JSONArray()
         var messageCount = 0
         var usedBytes = 0L
-        var truncated = false
+        var truncated = fetchedSessions.size > MAX_EXPORT_SESSIONS
         for (session in sessions) {
             if (messageCount >= MAX_IMPORT_MESSAGES ||
                 usedBytes >= MAX_EXPORT_BYTES
@@ -438,13 +455,24 @@ class SessionStore(context: Context) {
                 truncated = true
                 break
             }
-            val messages = dao.messagesForSession(
-                session.id, MAX_EXPORT_MESSAGES_PER_SESSION
+            // Yahan bhi ek zyada: 2000 se aage ke purane
+            // message chhode gaye hon toh nishan sach
+            // bole, pehle woh bhi chup-chaap gayab the.
+            val fetchedMessages = dao.messagesForSession(
+                session.id, MAX_EXPORT_MESSAGES_PER_SESSION + 1
             )
+            if (fetchedMessages.size >
+                MAX_EXPORT_MESSAGES_PER_SESSION
+            ) {
+                truncated = true
+            }
+            val messages = fetchedMessages
+                .takeLast(MAX_EXPORT_MESSAGES_PER_SESSION)
             // Budget kam pade toh is session ke TAAZA message
             // bachein, purane chhodein — peeche se gin kar chuno.
             val kept = ArrayDeque<MessageEntity>()
-            var sessionBytes = 256L + session.title.length * 3L
+            var sessionBytes = 256L +
+                SecretGuard.scrub(session.title).length * 3L
             for (message in messages.asReversed()) {
                 if (messageCount + kept.size >= MAX_IMPORT_MESSAGES) {
                     truncated = true
@@ -459,7 +487,20 @@ class SessionStore(context: Context) {
                 kept.addFirst(message)
             }
             if (kept.size < messages.size) truncated = true
-            if (kept.isEmpty()) continue
+            if (kept.isEmpty()) {
+                // Khaali baatcheet (naam wali bhi) export
+                // me rahegi — pehle woh chup-chaap gayab
+                // ho jati thi aur wapas import par banti
+                // hi nahi thi. Budget na ho toh nishan
+                // sach bolega.
+                if (messages.isNotEmpty()) continue
+                if (usedBytes + sessionBytes >
+                    MAX_EXPORT_BYTES
+                ) {
+                    truncated = true
+                    continue
+                }
+            }
             usedBytes += sessionBytes
             messageCount += kept.size
             val messageArray = JSONArray()
@@ -509,8 +550,19 @@ class SessionStore(context: Context) {
      * se neeche hi rahe.
      */
     private fun exportMessageBytes(message: MessageEntity): Long {
-        val content = message.content.take(MAX_IMPORT_CONTENT_CHARS)
-        var bytes = 128L
+        // Ginati usi roop par jo asal me export hoga:
+        // scrub "otp:1" ko "otp: ***" bana kar text
+        // lamba kar deta hai — pehle kachche content ki
+        // ginati se file budget se bahar nikal sakti
+        // thi aur apni hi export import-seema (5 MB)
+        // par atak jati thi.
+        val content = BoundedRead.takeSafe(
+            SecretGuard.scrub(message.content),
+            MAX_IMPORT_CONTENT_CHARS
+        )
+        var bytes = 128L + BoundedRead.takeSafe(
+            SecretGuard.scrub(message.role), 32
+        ).length * 6L
         for (ch in content) {
             bytes += when {
                 ch == '"' || ch == '\\' -> 2L
@@ -589,7 +641,11 @@ class SessionStore(context: Context) {
                     )
                 )
             }
-            if (clean.isEmpty()) continue
+            // Khaali baatcheet wapas bhi banegi (export
+            // use rakhta hai); message the par ek bhi
+            // laane layak nahi, toh khaali khol nahi
+            // banega.
+            if (clean.isEmpty() && messages.length() > 0) continue
             val createdAt = session.optLong("createdAt", now)
                 .takeIf { it in 1..now } ?: now
             val updatedAt = minOf(

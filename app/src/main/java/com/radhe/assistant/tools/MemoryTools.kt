@@ -46,8 +46,20 @@ class MemorySaveTool(private val memory: MemoryFiles) : Tool {
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
-            val kind = ToolArgs.string(args, "kind")
-                .ifBlank { MemoryFiles.KIND_MEMORY }
+            // Model "User" / " user " bhej de toh baat
+            // chup-chaap MEMORY.md me jati thi (fileFor
+            // sirf pakka "user" pehchanta hai) — prompt
+            // me woh user-wali jagah ki bajaye kaam
+            // wali yaad ban jati thi. Ajnabi kind par
+            // purana default hi.
+            val kind = if (
+                ToolArgs.string(args, "kind").trim()
+                    .lowercase() == MemoryFiles.KIND_USER
+            ) {
+                MemoryFiles.KIND_USER
+            } else {
+                MemoryFiles.KIND_MEMORY
+            }
             memory.appendNote(kind, ToolArgs.string(args, "note"))
         }
 }

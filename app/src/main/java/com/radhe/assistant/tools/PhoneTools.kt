@@ -53,6 +53,12 @@ class SetAlarmTool(private val context: Context) : Tool {
         // Naam seema (100) se bada ho toh run() mana karta
         // hai — dabbe me poora lakhon-akshar naam nahi.
         return "Alarm lagana hai: %02d:%02d".format(hour, minute) +
+            if (hour !in 0L..23L || minute !in 0L..59L) {
+                " (samay sahi nahi hai — hour 0-23, minute " +
+                    "0-59 chahiye, haan par bhi nahi lagega)"
+            } else {
+                ""
+            } +
             when {
                 message.isBlank() -> ""
                 message.trim().length > 100 ->
@@ -109,8 +115,16 @@ class SetTimerTool(private val context: Context) : Tool {
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val message = ToolArgs.string(args, "message").trim()
+        val seconds = ToolArgs.long(args, "seconds", 0)
         return "Timer lagana hai: " +
-            ToolArgs.long(args, "seconds", 0) + " second" +
+            seconds + " second" +
+            if (seconds !in 1..86_400L) {
+                " (samay sahi nahi hai — 1 second se 24 " +
+                    "ghante ke beech chahiye, haan par bhi " +
+                    "nahi lagega)"
+            } else {
+                ""
+            } +
             when {
                 message.isEmpty() -> ""
                 message.length > 100 ->
@@ -203,6 +217,10 @@ class CalendarEventTool(private val context: Context) : Tool {
                 title.take(200) + "\n\n" +
                 description.take(2_000)
         }
+        if (title.isEmpty()) {
+            return "Calendar event ka title khaali hai — " +
+                "haan par bhi nahi banega.\n$whenText"
+        }
         return "Calendar event banana hai: " + title +
             "\n$whenText" +
             if (description.isNotEmpty()) "\n\n$description" else ""
@@ -282,7 +300,10 @@ class ShareTextTool(private val context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val text = ToolArgs.string(ToolArgs.parse(argsJson), "text")
-        return if (text.length > 10_000) {
+        return if (text.isBlank()) {
+            "Share text khaali hai — haan par bhi share " +
+                "screen nahi khulegi."
+        } else if (text.length > 10_000) {
             "Share text seema (10,000 akshar) se bada hai — " +
                 "haan par bhi nahi jayega. Shuruaat:\n\n" +
                 text.take(2_000)
@@ -334,13 +355,24 @@ class DialNumberTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
+    override fun approvalSummary(argsJson: String): String {
         // Dabbe me wahi number jo asal me khulega (saaf
-        // kiya hua) — kachcha naam/number nahi.
-        "Dial screen kholni hai: " +
-            cleanNumber(
-                ToolArgs.string(ToolArgs.parse(argsJson), "number")
-            ).take(40)
+        // kiya hua) — kachcha naam/number nahi. Galat
+        // number par saaf bolo ki haan par bhi nahi
+        // khulega (pehle kata hua number dikh jata tha).
+        val number = cleanNumber(
+            ToolArgs.string(ToolArgs.parse(argsJson), "number")
+        )
+        return "Dial screen kholni hai: " + number.take(40) +
+            if (number.count { it.isDigit() } < 3 ||
+                number.length > 32
+            ) {
+                " (number sahi nahi lagta — haan par bhi " +
+                    "dial screen nahi khulegi)"
+            } else {
+                ""
+            }
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
@@ -381,9 +413,20 @@ class SmsComposeTool(private val context: Context) : Tool {
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
+        val number = cleanNumber(ToolArgs.string(args, "number"))
         val head = "SMS screen kholni hai " +
-            cleanNumber(ToolArgs.string(args, "number")).take(40) +
-            " ke liye"
+            number.take(40) + " ke liye" +
+            if (number.count { it.isDigit() } < 3 ||
+                number.length > 32
+            ) {
+                " (number sahi nahi lagta — haan par bhi " +
+                    "SMS screen nahi khulegi)"
+            } else if (text.isBlank()) {
+                " (text khaali hai — haan par bhi SMS " +
+                    "screen nahi khulegi)"
+            } else {
+                ""
+            }
         return if (text.length > 1_000) {
             head + " — text seema (1,000 akshar) se bada " +
                 "hai, haan par bhi nahi bharega. " +

@@ -156,10 +156,13 @@ class SkillStore(context: Context) {
         return false
     }
 
-    /** Skill naam + pehli varnan line ki suchi. */
+    /** Skill naam + pehli varnan line ki suchi.
+     *  Padhai bhi usi taale me jo save/delete/restore
+     *  lete hain — pehle restore swap ke beech suchi
+     *  khaali/aadhi aa sakti thi. */
     fun list(): List<Pair<String, String>> {
         seedInBackground()
-        return try {
+        return synchronized(LOCK) { try {
             // Skills folder hi symlink ho toh suchi bahar
             // ki hogi — ek bhi nahi dikhayenge.
             if (isSymlink(dir)) return emptyList()
@@ -197,7 +200,7 @@ class SkillStore(context: Context) {
                 }
         } catch (ignored: Throwable) {
             emptyList()
-        }
+        } }
     }
 
     /**
@@ -210,7 +213,8 @@ class SkillStore(context: Context) {
      * anumati se sirf link mitata hai), isliye sirf
      * list imaandar hai, bell/quarantine nahi.
      */
-    fun unreadableNames(): List<String>? = try {
+    fun unreadableNames(): List<String>? =
+        synchronized(LOCK) { try {
         if (isSymlink(dir)) {
             null
         } else {
@@ -226,7 +230,7 @@ class SkillStore(context: Context) {
         }
     } catch (ignored: Throwable) {
         emptyList()
-    }
+    } }
 
     /** Ek skill ka poora tareeka, seema ke andar. Na mile toh null. */
     fun read(name: String): String? {
@@ -236,8 +240,13 @@ class SkillStore(context: Context) {
         // hoga (chhota roop bhi aazmao, purana bartav);
         // raasta folder ke bahar kabhi nahi jayega
         // (seedha baccha + canonical jaanch neeche).
-        val clean = resolveExistingName(name) ?: return null
-        return try {
+        // Naam suljhana + padhna ek hi taale me —
+        // beech me restore/delete aaye toh aadhi
+        // haalat nahi padhegi.
+        return synchronized(LOCK) {
+        val clean = resolveExistingName(name)
+            ?: return@synchronized null
+        try {
             val folder = File(dir, clean)
             val file = File(folder, "SKILL.md")
             // Root/folder/SKILL.md — koi bhi symlink ho toh
@@ -257,6 +266,7 @@ class SkillStore(context: Context) {
             }
         } catch (ignored: Throwable) {
             null
+        }
         }
     }
 

@@ -127,6 +127,10 @@ object McpServerEndpoint {
                     "Tareeka nahi mila: ${PromptFence.strip(method)}"
                 )
             }
+        } catch (error: CancellationException) {
+            // Client kat gaya — jawab bhejna hi nahi hai,
+            // aur kataav crash bhi nahi hai.
+            throw error
         } catch (error: Throwable) {
             CrashRecorder.record(context, "McpServerEndpoint.handle", error)
             error(
@@ -292,6 +296,13 @@ object McpServerEndpoint {
                         discardQuietly()
                         "Tool samay par pura nahi hua." to true
                     } else {
+                        // Safal run ke baad bhi bachi
+                        // taiyaari saaf (agent loop wala hi
+                        // niyam): run beech me ruka ho
+                        // (browser band, seema) toh pin page
+                        // me atka reh jata tha aur har aisi
+                        // call par ek aur pin jama hota tha.
+                        discardQuietly()
                         out to false
                     }
                 } catch (error: CancellationException) {
@@ -318,7 +329,11 @@ object McpServerEndpoint {
                 }
             }
         } catch (error: CancellationException) {
-            "Tool samay par pura nahi hua." to true
+            // Kataav sirf client katne par aata hai
+            // (timeout withTimeoutOrNull sambhalta hai) —
+            // use "samay par pura nahi hua" jawab bana kar
+            // nigalna galat tha; jawab jaana hi nahi hai.
+            throw error
         } catch (error: Throwable) {
             ("Tool fail hua: " +
                 PromptFence.strip(

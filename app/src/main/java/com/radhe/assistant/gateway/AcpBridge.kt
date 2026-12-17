@@ -191,6 +191,20 @@ object AcpBridge {
                     } catch (ignored: Throwable) {
                     }
                     try {
+                        // Client pehle hi kat chuka ho toh
+                        // bandhte hi job cancel ho jata hai,
+                        // aur session/cancel bhi yahi pal
+                        // aa sakta hai — kata turn phir bhi
+                        // reply() me ghus jata tha (taala
+                        // khaali ho toh kata job bhi turn
+                        // chala sakta hai). Gateway chat
+                        // wala hi jaal: kata hai toh shuru
+                        // hi mat karo.
+                        if (job?.isCancelled == true) {
+                            throw CancellationException(
+                                "ACP turn pehle hi kata hai."
+                            )
+                        }
                         app.agent.reply(text, background = true) { }
                     } finally {
                         try {

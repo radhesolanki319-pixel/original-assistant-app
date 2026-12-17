@@ -2,8 +2,10 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.cron.CronJob
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -197,10 +199,13 @@ class CronDeleteTool(context: Context) : Tool {
     override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
+        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
+        return summaryOf(id, CronStore(appContext).find(id))
+    }
+
+    private fun summaryOf(id: String, job: CronJob?): String {
         // Sirf id se user ko pata nahi chalta kaunsa kaam
         // rukega — asal title + poora prompt dabbe me.
-        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
-        val job = CronStore(appContext).find(id)
         return if (job == null) {
             "Samay wala kaam '${id.take(64)}' hata du? " +
                 "(is id ka koi kaam nahi mila)"
@@ -214,18 +219,89 @@ class CronDeleteTool(context: Context) : Tool {
         }
     }
 
+    // Dabbe me dikha kaam hi hatega: pehle haan id par
+    // lagti thi — dabba khula rehte wahi id dusre kaam
+    // ki ho jaye (restore swap, hata kar wahi id dobara
+    // ban jaye, prompt badal jaye) toh purani haan naye
+    // kaam ko hata deti thi, dabbe wala nahi (goal/
+    // learning_delete wala hi jaal). Pin title+prompt+
+    // interval ka hash hai; nextRunAt nahi — kaam
+    // beech me chal pade toh agla samay badalna aam
+    // hai, pehchan wahi rehti hai.
+    private fun pinOf(job: CronJob): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(
+                listOf(
+                    job.id, job.title, job.prompt,
+                    job.intervalMinutes.toString()
+                ).joinToString("\n")
+                    .toByteArray(Charsets.UTF_8)
+            )
+            .joinToString("") { "%02x".format(it) }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val id = ToolArgs.string(
+            ToolArgs.parse(argsJson), "id"
+        ).trim()
+        val job = CronStore(appContext).find(id)
+        PreparedApproval(
+            // Dabba aur pin ek hi khoj se — do khoj ke
+            // beech kaam badle toh dabbe me ek, pin
+            // dusre ka ban sakta tha.
+            dialogDetail = summaryOf(id, job),
+            token = job?.let { pinOf(it) } ?: ""
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String = withContext(Dispatchers.IO) {
+        val id = ToolArgs.string(
+            ToolArgs.parse(argsJson), "id"
+        ).trim()
+        val job = CronStore(appContext).find(id)
+        if (prepared.token.isNullOrEmpty() || job == null ||
+            prepared.token != pinOf(job)
+        ) {
+            "Anumati ke beech samay wala kaam badal gaya, " +
+                "isliye purani haan yahan nahi chalegi. " +
+                "Dobara bolo, nayi anumati lagegi."
+        } else {
+            deleteJob(id)
+        }
+    }
+
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
-            val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
-            val removed = CronStore(appContext).delete(id)
-            if (removed) {
-                CronScheduler.cancel(appContext, id)
-                "Kaam hat gaya: ${PromptFence.strip(id)}"
-            } else {
-                "Kaam nahi hata — is id ka koi kaam nahi mila " +
-                    "ya likhai fail hui: ${PromptFence.strip(id)}"
-            }
+            deleteJob(
+                ToolArgs.string(
+                    ToolArgs.parse(argsJson), "id"
+                ).trim()
+            )
         }
+
+    private fun deleteJob(id: String): String {
+        val removed = CronStore(appContext).delete(id)
+        return if (removed) {
+            CronScheduler.cancel(appContext, id)
+            "Kaam hat gaya: ${PromptFence.strip(id)}"
+        } else {
+            "Kaam nahi hata — is id ka koi kaam nahi mila " +
+                "ya likhai fail hui: ${PromptFence.strip(id)}"
+        }
+    }
 }
 
 internal fun formatTime(millis: Long): String =

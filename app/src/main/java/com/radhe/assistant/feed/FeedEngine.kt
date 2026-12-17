@@ -102,7 +102,10 @@ object FeedEngine {
                 .distinctBy { it.lowercase() }
                 .take(2)
                 .map { name ->
-                    Topic("⭐", name.take(24), "$name news")
+                    Topic(
+                        "⭐", BoundedRead.takeSafe(name, 24),
+                        "$name news"
+                    )
                 }
         } catch (ignored: Throwable) {
             emptyList()
@@ -275,8 +278,16 @@ object FeedEngine {
         val freshByTopic = mutableMapOf<String, List<JSONObject>>()
         for (topic in topics(ctx)) {
             try {
+                // Safal par khaali vishay (us vishay ki
+                // khabar hi nahi) fail se alag hai: pehle
+                // dono ek maane jate the, isliye khaali
+                // vishay ki purani khabar hamesha bachi
+                // rehti thi aur stamp kabhi pura taaza
+                // nahi banta tha — har 30 minute phir
+                // network chakkar. Khaali-safal vishay ki
+                // purani khabar ab hate gi, stamp pura hoga.
                 val got = fetchTopic(topic)
-                if (got.isNotEmpty()) {
+                if (got != null) {
                     freshByTopic[topic.label] = got
                 }
             } catch (error: CancellationException) {
@@ -285,7 +296,10 @@ object FeedEngine {
                 // Ek vishay band ho toh baaki khabar aayegi.
             }
         }
-        if (freshByTopic.isEmpty()) {
+        if (freshByTopic.values.none { it.isNotEmpty() }) {
+            // Sab fail, ya sab safal-khaali (Google ki
+            // gadbad bhi ho sakti hai): purana cache
+            // mitana sahi nahi, waisa hi rahega.
             // Net/khabar fail: purani asal khabar hi sahi,
             // namuna ya jhoothi khabar kabhi nahi.
             return@withContext buildJson(ctx, oldItems, updatedAt)
@@ -353,11 +367,12 @@ object FeedEngine {
 
     // ---------- khabar laana ----------
 
-    private fun fetchTopic(topic: Topic): List<JSONObject> {
+    /** null = fail; khaali suchi = safal, par khabar nahi. */
+    private fun fetchTopic(topic: Topic): List<JSONObject>? {
         val encoded = URLEncoder.encode(topic.query, "UTF-8")
         val url = "https://news.google.com/rss/search?q=" +
             "$encoded&hl=en-IN&gl=IN&ceid=IN:en"
-        if (!UrlGuard.isPublicHttpUrl(url)) return emptyList()
+        if (!UrlGuard.isPublicHttpUrl(url)) return null
         val request = Request.Builder()
             .url(url)
             .header(
@@ -368,8 +383,8 @@ object FeedEngine {
             .get()
             .build()
         val xml = http.newCall(request).execute().use { response ->
-            if (response.code !in 200..299) return emptyList()
-            val body = response.body ?: return emptyList()
+            if (response.code !in 200..299) return null
+            val body = response.body ?: return null
             val out = ByteArrayOutputStream()
             body.byteStream().use { input ->
                 val buffer = ByteArray(32 * 1024)
@@ -383,6 +398,14 @@ object FeedEngine {
                 }
             }
             out.toString(Charsets.UTF_8.name())
+        }
+        // 200 par RSS aakar hi na ho (beech wala page/
+        // gadbad) toh woh safal-khaali nahi, fail hai —
+        // warna us vishay ki purani asal khabar mit jati.
+        if (!xml.contains("<rss") && !xml.contains("<feed") &&
+            !xml.contains("<channel")
+        ) {
+            return null
         }
         return parseRss(xml, topic)
     }
@@ -404,11 +427,13 @@ object FeedEngine {
             if (itemStart < 0) break
             val itemEnd = xml.indexOf("</item>", itemStart + 6)
             if (itemEnd < 0) break
-            val block = xml.substring(itemStart + 6, itemEnd)
-                .take(65_536)
+            val block = BoundedRead.takeSafe(
+                xml.substring(itemStart + 6, itemEnd), 65_536
+            )
             pos = itemEnd + 7
-            val source = clean(tagText(block, "source"))
-                .take(60)
+            val source = BoundedRead.takeSafe(
+                clean(tagText(block, "source")), 60
+            )
             var title = clean(tagText(block, "title"))
             // Title ke peeche " - Source" dohra hota hai.
             if (source.isNotBlank() &&
@@ -418,7 +443,9 @@ object FeedEngine {
             }
             title = BoundedRead.takeSafe(title, 180)
             if (title.isBlank()) continue
-            val link = clean(tagText(block, "link")).take(600)
+            val link = BoundedRead.takeSafe(
+                clean(tagText(block, "link")), 600
+            )
             val ts = parseDate(tagText(block, "pubDate"))
             items += JSONObject()
                 .put("icon", topic.icon)
@@ -527,9 +554,19 @@ object FeedEngine {
     }
 
     private fun parseDate(raw: String): Long = try {
-        SimpleDateFormat(
+        val parsed = SimpleDateFormat(
             "EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US
         ).parse(raw.trim())?.time ?: 0L
+        // Bhavishya ki taareekh wali khabar (publisher ki
+        // ghadi/scheduled post) sort me hamesha sabse
+        // upar atki rehti thi aur subah ki headline bhi
+        // wahi banti thi — hadd se aage wala samay
+        // bharose ka nahi, taareekh-ajnaat (0) maano.
+        if (parsed > System.currentTimeMillis() + 60_000L) {
+            0L
+        } else {
+            parsed
+        }
     } catch (ignored: Throwable) {
         0L
     }
@@ -559,6 +596,9 @@ object FeedEngine {
             // aur subah ke haal me waisa hi ghus jata tha,
             // aur bina-jaanch wala pata Discuss prompt me.
             // Asal cache parseRss ki seema me hi banta hai.
+            // Kataav takeSafe se: seedha take() emoji ke
+            // aadhe akshar (surrogate) par kaat deta tha.
+            val nowMs = System.currentTimeMillis()
             val items = (0 until array.length())
                 .mapNotNull { array.optJSONObject(it) }
                 .filter { it.optString("title").isNotBlank() }
@@ -567,33 +607,53 @@ object FeedEngine {
                     JSONObject()
                         .put(
                             "icon",
-                            item.optString("icon").take(4)
+                            BoundedRead.takeSafe(
+                                item.optString("icon"), 4
+                            )
                         )
                         .put(
                             "topic",
-                            item.optString("topic").take(24)
+                            BoundedRead.takeSafe(
+                                item.optString("topic"), 24
+                            )
                         )
                         .put(
                             "title",
-                            item.optString("title").take(180)
+                            BoundedRead.takeSafe(
+                                item.optString("title"), 180
+                            )
                         )
                         .put(
                             "source",
-                            item.optString("source").take(60)
+                            BoundedRead.takeSafe(
+                                item.optString("source"), 60
+                            )
                         )
                         .put(
                             "body",
-                            item.optString("body").take(300)
+                            BoundedRead.takeSafe(
+                                item.optString("body"), 300
+                            )
                         )
                         .put(
                             "url",
-                            item.optString("url").trim()
-                                .take(600)
+                            BoundedRead.takeSafe(
+                                item.optString("url").trim(),
+                                600
+                            )
                                 .takeIf {
                                     UrlGuard.isPublicHttpUrl(it)
                                 } ?: ""
                         )
-                        .put("ts", item.optLong("ts"))
+                        // Cache ka bhavishya ts bhi sort/
+                        // headline me atka rehta tha
+                        // (parseDate wala hi jaal).
+                        .put(
+                            "ts",
+                            item.optLong("ts").takeIf {
+                                it <= nowMs + 60_000L
+                            } ?: 0L
+                        )
                 }
             items to root.optLong("updatedAt")
         }
@@ -739,10 +799,12 @@ object FeedEngine {
                 .forEach { goal ->
                     out += Idea(
                         "Your goals", "🎯",
-                        "One step: " + goal.title.take(70),
+                        "One step: " +
+                            BoundedRead.takeSafe(goal.title, 70),
                         "Jenna will pick today's smallest " +
                             "step and start it with you.",
-                        "Mere goal \"" + goal.title.take(120) +
+                        "Mere goal \"" +
+                            BoundedRead.takeSafe(goal.title, 120) +
                             "\" par aaj ka ek chhota kadam " +
                             "batao aur wahi shuru karo."
                     )
@@ -756,10 +818,11 @@ object FeedEngine {
                 out += Idea(
                     "From your feed", "📰",
                     "Understand today's top news",
-                    title.take(110),
+                    BoundedRead.takeSafe(title, 110),
                     "Is khabar ko aasan shabdon me " +
                         "samjhao, aur batao mere kaam ki " +
-                        "baat kya hai: " + title.take(180)
+                        "baat kya hai: " +
+                            BoundedRead.takeSafe(title, 180)
                 )
             }
         }

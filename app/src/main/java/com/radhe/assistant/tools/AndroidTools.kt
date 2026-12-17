@@ -287,20 +287,31 @@ class ClipboardTool(private val context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val action = ToolArgs.string(args, "action")
             .trim().lowercase()
-        return if (action == "write") {
-            val text = ToolArgs.string(args, "text")
-            // Seema se bada text run() mana karta hai — dabbe
-            // me lakhon akshar bhar kar screen nahi atkayenge.
-            if (text.length > MAX_CLIP_CHARS) {
-                "Clipboard text seema ($MAX_CLIP_CHARS akshar) " +
-                    "se bada hai — haan dabane par bhi nahi " +
-                    "rakha jayega. Shuruaat:\n\n" +
-                    text.take(2_000)
-            } else {
-                "Clipboard par yeh text rakhna hai:\n\n" + text
+        return when (action) {
+            "write" -> {
+                val text = ToolArgs.string(args, "text")
+                // Seema se bada text run() mana karta hai —
+                // dabbe me lakhon akshar bhar kar screen
+                // nahi atkayenge.
+                if (text.length > MAX_CLIP_CHARS) {
+                    "Clipboard text seema ($MAX_CLIP_CHARS " +
+                        "akshar) se bada hai — haan dabane " +
+                        "par bhi nahi rakha jayega. " +
+                        "Shuruaat:\n\n" + text.take(2_000)
+                } else {
+                    "Clipboard par yeh text rakhna hai:\n\n" +
+                        text
+                }
             }
-        } else {
-            "Clipboard padhna hai (usme jo copy hai woh dikhega)"
+            "read" ->
+                "Clipboard padhna hai (usme jo copy hai " +
+                    "woh dikhega)"
+            // Galat action pehle "padhna hai" dikhta tha —
+            // dabbe me ek baat, haan par kuch aur (mana).
+            else ->
+                "Clipboard action sahi nahi hai (sirf read " +
+                    "ya write) — haan par bhi kuch nahi " +
+                    "hoga: " + action.take(40)
         }
     }
 

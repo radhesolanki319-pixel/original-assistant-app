@@ -326,7 +326,7 @@ object TelegramGateway {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
-        val remaining = sendChunks(http, token, chatId, clean)
+        val remaining = sendChunks(context, http, token, chatId, clean)
         if (remaining == null) {
             failWatch.onSendSuccess(context)
             return true
@@ -340,15 +340,28 @@ object TelegramGateway {
     }
 
     /** Tukde kram se; pehla fail ruk jata hai (baad ke tukde
-     *  pehle nahi jayenge). null = sab gaya, warna bacha text. */
+     *  pehle nahi jayenge). null = sab gaya, warna bacha text.
+     *  Har tukde se pehle config jaanch: tukdo ke beech
+     *  token/malik badle toh bache tukde purane bot se
+     *  purane malik ko nahi jayenge (send() ki shuru wali
+     *  jaanch akele kaafi nahi thi — tukde minute bhar
+     *  chal sakte hain). */
     private fun sendChunks(
+        context: Context,
         http: OkHttpClient,
         token: String,
         chatId: Long,
         clean: String
     ): String? {
+        val settings = AssistantApp.from(context).settings
         var start = 0
         while (start < clean.length) {
+            if (settings.telegramBotToken != token ||
+                settings.telegramAllowedChatId != chatId
+            ) {
+                lastSendFailKind = FailKind.TRANSIENT
+                return clean.substring(start)
+            }
             val end = BoundedRead.chunkEnd(clean, start, 4000)
             val ok = try {
                 callApiOk(http, token, "sendMessage",
@@ -383,7 +396,8 @@ object TelegramGateway {
                 ) {
                     break
                 }
-                val remaining = sendChunks(http, token, chatId, entry.text)
+                val remaining =
+                    sendChunks(context, http, token, chatId, entry.text)
                 if (remaining == null) {
                     anySent = true
                     ReplyOutbox.remove(context, entry.id)

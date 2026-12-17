@@ -142,8 +142,14 @@ class GatewayFailWatch(private val name: String) {
             val downDue = sendTotal >= 5 &&
                 now - sendFirstAt >= 600_000L
             if (!authDue && !downDue) return
-            sendBellSent = true
-            NewsStore.addThrottled(
+            // Latch sirf khabar asal me judne par: bell
+            // store kharab ho toh addThrottled false
+            // deta tha par latch lag jata tha — poori
+            // streak me khabar phir kabhi nahi aati thi,
+            // store theek hone ke baad bhi nahi. Throttle
+            // par false aaye toh agli fail par wahi jaanch
+            // sasti hai, dohra khabar nahi banti.
+            sendBellSent = NewsStore.addThrottled(
                 context,
                 "gateway_send_fail_$name",
                 "🔔",
@@ -181,8 +187,10 @@ class GatewayFailWatch(private val name: String) {
             val authDue = auth >= 4 && now - authFirstAt >= 60_000L
             val downDue = total >= 5 && now - firstAt >= 600_000L
             if (!authDue && !downDue) return
-            bellSent = true
-            NewsStore.add(
+            // Bhejne wali streak wala hi niyam: khabar
+            // judne par hi latch, warna agli fail par
+            // phir koshish (dohra rok NewsStore me hai).
+            bellSent = NewsStore.add(
                 context,
                 "🔔",
                 "$name darwaza atka hai",

@@ -238,6 +238,10 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
         if (!file.exists()) return@withContext "File nahi mili: ${PromptFence.strip(path)}"
         if (file.isDirectory) return@withContext "Yeh folder hai, file nahi: ${PromptFence.strip(path)}"
+        // FIFO jaisi khaas file kholte hi atak jati hai
+        // (likhne wala na aaye toh padhai kabhi khatam
+        // nahi hoti) — sirf aam file hi padhenge.
+        if (!file.isFile) return@withContext "Yeh aam file nahi hai, padh nahi sakta: ${PromptFence.strip(path)}"
         try {
             // Seema padhte samay: 40k akshar ke liye 256 KB
             // kaafi hai (sabse bhaari akshar 4 byte).
@@ -290,7 +294,22 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         } else {
             "File likhna hai (purani ho toh mit jayegi): " +
                 "$shownPath (${content.length} akshar)"
-        }) + workspace.approvalTargetNote(path)
+        }) + workspace.approvalTargetNote(path) +
+            // Append FIFO jaisi khaas file par atak jata
+            // tha — run mana karega, dabbe me saaf bolo.
+            if (append) {
+                val target = workspace.resolve(path)
+                if (target != null && target.exists() &&
+                    !target.isFile
+                ) {
+                    "\nNote: yeh aam file nahi hai — haan " +
+                        "par bhi ispar nahi jud payega."
+                } else {
+                    ""
+                }
+            } else {
+                ""
+            }
         // Seema se bada content run me mana hota hai — dabbe
         // me poora (lakhon akshar) dikhana screen atka sakta
         // tha. Saaf likho ki haan ke baad bhi nahi chalega,
@@ -321,10 +340,21 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         if (pinnedFileChanged(workspace, path, prepared)) {
             return PINNED_FILE_CHANGED_MSG
         }
-        return run(argsJson)
+        // Pin run ke andar taale me bhi lagega: yaha ki
+        // jaanch aur run ke resolve ke beech raasta ghum
+        // jaye toh sirf yaha wali jaanch purani haan ko
+        // nayi file par chala deti thi (delete wala hi
+        // niyam — asal jaanch taale ke andar).
+        return runInternal(argsJson, prepared.token)
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+    override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        expectedToken: String?
+    ): String = withContext(Dispatchers.IO) {
         val args = ToolArgs.parse(argsJson)
         val path = ToolArgs.string(args, "path")
         val content = ToolArgs.string(args, "content")
@@ -351,11 +381,20 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
                 // wahan nahi chalegi (append link ke paar
                 // likh deta tha).
                 val recheck = workspace.resolve(path)
-                if (recheck == null || recheck.path != file.path) {
+                if (recheck == null || recheck.path != file.path ||
+                    (expectedToken != null &&
+                        recheck.path != expectedToken)
+                ) {
                     return@withContext PINNED_FILE_CHANGED_MSG
                 }
                 if (file.isDirectory) {
                     return@withContext "Yeh folder hai, ispar nahi likh sakta: ${PromptFence.strip(path)}"
+                }
+                // Append FIFO jaisi khaas file par atak
+                // jata tha (padhne wala na aaye toh likhai
+                // kabhi khatam nahi) — aam file hi chalegi.
+                if (append && file.exists() && !file.isFile) {
+                    return@withContext "Yeh aam file nahi hai, ispar nahi jod sakta: ${PromptFence.strip(path)}"
                 }
                 val nowBytes = if (append && file.isFile) {
                     file.length() + contentBytes
@@ -367,7 +406,20 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
                 }
                 file.parentFile?.mkdirs()
                 if (append && file.exists()) {
-                    file.appendText(content, Charsets.UTF_8)
+                    // NOFOLLOW: jaanch ke baad aakhri hissa
+                    // link se badal gaya ho toh append link
+                    // ke paar (workspace ke bahar bhi) nahi
+                    // jayega — fail hoga, imaandar galti
+                    // aayegi. Canonical raaste ka aakhri
+                    // hissa aam file hi hota hai, isliye
+                    // sahi append par asar nahi.
+                    java.nio.file.Files.newOutputStream(
+                        file.toPath(),
+                        java.nio.file.StandardOpenOption.APPEND,
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS
+                    ).use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                    }
                 } else {
                     // Atomic + khaali tmp naam: beech me fail ho
                     // toh purani file bachi rahe; rename fail par

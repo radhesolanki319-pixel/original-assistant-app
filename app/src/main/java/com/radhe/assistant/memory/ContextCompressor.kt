@@ -34,7 +34,15 @@ object ContextCompressor {
     ): Split? {
         if (turns.isEmpty()) return null
         val capped = cap(turns)
-        val total = capped.sumOf { it.content.length }
+        // Akela turn saar me nahi jayega: pehle seema
+        // chhoti ho toh older khaali aur recent wahi ek
+        // turn bankar upar khaali saar-header jud jata
+        // tha — bojh kam ki jagah badh jata tha.
+        if (capped.size == 1) return null
+        // Kul ginati Long me: bahut saare turn par Int
+        // lapet kar negative ho jata tha aur baatcheet
+        // bina saar ke poori chali jati thi.
+        val total = capped.sumOf { it.content.length.toLong() }
         if (total <= maxChars) return null
         // Taaza hissa ginati se nahi, akshar-seema se bandho:
         // pehle hamesha 16 taaza turn poore jate the — har turn

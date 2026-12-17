@@ -87,8 +87,13 @@ class MemoryFiles(context: Context) {
         return true
     }
 
-    /** Ek file ka text, seema ke andar (aakhri hissa zyada taaza). */
-    fun read(kind: String, maxChars: Int = MAX_PROMPT_CHARS): String = try {
+    /** Ek file ka text, seema ke andar (aakhri hissa zyada taaza).
+     *  Padhai bhi usi taale me jo badlav/restore lete
+     *  hain — pehle restore swap ke beech padhai khaali
+     *  yaad de deti thi aur woh turn bina yaad ke
+     *  chala jata tha. */
+    fun read(kind: String, maxChars: Int = MAX_PROMPT_CHARS): String =
+        synchronized(LOCK) { try {
         val file = fileFor(kind)
         if (symlinkRaasta(file) || !file.exists()) {
             ""
@@ -98,7 +103,7 @@ class MemoryFiles(context: Context) {
         }
     } catch (ignored: Throwable) {
         ""
-    }
+    } }
 
     /**
      * Ek pakki baat yaad me jodo. Wahi baat pehle se ho toh
@@ -211,7 +216,7 @@ class MemoryFiles(context: Context) {
     }
 
     /** File me aakhri baar kab likha gaya (0 = file nahi). */
-    fun modifiedAt(kind: String): Long = try {
+    fun modifiedAt(kind: String): Long = synchronized(LOCK) { try {
         val file = fileFor(kind)
         if (!symlinkRaasta(file) && file.exists()) {
             file.lastModified()
@@ -220,7 +225,7 @@ class MemoryFiles(context: Context) {
         }
     } catch (ignored: Throwable) {
         0L
-    }
+    } }
 
     /** Page ke liye ek file ki baatein (taaza aakhir me). */
     fun notes(kind: String): List<String> =
@@ -238,7 +243,8 @@ class MemoryFiles(context: Context) {
      * hai — quarantine/bell yahan kabhi nahi, woh
      * badlav (appendNote) par hi hota hai.
      */
-    fun notesOrNull(kind: String): List<String>? = try {
+    fun notesOrNull(kind: String): List<String>? =
+        synchronized(LOCK) { try {
         val file = fileFor(kind)
         when {
             symlinkRaasta(file) -> null
@@ -257,7 +263,7 @@ class MemoryFiles(context: Context) {
         }
     } catch (ignored: Throwable) {
         null
-    }
+    } }
 
     /** Ek baat asal me mitao; baaki file waisi ki waisi. */
     fun removeNote(kind: String, note: String): Boolean {
@@ -281,7 +287,16 @@ class MemoryFiles(context: Context) {
                     .lines()
                 var removed = false
                 val kept = lines.filter { line ->
-                    if (!removed && line.trim() == "- $clean") {
+                    // Milan saaf roop par: restore wali
+                    // baat me dohre space hon toh screen
+                    // se hatana pehle kabhi milta hi nahi
+                    // tha (clean ek-space wala banta hai).
+                    val stored = line.trim()
+                        .removePrefix("- ")
+                        .trim().replace(Regex("\\s+"), " ")
+                    if (!removed && line.trim().startsWith("- ") &&
+                        stored == clean
+                    ) {
                         removed = true
                         false
                     } else {
@@ -305,9 +320,11 @@ class MemoryFiles(context: Context) {
     }
 
     /** Dono files me shabdon ki khoj — milti lines wapas. */
-    fun search(term: String, limit: Int = 10): List<String> {
+    fun search(term: String, limit: Int = 10): List<String> =
+        synchronized(LOCK) {
         val needle = term.trim().lowercase()
         if (needle.isEmpty()) return emptyList()
+        val safeLimit = limit.coerceIn(0, 100)
         val hits = mutableListOf<String>()
         for (kind in listOf(KIND_MEMORY, KIND_USER)) {
             try {
@@ -315,20 +332,32 @@ class MemoryFiles(context: Context) {
                 if (symlinkRaasta(file) || !file.exists()) continue
                 BoundedRead.fileTailText(file, 1_000_000)
                     .lineSequence().forEach { line ->
-                    if (hits.size < limit &&
+                    if (hits.size < safeLimit &&
                         line.lowercase().contains(needle)
                     ) {
-                        hits.add(BoundedRead.takeSafe(line.trim(), 300))
+                        // Restore wali file me rahasya-aakar
+                        // ho toh khoj natije se model tak
+                        // nahi jayega (promptBlock wala hi
+                        // jaal; pehle khoj kachchi line
+                        // de deti thi).
+                        hits.add(
+                            BoundedRead.takeSafe(
+                                SecretGuard.scrub(line.trim()), 300
+                            )
+                        )
                     }
                 }
             } catch (ignored: Throwable) {
             }
         }
-        return hits
+        hits
     }
 
-    /** System prompt ke liye yaad ka hissa; khaali ho toh khaali. */
-    fun promptBlock(): String {
+    /** System prompt ke liye yaad ka hissa; khaali ho toh khaali.
+     *  Dono file ek hi taale me padho — restore beech
+     *  me aaye toh aadhi purani aadhi nayi yaad ek
+     *  prompt me nahi milegi. */
+    fun promptBlock(): String = synchronized(LOCK) {
         val memory = read(KIND_MEMORY)
         val user = read(KIND_USER)
         if (memory.isBlank() && user.isBlank()) return ""

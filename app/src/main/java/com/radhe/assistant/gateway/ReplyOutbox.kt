@@ -68,6 +68,94 @@ object ReplyOutbox {
         }
     }
 
+    // remove()/defer() ke samay file padhna hi fail ho
+    // jaye (kharab file kinare na jaye, pal-bhar ki disk
+    // galti) toh entry ki pehchan (createdMs) milti hi
+    // nahi thi aur upar wali yaad lagti hi nahi thi —
+    // file theek hote hi wahi jawab dobara jata tha.
+    // Sirf id ki yaad us haal ko bhi band karti hai;
+    // naya entry wahi id le toh enqueue use saaf kar
+    // deta hai.
+    private val removedIdsRecently = mutableMapOf<Long, Long>()
+
+    // defer() ki likhai fail ho toh bacha text, agli
+    // koshish ka samay aur koshish-ginati file me
+    // badalte hi nahi the — entry turant phir due hoti
+    // thi, bheje hue tukde har chakkar (6 second)
+    // dobara jate the aur koshish-seema kabhi aati hi
+    // nahi thi. Process bhar yeh yaad due() par wahi
+    // bacha text + intezaar lagati hai; umr-seema
+    // (24 ghante) phir bhi entry ko band karegi.
+    private data class Deferred(
+        val text: String,
+        val nextTryMs: Long,
+        val tries: Int,
+        val recordedMs: Long
+    )
+
+    private val deferredRecently = mutableMapOf<Long, Deferred>()
+
+    // due() se gayi entry bheji ja rahi hai: bhara
+    // outbox usi ko sabse purani samajh kar hata deta
+    // tha — bhejna fail ho toh defer() ko entry milti
+    // hi nahi thi aur bacha jawab kho jata tha, safal
+    // ho toh bhi jhoothi "chhod diya" bell aati thi.
+    // Nishan seema-band samay ka hai; saari entryein
+    // nishan wali hon toh purana bartav (sabse purani
+    // hate) hi chalega, jagah hamesha banegi.
+    private val inFlight = mutableMapOf<Long, Long>()
+
+    private fun pruneGuards(now: Long) {
+        pruneRemoved(now)
+        removedIdsRecently.entries.removeAll {
+            now - it.value > MAX_AGE_MS
+        }
+        while (removedIdsRecently.size > MAX_ENTRIES * 4) {
+            removedIdsRecently.remove(
+                removedIdsRecently.keys.firstOrNull() ?: break
+            )
+        }
+        deferredRecently.entries.removeAll {
+            now - it.value.recordedMs > MAX_AGE_MS
+        }
+        while (deferredRecently.size > MAX_ENTRIES * 4) {
+            deferredRecently.remove(
+                deferredRecently.keys.firstOrNull() ?: break
+            )
+        }
+        inFlight.entries.removeAll {
+            now - it.value > IN_FLIGHT_MS
+        }
+        while (inFlight.size > MAX_ENTRIES * 4) {
+            inFlight.remove(inFlight.keys.firstOrNull() ?: break)
+        }
+    }
+
+    private fun recordDeferred(
+        id: Long,
+        remainingText: String,
+        now: Long,
+        nextTryMs: Long? = null,
+        tries: Int? = null
+    ) {
+        if (remainingText.isBlank()) {
+            deferredRecently.remove(id)
+            removedIdsRecently[id] = now
+            return
+        }
+        val count = tries ?: ((deferredRecently[id]?.tries ?: 0) + 1)
+        val wait = minOf(
+            FIRST_RETRY_MS shl minOf(count, 4),
+            MAX_RETRY_MS
+        )
+        deferredRecently[id] = Deferred(
+            text = BoundedRead.takeSafe(remainingText, MAX_TEXT_CHARS),
+            nextTryMs = nextTryMs ?: (now + wait),
+            tries = count,
+            recordedMs = now
+        )
+    }
+
     /** Token/target ki ungli-nishan — asal rahasya file me nahi. */
     fun guardOf(vararg parts: String): String {
         val joined = parts.joinToString("\u0000")
@@ -95,22 +183,31 @@ object ReplyOutbox {
                 // naya jawab purani file kuchal kar nahi
                 // rakhenge, bulane wala cursor rokega.
                 val entries = loadOrNull(context) ?: return false
+                val now = System.currentTimeMillis()
+                pruneGuards(now)
                 if (entries.size >= MAX_ENTRIES) {
                     // Bhara outbox cursor ko loop me phasa
                     // dega (agent turn dohra chalega). Sabse
                     // purani entry (usi darwaze ki pehle)
                     // hata kar jagah banao — uska jawab app
-                    // ki chat history me hai hi.
+                    // ki chat history me hai hi. Bheji ja
+                    // rahi (in-flight) entry pehle bachegi;
+                    // saari waisi hon toh purana bartav.
                     val oldest = entries
-                        .filter { it.kind == kind }
+                        .filter { it.kind == kind && it.id !in inFlight }
                         .minByOrNull { it.id }
+                        ?: entries
+                            .filter { it.id !in inFlight }
+                            .minByOrNull { it.id }
+                        ?: entries
+                            .filter { it.kind == kind }
+                            .minByOrNull { it.id }
                         ?: entries.minByOrNull { it.id }
                     if (oldest != null) {
                         entries.remove(oldest)
                         dropBell(context, oldest.kind)
                     }
                 }
-                val now = System.currentTimeMillis()
                 val id = maxOf(now, (entries.maxOfOrNull { it.id } ?: 0L) + 1L)
                 val fresh = Entry(
                     id = id,
@@ -123,6 +220,9 @@ object ReplyOutbox {
                     createdMs = now
                 )
                 removedRecently.remove(entryKey(fresh))
+                removedIdsRecently.remove(id)
+                deferredRecently.remove(id)
+                inFlight.remove(id)
                 entries.add(fresh)
                 save(context, entries)
             } catch (ignored: Throwable) {
@@ -140,10 +240,14 @@ object ReplyOutbox {
         return synchronized(lock) {
             try {
                 val now = System.currentTimeMillis()
-                pruneRemoved(now)
+                pruneGuards(now)
                 val all = loadOrNull(context) ?: return emptyList()
                 val kept = all.filter {
+                    val deferred = deferredRecently[it.id]
                     entryKey(it) !in removedRecently &&
+                        it.id !in removedIdsRecently &&
+                        (deferred == null ||
+                            deferred.text.isNotBlank()) &&
                         (it.kind != kind ||
                         (it.guard == guard &&
                             now - it.createdMs <= MAX_AGE_MS &&
@@ -153,8 +257,12 @@ object ReplyOutbox {
                 // chaap gayab nahi hoga — bell khabar.
                 // Guard badlav (token/channel badla) jaan-
                 // bujh kar saaf hai, us par khabar nahi.
+                // Bhej kar hatayi entry par bhi nahi —
+                // woh gaya tha, chhoda nahi gaya tha.
                 if (all.any {
                         it.kind == kind && it.guard == guard &&
+                            entryKey(it) !in removedRecently &&
+                            it.id !in removedIdsRecently &&
                             (now - it.createdMs > MAX_AGE_MS ||
                                 it.attempts >= MAX_ATTEMPTS)
                     }
@@ -163,9 +271,18 @@ object ReplyOutbox {
                 }
                 if (kept.size != all.size) save(context, kept.toMutableList())
                 kept.filter {
+                    val deferred = deferredRecently[it.id]
                     it.kind == kind && it.guard == guard &&
-                        it.nextTryMs <= now
-                }.sortedBy { it.id }
+                        maxOf(it.nextTryMs, deferred?.nextTryMs ?: 0L) <= now
+                }.sortedBy { it.id }.map { entry ->
+                    inFlight[entry.id] = now
+                    val deferred = deferredRecently[entry.id]
+                    if (deferred != null) {
+                        entry.copy(text = deferred.text)
+                    } else {
+                        entry
+                    }
+                }
             } catch (ignored: Throwable) {
                 emptyList()
             }
@@ -175,14 +292,25 @@ object ReplyOutbox {
     fun remove(context: Context, id: Long) {
         synchronized(lock) {
             try {
-                val entries = loadOrNull(context) ?: return
+                val now = System.currentTimeMillis()
+                pruneGuards(now)
+                inFlight.remove(id)
+                deferredRecently.remove(id)
+                val entries = loadOrNull(context)
+                if (entries == null) {
+                    // File padhna fail: entry ki pehchan
+                    // nahi mili, par jawab ja chuka hai —
+                    // sirf id ki yaad use dobara due
+                    // nahi hone degi.
+                    removedIdsRecently[id] = now
+                    return
+                }
                 val gone = entries.filter { it.id == id }
                 if (gone.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    pruneRemoved(now)
                     gone.forEach {
                         removedRecently[entryKey(it)] = now
                     }
+                    removedIdsRecently[id] = now
                     entries.removeAll { it.id == id }
                     save(context, entries)
                 }
@@ -200,12 +328,32 @@ object ReplyOutbox {
     fun defer(context: Context, id: Long, remainingText: String) {
         synchronized(lock) {
             try {
-                val entries = loadOrNull(context) ?: return
+                val now = System.currentTimeMillis()
+                pruneGuards(now)
+                inFlight.remove(id)
+                val entries = loadOrNull(context)
+                if (entries == null) {
+                    // File padhna fail: bacha text +
+                    // intezaar yaad me rakho, warna entry
+                    // turant phir due hokar bheje tukde
+                    // dobara bhejegi.
+                    recordDeferred(id, remainingText, now)
+                    return
+                }
                 val index = entries.indexOfFirst { it.id == id }
                 if (index < 0) return
                 val old = entries[index]
-                val attempts = old.attempts + 1
+                // Likhai fail hoti rahi ho toh file ki
+                // ginati wahi atki rehti hai — yaad wali
+                // ginati se aage badho, warna koshish-
+                // seema kabhi aayegi hi nahi.
+                val attempts = maxOf(
+                    old.attempts,
+                    deferredRecently[id]?.tries ?: 0
+                ) + 1
                 if (remainingText.isBlank() || attempts >= MAX_ATTEMPTS) {
+                    deferredRecently.remove(id)
+                    removedIdsRecently[id] = now
                     entries.removeAt(index)
                     if (remainingText.isNotBlank()) {
                         dropBell(context, old.kind)
@@ -215,10 +363,17 @@ object ReplyOutbox {
                         FIRST_RETRY_MS shl minOf(attempts, 4),
                         MAX_RETRY_MS
                     )
+                    // Likhai fail ho toh bhi yaad kaam
+                    // karegi; safal ho toh wahi mulya hai.
+                    recordDeferred(
+                        id, remainingText, now,
+                        nextTryMs = now + wait,
+                        tries = attempts
+                    )
                     entries[index] = old.copy(
                         text = BoundedRead.takeSafe(remainingText, MAX_TEXT_CHARS),
                         attempts = attempts,
-                        nextTryMs = System.currentTimeMillis() + wait
+                        nextTryMs = now + wait
                     )
                 }
                 save(context, entries)
@@ -232,8 +387,12 @@ object ReplyOutbox {
             try {
                 (loadOrNull(context) ?: emptyList())
                     .count {
+                        val deferred = deferredRecently[it.id]
                         it.kind == kind &&
-                            entryKey(it) !in removedRecently
+                            entryKey(it) !in removedRecently &&
+                            it.id !in removedIdsRecently &&
+                            (deferred == null ||
+                                deferred.text.isNotBlank())
                     }
             } catch (ignored: Throwable) {
                 0
@@ -385,4 +544,5 @@ object ReplyOutbox {
     private const val MAX_AGE_MS = 24 * 60 * 60_000L
     private const val FIRST_RETRY_MS = 30_000L
     private const val MAX_RETRY_MS = 10 * 60_000L
+    private const val IN_FLIGHT_MS = 30 * 60_000L
 }

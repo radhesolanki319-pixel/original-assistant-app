@@ -267,7 +267,14 @@ object AskUserGate {
                     ) {
                         null
                     } else {
-                        current(question, options, multiSelect)
+                        val answer =
+                            current(question, options, multiSelect)
+                        // Seema kat chuki ho aur handler
+                        // kataav na maane toh der wala jawab
+                        // purane sawaal ka hai — anumati
+                        // wala hi jaal, yaha bacha tha.
+                        currentCoroutineContext().ensureActive()
+                        answer
                     }
                 }
             }

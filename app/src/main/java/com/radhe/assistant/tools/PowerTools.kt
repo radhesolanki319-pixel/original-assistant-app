@@ -8,7 +8,15 @@ import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +32,30 @@ import org.json.JSONObject
  *  - checkpoint_list/rollback: patch se pehle khud bachi copy, galti ho toh wapas.
  * Chehra/naam/awaaz/persona Jenna ka hi hai — yeh sirf andar ki taakat hai.
  */
+
+/** Anumati pin ke liye asal content ka nishan — dabbe me
+ *  jo dikha, haan ke baad wahi mite/badle, usi naam/id
+ *  par beech me aayi dusri cheez nahi. */
+private fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it) }
+
+private fun sha256Hex(text: String): String =
+    sha256Hex(text.toByteArray(Charsets.UTF_8))
+
+private fun sha256Hex(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(32 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest()
+        .joinToString("") { "%02x".format(it) }
+}
 
 // ---------- Todo (Hermes todo_tool ka roop) ----------
 
@@ -111,7 +143,10 @@ private class TodoStore(context: Context) {
 
     fun find(id: String): String? {
         val items = load()
-        for (i in 0 until minOf(items.length(), 1_000)) {
+        // Poori suchi: delete bhi poori dekhta hai — pehle
+        // 1000 ke aage wala kaam (restore file) dabbe me
+        // "mila nahi" dikhta tha par haan par mit jata tha.
+        for (i in 0 until items.length()) {
             val o = items.optJSONObject(i) ?: continue
             if (o.optString("id") == id) return o.optString("text")
         }
@@ -172,6 +207,13 @@ class TodoAddTool(context: Context) : Tool {
                     id = System.currentTimeMillis().toString() + "-" +
                         (100..9999).random() + "-" + guard
                     guard++
+                }
+                if (id in usedIds) {
+                    // Dohri id par kaam jodna matlab done/
+                    // delete galat kaam ko lagega — imaandar
+                    // mana, suchi waisi ki waisi.
+                    return@locked "Kaam suchi me rakh nahi paya — " +
+                        "dobara koshish karo."
                 }
                 items.put(JSONObject().put("id", id).put("text", text).put("done", false))
                 if (!store.save(items)) {
@@ -236,7 +278,9 @@ class TodoDoneTool(context: Context) : Tool {
                     "bhi nahi rakhi gayi — purane kaam bachane ke " +
                     "liye nishan nahi lagaya."
             var result: String? = null
-            for (i in 0 until minOf(items.length(), 1_000)) {
+            // Poori suchi (delete wala hi niyam): 1000 ke
+            // aage wala kaam bhi pura nishan payega.
+            for (i in 0 until items.length()) {
                 val o = items.optJSONObject(i) ?: continue
                 if (o.optString("id") == id) {
                     o.put("done", true)
@@ -285,7 +329,46 @@ class TodoDeleteTool(context: Context) : Tool {
         }
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+    // Dabbe me dikhe kaam ka nishan pin: dabba khula
+    // rehte peeche woh kaam mit kar usi id par dusra
+    // kaam aa jaye (restore/MCP) toh haan ke baad woh
+    // dusra kaam nahi mitega (learning_delete wala hi
+    // jaal). Khaali token = dabbe ke samay kaam tha hi
+    // nahi; beech me aa gaya ho toh bhi nahi mitega.
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
+        val text = try {
+            store.find(id)
+        } catch (ignored: Throwable) {
+            null
+        }
+        return PreparedApproval(
+            dialogDetail = approvalSummary(argsJson),
+            token = text?.let { sha256Hex(it) } ?: ""
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val token = prepared.token
+            ?: return run(argsJson)
+        if (token.isEmpty()) {
+            return "Woh kaam nahi mila — pehle todo_list se jaancho."
+        }
+        return deletePinned(argsJson, token)
+    }
+
+    override suspend fun run(argsJson: String): String =
+        deletePinned(argsJson, null)
+
+    private suspend fun deletePinned(
+        argsJson: String,
+        expectedHash: String?
+    ): String = withContext(Dispatchers.IO) {
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
         store.locked {
             val items = store.loadForChange()
@@ -297,10 +380,27 @@ class TodoDeleteTool(context: Context) : Tool {
             // Poori suchi: 1000 se aage ke kaam (restore file)
             // ek hatane par chup-chaap nahi mitenge.
             for (i in 0 until items.length()) {
-                val o = items.optJSONObject(i) ?: continue
+                val o = items.optJSONObject(i)
+                if (o == null) {
+                    // Aakar-bina element (restore file) ek
+                    // kaam hatane par chup-chaap nahi mitega.
+                    kept.put(items.opt(i) ?: JSONObject.NULL)
+                    continue
+                }
                 // Dohra id (purani/restore file) ho toh bhi sirf
                 // pehla mila kaam mitega, baaki surakshit.
                 if (removed == null && o.optString("id") == id) {
+                    // Pin jaanch usi taale me jisme mitana
+                    // hoga — jaanch aur mitane ke beech
+                    // kaam badal nahi sakta.
+                    if (expectedHash != null &&
+                        sha256Hex(o.optString("text")) != expectedHash
+                    ) {
+                        return@locked "Kaam anumati ke beech badal " +
+                            "gaya, isliye purani haan yahan nahi " +
+                            "chalegi. Dobara bolo, naya kaam " +
+                            "dikha kar poochhungi."
+                    }
                     removed = o.optString("text")
                 } else {
                     kept.put(o)
@@ -410,6 +510,14 @@ object Checkpoints {
                         total += read
                         if (total > 2_000_000L) { tooBig = true; break }
                         out.write(buffer, 0, read)
+                    }
+                    // Bijli jaye toh aadhi copy asal
+                    // checkpoint bankar rollback me na
+                    // aaye (AtomicWrite wala hi niyam).
+                    out.flush()
+                    try {
+                        (out as? FileOutputStream)?.fd?.sync()
+                    } catch (ignored: Throwable) {
                     }
                 }
             }
@@ -530,38 +638,101 @@ class CheckpointRollbackTool(
             workspace.approvalTargetNote(path)
     }
 
+    // Pin sirf manzil ka nahi, checkpoint ke asal
+    // content ka bhi: dabba khula rehte restore usi
+    // naam par dusri copy rakh de toh haan ke baad woh
+    // dusri copy asal file par nahi aayegi. Khaali
+    // nishan = dabbe ke samay checkpoint tha hi nahi
+    // (ya hadd se bada tha); beech me aa gaya ho toh
+    // bhi purani haan nahi chalegi.
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval = pinnedFileApproval(name, {
-        approvalSummary(argsJson)
-    }, workspace.pinnedTarget(
-        ToolArgs.string(ToolArgs.parse(argsJson), "path")
-    ))
+    ): PreparedApproval = withContext(Dispatchers.IO) {
+        try {
+            val args = ToolArgs.parse(argsJson)
+            val copy = Checkpoints.find(
+                appContext, ToolArgs.string(args, "name")
+            )
+            val hash = if (copy != null &&
+                copy.length() <= 2_000_000L
+            ) {
+                sha256Hex(copy)
+            } else {
+                ""
+            }
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                token = workspace.pinnedTarget(
+                    ToolArgs.string(args, "path")
+                ) + "\n" + hash
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Kaam ki asal baat anumati dabbe " +
+                    "ke liye taiyaar nahi ho payi, isliye yeh " +
+                    "kaam nahi hua. Dobara koshish karo."
+            )
+        }
+    }
 
     override suspend fun runPrepared(
         argsJson: String,
         prepared: PreparedApproval
     ): String {
+        val token = prepared.token ?: return run(argsJson)
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
-        if (pinnedFileChanged(workspace, path, prepared)) {
+        if (workspace.pinnedTarget(path) !=
+            token.substringBeforeLast("\n", "")
+        ) {
             return PINNED_FILE_CHANGED_MSG
         }
-        return run(argsJson)
+        val hash = token.substringAfterLast("\n", "")
+        if (hash.isEmpty()) {
+            return "Yeh checkpoint nahi mila — checkpoint_list dekho."
+        }
+        return rollbackPinned(argsJson, hash)
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+    override suspend fun run(argsJson: String): String =
+        rollbackPinned(argsJson, null)
+
+    private suspend fun rollbackPinned(
+        argsJson: String,
+        expectedHash: String?
+    ): String = withContext(Dispatchers.IO) {
         val args = ToolArgs.parse(argsJson)
-        val copy = Checkpoints.find(appContext, ToolArgs.string(args, "name"))
-            ?: return@withContext "Yeh checkpoint nahi mila — checkpoint_list dekho."
         val target = workspace.resolve(ToolArgs.string(args, "path"))
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai."
-        if (copy.length() > 2_000_000L) {
-            return@withContext "Checkpoint hadd se bada hai, wapas nahi rakha."
-        }
         synchronized(WorkspaceFileLock.lock) {
+            // Copy padhna checkpoints taale ke andar:
+            // pehle restore swap/prune beech me ghus
+            // sakta tha — copy ka raasta restored dusri
+            // file par chala jata tha ya copy mit jati
+            // thi. Kram wahi purana: workspace taala
+            // pehle, checkpoints baad me.
+            Checkpoints.locked {
             try {
+                val copy = Checkpoints.find(
+                    appContext, ToolArgs.string(args, "name")
+                ) ?: return@locked "Yeh checkpoint nahi mila — checkpoint_list dekho."
+                if (copy.length() > 2_000_000L) {
+                    return@locked "Checkpoint hadd se bada hai, wapas nahi rakha."
+                }
+                // Pin jaanch bachaav copy se pehle, taaki
+                // badli copy par koi side-effect na ho.
+                if (expectedHash != null &&
+                    sha256Hex(copy) != expectedHash
+                ) {
+                    return@locked "Checkpoint anumati ke beech badal " +
+                        "gaya, isliye purani haan yahan nahi " +
+                        "chalegi. Dobara bolo, nayi copy " +
+                        "dikha kar poochhungi."
+                }
                 if (target.isDirectory) {
-                    return@withContext "Yeh folder hai, file nahi: " +
+                    return@locked "Yeh folder hai, file nahi: " +
                         PromptFence.strip(workspace.relative(target))
                 }
                 // Wapas rakhne se pehle maujuda halat bacha lo;
@@ -573,7 +744,7 @@ class CheckpointRollbackTool(
                         appContext, workspace, target, protectName = copy.name
                     ) == null
                 ) {
-                    return@withContext "Maujuda file ki bachaav copy " +
+                    return@locked "Maujuda file ki bachaav copy " +
                         "nahi bani (file badi hai ya jagah nahi) — " +
                         "wapas nahi rakha, asal file surakshit hai."
                 }
@@ -585,7 +756,7 @@ class CheckpointRollbackTool(
                         StoreGuard.isSymlink(it)
                     } == true
                 ) {
-                    return@withContext "Yeh checkpoint nahi mila — checkpoint_list dekho."
+                    return@locked "Yeh checkpoint nahi mila — checkpoint_list dekho."
                 }
                 target.parentFile?.mkdirs()
                 // Atomic: pehle usi folder me khaali tmp me poori
@@ -593,7 +764,7 @@ class CheckpointRollbackTool(
                 // file aadhi kati nahi bachegi.
                 val tmp = WorkspaceFileLock.uniqueTmp(
                     target.parentFile, target.name + ".rollback"
-                ) ?: return@withContext "Wapas nahi rakh paya — jagah jaancho."
+                ) ?: return@locked "Wapas nahi rakh paya — jagah jaancho."
                 try {
                     var total = 0L
                     copy.inputStream().use { input ->
@@ -610,11 +781,16 @@ class CheckpointRollbackTool(
                                 }
                                 out.write(buffer, 0, read)
                             }
+                            out.flush()
+                            try {
+                                (out as? FileOutputStream)?.fd?.sync()
+                            } catch (ignored: Throwable) {
+                            }
                         }
                     }
                     if (!tmp.renameTo(target)) {
                         tmp.delete()
-                        return@withContext "Wapas nahi rakh paya — asal file surakshit hai."
+                        return@locked "Wapas nahi rakh paya — asal file surakshit hai."
                     }
                 } catch (error: Throwable) {
                     try { tmp.delete() } catch (ignored: Throwable) { }
@@ -623,6 +799,7 @@ class CheckpointRollbackTool(
                 "Wapas rakh diya: ${PromptFence.strip(workspace.relative(target))}"
             } catch (error: Throwable) {
                 "Wapas nahi rakh paya: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
+            }
             }
         }
     }
@@ -726,7 +903,19 @@ class PatchFileTool(
             if (bytes.any { it == 0.toByte() }) {
                 return@withContext "Yeh text file nahi lagti — patch mana hai: ${PromptFence.strip(path)}"
             }
-            val content = String(bytes, Charsets.UTF_8)
+            // Sakht UTF-8 jaanch: aam decode kharab byte
+            // ko badal kar poori file dobara likh deta
+            // tha — patch wale hisse ke bahar ka text
+            // (Latin-1 aadi) chup-chaap bigad jata tha.
+            val content = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes)).toString()
+            } catch (ignored: CharacterCodingException) {
+                return@withContext "Yeh file UTF-8 text nahi lagti — " +
+                    "patch mana hai: ${PromptFence.strip(path)}"
+            }
             // Overlap wala milan bhi gino: split("aa") "aaa"
             // me 1 gin-ta tha jabki "aa" do jagah (overlap)
             // hai — ek-jagah wala niyam chup-chaap toot-ta
@@ -766,7 +955,16 @@ class PatchFileTool(
                         "Patch nahi ho paya — jagah jaancho, asal file surakshit hai."
                     } else {
                         try {
-                            tmp.writeText(updated, Charsets.UTF_8)
+                            FileOutputStream(tmp).use { out ->
+                                out.write(
+                                    updated.toByteArray(Charsets.UTF_8)
+                                )
+                                out.flush()
+                                try {
+                                    out.fd.sync()
+                                } catch (ignored: Throwable) {
+                                }
+                            }
                             if (!tmp.renameTo(file)) {
                                 tmp.delete()
                                 "Patch nahi ho paya — asal file surakshit hai."
@@ -816,6 +1014,10 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
             var visited = 0
             for (file in workspace.root.walkTopDown()
                 .onEnter { dir -> dir.name !in setOf("checkpoints", "backups", "images") }) {
+                // Kataav asal me ruke: 2000 file tak ki
+                // padhai bina jaanch ke turn ruke par bhi
+                // chalti rehti thi.
+                currentCoroutineContext().ensureActive()
                 // Sirf padhi file ginne se hazaaron khaali/badi
                 // file wala folder khoj ko phansa sakta tha.
                 if (hits.size >= 50 || scanned >= 2000 ||
@@ -827,19 +1029,30 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                 if (!canonical.path.startsWith(base.path + File.separator)) continue
                 scanned++
                 try {
-                    BoundedRead.fileText(canonical, 500_000)
-                        .lineSequence().forEachIndexed { index, line ->
-                            if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
-                                hits.add(
-                                    "${PromptFence.strip(workspace.relative(file))}:${index + 1}: " +
-                                        line.trim().take(160)
-                                )
+                    val text = BoundedRead.fileText(canonical, 500_000)
+                    // Binary file varnan me chhodne ko kaha
+                    // hai — NUL wali file ki kachchi line
+                    // natije me nahi jayegi.
+                    if ('\u0000' !in text) {
+                        text.lineSequence()
+                            .forEachIndexed { index, line ->
+                                if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
+                                    hits.add(
+                                        "${PromptFence.strip(workspace.relative(file))}:${index + 1}: " +
+                                            PromptFence.strip(line.trim())
+                                                .take(160)
+                                    )
+                                }
                             }
-                        }
+                    }
+                    } catch (error: CancellationException) {
+                        throw error
                     } catch (ignored: Throwable) {
                         // Binary/na-padhne wali file chup-chaap chhodo.
                     }
                 }
+        } catch (error: CancellationException) {
+            throw error
         } catch (ignored: Throwable) {
         }
         if (hits.isEmpty()) {

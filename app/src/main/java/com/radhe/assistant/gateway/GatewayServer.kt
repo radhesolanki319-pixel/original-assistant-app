@@ -78,11 +78,29 @@ object GatewayServer {
                     serverSocket = socket
                     running = true
                 }
+                var acceptFails = 0
                 while (!socket.isClosed) {
                     val client = try {
-                        socket.accept()
+                        socket.accept().also { acceptFails = 0 }
                     } catch (ignored: Throwable) {
-                        break
+                        // Ek pal ki accept galti (client
+                        // judte hi kata, FD dabav) par poora
+                        // server mar jata tha aur rakhwale ke
+                        // agle chakkar (1-10 minute) tak
+                        // gateway band rehta tha. Seema-band
+                        // dobara koshish; lagatar fail ho toh
+                        // band karke rakhwale ko taaza start
+                        // ka mauka do.
+                        if (socket.isClosed ||
+                            ++acceptFails > MAX_ACCEPT_FAILS
+                        ) {
+                            break
+                        }
+                        try {
+                            Thread.sleep(250L)
+                        } catch (ignored2: Throwable) {
+                        }
+                        continue
                     }
                     // Ek saath seema-band connection — koi local
                     // app hazaaron thread khade karke server (ya
@@ -964,6 +982,7 @@ object GatewayServer {
     private const val MAX_LINE_BYTES = 8192
     private const val MAX_HEADER_LINES = 64
     private const val MAX_CONNECTIONS = 16
+    private const val MAX_ACCEPT_FAILS = 20
     private const val REQUEST_READ_DEADLINE_MS = 60_000L
     // Padhai (60s) + sabse lamba turn (10 min) + likhai
     // ki chhoot — isse aage connection watchdog band karega.

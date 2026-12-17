@@ -25,6 +25,8 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -115,6 +117,7 @@ private fun secretLike(name: String): Boolean {
         "(^|[-_.])(env|secret|secrets|credential|credentials|" +
             "password|passwd|token|apikey|api_key|private_key|" +
             "privatekey|keystore|ssh|gnupg|netrc|npmrc|auth|" +
+            "cookie|cookies|bearer|jwt|" +
             "id_rsa|id_ed25519|id_ecdsa|id_dsa|key)([-_.]|$)"
     )
     return word.containsMatchIn(lower) ||
@@ -647,6 +650,10 @@ class BackupCreateTool(private val context: Context) : Tool {
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
+            // Kataav asal ruke: lambi copy/zip ke beech
+            // jaanch na ho toh stop dabane par bhi backup
+            // pura banta tha aur darwaza band rehta tha.
+            val jobContext = currentCoroutineContext()
             // Shell zinda ho ya dusra backup/restore chal
             // raha ho toh mana: shell taalo ke bahar file
             // kaat sakta tha aur aadhi file zip me jaakar
@@ -729,6 +736,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                             sequenceOf(root)
                         }
                         for (file in walk) {
+                            jobContext.ensureActive()
                             if (++visited > MAX_VISITED) {
                                 skipped++
                                 break
@@ -915,6 +923,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                             staging.walkTopDown()
                                 .filter { it.isFile }
                                 .forEach { file ->
+                                    jobContext.ensureActive()
                                     val rel = file
                                         .relativeTo(staging).path
                                     zip.putNextEntry(ZipEntry(rel))
@@ -974,6 +983,8 @@ class BackupCreateTool(private val context: Context) : Tool {
                     } else {
                         ""
                     } + "). Key/settings isme nahi hai."
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 "Backup nahi bana: " +
                     PromptFence.strip(
@@ -1030,6 +1041,8 @@ class BackupListTool(private val context: Context) : Tool {
                     )
                     if (note.isBlank()) base else "$base\n$note"
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 "Suchi nahi mili: " +
                     PromptFence.strip(
@@ -1153,7 +1166,10 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 "me nahi hai — restore nahi hua, phir se " +
                 "bolo toh nayi file dikha kar poochhungi."
         }
-        return run(argsJson)
+        // Pin restore ke andar bhi lagega: yaha ki jaanch
+        // aur darwaza band hone ke beech zip badal jaye
+        // toh purani haan nayi zip par lag jati thi.
+        return runInternal(argsJson, token)
     }
 
     /** Zip khole bina (sirf suchi + do chhoti file) andar
@@ -1345,8 +1361,20 @@ class BackupRestoreTool(private val context: Context) : Tool {
     }
 
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        expectedToken: String?
+    ): String =
         withContext(Dispatchers.IO) {
-            val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            // Kataav asal ruke: khulne ke beech jaanch na
+            // ho toh stop dabane par bhi poora restore
+            // ho jata tha.
+            val jobContext = currentCoroutineContext()
+            val nameArg =
+                ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            val raw = nameArg
                 .trim().substringAfterLast('/').substringAfterLast('\\')
             if (!raw.endsWith(".zip")) {
                 return@withContext "Backup ka naam .zip wala do."
@@ -1384,6 +1412,16 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 if (!zipFile.isFile) {
                     return@withContext "Backup nahi mila: " +
                         PromptFence.strip(raw)
+                }
+                // Darwaze ke andar pin phir jaancho — dabbe
+                // wali zip hi khulegi.
+                if (expectedToken != null &&
+                    restoreStamp(nameArg) != expectedToken
+                ) {
+                    return@withContext "Backup file dabbe ke " +
+                        "samay wali haalat me nahi hai — " +
+                        "restore nahi hua, phir se bolo toh " +
+                        "nayi file dikha kar poochhungi."
                 }
                 deleteTreeNoFollow(staging)
                 staging.mkdirs()
@@ -1425,6 +1463,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         }
                     }
                     while (true) {
+                        jobContext.ensureActive()
                         val entry = zip.nextEntry ?: break
                         if (++seen > MAX_SEEN_ENTRIES) {
                             throw IllegalStateException(
@@ -1509,6 +1548,18 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 if (entries == 0) {
                     deleteTreeNoFollow(staging)
                     return@withContext "Backup me kaam ka kuch nahi mila."
+                }
+                // Khulte-khulte zip badal gayi ho (dusri
+                // likhai beech me) toh aadhi purani/aadhi
+                // nayi haalat asal data par nahi lagegi.
+                if (expectedToken != null &&
+                    restoreStamp(nameArg) != expectedToken
+                ) {
+                    deleteTreeNoFollow(staging)
+                    return@withContext "Backup file dabbe ke " +
+                        "samay wali haalat me nahi hai — " +
+                        "restore nahi hua, phir se bolo toh " +
+                        "nayi file dikha kar poochhungi."
                 }
                 // Hisso-hisso me badlo: pehle purana side, phir naya,
                 // safal ho toh purana saaf. Workspace me backups
@@ -1625,6 +1676,9 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 var cronRestoreAttempted = false
                 var cronAlarmsOk = true
                 for (item in BACKUP_ITEMS) {
+                    // Kataav hisse ke beech me ruke — agla
+                    // hissa purani haan par nahi badlega.
+                    jobContext.ensureActive()
                     val fresh = File(staging, item)
                     if (item in incompleteItems) {
                         failed.add("$item (badi file chhodi gayi)")
@@ -1653,6 +1707,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             ).canonicalPath
                             fresh.walkTopDown().filter { it.isFile }
                                 .forEach { file ->
+                                    jobContext.ensureActive()
                                     val rel = file.relativeTo(fresh).path
                                     // File-dar-file wahi taala jo
                                     // write/patch/delete lete hain:
@@ -1772,6 +1827,8 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             }
                             if (!copied) failed.add(item)
                         }
+                    } catch (error: CancellationException) {
+                        throw error
                     } catch (ignored: Throwable) {
                         failed.add(item)
                     }
@@ -1803,6 +1860,12 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     } +
                     "MCP server ke token backup me nahi " +
                     "hote — zaroorat ho toh dobara dalne padenge."
+            } catch (error: CancellationException) {
+                try {
+                    deleteTreeNoFollow(staging)
+                } catch (ignored: Throwable) {
+                }
+                throw error
             } catch (error: Throwable) {
                 try {
                     deleteTreeNoFollow(staging)

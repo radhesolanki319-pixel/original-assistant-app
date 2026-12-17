@@ -3,11 +3,14 @@ package com.radhe.assistant.plugins
 import android.content.Context
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.ApprovalGate
+import com.radhe.assistant.tools.PreparedApproval
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
+import kotlinx.coroutines.CancellationException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -513,8 +516,16 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
                     raw.take(8_000).ifBlank { "(plugin ka khaali jawab)" }
                 }
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Throwable) {
-            "Plugin nahi chala: ${PromptFence.strip(error.message ?: error.javaClass.simpleName)}"
+            // Galti me rahasya (pate me chhupa key aadi)
+            // goonj sakta hai — cleanMessage se saaf karke.
+            "Plugin nahi chala: " +
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
+                )
         }
     }
 
@@ -618,9 +629,14 @@ class PluginInstallTool(context: Context) : Tool {
                     ?: return "Plugin ki ghoshna bahut badi hai, " +
                         "nahi joda."
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Throwable) {
             return "Plugin laane me galti: " +
-                PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
+                )
         }
         val spec = PluginStore.parse(raw)
             ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
@@ -794,9 +810,14 @@ class PluginInstallTool(context: Context) : Tool {
                         "uske tools uplabdh honge."
                 }
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Throwable) {
             "Plugin rakhne me galti: " +
-                PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
+                )
         }
     }
 }
@@ -815,12 +836,81 @@ class PluginRemoveTool(context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Plugin '${ToolArgs.string(ToolArgs.parse(argsJson), "name")}' hata du?"
+    /**
+     * Asal me kaun sa folder mitega. Toota plugin suchi me
+     * folder ke asal naam se dikhta hai ("Mausam"), par
+     * pehle run use cleanName se "mausam" bana kar dusra
+     * (sahi) plugin mita sakta tha, aur dabbe me asal naam
+     * dikhta tha — haan kisi aur par, mitna kisi aur ka.
+     * Ab asal naam wala folder maujood ho toh wahi manzil
+     * hai; na ho toh saaf naam wala. Raasta todne wala
+     * naam ("/", "..") asal manzil kabhi nahi banege.
+     */
+    private fun removeTarget(raw: String): String? {
+        val root = PluginStore.dir(appContext)
+        val exact = raw.takeIf {
+            it.isNotBlank() && it != "." && it != ".." &&
+                '/' !in it && '\\' !in it && it.length <= 255 &&
+                presentNoFollow(File(root, it))
+        }
+        return exact ?: PluginStore.cleanName(raw)
+            .ifBlank { null }
+    }
 
-    override suspend fun run(argsJson: String): String {
-        val name = PluginStore.cleanName(ToolArgs.string(ToolArgs.parse(argsJson), "name"))
-        if (name.isBlank()) return "Plugin ka naam batao."
+    override fun approvalSummary(argsJson: String): String {
+        val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        val target = removeTarget(raw) ?: raw
+        return "Plugin '$target' hata du?"
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        // Dabbe me dikha folder hi pin hoga — dabba khule
+        // rehne ke beech folder badal jaye toh purani haan
+        // dusre folder par nahi chalegi.
+        PreparedApproval(
+            dialogDetail = approvalSummary(argsJson),
+            token = removeTarget(
+                ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            ) ?: ""
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String = runInternal(argsJson, prepared.token)
+
+    override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private fun runInternal(
+        argsJson: String,
+        pinTarget: String?
+    ): String {
+        val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        // Pin ho toh wahi folder; pin khaali matlab dabbe
+        // ke samay manzil thi hi nahi — beech me aa gaya
+        // folder purani haan par nahi mitega.
+        val name = when {
+            pinTarget == null -> removeTarget(raw)
+            pinTarget.isBlank() -> null
+            else -> pinTarget
+        } ?: return if (pinTarget != null && pinTarget.isBlank()) {
+            "Is naam ka plugin nahi hai."
+        } else {
+            "Plugin ka naam batao."
+        }
         return try {
             synchronized(PluginStore.LOCK) {
                 val root = PluginStore.dir(appContext)
@@ -841,9 +931,14 @@ class PluginRemoveTool(context: Context) : Tool {
                     "Plugin '$name' poori tarah nahi hata."
                 }
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Throwable) {
             "Plugin hatane me galti: " +
-                PromptFence.strip(error.message ?: error.javaClass.simpleName)
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(error.message)
+                        .ifBlank { error.javaClass.simpleName }
+                )
         }
     }
 }

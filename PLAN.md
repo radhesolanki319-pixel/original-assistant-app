@@ -14018,3 +14018,100 @@ likhe, transcribe/video dabbe me asal file/host
 dikhe, tala par yaad-haan auto-approve na ho.
 Yeh §257-§289 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 290. Gateway/MCP/feed + tools/memory jaal (2026-12-17 09:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne gateway/mcp/plugins/feed/
+automation aur tools (browser/screen/terminal
+chhod kar) + memory audit karke pakke bug sabit
+karke theek kiye; Builtin/SessionTools/ToolArgs/
+VoiceTools/SessionDb me pakka bug nahi mila.
+
+- **Gateway:** accept() ki ek pal ki galti par
+  poora server mar jata tha — seema-band dobara
+  koshish. Tukde bhejte beech me token/channel/
+  malik badle toh bache tukde purane ko jaate
+  the — har tukde se pehle config jaanch
+  (Telegram/Discord/Slack/WhatsApp bandhe hue
+  token/phone/malik). ReplyOutbox disk-fail par
+  dohra-send ke bache raaste (remove/defer yaad,
+  in-flight eviction jaal). FailWatch bell latch
+  khabar judne par hi. ACP kata client par turn
+  nahi chalega.
+- **MCP/plugin:** kharab servers.json par purana
+  token ajnabi pate par ja sakta tha — khaali
+  token par purana saaf/rollback, discovery-
+  commit taale me, remove/refresh/mcp__ tool
+  approval pin, refresh kharab suchi nahi
+  chhuta, token line-break/error goonj scrub,
+  plain-JSON id jaanch. Plugin remove asal
+  folder hi (cleanName dusra plugin mita sakta
+  tha) + pin; kataav nigalna band, error scrub.
+  MCP server safal run par pin leak band.
+- **Feed/automation:** khaali-safal vishay fail
+  maana jata tha — purani khabar hamesha bachi,
+  subah "taaza" ja sakti thi; ab null=fail,
+  khaali=safal. Bhavishya taareekh headline upar
+  atki — ts jaal. Aadha-akshar kataav takeSafe.
+  Backup prune bhavishya file ginti kha kar asal
+  backup mitata tha; subah lines taale ke andar.
+- **Tools pin/imaandari:** write_file pin taale
+  ke andar phir jaancha, FIFO hang band, append
+  NOFOLLOW_LINKS (link paar likhna band).
+  backup restore pin darwaze ke andar + swap se
+  pehle, kataav asal rukna, cookies/bearer/jwt
+  naam secret-like. image_generate provider pin
+  (dabba purana, kharcha naya band), show_image
+  seedhi baccha file + canonical pin, cron_delete
+  /todo_delete/checkpoint content pin. Clipboard/
+  phone dabbe galat args par "haan par bhi nahi
+  hoga" note. Web natija WEB-DATA bandhi me
+  (nakli bandhi/hidayat jaal). AskUserGate der
+  wala jawab band. memory_save kind milaan.
+  PowerTools todo cap/dohri id/junk element,
+  patch non-UTF-8 bigadna band, search kataav +
+  binary line, fsync jaal.
+- **Memory:** compressor khaali saar-header +
+  Long ginati. Learning/session/memory khoj
+  natije scrub (restore rahasya model tak nahi),
+  padhai taale me (restore swap beech aadhi yaad
+  prompt me nahi), export kataav sach + khaali
+  baatcheet roundtrip + budget asal roop par,
+  duplicate/delete ek taale me, skill suchi/
+  padhai taale me.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1050 classes,
+sirf purani/chhoti warnings (main agent ne poora
+tree compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): §289 wale
+saare design/user-faisla point waise ke waise,
+aur naye: play_video basename galat-file jaal
+(show_image wala, VideoTools), restore peek
+seema + secretLike session/otp tradeoff,
+swapRestoreDir purani copy, open_url query echo,
+ACP bina-session cancel + sessions eviction,
+WhatsApp source prefix (boli faisla), pairing
+lock/Discord-Slack channel badlav par pairing
+(design), tool schema dabbe me na dikhna
+(dabba redesign), plugin parse 10-entry seema,
+timezone badlav par subah chootna, SessionDb
+index/prune (migration), importJson taala
+tradeoff, skill/todo text scrub (faisla).
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — token/
+channel badalne par bache tukde na jayein,
+kharab servers.json par purana token ajnabi pate
+par na jaye, purani khabar subah taaza na bane,
+append link paar na likhe, image kharcha dabbe
+wale model par hi ho. Yeh §257-§290 fix agle
+bade build me jayenge; push/APK main agent ki
+haan se.

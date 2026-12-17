@@ -512,10 +512,18 @@ class MaintenanceWorker(
                 // banta tha. Haal ki (1 ghante ke andar
                 // ki) file prune me kabhi nahi mitegi;
                 // agle chakkar me woh aam kram me aa
-                // jayegi.
-                val pruneBefore =
-                    System.currentTimeMillis() - 60 * 60_000L
-                after.drop(7)
+                // jayegi. Bhavishya wali file saat ki
+                // ginti me bhi nahi aayegi: pehle woh
+                // ginti kha jati thi aur uske peeche ke
+                // saare purane asal backup (saat se kam
+                // hote hue bhi) mit jate the. Woh file
+                // achhuti rahegi, samay aane par aam
+                // kram me aa jayegi.
+                val pruneNow = System.currentTimeMillis()
+                val pruneBefore = pruneNow - 60 * 60_000L
+                after.filter {
+                    it.lastModified() <= pruneNow + 5 * 60_000L
+                }.drop(7)
                     .filter { it.lastModified() < pruneBefore }
                     .forEach { old ->
                         try {
@@ -920,60 +928,69 @@ class MorningWorker(
                 AutomationEngine.scheduleMorning(ctx)
                 return Result.success()
             }
-            val lines = mutableListOf<String>()
-            try {
-                val endOfToday = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, 23)
-                    set(Calendar.MINUTE, 59)
-                    set(Calendar.SECOND, 59)
-                }.timeInMillis
-                val nextJob = CronStore(ctx).all()
-                    .filter {
-                        it.enabled &&
-                            it.nextRunAt in 1..endOfToday
+            // Haal ki lines taale ke andar banti hain
+            // (neeche): taale ke bahar bani lines purani
+            // pad sakti thi — taala milne tak user kaam
+            // hata/goal pura kar chuka ho toh bhi wahi
+            // subah ke haal me chala jata tha. Toggle aur
+            // khidki ki tarah content bhi taale me taaza.
+            fun buildLines(): List<String> {
+                val lines = mutableListOf<String>()
+                try {
+                    val endOfToday = Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, 23)
+                        set(Calendar.MINUTE, 59)
+                        set(Calendar.SECOND, 59)
+                    }.timeInMillis
+                    val nextJob = CronStore(ctx).all()
+                        .filter {
+                            it.enabled &&
+                                it.nextRunAt in 1..endOfToday
+                        }
+                        .minByOrNull { it.nextRunAt }
+                    if (nextJob != null) {
+                        lines += "Aaj ka kaam yaad hai: " +
+                            com.radhe.assistant.core.BoundedRead
+                                .takeSafe(nextJob.title, 120)
                     }
-                    .minByOrNull { it.nextRunAt }
-                if (nextJob != null) {
-                    lines += "Aaj ka kaam yaad hai: " +
-                        com.radhe.assistant.core.BoundedRead
-                            .takeSafe(nextJob.title, 120)
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
-            }
-            try {
-                val goal = GoalStore.load(ctx)
-                    .firstOrNull { !it.done }
-                if (goal != null) {
-                    lines += "Aur haan, " +
-                        com.radhe.assistant.core.BoundedRead
-                            .takeSafe(goal.title, 120) +
-                        " wala kaam " +
-                        "bhi chal raha hai."
+                try {
+                    val goal = GoalStore.load(ctx)
+                        .firstOrNull { !it.done }
+                    if (goal != null) {
+                        lines += "Aur haan, " +
+                            com.radhe.assistant.core.BoundedRead
+                                .takeSafe(goal.title, 120) +
+                            " wala kaam " +
+                            "bhi chal raha hai."
+                    }
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
-            }
-            try {
-                val feed = JSONObject(FeedEngine.cachedJson(ctx))
-                // Purani khabar subah ke haal me "ek khabar
-                // hai" bankar nahi jayegi (24 ghante seema).
-                val feedAt = feed.optLong("updatedAt")
-                val fresh = feedAt > 0L &&
-                    feedAt <= System.currentTimeMillis() +
-                    60_000L &&
-                    System.currentTimeMillis() - feedAt <=
-                    24 * 60 * 60_000L
-                val headline = if (!fresh) "" else feed
-                    .optJSONArray("items")
-                    ?.optJSONObject(0)
-                    ?.optString("title")
-                    ?.trim()
-                    .orEmpty()
-                if (headline.isNotBlank()) {
-                    lines += "Ek khabar bhi hai: " +
-                        com.radhe.assistant.core.BoundedRead
-                            .takeSafe(headline, 120)
+                try {
+                    val feed = JSONObject(FeedEngine.cachedJson(ctx))
+                    // Purani khabar subah ke haal me "ek khabar
+                    // hai" bankar nahi jayegi (24 ghante seema).
+                    val feedAt = feed.optLong("updatedAt")
+                    val fresh = feedAt > 0L &&
+                        feedAt <= System.currentTimeMillis() +
+                        60_000L &&
+                        System.currentTimeMillis() - feedAt <=
+                        24 * 60 * 60_000L
+                    val headline = if (!fresh) "" else feed
+                        .optJSONArray("items")
+                        ?.optJSONObject(0)
+                        ?.optString("title")
+                        ?.trim()
+                        .orEmpty()
+                    if (headline.isNotBlank()) {
+                        lines += "Ek khabar bhi hai: " +
+                            com.radhe.assistant.core.BoundedRead
+                                .takeSafe(headline, 120)
+                    }
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
+                return lines
             }
             // Jaanch+bhejna+nishan pehle-message wale hi
             // taale me: ghante wala worker saath uthe toh
@@ -1009,6 +1026,7 @@ class MorningWorker(
                     if (lockHour !in 5..11) {
                         return@withSendLock
                     }
+                    val lines = buildLines()
                     // Subah ka namaste pehle-message se ja chuka ho
                     // aur haal me kuch asal na ho, toh dusra namaste
                     // nahi jayega. Asal kaam/goal/khabar ho toh haal
