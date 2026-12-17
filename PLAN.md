@@ -14454,3 +14454,24 @@ Push/APK nahi — agla bada build ab **178+** hoga
 (phone par v177 hai), wahi signing mohar, main
 agent ki haan se. 'Sab chalta hai' phone proof se
 pehle nahi kehna.
+
+## §294 Bada build v178 (2026-12-17)
+
+User ki haan se bada build: versionCode 178 /
+versionName 0.178.0 (phone par Antigravity v177
+hai, isliye 178). Is build me §257-§293 ke saare
+jama sudhaar ek saath ja rahe hain — teen dimag
+kataar (Gemini key + Antigravity/Google-login +
+ChatGPT login, §291), Drive sync + smart backup
+port (§292), lambi yaad, aur raat bhar ke audit
+sudhaar. Design/boli/persona/stored chunav achhuta.
+
+Build GitHub Actions se hoga (assembleDebug,
+release build-<run_number>). Final APK phone wali
+mohar (jenna-fix.keystore, alias jenna) se re-sign
+hoga tabhi user ko jayega — debug mohar wala APK
+bhejne layak nahi. Phone proof baki hai: teenon
+dimag ka jawab + tool kaam, quota par kataar
+switch, Drive connect/backup/restore, chat bachi
+rehna. 'Sab chalta hai' phone proof se pehle nahi
+kehna.
