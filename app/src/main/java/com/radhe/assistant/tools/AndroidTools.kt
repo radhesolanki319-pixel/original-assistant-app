@@ -76,6 +76,63 @@ class OpenUrlTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
+    /**
+     * Dikhane wala pata: query/fragment ke mulya mite
+     * hue, naam bache hue. Pehle poora pata dabbe me
+     * aur tool natije (model/itihaas) me jata tha —
+     * query me login/reset token ya key ho toh woh
+     * wahi goonjta rehta tha; naam-wala scrub sirf
+     * jaane-pehchane naam (token/key/...) pakadta hai,
+     * "code"/"x" jaisa naam nikal jata tha. Userinfo
+     * (user:password@) wala pata parse me rukta hai,
+     * par dabbe me woh bhi kachcha dikhta tha.
+     */
+    private fun shownUrl(url: String): String {
+        val noUserInfo = url.replace(
+            Regex("(?i)^(https?://)[^/@\\s]+@"), "$1***@"
+        )
+        val hashAt = noUserInfo.indexOf('#')
+        val beforeHash = if (hashAt >= 0) {
+            noUserInfo.substring(0, hashAt)
+        } else {
+            noUserInfo
+        }
+        val fragment = if (hashAt >= 0) {
+            noUserInfo.substring(hashAt + 1)
+        } else {
+            null
+        }
+        val queryAt = beforeHash.indexOf('?')
+        val base = if (queryAt >= 0) {
+            beforeHash.substring(0, queryAt)
+        } else {
+            beforeHash
+        }
+        val query = if (queryAt >= 0) {
+            beforeHash.substring(queryAt + 1)
+        } else {
+            null
+        }
+        fun redactedPairs(pairs: String): String =
+            pairs.split('&').joinToString("&") { pair ->
+                val eqAt = pair.indexOf('=')
+                when {
+                    eqAt > 0 -> pair.substring(0, eqAt) +
+                        if (eqAt == pair.lastIndex) "=" else "=***"
+                    // Bina-mulya wala chhota naam (flag/
+                    // anchor) waisa hi; lamba/ajeeb tukda
+                    // khud token ho sakta hai.
+                    pair.matches(Regex("[A-Za-z0-9_.-]{1,32}")) ->
+                        pair
+                    pair.isEmpty() -> pair
+                    else -> "***"
+                }
+            }
+        return base +
+            (query?.let { "?" + redactedPairs(it) } ?: "") +
+            (fragment?.let { "#" + redactedPairs(it) } ?: "")
+    }
+
     override fun approvalSummary(argsJson: String): String {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
         val parsed = UrlGuard.parseHttp(url)
@@ -86,9 +143,9 @@ class OpenUrlTool(private val context: Context) : Tool {
             // band tha par yaha khul jata tha — dabbe me
             // ek manzil, asal me local pata.
             "Browser me link kholna hai (sahi http/https pata nahi lagta):\n\n" +
-                url.take(2048)
+                shownUrl(url).take(2048)
         } else {
-            "Browser me link kholna hai:\n\n" + url +
+            "Browser me link kholna hai:\n\n" + shownUrl(url) +
                 if (UrlGuard.isLiteralPrivateHost(
                         parsed.host.orEmpty()
                     )
@@ -115,7 +172,9 @@ class OpenUrlTool(private val context: Context) : Tool {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            "Link khol diya: ${PromptFence.strip(url)}"
+            // Natija model/itihaas ko jata hai — query
+            // mulya waha kabhi nahi (dabbe wala hi roop).
+            "Link khol diya: ${PromptFence.strip(shownUrl(url))}"
         } catch (error: Throwable) {
             "Link nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }

@@ -14475,3 +14475,57 @@ dimag ka jawab + tool kaam, quota par kataar
 switch, Drive connect/backup/restore, chat bachi
 rehna. 'Sab chalta hai' phone proof se pehle nahi
 kehna.
+
+## §295 Chat-bachav sudhaar + audit sudhaar (2026-12-17)
+
+v178 build (bd083f1) ke baad ruka kaam pura kiya —
+8 file ke sudhaar, design/boli/persona achhuta.
+
+**Chat-bachav (AssistantAgent):** wasmdroid par v178
+jaanch me pakda gaya ki bina key/login wali pehli
+baat app band karke kholne par gayab ho jati thi —
+user ka message aur Jenna ka hint dono save hi nahi
+hote the, kyunki dono raaste (key/login nahi,
+hadd-bada message) session save se pehle early
+return kar jate the; chat khaali, welcome phir se,
+khoj me bhi kuch nahi. Phone par bhi bina key wali
+pehli baat aise hi gayab hoti. Ab hint sirf banta
+hai, saamne wala turn pehle session me save hota
+hai, hint assistant bulbule me save hokar laut-ta
+hai — app band karke kholne par dono bulbule wapas
+dikhenge. Peeche wala turn (cron/Telegram) purane
+andaaz me turant laut-ta hai, chat me hint bulbula
+nahi bharega. Saath me cachedSummaryIds seema-band
+(aakhri do khidki ke id) — lambi chat me suchi bina
+seema nahi badhegi.
+
+**Audit sudhaar (7 file):**
+- CrashRecorder + SecretGuard: Groq key (gsk_...)
+  scrub jaal me joda — crash file aur chat bubble
+  wale raaste par bacha tha.
+- AcpBridge: bina sessionId wala cancel ab saare
+  ACP turn nahi marega, saaf galti dega; session
+  suchi asal purana-pahla kram wali, seema par
+  chalta turn wala session sabse aakhir me hate.
+- ShizukuControl: latki anumati-maang par callback
+  suchi seema-band (16), bhari suchi par saaf "na".
+- AndroidTools open_url: dabbe aur tool natije me
+  pata query/fragment mulya mite hue dikhega —
+  login/reset token model/itihaas me nahi goonjega.
+- BackupTools restore: aakar seema ZipFile kholne
+  se pehle — laakhon-entry wali vishal zip central
+  directory se memory nahi phulayegi.
+- VideoTools play_video: dabba aur pin ek hi khoj
+  se, sirf seedhi baccha file chalegi — link
+  sub-folder ki dusri file par ghume toh galat
+  video nahi chalega.
+
+**Jaanch:** poora tree 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch ke
+liye) compile — exit 0, 1104 classes, sirf purani
+warnings. `git diff --check` saaf, key grep saaf.
+Push/APK nahi — yeh sudhaar v179 build me jayenge,
+wahi signing mohar, main agent ki haan se. Phone/
+wasmdroid par chat-bachav ka asal proof v179 par
+baki hai; 'sab chalta hai' usse pehle nahi kehna.

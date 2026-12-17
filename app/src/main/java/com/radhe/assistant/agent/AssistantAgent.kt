@@ -417,19 +417,6 @@ class AssistantAgent(
         background: Boolean = false,
         storedLabel: String? = null
     ): String {
-        // Hadd-bada chipkaya message DB/model/history teeno
-        // phula deta tha (bahar ke darwaze 32k par band the,
-        // chat wala raasta khula tha). Badi file attachment
-        // se bhejni hai; yaha imaandar mana, chup-chaap kata
-        // message model ko nahi jayega.
-        if (userText.length > MAX_USER_TEXT_CHARS) {
-            val hint = "Message bahut lamba hai " +
-                "(${userText.length} akshar, seema " +
-                "$MAX_USER_TEXT_CHARS). Badi cheez file " +
-                "attachment se bhej do, ya tukdo me bhejo."
-            onDelta(hint)
-            return hint
-        }
         // Provider ki ek-saath tasveer: turn chalte samay
         // Settings badle toh bhi yeh turn ek hi provider/
         // key-jodi par chalega — backup key galat host par
@@ -438,11 +425,37 @@ class AssistantAgent(
         val baseUrl = snap.url
         val model = snap.model
         val apiKey = snap.apiKey
-        if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
+        // Model tak na jaane wale turn (hadd-bada message,
+        // key/login hi nahi) ka hint yaha sirf banta hai,
+        // laut-ta nahi: pehle yahi do raaste session save
+        // se PEHLE laut jate the, isliye user ka message
+        // aur Jenna ka hint dono DB me jate hi nahi the —
+        // app band karke kholo toh chat khaali, welcome
+        // phir se, khoj me bhi kuch nahi (wasmdroid v178
+        // jaanch me pakda gaya; phone par bhi bina key
+        // wali pehli baat aise hi gayab hoti). Ab saamne
+        // wala turn pehle save hota hai, hint uske baad
+        // assistant bulbule me save hokar laut-ta hai.
+        // Peeche wala turn purane andaaz me turant
+        // laut-ta hai — cron/Telegram ka atka kaam chat
+        // me hint bulbula nahi bharega.
+        val earlyHint: String? = when {
+            // Hadd-bada chipkaya message model/history
+            // phula deta tha. Badi file attachment se
+            // bhejni hai; yaha imaandar mana, chup-chaap
+            // kata message model ko nahi jayega. Rakhi
+            // copy saveMessage ki seema me kat-ti hai.
+            userText.length > MAX_USER_TEXT_CHARS ->
+                "Message bahut lamba hai " +
+                    "(${userText.length} akshar, seema " +
+                    "$MAX_USER_TEXT_CHARS). Badi cheez file " +
+                    "attachment se bhej do, ya tukdo me bhejo."
+            baseUrl.isBlank() || model.isBlank() ||
+                apiKey.isBlank() -> {
             // Key/provider hi nahi hai toh technical boli
             // nahi — Jenna ki boli me seedha ishara ki
             // Settings me Google Gemini key daalni hai.
-            val hint = if (
+            if (
                 snap.kind == ProviderKind.GOOGLE_LOGIN
             ) {
                 "arre, mera Google login laga hi nahi " +
@@ -463,8 +476,12 @@ class AssistantAgent(
                     "kar do na, phir main asal jawab " +
                     "dungi 😊"
             }
-            onDelta(hint)
-            return hint
+            }
+            else -> null
+        }
+        if (earlyHint != null && background) {
+            onDelta(earlyHint)
+            return earlyHint
         }
 
         val sessionId = sessions.currentSessionId()
@@ -514,6 +531,20 @@ class AssistantAgent(
                     SecretGuard.scrub(storedLabel.trim()), 160
                 )
             )
+        }
+
+        // Model tak na gaya saamne wala turn: user ka
+        // message upar save ho chuka, ab Jenna ka hint
+        // bhi assistant bulbule me save karke lauto —
+        // app band karke kholne par dono bulbule wapas
+        // dikhenge, welcome screen purani baat nahi
+        // khayegi aur khoj me bhi baat milegi.
+        if (earlyHint != null) {
+            sessions.saveMessage(
+                sessionId, ROLE_ASSISTANT, earlyHint
+            )
+            onDelta(earlyHint)
+            return earlyHint
         }
 
         val messages = mutableListOf<ChatMessage>()
@@ -1424,8 +1455,19 @@ class AssistantAgent(
                         kept.takeWhile { it.id <= newBoundaryId }
                     )
                 }
-                cachedSummaryIds = cachedSummaryIds +
-                    gapMessages.map { it.id }
+                // Seema-band: pehle har taaza saar par id
+                // judte hi rehte the, kabhi hate nahi —
+                // lambi chat me suchi bina seema badhti aur
+                // har turn ki mita-jaanch poori suchi
+                // ghumti thi. Khidki (HISTORY_LIMIT) se
+                // purane id ki mita-jaanch mumkin hi nahi
+                // thi (upar wala niyam), isliye sirf
+                // aakhri do khidki ke id rakho.
+                cachedSummaryIds = (cachedSummaryIds +
+                    gapMessages.map { it.id })
+                    .sorted()
+                    .takeLast(MAX_CACHED_SUMMARY_IDS)
+                    .toSet()
             } else {
                 cachedSummaryFirstId = kept.firstOrNull()?.id ?: -1L
                 cachedSummaryMark = mark(olderMessages)
@@ -2296,6 +2338,8 @@ class AssistantAgent(
         private const val ROLE_ASSISTANT = "assistant"
         private const val ROLE_NOTE = "note"
         private const val HISTORY_LIMIT = 120
+        private const val MAX_CACHED_SUMMARY_IDS =
+            HISTORY_LIMIT * 2
         private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8
         private const val MAX_TOOL_RESULT_CHARS = 12_000

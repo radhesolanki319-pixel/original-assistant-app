@@ -1198,6 +1198,17 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 "purana data achhuta rahega."
         }
         if (!zipFile.isFile) return ""
+        // Aakar seema ZipFile kholne se PEHLE: ZipFile
+        // pehle poori suchi (central directory) memory me
+        // padhta hai, isliye neeche wali entry-seema
+        // laakhon-entry wali vishal zip ko rok hi nahi
+        // pati thi. Asal backup kul seema ke andar banta
+        // hai; upar header ki gunjaish jod di hai.
+        if (zipFile.length() >
+            MAX_BACKUP_BYTES + 16L * 1024 * 1024
+        ) {
+            return ""
+        }
         val plugins = sortedSetOf<String>()
         val skills = sortedSetOf<String>()
         var cronJobs: List<String>? = null

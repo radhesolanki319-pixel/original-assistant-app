@@ -705,7 +705,10 @@ class PlayVideoTool(private val context: Context) : Tool {
      */
     override fun approvalSummary(argsJson: String): String {
         val raw = baseNameOf(argsJson)
-        val actual = resolveVideo(raw)?.name
+        return summaryOf(raw, resolveVideo(raw)?.name)
+    }
+
+    private fun summaryOf(raw: String, actual: String?): String {
         return "Video chalana hai: " +
             BoundedRead.takeSafe(raw, 300) +
             if (raw.length > 300) {
@@ -738,9 +741,14 @@ class PlayVideoTool(private val context: Context) : Tool {
         } catch (ignored: Throwable) {
             return null
         }
-        return if (file.path.startsWith(
-                dir.canonicalFile.path + File.separator
-            ) && file.isFile
+        // Sirf seedhi baccha file (show_image wala hi
+        // jaal): VideoActivity sirf naam lekar
+        // videos/<naam> kholta hai — link sub-folder ki
+        // file par ghume toh activity usi naam ki dusri
+        // (upar wali) file chala deta tha, aur tool
+        // "chala diya" bolta tha.
+        return if (file.parentFile?.path ==
+            dir.canonicalFile.path && file.isFile
         ) {
             file
         } else {
@@ -751,9 +759,14 @@ class PlayVideoTool(private val context: Context) : Tool {
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
+        // Dabba aur pin ek hi khoj se — do khoj ke
+        // beech link ghume toh dabbe me ek file, pin
+        // dusri ka ban sakta tha (show_image wala hi jaal).
+        val raw = baseNameOf(argsJson)
+        val file = resolveVideo(raw)
         PreparedApproval(
-            dialogDetail = approvalSummary(argsJson),
-            token = resolveVideo(baseNameOf(argsJson))?.path ?: ""
+            dialogDetail = summaryOf(raw, file?.name),
+            token = file?.path ?: ""
         )
     } catch (error: CancellationException) {
         throw error
@@ -792,25 +805,12 @@ class PlayVideoTool(private val context: Context) : Tool {
             if (raw.isEmpty() || raw.length > 300) {
                 return@withContext "Video nahi mila."
             }
-            // Folder link ho toh bahar ka video sirf
-            // naam ki haan par chal jata tha — banana
-            // wala hi jaal yaha bhi.
-            val dir = checkedWorkspaceSubdir(
-                File(context.filesDir, "workspace"), "videos"
-            ) ?: return@withContext "Video nahi mila: " +
-                PromptFence.strip(raw)
-            val file = try {
-                File(dir, raw).canonicalFile
-            } catch (ignored: Throwable) {
-                return@withContext "Video nahi mila: " +
+            // Wahi ek khoj jo dabbe/pin me lagi thi —
+            // folder link, bahar ka raasta aur sub-folder
+            // wali dusri file, teeno yahi rukte hain.
+            val file = resolveVideo(raw)
+                ?: return@withContext "Video nahi mila: " +
                     PromptFence.strip(raw)
-            }
-            if (!file.path.startsWith(dir.canonicalFile.path + File.separator) ||
-                !file.isFile
-            ) {
-                return@withContext "Video nahi mila: " +
-                    PromptFence.strip(raw)
-            }
             if (pinnedPath != null && file.path != pinnedPath) {
                 return@withContext "Anumati ke beech video " +
                     "badal gaya, isliye purani haan yahan " +

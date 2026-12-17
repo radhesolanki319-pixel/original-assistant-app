@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -38,7 +39,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object AcpBridge {
 
-    private val sessions = ConcurrentHashMap.newKeySet<String>()
+    // LinkedHashSet: eviction ke liye asal purana-pahla
+    // kram chahiye — ConcurrentHashMap keySet ka kram
+    // manmana tha, "sabse purana" bol kar koi bhi (chalta
+    // session bhi) ud sakta tha. Saare badlav newSession
+    // ke taale me hote hain.
+    private val sessions: MutableSet<String> =
+        Collections.synchronizedSet(LinkedHashSet())
 
     /** Sirf ACP se chale turn, session ke saath bandhe —
      *  cancel sirf usi session ke turn rokega, user ki
@@ -79,13 +86,19 @@ object AcpBridge {
                     // Sirf usi session ke turn rukein —
                     // chat/cron ya dusre session ka chalta
                     // turn isse kabhi nahi marega. sessionId
-                    // na aaye toh purana bartav (saare ACP
-                    // turn) — kuch client bina id bhejte hain.
+                    // na aaye toh kuch nahi rukega: pehle
+                    // bina-id cancel saare ACP turn maar
+                    // deta tha (dusre client ka chalta kaam
+                    // bhi). Prompt ki tarah session lazmi.
                     val cancelSession = params.optString("sessionId")
+                    if (cancelSession.isBlank()) {
+                        return error(
+                            id, -32602,
+                            "Session nahi mila — pehle session/new karo."
+                        )
+                    }
                     for ((job, jobSession) in activeJobs) {
-                        if (cancelSession.isNotBlank() &&
-                            jobSession != cancelSession
-                        ) {
+                        if (jobSession != cancelSession) {
                             continue
                         }
                         try {
@@ -148,14 +161,22 @@ object AcpBridge {
         .put("authMethods", JSONArray())
 
     private fun newSession(): JSONObject {
-        // Seema par ek purana session hate, saare nahi — pehle
-        // clear() chalte clients ke session bhi tod deta tha.
-        while (sessions.size >= MAX_SESSIONS) {
-            val oldest = sessions.firstOrNull() ?: break
-            sessions.remove(oldest)
-        }
         val sessionId = UUID.randomUUID().toString()
-        sessions.add(sessionId)
+        // Taale ke andar seema + jod: bina taale do ek-saath
+        // session/new seema paar kar sakte the. Seema par
+        // sabse purana hate, par chalta turn wala session
+        // sabse aakhir me — pehle clear() chalte clients ke
+        // session bhi tod deta tha.
+        synchronized(sessions) {
+            while (sessions.size >= MAX_SESSIONS) {
+                val active = activeJobs.values.toSet()
+                val victim = sessions.firstOrNull {
+                    it !in active
+                } ?: sessions.firstOrNull() ?: break
+                sessions.remove(victim)
+            }
+            sessions.add(sessionId)
+        }
         return JSONObject().put("sessionId", sessionId)
     }
 

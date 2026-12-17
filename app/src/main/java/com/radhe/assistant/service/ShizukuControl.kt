@@ -25,6 +25,11 @@ object ShizukuControl {
 
     const val PACKAGE = "moe.shizuku.privileged.api"
     private const val REQUEST_CODE = 7311
+    // Latki maang par judne wale callback ki seema:
+    // 60s timeout suchi saaf kar deta hai, par us beech
+    // baar-baar maang aaye toh suchi bina seema badhti
+    // thi (har callback screen ko pakde rehta tha).
+    private const val MAX_PENDING_CALLBACKS = 16
 
     enum class State { NOT_INSTALLED, NOT_RUNNING, NO_PERMISSION, READY }
 
@@ -143,13 +148,26 @@ object ShizukuControl {
                 onResult(true)
                 return true
             }
+            var pendingFull = false
             synchronized(pendingLock) {
                 if (pendingListener != null) {
                     // Maang pehle se latki hai: naya listener
                     // nahi judega, callback suchi me jud jayega.
-                    pendingCallbacks.add(onResult)
-                    return true
+                    if (pendingCallbacks.size >=
+                        MAX_PENDING_CALLBACKS
+                    ) {
+                        pendingFull = true
+                    } else {
+                        pendingCallbacks.add(onResult)
+                        return true
+                    }
                 }
+            }
+            if (pendingFull) {
+                // Suchi bhari hai: jawab latkane ke bajaye
+                // saaf "na" do, suchi aur nahi badhegi.
+                try { onResult(false) } catch (ignored: Throwable) {}
+                return true
             }
             // Turant jawab aa jaye toh return wahi bole
             // jo callback ko gaya — ulta nahi.
@@ -185,15 +203,31 @@ object ShizukuControl {
                 // listener hamesha latka na rahe.
                 clearPending(listener).forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
             }
+            var joinedExisting = false
             synchronized(pendingLock) {
                 if (pendingListener != null) {
-                    pendingCallbacks.add(onResult)
-                    return true
+                    // Beech me dusri maang latak gayi:
+                    // usi me jud jao, naya listener nahi.
+                    joinedExisting = true
+                    if (pendingCallbacks.size >=
+                        MAX_PENDING_CALLBACKS
+                    ) {
+                        pendingFull = true
+                    } else {
+                        pendingCallbacks.add(onResult)
+                    }
+                    return@synchronized
                 }
                 pendingListener = listener
                 pendingBinderDead = binderDead
                 pendingTimeout = timeout
                 pendingCallbacks.add(onResult)
+            }
+            if (joinedExisting) {
+                if (pendingFull) {
+                    try { onResult(false) } catch (ignored: Throwable) {}
+                }
+                return true
             }
             try {
                 Shizuku.addRequestPermissionResultListener(

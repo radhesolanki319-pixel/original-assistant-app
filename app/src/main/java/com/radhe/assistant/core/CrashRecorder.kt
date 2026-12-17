@@ -128,6 +128,14 @@ object CrashRecorder {
             Regex("\\b(?:sk|gh[pousr]|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{10,}\\b|\\bAKIA[0-9A-Z]{16}\\b"),
             "***"
         )
+        // Groq key (gsk_...) upar wale jaal me nahi aati
+        // ("g" ke baad shabd-seema nahi banti) — provider
+        // galti-sandesh me yeh jaal alag se tha, par crash
+        // file (bahari copy samet) aur chat bubble wale
+        // raaste par bacha tha.
+        s = s.replace(
+            Regex("\\bgsk_[A-Za-z0-9]{20,}\\b"), "***"
+        )
         // Gemini (AIza…) aur WhatsApp (EAA…) key ka aakar —
         // asal provider yahi hai, pehle yahi chhuta tha.
         s = s.replace(
