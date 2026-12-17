@@ -246,6 +246,10 @@ class JennaActivity : Activity() {
     // screen par rehta, jawab kabhi aata hi nahi tha
     // aur message DB me bhi nahi jata tha.
     private val pendingHeldSends = mutableListOf<HeldSend>()
+    // Held kataar ek-ek karke chalegi: jis turn ke
+    // khatm hone par agli held bhejni hai, uski pehchan.
+    // -1 = kataar chal nahi rahi.
+    @Volatile private var heldChainGeneration = -1L
     // Attach bulbula/note paint tala laga ho ya page
     // taiyaar na ho toh yahi atka rahega. Pehle encode
     // khatm hote hi paint seedha DOM me jata tha: tala
@@ -1480,23 +1484,43 @@ class JennaActivity : Activity() {
         }
     }
 
-    /** Tala ke peeche atke send PIN khulte hi jayenge. */
+    /**
+     * Tala ke peeche atke send PIN khulte hi jayenge —
+     * ek-ek karke. Pehle saare ek saath bhej diye jate
+     * the: pehla send sirf turn kataar me rakhta tha,
+     * dusra use shuru hone se pehle hi cancel kar deta
+     * tha — pehla message DB me bhi nahi jata tha,
+     * jawab kabhi aata hi nahi tha. Ab ek turn khatm
+     * hone par hi agli held jati hai (turn ke finally
+     * se). Beech me tala/clear phir aa jaye toh
+     * sendLockedInternal use kataar me wapas rakh dega
+     * aur kataar wahi ruk jayegi.
+     */
     private fun deliverHeldSend() {
         if (AppLock.isLocked(this)) return
-        val held = synchronized(this) {
-            val copy = pendingHeldSends.toList()
-            pendingHeldSends.clear()
-            copy
-        }
-        // Kram wahi jo bheja tha. Beech me tala/clear
-        // phir aa jaye toh sendLockedInternal baaki ko
-        // kataar me wapas rakh dega.
-        for (send in held) {
-            synchronized(this) {
+        while (true) {
+            val send = synchronized(this) {
+                if (heldChainGeneration != -1L) return
+                if (pendingHeldSends.isEmpty()) return
+                pendingHeldSends.removeAt(0)
+            }
+            val generation = synchronized(this) {
                 sendLockedInternal(
                     send.text, send.imageBase64,
                     send.attachmentName, send.attachmentText
                 )
+            }
+            when {
+                // Turn chal pada: khatm hone par agli.
+                generation > 0L -> {
+                    heldChainGeneration = generation
+                    return
+                }
+                // Phir held ho gaya (tala/clear): ruk jao,
+                // khulne par phir bulaya jayega.
+                generation == -1L -> return
+                // Khaali/lamba/destroyed: agli par badho.
+                else -> continue
             }
         }
     }
@@ -2378,7 +2402,7 @@ class JennaActivity : Activity() {
                 } catch (ignored: Throwable) {
                     continue
                 }
-                return try {
+                val started = try {
                     val intent = Intent(
                         "com.whatsapp.intent.action.ENABLE_STICKER_PACK"
                     ).apply {
@@ -2396,14 +2420,31 @@ class JennaActivity : Activity() {
                         )
                         setPackage(pkg)
                     }
+                    // "ok" tabhi jab WhatsApp asal me khula
+                    // ho: pehle khulna fail ho jaye tab bhi
+                    // "khul raha hai" bol diya jata tha aur
+                    // dusra package aazmaya hi nahi jata tha.
+                    val latch =
+                        java.util.concurrent.CountDownLatch(1)
+                    val ok = java.util.concurrent.atomic
+                        .AtomicBoolean(false)
                     runOnUiThread {
-                        try { startActivity(intent) }
-                        catch (ignored: Throwable) {}
+                        try {
+                            startActivity(intent)
+                            ok.set(true)
+                        } catch (ignored: Throwable) {
+                        } finally {
+                            latch.countDown()
+                        }
                     }
-                    "ok"
+                    latch.await(
+                        3, java.util.concurrent.TimeUnit.SECONDS
+                    )
+                    ok.get()
                 } catch (ignored: Throwable) {
-                    "no_whatsapp"
+                    false
                 }
+                if (started) return "ok"
             }
             return "no_whatsapp"
         }
@@ -4902,19 +4943,24 @@ class JennaActivity : Activity() {
         return name to text
     }
 
+    /**
+     * Natija: turn ki pehchan (>0) jab turn chal pada,
+     * -1 jab send held ho gaya, -2 jab send gaya hi
+     * nahi (khaali/lamba/destroyed screen).
+     */
     private fun sendLockedInternal(
         text: String?,
         imageBase64: String?,
         attachmentName: String? = null,
         attachmentText: String? = null
-    ) {
+    ): Long {
         run {
             // Mari screen ka atka bridge/async send nayi
             // screen ki awaaz band ya haalat kharab nahi
             // karega.
-            if (isDestroyed) return
+            if (isDestroyed) return -2L
             val clean = text?.trim().orEmpty()
-            if (clean.isEmpty()) return
+            if (clean.isEmpty()) return -2L
             // Bheja gaya text hi composer draft tha toh
             // snapshot saaf — bheja draft reload par
             // wapas nahi aayega. Wake/chip wala send
@@ -4946,7 +4992,7 @@ class JennaActivity : Activity() {
                         )
                     )
                 }
-                return
+                return -1L
             }
             // User ne abhi baat ki — Jenna ka pehle-message
             // iske turant baad nahi jayega.
@@ -4981,7 +5027,7 @@ class JennaActivity : Activity() {
                         "phir pura jawab dungi.",
                     generation
                 )
-                return
+                return -2L
             }
             turnJob = scope.launch {
                 var ownReply: String? = null
@@ -5343,8 +5389,27 @@ class JennaActivity : Activity() {
                     }
                     syncChatFromDb()
                     deliverPendingTurnFinal()
+                    // Held kataar: yahi turn kataar wala tha,
+                    // ya kataar chal rahi thi aur yeh sabse
+                    // taaza turn khatm hua (beech me user ka
+                    // naya message kataar wale ko kaat gaya
+                    // tha) — ab agli held bhejo, warna woh
+                    // hamesha atki reh jati.
+                    try {
+                        val chain = heldChainGeneration
+                        if (chain != -1L &&
+                            (chain == generation ||
+                                generation ==
+                                turnGeneration.get())
+                        ) {
+                            heldChainGeneration = -1L
+                            deliverHeldSend()
+                        }
+                    } catch (ignored: Throwable) {
+                    }
                 }
             }
+            return generation
         }
     }
 

@@ -168,7 +168,34 @@ class StickerContentProvider : ContentProvider() {
             val dir = File(ctx.cacheDir, "stickers/$packId")
             dir.mkdirs()
             val out = File(dir, fileName)
-            FileOutputStream(out).use { it.write(bytes) }
+            // Do maang ek saath aaye toh seedha out par
+            // likhne se dusri maang pehli ke padhte hue
+            // file kaat deti thi (aadha sticker). Pehle
+            // apni alag temp file, phir rename — rename
+            // ke baad khula descriptor purani file par
+            // hi rehta hai, kataav nahi hota.
+            val tmp = File(
+                dir, fileName + ".tmp-" +
+                    Thread.currentThread().id + "-" +
+                    System.nanoTime()
+            )
+            try {
+                FileOutputStream(tmp).use { it.write(bytes) }
+                if (!tmp.renameTo(out)) {
+                    // Rename na ho toh bhi kataav wala
+                    // raasta nahi: temp hi khol do.
+                    return AssetFileDescriptor(
+                        ParcelFileDescriptor.open(
+                            tmp,
+                            ParcelFileDescriptor.MODE_READ_ONLY
+                        ),
+                        0, AssetFileDescriptor.UNKNOWN_LENGTH
+                    )
+                }
+            } finally {
+                try { if (tmp.exists() && tmp != out) tmp.delete() }
+                catch (ignored: Throwable) {}
+            }
             AssetFileDescriptor(
                 ParcelFileDescriptor.open(
                     out, ParcelFileDescriptor.MODE_READ_ONLY

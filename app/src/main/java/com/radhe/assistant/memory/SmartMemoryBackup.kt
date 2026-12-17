@@ -184,7 +184,8 @@ object SmartMemoryBackup {
                 ".last_auto_backup_ms"
             )
             val last = try {
-                marker.readText().trim().toLongOrNull() ?: 0L
+                BoundedRead.fileText(marker, 64).trim()
+                    .toLongOrNull() ?: 0L
             } catch (ignored: Throwable) {
                 0L
             }
@@ -894,6 +895,15 @@ object SmartMemoryBackup {
             }
             if (!file.isFile) return
             if (isSecretRelPath(rel)) return
+            // Masoom naam ka symlink asal me chaabi
+            // wali file ki taraf ho toh asal raaste ka
+            // naam bhi jaancho — sirf dikhai dene wala
+            // naam dekhne se woh zip me ghus jati thi.
+            val canonicalRel = canonical.path
+                .removePrefix(
+                    filesDirCanonical.path + File.separator
+                ).replace(File.separatorChar, '/')
+            if (isSecretRelPath(canonicalRel)) return
             if (file.length() > MAX_TREE_FILE_BYTES) return
             if (!seen.add(rel)) return
             onFile(rel, file)
@@ -935,12 +945,21 @@ object SmartMemoryBackup {
         ) {
             return true
         }
+        if (name in setOf(
+                "auth.json", "key.json", "cookies.txt",
+                "cookie.txt", "session.json", "pass.txt",
+                "auth.txt", "login.json", "accounts.json"
+            )
+        ) {
+            return true
+        }
         return listOf(
             "secret", "token", "password", "passwd",
             "credential", "api_key", "apikey",
             "private_key", "id_rsa", "id_ed25519",
             "id_ecdsa", "id_dsa", "keystore",
-            "service-account", "service_account"
+            "service-account", "service_account",
+            "auth.", "cookie", "session."
         ).any { it in lower }
     }
 
@@ -1587,7 +1606,12 @@ object SmartMemoryBackup {
             // joda hi nahi — ginati shunya. Commit ke
             // baad ki galti (db band hona) ginati
             // nahi badlegi.
-            if (!committed) return intArrayOf(0, 0)
+            // -1 = chat import asal me fail hua.
+            // Pehle 0,0 jata tha aur restore "poora"
+            // bol deta tha — phir auto-sync bina chat
+            // wali haalat se cloud backup bhi badal
+            // sakta tha.
+            if (!committed) return intArrayOf(-1, -1)
         }
         return intArrayOf(sessionsAdded, messagesAdded)
     }
@@ -1966,6 +1990,11 @@ object SmartMemoryBackup {
             val chat = chatText
             if (chat != null) {
                 chatResult = importChatsToDb(context, chat)
+                if (chatResult[0] < 0) {
+                    throw IllegalStateException(
+                        "chat import nahi hua"
+                    )
+                }
             }
         } catch (error: Throwable) {
             if (cronJobsPresent) {

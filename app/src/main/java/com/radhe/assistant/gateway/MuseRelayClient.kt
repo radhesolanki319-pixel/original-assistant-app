@@ -77,8 +77,25 @@ object MuseRelayClient {
             // toh suchi thodi badi ho jaye, koi baat nahi.
             override fun removeEldestEntry(
                 eldest: Map.Entry<String, ByteArray?>
-            ): Boolean = size > 64 && eldest.value != null
+            ): Boolean = false
         }
+
+    /**
+     * Suchi seema me rakho: sabse purane taiyaar jawab
+     * pehle hato, chal raha kaam (null) kabhi nahi —
+     * hata toh redelivery par wahi kaam dobara chalega.
+     * Pehle sirf sabse purani entry hat ti thi; woh chal
+     * raha kaam ho toh suchi bina seema badhti thi.
+     */
+    private fun trimSeen() {
+        synchronized(seen) {
+            val iterator = seen.entries.iterator()
+            while (seen.size > 64 && iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.value != null) iterator.remove()
+            }
+        }
+    }
 
     /** Settings ke hisaab se chalu/band rakho (idempotent). */
     fun refresh(context: Context) {
@@ -302,6 +319,7 @@ object MuseRelayClient {
             )
         }
         synchronized(seen) { seen[id] = payload }
+        trimSeen()
         sendReply(base, token, payload)
     }
 

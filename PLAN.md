@@ -16772,3 +16772,61 @@ nahi, kaam ka natija ek line me bina technical
 boli/tool naam/error code, emoji mood se aur
 kabhi sirf emoji hi jawab. Design achhuta,
 explicit seema waisi hi.
+
+## §340 Do-agent audit jaal band 2 (2026-12-18 raat, 00:33 run)
+
+v187 phone proof pending rehte hue chat/cron/sticker
+aur Drive/gateway hisso ki do alag agent-jaanch hui,
+mile asal jaal band kiye (design/boli/persona achhuta):
+
+- **Held message kho jana band:** tala/clear ke peeche
+  atke 2+ message ek saath bhejne par dusra pehle ko
+  shuru hone se pehle cancel kar deta tha — pehla DB
+  me bhi nahi jata tha. Ab kataar ek-ek karke, turn
+  khatm hone par agli; beech me naya message kataar
+  wale ko kaat de toh taaza turn ke baad agli jati hai.
+- **Cron jhoothi haan band:** peeche wale thread par
+  WorkManager enqueue ka asal natija dekh kar hi
+  "lag gaya" — fail par kaam wapas hata, imaandar mana.
+  Main thread par intezaar nahi, wahan bell khabar degi.
+- **Sticker kataav band:** cache file temp+rename se —
+  do maang ek saath aaye toh aadha sticker nahi milega.
+  WhatsApp "ok" tabhi jab asal me khula ho, warna
+  dusra package aazmaya jata hai.
+- **Drive backup chaabi jaal:** auth.json/cookies/
+  session jaise naam bhi secret, aur masoom naam ke
+  symlink ke asal (canonical) raaste ka naam bhi
+  jaancha jata hai. Chat import fail ho toh restore
+  "poora" nahi bolta — pura restore rollback hota hai,
+  taaki bina-chat haalat cloud backup na badal de.
+  Auto-backup marker seema-band padhai.
+- **Darwaza imaandar:** screen tap/type/scroll/global
+  par expected_package bandha ja sakta hai (app badal
+  jaye toh kaam nayi app me nahi ghusega); notification
+  seva judi na ho toh khaali suchi ka jhooth nahi;
+  files folder na padhe toh "khaali" nahi, kataav
+  (truncated) saaf, file seema-band stream padhai,
+  secret naam suchi badi; 32k se lamba message chup-
+  chaap kaatne ke bajaye saaf mana. Relay dedup suchi
+  taiyaar jawab hata kar seema me rehti hai, chal
+  raha kaam kabhi nahi hatta.
+- Bache jaal (agle run): Drive consent me pura scope,
+  account badlav par chalta sync, Drive build/restore
+  par shell gate, corrupt store validation, adhura
+  backup ki khabar, duplicate Drive copy permanent
+  delete, atka Drive operation watchdog, darwaze par
+  deadline/revoke har side-effect par, open-app galat
+  app/foreground proof.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, JAVA_OPTS -Xmx3g)
+exit 0, error 0, 1235 class (sirf purani warnings).
+Relay healthz 200. Local commit, push/APK nahi —
+§337/§338/§339 ke saath agle ek-saath build me
+jayega, v187 proof pehle.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

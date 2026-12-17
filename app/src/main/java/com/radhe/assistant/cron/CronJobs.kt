@@ -11,6 +11,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Looper
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
@@ -544,6 +545,24 @@ object CronScheduler {
                     { runnable -> runnable.run() }
                 )
             } catch (ignored: Throwable) {
+            }
+            // Peeche wale thread par asal natija dekh kar
+            // hi haan bolo: pehle enqueue fail ho jaye
+            // tab bhi "lag gaya" bol diya jata tha, alarm
+            // hota hi nahi tha. Main thread par intezaar
+            // nahi (screen atakegi) — wahan fail par
+            // upar wali bell hi khabar degi.
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                try {
+                    operation.result.get(5, TimeUnit.SECONDS)
+                } catch (error: Throwable) {
+                    CrashRecorder.record(
+                        context,
+                        "CronScheduler.enqueueWait", error
+                    )
+                    rescheduleBell(context)
+                    return false
+                }
             }
             return true
         } catch (error: Throwable) {

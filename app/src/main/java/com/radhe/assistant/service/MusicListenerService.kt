@@ -42,12 +42,15 @@ class MusicListenerService : NotificationListenerService() {
          * na ho ya service judi na ho toh khaali suchi.
          * Kuch rakha nahi jata, usi pal padha jata hai.
          */
+        /** Seva asal me judi hai ya nahi — khaali
+         *  suchi aur judi-na-hona alag baatein hain. */
+        fun isConnected(): Boolean = instance != null
+
         fun activeNotifications(): List<Triple<String, String, String>> {
             val service = instance ?: return emptyList()
             return try {
                 service.activeNotifications.orEmpty()
                     .sortedByDescending { it.postTime }
-                    .take(30)
                     .map { sbn ->
                         val extras = sbn.notification.extras
                         val title = extras
@@ -71,6 +74,7 @@ class MusicListenerService : NotificationListenerService() {
                         Triple(app, title.take(200), text.take(500))
                     }
                     .filter { it.second.isNotBlank() || it.third.isNotBlank() }
+                    .take(30)
             } catch (ignored: Throwable) {
                 emptyList()
             }

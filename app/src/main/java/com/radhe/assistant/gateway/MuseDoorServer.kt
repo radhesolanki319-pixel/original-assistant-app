@@ -789,19 +789,25 @@ object MuseDoorServer {
         }
         val append = json.optBoolean("append", false)
         val forward = json.optBoolean("forward", true)
+        // Muse jis app ko padh kar aayi hai, tap/type
+        // usi app par lage — beech me saamne wali app
+        // badal jaye toh kaam nayi app me nahi ghusega.
+        val expectedPackage = json
+            .optString("expected_package").trim()
+            .takeIf { it.isNotBlank() }
         return try {
             runBlocking {
                 withTimeoutOrNull(15_000L) {
                     when (action) {
                         "read" -> screenResult(
-                            action, service.readScreen()
+                            action, service.readScreen(expectedPackage)
                         )
                         "tap_text" -> screenResult(
                             action,
-                            service.tapByText(text.take(200))
+                            service.tapByText(text.take(200), expectedPackage)
                         )
                         "tap_xy" -> {
-                            val tapped = service.tapAt(x, y)
+                            val tapped = service.tapAt(x, y, expectedPackage)
                             if (tapped) {
                                 JSONObject().put("ok", true)
                                     .put("action", action)
@@ -823,14 +829,15 @@ object MuseDoorServer {
                         "type" -> screenResult(
                             action,
                             service.typeText(
-                                text.take(4_000), append
+                                text.take(4_000), append,
+                                expectedPackage
                             )
                         )
                         "scroll" -> screenResult(
-                            action, service.scrollScreen(forward)
+                            action, service.scrollScreen(forward, expectedPackage)
                         )
                         else -> screenResult(
-                            action, service.globalAction(name)
+                            action, service.globalAction(name, expectedPackage)
                         )
                     }
                 } ?: JSONObject().put("ok", false).put(
@@ -927,6 +934,15 @@ object MuseDoorServer {
                     "Settings me Jenna ko woh anumati de do."
             )
         }
+        if (!MusicListenerService.isConnected()) {
+            return JSONObject().put("ok", false).put(
+                "error",
+                "Notification seva abhi judi nahi hai — " +
+                    "khaali suchi ka matlab yeh nahi ki " +
+                    "koi notification hai hi nahi. Thodi " +
+                    "der baad phir dekho."
+            )
+        }
         val list = MusicListenerService.activeNotifications()
         val array = JSONArray()
         for (item in list.take(30)) {
@@ -1000,18 +1016,22 @@ object MuseDoorServer {
                 .put("file", dir.name).put("size", dir.length())
         }
         val array = JSONArray()
-        val children = try {
-            dir.listFiles()?.sortedByDescending { it.lastModified() }
-                ?: emptyList()
+        val listed = try {
+            dir.listFiles()
         } catch (ignored: Throwable) {
-            emptyList()
-        }
-        for (child in children.take(100)) {
-            if (child.name.startsWith(".") ||
-                SECRET_NAME.containsMatchIn(child.name)
-            ) {
-                continue
+            null
+        } ?: return JSONObject().put("ok", false).put(
+            "error",
+            "Folder padha nahi gaya — khaali hai, " +
+                "yeh pakka nahi hai."
+        )
+        val children = listed
+            .sortedByDescending { it.lastModified() }
+            .filter {
+                !it.name.startsWith(".") &&
+                    !SECRET_NAME.containsMatchIn(it.name)
             }
+        for (child in children.take(100)) {
             array.put(
                 JSONObject()
                     .put("name", child.name)
@@ -1020,7 +1040,9 @@ object MuseDoorServer {
             )
         }
         return JSONObject().put("ok", true)
-            .put("count", array.length()).put("files", array)
+            .put("count", array.length())
+            .put("truncated", children.size > 100)
+            .put("files", array)
     }
 
     private fun fileRead(query: String): JSONObject {
@@ -1036,7 +1058,22 @@ object MuseDoorServer {
                 .put("error", "File bahut badi hai, darwaze se nahi jayegi.")
         }
         val text = try {
-            file.readText(StandardCharsets.UTF_8)
+            // Seema jaanch ke baad file badh jaye toh
+            // bhi seema se zyada kabhi nahi padhenge.
+            file.inputStream().use { input ->
+                val bytes = input.readNBytes(
+                    (MAX_FILE_BYTES + 1).toInt()
+                )
+                if (bytes.size > MAX_FILE_BYTES) {
+                    return JSONObject().put("ok", false)
+                        .put(
+                            "error",
+                            "File bahut badi hai, darwaze " +
+                                "se nahi jayegi."
+                        )
+                }
+                String(bytes, StandardCharsets.UTF_8)
+            }
         } catch (ignored: Throwable) {
             return JSONObject().put("ok", false)
                 .put("error", "File padhi nahi gayi (text file hai na?).")
@@ -1061,6 +1098,16 @@ object MuseDoorServer {
             return JSONObject().put("ok", false)
                 .put("error", "Message khaali hai.")
         }
+        if (text.length > 32_000) {
+            // Chup-chaap kaat kar aadha kaam karwana
+            // jhoothi haan jaisa hai — saaf mana karo.
+            return JSONObject().put("ok", false).put(
+                "error",
+                "Message bahut lamba hai (32,000 akshar " +
+                    "se zyada) — chhota karke bhejo, " +
+                    "kaata hua hissa chalaya nahi gaya."
+            )
+        }
         val app = AssistantApp.from(context)
         var kata = false
         var revoked = false
@@ -1084,7 +1131,7 @@ object MuseDoorServer {
                         // hi niyam).
                         val turn = async {
                             app.agent.reply(
-                                text.take(32_000),
+                                text,
                                 background = true,
                                 storedLabel =
                                     "🔌 Muse Connection se: " +
@@ -1242,7 +1289,10 @@ object MuseDoorServer {
         "back", "home", "recents", "notifications"
     )
     private val SECRET_NAME = Regex(
-        "(?i)(key|token|secret|password|passwd|credential|\\.env|keystore|\\.pem|\\.key$)"
+        "(?i)(key|token|secret|password|passwd|credential" +
+            "|\\.env|keystore|\\.pem|\\.key$|auth\\." +
+            "|cookie|session\\.|id_rsa|id_ed25519" +
+            "|^pass\\.|^env\\.)"
     )
     private const val MAX_BODY = 200_000L
     private const val MAX_FILE_BYTES = 200_000L
