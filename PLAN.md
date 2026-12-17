@@ -14529,3 +14529,19 @@ Push/APK nahi — yeh sudhaar v179 build me jayenge,
 wahi signing mohar, main agent ki haan se. Phone/
 wasmdroid par chat-bachav ka asal proof v179 par
 baki hai; 'sab chalta hai' usse pehle nahi kehna.
+
+## §296 Bada build v179 (2026-12-17)
+
+v178 (commit bd083f1) wasmdroid jaanch me chala,
+crash nahi, teen dimag + Drive sync Settings me
+dikhe, par bina key wali pehli chat band-karke-
+kholne par gayab mili — wajah §295 me theek hui.
+v179 = v178 ka saara kaam (§257-§294: teen dimag
+kataar, Drive sync port, jama sudhaar) + §295
+chat-bachav aur audit sudhaar. versionCode 179 /
+0.179.0, phone wale v177 se upar. Signing phone
+wali mohar se hogi (keystore alias jenna); password
+main agent ke paas nahi hai, isliye signed APK
+tabhi jayega jab woh kadam pura ho. Phone proof
+baki: teen dimag jawab, quota par kataar switch,
+Drive connect/backup/restore, chat bachi rehna.
