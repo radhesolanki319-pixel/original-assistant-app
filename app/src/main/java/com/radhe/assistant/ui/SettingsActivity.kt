@@ -20,6 +20,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.providers.ModelCatalog
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ProviderProfiles
+import com.radhe.assistant.gateway.Door
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.voice.WakeWordEngine
 
@@ -1653,6 +1654,136 @@ class SettingsActivity : Activity() {
             settings.cloudWorkerUrl, secret = false
         )
         advancedBox.addView(cloudUrlField)
+
+        // Muse darwaza (v182): Tailscale ke private
+        // raaste se Muse Jenna tak pahunche, Termux
+        // band ho tab bhi. Yaha sirf haalat, chalu/band,
+        // pairing hatana aur battery chhoot — token
+        // yaha dikhta hi nahi (pairing phone par haan
+        // dabane se hoti hai, token chat me kabhi nahi).
+        advancedBox.addView(
+            label("Muse door — Tailscale private raasta")
+        )
+        val doorStatus = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Theme.textMuted)
+            setPadding(dp(2), dp(4), dp(2), dp(8))
+        }
+        fun refreshDoor() {
+            doorStatus.text = Door.statusLine(this) +
+                "\nPairing par phone par code wali khabar " +
+                "aayegi — code milta ho tabhi Haan dabana."
+        }
+        refreshDoor()
+        advancedBox.addView(doorStatus)
+        val doorToggle = Button(this).apply {
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            fun refreshLabel() {
+                text = if (Door.isEnabled(this@SettingsActivity)) {
+                    "Muse door: ON (tap = band karo)"
+                } else {
+                    "Muse door: OFF (tap = chalu karo)"
+                }
+            }
+            refreshLabel()
+            setOnClickListener {
+                Door.setEnabled(
+                    this@SettingsActivity,
+                    !Door.isEnabled(this@SettingsActivity)
+                )
+                if (Door.isEnabled(this@SettingsActivity)) {
+                    try {
+                        AssistantService.start(this@SettingsActivity)
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                refreshLabel()
+                refreshDoor()
+            }
+        }
+        advancedBox.addView(doorToggle)
+        val doorRevoke = Button(this).apply {
+            text = "Pairing hatao (purana token bekaar)"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                Door.revoke(this@SettingsActivity)
+                refreshDoor()
+                Toast.makeText(
+                    this@SettingsActivity,
+                    "Pairing hat gayi",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        advancedBox.addView(doorRevoke)
+        val doorBattery = Button(this).apply {
+            text = "Battery bandish se chhoot do (darwaza " +
+                "hamesha chalu rahe)"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, dpF(14f))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                try {
+                    val power = getSystemService(
+                        android.os.PowerManager::class.java
+                    )
+                    if (power?.isIgnoringBatteryOptimizations(
+                            packageName
+                        ) == true
+                    ) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Battery chhoot pehle se mili hai",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        startActivity(
+                            Intent(
+                                Settings
+                                    .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                android.net.Uri.parse(
+                                    "package:$packageName"
+                                )
+                            )
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                    try {
+                        startActivity(
+                            Intent(
+                                Settings
+                                    .ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+                            )
+                        )
+                    } catch (ignored2: Throwable) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Battery setting khul nahi payi",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+        advancedBox.addView(doorBattery)
 
         val note = TextView(this).apply {
             text = "Empty key/token fields keep their old value — use the Remove button under a set key/token to delete it. Other fields marked empty = off really turn off."

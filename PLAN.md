@@ -16095,3 +16095,74 @@ aaye ya page peeche load ho? (3) 5xx/khaali-jawab
 par dusra dimag aazmana hai ya nahi (design
 faisla). 'Sab chalta hai' phone proof se pehle
 nahi kehna.
+
+## 320. Muse darwaza — Tailscale private raasta (2026-12-17, v182)
+
+User order (WhatsApp): "Jenna ke andar woh darwaza
+bana lo aur in sab ke bina bhi koi darwaza kholne ka
+socho." Muse user ke Tailscale network se jud gayi,
+phone dikha, par phone par koi service khuli nahi thi;
+Termux band toh SSH band — isliye darwaza Jenna ke
+andar hi bana. v181 wala kaam achhuta: alag worktree
+~/workspace/jenna-door, branch door-v182, version
+182 (0.182.0). Design/boli/chat achhuta.
+
+- **Darwaza (gateway/Door.kt + GatewayServer):**
+  port 8643 wahi. Socket sab pate par bandha, par
+  accept par pata jaanch — sirf loopback ya Tailscale
+  private pata (100.64.0.0/10, fd7a:115c:a1e0::/48)
+  aage badhta hai; LAN/bahar bina jawab band. Purane
+  darwaze (/v1/chat, /acp, /mcp, WhatsApp webhook)
+  ab bhi sirf loopback par. Tailscale se sirf
+  /door/ping, /door/pair, /door/command.
+- **Pairing:** /door/pair sirf Tailscale pate se.
+  Phone par code wali khabar (Haan, jodo / Na);
+  user haan dabaye tabhi 32-byte token banta hai,
+  phone par sirf SHA-256 hash rehta hai, token usi
+  intezaar karti maang ko private raaste se wapas
+  jata hai — chat me kabhi nahi. Ek samay par ek
+  maang, 30s thanda intezaar, 110s seema.
+  DoorPairReceiver exported=false.
+- **Command allowlist:** ping, status, device_info,
+  music (now_playing/play/pause/toggle/next/
+  previous/open_lark), open_app, speak, screen_read,
+  screen_tap, screen_type, screen_scroll,
+  screen_global, shizuku_status, chat (background
+  turn — khatarnak tool anumati bina mana). Screen/
+  open_app tool taiyaari-bandhan ke saath chalte hain
+  (app badal jaye toh kaam rukta hai). Tala laga ho
+  toh sirf ping/status/device_info. Arbitrary shell
+  jaan-bujh kar nahi: shell matlab poora phone ek
+  token ke peeche, chahiye wali taakat allowlist me
+  hai. Koi API key/login token darwaze se bahar nahi.
+- **Hamesha chalu:** AssistantService foreground +
+  watchdog (gateway mare toh minute me phir uthata
+  hai) + BootReceiver (restart/update par service
+  wapas; Android roke toh tap-khabar, Jenna khulte
+  hi uth jati hai). Settings > Advanced: darwaza
+  haalat, ON/OFF, pairing hatao, battery bandish
+  chhoot button (REQUEST_IGNORE_BATTERY_
+  OPTIMIZATIONS, user khud haan de). Jobs Engine
+  jaanch me darwaza haalat line.
+- **Bina Tailscale/Termux dusra raasta (maujud,
+  jaancha):** Telegram/Discord/Slack long-polling
+  darwaze (phone bahar ko polling karta hai, koi
+  server/Termux nahi chahiye; pairing code + malik
+  bandhan PairingGuard me), WhatsApp webhook/outbox,
+  aur GitHub bridge mailbox (bridge_send/check,
+  Settings > Advanced me repo/token). Yeh sab
+  AssistantService/watchdog se chalte hain. Naya
+  teesra raasta nahi banaya: maujud polling raaste
+  hi bina-Tailscale kaam ke hain, naya khula raasta
+  sirf khatra badhata.
+
+**Jaanch:** saari 103 Kotlin file standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars +
+ListenableFuture stub sirf /tmp me) compile — exit
+0, error 0, sirf purani warnings. GitHub Actions
+build + APK signer/package/version jaanch report me.
+**WAITING_USER:** v182 phone par lagakar pairing
+(khabar par Haan), phir Muse ka Tailscale se
+ping/status/music/screen asal test; battery chhoot
+ek baar dena. Phone proof se pehle 'sab chalta hai'
+nahi kehna.

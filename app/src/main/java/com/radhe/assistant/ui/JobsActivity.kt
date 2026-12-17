@@ -15,6 +15,7 @@ import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
+import com.radhe.assistant.gateway.Door
 import com.radhe.assistant.gateway.GatewayServer
 import com.radhe.assistant.gateway.DiscordGateway
 import com.radhe.assistant.gateway.SlackGateway
@@ -296,6 +297,7 @@ class JobsActivity : Activity() {
         val haal = GatewayServer.statusWord()
         return "Engine jaanch\n" +
                 "Gateway server: $haal — http://127.0.0.1:${GatewayServer.PORT}\n" +
+                Door.statusLine(this@JobsActivity) + "\n" +
                 "Token: $token\n" +
                 TelegramGateway.statusLine(this@JobsActivity) + "\n" +
                 DiscordGateway.statusLine(this@JobsActivity) + "\n" +

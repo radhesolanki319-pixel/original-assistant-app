@@ -13,7 +13,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
-import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
@@ -21,13 +20,22 @@ import java.nio.charset.StandardCharsets
 /**
  * Gateway API server — Phase 4 ki neev.
  *
- * Phone ke andar hi chhota HTTP server (port 8643), sirf
- * 127.0.0.1 par bandha — bahar ke network se koi nahi aa sakta.
- * Phir bhi har request par token chahiye (Jobs screen me dikhta
- * hai), taaki phone ki dusri apps bina ijazat agent na chala dein.
+ * Phone ke andar hi chhota HTTP server (port 8643).
+ * v182 se socket sab pate par bandha hai taaki Tailscale
+ * ke private pate se Muse darwaza (/door/ wale, Door.kt)
+ * khul sake, par accept par hi pata jaanch hai: sirf
+ * loopback ya Tailscale private pata (100.64.0.0/10)
+ * aage badhta hai, LAN/bahar ka connection bina jawab
+ * band. Purane darwaze (/v1/chat, /acp, /mcp, WhatsApp
+ * webhook) ab bhi sirf loopback par hain.
+ * Har request par token chahiye, taaki phone ki dusri
+ * apps bina ijazat agent na chala dein.
  *
  * Darwaze:
  * - GET  /health              -> {"status":"ok"} (token bina, sirf zinda jaanch)
+ * - GET  /door/ping           -> darwaza haalat (sirf Tailscale/loopback)
+ * - POST /door/pair           -> pairing maang, phone par haan lagegi
+ * - POST /door/command        -> allowlist command, pairing token lagega
  * - POST /v1/chat/completions -> OpenAI jaisa aakar, aakhri user
  *   message agent ko jata hai, jawab wapas. \"stream\": true par SSE tukde.
  * - GET/POST /whatsapp/webhook -> WhatsApp Cloud webhook
@@ -89,7 +97,11 @@ object GatewayServer {
         val thread = Thread {
             var ownSocket: ServerSocket? = null
             try {
-                val socket = ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"))
+                // Sab pate par bandha (Tailscale darwaze
+                // ke liye), par neeche accept par pata
+                // jaanch hai — loopback/Tailscale ke
+                // alawa har connection bina jawab band.
+                val socket = ServerSocket(PORT, 8)
                 ownSocket = socket
                 synchronized(this@GatewayServer) {
                     if (generation != startGeneration) {
@@ -126,6 +138,16 @@ object GatewayServer {
                     if (generation != startGeneration) {
                         try { client.close() } catch (ignored: Throwable) {}
                         break
+                    }
+                    // Pata jaanch sabse pehle: sirf phone
+                    // ke andar (loopback) ya Tailscale
+                    // private pata. Ghar ke Wi-Fi/LAN ya
+                    // bahar se aaya connection bina ek
+                    // byte jawab ke band — use pata bhi
+                    // nahi chalega yaha kuch hai.
+                    if (!Door.isDoorAddress(client.inetAddress)) {
+                        try { client.close() } catch (ignored: Throwable) {}
+                        continue
                     }
                     // Ek saath seema-band connection — koi local
                     // app hazaaron thread khade karke server (ya
@@ -424,16 +446,38 @@ object GatewayServer {
                 )
                 return
             }
+            // Purane darwaze sirf phone ke andar se;
+            // Tailscale se sirf /door/ wale khulta hai.
+            val loopback = Door.isLoopback(client.inetAddress)
             when {
                 method == "GET" && path == "/health" ->
                     respond(client, 200, "{\"status\":\"ok\",\"port\":$PORT}")
+                method == "GET" && path == "/door/ping" ->
+                    doorPing(context, client)
+                method == "POST" && path == "/door/pair" ->
+                    doorPair(context, client, body)
+                method == "POST" && path == "/door/command" ->
+                    doorCommand(context, client, authorization, body)
                 method == "POST" && path == "/v1/chat/completions" ->
-                    chat(context, client, input, authorization, body)
+                    if (loopback) {
+                        chat(context, client, input, authorization, body)
+                    } else {
+                        respond(client, 403, errorJson("Yeh darwaza sirf phone ke andar se khulta hai."))
+                    }
                 method == "POST" && path == "/acp" ->
-                    acp(context, client, input, authorization, body)
+                    if (loopback) {
+                        acp(context, client, input, authorization, body)
+                    } else {
+                        respond(client, 403, errorJson("Yeh darwaza sirf phone ke andar se khulta hai."))
+                    }
                 method == "POST" && path == "/mcp" ->
-                    mcp(context, client, input, authorization, body)
-                method == "GET" && path == "/whatsapp/webhook" -> {
+                    if (loopback) {
+                        mcp(context, client, input, authorization, body)
+                    } else {
+                        respond(client, 403, errorJson("Yeh darwaza sirf phone ke andar se khulta hai."))
+                    }
+                method == "GET" && path == "/whatsapp/webhook" &&
+                    loopback -> {
                     val challenge =
                         WhatsAppGateway.verifyChallenge(context, query)
                     if (challenge == null) {
@@ -442,7 +486,8 @@ object GatewayServer {
                         respond(client, 200, challenge)
                     }
                 }
-                method == "POST" && path == "/whatsapp/webhook" -> {
+                method == "POST" && path == "/whatsapp/webhook" &&
+                    loopback -> {
                     // 200 = mil gaya, 403 = signature galat,
                     // 503 = setting adhoori/scan seema — Meta
                     // dobara bheje, message khoye nahi.
@@ -594,6 +639,117 @@ object GatewayServer {
                 throw HttpBadRequest(400, "Chunk ke baad CRLF nahi aaya.")
             }
         }
+    }
+
+    /** Darwaza haalat — koi rahasya nahi, sirf zinda
+     *  jaanch aur pairing hui hai ya nahi. */
+    private fun doorPing(context: Context, client: Socket) {
+        val payload = JSONObject()
+            .put("status", "ok")
+            .put("door", "jenna")
+            .put("port", PORT)
+            .put("version", Door.appVersion(context))
+            .put("enabled", Door.isEnabled(context))
+            .put("paired", Door.isPaired(context))
+            .put("commands", JSONArray(Door.COMMANDS))
+        respond(client, 200, payload.toString())
+    }
+
+    /**
+     * Pairing maang — sirf Tailscale pate se (phone ke
+     * andar ki dusri app pairing maang kar khabar ka
+     * dher nahi laga sakti). Phone par code wali khabar
+     * jayegi; user haan dabaye tabhi token is jawab me
+     * wapas jayega, warna wajah ke saath mana.
+     */
+    private fun doorPair(
+        context: Context,
+        client: Socket,
+        body: String
+    ) {
+        if (!Door.isTailscaleAddress(client.inetAddress)) {
+            respond(
+                client, 403,
+                errorJson(
+                    "Pairing sirf Tailscale ke private " +
+                        "raaste se hogi."
+                )
+            )
+            return
+        }
+        val request = try {
+            JSONObject(body)
+        } catch (ignored: Throwable) {
+            respond(client, 400, errorJson("JSON galat hai."))
+            return
+        }
+        val (token, reason) = Door.requestPair(
+            context,
+            request.optString("name"),
+            request.optString("code")
+        )
+        if (token == null) {
+            respond(client, 403, errorJson(reason))
+            return
+        }
+        val payload = JSONObject()
+            .put("status", "paired")
+            .put("token", token)
+            .put("version", Door.appVersion(context))
+            .put("commands", JSONArray(Door.COMMANDS))
+        respond(client, 200, payload.toString())
+    }
+
+    /**
+     * Allowlist command — pairing token lazmi hai.
+     * Token galat ho toh command ka naam bhi nahi
+     * khulega, seedha 401.
+     */
+    private fun doorCommand(
+        context: Context,
+        client: Socket,
+        authorization: String,
+        body: String
+    ) {
+        if (!Door.tokenOk(context, authorization)) {
+            respond(
+                client, 401,
+                errorJson("Darwaza token galat ya gayab hai.")
+            )
+            return
+        }
+        val request = try {
+            JSONObject(body)
+        } catch (ignored: Throwable) {
+            respond(client, 400, errorJson("JSON galat hai."))
+            return
+        }
+        val command = request.optString("command")
+        val args = request.optJSONObject("args") ?: JSONObject()
+        val result = try {
+            runBlocking {
+                withTimeoutOrNull(TURN_TIMEOUT_MS) {
+                    Door.execute(context, command, args)
+                }
+            }
+        } catch (error: Throwable) {
+            CrashRecorder.record(
+                context, "GatewayServer.doorCommand", error
+            )
+            null
+        }
+        if (result == null) {
+            respond(
+                client, 504,
+                errorJson("Kaam samay par pura nahi hua.")
+            )
+            return
+        }
+        val payload = JSONObject()
+            .put("ok", true)
+            .put("command", PromptFence.strip(command).take(40))
+            .put("result", result)
+        respond(client, 200, payload.toString())
     }
 
     private fun chat(

@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- set_alarm/set_timer tool: ghadi app ko alarm dene ke liye -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Muse darwaza battery bandish se bache: user Settings
+         > Advanced se khud haan de tabhi chhoot milegi -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- open_app tool: launcher apps ki suchi dekhne ke liye -->
     <queries>
@@ -212,6 +215,13 @@
             android:name=".service.AssistantService"
             android:exported="false"
             android:foregroundServiceType="dataSync|microphone" />
+
+        <!-- Muse darwaza pairing: khabar ke Haan/Na button
+             yahi aate hain. exported=false — bahar ki app
+             pairing ka faisla nahi bhej sakti. -->
+        <receiver
+            android:name=".gateway.DoorPairReceiver"
+            android:exported="false" />
 
         <!-- Screen vision: consent ke baad frame, notification
              me band karne ka button hamesha saamne -->
