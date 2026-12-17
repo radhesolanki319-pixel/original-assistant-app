@@ -1,7 +1,9 @@
 package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.CrashRecorder
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -351,16 +353,65 @@ class SseReassemblingInputStream(
         pendingData = null
     }
 
+    /**
+     * Ek kachchi line seema-band, deadline ke saath.
+     * BoundedRead.line wahi aakar rakhta hai, par usme
+     * samay ki seema nahi hai: server adhura data tukda
+     * (ya bina newline ke byte) dheere-dheere bhejta
+     * rahe toh har byte par readTimeout taaza ho jata
+     * tha, taiyaar line kabhi banti hi nahi thi, aur
+     * bulane wale ka StreamStallGuard jaanchne ka mauka
+     * hi nahi pata tha — turn bina seema phansa rehta
+     * tha. Deadline wahi hai jo khaamoshi par
+     * readTimeout/stall guard deta hai, isliye asal
+     * lambi soch par naya nuksan nahi.
+     */
+    private fun readRawLine(deadlineMs: Long): String? {
+        val limit = BoundedRead.MAX_STREAM_LINE_BYTES
+        val out = ByteArrayOutputStream(minOf(limit, 8192))
+        while (true) {
+            val b = underlying.read()
+            if (System.currentTimeMillis() > deadlineMs) {
+                throw IOException(
+                    "server jawab nahi de raha"
+                )
+            }
+            if (b < 0) {
+                return if (out.size() == 0) {
+                    null
+                } else {
+                    String(
+                        out.toByteArray(),
+                        StandardCharsets.UTF_8
+                    )
+                }
+            }
+            if (b == '\n'.code) break
+            if (b != '\r'.code) {
+                if (out.size() >= limit) {
+                    throw IOException(
+                        "Stream line seema se badi hai"
+                    )
+                }
+                out.write(b)
+            }
+        }
+        return String(out.toByteArray(), StandardCharsets.UTF_8)
+    }
+
     /** Agli taiyaar line queue me dalo; false = EOF. */
     private fun fill(): Boolean {
+        // Poori fill ki ek deadline: kata data kitne
+        // bhi tukdo me aaye, taiyaar line seema ke andar
+        // banni chahiye (upar readRawLine dekho).
+        val deadlineMs = System.currentTimeMillis() +
+            StreamStallGuard.STALL_LIMIT_MS
         while (queued.isEmpty()) {
             if (eof) {
                 flushPending()
                 return queued.isNotEmpty()
             }
-            val raw = BoundedRead.line(
-                underlying, BoundedRead.MAX_STREAM_LINE_BYTES
-            )
+            val raw = readRawLine(deadlineMs)
             if (raw == null) {
                 eof = true
                 continue
@@ -617,7 +668,17 @@ object ProviderErrorText {
                     if (retryAfter != null) break
                 }
             }
-            val base = message.take(300)
+            // Server galti ke shabdon me key/token ghuma
+            // kar wapas bhej sakta hai (tasveer/suchi
+            // wale raaston par yeh jaal pehle se hai) —
+            // saar ModelCallException me jata hai, waha
+            // se wajah-wali line/crash report tak ja
+            // sakta hai, isliye yahi rahasya-saaf karo.
+            // Wajah ke code (api_key_invalid aadi) isse
+            // kat-te nahi: jaal sirf mulya wala hissa
+            // (bearer/key= ke baad) band karta hai.
+            val base = CrashRecorder.cleanMessage(message)
+                .take(300)
             val withTags = if (tags.isEmpty()) {
                 base
             } else {
@@ -630,7 +691,10 @@ object ProviderErrorText {
                 withTags + " [retry-after:${cappedRetry}s]"
             }
         } catch (ignored: Throwable) {
-            raw.take(300)
+            // JSON na bane toh kachcha jawab bhi waisa
+            // hi nahi jayega — usi me ghumayi key ho
+            // sakti hai.
+            CrashRecorder.cleanMessage(raw).take(300)
         }
     }
 
@@ -644,6 +708,19 @@ object ProviderErrorText {
         return kotlin.math.ceil(seconds).toInt()
     }
 }
+
+/**
+ * Network galti ka sandesh rahasya-saaf: IOException ke
+ * shabdon me pura pata (userinfo/query me key samet)
+ * aa sakta hai, aur woh sandesh ModelCallException me
+ * jakar wajah-wali line/crash report tak ja sakta
+ * hai. Pehle teeno client aur GoogleLogin use kachcha
+ * jod dete the.
+ */
+fun cleanNetworkError(error: Throwable): String =
+    CrashRecorder.cleanMessage(
+        error.message ?: error.javaClass.simpleName
+    ).ifBlank { error.javaClass.simpleName }
 
 /**
  * Galti ke saar me rakha retry-after second me nikalo.

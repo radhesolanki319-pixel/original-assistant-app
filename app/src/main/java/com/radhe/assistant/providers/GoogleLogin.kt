@@ -117,6 +117,14 @@ object GoogleLogin {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
+            // Kul seema: yeh saari call chhoti JSON wali
+            // hain (token/project/userinfo), stream nahi.
+            // Slow-drip jawab har tukde par readTimeout
+            // taaza karke call bina seema phansa sakta
+            // tha — login thread ke paas coroutine cancel
+            // bhi nahi hai, isliye loginRunning atka
+            // rehta aur onDone kabhi aata hi nahi tha.
+            .callTimeout(60, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
@@ -814,8 +822,7 @@ object GoogleLogin {
             // aata hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
             throw ModelCallException(
-                "Network galti: " +
-                    (error.message ?: error.javaClass.simpleName)
+                "Network galti: " + cleanNetworkError(error)
             )
         } finally {
             try {

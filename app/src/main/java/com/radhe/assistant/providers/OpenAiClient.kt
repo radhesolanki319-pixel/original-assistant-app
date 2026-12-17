@@ -206,7 +206,9 @@ class OpenAiClient : ModelClient {
             // Cancel par call band hoti hai aur IOException aata
             // hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
-            throw ModelCallException("Network galti: ${error.message ?: error.javaClass.simpleName}")
+            throw ModelCallException(
+                "Network galti: " + cleanNetworkError(error)
+            )
         } finally {
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
@@ -276,7 +278,8 @@ class OpenAiClient : ModelClient {
                     break
                 }
                 throw ModelCallException(
-                    "Stream beech me kat gaya: ${error.message ?: "network"}"
+                    "Stream beech me kat gaya: " +
+                        cleanNetworkError(error)
                 )
             } ?: break
 
@@ -923,20 +926,54 @@ class OpenAiClient : ModelClient {
      * poora badhta hua naam bhejte hain — dono sambhalo,
      * warna naam dohra jud kar tool milta hi nahi tha.
      */
+    /**
+     * Jama hissa [piece] se shuru hota hai kya — poora
+     * jama text copy kiye bina. Pehle har tukde par
+     * builder.toString() banta tha: bade tool args
+     * (file likhne wali maang) hazaaron chhote tukdo me
+     * aayein toh har tukda poora jama args copy karta
+     * tha — chaukor samay, turn phansa lagta tha aur
+     * stall guard bhi nahi pakadta tha (pragati to ho
+     * rahi thi). Milan ab sirf tukde ki lambai tak hai;
+     * badhta-hua poora roop aaye toh uski apni lambai
+     * hi kul seema hai (stream seema-band hai).
+     */
+    private fun builderStartsWith(
+        builder: StringBuilder,
+        piece: String
+    ): Boolean {
+        if (piece.length > builder.length) return false
+        for (index in piece.indices) {
+            if (builder[index] != piece[index]) return false
+        }
+        return true
+    }
+
+    /** [piece] jama hisse se shuru hota hai kya. */
+    private fun pieceStartsWithBuilder(
+        piece: String,
+        builder: StringBuilder
+    ): Boolean {
+        if (piece.length < builder.length) return false
+        for (index in 0 until builder.length) {
+            if (piece[index] != builder[index]) return false
+        }
+        return true
+    }
+
     private fun appendToolName(
         builder: ToolCallBuilder,
         piece: String
     ) {
-        val current = builder.name.toString()
         when {
             piece.isEmpty() -> Unit
-            current.isEmpty() -> builder.name.append(piece)
-            piece == current -> Unit
-            piece.startsWith(current) -> {
+            builder.name.isEmpty() ->
+                builder.name.append(piece)
+            pieceStartsWithBuilder(piece, builder.name) -> {
                 builder.name.setLength(0)
                 builder.name.append(piece)
             }
-            current.startsWith(piece) -> Unit
+            builderStartsWith(builder.name, piece) -> Unit
             else -> builder.name.append(piece)
         }
     }
@@ -968,15 +1005,18 @@ class OpenAiClient : ModelClient {
         }
         // Kuch proxy arguments bhi har baar poora badhta
         // hua bhejte hain — jod doge toh JSON kharab.
-        val current = builder.arguments.toString()
+        // Milan copy-bina (builderStartsWith dekho):
+        // bartav bilkul wahi, chaukor copy nahi.
         when {
-            current.isEmpty() -> builder.arguments.append(piece)
-            piece == current -> Unit
-            piece.startsWith(current) -> {
+            builder.arguments.isEmpty() ->
+                builder.arguments.append(piece)
+            pieceStartsWithBuilder(
+                piece, builder.arguments
+            ) -> {
                 builder.arguments.setLength(0)
                 builder.arguments.append(piece)
             }
-            current.startsWith(piece) &&
+            builderStartsWith(builder.arguments, piece) &&
                 validToolArgs(piece) -> Unit
             else -> builder.arguments.append(piece)
         }

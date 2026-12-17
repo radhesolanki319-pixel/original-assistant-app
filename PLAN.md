@@ -13323,3 +13323,103 @@ token/channel badalne par purana jawab purane
 channel par na jaye, subah haal dopahar me na
 aaye. Yeh §257-§282 fix agle bade build me
 jayenge; push/APK main agent ki haan se.
+
+## 283. Provider key/fallback jaal + awaaz race band (2026-12-17 06:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne providers aur voice hisse
+audit karke pakke bug sabit karke theek kiye.
+
+- **Bina-key local provider:** peeche wali call
+  (aux saar/naam, subagent, MoA, plan) khaali key
+  kataar par bina call kiye marti thi; ab wahi
+  keyPoolOf kataar jo tasveer/awaaz/suchi use
+  karte hain.
+- **5xx par backup key nahi:** isKeyQuotaRefusal
+  ka shabd-nishan har code par chalta tha — 500
+  ke jawab me "quota" hote hi tasveer/video
+  create dusri key se dohra ja sakta tha (dohra
+  kharcha). Ab shabd-nishan sirf 400 par;
+  401/402/403/429 waisa hi.
+- **Error me key leak band:** server ka message/
+  kachcha jawab aur network galti ab
+  CrashRecorder.cleanMessage se saaf hokar
+  aati hai (chat + GoogleLogin raasta); wajah-
+  code kat-te nahi, backup/retry nishan bache.
+  ModelCatalog ka non-JSON tukda bhi ab error
+  me nahi chipakta.
+- **SSE slow-drip seema:** adhura tukda dheere-
+  dheere aaye toh stream bina seema phans sakti
+  thi; fill() ki 300s deadline ab kata-stream
+  ki tarah band karti hai.
+- **Bade tool args chaukor copy band:**
+  OpenAiClient har tukde par poora jama text
+  copy karta tha; ab copy-bina char-milan,
+  bartav har haal me wahi.
+- **GoogleLogin kul samay seema:** callTimeout
+  60s — slow-drip login thread ko bina seema
+  nahi phansa sakta, onDone hamesha ayega.
+- **Awaaz stop/race band:** speechLock me har
+  tukda (peedhi-jaanch+queue+id), stop aur
+  pending faisla; purane engine ka der se aaya
+  callback engineSeq token se naye ko nahi
+  bigaadta; stop ke baad der se aaya onStart
+  speaking jhanda khada nahi karta (wake mic
+  behra nahi hoga); sirf "..."/"?!" bolne par
+  sehatmand engine fail nahi hota; atka
+  pending speak() par bhi timeout jaanch.
+- **Wake recognizer leak/30s behra band:**
+  listener lagane me gire toh destroy, null
+  recognizer par turant recreate koshish warna
+  backoff restart, null natija NPE nahi.
+- **Transcribe cancel asal cancel:** turn ruke
+  toh HTTP call usi pal katti hai (invokeOn-
+  Completion, pehle 420s tak upload/kharcha
+  chal sakta tha); cancel galti bankar nahi
+  nigalta. Aadha surrogate akshar kata text
+  me nahi jata (voice + transcribe).
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 989 classes,
+sirf purani warnings (main agent ne poora tree
+compile karke sabit kiya; pehli koshish me
+TranscribeTools ka invokeOnCancellation naam
+galat nikla, invokeOnCompletion se sudhara).
+Saaf key grep diff me: 0 hits. git diff --check
+saaf.
+Bache audit point (agle run ke liye):
+browser peeche ho toh open saamne laana (user
+faisla, §281), rotation history/configChanges
+(faisla), element-level kharab entry chup
+(jaan-bujh kar pattern), session Room DB kharab
+par Android default handler chup-chaap mita
+sakta hai (design faisla), web/file/browser +
+MCP remote natija bandhi me nahi (bada badlav,
+faisla), cron claim ke baad process maut par
+khabar (design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla), signing
+chaabi public repo (user faisla), screen
+session+overlay (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design), query/fragment wala provider
+pata (faisla), beech-stream quota par backup/
+retry (design), MoA custom model par alternate
+naam sachchai (design), wake onReadyForSpeech
+purana session (sabit nahi).
+
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — awaaz
+stop dabate hi turant ruke, wake mic boli ke
+baad phir sune, quota/network galti chat me
+saaf boli me aaye key bina. Yeh §257-§283 fix
+agle bade build me jayenge; push/APK main agent
+ki haan se.

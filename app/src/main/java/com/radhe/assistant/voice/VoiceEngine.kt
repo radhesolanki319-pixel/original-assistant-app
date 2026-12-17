@@ -34,6 +34,20 @@ object VoiceEngine {
     private val ready = AtomicBoolean(false)
     private val starting = AtomicBoolean(false)
 
+    // Boli ka tala: speak tool agent thread se, stop/speak
+    // button main se, TTS callback apne thread se aata hai.
+    // Peedhi jaanch aur engine.speak alag-alag pal the —
+    // stop ke baad bhi purana tukda queue me jud sakta tha,
+    // aur do boli ek dusre ko kaat kar purani jeet sakti
+    // thi. Har tukda + stop ab ek hi tale me hai.
+    private val speechLock = Any()
+
+    // Engine ki pehchan: timeout par purana engine band
+    // karke naya banta hai, par purane ka der se aaya init
+    // callback naye engine ko ready/fail ghoshit kar sakta
+    // tha. Callback sirf apni peedhi par chalega.
+    private var engineSeq = 0L
+
     @Volatile
     private var pending: Triple<String, String, Long>? = null
 
@@ -111,7 +125,32 @@ object VoiceEngine {
                 // halki hasi hi hai, khaali chup nahi.
                 text = "hehe"
             }
-            if (text.isBlank()) return "Bolne ke liye kuch nahi hai."
+            if (text.isBlank() ||
+                text.none { it.isLetterOrDigit() }
+            ) {
+                // Sirf "..." / "?!" jaisa text: tukde bante
+                // hi nahi the, enqueue false deta tha aur
+                // sehatmand engine fail ghoshit hokar band
+                // ho jata tha, phir 60 second awaaz band.
+                return "Bolne ke liye kuch nahi hai."
+            }
+            synchronized(speechLock) {
+                if (pending != null && !ready.get() &&
+                    pendingSinceMs > 0L &&
+                    System.currentTimeMillis() -
+                    pendingSinceMs > PENDING_TIMEOUT_MS
+                ) {
+                    // Init callback kabhi aaya hi nahi aur
+                    // user baar-baar bolne ko keh raha hai:
+                    // har speak pendingSince taaza kar deta
+                    // tha, isliye timeout kabhi lagta hi
+                    // nahi tha aur awaaz hamesha "taiyaar ho
+                    // rahi hai" par atki rehti thi. Atka
+                    // engine band, isi boli se nayi koshish.
+                    markFailed(tts)
+                    failedAtMs = 0L
+                }
+            }
             if (failedAtMs > 0L &&
                 System.currentTimeMillis() - failedAtMs <
                 RETRY_AFTER_MS
@@ -124,32 +163,54 @@ object VoiceEngine {
             // fail wali speak() bhi peedhi badha deti thi aur
             // engine bante-bante queued boli chup-chaap gir
             // jati thi (gen milta hi nahi tha).
-            val gen = generation.incrementAndGet()
-            // Apni awaaz wake recognizer ko na jagaye aur
-            // bolte samay user ki baat bhi na khoye — pehle
-            // sirf jagte samay viram lagta tha, aam jawab
-            // ki awaaz recognizer sun sakta tha.
-            try {
-                ttsPauseDeadline = WakeWordEngine.pauseFor(
-                    pauseEstimateMs(text),
-                    WakeWordEngine.PauseReason.TTS
-                )
-            } catch (ignored: Throwable) {
+            // Peedhi + viram + pending/engine faisla ek hi
+            // tale me: stop iske beech ghus kar pending
+            // saaf kare aur phir yeh boli use phir zinda
+            // kar de, aisa nahi hoga.
+            var engineToUse: TextToSpeech? = null
+            val gen: Long
+            synchronized(speechLock) {
+                gen = generation.incrementAndGet()
+                // Apni awaaz wake recognizer ko na jagaye
+                // aur bolte samay user ki baat bhi na
+                // khoye — pehle sirf jagte samay viram
+                // lagta tha, aam jawab ki awaaz recognizer
+                // sun sakta tha.
+                try {
+                    ttsPauseDeadline = WakeWordEngine.pauseFor(
+                        pauseEstimateMs(text),
+                        WakeWordEngine.PauseReason.TTS
+                    )
+                } catch (ignored: Throwable) {
+                }
+                val engine = tts
+                if (engine != null && ready.get()) {
+                    engineToUse = engine
+                } else {
+                    pending = Triple(text, mood, gen)
+                    pendingSinceMs =
+                        System.currentTimeMillis()
+                }
             }
-            val engine = tts
-            if (engine != null && ready.get()) {
+            val engine = engineToUse
+            if (engine != null) {
                 if (enqueue(engine, text, mood, gen)) {
                     "Bol rahi hu."
-                } else {
+                } else if (gen == generation.get()) {
                     // Engine mara hua hai par ready jhanda
                     // purana tha — "bol rahi hu" jhooth hota.
+                    // Peedhi badal chuki ho toh enqueue stop/
+                    // nayi boli se ruka hai, engine sehatmand
+                    // hai — use fail ghoshit mat karo.
                     markFailed(engine)
                     "Awaaz nahi chali — phone ki TTS setting " +
                         "jaancho (Settings > Text-to-speech)."
+                } else if (isSpeaking()) {
+                    "Bol rahi hu."
+                } else {
+                    "Awaaz band kar di."
                 }
             } else {
-                pending = Triple(text, mood, gen)
-                pendingSinceMs = System.currentTimeMillis()
                 startEngine(context.applicationContext)
                 "Awaaz taiyaar ho rahi hai, ek pal me bolungi."
             }
@@ -160,24 +221,33 @@ object VoiceEngine {
 
     fun stop() {
         try {
-            generation.incrementAndGet()
-            pending = null
-            pendingSinceMs = 0L
-            speakingNow = false
-            speakingUntilMs = 0L
-            lastUtteranceId = null
-            tts?.stop()
+            val deadline: Long
+            synchronized(speechLock) {
+                generation.incrementAndGet()
+                pending = null
+                pendingSinceMs = 0L
+                speakingNow = false
+                speakingUntilMs = 0L
+                lastUtteranceId = null
+                deadline = ttsPauseDeadline
+                // Tale ke andar: enqueue ka tukda ya toh
+                // isse pehle queue me gaya (yeh stop use
+                // kaatega) ya iske baad peedhi jaanch par
+                // rukega. Stop ke baad bolna mumkin nahi.
+                tts?.stop()
+            }
             // Boli ruk gayi toh wake andaaz-wale pure samay
             // behra nahi rahega.
             WakeWordEngine.resume(
                 WakeWordEngine.PauseReason.TTS, 300L,
-                onlyIfDeadline = ttsPauseDeadline
+                onlyIfDeadline = deadline
             )
         } catch (ignored: Throwable) {
         }
     }
 
     fun isSpeaking(): Boolean = try {
+        synchronized(speechLock) {
         if (pending != null && pendingSinceMs > 0L &&
             System.currentTimeMillis() - pendingSinceMs >
             PENDING_TIMEOUT_MS
@@ -200,6 +270,7 @@ object VoiceEngine {
             lastUtteranceId = null
         }
         speakingNow || tts?.isSpeaking == true || pending != null
+        }
     } catch (ignored: Throwable) {
         false
     }
@@ -228,88 +299,185 @@ object VoiceEngine {
 
     private fun startEngine(appContext: Context) {
         if (!starting.compareAndSet(false, true)) return
-        try {
-            tts = TextToSpeech(appContext) { status ->
+        val token: Long
+        synchronized(speechLock) {
+            // Purana engine pada hai par ready nahi aur koi
+            // init bhi nahi chal raha (callback beech me
+            // gira tha): use band kiye bina naya banane se
+            // purana TTS bandhan leak hota tha.
+            val old = tts
+            if (old != null && !ready.get()) {
+                tts = null
                 try {
-                    if (status != TextToSpeech.SUCCESS) {
-                        pending = null
-            pendingSinceMs = 0L
-                        markFailed(tts)
-                    } else {
-                        pickLanguage()
-                        ready.set(true)
-                        val queued = pending
-                        pending = null
-            pendingSinceMs = 0L
-                        if (queued != null &&
-                            queued.first.isNotBlank() &&
-                            queued.third == generation.get() &&
-                            !AppLock.isLocked(appContext)
-                        ) {
-                            // Engine der se bana ho toh pehla
-                            // viram beet chuka ho sakta hai —
-                            // boli shuru hone se pehle taaza
-                            // viram, warna apni awaaz jaga degi.
-                            try {
-                                ttsPauseDeadline =
-                                    WakeWordEngine.pauseFor(
-                                        pauseEstimateMs(
-                                            queued.first
-                                        ),
-                                        WakeWordEngine
-                                            .PauseReason.TTS
-                                    )
-                            } catch (ignored: Throwable) {
+                    old.shutdown()
+                } catch (ignored: Throwable) {
+                }
+            }
+            token = ++engineSeq
+        }
+        try {
+            // Constructor + assignment ek hi tale me: init
+            // callback dusre thread par turant aa jaye toh
+            // use apna engine tts me mila hi milega, khaali
+            // dekh kar woh sehatmand engine fail nahi karega.
+            synchronized(speechLock) {
+                if (token != engineSeq) return
+                tts = TextToSpeech(
+                appContext,
+                object : TextToSpeech.OnInitListener {
+                    override fun onInit(status: Int) {
+                        try {
+                            var engine: TextToSpeech? = null
+                            var queued:
+                                Triple<String, String, Long>? =
+                                null
+                            synchronized(speechLock) {
+                                // Purane engine ka der se aaya
+                                // callback naye engine ki
+                                // haalat nahi badlega.
+                                if (token != engineSeq) return
+                                engine = tts
+                                if (status !=
+                                    TextToSpeech.SUCCESS
+                                ) {
+                                    pending = null
+                                    pendingSinceMs = 0L
+                                } else {
+                                    pickLanguage(engine)
+                                    ready.set(true)
+                                    queued = pending
+                                    pending = null
+                                    pendingSinceMs = 0L
+                                    val q = queued
+                                    if (q != null &&
+                                        q.first.isNotBlank() &&
+                                        q.third ==
+                                        generation.get() &&
+                                        !AppLock.isLocked(
+                                            appContext
+                                        )
+                                    ) {
+                                        // Engine der se bana ho
+                                        // toh pehla viram beet
+                                        // chuka ho sakta hai —
+                                        // boli se pehle taaza
+                                        // viram, warna apni
+                                        // awaaz jaga degi.
+                                        try {
+                                            ttsPauseDeadline =
+                                                WakeWordEngine
+                                                    .pauseFor(
+                                                        pauseEstimateMs(
+                                                            q.first
+                                                        ),
+                                                        WakeWordEngine
+                                                            .PauseReason
+                                                            .TTS
+                                                    )
+                                        } catch (
+                                            ignored: Throwable
+                                        ) {
+                                        }
+                                    } else {
+                                        queued = null
+                                    }
+                                }
                             }
-                            val engine = tts
-                            if (engine == null ||
-                                !enqueue(
-                                    engine, queued.first,
-                                    queued.second, queued.third
-                                )
-                            ) {
+                            val q = queued
+                            if (status != TextToSpeech.SUCCESS) {
                                 markFailed(engine)
+                            } else if (q != null) {
+                                val eng = engine
+                                if (eng == null ||
+                                    !enqueue(
+                                        eng, q.first,
+                                        q.second, q.third
+                                    )
+                                ) {
+                                    // Stop/nayi boli se ruka
+                                    // enqueue engine ki galti
+                                    // nahi hai.
+                                    if (q.third ==
+                                        generation.get()
+                                    ) {
+                                        markFailed(eng)
+                                    }
+                                }
+                            }
+                        } catch (ignored: Throwable) {
+                        } finally {
+                            synchronized(speechLock) {
+                                if (token == engineSeq) {
+                                    starting.set(false)
+                                }
                             }
                         }
                     }
-                } catch (ignored: Throwable) {
-                } finally {
-                    starting.set(false)
                 }
+                )
             }
         } catch (ignored: Throwable) {
             // Engine bante-bante gira: pending saaf karo,
             // warna isSpeaking hamesha sach dikhata aur
             // wake-word apni hi awaaz samajh kar atka rehta.
-            pending = null
-            pendingSinceMs = 0L
-            markFailed(tts)
-            starting.set(false)
+            // Sirf apni peedhi par — purani koshish ki galti
+            // naye engine ki pending na kaate.
+            synchronized(speechLock) {
+                if (token == engineSeq) {
+                    pending = null
+                    pendingSinceMs = 0L
+                    markFailed(tts)
+                    starting.set(false)
+                }
+            }
         }
     }
 
     /** Fail ka nishan + purana engine saaf; retry samay ke baad. */
     private fun markFailed(engine: TextToSpeech?) {
+        val deadline: Long
+        synchronized(speechLock) {
+            // Purane engine ki fail-khabar naye engine ki
+            // ready/pending/speaking haalat nahi kaategi —
+            // pehle der se aayi fail nayi sehatmand awaaz
+            // ko bhi band kar deti thi.
+            if (engine != null && tts !== engine) {
+                try {
+                    engine.shutdown()
+                } catch (ignored: Throwable) {
+                }
+                return
+            }
+            if (engine == null && tts != null) return
+            deadline = ttsPauseDeadline
+            // Is engine ka koi der se aaya callback ab
+            // haalat nahi badlega.
+            engineSeq++
+            starting.set(false)
+            failedAtMs = System.currentTimeMillis()
+            // Engine band ho raha hai, callback ab kabhi
+            // nahi aayega — speaking jhanda yahi saaf karo,
+            // warna wake-word hamesha behra rehta.
+            speakingNow = false
+            speakingUntilMs = 0L
+            lastUtteranceId = null
+            pending = null
+            pendingSinceMs = 0L
+            ready.set(false)
+            if (tts === engine) tts = null
+            try {
+                engine?.shutdown()
+            } catch (ignored: Throwable) {
+            }
+        }
         // Boli hui hi nahi toh wake ka viram bhi nahi.
         try {
             WakeWordEngine.resume(
                 WakeWordEngine.PauseReason.TTS, 0L,
-                onlyIfDeadline = ttsPauseDeadline
+                onlyIfDeadline = deadline
             )
         } catch (ignored: Throwable) {
         }
-        failedAtMs = System.currentTimeMillis()
-        // Engine band ho raha hai, callback ab kabhi nahi
-        // aayega — speaking jhanda yahi saaf karo, warna
-        // wake-word hamesha behra rehta.
-        speakingNow = false
-        speakingUntilMs = 0L
-        lastUtteranceId = null
-        pending = null
-            pendingSinceMs = 0L
-        ready.set(false)
-        if (tts === engine) tts = null
-        try { engine?.shutdown() } catch (ignored: Throwable) {}
     }
 
     /**
@@ -318,8 +486,8 @@ object VoiceEngine {
      * usi rang ki Hindi female voice khojte hain). Hindi pehle,
      * na mile toh phone ki apni bhasha.
      */
-    private fun pickLanguage() {
-        val engine = tts ?: return
+    private fun pickLanguage(engineIn: TextToSpeech?) {
+        val engine = engineIn ?: return
         try {
             val hindi = Locale("hi", "IN")
             val result = engine.setLanguage(hindi)
@@ -335,42 +503,64 @@ object VoiceEngine {
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
                         override fun onStart(id: String?) {
-                            speakingNow = true
+                            // Stop ke baad der se aaya onStart
+                            // speaking jhanda phir khada kar
+                            // deta tha aur deadline bhi nahi
+                            // bachi thi — isSpeaking hamesha
+                            // sach, wake mic hamesha behra.
+                            // Sirf aakhri tukde ka onStart.
+                            synchronized(speechLock) {
+                                if (id != null &&
+                                    id == lastUtteranceId
+                                ) {
+                                    speakingNow = true
+                                }
+                            }
                         }
 
                         override fun onDone(id: String?) {
-                            if (id == lastUtteranceId) {
+                            val doneDeadline: Long
+                            synchronized(speechLock) {
+                                if (id == null ||
+                                    id != lastUtteranceId
+                                ) {
+                                    return
+                                }
                                 speakingNow = false
                                 speakingUntilMs = 0L
-                                // Boli asal me khatm — wake
-                                // andaaz se pehle sunega.
-                                // force: andaaz beet chuka
-                                // ho tab bhi goonj ka chhota
-                                // viram bache.
-                                WakeWordEngine.resume(
-                                    WakeWordEngine
-                                        .PauseReason.TTS,
-                                    800L,
-                                    onlyIfDeadline =
-                                        ttsPauseDeadline,
-                                    force = true
-                                )
+                                doneDeadline = ttsPauseDeadline
                             }
+                            // Boli asal me khatm — wake
+                            // andaaz se pehle sunega.
+                            // force: andaaz beet chuka
+                            // ho tab bhi goonj ka chhota
+                            // viram bache.
+                            WakeWordEngine.resume(
+                                WakeWordEngine.PauseReason.TTS,
+                                800L,
+                                onlyIfDeadline = doneDeadline,
+                                force = true
+                            )
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(id: String?) {
-                            if (id == lastUtteranceId) {
+                            val errorDeadline: Long
+                            synchronized(speechLock) {
+                                if (id == null ||
+                                    id != lastUtteranceId
+                                ) {
+                                    return
+                                }
                                 speakingNow = false
                                 speakingUntilMs = 0L
-                                WakeWordEngine.resume(
-                                    WakeWordEngine
-                                        .PauseReason.TTS,
-                                    300L,
-                                    onlyIfDeadline =
-                                        ttsPauseDeadline
-                                )
+                                errorDeadline = ttsPauseDeadline
                             }
+                            WakeWordEngine.resume(
+                                WakeWordEngine.PauseReason.TTS,
+                                300L,
+                                onlyIfDeadline = errorDeadline
+                            )
                         }
                     }
                 )
@@ -444,68 +634,96 @@ object VoiceEngine {
         val basePitch = moodPitch + stylePitch
         var first = true
         var anyQueued = false
-        phrases.forEachIndexed { index, (phrase, pauseAfter) ->
-            // stop()/nayi boli aa gayi toh purane tukde yahi
-            // ruk jayein, queue me aur na judein.
-            if (gen != generation.get()) return anyQueued
-            // Har tukda bilkul ek jaisa na lage: halka,
-            // pakka (hash se) farak — be-tartib nahi.
-            val wobble = ((phrase.hashCode() and 7) - 3) * 0.008f
-            var rate = baseRate + wobble
-            var pitch = basePitch + wobble
-            when {
-                phrase.endsWith("?") -> pitch += 0.06f
-                phrase.endsWith("!") -> {
-                    rate += 0.05f
-                    pitch += 0.04f
-                }
-            }
-            try {
-                engine.setSpeechRate(rate.coerceIn(0.45f, 1.65f))
-                engine.setPitch(pitch.coerceIn(0.85f, 1.3f))
-            } catch (ignored: Throwable) {
-            }
-            val id = "jenna-" + (++utteranceSeq)
-            val params = Bundle().apply {
-                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
-            }
-            val result = engine.speak(
-                phrase,
-                if (first) TextToSpeech.QUEUE_FLUSH
-                else TextToSpeech.QUEUE_ADD,
-                params,
-                id
-            )
-            if (result == TextToSpeech.ERROR) {
-                // Pehle sirf pehla tukda jaancha jata tha:
-                // baad wala tukda ERROR ho toh usi ka id
-                // aakhri ban jata tha, callback kabhi aata
-                // hi nahi aur speaking hamesha atka rehta.
-                if (first) return false
-                return@forEachIndexed
-            }
-            first = false
-            anyQueued = true
-            lastUtteranceId = id
-            speakingNow = true
-            if (pauseAfter > 0 && index < phrases.lastIndex) {
-                val pauseId = "jenna-pause-" + (++utteranceSeq)
-                try {
-                    val pauseResult = engine.playSilentUtterance(
-                        pauseAfter.toLong(),
-                        TextToSpeech.QUEUE_ADD,
-                        pauseId
-                    )
-                    if (pauseResult != TextToSpeech.ERROR) {
-                        lastUtteranceId = pauseId
+        for ((index, phrasePair) in phrases.withIndex()) {
+            val (phrase, pauseAfter) = phrasePair
+            // Har tukda tale ke andar: peedhi jaanch aur
+            // engine.speak ek hi pal hai. Stop ya toh isse
+            // pehle aayega (tukda rukega) ya iske baad
+            // (queue kata hua milega) — beech me ghus kar
+            // stop ke baad bolna ab mumkin nahi. Do boli
+            // ek saath enqueue karein toh bhi purani nayi
+            // ko flush nahi karegi, aur utterance id bhi
+            // dohre nahi banege.
+            synchronized(speechLock) {
+                if (gen != generation.get()) return anyQueued
+                // Har tukda bilkul ek jaisa na lage: halka,
+                // pakka (hash se) farak — be-tartib nahi.
+                val wobble =
+                    ((phrase.hashCode() and 7) - 3) * 0.008f
+                var rate = baseRate + wobble
+                var pitch = basePitch + wobble
+                when {
+                    phrase.endsWith("?") -> pitch += 0.06f
+                    phrase.endsWith("!") -> {
+                        rate += 0.05f
+                        pitch += 0.04f
                     }
+                }
+                try {
+                    engine.setSpeechRate(
+                        rate.coerceIn(0.45f, 1.65f)
+                    )
+                    engine.setPitch(
+                        pitch.coerceIn(0.85f, 1.3f)
+                    )
                 } catch (ignored: Throwable) {
+                }
+                val id = "jenna-" + (++utteranceSeq)
+                val params = Bundle().apply {
+                    putFloat(
+                        TextToSpeech.Engine.KEY_PARAM_VOLUME,
+                        volume
+                    )
+                }
+                val result = engine.speak(
+                    phrase,
+                    if (first) TextToSpeech.QUEUE_FLUSH
+                    else TextToSpeech.QUEUE_ADD,
+                    params,
+                    id
+                )
+                if (result == TextToSpeech.ERROR) {
+                    // Pehle sirf pehla tukda jaancha jata
+                    // tha: baad wala tukda ERROR ho toh usi
+                    // ka id aakhri ban jata tha, callback
+                    // kabhi aata hi nahi aur speaking
+                    // hamesha atka rehta.
+                    if (first) return false
+                } else {
+                    first = false
+                    anyQueued = true
+                    lastUtteranceId = id
+                    speakingNow = true
+                    if (pauseAfter > 0 &&
+                        index < phrases.lastIndex
+                    ) {
+                        val pauseId =
+                            "jenna-pause-" + (++utteranceSeq)
+                        try {
+                            val pauseResult = engine
+                                .playSilentUtterance(
+                                    pauseAfter.toLong(),
+                                    TextToSpeech.QUEUE_ADD,
+                                    pauseId
+                                )
+                            if (pauseResult !=
+                                TextToSpeech.ERROR
+                            ) {
+                                lastUtteranceId = pauseId
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                    }
                 }
             }
         }
-        if (anyQueued) {
-            speakingUntilMs = System.currentTimeMillis() +
-                pauseEstimateMs(text)
+        synchronized(speechLock) {
+            // Stop/nayi boli ke baad purani boli ki deadline
+            // nayi boli ke jhande par na lage.
+            if (anyQueued && gen == generation.get()) {
+                speakingUntilMs = System.currentTimeMillis() +
+                    pauseEstimateMs(text)
+            }
         }
         return anyQueued
     }
@@ -587,7 +805,16 @@ object VoiceEngine {
             Regex("(?i)\\b(ha){2,}h?\\b"), "hehe"
         )
         text = text.replace(Regex("\\s+"), " ").trim()
-        return text.take(MAX_SPEAK_CHARS)
+        val capped = text.take(MAX_SPEAK_CHARS)
+        // Seema aadhe akshar (surrogate jodi) par kate toh
+        // akela aadha hissa TTS ko na jaye.
+        return if (capped.lastOrNull()?.isHighSurrogate() ==
+            true
+        ) {
+            capped.dropLast(1)
+        } else {
+            capped
+        }
     }
 
     private val MOODS = setOf(

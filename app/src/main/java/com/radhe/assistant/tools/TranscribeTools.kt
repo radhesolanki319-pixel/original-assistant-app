@@ -12,6 +12,7 @@ import com.radhe.assistant.providers.keyPoolOf
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -155,8 +156,30 @@ class TranscribeFileTool(
                         )
                     }
                     var keyRefused = false
-                    result = http.newCall(requestBuilder.build())
-                        .execute()
+                    val call =
+                        http.newCall(requestBuilder.build())
+                    // Cancel asal me cancel ho: pehle
+                    // execute() bandha hua tha, turn rukne
+                    // par bhi upload/server ka kaam callTimeout
+                    // (420 second) tak chalta rehta tha aur
+                    // kharcha bhi lag sakta tha. Coroutine
+                    // ruke toh HTTP call bhi usi pal kate.
+                    val cancelHandle =
+                        currentCoroutineContext()[Job]
+                            ?.invokeOnCompletion { cause ->
+                                if (cause is
+                                    CancellationException
+                                ) {
+                                    try {
+                                        call.cancel()
+                                    } catch (
+                                        ignored: Throwable
+                                    ) {
+                                    }
+                                }
+                            }
+                    result = try {
+                        call.execute()
                         .use { response ->
                             val text = BoundedRead.text(
                                 response.body, 2_000_000
@@ -208,6 +231,9 @@ class TranscribeFileTool(
                                 }
                             }
                         }
+                    } finally {
+                        cancelHandle?.dispose()
+                    }
                     if (!keyRefused ||
                         keyIndex == keys.lastIndex
                     ) {
@@ -220,6 +246,10 @@ class TranscribeFileTool(
                 // bana kar nigalna band.
                 throw error
             } catch (error: Throwable) {
+                // Cancel se kati call IOException bankar
+                // aati hai — use aam galti bana kar nigalna
+                // band, rukna rukna hi rahe.
+                currentCoroutineContext().ensureActive()
                 "Awaaz-likhai fail hui: " +
                     PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                         .ifBlank { error.javaClass.simpleName }

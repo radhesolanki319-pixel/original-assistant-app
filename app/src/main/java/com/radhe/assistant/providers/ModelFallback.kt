@@ -148,9 +148,14 @@ private suspend fun streamWithKeyPoolOnce(
     gate: VisibleDeltaGate,
     retryRateLimit: Boolean = true
 ): ChatResult {
-    val keys = (listOf(snap.apiKey) + snap.backupKeys)
-        .filter { it.isNotBlank() }
-        .distinct()
+    // keyPoolOf hi kataar hai: bina key wala local
+    // provider (asal chat waha chalti hai) peeche wali
+    // call par ek khaali koshish payega — pehle kataar
+    // khaali bankar bina call kiye hi "jawab nahi aaya"
+    // phenk deti thi, aux/subagent/MoA chup-chaap marte
+    // the. Aas-paas ki khaali jagah wali key bhi saaf
+    // roop me jayegi, dohre bhi nahi ghumenge.
+    val keys = keyPoolOf(snap)
     var lastError: ModelCallException? = null
     for ((keyIndex, key) in keys.withIndex()) {
         var attempt = 0
@@ -348,15 +353,22 @@ fun keyPoolOf(snap: ProviderSnapshot): List<String> {
 
 /**
  * Server ka saaf key/quota mana: HTTP code 401/402/403/
- * 429, ya jawab ke shabdon me wahi pehchan jo chat
- * wali isKeyProblem maanti hai. Sirf isi haalat me
- * agli backup key aazmayi jati hai — server ne kaam
- * shuru hi nahi kiya, natija aaya hi nahi, isliye
- * dohra kharcha nahi banta. Safal jawab (natija aa
- * chuka, kharcha lag chuka), 5xx ya network galti
- * (kaam shuru hua ho sakta hai) par yeh kabhi sach
- * nahi hota aur dobara call nahi jati.
+ * 429, ya 400 par jawab ke shabdon me wahi pehchan jo
+ * chat wali isKeyProblem maanti hai (Gemini galat key
+ * par 400 + API_KEY_INVALID, Anthropic credit balance
+ * par 400 deta hai). Sirf isi haalat me agli backup
+ * key aazmayi jati hai — server ne kaam shuru hi nahi
+ * kiya, natija aaya hi nahi, isliye dohra kharcha nahi
+ * banta. Safal jawab (natija aa chuka, kharcha lag
+ * chuka), 5xx ya network galti (kaam shuru hua ho
+ * sakta hai) par yeh kabhi sach nahi hota aur dobara
+ * call nahi jati — pehle shabd-nishan har code par
+ * chalta tha, isliye tasveer/video create par 500 ke
+ * jawab me "quota" shabd hote hi dusri key se wahi
+ * create dobara ja sakta tha, jabki pehla kaam server
+ * par shuru ho chuka ho sakta tha.
  */
 fun isKeyQuotaRefusal(code: Int, body: String): Boolean =
     code == 401 || code == 402 || code == 403 ||
-        code == 429 || isKeyProblem(body.lowercase())
+        code == 429 ||
+        (code == 400 && isKeyProblem(body.lowercase()))

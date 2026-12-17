@@ -172,7 +172,20 @@ object ModelCatalog {
 
     /** OpenAI aakar: {"data":[{"id":...}]} — alag jaanch ke liye. */
     fun parse(text: String): List<String> {
-        val data = JSONObject(text).optJSONArray("data")
+        // 200 par bhi jawab JSON na ho (proxy ka HTML/
+        // kachra) toh JSONObject ki galti me jawab ka
+        // tukda chipka aata tha aur woh sandesh seedha
+        // Settings/tool jawab me dikh sakta tha — usi
+        // tukde me ghumayi key ho sakti hai. Saaf wajah
+        // do, kachcha tukda kabhi nahi.
+        val root = try {
+            JSONObject(text)
+        } catch (ignored: Throwable) {
+            throw IllegalStateException(
+                "Server ka jawab model suchi jaisa nahi tha."
+            )
+        }
+        val data = root.optJSONArray("data")
             ?: return emptyList()
         // Scan seema-band: 2 MB jawab me hazaaron dohre/khaali
         // naam ho sakte hain; `id !in names` wali khoj ke saath

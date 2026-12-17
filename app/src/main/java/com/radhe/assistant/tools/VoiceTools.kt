@@ -35,7 +35,18 @@ class SpeakTool(context: Context) : Tool {
         // Chhota bolna hi is tool ka kaam hai; kata ho toh
         // imaandari se batao taaki model baaki chat me de.
         val cut = text.length > MAX_SPEAK_CHARS
-        val spoken = if (cut) text.take(MAX_SPEAK_CHARS) else text
+        val spoken = if (cut) {
+            val capped = text.take(MAX_SPEAK_CHARS)
+            // Seema aadhe akshar par kate toh akela aadha
+            // hissa awaaz ko na jaye.
+            if (capped.lastOrNull()?.isHighSurrogate() == true) {
+                capped.dropLast(1)
+            } else {
+                capped
+            }
+        } else {
+            text
+        }
         val result = VoiceEngine.speak(appContext, spoken)
         return if (cut) {
             "$result (Text lamba tha, pehle $MAX_SPEAK_CHARS " +

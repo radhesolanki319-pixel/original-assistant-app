@@ -325,12 +325,21 @@ object WakeWordEngine {
             bellDead(ctx)
             return
         }
+        var rec: SpeechRecognizer? = null
         try {
-            val rec = recognizer
+            rec = recognizer
                 ?: SpeechRecognizer.createSpeechRecognizer(ctx)
-                    .also { recognizer = it }
-            rec.setRecognitionListener(listener)
+            recognizer = rec
+            rec?.setRecognitionListener(listener)
         } catch (ignored: Throwable) {
+            // Listener lagte-lagte gira toh bana hua
+            // recognizer band kiye bina reference phenk
+            // diya jata tha — seva bandhan leak, aur agli
+            // koshish dusra recognizer bana leti thi.
+            try {
+                rec?.destroy()
+            } catch (ignored2: Throwable) {
+            }
             recognizer = null
             deadReason = "sunne wali seva shuru nahi hui"
             bellDead(ctx)
@@ -350,10 +359,18 @@ object WakeWordEngine {
             recognizer?.destroy()
         } catch (ignored: Throwable) {
         }
+        var fresh: SpeechRecognizer? = null
         recognizer = try {
-            SpeechRecognizer.createSpeechRecognizer(ctx)
-                .also { it.setRecognitionListener(listener) }
+            fresh = SpeechRecognizer.createSpeechRecognizer(ctx)
+            fresh?.setRecognitionListener(listener)
+            fresh
         } catch (ignored: Throwable) {
+            // Bana hua recognizer listener par gira toh
+            // band kiye bina kho jata tha (leak).
+            try {
+                fresh?.destroy()
+            } catch (ignored2: Throwable) {
+            }
             null
         }
     }
@@ -464,6 +481,21 @@ object WakeWordEngine {
             micSessionOpen = false
             micSessionUntilMs = 0L
         }
+        if (recognizer == null) {
+            // Recreate gira tha: pehle null par
+            // startListening chup-chaap kuch nahi karta
+            // tha, sessionActive sach rehta tha aur 30
+            // second watchdog tak wake behra rehta tha.
+            // Abhi ek koshish, na bane toh backoff par
+            // phir koshish hogi.
+            appContext?.let { recreateLocked(it) }
+            if (recognizer == null) {
+                sessionActive = false
+                noteFail("sunne wali seva shuru nahi hui")
+                scheduleRestart(backoffMs())
+                return
+            }
+        }
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -546,7 +578,7 @@ object WakeWordEngine {
                 }
                 val heard = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    .orEmpty()
+                    .orEmpty().filterNotNull()
                 markAlive()
                 // Boli chal rahi ho toh suna hua apni hi
                 // awaaz ho sakti hai — match mat karo.

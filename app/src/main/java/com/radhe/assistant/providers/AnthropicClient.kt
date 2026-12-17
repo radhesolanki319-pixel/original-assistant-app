@@ -118,7 +118,9 @@ class AnthropicClient : ModelClient {
             // Cancel par call band hoti hai aur IOException aata
             // hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
-            throw ModelCallException("Network galti: ${error.message ?: error.javaClass.simpleName}")
+            throw ModelCallException(
+                "Network galti: " + cleanNetworkError(error)
+            )
         } finally {
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
@@ -166,7 +168,8 @@ class AnthropicClient : ModelClient {
                     break
                 }
                 throw ModelCallException(
-                    "Stream beech me kat gaya: ${error.message ?: "network"}"
+                    "Stream beech me kat gaya: " +
+                        cleanNetworkError(error)
                 )
             } ?: break
 
