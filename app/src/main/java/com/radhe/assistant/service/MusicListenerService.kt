@@ -76,6 +76,50 @@ class MusicListenerService : NotificationListenerService() {
             }
         }
 
+        /**
+         * Kisi app ki notification ka play dabav chalao.
+         * Lark Player band haalat me "Tap to play" wali
+         * notification rakhta hai — us par tap karne se
+         * hi gaana shuru hota hai, session ka play() wahan
+         * kuch nahi karta (queue khaali hoti hai). Isliye
+         * pehle notification ka play action, na mile toh
+         * notification par tap wala raasta (contentIntent)
+         * chalaya jata hai. Asal me baja ya nahi, bulane
+         * wala haalat padh kar jaanchta hai.
+         */
+        fun firePackagePlay(packageName: String): Boolean {
+            val service = instance ?: return false
+            return try {
+                val mine = service.activeNotifications.orEmpty()
+                    .filter { it.packageName == packageName }
+                    .sortedByDescending { it.postTime }
+                for (sbn in mine) {
+                    val actions = sbn.notification.actions
+                    val play = actions?.firstOrNull { action ->
+                        val title = action.title?.toString()
+                            .orEmpty()
+                        title.contains("play", ignoreCase = true) &&
+                            !title.contains(
+                                "pause", ignoreCase = true
+                            )
+                    }
+                    val intent = play?.actionIntent
+                        ?: sbn.notification.contentIntent
+                        ?: continue
+                    try {
+                        intent.send()
+                        return true
+                    } catch (ignored: Throwable) {
+                        // Yeh notification nahi chali,
+                        // agli koshish karo.
+                    }
+                }
+                false
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
         fun component(context: Context): ComponentName =
             ComponentName(context, MusicListenerService::class.java)
 

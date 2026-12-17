@@ -16534,3 +16534,39 @@ band haalat se Lark playlist play, sticker
 chat/WhatsApp, screen raasta, Gemini key/Google
 login, nayi chaabi. 'Sab chalta hai' proof se pehle
 nahi kehna.
+
+## §332 Lark band haalat play seedhi (2026-12-17 raat)
+
+v185 phone proof: relay play par "Lark Player khola,
+par gaana shuru nahi hua", status "Ruka hua hai:
+Lark Player — Tap to play". Matlab §327 ka jagana
+kaam kiya (session aa gaya), par woh placeholder
+session hai: metadata "Lark Player / Tap to play",
+queue aur mediaId khaali. Aisi haalat me play()/
+prepare() no-op hain — chalane ko gaana load hi nahi.
+"Tap to play" Lark ki idle notification hai, us par
+tap se hi gaana shuru hota hai.
+
+Sudhaar (MusicTools + MusicListenerService, design/
+boli/persona achhuta): band haalat se play ab seedhi
+hai, har kadam ke baad asal haalat jaanchti hai —
+1) session raaste ek-ek: pressPlay, playFromSearch
+(khaali khoj), prepareFromSearch+play, skipToNext+
+play, play-jaisa custom action; 2) "Tap to play"
+notification ka play action/contentIntent dabav
+(notification anumati pehle se hai); 3) search-play
+intent (MEDIA_PLAY_FROM_SEARCH) seedha Lark ko;
+4) accessibility anumati ho toh Lark khol kar andar
+ka Play button dabana; 5) media-button. Agla/
+pichhla band haalat me pehle badal kar fir wahi
+seedhi. Koi kadam na baje toh wahi imaandar jawab,
+jhootha "chala diya" nahi. Shizuku me shell/tap
+raasta hai hi nahi (sirf haalat/anumati), isliye woh
+kadam nahi joda.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me) exit 0, error 0,
+1236 class. Local commit, push/APK nahi — agle
+build me jayega. Phone proof tabhi: band haalat se
+relay play par asal awaaz + status me gaane ka naam.

@@ -9,7 +9,11 @@ import android.media.browse.MediaBrowser
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.app.SearchManager
+import android.os.Bundle
+import android.provider.MediaStore
 import android.view.KeyEvent
+import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.service.MusicListenerService
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +45,19 @@ import kotlin.coroutines.resume
  * intezaar), aur jawab hamesha asal haalat padh kar
  * milta hai. Jhootha "chala diya" kabhi nahi: na baje
  * toh saaf bola jata hai ki gaana shuru nahi hua.
+ *
+ * v185 phone proof ki seekh: jagane par Lark ka session
+ * placeholder haalat me aata hai — metadata "Lark
+ * Player / Tap to play", queue aur mediaId khaali.
+ * Aisi haalat me play()/prepare() kuch nahi karte,
+ * kyunki chalane ko koi gaana load hi nahi hai. Isliye
+ * band haalat se play ek seedhi hai, har kadam ke baad
+ * asal haalat jaanchti hai: session ke dusre raaste
+ * (playFromSearch, skip+play, custom action), fir
+ * "Tap to play" notification ka dabav, fir search-play
+ * intent, fir accessibility se Lark ke andar play
+ * dabana, aakhir me media-button. Jo kadam baja de,
+ * wahi jeet; koi na baje toh imaandar jawab.
  */
 class MusicControlTool(private val context: Context) : Tool {
     override val name = "music_control"
@@ -386,17 +403,21 @@ class MusicControlTool(private val context: Context) : Tool {
      */
     private suspend fun startWithoutSession(action: String): String {
         val woken = wakeLark()
-        if (woken != null) {
-            val done = try {
-                transport(action, woken)
+        if (woken != null && action != "play" &&
+            action != "toggle"
+        ) {
+            // Agla/pichhla: pehle badlo, fir seedhi se bajao.
+            try {
+                if (action == "next") {
+                    woken.transportControls.skipToNext()
+                } else {
+                    woken.transportControls.skipToPrevious()
+                }
+                delay(600)
             } catch (ignored: Throwable) {
-                null
             }
-            if (done != null) return done
         }
-        // Aakhri koshish: media-button dabav, fir jaanch.
-        mediaButton(if (action == "toggle") "play" else action)
-        if (awaitPlaying(null, 2000)) {
+        if (playLadder(woken)) {
             val fresh = pick(sessions())
             return if (fresh != null) {
                 describe(fresh)
@@ -408,6 +429,129 @@ class MusicControlTool(private val context: Context) : Tool {
             "hua 🫠 Ek baar Lark me apni playlist wala " +
             "gaana dabaa do, fir play, pause, agla, " +
             "pichhla sab main kar dungi."
+    }
+
+    /**
+     * Band haalat se gaana bajane ki seedhi. Har kadam
+     * ke baad asal haalat jaanchti hai; baja toh true.
+     * Placeholder session ("Tap to play", khaali queue)
+     * par akela play() no-op hai, isliye kadam kai hain.
+     */
+    private suspend fun playLadder(
+        controller: MediaController?
+    ): Boolean {
+        // 1) Session ke raaste, ek-ek karke.
+        val session = controller ?: larkSession()
+        if (session != null) {
+            val controls = session.transportControls
+            val steps: List<() -> Unit> = listOf(
+                { pressPlay(session) },
+                {
+                    // Khaali khoj = "kuch bhi bajao" —
+                    // kai player is par aakhri/playlist
+                    // utha lete hain.
+                    controls.playFromSearch("", null)
+                },
+                {
+                    val extras = Bundle().apply {
+                        putString(
+                            MediaStore.EXTRA_MEDIA_FOCUS,
+                            "vnd.android.cursor.item/audio"
+                        )
+                    }
+                    controls.prepareFromSearch("", extras)
+                    controls.play()
+                },
+                {
+                    controls.skipToNext()
+                    controls.play()
+                },
+                {
+                    // App ka apna play-jaisa custom action.
+                    val custom = try {
+                        session.playbackState?.customActions
+                            ?.firstOrNull {
+                                it.action.contains(
+                                    "play", ignoreCase = true
+                                )
+                            }
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    if (custom != null) {
+                        controls.sendCustomAction(
+                            custom.action, null
+                        )
+                    }
+                }
+            )
+            for (step in steps) {
+                try {
+                    step()
+                } catch (ignored: Throwable) {
+                }
+                if (awaitPlaying(session, 1800)) return true
+            }
+        }
+        // 2) "Tap to play" notification ka dabav.
+        if (MusicListenerService.firePackagePlay(LARK_PACKAGE)) {
+            if (awaitPlaying(null, 2500)) return true
+        }
+        // 3) Search-play intent seedha Lark ko.
+        if (playFromSearchIntent()) {
+            if (awaitPlaying(null, 2500)) return true
+        }
+        // 4) Accessibility se Lark ke andar play dabao.
+        if (tapPlayInLark()) {
+            if (awaitPlaying(null, 2500)) return true
+        }
+        // 5) Aakhri koshish: media-button dabav.
+        mediaButton("play")
+        return awaitPlaying(null, 2000)
+    }
+
+    /**
+     * "Gaana bajao" wala search intent Lark ko bhejo —
+     * jo player ise samajhta hai woh khud playlist utha
+     * kar baja deta hai.
+     */
+    private fun playFromSearchIntent(): Boolean = try {
+        val intent = Intent(
+            MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
+        ).setPackage(LARK_PACKAGE)
+            .putExtra(SearchManager.QUERY, "")
+            .putExtra(
+                MediaStore.EXTRA_MEDIA_FOCUS,
+                "vnd.android.cursor.item/audio"
+            )
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    /**
+     * Accessibility anumati mili ho toh Lark khol kar
+     * uske andar ka play button dabao — bina user ke
+     * haath lagaye. Anumati na ho toh chup chaap false;
+     * imaandar jawab upar wala dega.
+     */
+    private suspend fun tapPlayInLark(): Boolean {
+        val service = ScreenControlService.instance
+            ?: return false
+        if (!openLarkActivity()) return false
+        delay(1800)
+        for (label in listOf("Play", "Tap to play")) {
+            val result = try {
+                service.tapByText(label, LARK_PACKAGE)
+            } catch (ignored: Throwable) {
+                ""
+            }
+            if (result.contains("ho gaya")) return true
+            delay(400)
+        }
+        return false
     }
 
     /**
