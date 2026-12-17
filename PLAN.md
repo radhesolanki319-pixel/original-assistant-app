@@ -16261,3 +16261,55 @@ ConnectivityManager se sabse pehle, imaandar haalat,
 IPv6 ULA jaal, khaali jawab band.
 Version 183 / 0.183.0. Debug mohar (v180–v182 wali
 hi, purane ke upar chadh jayega, chat bachegi).
+
+## §325 Bina Tailscale app ke relay raasta (2026-12-17)
+
+User ka sawaal sahi tha: "Tailscale app kyun install
+karun, yeh andar aane wala rasta toh tum Jenna se bana
+rahi ho na". Phone par Tailscale app Connected nahi
+tha, isliye v183 darwaza hote hue bhi Muse andar nahi
+aa payi. Ab dusra raasta relay hai — Tailscale wala
+raasta bhi rakha hai, yeh uske saath hai.
+
+- **Relay (`relay/` folder):** bina dependency wala
+  Node server. Jenna khud relay se lambi judai
+  (long-poll, `POST /door/poll`) rakhti hai; Muse relay
+  par wahi maang bhejti hai jo darwaze par bhejti thi
+  (`GET /muse/status`, `POST /muse/music` aadi).
+  Relay chaabi ka SHA-256 hash bana kar kamra chunta
+  hai — galat chaabi wala apne khaali kamre me atakta
+  hai, Jenna tak kuch nahi pahunchta. Chaabi/body log
+  kabhi nahi. Local jaanch pass: sahi chaabi par maang
+  Jenna-nakal tak gayi aur jawab Muse ko mila, galat
+  chaabi atki rahi, bina chaabi 401.
+- **Jenna taraf (`MuseRelayClient`):** Muse Connection
+  chalu ho toh relay se judi rehti hai (backoff ke
+  saath, Render muft plan ke sone par bhi jagati hai).
+  Maang aaye toh wahi `MuseDoorServer.dispatch` chalta
+  hai jo seedha darwaza chalata hai — chaabi yahan
+  dobara jaanchti hai. Lamba message poll nahi rokta
+  (jawab alag thread par).
+- **Pata:** pehle se `https://jenna-relay.onrender.com`
+  (SettingsStore `museRelayUrl`, stored pata apne aap
+  reset nahi). Dabbe me relay ki asal haalat dikhti
+  hai (judi hai / jud rahi hai / wajah), Tailscale ki
+  majboori wali line hat gayi.
+- **Nayi chaabi button:** dabbe me "Chaabi" dabane par
+  copy ya nayi chaabi — purani turant bekaar (chat me
+  gayi chaabi ka ilaaj).
+- **Deploy (baki hai):** user ke Render par muft web
+  service `jenna-relay`, root `relay`, start
+  `node server.js` (kadam `relay/README.md` me).
+  Card nahi lagega. Relay deploy + agla build phone
+  par lage tabhi asal proof — tab tak "andar aa gayi"
+  nahi kahenge.
+- **Seema:** Render muft plan sota hai, pehli maang par
+  jagane me der lag sakti hai. Relay maang/jawab padh
+  sakta hai, isliye sirf user ke apne Render par chale.
+  Muse ki maang ka relay-intezaar 280 second tak hai.
+
+**Jaanch (§325):** saari 104 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub sirf /tmp me) — exit 0, error 0,
+1209 classes. Relay local node jaanch pass (upar).
+Push/APK nahi — agle build me jayega.

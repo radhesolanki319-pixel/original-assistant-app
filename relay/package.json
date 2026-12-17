@@ -1,0 +1,1 @@
+{"description":"Muse ko bina Tailscale app ke Jenna tak pahunchane wala relay","engines":{"node":">=18"},"main":"server.js","name":"jenna-relay","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}

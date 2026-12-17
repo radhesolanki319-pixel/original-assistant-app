@@ -15,6 +15,7 @@ import com.radhe.assistant.core.NewsStore
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.gateway.GatewayServer
 import com.radhe.assistant.gateway.MuseDoorServer
+import com.radhe.assistant.gateway.MuseRelayClient
 import com.radhe.assistant.gateway.DiscordGateway
 import com.radhe.assistant.gateway.SlackGateway
 import com.radhe.assistant.gateway.TelegramGateway
@@ -157,6 +158,7 @@ class AssistantService : Service() {
             // Muse darwaza sirf user ke chalu karne par.
             if (serviceAlive) try {
                 MuseDoorServer.refresh(this)
+                MuseRelayClient.refresh(this)
             } catch (ignored: Throwable) {
             }
             if (serviceAlive) try {
@@ -261,6 +263,7 @@ class AssistantService : Service() {
                 // band kiya ho toh band hi rakho.
                 try {
                     MuseDoorServer.refresh(appContext)
+                    MuseRelayClient.refresh(appContext)
                 } catch (ignored: Throwable) {
                 }
                 // Local darwaza lagatar band rahe (do baar
@@ -389,6 +392,7 @@ class AssistantService : Service() {
         }
         try {
             MuseDoorServer.stop()
+            MuseRelayClient.stop()
         } catch (ignored: Throwable) {
         }
         try {

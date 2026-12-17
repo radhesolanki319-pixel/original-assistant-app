@@ -1,0 +1,248 @@
+package com.radhe.assistant.gateway
+
+import android.content.Context
+import com.radhe.assistant.AssistantApp
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+
+/**
+ * Bina Tailscale app ke andar aane ka raasta
+ * (user order 2026-12-17: "Tailscale app kyun install
+ * karun, yeh andar aane wala rasta toh tum Jenna se
+ * bana rahi ho na").
+ *
+ * Jenna khud relay server se lambi judai (long-poll)
+ * rakhti hai. Muse relay par wahi maang bhejti hai jo
+ * woh seedhe darwaze par bhejti thi, relay use Jenna
+ * tak pahuncha deta hai, jawab wapas le jata hai.
+ * Phone par koi alag app nahi, ghar ka pata jaanne ki
+ * zaroorat nahi — Jenna bahar judti hai, isliye mobile
+ * data/NAT ke peeche bhi chalta hai.
+ *
+ * Suraksha waisi hi: Muse Connection band ho toh yeh
+ * bhi band. Chaabi poll aur jawab dono par jati hai,
+ * relay sirf uska hash rakhta hai, aur maang Jenna tak
+ * pahunche toh chaabi yahan dobara jaanchti hai
+ * (MuseDoorServer.dispatch). Chaabi log me kabhi nahi.
+ *
+ * Relay code repo ke relay/ folder me hai, user ke
+ * Render par muft chalta hai (jenna-relay).
+ */
+object MuseRelayClient {
+
+    @Volatile
+    var connected: Boolean = false
+        private set
+
+    @Volatile
+    private var lastErrorWord: String = ""
+
+    fun lastErrorWord(): String = lastErrorWord
+
+    fun statusWord(): String = when {
+        connected -> "relay se judi hai"
+        claimed -> "relay se jud rahi hai"
+        else -> "relay band hai"
+    }
+
+    private var claimed = false
+    private var generation = 0L
+    private var thread: Thread? = null
+
+    /** Settings ke hisaab se chalu/band rakho (idempotent). */
+    fun refresh(context: Context) {
+        val enabled = try {
+            AssistantApp.from(context).settings.museDoorEnabled
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (enabled) start(context) else stop()
+    }
+
+    fun start(context: Context) {
+        val gen: Long
+        synchronized(this) {
+            if (claimed) return
+            claimed = true
+            gen = ++generation
+        }
+        val appContext = context.applicationContext
+        val t = Thread {
+            var backoffMs = 2_000L
+            try {
+                while (gen == generation) {
+                    val settings = try {
+                        AssistantApp.from(appContext).settings
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    if (settings == null || !settings.museDoorEnabled) break
+                    val base = settings.museRelayUrl
+                    val token = settings.museToken()
+                    if (base.isBlank() || token.isBlank()) break
+                    try {
+                        // Chaabi sirf https par jayegi —
+                        // saade http pate par kabhi nahi.
+                        if (!base.startsWith("https://")) {
+                            throw IllegalStateException(
+                                "relay-pata-https-nahi"
+                            )
+                        }
+                        val request = poll(base, token)
+                        connected = true
+                        lastErrorWord = ""
+                        backoffMs = 2_000L
+                        if (request != null && gen == generation) {
+                            // Maang ka kaam alag thread par —
+                            // lamba message poll ko na roke,
+                            // agli maang bhi aa sake.
+                            Thread {
+                                try {
+                                    answer(appContext, base, token, request)
+                                } catch (ignored: Throwable) {
+                                }
+                            }.apply { isDaemon = true; start() }
+                        }
+                    } catch (error: Throwable) {
+                        // Purani peedhi ka thread nayi
+                        // judai ki haalat na bigade.
+                        if (gen == generation) {
+                            connected = false
+                            lastErrorWord =
+                                error.message?.takeIf {
+                                    it.startsWith("relay-")
+                                } ?: error.javaClass.simpleName
+                        }
+                        try {
+                            Thread.sleep(backoffMs)
+                        } catch (ignored: Throwable) {
+                        }
+                        backoffMs =
+                            (backoffMs * 2).coerceAtMost(60_000L)
+                    }
+                }
+            } finally {
+                synchronized(this@MuseRelayClient) {
+                    if (gen == generation) {
+                        claimed = false
+                        connected = false
+                    }
+                    if (thread === Thread.currentThread()) {
+                        thread = null
+                    }
+                }
+            }
+        }
+        t.isDaemon = true
+        t.name = "muse-relay"
+        synchronized(this) {
+            if (gen == generation) thread = t
+        }
+        t.start()
+    }
+
+    fun stop() {
+        synchronized(this) {
+            generation++
+            claimed = false
+            connected = false
+            thread = null
+        }
+        // Poll apne timeout (40s) par khud niklega aur
+        // generation badla dekh kar band ho jayega.
+    }
+
+    /**
+     * Relay par maang ka intezaar. Maang aaye toh uska
+     * JSON, khaali (204) ho toh null. Render muft plan
+     * soya ho toh pehla poll jagane me der lag sakti
+     * hai, isliye timeout lamba rakha hai.
+     */
+    private fun poll(base: String, token: String): JSONObject? {
+        val conn = open("$base/door/poll", token)
+        conn.readTimeout = 90_000
+        try {
+            conn.outputStream.use { it.write(ByteArray(0)) }
+            val code = conn.responseCode
+            if (code == 204) return null
+            if (code != 200) {
+                throw IllegalStateException("relay $code")
+            }
+            // Relay se aayi maang seema-band padho —
+            // bada jawab yaad na bhare (maang 200 KB
+            // tak ki hoti hai, upar ka hissa mila kar
+            // 512 KB bahut hai).
+            val bytes = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > 512_000) {
+                        throw IllegalStateException(
+                            "relay-jawab-bada"
+                        )
+                    }
+                }
+                out.toByteArray()
+            }
+            val text = String(bytes, StandardCharsets.UTF_8)
+            if (text.isBlank()) return null
+            return JSONObject(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun answer(
+        context: Context,
+        base: String,
+        token: String,
+        request: JSONObject
+    ) {
+        val id = request.optString("id")
+        if (id.isBlank()) return
+        val (code, json) = try {
+            MuseDoorServer.dispatch(
+                context,
+                request.optString("method", "GET"),
+                request.optString("path", "/"),
+                request.optString("query", ""),
+                request.optString("body", ""),
+                request.optString("authorization", ""),
+                "relay"
+            )
+        } catch (ignored: Throwable) {
+            500 to """{"ok":false,"error":"Darwaze ke andar galti hui, phir try karo."}"""
+        }
+        val payload = JSONObject()
+            .put("id", id)
+            .put("status", code)
+            .put("body", json)
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
+        val conn = open("$base/door/reply", token)
+        conn.readTimeout = 30_000
+        try {
+            conn.outputStream.use { it.write(payload) }
+            conn.responseCode
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun open(url: String, token: String): HttpURLConnection {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 20_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        conn.setRequestProperty(
+            "Content-Type", "application/json; charset=utf-8"
+        )
+        return conn
+    }
+}

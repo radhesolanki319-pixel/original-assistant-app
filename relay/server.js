@@ -1,0 +1,295 @@
+// Jenna relay — Muse ko bina Tailscale app ke Jenna tak
+// pahunchane wala beech ka server (user order 2026-12-17:
+// "Tailscale app kyun install karun").
+//
+// Kaise chalta hai:
+// - Jenna khud is relay se lambi judai (long-poll) rakhti
+//   hai: POST /door/poll, chaabi ke saath.
+// - Muse relay par wahi maang bhejti hai jo woh darwaze
+//   par bhejti thi: GET /muse/status, POST /muse/music
+//   aadi, chaabi (Bearer) ke saath.
+// - Relay chaabi ka hash (SHA-256) bana kar kamra chunta
+//   hai. Muse ki maang usi kamre me jati hai jahan Jenna
+//   usi chaabi se judi hai. Galat chaabi wala apne khaali
+//   kamre me atakta hai — Jenna tak kuch nahi pahunchta.
+// - Jenna jawab POST /door/reply se deti hai, relay wahi
+//   jawab Muse ko de deta hai.
+//
+// Suraksha:
+// - Chaabi kabhi log nahi hoti, sirf uska hash yaad me
+//   rehta hai. Body bhi log nahi hoti.
+// - Jenna jawab aane par chaabi dobara jaanchti hai
+//   (relay maang ke saath Authorization bhejta hai).
+// - Body seema 200 KB, kamre me kataar seema, ek kamre
+//   me ek hi Jenna poller (naya aaye toh purana hatao).
+// - Relay TLS ke peeche (Render https) chalta hai; relay
+//   chalane wala maang/jawab padh sakta hai, isliye yeh
+//   user ke apne Render par hi chalega.
+//
+// Koi dependency nahi — sirf Node ka http/crypto.
+"use strict";
+const http = require("http");
+const crypto = require("crypto");
+
+const PORT = process.env.PORT || 10000;
+const MAX_BODY = 200_000;
+// Jenna ka jawab bada ho sakta hai (file padhna 200 KB
+// tak) — jawab wali body ki seema alag, badi.
+const MAX_REPLY_BODY = 1_000_000;
+const MAX_REPLY_BYTES = 800_000;
+// Samay env se badal sakte hain (jaanch ke liye chhota).
+function envMs(name, fallback, min, max) {
+  const v = Number(process.env[name]);
+  if (!Number.isFinite(v) || v <= 0) return fallback;
+  return Math.min(max, Math.max(min, v));
+}
+const POLL_HOLD_MS = envMs("POLL_HOLD_MS", 25_000, 100, 60_000);
+const WAIT_MS = envMs("WAIT_MS", 280_000, 100, 290_000);
+// Ek kamre me ek saath itni hi maang (kataar + intezaar).
+const MAX_WAITING = 16;
+// Kamro ki kul seema — ajnabi chaabiyon se yaad na bhare.
+const MAX_ROOMS = 256;
+
+// hash -> { hash, poller, pollerTimer, queue, waiting }
+const rooms = new Map();
+
+// { room } ya { code, error } — chaabi gayab aur kamra
+// bhara hona alag baatein hain, jawab bhi alag.
+function roomFor(auth) {
+  const m = /^Bearer\s+(.+)$/i.exec(auth || "");
+  if (!m || m[1].trim().length < 16) {
+    return { code: 401, error: "Chaabi gayab hai." };
+  }
+  const hash = crypto.createHash("sha256")
+    .update(m[1].trim()).digest("hex");
+  let room = rooms.get(hash);
+  if (!room) {
+    if (rooms.size >= MAX_ROOMS) {
+      return { code: 429, error: "Relay bhara hai, thodi der ruko." };
+    }
+    room = {
+      hash, poller: null, pollerTimer: null,
+      queue: [], waiting: new Map(),
+    };
+    rooms.set(hash, room);
+  }
+  return { room };
+}
+
+// Khaali kamra yaad se hatao — warna har ajnabi chaabi
+// ek kamra hamesha ke liye chhod jati thi.
+function cleanupRoom(room) {
+  if (!room.poller && room.queue.length === 0 &&
+      room.waiting.size === 0) {
+    rooms.delete(room.hash);
+  }
+}
+
+function sendJson(res, code, obj) {
+  if (res.writableEnded) return;
+  const body = Buffer.from(JSON.stringify(obj), "utf8");
+  res.writeHead(code, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": body.length,
+  });
+  res.end(body);
+}
+
+// 204 ke saath body nahi jati — khaali jawab saaf bhejo.
+function sendEmpty(res) {
+  if (res.writableEnded) return;
+  res.writeHead(204);
+  res.end();
+}
+
+function readBody(req, limit) {
+  const max = limit || MAX_BODY;
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > max) {
+        reject(new Error("body-badi"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+// Kamre me padi maang Jenna poller ko do, ho sake toh.
+function pump(room) {
+  if (!room.poller || room.queue.length === 0) return;
+  const item = room.queue.shift();
+  const res = room.poller;
+  room.poller = null;
+  if (room.pollerTimer) {
+    clearTimeout(room.pollerTimer);
+    room.pollerTimer = null;
+  }
+  sendJson(res, 200, {
+    id: item.id,
+    method: item.method,
+    path: item.path,
+    query: item.query,
+    body: item.body,
+    authorization: item.authorization,
+  });
+}
+
+async function handlePoll(req, res) {
+  const found = roomFor(req.headers.authorization);
+  if (!found.room) {
+    return sendJson(res, found.code, { ok: false, error: found.error });
+  }
+  const room = found.room;
+  await readBody(req).catch(() => "");
+  // Purana poller hatao — ek kamre me ek Jenna.
+  if (room.poller && room.poller !== res &&
+      !room.poller.writableEnded) {
+    sendEmpty(room.poller);
+  }
+  if (room.pollerTimer) clearTimeout(room.pollerTimer);
+  room.poller = res;
+  room.pollerTimer = setTimeout(() => {
+    if (room.poller === res) {
+      room.poller = null;
+      room.pollerTimer = null;
+      sendEmpty(res);
+      cleanupRoom(room);
+    }
+  }, POLL_HOLD_MS);
+  res.on("close", () => {
+    if (room.poller === res) {
+      room.poller = null;
+      if (room.pollerTimer) {
+        clearTimeout(room.pollerTimer);
+        room.pollerTimer = null;
+      }
+      cleanupRoom(room);
+    }
+  });
+  pump(room);
+}
+
+async function handleReply(req, res) {
+  const found = roomFor(req.headers.authorization);
+  if (!found.room) {
+    return sendJson(res, found.code, { ok: false, error: found.error });
+  }
+  const room = found.room;
+  let data;
+  try {
+    data = JSON.parse(await readBody(req, MAX_REPLY_BODY));
+  } catch (e) {
+    cleanupRoom(room);
+    return sendJson(res, 400, { ok: false, error: "Jawab samajh nahi aaya." });
+  }
+  const waiter = room.waiting.get(data.id);
+  if (waiter) {
+    room.waiting.delete(data.id);
+    clearTimeout(waiter.timer);
+    // Ajeeb status (999, 204-body wala) Muse ko na jaye.
+    let code = Number.isInteger(data.status) ? data.status : 200;
+    if (code < 200 || code > 599 || code === 204 || code === 304) {
+      code = 200;
+    }
+    let body = typeof data.body === "string" ? data.body : "";
+    if (Buffer.byteLength(body) > MAX_REPLY_BYTES) {
+      body = Buffer.from(body, "utf8")
+        .subarray(0, MAX_REPLY_BYTES).toString("utf8");
+    }
+    if (!waiter.res.writableEnded) {
+      waiter.res.writeHead(code, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+      });
+      waiter.res.end(body);
+    }
+  }
+  sendJson(res, 200, { ok: true });
+  cleanupRoom(room);
+}
+
+async function handleDoor(req, res, url) {
+  const found = roomFor(req.headers.authorization);
+  if (!found.room) {
+    return sendJson(res, found.code, { ok: false, error: found.error });
+  }
+  const room = found.room;
+  let body = "";
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    cleanupRoom(room);
+    return sendJson(res, 413, { ok: false, error: "Body bahut badi hai." });
+  }
+  // Kataar hi nahi, kul intezaar ginna hai — Jenna ko
+  // ja chuki maang bhi jagah gher ti hai.
+  if (room.waiting.size >= MAX_WAITING) {
+    cleanupRoom(room);
+    return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
+  }
+  const id = crypto.randomUUID();
+  const item = {
+    id,
+    method: req.method,
+    path: url.pathname,
+    query: url.search ? url.search.slice(1) : "",
+    body,
+    authorization: req.headers.authorization || "",
+  };
+  const timer = setTimeout(() => {
+    room.waiting.delete(id);
+    const i = room.queue.indexOf(item);
+    if (i >= 0) room.queue.splice(i, 1);
+    sendJson(res, 503, {
+      ok: false,
+      error: "Jenna relay se judi nahi hai ya jawab samay par nahi aaya. Jenna me Muse Connection chalu hai na, jaancho.",
+    });
+    cleanupRoom(room);
+  }, WAIT_MS);
+  room.waiting.set(id, { res, timer });
+  room.queue.push(item);
+  // Muse beech me kat jaye toh maang kataar se hatao —
+  // Jenna mare hue jawab par kaam na kare.
+  res.on("close", () => {
+    if (room.waiting.delete(id)) {
+      clearTimeout(timer);
+      const i = room.queue.indexOf(item);
+      if (i >= 0) room.queue.splice(i, 1);
+      cleanupRoom(room);
+    }
+  });
+  pump(room);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://relay");
+    if (url.pathname === "/healthz") {
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url.pathname === "/door/poll") {
+      return await handlePoll(req, res);
+    }
+    if (req.method === "POST" && url.pathname === "/door/reply") {
+      return await handleReply(req, res);
+    }
+    if (url.pathname.startsWith("/muse/") ||
+        url.pathname === "/status" || url.pathname === "/") {
+      return await handleDoor(req, res, url);
+    }
+    return sendJson(res, 404, { ok: false, error: "Raasta nahi mila." });
+  } catch (e) {
+    return sendJson(res, 500, { ok: false, error: "Relay ke andar galti hui." });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log("jenna-relay sun raha hai, port " + PORT);
+});

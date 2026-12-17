@@ -1,0 +1,13 @@
+# Render par muft relay (Blueprint).
+# Naam jenna-relay rakho taaki pata
+# https://jenna-relay.onrender.com bane — Jenna ke
+# andar yahi pata pehle se likha hai.
+services:
+  - type: web
+    name: jenna-relay
+    runtime: node
+    plan: free
+    rootDir: relay
+    buildCommand: "true"
+    startCommand: "node server.js"
+    healthCheckPath: /healthz

@@ -424,59 +424,11 @@ object MuseDoorServer {
                 respond(client, 503, errorJson("Darwaza band ho raha hai."))
                 return
             }
-
-            // Chaabi har maang par — bina chaabi kuch nahi.
-            val settings = AssistantApp.from(context).settings
-            if (!settings.museDoorEnabled) {
-                respond(client, 403, errorJson("Darwaza band hai."))
-                return
-            }
-            val remoteKey = remote.hostAddress ?: "?"
-            if (authLocked(remoteKey)) {
-                respond(client, 429, errorJson("Bahut galat koshish — thodi der ruko."))
-                return
-            }
-            if (!tokenMatches(authorization, settings.museToken())) {
-                noteAuthFail(remoteKey)
-                respond(client, 401, errorJson("Chaabi galat ya gayab hai."))
-                return
-            }
-            synchronized(authFails) { authFails.remove(remoteKey) }
-
-            when {
-                // /status aur / bhi wahi haalat — Muse
-                // pehle wahi try karti hai, khaali/404 par
-                // darwaza mara hua lagta tha. Chaabi in
-                // par bhi lazmi hai (upar jaanch ho chuki).
-                method == "GET" && (path == "/muse/status" ||
-                    path == "/status" || path == "/" ||
-                    path == "/muse/health") ->
-                    respond(client, 200, status(context).toString())
-                method == "POST" && path == "/muse/music" ->
-                    respond(client, 200, music(context, body).toString())
-                method == "POST" && path == "/muse/open-app" ->
-                    respond(client, 200, openApp(context, body).toString())
-                method == "GET" && path == "/muse/notifications" ->
-                    respond(client, 200, notifications(context).toString())
-                method == "GET" && path == "/muse/files" ->
-                    respond(client, 200, files(query).toString())
-                method == "GET" && path == "/muse/file" ->
-                    respond(client, 200, fileRead(query).toString())
-                method == "POST" && path == "/muse/message" ->
-                    respond(client, 200, message(context, body).toString())
-                else -> respond(
-                    client, 404,
-                    errorJson(
-                        "Darwaza nahi mila: " +
-                            "${PromptFence.strip(method)} " +
-                            PromptFence.strip(path) +
-                            ". Sahi raaste: GET /muse/status, " +
-                            "POST /muse/music, POST /muse/open-app, " +
-                            "GET /muse/notifications, " +
-                            "GET /muse/files, POST /muse/message."
-                    )
-                )
-            }
+            val (code, json) = dispatch(
+                context, method, path, query, body,
+                authorization, remote.hostAddress ?: "?"
+            )
+            respond(client, code, json)
         } catch (error: Throwable) {
             // Ek kharab connection darwaza nahi girayega,
             // par khaali band bhi nahi hoga — saaf jawab.
@@ -489,6 +441,67 @@ object MuseDoorServer {
             }
         } finally {
             try { client.close() } catch (ignored: Throwable) {}
+        }
+    }
+
+    /**
+     * Maang ka asal kaam — seedha darwaza (Tailscale/LAN)
+     * aur relay (MuseRelayClient) dono yahi chalate hain,
+     * taaki chaabi ki jaanch aur raaste ek hi jagah rahein.
+     * Relay se aayi maang par bhi chaabi yahi jaanchti hai.
+     */
+    fun dispatch(
+        context: Context,
+        method: String,
+        path: String,
+        query: String,
+        body: String,
+        authorization: String,
+        remoteKey: String
+    ): Pair<Int, String> {
+        // Chaabi har maang par — bina chaabi kuch nahi.
+        val settings = AssistantApp.from(context).settings
+        if (!settings.museDoorEnabled) {
+            return 403 to errorJson("Darwaza band hai.")
+        }
+        if (authLocked(remoteKey)) {
+            return 429 to errorJson("Bahut galat koshish — thodi der ruko.")
+        }
+        if (!tokenMatches(authorization, settings.museToken())) {
+            noteAuthFail(remoteKey)
+            return 401 to errorJson("Chaabi galat ya gayab hai.")
+        }
+        synchronized(authFails) { authFails.remove(remoteKey) }
+        return when {
+            // /status aur / bhi wahi haalat — Muse
+            // pehle wahi try karti hai, khaali/404 par
+            // darwaza mara hua lagta tha. Chaabi in
+            // par bhi lazmi hai (upar jaanch ho chuki).
+            method == "GET" && (path == "/muse/status" ||
+                path == "/status" || path == "/" ||
+                path == "/muse/health") ->
+                200 to status(context).toString()
+            method == "POST" && path == "/muse/music" ->
+                200 to music(context, body).toString()
+            method == "POST" && path == "/muse/open-app" ->
+                200 to openApp(context, body).toString()
+            method == "GET" && path == "/muse/notifications" ->
+                200 to notifications(context).toString()
+            method == "GET" && path == "/muse/files" ->
+                200 to files(query).toString()
+            method == "GET" && path == "/muse/file" ->
+                200 to fileRead(query).toString()
+            method == "POST" && path == "/muse/message" ->
+                200 to message(context, body).toString()
+            else -> 404 to errorJson(
+                "Darwaza nahi mila: " +
+                    "${PromptFence.strip(method)} " +
+                    PromptFence.strip(path) +
+                    ". Sahi raaste: GET /muse/status, " +
+                    "POST /muse/music, POST /muse/open-app, " +
+                    "GET /muse/notifications, " +
+                    "GET /muse/files, POST /muse/message."
+            )
         }
     }
 

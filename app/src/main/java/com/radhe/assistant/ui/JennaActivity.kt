@@ -3260,6 +3260,8 @@ class JennaActivity : Activity() {
             try {
                 com.radhe.assistant.gateway.MuseDoorServer
                     .refresh(this@JennaActivity)
+                com.radhe.assistant.gateway.MuseRelayClient
+                    .refresh(this@JennaActivity)
             } catch (ignored: Throwable) {
             }
             val door =
@@ -3267,23 +3269,23 @@ class JennaActivity : Activity() {
             val addresses = door.labeledAddresses(
                 this@JennaActivity
             )
-            val hasTailscale = addresses.any {
-                it.first == "Tailscale"
-            }
-            val addressText = if (addresses.isEmpty()) {
-                "Pata nahi mila — Tailscale chalu karke " +
-                    "phir kholo."
+            // Relay asal raasta hai (bina Tailscale app
+            // ke): Jenna khud relay se judti hai, Muse
+            // wahan maang bhejti hai. Seedha pata
+            // (Tailscale/Wi-Fi) dusra raasta hai.
+            val relay =
+                com.radhe.assistant.gateway.MuseRelayClient
+            val relayError = relay.lastErrorWord().takeIf {
+                it.isNotBlank() && !relay.connected
+            }?.let { " — wajah: $it" } ?: ""
+            val relayText = "Relay: " + settings.museRelayUrl +
+                " (" + relay.statusWord() + ")" + relayError
+            val addressText = relayText + if (addresses.isEmpty()) {
+                ""
             } else {
-                addresses.joinToString("\n") {
+                "\n" + addresses.joinToString("\n") {
                     it.first + ": http://" + it.second + ":" +
                         door.PORT
-                } + if (!hasTailscale) {
-                    "\n\nTailscale wala pata nahi dikh raha — " +
-                        "Tailscale app chalu (Connected) karke " +
-                        "phir kholo. Mobile data wale pate par " +
-                        "Muse nahi aa payegi."
-                } else {
-                    ""
                 }
             }
             val token = settings.museToken()
@@ -3291,12 +3293,12 @@ class JennaActivity : Activity() {
             // darwaza asal me sunna do alag baatein hain.
             val stateText = when {
                 !enabled -> "Darwaza band hai. Chalu karne " +
-                    "par Muse Tailscale se is pate par " +
-                    "chaabi ke saath andar aa sakegi:\n\n"
-                door.running -> "Darwaza chalu hai aur sun " +
-                    "raha hai. Muse Tailscale wale pate " +
-                    "par chaabi ke saath andar aa sakti " +
-                    "hai:\n\n"
+                    "par Jenna khud relay se jud jayegi " +
+                    "aur Muse chaabi ke saath andar aa " +
+                    "sakegi — koi alag app nahi lagega:\n\n"
+                door.running -> "Darwaza chalu hai. Muse " +
+                    "relay se (ya seedhe pate par) chaabi " +
+                    "ke saath andar aa sakti hai:\n\n"
                 else -> "Darwaza chalu kiya hai par abhi " +
                     "khula nahi (" + door.statusWord() +
                     (door.lastErrorWord().takeIf {
@@ -3320,19 +3322,85 @@ class JennaActivity : Activity() {
                         settings.museDoorEnabled = !enabled
                         com.radhe.assistant.gateway.MuseDoorServer
                             .refresh(this@JennaActivity)
+                        com.radhe.assistant.gateway.MuseRelayClient
+                            .refresh(this@JennaActivity)
                     } catch (ignored: Throwable) {
                     }
                 }
-                .setNeutralButton("Chaabi copy karo") { _, _ ->
+                // Chaabi wala chhota dabba: copy karo ya
+                // nayi banao. Nayi banne par purani
+                // turant bekaar — chat me gayi chaabi ke
+                // liye yahi ilaaj hai.
+                .setNeutralButton("Chaabi") { _, _ ->
                     try {
-                        val clipboard = getSystemService(
-                            android.content.Context.CLIPBOARD_SERVICE
-                        ) as? android.content.ClipboardManager
-                        clipboard?.setPrimaryClip(
-                            android.content.ClipData.newPlainText(
-                                "Muse chaabi", token
-                            )
+                        android.app.AlertDialog.Builder(
+                            this@JennaActivity
                         )
+                            .setTitle("Chaabi")
+                            .setItems(
+                                arrayOf(
+                                    "Chaabi copy karo",
+                                    "Nayi chaabi banao"
+                                )
+                            ) { _, which ->
+                                try {
+                                    if (which == 0) {
+                                        val clipboard =
+                                            getSystemService(
+                                                android.content
+                                                    .Context
+                                                    .CLIPBOARD_SERVICE
+                                            ) as? android.content
+                                                .ClipboardManager
+                                        clipboard?.setPrimaryClip(
+                                            android.content.ClipData
+                                                .newPlainText(
+                                                    "Muse chaabi",
+                                                    token
+                                                )
+                                        )
+                                    } else {
+                                        val fresh = settings
+                                            .rotateMuseToken()
+                                        com.radhe.assistant
+                                            .gateway
+                                            .MuseRelayClient
+                                            .stop()
+                                        com.radhe.assistant
+                                            .gateway
+                                            .MuseRelayClient
+                                            .refresh(
+                                                this@JennaActivity
+                                            )
+                                        android.app.AlertDialog
+                                            .Builder(
+                                                this@JennaActivity
+                                            )
+                                            .setTitle("Nayi chaabi")
+                                            .setMessage(
+                                                if (fresh.isBlank()) {
+                                                    "Nayi chaabi " +
+                                                        "nahi bani, " +
+                                                        "phir try karo."
+                                                } else {
+                                                    "Purani chaabi " +
+                                                        "bekaar ho " +
+                                                        "gayi. Nayi " +
+                                                        "chaabi Muse " +
+                                                        "ko do:\n\n" +
+                                                        fresh
+                                                }
+                                            )
+                                            .setPositiveButton(
+                                                "Band karo", null
+                                            )
+                                            .show()
+                                    }
+                                } catch (ignored: Throwable) {
+                                }
+                            }
+                            .setNegativeButton("Band karo", null)
+                            .show()
                     } catch (ignored: Throwable) {
                     }
                 }

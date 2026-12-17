@@ -674,6 +674,27 @@ class SettingsStore(context: Context) {
         token
     }
 
+    /**
+     * Relay ka pata — bina Tailscale app ke Muse tak
+     * pahunchne ka raasta (user order 2026-12-17:
+     * "Tailscale app kyun install karun"). Jenna khud
+     * relay se judi rehti hai, Muse wahan maang bhejti
+     * hai. Pehle se user ke Render wala pata; badalna ho
+     * toh yahi badlega, stored pata apne aap reset nahi.
+     */
+    var museRelayUrl: String
+        get() = prefs.getString(KEY_MUSE_RELAY_URL, null)
+            ?.trim()?.trimEnd('/')
+            ?.takeIf { it.isNotBlank() }
+            ?: "https://jenna-relay.onrender.com"
+        set(value) {
+            synchronized(SHARED_LOCK) {
+                prefs.edit()
+                    .putString(KEY_MUSE_RELAY_URL, value.trim())
+                    .apply()
+            }
+        }
+
     /** Muse chaabi nayi banao (purani turant bekaar). */
     fun rotateMuseToken(): String = synchronized(SHARED_LOCK) {
         val fresh = rotateVaultToken(
@@ -2208,6 +2229,7 @@ class SettingsStore(context: Context) {
         @Volatile private var cachedGatewayToken = ""
         @Volatile private var cachedMuseToken = ""
         private const val KEY_MUSE_DOOR = "muse_door_enabled"
+        private const val KEY_MUSE_RELAY_URL = "muse_relay_url"
         private const val KEY_MUSE_DOOR_TOKEN = "muse_door_token_plain"
         @Volatile private var cachedWhatsappVerify = ""
         private val cachedPairCodes = mutableMapOf<String, String>()
