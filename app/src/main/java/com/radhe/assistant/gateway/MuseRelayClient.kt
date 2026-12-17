@@ -70,9 +70,14 @@ object MuseRelayClient {
     // jawab dobara. Seema 64, purana apne aap hatta.
     private val seen =
         object : LinkedHashMap<String, ByteArray?>() {
+            // Chal raha kaam (null) kabhi suchi se na
+            // hate — hata toh redelivery par wahi kaam
+            // dobara chalega. Sirf taiyaar jawab wali
+            // purani entry hategi; saari chal rahi hon
+            // toh suchi thodi badi ho jaye, koi baat nahi.
             override fun removeEldestEntry(
                 eldest: Map.Entry<String, ByteArray?>
-            ): Boolean = size > 64
+            ): Boolean = size > 64 && eldest.value != null
         }
 
     /** Settings ke hisaab se chalu/band rakho (idempotent). */
@@ -196,9 +201,12 @@ object MuseRelayClient {
                 throw IllegalStateException("relay $code")
             }
             // Relay se aayi maang seema-band padho —
-            // bada jawab yaad na bhare (maang 200 KB
-            // tak ki hoti hai, upar ka hissa mila kar
-            // 512 KB bahut hai).
+            // bada jawab yaad na bhare. Relay body
+            // 200 KB leta hai par poll me JSON-escape
+            // hokar woh ~1.2 MB tak phool sakti hai
+            // (quote/newline bhari message) — 512 KB
+            // seema par aisi maang har redelivery par
+            // atakti thi, isliye seema 1.4 MB hai.
             val bytes = conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(8192)
@@ -206,7 +214,7 @@ object MuseRelayClient {
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
-                    if (out.size() > 512_000) {
+                    if (out.size() > 1_400_000) {
                         throw IllegalStateException(
                             "relay-jawab-bada"
                         )
@@ -276,18 +284,23 @@ object MuseRelayClient {
         }
         // Bada jawab relay par atak/toot jata tha aur
         // Muse 280s latki rehti thi — seema paar ho toh
-        // saaf galti bhejo.
-        val safeJson = if (json.length > 700_000) {
-            """{"ok":false,"error":"Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango."}"""
-        } else {
-            json
-        }
-        val payload = JSONObject()
+        // saaf galti bhejo. Seema BYTES me hai: relay
+        // 1 MB byte leta hai, Hindi akshar 3 byte ka
+        // hota hai — akshar ginne par 400k akshar wala
+        // jawab yaha pass hokar relay par 400 khata tha
+        // aur jawab kho jata tha.
+        fun payloadOf(body: String): ByteArray = JSONObject()
             .put("id", id)
             .put("status", code)
-            .put("body", safeJson)
+            .put("body", body)
             .toString()
             .toByteArray(StandardCharsets.UTF_8)
+        var payload = payloadOf(json)
+        if (payload.size > 900_000) {
+            payload = payloadOf(
+                """{"ok":false,"error":"Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango."}"""
+            )
+        }
         synchronized(seen) { seen[id] = payload }
         sendReply(base, token, payload)
     }
@@ -296,8 +309,11 @@ object MuseRelayClient {
     private fun ack(base: String, token: String, id: String) {
         try {
             val conn = open("$base/door/ack", token)
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 10_000
+            // Ack kaam shuru hone se pehle jata hai —
+            // atka ack asal kaam ko der karta tha aur
+            // expiry kha jata tha, isliye seema chhoti.
+            conn.connectTimeout = 3_000
+            conn.readTimeout = 3_000
             try {
                 val body = JSONObject().put("id", id).toString()
                     .toByteArray(StandardCharsets.UTF_8)
@@ -327,13 +343,20 @@ object MuseRelayClient {
             try {
                 val conn = open("$base/door/reply", token)
                 conn.readTimeout = 30_000
-                try {
+                val replyCode = try {
                     conn.outputStream.use { it.write(payload) }
                     conn.responseCode
                 } finally {
                     conn.disconnect()
                 }
-                return
+                // Sirf 2xx asal safalta hai — 400/401/413
+                // par bhi pehle "ho gaya" maan kar retry
+                // band ho jati thi aur jawab kho jata tha,
+                // kaam phone par ho chuka hota tha.
+                if (replyCode in 200..299) return
+                throw IllegalStateException(
+                    "relay-reply-$replyCode"
+                )
             } catch (ignored: Throwable) {
                 if (attempt < 3) {
                     try {

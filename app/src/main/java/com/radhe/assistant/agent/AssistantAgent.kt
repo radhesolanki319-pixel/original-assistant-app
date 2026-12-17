@@ -2125,10 +2125,24 @@ class AssistantAgent(
                 // hai, ishara jhootha hoga.
                 if (routes.size == 1) {
                     if (snap.kind == ProviderKind.GEMINI) {
-                        throw ModelCallException(
-                            "quota-login-hint: " +
-                                (error.message ?: "")
-                        )
+                        // Ishara sirf quota par — key
+                        // kharab/expired ho toh "quota ruk
+                        // gaya, login karo" galat ilaaj tha,
+                        // asal wajah (chaabi) chhup jati thi.
+                        val lower =
+                            (error.message ?: "").lowercase()
+                        val quotaProblem = listOf(
+                            "http 429", "resource_exhausted",
+                            "quota", "rate_limit",
+                            "rate limit", "too many requests"
+                        ).any { it in lower } ||
+                            hasErrorTag(lower, "429")
+                        if (quotaProblem) {
+                            throw ModelCallException(
+                                "quota-login-hint: " +
+                                    (error.message ?: "")
+                            )
+                        }
                     }
                     if (snap.kind ==
                         ProviderKind.GOOGLE_LOGIN

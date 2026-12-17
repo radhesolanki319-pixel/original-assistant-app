@@ -535,6 +535,28 @@ object JennaPersona {
         // Sirf chhota, saaf mana-jawab pakdo taaki asal
         // lamba jawab galti se na badle.
         val trimmedLower = lowerText.trim()
+        // Quota/bheed wali angrezi line bhi safal jawab
+        // bankar aa sakti hai ("Error: rate limit
+        // exceeded") — woh bhi chat me nahi jayegi.
+        // Sirf chhota jawab pakdo, quota par likha asal
+        // lamba jawab galti se na badle.
+        if (trimmedLower.length <= 300 && listOf(
+                "rate limit", "rate_limit", "quota",
+                "too many requests", "usage limit",
+                "resource_exhausted", "limit exceeded",
+                "limit reached"
+            ).any { it in trimmedLower } &&
+            // Jenna ki apni boli me yeh shabd aaye toh
+            // woh asal jawab hai, use mat chhedo.
+            listOf(
+                " hu", " hai", " karo", " gaya", " gayi",
+                "🥺", "😊", "🙈"
+            ).none { it in trimmedLower }
+        ) {
+            return "arre, udhar abhi bheed ho gayi hai " +
+                "🥺 thodi der me phir bolo na, main yahi " +
+                "hu 😊"
+        }
         if (trimmedLower.length <= 300 && listOf(
                 "i can't help", "i cannot help",
                 "i can't assist", "i cannot assist",

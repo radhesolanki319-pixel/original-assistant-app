@@ -409,7 +409,12 @@ private fun normalizedModelName(
  * ka kaam hai.
  */
 fun isRouteProblem(lowerMessage: String): Boolean =
-    isKeyProblem(lowerMessage) || listOf(
+    isKeyProblem(lowerMessage) ||
+        // Model is raaste par hai hi nahi (retired/
+        // plan me nahi) toh dusra dimag asal ilaaj
+        // hai — pehle kataar yahi ruk jati thi, dusra
+        // dimag setup hote hue bhi jawab nahi milta tha.
+        isModelNotFound(lowerMessage) || listOf(
         "google-login", "unsupported_client",
         "no longer supported",
         "chatgpt-login",

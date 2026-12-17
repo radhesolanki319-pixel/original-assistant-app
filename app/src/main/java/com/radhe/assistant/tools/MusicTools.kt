@@ -20,6 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
@@ -112,7 +114,13 @@ class MusicControlTool(private val context: Context) : Tool {
             when (val action = actionOf(argsJson)) {
                 "now_playing" -> nowPlaying()
                 "play", "pause", "toggle", "next", "previous" ->
-                    control(action)
+                    // Ek samay par ek hi music kaam: play
+                    // seedhi chal rahi ho aur beech me
+                    // pause aa jaye toh pause ko "baj hi
+                    // nahi raha" ok milta tha, fir seedhi
+                    // gaana baja deti thi. Kataar me lagega,
+                    // asal haalat par chalega.
+                    CONTROL_GATE.withLock { control(action) }
                 "open_lark" -> openLark()
                 "request_permission" -> requestPermission()
                 else -> "Music ka yeh kaam samajh nahi aaya: " +
@@ -227,6 +235,25 @@ class MusicControlTool(private val context: Context) : Tool {
             false
         }
 
+    /**
+     * Gaana bajne ki taraf hai (buffering/connecting
+     * samet) — "baj raha hai" ka daawa isse nahi hota
+     * (woh isPlaying ka sakht niyam hai), par pause/
+     * toggle/rukne ki jaanch me buffering ko "ruka
+     * hua" manna jhooth tha: pause ok milta, fir
+     * buffered gaana baj uthta tha.
+     */
+    private fun isActive(controller: MediaController): Boolean =
+        try {
+            controller.playbackState?.state in setOf(
+                PlaybackState.STATE_PLAYING,
+                PlaybackState.STATE_BUFFERING,
+                PlaybackState.STATE_CONNECTING
+            ) && realTitle(controller) != null
+        } catch (ignored: Throwable) {
+            false
+        }
+
     private fun describe(controller: MediaController): String {
         val meta = try {
             controller.metadata
@@ -259,6 +286,9 @@ class MusicControlTool(private val context: Context) : Tool {
                 // Session bajta dikhta hai par asal gaane
                 // ka naam nahi — daawa nahi karenge.
                 "Gaana shuru hua pakka nahi hai: "
+            state == PlaybackState.STATE_BUFFERING ||
+                state == PlaybackState.STATE_CONNECTING ->
+                "Gaana load ho raha hai: "
             else -> "Ruka hua hai: "
         }) + PromptFence.strip(song).take(200) + " ($app me)"
     }
@@ -325,7 +355,7 @@ class MusicControlTool(private val context: Context) : Tool {
                     it.packageName == target.packageName
                 }
             } ?: controller
-            val playing = fresh?.let { isPlaying(it) } ?: false
+            val playing = fresh?.let { isActive(it) } ?: false
             if (!playing) return true
             if (System.currentTimeMillis() >= deadline) {
                 return false
@@ -374,7 +404,7 @@ class MusicControlTool(private val context: Context) : Tool {
 
     private suspend fun control(action: String): String {
         val controller = pick(sessions())
-        val wasPlaying = controller?.let { isPlaying(it) } ?: false
+        val wasPlaying = controller?.let { isActive(it) } ?: false
         if (controller != null) {
             val done = try {
                 transport(action, controller)
@@ -397,7 +427,15 @@ class MusicControlTool(private val context: Context) : Tool {
         }
         return when (action) {
             "pause" -> pauseWithoutSession()
-            else -> startWithoutSession(action)
+            // Session par skip ho chuka ho (transport
+            // ne dabav diya, bas bajna pakka nahi hua)
+            // toh seedhi dobara skip nahi karegi —
+            // ek "next" par do gaane aage ja rahe the.
+            else -> startWithoutSession(
+                action,
+                alreadySkipped = controller != null &&
+                    (action == "next" || action == "previous")
+            )
         }
     }
 
@@ -421,7 +459,7 @@ class MusicControlTool(private val context: Context) : Tool {
                 }
             }
             "pause" -> {
-                if (!isPlaying(controller)) {
+                if (!isActive(controller)) {
                     "Koi gaana baj hi nahi raha, rokne ko " +
                         "kuch hai hi nahi 😊"
                 } else {
@@ -433,7 +471,7 @@ class MusicControlTool(private val context: Context) : Tool {
                     }
                 }
             }
-            "toggle" -> if (isPlaying(controller)) {
+            "toggle" -> if (isActive(controller)) {
                 transport("pause", controller)
             } else {
                 transport("play", controller)
@@ -467,18 +505,24 @@ class MusicControlTool(private val context: Context) : Tool {
      * haalat jaanchi hi nahi ja sakti.
      */
     private fun pauseWithoutSession(): String =
-        "Lark me bajta gaana dikh hi nahi raha, " +
-            "rokne ko kuch pakka hai hi nahi 😊"
+        // Darwaze ka ok isi prefix se banta hai —
+        // pehle yeh line alag thi, ek hi haalat par
+        // kabhi ok:true kabhi ok:false milta tha.
+        "Koi gaana baj hi nahi raha, Lark me bajta " +
+            "gaana dikh hi nahi raha 😊"
 
     /**
      * Bina session play/next/previous: pehle Lark ko
      * jagao, session mile toh wahi se chalao. Fir bhi na
      * baje toh imaandar jawab — jhootha "chala diya" nahi.
      */
-    private suspend fun startWithoutSession(action: String): String {
+    private suspend fun startWithoutSession(
+        action: String,
+        alreadySkipped: Boolean = false
+    ): String {
         val woken = wakeLark()
         if (woken != null && action != "play" &&
-            action != "toggle"
+            action != "toggle" && !alreadySkipped
         ) {
             // Agla/pichhla: pehle badlo, fir seedhi se bajao.
             try {
@@ -850,6 +894,10 @@ class MusicControlTool(private val context: Context) : Tool {
 
     private companion object {
         const val LARK_PACKAGE = "com.dywx.larkplayer"
+
+        // Saare music kaam ek kataar me (tool ki nayi
+        // copy bane toh bhi wahi kataar).
+        val CONTROL_GATE = Mutex()
 
         // Media-browser judai pakad kar rakho, warna
         // session fir so sakta hai.

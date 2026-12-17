@@ -21,6 +21,15 @@ object CrashRecorder {
 
     private const val FILE_NAME = "last-crash.txt"
 
+    // Sambhali hui galti (quota/key/network aadi) ka
+    // andar wala record — yeh crash NAHI hai, isse
+    // "pichli baar band ho gayi thi" wala note kabhi
+    // nahi banta. Pehle har sambhali galti bhi crash
+    // file me jati thi: quota error ke baad app
+    // dobara kholo toh jhootha crash bubble aata tha,
+    // aur asal crash record bhi usi se mit jata tha.
+    private const val ERROR_FILE_NAME = "last-error.txt"
+
     // Dikhayi ja chuki report ka andar wala bhandaar —
     // poori detail yahi rehti hai, chat me kabhi nahi.
     private const val SHOWN_FILE_NAME = "last-crash-shown.txt"
@@ -30,7 +39,14 @@ object CrashRecorder {
             val appContext = context.applicationContext
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-                record(appContext, thread.name, error)
+                // Sirf asal uncaught crash hi crash file
+                // me jata hai — wahi note banata hai.
+                synchronized(LOCK) {
+                    recordLocked(
+                        appContext, thread.name, error,
+                        FILE_NAME, external = true
+                    )
+                }
                 previous?.uncaughtException(thread, error)
             }
         } catch (ignored: Throwable) {
@@ -164,12 +180,19 @@ object CrashRecorder {
         return BoundedRead.takeSafe(s, 500)
     }
 
+    /** Sambhali hui galti ka record — crash note kabhi nahi. */
     fun record(context: Context, where: String, error: Throwable) {
-        synchronized(LOCK) { recordLocked(context, where, error) }
+        synchronized(LOCK) {
+            recordLocked(
+                context, where, error,
+                ERROR_FILE_NAME, external = false
+            )
+        }
     }
 
     private fun recordLocked(
-        context: Context, where: String, error: Throwable
+        context: Context, where: String, error: Throwable,
+        fileName: String, external: Boolean
     ) {
         try {
             val text = buildString {
@@ -191,14 +214,16 @@ object CrashRecorder {
                 }
             }.let { BoundedRead.takeSafe(it, 8000) }
             try {
-                File(context.filesDir, FILE_NAME).writeText(text)
+                File(context.filesDir, fileName).writeText(text)
             } catch (ignored: Throwable) {
             }
-            try {
-                context.getExternalFilesDir(null)?.let { dir ->
-                    File(dir, FILE_NAME).writeText(text)
+            if (external) {
+                try {
+                    context.getExternalFilesDir(null)?.let { dir ->
+                        File(dir, fileName).writeText(text)
+                    }
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
             }
         } catch (ignored: Throwable) {
         }

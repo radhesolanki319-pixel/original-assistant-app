@@ -16699,3 +16699,60 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §338 Do-agent audit jaal band (2026-12-18 raat, 00:03 run)
+
+v187 phone proof pending rehte hue darwaza/relay/music
+aur dimag/error raaston ki do alag agent-jaanch hui,
+mile asal jaal band kiye (design/boli/persona achhuta,
+sirf error-line ek jodi):
+
+- **Relay jawab kho jana band:** jawab seema ab bytes
+  me (900 KB) — pehle akshar gin te the, Hindi jawab
+  relay ke 1 MB byte seema par 400 kha kar kho jata
+  tha, kaam ho chuka hota, Muse 280s latki rehti.
+  sendReply ab sirf 2xx par safal maanta hai, warna
+  retry. Poll seema 512 KB -> 1.4 MB (escape hokar
+  phooli maang atakti thi). Ack seema 10s -> 3s
+  (atka ack kaam der karta tha). Dedup suchi chal
+  raha kaam kabhi nahi bhoolti (evict sirf taiyaar
+  jawab wali entry).
+- **Music takraav band:** saare music kaam ek kataar
+  (Mutex) me — play seedhi ke beech pause aaye toh
+  "baj hi nahi raha" ok ke baad gaana baj jata tha.
+  Buffering/connecting gaana ab pause/toggle/rukne
+  ki jaanch me sakriya maana jata hai ("baj raha
+  hai" ka sakht daawa waisa hi), describe me "load
+  ho raha hai" alag. Ek "next" par dohra skip band
+  (session par skip ho chuka ho toh seedhi dobara
+  skip nahi karti). Bina-session pause ka ok ab
+  waisa hi jaisa session wala.
+- **Jhootha crash bubble band:** sambhali hui galti
+  (quota/key/network) ab alag andar-wali file me
+  jati hai; crash file sirf asal uncaught crash par
+  banti hai. Pehle quota error ke baad app kholo toh
+  "pichli baar band ho gayi thi" jhooth aata tha aur
+  asal crash record bhi mit jata tha.
+- **Dimag jaal:** akeli Gemini key kharab ho toh
+  "quota ruk gaya, login karo" galat ilaaj band —
+  ishara sirf asal quota par. Model is raaste par
+  na mile (404/model_not_found) toh bhi dusra dimag
+  aazmaya jayega, pehle kataar wahi ruk jati thi.
+  Quota/bheed wali angrezi line safal jawab bankar
+  aaye toh Jenna boli me badal jati hai (chhota
+  jawab hi, asal lamba jawab achhuta).
+- **Sticker provider:** akela catch(Exception)/
+  IOException tha, Application se pehle chalta hai —
+  ab catch(Throwable), startup crash jaal band.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, JAVA_OPTS -Xmx3g)
+exit 0, error 0, 1235 class (sirf purani warnings).
+Local commit, push/APK nahi — §337 ke saath agle
+ek-saath build me jayega, v187 proof pehle.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

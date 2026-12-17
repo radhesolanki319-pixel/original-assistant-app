@@ -11,7 +11,6 @@ import android.content.res.AssetFileDescriptor
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 
 /**
  * WhatsApp sticker pack darwaza.
@@ -59,7 +58,7 @@ class StickerContentProvider : ContentProvider() {
                     }
                 )
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             emptyList()
         }
         matcher.addURI(AUTHORITY, "metadata", CODE_METADATA)
@@ -176,7 +175,7 @@ class StickerContentProvider : ContentProvider() {
                 ),
                 0, AssetFileDescriptor.UNKNOWN_LENGTH
             )
-        } catch (e: IOException) {
+        } catch (e: Throwable) {
             null
         }
     }
