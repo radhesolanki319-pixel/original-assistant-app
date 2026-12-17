@@ -160,7 +160,8 @@ object FeedEngine {
     // restart par bhool jata hai, tab pehla refresh
     // phir koshish karega.
     @Volatile
-    private var lastRefreshFailed = false
+    var lastRefreshFailed = false
+        private set
 
     private fun file(context: Context): File =
         File(context.applicationContext.filesDir, "feed.json")
@@ -370,8 +371,15 @@ object FeedEngine {
         } else {
             now - STALE_MS + 30 * 60_000L
         }
-        save(ctx, items, stamp)
-        buildJson(ctx, items, stamp)
+        if (save(ctx, items, stamp)) {
+            buildJson(ctx, items, stamp)
+        } else {
+            // Cache likha hi nahi gaya: taaza stamp ka
+            // daawa jhooth tha, worker retry bhi nahi
+            // karta tha. Purana stamp + fail nishan.
+            lastRefreshFailed = true
+            buildJson(ctx, items, updatedAt)
+        }
     }
 
     /** Peeche 6 ghante wala taaza-karna kaam (WorkManager). */
@@ -734,8 +742,8 @@ object FeedEngine {
         context: Context,
         items: List<JSONObject>,
         updatedAt: Long
-    ) {
-        try {
+    ): Boolean {
+        return try {
             val root = JSONObject()
                 .put("updatedAt", updatedAt)
                 .put("items", JSONArray(items))
@@ -753,8 +761,11 @@ object FeedEngine {
                 !target.exists()
             ) {
                 AtomicWrite.text(target, root.toString())
+            } else {
+                false
             }
         } catch (ignored: Throwable) {
+            false
         }
     }
 
@@ -1041,7 +1052,13 @@ class FeedWorker(
             // kaam hi taaza lana hai. Fail par purana
             // cache waisa hi rehta hai (refreshLocked).
             FeedEngine.refresh(applicationContext, force = true)
-            Result.success()
+            // Cache save fail ho toh retry: pehle safal
+            // maan kar 6 ghante purani khabar rehti thi.
+            if (FeedEngine.lastRefreshFailed) {
+                Result.retry()
+            } else {
+                Result.success()
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {

@@ -713,11 +713,16 @@ private val JS_PRIVATE_HOST = """
     function jennaDestBlocked(dest){
       if (!dest) return false;
       try {
-        var u = new URL(dest, location.href);
+        // <base href> asal manzil badal deta hai —
+        // location.href se resolve karne par dabba
+        // apna host dikhata, POST dusre host jata tha.
+        var u = new URL(dest, document.baseURI);
         if (u.protocol !== 'http:' && u.protocol !== 'https:')
           return true;
+        // Chhoot sirf wahi origin: wahi host dusra
+        // port (127.0.0.1:8643) alag seva hai.
         return jennaPrivateHost(u.hostname) &&
-          u.hostname.toLowerCase() !== location.hostname.toLowerCase();
+          u.origin !== location.origin;
       } catch (e) { return true; }
     }
     function jennaBlockedDest(el){
@@ -799,6 +804,37 @@ class BrowserOpenTool(private val context: Context) : Tool {
                 } else {
                     ""
                 }
+        }
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val detail = approvalSummary(argsJson)
+        val url = validWebUrl(
+            ToolArgs.string(ToolArgs.parse(argsJson), "url")
+        ) ?: return PreparedApproval(dialogDetail = detail)
+        val host = UrlGuard.parseHttp(url)?.host.orEmpty()
+        // Public naam ke peeche local pata (DNS
+        // rebinding): dabbe me LOCAL chetaavni aati hi
+        // nahi thi aur phone ki apni seva khul jati
+        // thi. Naam resolve karke private nikle toh
+        // roko — local chahiye toh seedha local pata
+        // do, dabbe me saaf dikhega.
+        val rebinding = !UrlGuard.isLiteralPrivateHost(host) &&
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                UrlGuard.resolvesToPrivate(host)
+            }
+        return if (rebinding) {
+            PreparedApproval(
+                dialogDetail = detail,
+                abortResult = "NAHI: yeh naam phone ke " +
+                    "andar/ghar ke network ke pate par " +
+                    "jata hai, isliye nahi khola. Local " +
+                    "page chahiye toh seedha local pata do."
+            )
+        } else {
+            PreparedApproval(dialogDetail = detail)
         }
     }
 
@@ -1006,9 +1042,11 @@ private val JS_PIN_HELPERS = """
           .toUpperCase();
       if (!dest) return method ? ('form ' + method) : '';
       try {
-        var u = new URL(dest, location.href);
-        // Sirf host + raasta — query me token ho sakta hai.
-        return (method ? method + ' ' : '') + u.hostname +
+        var u = new URL(dest, document.baseURI);
+        // Sirf host(+port) + raasta — query me token
+        // ho sakta hai. Port chhupane se dabba ek
+        // seva dikhata, kaam dusri par hota tha.
+        return (method ? method + ' ' : '') + u.host +
           u.pathname.slice(0,60);
       } catch (e) { return 'anjaan pata'; }
     }
@@ -1185,6 +1223,7 @@ class BrowserClickTool : Tool {
               var snap = {
                 label: label2, aria: aria,
                 dest: jennaDestRaw(chosen),
+                base: document.baseURI,
                 page: location.origin + location.pathname,
                 // Dabbe me GET dikha kar page beech me
                 // POST kar de, button ka type/name/value
@@ -1315,6 +1354,7 @@ class BrowserClickTool : Tool {
               var aria = jennaClean(el.getAttribute('aria-label') || '');
               if (label !== pin.snap.label || aria !== pin.snap.aria ||
                   jennaDestRaw(el) !== pin.snap.dest ||
+                  document.baseURI !== pin.snap.base ||
                   location.origin + location.pathname !== pin.snap.page ||
                   jennaFormMethod(el) !== pin.snap.method ||
                   jennaFormTarget(el) !== pin.snap.formTarget ||
@@ -1427,6 +1467,7 @@ class BrowserTypeTool : Tool {
                 hint: found.hint,
                 type: (chosen.type || 'text').toLowerCase(),
                 dest: jennaDestRaw(chosen),
+                base: document.baseURI,
                 page: location.origin + location.pathname,
                 method: jennaFormMethod(chosen),
                 formTarget: jennaFormTarget(chosen),
@@ -1558,6 +1599,7 @@ class BrowserTypeTool : Tool {
               if (jennaFieldHint(chosen) !== pin.snap.hint ||
                   (chosen.type || 'text').toLowerCase() !== pin.snap.type ||
                   jennaDestRaw(chosen) !== pin.snap.dest ||
+                  document.baseURI !== pin.snap.base ||
                   location.origin + location.pathname !== pin.snap.page ||
                   jennaFormMethod(chosen) !== pin.snap.method ||
                   jennaFormTarget(chosen) !== pin.snap.formTarget ||

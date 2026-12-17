@@ -17313,3 +17313,61 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §349 Wake race, browser rebinding/base, workspace link, backup imaandari (2026-12-18 raat, 05:03 run)
+
+Do-agent audit (awaaz/feed/automation + backup/file/
+web/browser; design/boli/persona achhuta) ke pakke
+jaal band:
+
+- **Wake mic band ke baad chalu band:** refresh peedhi
+  pakadta hai, stop peedhi badhata hai — service
+  marne ke beech kataar wala refresh mic chalu karke
+  bina foreground service sunta nahi rahega. Stop ke
+  baad ka refresh (service phir uthi) waisa hi chalega.
+- **Browser DNS-rebinding band:** public naam local
+  pate par resolve ho toh browser_open dabbe se pehle
+  rukta hai (LOCAL chetaavni aati hi nahi thi);
+  intercept chhoot sirf seedhe local pate ya asal
+  public resolve wale naam ko. Local chahiye toh
+  seedha local pata, dabbe me saaf.
+- **Browser manzil asal:** click/type dest
+  document.baseURI se resolve (<base href> dabbe ko
+  dhokha nahi dega), dabbe me port bhi, private
+  chhoot sirf wahi origin (wahi host dusra port =
+  dusri seva), baseURI pin me — dabba khula rehte
+  base badle toh purani haan nahi chalegi.
+- **Workspace root link band:** root khud symlink ho
+  toh resolve/linkFile mana — canonical link ke paar
+  ko hi workspace bana kar poori bandish khatam kar
+  deta tha.
+- **Backup imaandari:** chhote zaroori hisse pehle,
+  workspace aakhir me; visited/kul-seema se kata ya
+  khaali backup "adhura" bolta hai — roz-backup use
+  safal maan kar purane achhe backup prune nahi
+  karega. Restore dabba: folder hai par asal suchi
+  nahi (cron/mcp/plugin/skill) toh savdhaan line —
+  zinda hisse mitne ki baat haan se pehle saaf.
+  Rahasya jaal: .jks/.p8/.pfx/.cer, oauth/
+  serviceaccount, camelCase naam (accessToken)
+  backup/enrich dono me band.
+- **Feed/video:** cache save fail ho toh purana stamp
+  + fail nishan, worker retry (taaza ka jhootha
+  daawa band). Video jhalak API 27+ seedha chhota
+  frame, API 26 par 4K se bada bina jhalak — poora
+  8K frame memory me nahi aayega.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, error 0,
+1245 class, sirf purani warnings. git diff --check
+saaf. Local commit, push/APK nahi — §337–§349 agle
+ek-saath build me jayenge, v187 proof pehle.
+Bache jaal (audit se): watchdog wake FGS mic-type,
+NewsStore DNS taale ke andar, periodic work KEEP
+spec purana.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

@@ -230,9 +230,14 @@ object WakeWordEngine {
         try {
             val ctx = context.applicationContext
             appContext = ctx
-            generation++
+            // Peedhi pakdo: baad me stop() aaye toh yeh
+            // kataar wala refresh band ke baad mic chalu
+            // nahi karega (service marne ke baad sunna
+            // chalu reh jata tha).
+            val gen = ++generation
             main.post {
                 try {
+                    if (gen != generation) return@post
                     val settings = AssistantApp.from(ctx).settings
                     if (settings.wakeWordEnabled &&
                         hasMicPermission(ctx)
@@ -250,13 +255,16 @@ object WakeWordEngine {
 
     fun stop() {
         try {
-            // Service band hone par band karo, par beech me
-            // refresh() aa gaya ho (service phir uth gayi)
-            // toh naya chalu engine mat maro.
-            val gen = generation
+            // Peedhi badha do: pehle kataar me pada
+            // refresh ab purana hai, band ke baad mic
+            // chalu nahi karega. Stop ke BAAD aaya
+            // refresh nayi peedhi ka hai — woh chalega
+            // (service phir uthi ho toh naya engine
+            // nahi marega, kataar kram se chalti hai).
+            generation++
             main.post {
                 try {
-                    if (gen == generation) stopLocked()
+                    stopLocked()
                 } catch (ignored: Throwable) {
                 }
             }

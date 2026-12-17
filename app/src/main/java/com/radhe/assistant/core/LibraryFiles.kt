@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -562,10 +563,37 @@ object LibraryFiles {
             } else {
                 0L
             }
-            frame = retriever.getFrameAtTime(
-                frameUs,
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-            )
+            // Poora 4K/8K frame pehle memory me aata
+            // tha, phir chhota hota tha — kam-RAM phone
+            // par jhalak hi process gira sakti thi.
+            // API 27+ seedha chhota frame; API 26 par
+            // hadd-bada video jhalak bina rahega.
+            frame = if (Build.VERSION.SDK_INT >= 27) {
+                retriever.getScaledFrameAtTime(
+                    frameUs,
+                    MediaMetadataRetriever
+                        .OPTION_CLOSEST_SYNC,
+                    dim, dim
+                )
+            } else {
+                val vw = retriever.extractMetadata(
+                    MediaMetadataRetriever
+                        .METADATA_KEY_VIDEO_WIDTH
+                )?.toLongOrNull() ?: 0L
+                val vh = retriever.extractMetadata(
+                    MediaMetadataRetriever
+                        .METADATA_KEY_VIDEO_HEIGHT
+                )?.toLongOrNull() ?: 0L
+                if (vw * vh > 3840L * 2160L) {
+                    null
+                } else {
+                    retriever.getFrameAtTime(
+                        frameUs,
+                        MediaMetadataRetriever
+                            .OPTION_CLOSEST_SYNC
+                    )
+                }
+            }
             var thumb = ""
             if (frame != null) {
                 val rotation = retriever.extractMetadata(

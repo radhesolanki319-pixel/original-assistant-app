@@ -60,6 +60,27 @@ object UrlGuard {
         true
     }
 
+    /**
+     * Naam asal me local pate par resolve hota hai kya.
+     * Resolve fail = false (anjaan ko private kehna
+     * browser_open jaise user-chune raaste ko offline
+     * me band kar deta); judav par asal jaanch phir
+     * hoti hai. DNS-rebinding wala naam (public naam,
+     * local pata) yahi pakadta hai.
+     */
+    fun resolvesToPrivate(host: String): Boolean = try {
+        val lower = host.lowercase(Locale.US).trimEnd('.')
+            .removeSurrounding("[", "]")
+        if (isLiteralPrivateHost(lower)) {
+            true
+        } else {
+            InetAddress.getAllByName(lower)
+                .any { isPrivateAddress(it) }
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
     fun isPrivateAddress(address: InetAddress): Boolean {
         if (address.isLoopbackAddress || address.isSiteLocalAddress ||
             address.isLinkLocalAddress || address.isAnyLocalAddress ||

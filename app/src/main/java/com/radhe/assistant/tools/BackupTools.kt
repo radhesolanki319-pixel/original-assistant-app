@@ -80,10 +80,15 @@ import kotlinx.serialization.json.contentOrNull
 // nahi the — restore par woh data chup-chaap kho jata tha.
 // MCP token tijori me hai, suchi (naam+pata) me nahi; restore
 // ke baad token dobara dalna pad sakta hai.
+// Chhote zaroori hisse pehle, bada workspace aakhir
+// me: visited/aakar seema lage toh cron/goals/mcp
+// pehle hi aa chuke hon, workspace ki bheed unhe
+// kha na jaye.
 private val BACKUP_ITEMS = listOf(
-    "memory", "skills", "workspace", "goals.json",
-    "kanban.json", "learnings.json", "cron", "plugins",
-    "jenna-todo.json", "usage.json", "mcp", "checkpoints"
+    "memory", "goals.json", "kanban.json",
+    "learnings.json", "cron", "jenna-todo.json",
+    "usage.json", "mcp", "checkpoints", "skills",
+    "plugins", "workspace"
 )
 
 // Yeh hisse ek file hain, baaki folder. Restore me aakar
@@ -104,7 +109,11 @@ private const val MAX_VISITED = 20_000
 private const val MAX_SEEN_ENTRIES = 10_000
 
 private fun secretLike(name: String): Boolean {
-    val lower = name.lowercase()
+    // CamelCase seema todo: accessToken/clientSecret
+    // shabd-jaal se nikal jate the.
+    val lower = name
+        .replace(Regex("([a-z0-9])([A-Z])"), "$1-$2")
+        .lowercase()
     // Checkpoint copy ke naam me asal raasta chipa hota hai
     // ("123-4567-0-.env", "...-token.txt") — sirf shuru/aakhir
     // dekhne se woh rahasya backup me chala jata tha. Ab
@@ -117,13 +126,18 @@ private fun secretLike(name: String): Boolean {
         "(^|[-_.])(env|secret|secrets|credential|credentials|" +
             "password|passwd|token|apikey|api_key|private_key|" +
             "privatekey|keystore|ssh|gnupg|netrc|npmrc|auth|" +
-            "cookie|cookies|bearer|jwt|" +
+            "cookie|cookies|bearer|jwt|oauth|" +
+            "serviceaccount|service-account|" +
             "id_rsa|id_ed25519|id_ecdsa|id_dsa|key)([-_.]|$)"
     )
     return word.containsMatchIn(lower) ||
         lower.endsWith(".key") || lower.endsWith(".pem") ||
         lower.endsWith(".p12") || lower.endsWith(".keystore") ||
-        lower.endsWith(".ppk") || lower.endsWith(".kdbx")
+        lower.endsWith(".ppk") || lower.endsWith(".kdbx") ||
+        // Signing keystore / Apple key: aam naam
+        // (app.jks, signing.p8) pehle nikal jate the.
+        lower.endsWith(".jks") || lower.endsWith(".p8") ||
+        lower.endsWith(".pfx") || lower.endsWith(".cer")
 }
 
 private const val BACKUP_DIR_REFUSAL =
@@ -708,6 +722,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                 val staging = File(context.filesDir, "backup-staging")
                 var files = 0
                 var skipped = 0
+                var capSkipped = 0
                 var total = 0L
                 try {
                     deleteTreeNoFollow(staging)
@@ -748,6 +763,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                             jobContext.ensureActive()
                             if (++visited > MAX_VISITED) {
                                 skipped++
+                                capSkipped++
                                 break
                             }
                             if (!file.isFile) continue
@@ -819,6 +835,14 @@ class BackupCreateTool(private val context: Context) : Tool {
                                 total + declared > MAX_BACKUP_BYTES
                             ) {
                                 skipped++
+                                // Kul-seema lagi = baad ke
+                                // hisse bhi kate honge;
+                                // akeli badi file alag hai.
+                                if (declared <=
+                                    MAX_ENTRY_BYTES
+                                ) {
+                                    capSkipped++
+                                }
                                 continue
                             }
                             val dest = File(staging, rel)
@@ -1070,7 +1094,16 @@ class BackupCreateTool(private val context: Context) : Tool {
                         "; " + parts.joinToString(", ") + "."
                     }
                 }
-                "Backup ban gaya: backups/${target.name} " +
+                // Seema se kata/khaali backup safal nahi:
+                // roz-backup use safal maan kar purane
+                // achhe backup prune kar deta tha.
+                (if (capSkipped > 0 || files == 0) {
+                    "Backup adhura bana: backups/" +
+                        "${target.name} "
+                } else {
+                    "Backup ban gaya: backups/" +
+                        "${target.name} "
+                }) +
                     "($files file, ${target.length() / 1024} KB" +
                     if (skipped > 0) {
                         ", $skipped file chhodi gayi " +
@@ -1305,6 +1338,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
         }
         val plugins = sortedSetOf<String>()
         val skills = sortedSetOf<String>()
+        val presentTops = HashSet<String>()
         var cronJobs: List<String>? = null
         var mcpServers: List<String>? = null
         java.util.zip.ZipFile(zipFile).use { zip ->
@@ -1346,6 +1380,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 // dabbe me uska cron/MCP/skill dikhana
                 // jhoothi anumati hoti.
                 if (entry.size > MAX_ENTRY_BYTES) continue
+                presentTops.add(top)
                 val parts = clean.split('/')
                 when {
                     parts.size >= 3 && parts[0] == "plugins" &&
@@ -1404,6 +1439,32 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     .joinToString(", ")}" +
                     if (skills.size > 5) ", …" else "" +
                     ") — yeh agent ka vyavhaar badalti hain."
+            )
+        }
+        // Folder hai par asal file nahi: restore woh
+        // hissa poora badal dega — zinda cron/MCP/
+        // plugin/skill mit sakte hain. Dabbe me
+        // "nahi hai" bolna jhoothi anumati thi.
+        val wiped = mutableListOf<String>()
+        if ("cron" in presentTops && cronJobs == null) {
+            wiped.add("samay wale kaam")
+        }
+        if ("mcp" in presentTops && mcpServers == null) {
+            wiped.add("MCP server")
+        }
+        if ("plugins" in presentTops && plugins.isEmpty()) {
+            wiped.add("plugin")
+        }
+        if ("skills" in presentTops && skills.isEmpty()) {
+            wiped.add("skills")
+        }
+        if (wiped.isNotEmpty()) {
+            lines.add(
+                "Savdhaan: backup me " +
+                    wiped.joinToString(", ") +
+                    " ka folder hai par asal suchi nahi — " +
+                    "restore par abhi wale woh hisse mit " +
+                    "sakte hain."
             )
         }
         return if (lines.isEmpty()) {

@@ -229,14 +229,26 @@ class BrowserActivity : Activity() {
                                 BrowserBridge.currentUrl
                             )?.host?.lowercase()
                                 ?.trimEnd('.').orEmpty()
-                            if (host.isEmpty() ||
-                                (host == BrowserBridge
+                            // Chhoot sirf us host ko jo
+                            // dabbe me dikha tha: seedha
+                            // local pata, ya public naam jo
+                            // asal me public resolve ho.
+                            // Public naam ke peeche local
+                            // pata (rebinding) chhoot nahi
+                            // payega — dabbe me LOCAL
+                            // chetaavni aayi hi nahi thi.
+                            val exempt = host.isNotEmpty() &&
+                                ((host == BrowserBridge
                                     .approvedHost &&
                                     pageHost == host) ||
-                                (request.isForMainFrame &&
-                                    host == BrowserBridge
-                                        .pendingHost)
-                            ) {
+                                    (request.isForMainFrame &&
+                                        host == BrowserBridge
+                                            .pendingHost)) &&
+                                (UrlGuard
+                                    .isLiteralPrivateHost(host) ||
+                                    !UrlGuard
+                                        .resolvesToPrivate(host))
+                            if (host.isEmpty() || exempt) {
                                 return null
                             }
                             // Map seema-band: page hazaaron alag

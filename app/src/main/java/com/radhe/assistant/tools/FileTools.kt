@@ -24,7 +24,13 @@ class Workspace(private val context: Context) {
     val root: File by lazy {
         File(context.filesDir, "workspace").apply {
             try {
-                if (!exists()) mkdirs()
+                // Root khud link ho toh mkdirs/canonical
+                // link ke paar ko hi workspace bana deta
+                // tha — poori bandish khatam. Link par
+                // kuch mat banao; resolve() mana dega.
+                if (!exists() && !StoreGuard.isSymlink(this)) {
+                    mkdirs()
+                }
             } catch (ignored: Throwable) {
             }
         }
@@ -32,6 +38,8 @@ class Workspace(private val context: Context) {
 
     /** Raasta workspace ke andar band karke do; bahar jaye toh null. */
     fun resolve(path: String): File? {
+        // Root link = bandish ka aadhar hi bahar hai.
+        if (StoreGuard.isSymlink(root)) return null
         val clean = path.trim().trimStart('/')
         if (clean.isEmpty()) return root
         return try {
@@ -521,6 +529,9 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
         val clean = path.trim().trimStart('/')
         if (clean.isEmpty()) return null
         return try {
+            if (StoreGuard.isSymlink(workspace.root)) {
+                return null
+            }
             val raw = File(workspace.root, clean)
             val parent = raw.parentFile ?: return null
             val rootPath = workspace.root.canonicalPath

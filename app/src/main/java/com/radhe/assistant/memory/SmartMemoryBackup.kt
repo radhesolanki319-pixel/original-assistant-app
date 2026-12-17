@@ -1235,7 +1235,9 @@ object SmartMemoryBackup {
         if (name.endsWith(".key") || name.endsWith(".pem") ||
             name.endsWith(".p12") ||
             name.endsWith(".keystore") ||
-            name.endsWith(".ppk")
+            name.endsWith(".ppk") || name.endsWith(".kdbx") ||
+            name.endsWith(".jks") || name.endsWith(".p8") ||
+            name.endsWith(".pfx")
         ) {
             return true
         }
@@ -1253,6 +1255,7 @@ object SmartMemoryBackup {
             "private_key", "id_rsa", "id_ed25519",
             "id_ecdsa", "id_dsa", "keystore",
             "service-account", "service_account",
+            "serviceaccount", "oauth",
             "auth.", "cookie", "session."
         ).any { it in lower }
     }
