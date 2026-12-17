@@ -285,7 +285,20 @@ object MuseRelayClient {
         // shuru hi mat karo — warna Muse ko "fail"
         // milne ke baad bhi side-effect ho jata tha aur
         // retry par kaam do baar hota tha.
-        val expiresAt = request.optLong("expiresAt", 0L)
+        // Relay serverNow bhejta hai: bacha TTL phone
+        // ki ghadi par lagao — phone/server ghadi ka
+        // farak seedhi ko expiry ke paar nahi le
+        // jayega. Purana relay ho toh expiresAt seedha.
+        val rawExpiresAt = request.optLong("expiresAt", 0L)
+        val serverNow = request.optLong("serverNow", 0L)
+        val expiresAt = if (rawExpiresAt > 0L &&
+            serverNow > 0L
+        ) {
+            System.currentTimeMillis() +
+                (rawExpiresAt - serverNow)
+        } else {
+            rawExpiresAt
+        }
         val (code, json) = if (
             expiresAt > 0 &&
             System.currentTimeMillis() > expiresAt

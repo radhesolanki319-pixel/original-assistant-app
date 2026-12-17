@@ -144,6 +144,35 @@ object SmartMemoryBackup {
     var lastDriveBuildWarning: String? = null
         private set
 
+    /** Ek build me chhuti fileon ki ginati.
+     *  skipped = asal adhura (badi/padhai-fail/
+     *  seema), secretSkipped = jaan-bujh kar
+     *  chhodi rahasya file (adhura nahi). Pehle
+     *  har chhut chup thi — 50 file chhuti hon
+     *  toh bhi status "Synced" poora lagta tha. */
+    private class BuildStats {
+        var skipped = 0
+        var secretSkipped = 0
+        var limitHit = false
+    }
+
+    /** Enrich ka asal natija — pehle Unit tha aur
+     *  bulane wala hamesha "chat/settings judi,
+     *  Download copy rakhi" daawa karta tha, andar
+     *  fail ho tab bhi. */
+    class EnrichResult(
+        val ok: Boolean,
+        val added: Int,
+        val secretRemoved: Int,
+        val skippedMemory: Int,
+        val chatInZip: Boolean,
+        val settingsInZip: Boolean,
+        val chatTruncated: Boolean,
+        val mirrorOk: Boolean,
+        val driveOk: Boolean,
+        val problem: String?
+    )
+
     // SettingsStore in key ko Boolean padhta hai —
     // restore se galat type ghus jaye toh getBoolean
     // ClassCastException deta hai (power_on_ wala
@@ -374,27 +403,24 @@ object SmartMemoryBackup {
         // bade backup ki imaandar seema waisi hi).
         var snapshot: DriveSnapshot? = null
         var rawChat: RawChat? = null
+        var stats = BuildStats()
         try {
             withAllStoreLocks(context) {
                 snapshot = captureSnapshotLocked(
-                    context, filesDir, filesDirCanonical
+                    context, filesDir, filesDirCanonical,
+                    stats
                 )
                 rawChat = captureChatSnapshot(context)
             }
         } catch (ignored: SnapshotTooBig) {
             snapshot = null
+            // Tasveer aadhi ginati seedhe raaste par
+            // dohra na jude — taazi ginati.
+            stats = BuildStats()
         }
         val chat = buildChatExport(
             rawChat ?: captureChatSnapshot(context)
         )
-        if (chat.truncated) {
-            // Adhura chat poora backup bankar status
-            // me sach bole — pehle kataav sirf zip ke
-            // andar ke flag me chhupa rehta tha.
-            lastDriveBuildWarning =
-                "chat ka kuch hissa seema ki wajah se " +
-                    "backup me nahi aaya"
-        }
         val snap = snapshot
         // Kharab local store achhe cloud backup ko
         // kabhi nahi kuchlega: tasveer me aayi har
@@ -450,16 +476,23 @@ object SmartMemoryBackup {
                         addTree(
                             zip, seen, root, item, buffer,
                             0, filesDirCanonical,
-                            visitedDirs
+                            visitedDirs, stats
                         )
                     }
                 }
             }
-            addBytesIfMissing(
-                zip, seen, "settings_safe.json",
-                snap?.settingsBytes
-                    ?: exportSafeSettingsJson(context)
-            )
+            val settingsBytes = snap?.settingsBytes
+                ?: exportSafeSettingsJson(context)
+            if (settingsBytes != null) {
+                addBytesIfMissing(
+                    zip, seen, "settings_safe.json",
+                    settingsBytes
+                )
+            } else {
+                // Khaali "{}" settings entry pehle
+                // chup-chaap ban jati thi.
+                stats.skipped++
+            }
             addBytesIfMissing(
                 zip, seen, "CHAT_TIMELINE_READABLE.txt",
                 chat.timeline.toByteArray(Charsets.UTF_8)
@@ -486,6 +519,28 @@ object SmartMemoryBackup {
                 tmp.delete()
             }
         }
+        // Adhura sach status me: chat kataav +
+        // chhuti file ginati. Rahasya chhut adhura
+        // nahi hai, woh ginati me nahi aati.
+        val warnings = ArrayList<String>()
+        if (chat.truncated) {
+            warnings.add(
+                "chat ka kuch hissa seema ki wajah se " +
+                    "backup me nahi aaya"
+            )
+        }
+        if (stats.skipped > 0) {
+            warnings.add(
+                stats.skipped.toString() +
+                    " file seema/padhai ki wajah se " +
+                    "backup me nahi aayi"
+            )
+        }
+        lastDriveBuildWarning = if (warnings.isEmpty()) {
+            null
+        } else {
+            warnings.joinToString("; ")
+        }
         mirrorToDownloads(
             context, "Jenna-Latest-Backup.zip",
             "application/zip"
@@ -511,7 +566,7 @@ object SmartMemoryBackup {
     private class DriveSnapshot(
         val entries: List<Pair<String, ByteArray>>,
         val seen: HashSet<String>,
-        val settingsBytes: ByteArray
+        val settingsBytes: ByteArray?
     )
 
     /**
@@ -535,7 +590,8 @@ object SmartMemoryBackup {
     private fun captureSnapshotLocked(
         context: Context,
         filesDir: File,
-        filesDirCanonical: File
+        filesDirCanonical: File,
+        stats: BuildStats
     ): DriveSnapshot {
         val entries = ArrayList<Pair<String, ByteArray>>()
         val seen = HashSet<String>()
@@ -546,7 +602,7 @@ object SmartMemoryBackup {
             if (!root.exists()) continue
             walkSnapshotTree(
                 root, item, 0, filesDirCanonical,
-                visitedDirs, seen
+                visitedDirs, seen, stats
             ) { rel, file ->
                 // Seema pehle ghoshit aakar se,
                 // phir asal padhai par bhi —
@@ -569,6 +625,8 @@ object SmartMemoryBackup {
                 if (bytes != null) {
                     totalBytes += bytes.size
                     entries.add(rel to bytes)
+                } else {
+                    stats.skipped++
                 }
             }
         }
@@ -656,17 +714,32 @@ object SmartMemoryBackup {
      * JennaBackups me mirror karo. BackupCreateTool
      * backup banne ke baad bulata hai (v174 andaaz).
      */
-    fun enrichAndMirrorFromFile(file: File) {
+    fun enrichAndMirrorFromFile(file: File): EnrichResult? =
         try {
-            val app = getCurrentApplication() ?: return
-            enrichAndMirrorBackup(app, file)
+            val app = getCurrentApplication()
+            if (app == null) {
+                null
+            } else {
+                enrichAndMirrorBackup(app, file)
+            }
         } catch (ignored: Throwable) {
+            null
         }
-    }
 
-    fun enrichAndMirrorBackup(context: Context, zipFile: File) {
+    fun enrichAndMirrorBackup(
+        context: Context, zipFile: File
+    ): EnrichResult {
+        var secretRemoved = 0
+        var skippedMemory = 0
+        var settingsSkipped = false
         try {
-            if (!zipFile.isFile) return
+            if (!zipFile.isFile) {
+                return EnrichResult(
+                    false, 0, 0, 0, false, false,
+                    false, false, false,
+                    "backup file nahi mili"
+                )
+            }
             // Pehle zip me kya hai, bina kisi taale ke:
             // jo entry pehle se hai woh padhi hi nahi
             // jayegi (sirf ghayab entry jodna hai), isliye
@@ -682,6 +755,7 @@ object SmartMemoryBackup {
                         existing.add(entry.name)
                         if (isSecretRelPath(entry.name)) {
                             hasSecretEntry = true
+                            secretRemoved++
                         }
                         entry = zip.nextEntry
                     }
@@ -714,24 +788,46 @@ object SmartMemoryBackup {
                 // scrub/mirror/Drive sab bahar hai.
                 MemoryFiles(context).locked {
                     if (needMemory) {
-                        readMemoryFileBytes(
+                        val bytes = readMemoryFileBytes(
                             context, "MEMORY.md"
-                        )?.let { bytes ->
+                        )
+                        if (bytes != null) {
                             wanted["memory/MEMORY.md"] =
                                 bytes
+                        } else if (File(
+                                context.filesDir,
+                                "memory/MEMORY.md"
+                            ).exists()
+                        ) {
+                            // File hai par padhi nahi
+                            // gayi — chhut ginati me.
+                            skippedMemory++
                         }
                     }
                     if (needUser) {
-                        readMemoryFileBytes(
+                        val bytes = readMemoryFileBytes(
                             context, "USER.md"
-                        )?.let { bytes ->
+                        )
+                        if (bytes != null) {
                             wanted["memory/USER.md"] =
                                 bytes
+                        } else if (File(
+                                context.filesDir,
+                                "memory/USER.md"
+                            ).exists()
+                        ) {
+                            skippedMemory++
                         }
                     }
                     if (needSettings) {
-                        wanted["settings_safe.json"] =
+                        val settings =
                             exportSafeSettingsJson(context)
+                        if (settings != null) {
+                            wanted["settings_safe.json"] =
+                                settings
+                        } else {
+                            settingsSkipped = true
+                        }
                     }
                     // Chat ki kachchi katarein bhi isi
                     // taale ke andar (buildDriveBackupZip
@@ -757,12 +853,11 @@ object SmartMemoryBackup {
             val chat = buildChatExport(
                 rawChat ?: captureChatSnapshot(context)
             )
-            lastDriveBuildWarning = if (chat.truncated) {
-                "chat ka kuch hissa seema ki wajah se " +
-                    "backup me nahi aaya"
-            } else {
-                null
-            }
+            // lastDriveBuildWarning yaha NAHI lagta:
+            // woh Drive build ki khabar hai, enrich
+            // use badal kar manual/auto sync ke
+            // status me galat "adhura" ghusa deta
+            // tha. Kataav EnrichResult me jata hai.
             wanted["CHAT_TIMELINE_READABLE.txt"] =
                 chat.timeline.toByteArray(Charsets.UTF_8)
             wanted["workspace/exports/sessions_full_backup.json"] =
@@ -829,7 +924,16 @@ object SmartMemoryBackup {
                     }
                 if (overLimit) {
                     tmp.delete()
-                    return
+                    return EnrichResult(
+                        false, 0, 0, skippedMemory,
+                        "workspace/exports/" +
+                            "sessions_full_backup.json" in
+                            existing,
+                        "settings_safe.json" in existing,
+                        chat.truncated, false, false,
+                        "backup bahut bada hai, chat/" +
+                            "settings nahi jud paye"
+                    )
                 }
                 val bak = File(
                     zipFile.parentFile, zipFile.name + ".bak"
@@ -840,14 +944,26 @@ object SmartMemoryBackup {
                 ) {
                     bak.delete()
                 } else {
-                    // Kuch atke toh asal zip waisa hi rakho.
+                    // Kuch atke toh asal zip waisa hi
+                    // rakho — aur mirror/Drive par
+                    // NAHI bhejo: rahasya entry usi
+                    // purani zip me ho sakti hai.
                     if (!zipFile.exists() && bak.exists()) {
                         bak.renameTo(zipFile)
                     }
                     tmp.delete()
+                    return EnrichResult(
+                        false, 0, 0, skippedMemory,
+                        "workspace/exports/" +
+                            "sessions_full_backup.json" in
+                            existing,
+                        "settings_safe.json" in existing,
+                        chat.truncated, false, false,
+                        "backup file badli nahi ja saki"
+                    )
                 }
             }
-            mirrorToDownloads(
+            val mirrorOk = mirrorToDownloads(
                 context, "Jenna-Latest-Backup.zip",
                 "application/zip"
             ) { out ->
@@ -864,11 +980,37 @@ object SmartMemoryBackup {
             // Drive juda ho toh wahi zip wahan bhi
             // chadhe (account/message/restore-check
             // wali shartein DriveSyncManager dekhta
-            // hai).
-            DriveSyncManager.syncBackupIfReady(
-                context, zipFile, chat.messageCount
+            // hai). Natija khabar me jayega — pehle
+            // phenk diya jata tha.
+            val driveOk = DriveSyncManager
+                .syncBackupIfReady(
+                    context, zipFile, chat.messageCount
+                )
+            return EnrichResult(
+                true,
+                missing.size,
+                if (hasSecretEntry) secretRemoved else 0,
+                skippedMemory +
+                    if (settingsSkipped) 1 else 0,
+                true,
+                "settings_safe.json" in existing ||
+                    "settings_safe.json" in missing,
+                // Kataav tabhi khabar jab kata hua
+                // chat asal me zip me gaya ho.
+                chat.truncated &&
+                    "workspace/exports/" +
+                        "sessions_full_backup.json" in
+                        missing,
+                mirrorOk,
+                driveOk,
+                null
             )
         } catch (ignored: Throwable) {
+            return EnrichResult(
+                false, 0, 0, skippedMemory, false,
+                false, false, false, false,
+                "chat/settings jodne wala kadam fail hua"
+            )
         }
     }
 
@@ -921,21 +1063,32 @@ object SmartMemoryBackup {
         buffer: ByteArray,
         depth: Int,
         filesDirCanonical: File,
-        visitedDirs: MutableSet<String>
+        visitedDirs: MutableSet<String>,
+        stats: BuildStats
     ) {
         walkSnapshotTree(
             file, rel, depth, filesDirCanonical,
-            visitedDirs, seen
+            visitedDirs, seen, stats
         ) { entryRel, entryFile ->
-            zip.putNextEntry(ZipEntry(entryRel))
-            entryFile.inputStream().buffered().use { input ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    zip.write(buffer, 0, read)
-                }
+            // Pehle bytes, phir entry: padhai beech
+            // me fail ho toh kati entry zip me reh
+            // jati thi aur backup "Synced" poora
+            // lagta tha. Fail = file chhuti, ginati
+            // me sach.
+            val bytes = try {
+                readFileBounded(
+                    entryFile, MAX_TREE_FILE_BYTES
+                )
+            } catch (ignored: SnapshotTooBig) {
+                null
             }
-            zip.closeEntry()
+            if (bytes == null) {
+                stats.skipped++
+            } else {
+                zip.putNextEntry(ZipEntry(entryRel))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
         }
     }
 
@@ -957,10 +1110,19 @@ object SmartMemoryBackup {
         filesDirCanonical: File,
         visitedDirs: MutableSet<String>,
         seen: MutableSet<String>,
+        stats: BuildStats,
         onFile: (String, File) -> Unit
     ) {
         try {
-            if (depth > 8 || seen.size > MAX_TREE_FILES) return
+            if (depth > 8 || seen.size > MAX_TREE_FILES) {
+                // Seema ek hi baar ginati me — har
+                // bacha raasta alag chhut nahi hai.
+                if (!stats.limitHit) {
+                    stats.limitHit = true
+                    stats.skipped++
+                }
+                return
+            }
             // Link (symlink) ke paar ki file zip me nahi
             // jayegi — workspace ke andar masoom naam ka
             // link shared_prefs/databases ki taraf ho
@@ -973,6 +1135,7 @@ object SmartMemoryBackup {
                     filesDirCanonical.path + File.separator
                 )
             ) {
+                stats.secretSkipped++
                 return
             }
             if (file.isDirectory) {
@@ -998,18 +1161,26 @@ object SmartMemoryBackup {
                 if (!visitedDirs.add(canonical.path)) {
                     return
                 }
-                file.listFiles()?.sortedBy { it.name }
-                    ?.forEach { child ->
+                val children = file.listFiles()
+                if (children == null) {
+                    stats.skipped++
+                    return
+                }
+                children.sortedBy { it.name }
+                    .forEach { child ->
                         walkSnapshotTree(
                             child, rel + "/" + child.name,
                             depth + 1, filesDirCanonical,
-                            visitedDirs, seen, onFile
+                            visitedDirs, seen, stats, onFile
                         )
                     }
                 return
             }
             if (!file.isFile) return
-            if (isSecretRelPath(rel)) return
+            if (isSecretRelPath(rel)) {
+                stats.secretSkipped++
+                return
+            }
             // Masoom naam ka symlink asal me chaabi
             // wali file ki taraf ho toh asal raaste ka
             // naam bhi jaancho — sirf dikhai dene wala
@@ -1018,13 +1189,20 @@ object SmartMemoryBackup {
                 .removePrefix(
                     filesDirCanonical.path + File.separator
                 ).replace(File.separatorChar, '/')
-            if (isSecretRelPath(canonicalRel)) return
-            if (file.length() > MAX_TREE_FILE_BYTES) return
+            if (isSecretRelPath(canonicalRel)) {
+                stats.secretSkipped++
+                return
+            }
+            if (file.length() > MAX_TREE_FILE_BYTES) {
+                stats.skipped++
+                return
+            }
             if (!seen.add(rel)) return
             onFile(rel, file)
         } catch (tooBig: SnapshotTooBig) {
             throw tooBig
         } catch (ignored: Throwable) {
+            stats.skipped++
         }
     }
 
@@ -1034,13 +1212,14 @@ object SmartMemoryBackup {
         name: String,
         bytes: ByteArray
     ) {
-        try {
-            if (!seen.add(name)) return
-            zip.putNextEntry(ZipEntry(name))
-            zip.write(bytes)
-            zip.closeEntry()
-        } catch (ignored: Throwable) {
-        }
+        // Likhai fail chup-chaap nigalna kati/gayab
+        // entry ko "poora backup" bana deta tha —
+        // galti upar jayegi, build fail hoga, purana
+        // cloud backup achhuta rahega.
+        if (!seen.add(name)) return
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(bytes)
+        zip.closeEntry()
     }
 
     private fun isSecretRelPath(rel: String): Boolean {
@@ -1136,7 +1315,7 @@ object SmartMemoryBackup {
 
     private fun exportSafeSettingsJson(
         context: Context
-    ): ByteArray = try {
+    ): ByteArray? = try {
         val prefs = context.applicationContext
             .getSharedPreferences(
                 "assistant_settings", Context.MODE_PRIVATE
@@ -1161,7 +1340,10 @@ object SmartMemoryBackup {
         out.put("prefs", prefJson)
         out.toString(2).toByteArray(Charsets.UTF_8)
     } catch (ignored: Throwable) {
-        "{}".toByteArray(Charsets.UTF_8)
+        // Khaali "{}" entry settings-backup ka
+        // jhooth tha — null, bulane wala ginati/
+        // khabar me sach bolega.
+        null
     }
 
     private fun applySafeSettingsJson(
@@ -2733,9 +2915,9 @@ object SmartMemoryBackup {
         name: String,
         mimeType: String,
         write: (OutputStream) -> Unit
-    ) {
-        try {
-            if (Build.VERSION.SDK_INT < 29) return
+    ): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT < 29) return false
             val resolver = context.contentResolver
             val relativePath =
                 Environment.DIRECTORY_DOWNLOADS +
@@ -2758,12 +2940,14 @@ object SmartMemoryBackup {
                 resolver.insert(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     values
-                ) ?: return
+                ) ?: return false
             }
-            resolver.openOutputStream(uri, "wt")?.use { out ->
-                write(out)
-            }
+            val stream = resolver
+                .openOutputStream(uri, "wt") ?: return false
+            stream.use { out -> write(out) }
+            true
         } catch (ignored: Throwable) {
+            false
         }
     }
 

@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.os.SystemClock
 import android.os.Environment
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.accessibility.ScreenControlService
@@ -701,7 +702,19 @@ object MuseDoorServer {
             return JSONObject().put("ok", false)
                 .put("error", "Music ka yeh kaam samajh nahi aaya.")
         }
-        val result = try {
+        val budget = musicBudgetMs(deadlineMs)
+        // Tool ko monotonic antim ghadi do — seedhi
+        // har kadam se pehle wahi jaanchegi, kataar
+        // ka intezaar bhi usi me gina jayega.
+        val tool = MusicControlTool(
+            context,
+            SystemClock.elapsedRealtime() + budget
+        )
+        val result = if (budget <= 0L) {
+            "Samay khatam ho gaya, gaana wala kaam " +
+                "poora nahi hua. Phir bolo toh dobara " +
+                "koshish karungi."
+        } else try {
             runBlocking {
                 // Band haalat wali play seedhi (jagana +
                 // session/notification/search/accessibility
@@ -711,8 +724,8 @@ object MuseDoorServer {
                 // nahi deti thi. 75s poori seedhi ko jagah
                 // deta hai; safalta pehle mile toh jawab
                 // pehle hi aa jata hai.
-                withTimeoutOrNull(musicBudgetMs(deadlineMs)) {
-                    MusicControlTool(context).run(
+                withTimeoutOrNull(budget) {
+                    tool.run(
                         JSONObject().put("action", action).toString()
                     )
                 } ?: "Music ka jawab samay par nahi aaya."
@@ -726,12 +739,17 @@ object MuseDoorServer {
         val out = JSONObject().put("ok", ok)
             .put("result", result)
         if (!ok) out.put("error", result)
-        if (result ==
-            "Music ka jawab samay par nahi aaya."
+        if ((result ==
+                "Music ka jawab samay par nahi aaya." ||
+                result.startsWith("Samay khatam")) &&
+            tool.firedSideEffect
         ) {
-            // Seedhi ka kadam fire ho chuka ho sakta
-            // hai aur asar der se aa sakta hai — blind
-            // retry toggle ulta / next dohra karega.
+            // Seedhi ka kadam fire ho chuka hai aur
+            // asar der se aa sakta hai — blind retry
+            // toggle ulta / next dohra karega. Kuch
+            // fire hi na hua ho (kataar me samay
+            // khatam) toh retry surakshit hai, jhootha
+            // outcome_unknown nahi lagega.
             out.put("outcome_unknown", true)
         }
         return out

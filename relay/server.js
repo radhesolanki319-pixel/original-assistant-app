@@ -217,6 +217,7 @@ function pump(room) {
     // wali maang dispatch se pehle chhod de, warna
     // Muse ko "fail" milne ke baad bhi kaam ho jata tha.
     expiresAt: item.expiresAt,
+    serverNow: Date.now(),
   });
 }
 

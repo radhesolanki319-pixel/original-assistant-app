@@ -995,33 +995,89 @@ class BackupCreateTool(private val context: Context) : Tool {
                 // bolta tha. Ab fail par bhi asal
                 // backup safal gina jayega, khabar me
                 // imaandari se alag likha jayega.
-                var enriched = false
+                // Enrich ka asal natija — pehle
+                // return hote hi "judi hain, Download
+                // copy rakhi" daawa ho jata tha, andar
+                // fail ho tab bhi.
+                var enrich: com.radhe.assistant.memory
+                    .SmartMemoryBackup.EnrichResult? = null
                 try {
-                    com.radhe.assistant.memory.SmartMemoryBackup
+                    enrich = com.radhe.assistant.memory
+                        .SmartMemoryBackup
                         .enrichAndMirrorFromFile(target)
-                    enriched = true
                 } catch (error: CancellationException) {
                     throw error
                 } catch (ignored: Throwable) {
                 }
+                val enrichText = when {
+                    enrich == null || !enrich.ok ->
+                        "; chat/settings jodne wala " +
+                            "kadam is baar nahi chala" +
+                            (enrich?.problem?.let {
+                                " ($it)"
+                            } ?: "") +
+                            ", asal backup upar wali " +
+                            "file me hai."
+                    else -> {
+                        val parts = ArrayList<String>()
+                        if (enrich.chatInZip) {
+                            parts.add("chat ki copy judi hai")
+                        }
+                        if (enrich.settingsInZip) {
+                            parts.add(
+                                "surakshit settings judi hain"
+                            )
+                        }
+                        if (enrich.mirrorOk) {
+                            parts.add(
+                                "ek copy Download/" +
+                                    "JennaBackups me bhi " +
+                                    "rakhi gayi hai"
+                            )
+                        } else {
+                            parts.add(
+                                "Download copy is baar " +
+                                    "nahi bani"
+                            )
+                        }
+                        if (enrich.secretRemoved > 0) {
+                            parts.add(
+                                enrich.secretRemoved
+                                    .toString() +
+                                    " rahasya entry hatayi gayi"
+                            )
+                        }
+                        if (enrich.skippedMemory > 0) {
+                            parts.add(
+                                enrich.skippedMemory
+                                    .toString() +
+                                    " yaad/settings file " +
+                                    "nahi jud payi"
+                            )
+                        }
+                        if (enrich.chatTruncated) {
+                            parts.add(
+                                "chat ka kuch hissa seema " +
+                                    "ki wajah se nahi aaya"
+                            )
+                        }
+                        if (!enrich.driveOk) {
+                            parts.add(
+                                "Drive par is baar nahi " +
+                                    "chadha"
+                            )
+                        }
+                        "; " + parts.joinToString(", ") + "."
+                    }
+                }
                 "Backup ban gaya: backups/${target.name} " +
                     "($files file, ${target.length() / 1024} KB" +
                     if (skipped > 0) {
-                        ", $skipped rahasya/badi file chhodi gayi"
+                        ", $skipped file chhodi gayi " +
+                            "(rahasya/badi/shape)"
                     } else {
                         ""
-                    } + "). Key isme nahi hai" +
-                    if (enriched) {
-                        "; chat ki copy aur surakshit " +
-                            "settings judi hain, aur ek copy " +
-                            "Download/JennaBackups me bhi " +
-                            "rakhi gayi hai."
-                    } else {
-                        "; chat/settings jodne aur " +
-                            "Download copy wala kadam is " +
-                            "baar nahi chala, asal backup " +
-                            "upar wali file me hai."
-                    }
+                    } + "). Key isme nahi hai" + enrichText
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {

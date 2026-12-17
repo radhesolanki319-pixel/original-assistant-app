@@ -168,8 +168,8 @@ object DriveSyncManager {
         context: Context, email: String, generation: Long
     ): Boolean =
         generation == sAccountGeneration.get() &&
-            (prefs(context).getString(KEY_ACCOUNT_EMAIL, "")
-                ?: "") == email
+            prefString(prefs(context), KEY_ACCOUNT_EMAIL) ==
+                email
 
     private fun requireAccountCurrent(
         context: Context, email: String, generation: Long
@@ -224,13 +224,87 @@ object DriveSyncManager {
             PREFS_NAME, Context.MODE_PRIVATE
         )
 
+    // Kharab-type prefs (purana restore / haath se
+    // badli file) par getString/getLong/getBoolean
+    // ClassCastException dete the — kuch raaste UI
+    // thread par bina jaal ke crash, kuch chup-chaap
+    // "Off"/purana Synced dikhate the. Safe getter
+    // prefs.all se type jaanch kar padhta hai aur
+    // kharab key wahi repair kar deta hai.
+    private fun prefString(
+        store: SharedPreferences, key: String
+    ): String {
+        val value = try {
+            store.all[key]
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (value is String) return value
+        if (value != null) {
+            try {
+                store.edit().remove(key).commit()
+            } catch (ignored: Throwable) {
+            }
+        }
+        return ""
+    }
+
+    private fun prefLong(
+        store: SharedPreferences, key: String
+    ): Long {
+        val value = try {
+            store.all[key]
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (value is Number) return value.toLong()
+        if (value != null) {
+            try {
+                store.edit().remove(key).commit()
+            } catch (ignored: Throwable) {
+            }
+        }
+        return 0L
+    }
+
+    /** needs_restore_check ke liye: kharab type =
+     *  true maano, warna auto-sync purana cloud
+     *  backup kuchal sakta hai. */
+    private fun prefRestoreCheck(
+        store: SharedPreferences
+    ): Boolean {
+        val value = try {
+            store.all[KEY_NEEDS_RESTORE_CHECK]
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (value is Boolean) return value
+        if (value != null) {
+            try {
+                store.edit()
+                    .putBoolean(KEY_NEEDS_RESTORE_CHECK, true)
+                    .commit()
+            } catch (ignored: Throwable) {
+            }
+            return true
+        }
+        return false
+    }
+
+    // Is process me setStatus se gaya aakhri text.
+    // Process marne ke baad purana "chal raha hai"
+    // status hamesha ke liye khada rehta tha —
+    // refreshUi use pehchan kar badal deta hai,
+    // par is process ka zinda status nahi chhuta.
+    @Volatile
+    private var sLiveStatus: String? = null
+
     /** Jenna page ke Settings dabbe ke liye chhoti haalat. */
     fun shortStatus(context: Context): String = try {
-        val email = prefs(context)
-            .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+        val email = prefString(prefs(context), KEY_ACCOUNT_EMAIL)
         when {
             email.isBlank() -> "Off"
-            prefs(context).getLong(KEY_LAST_SYNC_AT, 0L) > 0L ->
+            prefLong(prefs(context), KEY_LAST_SYNC_AT) > 0L ->
                 "Connected"
             else -> "Setup"
         }
@@ -307,8 +381,7 @@ object DriveSyncManager {
         sConnectBtnRef =
             java.lang.ref.WeakReference(connectBtn)
         connectBtn.setOnClickListener {
-            val email = prefs(activity)
-                .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+            val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
             if (email.isBlank()) {
                 launchAccountPicker(activity)
             } else {
@@ -364,10 +437,33 @@ object DriveSyncManager {
         try {
             val store = prefs(activity)
             val email =
-                store.getString(KEY_ACCOUNT_EMAIL, "") ?: ""
-            val lastSync = store.getLong(KEY_LAST_SYNC_AT, 0L)
-            val lastStatus =
-                store.getString(KEY_LAST_STATUS, "") ?: ""
+                prefString(store, KEY_ACCOUNT_EMAIL)
+            val lastSync = prefLong(store, KEY_LAST_SYNC_AT)
+            var lastStatus =
+                prefString(store, KEY_LAST_STATUS)
+            // Purana atka "chal raha hai" status:
+            // process beech me mara ho toh busy saaf
+            // hai par text hamesha khada rehta tha.
+            // Is process ka zinda status (sLiveStatus)
+            // kabhi nahi chhuta.
+            if (!sSyncBusy.get() &&
+                lastStatus != sLiveStatus &&
+                (lastStatus.endsWith("...") ||
+                    "rahi hu" in lastStatus ||
+                    "chal raha" in lastStatus ||
+                    "ho rahi hai" in lastStatus ||
+                    "ho raha hai" in lastStatus)
+            ) {
+                lastStatus = "Pichhla Drive kaam pura " +
+                    "nahi hua — Backup Now ya Restore " +
+                    "phir dabao."
+                try {
+                    store.edit()
+                        .putString(KEY_LAST_STATUS, lastStatus)
+                        .commit()
+                } catch (ignored: Throwable) {
+                }
+            }
             val statusText = when {
                 email.isBlank() -> "Abhi Drive connect nahi hai"
                 lastSync > 0L -> {
@@ -398,6 +494,7 @@ object DriveSyncManager {
     }
 
     private fun setStatus(activity: Activity, text: String) {
+        sLiveStatus = text
         try {
             prefs(activity).edit()
                 .putString(KEY_LAST_STATUS, text)
@@ -491,12 +588,12 @@ object DriveSyncManager {
                             "Permission maang rahi hu..."
                         )
                         .commit()
+                    sLiveStatus = "Permission maang rahi hu..."
                     refreshUi(activity)
                     authorizeAccountAndCheckDrive(activity, email)
                 }
                 REQ_CONSENT -> {
-                    val email = prefs(activity)
-                        .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+                    val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
                     val pending = sPendingConsentAction
                     sPendingConsentAction = null
                     if (resultCode == Activity.RESULT_OK &&
@@ -842,8 +939,7 @@ object DriveSyncManager {
         userInitiated: Boolean = true
     ) {
         if (userInitiated) sConsentAttempts.set(0)
-        val email = prefs(activity)
-            .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+        val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
         if (email.isBlank()) {
             launchAccountPicker(activity)
             return
@@ -939,8 +1035,7 @@ object DriveSyncManager {
     }
 
     private fun confirmAndRestore(activity: Activity) {
-        val email = prefs(activity)
-            .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+        val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
         if (email.isBlank()) {
             launchAccountPicker(activity)
             return
@@ -1111,13 +1206,10 @@ object DriveSyncManager {
         try {
             val store = prefs(context)
             val email =
-                store.getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+                prefString(store, KEY_ACCOUNT_EMAIL)
             if (email.isBlank()) return true
             if (messageCount <= 0) return true
-            if (store.getBoolean(
-                    KEY_NEEDS_RESTORE_CHECK, false
-                )
-            ) {
+            if (prefRestoreCheck(store)) {
                 // Purana backup Drive par ho sakta hai —
                 // user ke Restore/Backup Now chune bina
                 // auto-sync use kuchal nahi dega.
@@ -1242,7 +1334,7 @@ object DriveSyncManager {
         // rehta aur restore use kabhi na paata.
         val all = findAllDriveFiles(token)
         val storedId =
-            store.getString(KEY_FILE_ID, "") ?: ""
+            prefString(store, KEY_FILE_ID)
         val chosen = all.firstOrNull { it.id == storedId }
             ?: all.firstOrNull()
         requireAccountCurrent(context, email, generation)

@@ -17010,3 +17010,70 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §344 Music seedhi ghadi, Drive prefs/status, backup ginati (2026-12-18 raat, 02:33 run)
+
+§343 ke bache teen jaal do-agent audit ke baad band
+(design/boli/persona achhuta):
+
+- **Music seedhi ke andar ghadi:** tool ko monotonic
+  (elapsedRealtime) antim ghadi milti hai — darwaza
+  relay expiry se, agent-raasta apni 75s. Har
+  side-effect kadam (dabav/skip/jagana/notification/
+  intent/tap/media-button) fire hone se pehle bacha
+  samay jaancha jata hai: jaanch-khidki + margin na
+  bache toh kadam chalta hi nahi — Muse ko timeout
+  milne ke baad asar band. Kataar ka intezaar bhi
+  ghadi me gina jata hai. Fired-nishan: kuch fire na
+  hua ho toh outcome_unknown nahi (retry surakshit),
+  fire hua ho toh pakka. Relay serverNow bhejta hai,
+  client bacha TTL phone ki ghadi par lagata hai —
+  phone/server ghadi farak seedhi ko expiry paar
+  nahi le jata. open_lark/request_permission bhi
+  music kataar me (seedhi ke tap ke saamne app
+  badalna band). await jaanch-khidki ghadi se bandhi,
+  delay overshoot band.
+- **Drive prefs kharab-type + atka status:** safe
+  getter parat (prefs.all type-jaanch + kharab key
+  repair) — email/file-id/status kharab = khaali,
+  last-sync kharab = 0, needs_restore_check kharab
+  = true (auto-sync purana cloud na kuchle). UI
+  thread crash aur chup "Off"/purana Synced band.
+  Process marne ke baad atka "chal raha hai" status
+  refreshUi pehchan kar "pichhla kaam pura nahi
+  hua" se badalta hai; is process ka zinda status
+  (sLiveStatus) kabhi nahi chhuta.
+- **Adhura backup ginati + enrich asal natija:**
+  Drive zip build me chhuti file ginati (badi/
+  padhai-fail/seema/list-fail) status ke "adhura"
+  me chat-kataav ke saath; rahasya chhut alag
+  ginati, adhura nahi. Kati entry band: seedha-zip
+  raasta pehle bytes padhta hai, settings/chat
+  likhai fail par build fail (purana cloud
+  achhuta), khaali "{}" settings entry band.
+  Enrich ab EnrichResult deta hai (judi entry,
+  rahasya hatayi ginati, yaad/settings chhut,
+  chat kataav sirf asal judne par, mirror ok/fail,
+  Drive ok/fail) — backup jawab usi se banta hai,
+  jhootha "judi hain/Download copy rakhi" band.
+  Rename/over-limit fail par mirror/Drive nahi
+  (rahasya entry purani zip me ho sakti hai).
+  Enrich Drive warning nahi badalta (daud band).
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, JAVA_OPTS -Xmx3g,
+pipefail) exit 0, error 0, 1244 class, sirf purani
+warnings. relay/server.js node --check pass.
+git diff --check saaf. Local commit, push/APK nahi
+— §337–§344 agle ek-saath build me jayenge, v187
+proof pehle. Relay serverNow wala badlav relay
+deploy par lagega; purana relay ho toh client
+expiresAt seedha leta hai (peeche-sangat).
+Bache jaal: koi bada nahi — agla kaam v187 phone
+proof par fix, phir ek-saath build.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.
