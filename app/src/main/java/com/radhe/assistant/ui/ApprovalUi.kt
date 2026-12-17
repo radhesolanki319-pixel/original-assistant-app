@@ -60,8 +60,29 @@ class ApprovalUi(private val activity: Activity) {
             ) {
                 null
             } else if (activity is ChatActivity) {
-                (activity as ChatActivity)
-                    .showAskCard(question, options, multi)
+                // Upar wali jaanch tool thread par hai; card
+                // main thread par banta hai. Beech me screen
+                // peeche chali jaye toh onPause ka card-band
+                // pehle chal jata tha (card tab bana hi nahi
+                // tha) aur card peeche wali screen par bankar
+                // wapas aane par purane sawaal ka jawab le
+                // sakta tha. Dabbe wale raasto ki tarah asal
+                // jaanch main thread par, card banne se theek
+                // pehle — showAskCard ka apna Main jaana yahi
+                // se seedha (inline) chalta hai, beech me
+                // onPause ghus hi nahi sakta.
+                withContext(Dispatchers.Main) {
+                    if (!attached ||
+                        AppLock.isLocked(activity) ||
+                        activity.isFinishing ||
+                        activity.isDestroyed
+                    ) {
+                        null
+                    } else {
+                        (activity as ChatActivity)
+                            .showAskCard(question, options, multi)
+                    }
+                }
             } else {
                 askChoice(question, options, multi)
             }
@@ -70,8 +91,13 @@ class ApprovalUi(private val activity: Activity) {
     fun attach() {
         // Tala laga ho toh anumati dabba kisi ke saamne
         // nahi khulega — handler hi nahi lagega, jawab na.
+        // Sirf attached=false kaafi nahi: is screen ka purana
+        // handler laga reh jata toh yaad wali haan
+        // (oncePerSession) ask() ki tala-jaanch tak pahunche
+        // bina hi haan de deti. detach() sirf apna handler
+        // hatata aur apne dabbe band karta hai.
         if (AppLock.isLocked(activity)) {
-            attached = false
+            detach()
             return
         }
         attached = true

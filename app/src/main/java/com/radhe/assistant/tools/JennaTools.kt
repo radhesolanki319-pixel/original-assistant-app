@@ -113,7 +113,51 @@ class JennaTools(context: Context) {
             }
         }
 
+        // Pin: dabbe me dikha repo hi chalega. Dabba khula
+        // rehte Settings me repo badal jaye toh purani
+        // haan naye repo par token ke saath nahi jayegi.
+        override suspend fun prepareApproval(
+            argsJson: String
+        ): PreparedApproval = try {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                token = settings.bridgeRepoOrDefault().trim()
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Kaam ki asal baat anumati " +
+                    "dabbe ke liye taiyaar nahi ho payi, " +
+                    "isliye yeh kaam nahi hua. Dobara " +
+                    "koshish karo."
+            )
+        }
+
+        override suspend fun runPrepared(
+            argsJson: String,
+            prepared: PreparedApproval
+        ): String {
+            if (prepared.token.isNullOrEmpty() ||
+                prepared.token !=
+                settings.bridgeRepoOrDefault().trim()
+            ) {
+                return "Anumati ke beech bridge repo badal " +
+                    "gaya, isliye purani haan yahan nahi " +
+                    "chalegi. Dobara koshish karo, nayi " +
+                    "anumati lagegi."
+            }
+            return runInternal(argsJson, prepared.token)
+        }
+
         override suspend fun run(argsJson: String): String =
+            runInternal(argsJson, null)
+
+        private suspend fun runInternal(
+            argsJson: String,
+            pinnedRepo: String?
+        ): String =
             withContext(Dispatchers.IO) {
                 val args = ToolArgs.parse(argsJson)
                 val kind = ToolArgs.string(args, "kind").trim()
@@ -161,6 +205,11 @@ class JennaTools(context: Context) {
                         ?: return@withContext "Bridge repo ka " +
                             "naam theek nahi hai — Settings me " +
                             "owner/repo aakar me dalo."
+                    if (pinnedRepo != null && repo != pinnedRepo) {
+                        return@withContext "Anumati ke beech " +
+                            "bridge repo badal gaya, isliye " +
+                            "purani haan yahan nahi chalegi."
+                    }
                     val url = "https://api.github.com/repos/" + repo +
                         "/contents/inbox/" + id + ".json"
                     val body = buildJsonObject {
@@ -385,7 +434,53 @@ class JennaTools(context: Context) {
                 }
         }
 
+        // Pin: dabbe me dikha pata hi chalega. Dabba khula
+        // rehte Settings me pata badal jaye toh purani
+        // haan par command naye pate par nahi jayega.
+        override suspend fun prepareApproval(
+            argsJson: String
+        ): PreparedApproval = try {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                token = settings.cloudWorkerUrl.trim()
+                    .trimEnd('/')
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Kaam ki asal baat anumati " +
+                    "dabbe ke liye taiyaar nahi ho payi, " +
+                    "isliye yeh kaam nahi hua. Dobara " +
+                    "koshish karo."
+            )
+        }
+
+        override suspend fun runPrepared(
+            argsJson: String,
+            prepared: PreparedApproval
+        ): String {
+            val now = settings.cloudWorkerUrl.trim()
+                .trimEnd('/')
+            if (prepared.token == null ||
+                prepared.token != now
+            ) {
+                return "Anumati ke beech cloud worker ka " +
+                    "pata badal gaya, isliye purani haan " +
+                    "yahan nahi chalegi. Dobara koshish " +
+                    "karo, nayi anumati lagegi."
+            }
+            return runInternal(argsJson, prepared.token)
+        }
+
         override suspend fun run(argsJson: String): String =
+            runInternal(argsJson, null)
+
+        private suspend fun runInternal(
+            argsJson: String,
+            pinnedBase: String?
+        ): String =
             withContext(Dispatchers.IO) {
                 val command = ToolArgs.string(
                     ToolArgs.parse(argsJson), "command"
@@ -398,8 +493,9 @@ class JennaTools(context: Context) {
                         "(${command.length} akshar), seema " +
                         "$MAX_CLOUD_COMMAND_CHARS hai."
                 }
-                val base = settings.cloudWorkerUrl.trim()
-                    .trimEnd('/')
+                val base = pinnedBase
+                    ?: settings.cloudWorkerUrl.trim()
+                        .trimEnd('/')
                 if (base.length > 2048) {
                     return@withContext "Cloud worker ka pata " +
                         "bahut lamba hai — Settings me chhota " +

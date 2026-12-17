@@ -33,6 +33,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -109,6 +110,11 @@ class JennaActivity : Activity() {
     // paint chhod diya jata (onNewIntent wala raasta history
     // ka intezaar hi nahi karta tha).
     @Volatile private var historySettled = false
+    // History paint chalte turn ki wajah se atki hai:
+    // tab tak sync peeche ke bulbule nahi paint karega,
+    // warna purani baatcheet naye jawab ke neeche ulta
+    // kram me jud jati thi.
+    @Volatile private var historyPaintPending = false
     // Crash wajah padh lene ke baad bhi tab tak yahi rakhi
     // rehti hai jab tak page "mil gaya" na keh de — beech me
     // renderer mar jaye toh wajah kharch hokar kho jati thi,
@@ -171,15 +177,21 @@ class JennaActivity : Activity() {
         val attachmentName: String?,
         val attachmentText: String?
     )
-    @Volatile private var pendingHeldSend: HeldSend? = null
+    // Ek slot nahi, kataar: tala/clear ke beech dusra
+    // send pehle wale ko mita deta tha — uska bulbula
+    // screen par rehta, jawab kabhi aata hi nahi tha
+    // aur message DB me bhi nahi jata tha.
+    private val pendingHeldSends = mutableListOf<HeldSend>()
     // Attach bulbula/note paint tala laga ho ya page
     // taiyaar na ho toh yahi atka rahega. Pehle encode
     // khatm hote hi paint seedha DOM me jata tha: tala
     // ke peeche photo+ sawaal scrub ke baad paint ho
     // jata, aur process-death se wapas aane par page
     // taiyaar na ho toh bulbula chup-chaap kho jata.
-    @Volatile private var pendingAttachPaint:
-        Pair<String, String>? = null
+    // Yeh bhi kataar hai: ek slot par dusra attach
+    // bulbula/note pehle wale ko mita deta tha.
+    private val pendingAttachPaints =
+        mutableListOf<Pair<String, String>>()
     // Picker/camera ek hi baar khulega: dohra tap do
     // picker khol deta tha, pehla natija sawaal kha
     // jata aur dusra bina sawaal dusra turn chalata.
@@ -504,7 +516,9 @@ class JennaActivity : Activity() {
      * chhod do (dohra/ulta kram na bane); wake/draft har haal
      * me iske baad jayenge, DB atke toh 5 second par aage.
      */
-    private fun deliverHistoryThenPending() {
+    private fun deliverHistoryThenPending(
+        skipOwnPainted: Boolean = false
+    ) {
         // Tala laga ho toh history DB se padhi bhi nahi
         // jayegi aur crash record kharch nahi hoga —
         // dono PIN khulne ke baad hi aayenge.
@@ -523,15 +537,47 @@ class JennaActivity : Activity() {
                         app.sessions.recentMessages(sessionId, 30)
                     }
                 }.orEmpty()
-                // User beech me message bhej de tab bhi
-                // purani baatcheet paint hogi (page use
-                // bheje hue bulbule ke upar sahi kram me
-                // rakhta hai, pehchan se dohra rokta hai) —
-                // pehle poori history chup-chaap chhod di
-                // jati thi aur is page par kabhi nahi aati.
+                // Turn chal raha ho toh history paint uske
+                // khatm hone tak atki rahegi: bheja hua
+                // bulbula page par pehle se hai par uske
+                // paas DB pehchan nahi hai, isliye history
+                // me aayi wahi kataar dohra bulbula bana
+                // deti thi (jawab ke saath bhi). Turn
+                // khatm hone par dobara padh kar paint
+                // hogi aur apne turn ki kataarein
+                // (ownPaintedRowIds) chhod di jayengi —
+                // purani baatcheet bheje hue bulbule ke
+                // upar sahi kram me judti hai. Tala lagne
+                // par DOM scrub ho chuka hota hai, tab
+                // apni kataarein chhodni nahi hain:
+                // historyDelivered peeche ho chuka hoga,
+                // wahi iska sanket hai.
                 // Padhte-padhte tala lag gaya ho toh paint
                 // nahi hoga — kataar sirf yahi (native)
                 // rehti hai, DOM me kabhi nahi gayi.
+                val activeTurn = turnJob?.takeIf { it.isActive }
+                if (activeTurn != null &&
+                    pageAtStart == pageGeneration.get() && pageReady &&
+                    !AppLock.isLocked(this@JennaActivity)
+                ) {
+                    historyPaintPending = true
+                    activeTurn.invokeOnCompletion {
+                        scope.launch {
+                            if (pageAtStart ==
+                                pageGeneration.get()
+                            ) {
+                                val skipOwn = historyDelivered
+                                historyDelivered = true
+                                deliverHistoryThenPending(
+                                    skipOwnPainted = skipOwn
+                                )
+                            } else {
+                                historyPaintPending = false
+                            }
+                        }
+                    }
+                } else {
+                historyPaintPending = false
                 if (rows.isNotEmpty() &&
                     pageAtStart == pageGeneration.get() && pageReady &&
                     !AppLock.isLocked(this@JennaActivity)
@@ -541,7 +587,17 @@ class JennaActivity : Activity() {
                         rows.maxOf { it.id }
                     )
                     val array = JSONArray()
+                    val ownIds = if (skipOwnPainted) {
+                        synchronized(this@JennaActivity) {
+                            ownPaintedRowIds.toSet()
+                        }
+                    } else {
+                        emptySet()
+                    }
                     for (row in rows) {
+                        // Apne turn ka bulbula screen par
+                        // pehle se hai — dohra paint nahi.
+                        if (row.id in ownIds) continue
                         if (row.role != "user" &&
                             row.role != "assistant" &&
                             row.role != "note"
@@ -627,6 +683,7 @@ class JennaActivity : Activity() {
                             }
                         }
                     }
+                }
                 }
                 // Crash wajah ek hi baar padhi jati hai, par
                 // page ka "mil gaya" jawab aane tak pending
@@ -983,19 +1040,24 @@ class JennaActivity : Activity() {
         }
     }
 
-    /** Tala ke peeche atka send PIN khulte hi jayega. */
+    /** Tala ke peeche atke send PIN khulte hi jayenge. */
     private fun deliverHeldSend() {
         if (AppLock.isLocked(this)) return
         val held = synchronized(this) {
-            val copy = pendingHeldSend
-            pendingHeldSend = null
+            val copy = pendingHeldSends.toList()
+            pendingHeldSends.clear()
             copy
-        } ?: return
-        synchronized(this) {
-            sendLockedInternal(
-                held.text, held.imageBase64,
-                held.attachmentName, held.attachmentText
-            )
+        }
+        // Kram wahi jo bheja tha. Beech me tala/clear
+        // phir aa jaye toh sendLockedInternal baaki ko
+        // kataar me wapas rakh dega.
+        for (send in held) {
+            synchronized(this) {
+                sendLockedInternal(
+                    send.text, send.imageBase64,
+                    send.attachmentName, send.attachmentText
+                )
+            }
         }
     }
 
@@ -1273,6 +1335,10 @@ class JennaActivity : Activity() {
      */
     private fun syncChatFromDb() {
         if (!resumed || !pageReady || !historySettled) return
+        // History paint atki hai toh sync usi kataar ko
+        // neeche ulta kram me nahi paint karega; history
+        // paint ke baad poll/finally sync phir chalega.
+        if (historyPaintPending) return
         if (AppLock.isLocked(this)) return
         if (turnJob?.isActive == true) return
         synchronized(this) {
@@ -3253,7 +3319,9 @@ class JennaActivity : Activity() {
         if (AppLock.isLocked(this) || !pageReady ||
             !historySettled
         ) {
-            pendingAttachPaint = fn to text
+            synchronized(this) {
+                pendingAttachPaints.add(fn to text)
+            }
             return
         }
         jsCallRaw(fn, text)
@@ -3265,9 +3333,14 @@ class JennaActivity : Activity() {
         ) {
             return
         }
-        val paint = pendingAttachPaint ?: return
-        pendingAttachPaint = null
-        jsCallRaw(paint.first, paint.second)
+        val paints = synchronized(this) {
+            val copy = pendingAttachPaints.toList()
+            pendingAttachPaints.clear()
+            copy
+        }
+        for (paint in paints) {
+            jsCallRaw(paint.first, paint.second)
+        }
     }
 
     /**
@@ -3434,6 +3507,16 @@ class JennaActivity : Activity() {
                     "arre, bhejte-bhejte atak gaya " +
                         "\uD83D\uDE48 ek baar phir try karo na"
                 )
+            } finally {
+                // Encode fail ho ya screen band hone par
+                // kaam cancel ho — camera wali photo file
+                // cache me padi nahi rahegi. Prefs wala
+                // naam pehle hi saaf ho chuka hai, isliye
+                // bachi file kabhi saaf bhi nahi hoti thi.
+                try {
+                    file.delete()
+                } catch (ignored: Throwable) {
+                }
             }
         }
     }
@@ -3761,10 +3844,14 @@ class JennaActivity : Activity() {
             if (AppLock.isLocked(this@JennaActivity) ||
                 clearChatInFlight
             ) {
-                pendingHeldSend = HeldSend(
-                    clean, imageBase64,
-                    attachmentName, attachmentText
-                )
+                synchronized(this@JennaActivity) {
+                    pendingHeldSends.add(
+                        HeldSend(
+                            clean, imageBase64,
+                            attachmentName, attachmentText
+                        )
+                    )
+                }
                 return
             }
             // User ne abhi baat ki — Jenna ka pehle-message
@@ -3904,61 +3991,94 @@ class JennaActivity : Activity() {
                     // jata tha. Nishan sync hi badhayega, paint
                     // ke jawab ke baad.
                     try {
-                        if (generation == turnGeneration.get()) {
-                            val app = AssistantApp.from(
-                                this@JennaActivity
+                        // Pehchan badal chuki ho (naya message
+                        // aa gaya) tab bhi is turn ke bulbule
+                        // darj honge: pehle yeh jaanch roke
+                        // gaye turn ko chhod deti thi aur sync
+                        // uska user bulbula + aadha jawab naye
+                        // jawab ke neeche dohra paint kar deta
+                        // tha. Roka gaya turn cancel haalat me
+                        // hota hai, isliye DB padhai
+                        // NonCancellable me — warna withContext
+                        // turant CancellationException deta aur
+                        // pehchan kabhi darj hi nahi hoti.
+                        val app = AssistantApp.from(
+                            this@JennaActivity
+                        )
+                        val rows = withContext(
+                            NonCancellable + Dispatchers.IO
+                        ) {
+                            app.sessions.messagesAfter(
+                                app.sessions
+                                    .currentSessionId(),
+                                lastPaintedMessageId, 200
                             )
-                            val rows = withContext(
-                                Dispatchers.IO
-                            ) {
-                                app.sessions.messagesAfter(
-                                    app.sessions
-                                        .currentSessionId(),
-                                    lastPaintedMessageId, 200
-                                )
-                            }
-                            val storedUser =
-                                SecretGuard.scrub(clean)
-                            // Ek jaisi purani kataar (roka gaya
-                            // pichhla turn) bhi mil sakti hai —
-                            // aakhri mili kataar hi is turn ki
-                            // hai, pehli nahi.
-                            var ownUserId = -1L
-                            var ownAssistantId = -1L
-                            for (row in rows) {
-                                if (row.role == "user" &&
-                                    (row.content == storedUser ||
-                                        row.content.startsWith(
-                                            storedUser +
-                                                "\n[Tasveer"
-                                        ) ||
-                                        row.content.startsWith(
-                                            storedUser +
-                                                "\n[File"
-                                        ))
-                                ) {
-                                    ownUserId = row.id
-                                }
-                                if (row.role == "assistant" &&
-                                    ((ownReply != null &&
-                                        row.content == ownReply) ||
-                                        "[Jawab beech me ruk" in
-                                            row.content ||
-                                        "[Pichla turn beech me ruk" in
-                                            row.content)
-                                ) {
-                                    ownAssistantId = row.id
-                                }
-                            }
+                        }
+                        val storedUser =
+                            SecretGuard.scrub(clean)
+                        val alreadyMarked =
                             synchronized(this@JennaActivity) {
-                                if (ownUserId > 0L) {
-                                    ownPaintedRowIds.add(ownUserId)
-                                }
-                                if (ownAssistantId > 0L) {
-                                    ownPaintedRowIds.add(
-                                        ownAssistantId
-                                    )
-                                }
+                                ownPaintedRowIds.toSet()
+                            }
+                        // Ek jaisi kataar do turn ki ho sakti
+                        // hai (wahi message dobara bheja) —
+                        // jo kataar pehle se darj nahi hai,
+                        // unme aakhri wali is turn ki hai.
+                        // Dono turn aise hi ek-ek kataar darj
+                        // karte hain, koi dohra nahi bachta.
+                        var ownUserId = -1L
+                        var ownAssistantId = -1L
+                        for (row in rows) {
+                            if (row.id in alreadyMarked) {
+                                continue
+                            }
+                            if (row.role == "user" &&
+                                (row.content == storedUser ||
+                                    row.content.startsWith(
+                                        storedUser +
+                                            "\n[Tasveer"
+                                    ) ||
+                                    row.content.startsWith(
+                                        storedUser +
+                                            "\n[File"
+                                    ))
+                            ) {
+                                ownUserId = row.id
+                            }
+                        }
+                        for (row in rows) {
+                            if (row.id in alreadyMarked) {
+                                continue
+                            }
+                            // Jawab wali kataar apne user
+                            // bulbule ke baad ki hi hogi —
+                            // pehle ki ek-jaisi kataar kisi
+                            // aur turn ki hai, use darj
+                            // karke uska bulbula nahi rokna.
+                            if (ownUserId > 0L &&
+                                row.id <= ownUserId
+                            ) {
+                                continue
+                            }
+                            if (row.role == "assistant" &&
+                                ((ownReply != null &&
+                                    row.content == ownReply) ||
+                                    "[Jawab beech me ruk" in
+                                        row.content ||
+                                    "[Pichla turn beech me ruk" in
+                                        row.content)
+                            ) {
+                                ownAssistantId = row.id
+                            }
+                        }
+                        synchronized(this@JennaActivity) {
+                            if (ownUserId > 0L) {
+                                ownPaintedRowIds.add(ownUserId)
+                            }
+                            if (ownAssistantId > 0L) {
+                                ownPaintedRowIds.add(
+                                    ownAssistantId
+                                )
                             }
                         }
                     } catch (ignored: Throwable) {

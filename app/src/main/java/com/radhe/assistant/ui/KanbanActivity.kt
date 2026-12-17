@@ -199,10 +199,34 @@ class KanbanActivity : Activity() {
                                 "doing" -> "done"
                                 else -> "todo"
                             }
-                            val moved = KanbanStore.move(
-                                this@KanbanActivity, card.id, next
-                            )
-                            if (moved == null) {
+                            // Screen purani ho sakti hai: peeche
+                            // chat/tool card ko aage (ya hata)
+                            // chuka ho toh dikhe hue khane se
+                            // andha next use peeche kheench
+                            // deta tha (done wala card doing me
+                            // wapas). Taaza haalat aur badlav
+                            // ek hi taale me: khana wahi ho jo
+                            // dikha tha tabhi hilega, warna
+                            // sirf suchi taaza hogi aur user
+                            // nayi haalat dekh kar tap karega.
+                            var stale = false
+                            val moved = KanbanStore.locked {
+                                val fresh = KanbanStore
+                                    .loadOrNull(this@KanbanActivity)
+                                    ?.firstOrNull { it.id == card.id }
+                                if (fresh == null ||
+                                    fresh.column != card.column
+                                ) {
+                                    stale = true
+                                    null
+                                } else {
+                                    KanbanStore.move(
+                                        this@KanbanActivity,
+                                        card.id, next
+                                    )
+                                }
+                            }
+                            if (moved == null && !stale) {
                                 Toast.makeText(
                                     this@KanbanActivity,
                                     "Card nahi hila — likhai fail hui",

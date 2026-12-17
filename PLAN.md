@@ -13930,3 +13930,91 @@ note ke saath aaye, tareekh wali baat yaad me
 jaye, saadi key copy prefs me na bache.
 Yeh §257-§288 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 289. UI/voice + browser/video/transcribe tools jaal (2026-12-17 09:03 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne ui/voice aur Browser/
+Transcribe/Video/ExtraPower/Jenna/Clarify/Tool
+tools audit karke pakke bug sabit karke theek
+kiye; Builtin/ToolArgs aur kai ui screen me
+pakka bug nahi mila, achhute.
+
+- **Chat/Jenna screen:** photo/file attachment ek
+  hi generation saajha karte the — remove par
+  send hamesha "taiyaar ho raha hai" atka, dusri
+  type chup discard; ab alag-alag. Queued draft
+  dusra wake overwrite karta tha. Ask-card
+  peeche wali screen par banta tha (timeout atka)
+  aur clear-chat use anath karta tha. Share-chat
+  me note/tool kataarein "Jenna:" bankar bahar
+  jati thi. Jenna: roka turn dohra paint, history
+  paint se bheja message dohra, held-send/attach
+  ek slot (dusra pehle ko khata tha) — kataar;
+  camera photo encode fail par cache me reh jati
+  thi — har haal me delete.
+- **Settings/voice:** partial-save ke baad stale
+  snapshot jhootha "Saved" bolta tha; logout ke
+  baad Save login-provider wapas likh deta tha;
+  purane server ki model suchi Save ke baad
+  lagti thi; Remove typed secret draft mitata
+  tha; unpair dohra tap naya code bana deta tha.
+  VoiceEngine: ready engine ke upar dusra engine
+  (leak + boli fail), pending timeout kabhi lagta
+  hi nahi tha, markFailed nayi boli kaat deta
+  tha, thakaan mood kabhi lagta hi nahi tha.
+  Wake pause ke baad purana session zinda rehta
+  tha. ApprovalUi: stale ask-card background ke
+  baad jawab yogya, tala par yaad-wali haan
+  auto-approve. Kanban stale tap card peeche
+  kheenchta tha. Browser rotation par current
+  page kho jata tha.
+- **Tools pin/leak:** approval gate background
+  race (jaanch ke baad peeche turn shuru toh
+  yaad-haan/dabba use mil sakta tha). Transcribe/
+  video: dabbe me kata path, asal file/provider
+  host adikhya, Settings badle toh purani haan
+  nayi manzil par — poora path + host + pin;
+  server galti me asal key ghuma kar leak —
+  mulya hi scrub. Video poll deadline sirf delay
+  ginata tha (5-min vaada dugna). Bridge/cloud
+  manzil pin. Download asal planned raasta
+  (dedupe samet) dabbe me + pin, redirect naam
+  nahi badlega. Browser eval/open/goBack kataav
+  ke baad der wala post phir bhi chal jata tha;
+  form ke hidden dabbe pin me nahi the (page
+  rakam/paane wala badal sakta tha) — hash pin.
+  Clarify options/jawab bina seema tha.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1032 classes,
+sirf purani/chhoti warnings (main agent ne poora
+tree compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): §288 wale
+saare design/user-faisla point waise ke waise,
+aur naye: JS sandbox iframe WebRTC/DNS exfil
+(design), browser DNS rebinding IP-pin (seema),
+download redirect dobara anumati (design), kuch
+tools Powers switch se band nahi (design), Jenna
+clear-chat 5s seema + wake/draft ek slot +
+history ack (design), chat clear par attachment
+girna + dialog rotation (design), Settings dead
+summary-tap + pair code plain (faisla), tala par
+chalti boli (design), browser address-bar query
+token + external scheme allowlist (faisla),
+Jobs token plain + status taaza (faisla).
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — attachment
+remove ke baad send na atke, roka turn dohra na
+dikhe, logout ke baad Save purana provider na
+likhe, transcribe/video dabbe me asal file/host
+dikhe, tala par yaad-haan auto-approve na ho.
+Yeh §257-§289 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

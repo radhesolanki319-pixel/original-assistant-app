@@ -299,13 +299,18 @@ object BrowserBridge {
             // thread wala loadUrl uske baad chale toh
             // pending phir se lagkar atka reh jata —
             // chhoda hua kaam page nahi kholega.
-            val abandoned =
-                java.util.concurrent.atomic.AtomicBoolean(false)
+            // 0 = kataar me, 1 = chala, 2 = chhoda gaya.
+            // Seema/kataav par 0->2 ho jaye toh der wala
+            // post page nahi kholega aur pending anumati
+            // dobara nahi lagegi (pehle seema ke baad bhi
+            // post chal kar anumati atka deta tha).
+            val postState =
+                java.util.concurrent.atomic.AtomicInteger(0)
             try {
                 val existing = webView()
                 if (existing != null) {
                     main.post {
-                        if (abandoned.get()) {
+                        if (!postState.compareAndSet(0, 1)) {
                             return@post
                         }
                         try {
@@ -331,8 +336,16 @@ object BrowserBridge {
                             waiter.done.complete(false)
                         }
                     }
-                    withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-                        waiter.done.await()
+                    val loadedExisting =
+                        withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                            waiter.done.await()
+                        }
+                    if (loadedExisting != true) {
+                        postState.compareAndSet(0, 2)
+                        return@withLock "Page load me samay " +
+                            "lag raha hai. " + describe() +
+                            " Thodi der baad browser_read " +
+                            "se dekho."
                     }
                     return@withLock describe()
                 }
@@ -374,10 +387,8 @@ object BrowserBridge {
                     describe() +
                     " Thodi der baad browser_read se dekho."
             } catch (error: CancellationException) {
-                // Sirf kataav par chhoda hua loadUrl
-                // roko; aam lautne par der se chala
-                // post anumati wala page hi kholta hai.
-                abandoned.set(true)
+                // Kataav par chhoda hua loadUrl roko.
+                postState.compareAndSet(0, 2)
                 throw error
             } finally {
                 if (loadWaiter === waiter) loadWaiter = null
@@ -413,7 +424,8 @@ object BrowserBridge {
                 SecretGuard.scrub(
                     currentTitle.take(200).ifBlank { "(bina naam)" }
                 )
-            ) + " — ${PromptFence.strip(safeUrl)}"
+            ) + " — " +
+            PromptFence.strip(SecretGuard.scrub(safeUrl))
     }
 
     /**
@@ -423,7 +435,17 @@ object BrowserBridge {
     suspend fun eval(js: String, timeoutMs: Long = EVAL_TIMEOUT_MS): String? {
         val view = webView() ?: return null
         val result = CompletableDeferred<String?>()
+        // Kataav/seema ke baad kataar me atka JS nahi
+        // chalega: pehle turn rukne ke baad bhi click/type
+        // wala JS main thread khaali hote hi chal jata tha.
+        // 0 = kataar me, 1 = chala, 2 = chhoda gaya.
+        val postState =
+            java.util.concurrent.atomic.AtomicInteger(0)
         main.post {
+            if (!postState.compareAndSet(0, 1)) {
+                result.complete(null)
+                return@post
+            }
             try {
                 view.evaluateJavascript(js) { raw ->
                     result.complete(decodeJsString(raw))
@@ -432,7 +454,11 @@ object BrowserBridge {
                 result.complete(null)
             }
         }
-        return withTimeoutOrNull(timeoutMs) { result.await() }
+        return try {
+            withTimeoutOrNull(timeoutMs) { result.await() }
+        } finally {
+            postState.compareAndSet(0, 2)
+        }
     }
 
     /** evaluateJavascript natija JSON-uli hui string deta hai. */
@@ -491,7 +517,16 @@ object BrowserBridge {
         try {
             var moved = false
             val done = CompletableDeferred<Unit>()
+            // Seema/kataav ke baad kataar wala goBack nahi
+            // chalega (pehle "peeche page nahi" bolne ke
+            // baad bhi page peeche chala jata tha).
+            val postState =
+                java.util.concurrent.atomic.AtomicInteger(0)
             main.post {
+                if (!postState.compareAndSet(0, 1)) {
+                    done.complete(Unit)
+                    return@post
+                }
                 try {
                     if (view.canGoBack()) {
                         moved = true
@@ -527,7 +562,20 @@ object BrowserBridge {
                 }
                 done.complete(Unit)
             }
-            withTimeoutOrNull(2_000) { done.await() }
+            val postDone = try {
+                withTimeoutOrNull(2_000) { done.await() } != null
+            } catch (error: CancellationException) {
+                postState.compareAndSet(0, 2)
+                throw error
+            }
+            if (!postDone && !postState.compareAndSet(0, 2)) {
+                // Post chal raha hai, kataar me nahi —
+                // uske khatam hone ka intezaar karo, warna
+                // moved ka purana jhootha haal padhenge.
+                withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                    done.await()
+                }
+            }
             if (!moved) {
                 return@withLock "Peeche koi page nahi hai. " +
                     describe()
@@ -621,7 +669,8 @@ private val JS_PRIVATE_HOST = """
     function jennaPrivateHost(h){
       h = (h || '').toLowerCase().replace(/\.$/, '')
         .replace(/^\[|\]$/g, '');
-      if (h === 'localhost' || /\.local$/.test(h) ||
+      if (h === 'localhost' || /\.localhost$/.test(h) ||
+          /\.local$/.test(h) ||
           /\.internal$/.test(h) || /\.home$/.test(h)) return true;
       var m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
       if (m) {
@@ -840,7 +889,7 @@ class BrowserReadTool : Tool {
               var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],input[type=image],[role=button]');
               for (var i=0;i<els.length && items.length<60;i++){
                 var el = els[i];
-                var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g,' ');
+                var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').slice(0,500).trim().replace(/\s+/g,' ');
                 if (!label) continue;
                 var r = el.getBoundingClientRect();
                 if (r.width===0 || r.height===0) continue;
@@ -896,7 +945,10 @@ private fun dialogClean(raw: String, cap: Int = 120): String =
  */
 private val JS_PIN_HELPERS = """
     function jennaClean(t){
-      return (t || '').replace(/\s+/g,' ').trim().slice(0,120);
+      // Pehle kataav, phir safaai: lakhon akshar ke label
+      // par replace poori memory/time khata tha.
+      return (t || '').slice(0,2000)
+        .replace(/\s+/g,' ').trim().slice(0,120);
     }
     function jennaVisible(el){
       var r = el.getBoundingClientRect();
@@ -959,6 +1011,26 @@ private val JS_PIN_HELPERS = """
       if (!e && el.form && el.form.getAttribute)
         e = el.form.getAttribute('enctype');
       return (e || '').toLowerCase();
+    }
+    // Form ke saare dabbe (hidden samet) ka nishan:
+    // dabba khula rehte page hidden dabbe ka mulya badal
+    // de (rakam/paane wala) toh purani haan uspar nahi
+    // chalegi. Mulya page ke andar hi rehta hai, sirf
+    // hash pin me jata hai — rahasya dabba bahar nahi.
+    function jennaFormFields(el){
+      if (!el.form || !el.form.elements) return '';
+      var els = el.form.elements, h = 5381;
+      for (var i=0;i<els.length;i++){
+        var f = els[i], v = '';
+        try {
+          v = (f.name || '') + '=' + (f.type || '') + '=' +
+            (f.checked ? '1' : '0') + '=' + (f.value || '');
+        } catch (e) {}
+        for (var j=0;j<v.length;j++)
+          h = ((h << 5) + h + v.charCodeAt(j)) | 0;
+        h = ((h << 5) + h + 10) | 0;
+      }
+      return els.length + ':' + h;
     }
     function jennaPin(token, el, snap){
       window.__jennaPins = window.__jennaPins || {};
@@ -1097,7 +1169,8 @@ class BrowserClickTool : Tool {
                 btnName: (chosen.name || '').slice(0,200),
                 btnValue: (chosen.value || '').slice(0,500),
                 ping: chosen.getAttribute ?
-                  (chosen.getAttribute('ping') || '') : ''
+                  (chosen.getAttribute('ping') || '') : '',
+                formFields: jennaFormFields(chosen)
               };
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
@@ -1158,8 +1231,8 @@ class BrowserClickTool : Tool {
         }
         val label = dialogClean(info.optString("label"))
         val aria = dialogClean(info.optString("aria"))
-        val dest = dialogClean(info.optString("dest"), 160)
-        val page = dialogClean(info.optString("page"), 160)
+        val dest = dialogClean(info.optString("dest"), 500)
+        val page = dialogClean(info.optString("page"), 500)
         val count = info.optInt("count", 1)
         val detail = buildString {
             append("Browser me is par click karu?\n\n")
@@ -1220,7 +1293,8 @@ class BrowserClickTool : Tool {
                   (el.type || '').toLowerCase() !== pin.snap.btnType ||
                   (el.name || '').slice(0,200) !== pin.snap.btnName ||
                   (el.value || '').slice(0,500) !== pin.snap.btnValue ||
-                  (el.getAttribute ? (el.getAttribute('ping') || '') : '') !== pin.snap.ping)
+                  (el.getAttribute ? (el.getAttribute('ping') || '') : '') !== pin.snap.ping ||
+                  jennaFormFields(el) !== pin.snap.formFields)
                 return ${jsQuote(PIN_GONE_MSG)};
               if (!jennaVisible(el) || jennaDisabled(el))
                 return ${jsQuote(PIN_GONE_MSG)};
@@ -1326,7 +1400,8 @@ class BrowserTypeTool : Tool {
                 page: location.origin + location.pathname,
                 method: jennaFormMethod(chosen),
                 formTarget: jennaFormTarget(chosen),
-                formEnctype: jennaFormEnctype(chosen)
+                formEnctype: jennaFormEnctype(chosen),
+                formFields: jennaFormFields(chosen)
               };
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
@@ -1392,8 +1467,8 @@ class BrowserTypeTool : Tool {
         val placeholder = dialogClean(info.optString("placeholder"))
         val label = dialogClean(info.optString("label"))
         val fieldName = dialogClean(info.optString("name"))
-        val dest = dialogClean(info.optString("dest"), 160)
-        val page = dialogClean(info.optString("page"), 160)
+        val dest = dialogClean(info.optString("dest"), 500)
+        val page = dialogClean(info.optString("page"), 500)
         val detail = buildString {
             append("Browser form ke is dabbe me yeh bharu")
             append(if (submit) " aur bhej du?\n\n" else "?\n\n")
@@ -1456,7 +1531,8 @@ class BrowserTypeTool : Tool {
                   location.origin + location.pathname !== pin.snap.page ||
                   jennaFormMethod(chosen) !== pin.snap.method ||
                   jennaFormTarget(chosen) !== pin.snap.formTarget ||
-                  jennaFormEnctype(chosen) !== pin.snap.formEnctype)
+                  jennaFormEnctype(chosen) !== pin.snap.formEnctype ||
+                  jennaFormFields(chosen) !== pin.snap.formFields)
                 return ${jsQuote(PIN_GONE_MSG)};
               if (!jennaVisible(chosen) || jennaDisabled(chosen) ||
                   chosen.readOnly)

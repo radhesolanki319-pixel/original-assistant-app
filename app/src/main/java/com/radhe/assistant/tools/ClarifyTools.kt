@@ -60,7 +60,8 @@ class AskUserTool : Tool {
                 "samay khatam, ya user screen ke saamne nahi " +
                 "hai). Andaza mat lagao — chat me batao kya " +
                 "atka hai aur ruk jao."
-        return "User ne chuna: ${PromptFence.strip(chosen)}"
+        return "User ne chuna: " +
+            PromptFence.strip(BoundedRead.takeSafe(chosen, 1_000))
     }
 
     /**
@@ -75,14 +76,21 @@ class AskUserTool : Tool {
             when (raw) {
                 is JsonArray -> raw
                 is JsonPrimitive -> raw.contentOrNull?.trim()
-                    ?.takeIf { it.startsWith("[") }
+                    // 4 chhote jawab ke liye isse bada text
+                    // parse karna sirf memory/time khata hai.
+                    ?.takeIf {
+                        it.startsWith("[") && it.length <= 10_000
+                    }
                     ?.let { Json.parseToJsonElement(it) as? JsonArray }
                 else -> null
             }
         } catch (ignored: Throwable) {
             null
         } ?: return emptyList()
-        return array.mapNotNull { element ->
+        // Sirf pehle 100 hisse jaancho — lakhon hisso wali
+        // suchi poori ghumana memory/time ki barbaadi hai,
+        // chahiye sirf 4 jawab hain.
+        return array.take(100).mapNotNull { element ->
             try {
                 (element as? JsonPrimitive)?.contentOrNull?.trim()
                     ?.let { BoundedRead.takeSafe(it, MAX_OPTION_CHARS) }

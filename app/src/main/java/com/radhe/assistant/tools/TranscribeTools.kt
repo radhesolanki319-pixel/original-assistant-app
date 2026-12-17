@@ -4,6 +4,7 @@ import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
@@ -61,20 +62,129 @@ class TranscribeFileTool(
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String {
+    override fun approvalSummary(argsJson: String): String =
+        summaryOf(argsJson, settings.providerSnapshot())
+
+    /**
+     * Dabbe me poora path (seema 1000, run wahi leta hai —
+     * pehle 300 ke peeche ka hissa bina dekhe file chali
+     * jati thi), link ghum kar asal file alag ho toh woh
+     * bhi, aur provider ka host bhi (manzil bina dikhe
+     * file bahar nahi jayegi).
+     */
+    private fun summaryOf(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String {
         val args = ToolArgs.parse(argsJson)
-        // Dabba seema-band: lakhon akshar ka path/model
-        // anumati dabbe me poora nahi dikhega.
         val model = ToolArgs.string(args, "model").trim()
-            .ifBlank { settings.transcriptionModel.trim() }
+            .ifBlank { snap.transcriptionModel.trim() }
             .ifBlank { "(model set nahi)" }
             .take(200)
-        val path = ToolArgs.string(args, "path").trim().take(300)
-        return "Transcribe this audio file (model: $model) — " +
-            "kharcha lag sakta hai: $path"
+        val path = ToolArgs.string(args, "path").trim()
+        val host = try {
+            java.net.URI(cleanProviderBaseUrl(snap.url)).host
+        } catch (ignored: Throwable) {
+            null
+        }?.take(200) ?: "(provider set nahi)"
+        val workspace = Workspace(context)
+        val resolved = workspace.resolve(path)
+        val rel = resolved?.let { workspace.relative(it) }
+        val note = if (path.isNotBlank() && rel != null &&
+            rel != path.trim().trimStart('/')
+        ) {
+            "\nAsal file: " + rel.take(1_000) +
+                " (raasta ghum kar wahi jata hai)"
+        } else {
+            ""
+        }
+        return "Transcribe this audio file (model: $model, " +
+            "provider: $host) — kharcha lag sakta hai: " +
+            path.take(1_000) +
+            if (path.length > 1_000) {
+                "… (kul ${path.length} akshar, seema 1000 — " +
+                    "haan par bhi nahi chalega)"
+            } else {
+                ""
+            } + note
+    }
+
+    /**
+     * Taiyaari ka pin: provider/model/key-kataar ka
+     * nishan + asal file ka canonical raasta. Dabba
+     * khula rehte Settings badle ya link dusri file par
+     * ghum jaye toh purani haan wahan nahi chalegi.
+     * Nishan hash hai, key khud token me kabhi nahi.
+     */
+    private fun pinOf(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String {
+        val args = ToolArgs.parse(argsJson)
+        val model = ToolArgs.string(args, "model").trim()
+            .ifBlank { snap.transcriptionModel }
+        val material = listOf(
+            cleanProviderBaseUrl(snap.url),
+            snap.kind.name,
+            model
+        ) + keyPoolOf(snap)
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(material.joinToString("\n")
+                .toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val path = ToolArgs.string(args, "path").trim()
+        val canonical = Workspace(context).resolve(path)?.path
+            ?: ""
+        return digest + "\n" + canonical
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val snap = settings.providerSnapshot()
+        PreparedApproval(
+            dialogDetail = summaryOf(argsJson, snap),
+            token = pinOf(argsJson, snap)
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val snap = settings.providerSnapshot()
+        val token = prepared.token
+        if (token.isNullOrEmpty() ||
+            token != pinOf(argsJson, snap)
+        ) {
+            return "Anumati ke beech provider ya file badal " +
+                "gayi, isliye purani haan yahan nahi " +
+                "chalegi. Dobara koshish karo, nayi " +
+                "anumati lagegi."
+        }
+        return runInternal(
+            argsJson, snap, token.substringAfter("\n")
+        )
     }
 
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, settings.providerSnapshot(), null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        snap: ProviderSnapshot,
+        pinnedPath: String?
+    ): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
             val path = ToolArgs.string(args, "path").trim()
@@ -82,7 +192,6 @@ class TranscribeFileTool(
             if (path.length > 1000) {
                 return@withContext "path hadd se lamba hai (1000 akshar seema)."
             }
-            val snap = settings.providerSnapshot()
             val base = cleanProviderBaseUrl(snap.url)
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
@@ -103,6 +212,10 @@ class TranscribeFileTool(
             }
             val file = Workspace(context).resolve(path)
                 ?: return@withContext "File workspace ke bahar hai, mana hai."
+            if (pinnedPath != null && file.path != pinnedPath) {
+                return@withContext "Anumati ke beech file badal " +
+                    "gayi, isliye purani haan yahan nahi chalegi."
+            }
             if (!file.isFile) {
                 return@withContext "File nahi mili: ${PromptFence.strip(path)}"
             }
@@ -192,7 +305,9 @@ class TranscribeFileTool(
                                     "diya: " +
                                     PromptFence.strip(
                                         CrashRecorder.cleanMessage(
-                                            text.take(300)
+                                            scrubKeys(
+                                                text.take(300), keys
+                                            )
                                         )
                                     )
                             } else {
@@ -251,10 +366,30 @@ class TranscribeFileTool(
                 // band, rukna rukna hi rahe.
                 currentCoroutineContext().ensureActive()
                 "Awaaz-likhai fail hui: " +
-                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(
+                            scrubKeys(error.message, keyPoolOf(snap))
+                        )
+                    )
                         .ifBlank { error.javaClass.simpleName }
             }
         }
+
+    /**
+     * Server galti me asal key ghuma kar bhej sakta hai;
+     * aakar wala scrub ajnabi-aakar key chhod deta tha.
+     * Asal key mulya hi mita do.
+     */
+    private fun scrubKeys(
+        text: String?,
+        keys: List<String>
+    ): String {
+        var out = text ?: ""
+        for (key in keys) {
+            if (key.isNotEmpty()) out = out.replace(key, "***")
+        }
+        return out
+    }
 
     private companion object {
         const val MAX_AUDIO_BYTES = 25L * 1024 * 1024

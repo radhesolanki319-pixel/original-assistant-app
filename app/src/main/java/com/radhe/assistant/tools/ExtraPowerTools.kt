@@ -75,12 +75,15 @@ class JavascriptRunTool(private val context: Context) : Tool {
     override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
-        val code = ToolArgs.string(ToolArgs.parse(argsJson), "code")
-            .trim()
+        val args = ToolArgs.parse(argsJson)
+        val code = ToolArgs.string(args, "code").trim()
+        val timeoutSec = ToolArgs.long(args, "timeout_seconds", 10)
+            .coerceIn(1, 30)
         // Poora code dikhega jo chalega — pehle 200 akshar
         // ke peeche ka hissa bina dekhe chal sakta tha.
         // Seema se bada code run() mana karta hai.
-        return "Run this JavaScript (no network/files)?\n\n" +
+        return "Run this JavaScript (no network/files, " +
+            "max $timeoutSec seconds)?\n\n" +
             BoundedRead.takeSafe(code, MAX_CODE_CHARS) +
             if (code.length > MAX_CODE_CHARS) {
                 "\n… (kul ${code.length} akshar, seema " +
@@ -598,21 +601,146 @@ class DownloadFileTool(private val context: Context) : Tool {
     override val needsApproval = true
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String {
+    override fun approvalSummary(argsJson: String): String =
+        summaryOf(argsJson, plannedTargetOf(argsJson))
+
+    /**
+     * Dabbe me asal save-raasta: pehle sirf diya hua
+     * raasta dikhta tha — link ghum kar file dusri jagah
+     * jati thi, naam takraaye toh -1 wala naam banta tha,
+     * aur raasta khaali ho toh downloads wala naam
+     * dikhta hi nahi tha. Ab wahi raasta dikhega jo
+     * pin hoga.
+     */
+    private fun summaryOf(
+        argsJson: String,
+        planned: File?
+    ): String {
         val args = ToolArgs.parse(argsJson)
         val url = ToolArgs.string(args, "url").trim()
         val path = ToolArgs.string(args, "path").trim()
-        // Poora pata dikhega; seema se bada pata/raasta
-        // run() imaandari se mana karta hai.
-        return "Download this file into the workspace" +
-            (if (path.isNotBlank()) {
-                " as " + BoundedRead.takeSafe(path, MAX_PATH_CHARS)
+        val shownPath = planned?.let {
+            Workspace(context).relative(it)
+        } ?: path.ifBlank { "(raasta theek nahi)" }
+        return "Download this file into the workspace as " +
+            BoundedRead.takeSafe(shownPath, 1_000) +
+            if (path.length > MAX_PATH_CHARS) {
+                " (diya raasta seema se bada hai — haan " +
+                    "par bhi nahi chalega)"
             } else {
                 ""
-            }) + ":\n" + BoundedRead.takeSafe(url, MAX_URL_CHARS)
+            } + ":\n" + BoundedRead.takeSafe(url, MAX_URL_CHARS) +
+            if (url.length > MAX_URL_CHARS) {
+                "\n… (kul ${url.length} akshar, seema " +
+                    "$MAX_URL_CHARS — haan par bhi nahi chalega)"
+            } else {
+                ""
+            }
+    }
+
+    /** Diye pate/raaste se asal manzil (dedupe samet). */
+    private fun plannedTargetOf(argsJson: String): File? {
+        val args = ToolArgs.parse(argsJson)
+        val url = ToolArgs.string(args, "url").trim()
+        val pathArg = ToolArgs.string(args, "path").trim()
+        if (url.length > MAX_URL_CHARS ||
+            pathArg.length > MAX_PATH_CHARS
+        ) {
+            return null
+        }
+        val workspace = Workspace(context)
+        var target = workspace.resolve(
+            savePathOf(url, pathArg)
+        ) ?: return null
+        if (target.isDirectory ||
+            target.canonicalPath ==
+            workspace.root.canonicalPath
+        ) {
+            return null
+        }
+        if (target.exists()) {
+            val base = target.nameWithoutExtension
+            val ext = target.extension
+            var n = 1
+            do {
+                val candidate = if (ext.isBlank()) {
+                    "$base-$n"
+                } else {
+                    "$base-$n.$ext"
+                }
+                target = File(target.parentFile, candidate)
+                n++
+            } while (target.exists() && n < 100)
+            val rootPath = workspace.root.canonicalPath
+            if (!target.canonicalPath.startsWith(
+                    rootPath + File.separator
+                ) || target.exists()
+            ) {
+                return null
+            }
+        }
+        return target
+    }
+
+    private fun savePathOf(url: String, pathArg: String): String =
+        pathArg.ifBlank {
+            val fromUrl = url.substringBefore('?')
+                .substringAfterLast('/')
+                .ifBlank { "download.bin" }
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val dot = fromUrl.lastIndexOf('.')
+            val capped = if (fromUrl.length <= 120) {
+                fromUrl
+            } else if (dot > 0 && fromUrl.length - dot <= 16) {
+                fromUrl.take(120 - (fromUrl.length - dot)) +
+                    fromUrl.substring(dot)
+            } else {
+                fromUrl.take(120)
+            }
+            "downloads/" + capped
+        }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val planned = plannedTargetOf(argsJson)
+        PreparedApproval(
+            dialogDetail = summaryOf(argsJson, planned),
+            token = planned?.path ?: ""
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val pinned = prepared.token
+        val now = plannedTargetOf(argsJson)?.path
+        if (pinned.isNullOrEmpty() || pinned != now) {
+            return "Anumati ke beech save-raasta badal gaya " +
+                "(usi naam ki file ban gayi hogi), isliye " +
+                "purani haan yahan nahi chalegi. Dobara " +
+                "koshish karo, nayi anumati lagegi."
+        }
+        return runInternal(argsJson, File(pinned))
     }
 
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        pinnedTarget: File?
+    ): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
             var url = ToolArgs.string(args, "url").trim()
@@ -668,7 +796,8 @@ class DownloadFileTool(private val context: Context) : Tool {
                     // Ek koshish: ya redirect ka naya pata,
                     // ya antim natija (safalta/gakti text).
                     val (redirect, done) = attempt(
-                        client, workspace, url, pathArg
+                        client, workspace, url, pathArg,
+                        pinnedTarget
                     )
                     if (done != null) {
                         finalText = done
@@ -714,7 +843,8 @@ class DownloadFileTool(private val context: Context) : Tool {
         client: OkHttpClient,
         workspace: Workspace,
         url: String,
-        pathArg: String
+        pathArg: String,
+        pinnedTarget: File?
     ): Pair<String?, String?> {
         val request = Request.Builder().url(url)
             .header("User-Agent", "Jenna/1.0")
@@ -752,74 +882,53 @@ class DownloadFileTool(private val context: Context) : Tool {
                     "(${declared / 1_000_000} MB) — seema " +
                     "50 MB hai."
             }
-            val fileName = pathArg.ifBlank {
-                val fromUrl = url.substringBefore('?')
-                    .substringAfterLast('/')
-                    .ifBlank { "download.bin" }
-                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                // Naam seema-band (extension bacha kar) —
-                // hazaar-akshar naam file system mana kar
-                // deta tha, wajah saaf nahi aati thi.
-                val dot = fromUrl.lastIndexOf('.')
-                val capped = if (fromUrl.length <= 120) {
-                    fromUrl
-                } else if (dot > 0 &&
-                    fromUrl.length - dot <= 16
-                ) {
-                    fromUrl.take(120 - (fromUrl.length - dot)) +
-                        fromUrl.substring(dot)
-                } else {
-                    fromUrl.take(120)
-                }
-                "downloads/" + capped
-            }
-            var target = workspace.resolve(fileName)
-                ?: return null to "Save ka raasta workspace " +
-                    "ke bahar ja raha hai — mana hai."
-            // "." / "/" / "downloads/.." workspace root ya maujooda
-            // folder deta hai; de-dupe use parent me sibling bana
-            // kar workspace se bahar likh deta tha. Folder par
-            // download mana hai — file ka naam lazmi hai.
-            if (target.isDirectory ||
-                target.canonicalPath == workspace.root.canonicalPath
+            // Pin wala raasta wahi jo dabbe me dikha tha;
+            // redirect ke pate se naam dobara nahi banta
+            // aur takraav par -1 wala naam chup-chaap
+            // nahi lagta. Bina pin (seedha run) purana
+            // plannedTarget wala hi hisaab hai.
+            val target = pinnedTarget
+                ?: plannedTargetOf(
+                    org.json.JSONObject()
+                        .put("url", url)
+                        .put("path", pathArg)
+                        .toString()
+                )
+                ?: return null to "Save ka raasta theek " +
+                    "nahi hai — workspace ke andar file " +
+                    "ka naam do (jaise downloads/file.zip)."
+            val rootPath = workspace.root.canonicalPath
+            if (!target.canonicalPath.startsWith(
+                    rootPath + File.separator
+                )
             ) {
-                return null to "Save ka raasta ek folder hai, " +
-                    "file ka naam bhi do (jaise downloads/file.zip)."
+                return null to "Save ka raasta workspace " +
+                    "ke bahar ja raha hai — mana hai."
             }
             if (target.exists()) {
-                val base = target.nameWithoutExtension
-                val ext = target.extension
-                var n = 1
-                do {
-                    val candidate = if (ext.isBlank()) {
-                        "$base-$n"
-                    } else {
-                        "$base-$n.$ext"
-                    }
-                    target = File(target.parentFile, candidate)
-                    n++
-                } while (target.exists() && n < 100)
-                // De-dupe candidate bhi workspace ke andar hi
-                // hona chahiye — parent sibling wala raasta band.
-                val rootPath = workspace.root.canonicalPath
-                if (!target.canonicalPath.startsWith(
-                        rootPath + java.io.File.separator
-                    )
-                ) {
-                    return null to "Save ka raasta workspace " +
-                        "ke bahar ja raha hai — mana hai."
-                }
-                if (target.exists()) {
-                    // 100 ek-naam file pehle se hain — maujooda
-                    // file par upar kabhi nahi likhenge.
-                    return null to "Is naam ki bahut saari " +
-                        "file pehle se hain — alag save-raasta " +
-                        "batao."
-                }
+                return null to "Usi naam ki file pehle se " +
+                    "hai — alag save-raasta batao."
             }
             try {
                 target.parentFile?.mkdirs()
             } catch (ignored: Throwable) {
+            }
+            // Parent link se badal gaya ho toh tmp bahar
+            // nahi banege: asal parent workspace ke
+            // andar hi hona chahiye.
+            val parentPath = try {
+                target.parentFile?.canonicalPath
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (parentPath == null ||
+                (parentPath != rootPath &&
+                    !parentPath.startsWith(
+                        rootPath + File.separator
+                    ))
+            ) {
+                return null to "Save ka raasta workspace " +
+                    "ke bahar ja raha hai — mana hai."
             }
             // Pakka .part naam pehle se padi usi naam ki file ko
             // chup-chaap mita deta tha — khaali tmp naam pakdo
@@ -864,7 +973,17 @@ class DownloadFileTool(private val context: Context) : Tool {
                 // wala niyam yahi toot-ta tha.
                 currentCoroutineContext().ensureActive()
                 renamed = synchronized(WorkspaceFileLock.lock) {
-                    if (target.exists()) {
+                    val parentNow = try {
+                        target.parentFile?.canonicalPath
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    if (target.exists() || parentNow == null ||
+                        (parentNow != rootPath &&
+                            !parentNow.startsWith(
+                                rootPath + File.separator
+                            ))
+                    ) {
                         false
                     } else {
                         part.renameTo(target)

@@ -5,7 +5,9 @@ import android.content.Intent
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
@@ -72,14 +74,25 @@ class VideoGenerateTool(
     // dabbe me (pehle 100 akshar hi dikhte the).
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String {
+    override fun approvalSummary(argsJson: String): String =
+        summaryOf(argsJson, settings.providerSnapshot())
+
+    private fun summaryOf(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String {
         val args = ToolArgs.parse(argsJson)
         val model = BoundedRead.takeSafe(
             ToolArgs.string(args, "model").trim()
-                .ifBlank { settings.videoModel.trim() }
+                .ifBlank { snap.videoModel.trim() }
                 .ifBlank { "(model set nahi)" },
             MAX_MODEL_CHARS
         )
+        val host = try {
+            java.net.URI(cleanProviderBaseUrl(snap.url)).host
+        } catch (ignored: Throwable) {
+            null
+        }?.take(200) ?: "(provider set nahi)"
         val seconds = secondsOf(args)
         val size = ToolArgs.string(args, "size").trim()
             .takeIf { it in SIZES } ?: "720x1280"
@@ -93,9 +106,69 @@ class VideoGenerateTool(
             } else {
                 ""
             }
-        return "Video banana hai (model: $model, $seconds " +
-            "second, size: $size) — kharcha lag sakta hai:\n\n" +
-            shown
+        return "Video banana hai (model: $model, provider: " +
+            "$host, $seconds second, size: $size) — kharcha " +
+            "lag sakta hai:\n\n" + shown
+    }
+
+    /**
+     * Taiyaari ka pin: provider/model/key-kataar ka
+     * nishan (hash, key khud kabhi nahi). Dabba khula
+     * rehte Settings badle toh purani haan naye
+     * provider/model par kharcha nahi karegi.
+     */
+    private fun pinOf(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String {
+        val args = ToolArgs.parse(argsJson)
+        val model = ToolArgs.string(args, "model").trim()
+            .ifBlank { snap.videoModel }
+        val material = listOf(
+            cleanProviderBaseUrl(snap.url),
+            snap.kind.name,
+            model
+        ) + keyPoolOf(snap)
+        return java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(material.joinToString("\n")
+                .toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val snap = settings.providerSnapshot()
+        PreparedApproval(
+            dialogDetail = summaryOf(argsJson, snap),
+            token = pinOf(argsJson, snap)
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val snap = settings.providerSnapshot()
+        if (prepared.token.isNullOrEmpty() ||
+            prepared.token != pinOf(argsJson, snap)
+        ) {
+            return "Anumati ke beech provider ya model badal " +
+                "gaya, isliye purani haan yahan nahi " +
+                "chalegi. Dobara koshish karo, nayi " +
+                "anumati lagegi."
+        }
+        return runInternal(argsJson, snap)
     }
 
     private fun secondsOf(
@@ -104,6 +177,12 @@ class VideoGenerateTool(
         .takeIf { it in setOf(4, 8, 12) } ?: 4
 
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, settings.providerSnapshot())
+
+    private suspend fun runInternal(
+        argsJson: String,
+        snap: ProviderSnapshot
+    ): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
             val prompt = ToolArgs.string(args, "prompt").trim()
@@ -118,7 +197,6 @@ class VideoGenerateTool(
             // puchna, laana — teeno ek hi pata/key par. Beech
             // me Settings badle toh poll/download naye host
             // par purani key nahi le jayega.
-            val snap = settings.providerSnapshot()
             val base = cleanProviderBaseUrl(snap.url)
             if (base.isBlank()) {
                 return@withContext "Provider URL set nahi hai — Settings dekho."
@@ -200,7 +278,9 @@ class VideoGenerateTool(
                         PromptFence.strip(
                             BoundedRead.takeSafe(
                                 CrashRecorder.cleanMessage(
-                                    created.toString()
+                                    scrubKeys(
+                                        created.toString(), keys
+                                    )
                                 ), 300
                             )
                         )
@@ -232,10 +312,22 @@ class VideoGenerateTool(
                             "Server par ban raha ho sakta hai; thodi " +
                             "der baad phir puchho."
                     }
-                    delay(POLL_MS)
+                    // Delay aur poll call dono deadline ke
+                    // andar: pehle delay ke baad call apni
+                    // 300s seema tak ja sakti thi, kul intezaar
+                    // 5 minute ke vaade se dugna ho jata tha.
+                    val remainingMs =
+                        deadlineMs - System.currentTimeMillis()
+                    if (remainingMs <= 0) continue
+                    delay(minOf(POLL_MS, remainingMs))
                     currentCoroutineContext().ensureActive()
-                    val polledOutcome =
-                        call(base, jobKey, "/videos/$id", null)
+                    val pollTimeoutMs =
+                        deadlineMs - System.currentTimeMillis()
+                    if (pollTimeoutMs <= 0) continue
+                    val polledOutcome = call(
+                        base, jobKey, "/videos/$id", null,
+                        timeoutMs = pollTimeoutMs
+                    )
                     val polled = polledOutcome.json
                         ?: return@withContext "Video ka haal nahi mila " +
                             "(id: ${PromptFence.strip(id)}): " +
@@ -250,7 +342,9 @@ class VideoGenerateTool(
                             if (why.isNotBlank()) {
                                 ": " + PromptFence.strip(
                                     BoundedRead.takeSafe(
-                                        CrashRecorder.cleanMessage(why),
+                                        CrashRecorder.cleanMessage(
+                                            scrubKey(why, jobKey)
+                                        ),
                                         300
                                     )
                                 )
@@ -267,7 +361,9 @@ class VideoGenerateTool(
                         if (why.isNotBlank()) {
                             ": " + PromptFence.strip(
                                 BoundedRead.takeSafe(
-                                    CrashRecorder.cleanMessage(why), 300
+                                    CrashRecorder.cleanMessage(
+                                        scrubKey(why, jobKey)
+                                    ), 300
                                 )
                             )
                         } else {
@@ -327,13 +423,21 @@ class VideoGenerateTool(
         base: String,
         apiKey: String,
         path: String,
-        body: okhttp3.RequestBody?
+        body: okhttp3.RequestBody?,
+        timeoutMs: Long? = null
     ): CallOutcome {
         val builder = Request.Builder().url(base + path)
         if (body != null) builder.post(body) else builder.get()
         val key = apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
-        val httpCall = http.newCall(builder.build())
+        val client = if (timeoutMs != null) {
+            http.newBuilder()
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            http
+        }
+        val httpCall = client.newCall(builder.build())
         val cancelHandle = currentCoroutineContext()[Job]
             ?.invokeOnCompletion { cause ->
                 if (cause != null) {
@@ -351,7 +455,9 @@ class VideoGenerateTool(
                         "Server ne ${response.code} diya: " +
                             PromptFence.strip(
                                 BoundedRead.takeSafe(
-                                    CrashRecorder.cleanMessage(text), 300
+                                    CrashRecorder.cleanMessage(
+                                        scrubKey(text, apiKey)
+                                    ), 300
                                 )
                             ),
                         keyRefused = isKeyQuotaRefusal(
@@ -375,12 +481,30 @@ class VideoGenerateTool(
             currentCoroutineContext().ensureActive()
             CallOutcome(
                 null,
-                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                    .ifBlank { error.javaClass.simpleName }
+                PromptFence.strip(
+                    CrashRecorder.cleanMessage(
+                        scrubKey(error.message, apiKey)
+                    )
+                ).ifBlank { error.javaClass.simpleName }
             )
         } finally {
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
+    }
+
+    /** Asal key mulya galti-text se mita do (aakar-scrub
+     *  ajnabi-aakar key chhod deta tha). */
+    private fun scrubKey(text: String?, key: String): String =
+        if (key.isEmpty()) text ?: ""
+        else (text ?: "").replace(key, "***")
+
+    private fun scrubKeys(
+        text: String?,
+        keys: List<String>
+    ): String {
+        var out = text ?: ""
+        for (key in keys) out = scrubKey(out, key)
+        return out
     }
 
     /** Taiyaar video stream karke file me; seema-band, mp4 pehchan. */
@@ -448,6 +572,14 @@ class VideoGenerateTool(
                     ?: return DownloadOutcome(
                         null, "Server ne khaali jawab diya."
                     )
+                // Naam pakka karne ke baad part link se
+                // badal gaya ho toh likhai link ke paar
+                // nahi jayegi.
+                if (StoreGuard.isSymlink(part)) {
+                    return DownloadOutcome(
+                        null, "Video rakhne ki jagah badal gayi."
+                    )
+                }
                 var total = 0L
                 val head = ByteArray(12)
                 var headRead = 0
@@ -485,6 +617,17 @@ class VideoGenerateTool(
                 // Ruka turn aadha/taiyaar file nahi chhodega.
                 currentCoroutineContext().ensureActive()
                 if (!part.renameTo(file)) {
+                    // Copy wala raasta link ke paar ja sakta
+                    // hai — dono asal khaali file hon tabhi.
+                    if (StoreGuard.isSymlink(part) ||
+                        StoreGuard.isSymlink(file) ||
+                        file.length() != 0L
+                    ) {
+                        return DownloadOutcome(
+                            null,
+                            "Video rakhne ki jagah badal gayi."
+                        )
+                    }
                     part.copyTo(file, overwrite = true)
                     part.delete()
                 }
@@ -553,16 +696,99 @@ class PlayVideoTool(private val context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Video chalana hai: " + BoundedRead.takeSafe(
-            ToolArgs.string(ToolArgs.parse(argsJson), "name").trim(),
-            300
+    /**
+     * Dabbe me wahi naam jo asal chalega: pehle poora
+     * raasta 300 akshar tak dikhta tha aur run aakhiri
+     * hissa chalata tha — lamba aage wala hissa asal
+     * file ka naam chhupa deta tha. Link ghum kar asal
+     * file alag ho toh woh bhi dikhegi.
+     */
+    override fun approvalSummary(argsJson: String): String {
+        val raw = baseNameOf(argsJson)
+        val actual = resolveVideo(raw)?.name
+        return "Video chalana hai: " +
+            BoundedRead.takeSafe(raw, 300) +
+            if (raw.length > 300) {
+                "… (kul ${raw.length} akshar, seema 300 — " +
+                    "haan par bhi nahi chalega)"
+            } else {
+                ""
+            } +
+            if (actual != null && actual != raw) {
+                "\nAsal file: " +
+                    BoundedRead.takeSafe(actual, 300) +
+                    " (raasta ghum kar wahi jata hai)"
+            } else {
+                ""
+            }
+    }
+
+    private fun baseNameOf(argsJson: String): String =
+        ToolArgs.string(ToolArgs.parse(argsJson), "name")
+            .trim().substringAfterLast('/')
+            .substringAfterLast('\\')
+
+    private fun resolveVideo(raw: String): File? {
+        if (raw.isEmpty() || raw.length > 300) return null
+        val dir = checkedWorkspaceSubdir(
+            File(context.filesDir, "workspace"), "videos"
+        ) ?: return null
+        val file = try {
+            File(dir, raw).canonicalFile
+        } catch (ignored: Throwable) {
+            return null
+        }
+        return if (file.path.startsWith(
+                dir.canonicalFile.path + File.separator
+            ) && file.isFile
+        ) {
+            file
+        } else {
+            null
+        }
+    }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        PreparedApproval(
+            dialogDetail = approvalSummary(argsJson),
+            token = resolveVideo(baseNameOf(argsJson))?.path ?: ""
         )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val pinned = prepared.token
+        val now = resolveVideo(baseNameOf(argsJson))?.path
+        if (pinned.isNullOrEmpty() || pinned != now) {
+            return "Anumati ke beech video badal gaya, " +
+                "isliye purani haan yahan nahi chalegi. " +
+                "Dobara koshish karo, nayi anumati lagegi."
+        }
+        return runInternal(argsJson, pinned)
+    }
 
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        pinnedPath: String?
+    ): String =
         withContext(Dispatchers.Main) {
-            val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
-                .trim().substringAfterLast('/').substringAfterLast('\\')
+            val raw = baseNameOf(argsJson)
             if (raw.isEmpty() || raw.length > 300) {
                 return@withContext "Video nahi mila."
             }
@@ -584,6 +810,11 @@ class PlayVideoTool(private val context: Context) : Tool {
             ) {
                 return@withContext "Video nahi mila: " +
                     PromptFence.strip(raw)
+            }
+            if (pinnedPath != null && file.path != pinnedPath) {
+                return@withContext "Anumati ke beech video " +
+                    "badal gaya, isliye purani haan yahan " +
+                    "nahi chalegi."
             }
             try {
                 val intent = Intent(context, VideoActivity::class.java)

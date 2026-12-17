@@ -40,6 +40,7 @@ class SettingsActivity : Activity() {
     // wapas — pehle purani haalat hi dikhti rehti thi.
     private var summaryRefresh: (() -> Unit)? = null
     private var screenButtonRefresh: (() -> Unit)? = null
+    private var pairRefresh: (() -> Unit)? = null
 
     override fun onResume() {
         super.onResume()
@@ -50,6 +51,7 @@ class SettingsActivity : Activity() {
             screenButtonRefresh?.invoke()
         } catch (ignored: Throwable) {
         }
+        try { pairRefresh?.invoke() } catch (ignored: Throwable) {}
     }
 
     override fun onRequestPermissionsResult(
@@ -198,8 +200,16 @@ class SettingsActivity : Activity() {
                                 false
                             }
                             if (ok) {
-                                field.setText("")
-                                field.hint = emptyHint
+                                // Dabbe me likha naya (abhi save
+                                // nahi hua) rahasya Remove se
+                                // nahi mitega — sirf stored
+                                // purana mitta hai.
+                                if (field.text?.toString()
+                                        .isNullOrBlank()
+                                ) {
+                                    field.setText("")
+                                    field.hint = emptyHint
+                                }
                                 button.visibility =
                                     android.view.View.GONE
                                 try { after?.invoke() }
@@ -840,6 +850,21 @@ class SettingsActivity : Activity() {
                         visibility = View.GONE
                         googleLoginButton.text =
                             "Login with Google"
+                        // Dabbe bhi logout ke baad wali
+                        // stored haalat dikhayein — warna
+                        // isi screen par login karke logout
+                        // karne ke baad agla Save purane
+                        // dabbon se login wala provider
+                        // wapas likh deta tha. Saar bhi
+                        // taaza, purani haalat nahi dikhegi.
+                        urlField.setText(settings.providerUrl)
+                        modelField.setText(settings.model)
+                        chosenKindId = settings.providerKindId
+                        kindButton.text = kindLabel()
+                        try {
+                            summaryRefresh?.invoke()
+                        } catch (ignored: Throwable) {
+                        }
                         Toast.makeText(
                             this@SettingsActivity,
                             "Google logout ho gaya",
@@ -895,6 +920,7 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     try {
                         settings.resetTelegramPairing()
+                        visibility = android.view.View.GONE
                         pairNote.text =
                             "Pairing: send the bot  /pair ${settings.telegramPairCode()}"
                         Toast.makeText(
@@ -947,6 +973,7 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     try {
                         settings.resetDiscordPairing()
+                        visibility = android.view.View.GONE
                         discordPairNote.text = "Pairing: send in that channel " +
                             "/pair ${settings.discordPairCode()}"
                         Toast.makeText(
@@ -999,6 +1026,7 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     try {
                         settings.resetSlackPairing()
+                        visibility = android.view.View.GONE
                         slackPairNote.text = "Pairing: send in that channel " +
                             "/pair ${settings.slackPairCode()}"
                         Toast.makeText(
@@ -1010,6 +1038,29 @@ class SettingsActivity : Activity() {
                 }
             }
             advancedBox.addView(slackUnpair)
+        }
+
+        // Pairing peeche poori ho sakti hai (bot ko code
+        // bhejkar wapas aana) — wapas aane par note asal
+        // haalat dikhaye, purana code nahi.
+        pairRefresh = {
+            pairNote.text = if (settings.telegramAllowedChatId != 0L) {
+                "Telegram: owner connected."
+            } else {
+                "Pairing: send the bot  /pair ${settings.telegramPairCode()}"
+            }
+            discordPairNote.text =
+                if (settings.discordOwnerId.isNotBlank()) {
+                    "Discord: owner connected."
+                } else {
+                    "Pairing: send in that channel  /pair ${settings.discordPairCode()}"
+                }
+            slackPairNote.text =
+                if (settings.slackOwnerId.isNotBlank()) {
+                    "Slack: owner connected."
+                } else {
+                    "Pairing: send in that channel  /pair ${settings.slackPairCode()}"
+                }
         }
 
         // WhatsApp darwaza: Cloud API token + phone number id +
@@ -1336,39 +1387,39 @@ class SettingsActivity : Activity() {
         // provider, Jenna page se voice) purane dabbon se
         // palat nahi jayegi. Rahasya dabbe khaali shuru
         // hote hain, unka khaali=purana niyam setter me hai.
-        val initialUrl = urlField.text?.toString().orEmpty()
-        val initialModel = modelField.text?.toString().orEmpty()
-        val initialKindId = chosenKindId
-        val initialAuxModel =
+        var initialUrl = urlField.text?.toString().orEmpty()
+        var initialModel = modelField.text?.toString().orEmpty()
+        var initialKindId = chosenKindId
+        var initialAuxModel =
             auxModelField.text?.toString().orEmpty()
-        val initialMoa = moaField.text?.toString().orEmpty()
-        val initialImageModel =
+        var initialMoa = moaField.text?.toString().orEmpty()
+        var initialImageModel =
             imageModelField.text?.toString().orEmpty()
-        val initialTranscriptionModel =
+        var initialTranscriptionModel =
             transcriptionModelField.text?.toString().orEmpty()
-        val initialVideoModel =
+        var initialVideoModel =
             videoModelField.text?.toString().orEmpty()
-        val initialPersona =
+        var initialPersona =
             personaField.text?.toString().orEmpty()
-        val initialDiscordChannel =
+        var initialDiscordChannel =
             discordChannelField.text?.toString().orEmpty()
-        val initialSlackChannel =
+        var initialSlackChannel =
             slackChannelField.text?.toString().orEmpty()
-        val initialWhatsappPhoneId =
+        var initialWhatsappPhoneId =
             whatsappPhoneIdField.text?.toString().orEmpty()
-        val initialWhatsappOwner =
+        var initialWhatsappOwner =
             whatsappOwnerField.text?.toString().orEmpty()
-        val initialBridgeRepo =
+        var initialBridgeRepo =
             bridgeRepoField.text?.toString().orEmpty()
-        val initialCloudUrl =
+        var initialCloudUrl =
             cloudUrlField.text?.toString().orEmpty()
-        val initialWakePhrase =
+        var initialWakePhrase =
             wakePhraseField.text?.toString().orEmpty()
-        val initialWakeOn = wakeOn
-        val initialVoiceOn = voiceOn
-        val initialReviewOn = reviewOn
-        val initialApprovalOnce = approvalOnce
-        val initialSkinIndex = skinIndex
+        var initialWakeOn = wakeOn
+        var initialVoiceOn = voiceOn
+        var initialReviewOn = reviewOn
+        var initialApprovalOnce = approvalOnce
+        var initialSkinIndex = skinIndex
 
         val saveButton = Button(this).apply {
             text = "Save"
@@ -1444,6 +1495,18 @@ class SettingsActivity : Activity() {
                             Toast.LENGTH_LONG
                         ).show()
                         return@setOnClickListener
+                    }
+                    if (providerChanged) {
+                        // Fetch purane stored pate/key se
+                        // chali thi; Save ke baad uski suchi
+                        // naye provider par nahi lagegi
+                        // (secret fail par screen khuli
+                        // rehti hai, wahi purani suchi tap
+                        // par purana model bhar deti thi).
+                        fetchGeneration++
+                        fetchedModels = emptyList()
+                        fetchedIndex = -1
+                        modelsNote.text = ""
                     }
                     saveIfChanged(auxModelField, initialAuxModel) {
                         settings.auxModel = it
@@ -1591,6 +1654,62 @@ class SettingsActivity : Activity() {
                         settings.bridgeSecret
                     )
                     if (notSaved.isNotEmpty()) {
+                        // Baaki sab save ho chuka hai, isliye
+                        // snapshot bhi ab wahi hai. Warna
+                        // user koi dabba purani (screen
+                        // khulne wali) value par wapas laakar
+                        // Save kare toh woh badlav "na
+                        // badla" samajh kar likha hi nahi
+                        // jata tha aur "Saved" bolkar screen
+                        // band ho jati thi.
+                        initialUrl =
+                            urlField.text?.toString().orEmpty()
+                        initialModel =
+                            modelField.text?.toString().orEmpty()
+                        initialKindId = chosenKindId
+                        initialAuxModel =
+                            auxModelField.text?.toString()
+                                .orEmpty()
+                        initialMoa =
+                            moaField.text?.toString().orEmpty()
+                        initialImageModel =
+                            imageModelField.text?.toString()
+                                .orEmpty()
+                        initialTranscriptionModel =
+                            transcriptionModelField.text
+                                ?.toString().orEmpty()
+                        initialVideoModel =
+                            videoModelField.text?.toString()
+                                .orEmpty()
+                        initialPersona =
+                            personaField.text?.toString()
+                                .orEmpty()
+                        initialDiscordChannel =
+                            discordChannelField.text
+                                ?.toString().orEmpty()
+                        initialSlackChannel =
+                            slackChannelField.text?.toString()
+                                .orEmpty()
+                        initialWhatsappPhoneId =
+                            whatsappPhoneIdField.text
+                                ?.toString().orEmpty()
+                        initialWhatsappOwner =
+                            whatsappOwnerField.text?.toString()
+                                .orEmpty()
+                        initialBridgeRepo =
+                            bridgeRepoField.text?.toString()
+                                .orEmpty()
+                        initialCloudUrl =
+                            cloudUrlField.text?.toString()
+                                .orEmpty()
+                        initialWakePhrase =
+                            wakePhraseField.text?.toString()
+                                .orEmpty()
+                        initialWakeOn = wakeOn
+                        initialVoiceOn = voiceOn
+                        initialReviewOn = reviewOn
+                        initialApprovalOnce = approvalOnce
+                        initialSkinIndex = skinIndex
                         Toast.makeText(
                             this@SettingsActivity,
                             "Baaki save ho gaya, par yeh nahi " +

@@ -243,6 +243,15 @@ object WakeWordEngine {
         main.post {
             try {
                 main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
+                // Viram lagne ke baad par is runnable se
+                // pehle beginListen jaanch paar karke
+                // session chalu kar chuka ho sakta hai
+                // (woh main par tha, yeh post peeche khada
+                // tha) — woh session bhi bekaar karo,
+                // warna cancel ke baad aaya natija/galatii
+                // naye session ki bankar chal sakta tha.
+                sessionActive = false
+                sessionSeq++
                 try {
                     recognizer?.cancel()
                 } catch (ignored: Throwable) {

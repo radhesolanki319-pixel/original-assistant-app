@@ -188,27 +188,44 @@ object VoiceEngine {
                     engineToUse = engine
                 } else {
                     pending = Triple(text, mood, gen)
-                    pendingSinceMs =
-                        System.currentTimeMillis()
+                    // Intezaar ki ghadi pehli pending boli
+                    // se chalegi: har nayi speak use taaza
+                    // kar de toh 30 second se kam antar par
+                    // bolne se atka engine kabhi timeout
+                    // par aata hi nahi tha.
+                    if (pendingSinceMs == 0L) {
+                        pendingSinceMs =
+                            System.currentTimeMillis()
+                    }
                 }
             }
             val engine = engineToUse
             if (engine != null) {
                 if (enqueue(engine, text, mood, gen)) {
                     "Bol rahi hu."
-                } else if (gen == generation.get()) {
+                } else {
                     // Engine mara hua hai par ready jhanda
                     // purana tha — "bol rahi hu" jhooth hota.
-                    // Peedhi badal chuki ho toh enqueue stop/
-                    // nayi boli se ruka hai, engine sehatmand
-                    // hai — use fail ghoshit mat karo.
-                    markFailed(engine)
-                    "Awaaz nahi chali — phone ki TTS setting " +
-                        "jaancho (Settings > Text-to-speech)."
-                } else if (isSpeaking()) {
-                    "Bol rahi hu."
-                } else {
-                    "Awaaz band kar di."
+                    // Peedhi jaanch aur markFailed ek hi
+                    // tale me: beech me nayi boli sehatmand
+                    // enqueue kar chuki ho toh purani fail
+                    // use band nahi karegi.
+                    var failed = false
+                    synchronized(speechLock) {
+                        if (gen == generation.get()) {
+                            markFailed(engine)
+                            failed = true
+                        }
+                    }
+                    when {
+                        failed ->
+                            "Awaaz nahi chali — phone ki " +
+                                "TTS setting jaancho " +
+                                "(Settings > " +
+                                "Text-to-speech)."
+                        isSpeaking() -> "Bol rahi hu."
+                        else -> "Awaaz band kar di."
+                    }
                 }
             } else {
                 startEngine(context.applicationContext)
@@ -299,8 +316,19 @@ object VoiceEngine {
 
     private fun startEngine(appContext: Context) {
         if (!starting.compareAndSet(false, true)) return
-        val token: Long
+        var token = -1L
         synchronized(speechLock) {
+            // Boli ne pending rakhi, phir onInit ne use
+            // utha kar engine ready kar diya, aur boli
+            // wala thread ab startEngine par aaya: ready
+            // engine ke upar dusra engine banane se purana
+            // bandhan leak hota tha aur ready jhanda naye
+            // (abhi bane nahi) engine par lag jata tha —
+            // agli boli ERROR par sehatmand awaaz band.
+            if (ready.get() && tts != null) {
+                starting.set(false)
+                return
+            }
             // Purana engine pada hai par ready nahi aur koi
             // init bhi nahi chal raha (callback beech me
             // gira tha): use band kiye bina naya banane se
@@ -342,6 +370,14 @@ object VoiceEngine {
                                 ) {
                                     pending = null
                                     pendingSinceMs = 0L
+                                    // Fail yahi, tale ke andar
+                                    // pakka karo: tale ke bahar
+                                    // markFailed tak nayi boli
+                                    // pending rakh chuki hoti
+                                    // thi aur woh chup-chaap
+                                    // kat jati thi, phir 60
+                                    // second retry bhi band.
+                                    markFailed(engine)
                                 } else {
                                     pickLanguage(engine)
                                     ready.set(true)
@@ -385,7 +421,7 @@ object VoiceEngine {
                             }
                             val q = queued
                             if (status != TextToSpeech.SUCCESS) {
-                                markFailed(engine)
+                                // Upar tale ke andar ho chuka.
                             } else if (q != null) {
                                 val eng = engine
                                 if (eng == null ||
@@ -396,11 +432,16 @@ object VoiceEngine {
                                 ) {
                                     // Stop/nayi boli se ruka
                                     // enqueue engine ki galti
-                                    // nahi hai.
-                                    if (q.third ==
-                                        generation.get()
-                                    ) {
-                                        markFailed(eng)
+                                    // nahi hai. Jaanch aur
+                                    // markFailed ek tale me,
+                                    // warna beech me aayi nayi
+                                    // boli kat sakti thi.
+                                    synchronized(speechLock) {
+                                        if (q.third ==
+                                            generation.get()
+                                        ) {
+                                            markFailed(eng)
+                                        }
                                     }
                                 }
                             }
@@ -818,7 +859,8 @@ object VoiceEngine {
     }
 
     private val MOODS = setOf(
-        "khush", "gussa", "sharma", "udaas", "pyaar", "normal"
+        "khush", "gussa", "sharma", "udaas", "pyaar",
+        "thakaan", "normal"
     )
     private const val MAX_CHUNK = 1200
     private const val MAX_SPEAK_CHARS = 6000

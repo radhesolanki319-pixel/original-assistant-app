@@ -1,6 +1,8 @@
 package com.radhe.assistant.tools
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -183,7 +185,10 @@ object ApprovalGate {
             // saamne ho. Beech me screen peeche chali gayi ho
             // (handler badla/khatam) toh jawab na — bina dekhe
             // khatarnak kaam wala niyam yaad par bhi lagega.
-            return handler === current
+            // Peeche wala turn isi pal shuru hua ho toh bhi na:
+            // upar wali jaanch ke baad ginati badal sakti hai.
+            return handler === current &&
+                backgroundTurns.get() == 0
         }
         return try {
             // Kul seema kataar samet: pehle dabba kataar me
@@ -193,11 +198,18 @@ object ApprovalGate {
             withTimeoutOrNull(TIMEOUT_MS) {
                 gateMutex.withLock {
                     // Kataar me intezaar karte screen peeche chali
-                    // gayi ho toh purane handler par dabba nahi.
-                    if (handler !== current) {
+                    // gayi ho, ya peeche wala turn shuru ho gaya
+                    // ho, toh purane handler par dabba nahi.
+                    if (handler !== current ||
+                        backgroundTurns.get() > 0
+                    ) {
                         false
                     } else {
                         val ok = current(title, detail)
+                        // Seema kat chuki ho aur handler kataav
+                        // na maane toh der wali haan yaad me
+                        // nahi jayegi — jawab na hi rahega.
+                        currentCoroutineContext().ensureActive()
                         if (ok && oncePerSession && toolKey != null) {
                             approvedTools.add(toolKey)
                         }
@@ -250,7 +262,9 @@ object AskUserGate {
             // warna purana sawaal der se khul kar atakta tha.
             withTimeoutOrNull(TIMEOUT_MS) {
                 DialogGateMutex.mutex.withLock {
-                    if (handler !== current) {
+                    if (handler !== current ||
+                        ApprovalGate.backgroundTurns.get() > 0
+                    ) {
                         null
                     } else {
                         current(question, options, multiSelect)

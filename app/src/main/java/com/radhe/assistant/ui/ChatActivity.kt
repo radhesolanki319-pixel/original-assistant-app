@@ -112,9 +112,22 @@ class ChatActivity : Activity() {
     private var sendAfterHistory = false
 
     /** Attachment taiyaar ho raha hai + uski peedhi: der se aaya
-     *  purana photo/file agle message me chupke se nahi ghusega. */
-    private var attachmentPreparing = false
-    private var attachmentGeneration = 0
+     *  purana photo/file agle message me chupke se nahi ghusega.
+     *  Photo/file ki peedhi alag hai — pehle saajhi peedhi thi:
+     *  photo taiyaar hote hue file chunne par photo chup-chaap
+     *  kho jata tha, aur taiyaari ke beech attachment hatane par
+     *  peedhi badal jane se "taiyaar ho raha hai" hamesha atka
+     *  rehta tha (bhejna band, sirf naya attachment/clear bachaata). */
+    private var photoPreparing = false
+    private var filePreparing = false
+    private var photoGeneration = 0
+    private var fileGeneration = 0
+    private val attachmentPreparing: Boolean
+        get() = photoPreparing || filePreparing
+
+    /** Screen saamne hai kya (sirf Main thread) — peeche hote
+     *  hue ask-card/mic/notification maang nahi khulegi. */
+    private var resumed = false
 
     /** Status line ki peedhi — purana timer nayi khabar na mitaye. */
     private var statusGeneration = 0
@@ -156,10 +169,15 @@ class ChatActivity : Activity() {
     private fun restoreQueuedDraft() {
         val draft = draftAfterQueuedSend ?: return
         draftAfterQueuedSend = null
-        if (draft.isNotBlank() && input.text.isNullOrEmpty()) {
-            input.setText(draft)
-            input.setSelection(input.text.length)
-        }
+        if (draft.isBlank()) return
+        // Dabbe me kuch bacha ho (fizzle par sirf khaali jagah
+        // bhi) toh draft uske upar jodo — pehle draft chup-chaap
+        // gir jata tha jab dabba bilkul khaali na ho.
+        val current = input.text?.toString().orEmpty()
+        input.setText(
+            if (current.isBlank()) draft else draft + "\n" + current
+        )
+        input.setSelection(input.text.length)
     }
 
     /**
@@ -170,13 +188,27 @@ class ChatActivity : Activity() {
      */
     private fun sendPreservingDraft(text: String) {
         val savedDraft = input.text?.toString().orEmpty()
+        // Pehle wala kataar-send abhi baki ho toh uska rakha
+        // draft mitana nahi hai — dusra wake/retry pehle draft
+        // ko upar likh kar kho deta tha. Dono rakho.
+        val existingDraft = draftAfterQueuedSend
         input.setText(text)
         if (savedDraft.isNotBlank()) {
-            draftAfterQueuedSend = savedDraft
+            draftAfterQueuedSend =
+                if (existingDraft.isNullOrBlank()) savedDraft
+                else existingDraft + "\n" + savedDraft
         }
-        if (!sendCurrentMessage() && savedDraft.isNotBlank()) {
+        if (!sendCurrentMessage() &&
+            (savedDraft.isNotBlank() || !existingDraft.isNullOrBlank())
+        ) {
             draftAfterQueuedSend = null
-            input.setText(savedDraft + "\n" + text)
+            input.setText(
+                listOfNotNull(
+                    existingDraft?.takeIf { it.isNotBlank() },
+                    savedDraft.takeIf { it.isNotBlank() },
+                    text
+                ).joinToString("\n")
+            )
             input.setSelection(input.text.length)
         }
     }
@@ -489,7 +521,14 @@ class ChatActivity : Activity() {
             if (prefs.getBoolean("notif_asked", false)) return
             window.decorView.postDelayed({
                 try {
-                    if (!isFinishing && !isDestroyed) {
+                    // Peeche chale gaye ho toh maang mat jalao —
+                    // nishan lag jata aur anumati kabhi asal me
+                    // maangi hi nahi jati thi. Wapas aane par
+                    // onResume phir koshish karega; dohre timer
+                    // nishan dobara jaanch kar ruk jate hain.
+                    if (!isFinishing && !isDestroyed && resumed &&
+                        !prefs.getBoolean("notif_asked", false)
+                    ) {
                         // Nishan asal maang ke pal hi lagao —
                         // pehle lag jane se 900ms ke andar app
                         // band karne par anumati kabhi maangi
@@ -574,6 +613,11 @@ class ChatActivity : Activity() {
                 if (!AssistantApp.from(this).settings
                         .isPowerEnabled("photo")
                 ) {
+                    // Saath aaya caption dabbe me rakho — pehle
+                    // woh photo ke saath chup-chaap kho jata tha.
+                    if (caption.isNotEmpty()) {
+                        appendToInput(caption)
+                    }
                     addBubble(
                         "The Photos power is off. Turn it on in " +
                             "Powers, then share the photo again.",
@@ -659,8 +703,12 @@ class ChatActivity : Activity() {
                 if (trusted) {
                     // "Haan, bolo" ki awaaz ka chhota viram.
                     input.postDelayed({
-                        if (!isFinishing && !isDestroyed) {
+                        // Viram ke beech user peeche chala gaya
+                        // ho toh mic uske upar nahi khulega.
+                        if (!isFinishing && !isDestroyed && resumed) {
                             startListening()
+                        } else if (!isFinishing && !isDestroyed) {
+                            paintStatus("Tap the mic to talk.")
                         }
                     }, 900L)
                 } else {
@@ -673,7 +721,9 @@ class ChatActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         approvalUi.attach()
+        askNotificationPermissionOnce()
         // Settings me skin badli ho toh bane hue view purane rang
         // liye rehte hain — turn band ho toh screen taaza banao.
         // Chalta jawab kabhi nahi katega; skin agle khulne par lagegi.
@@ -683,6 +733,7 @@ class ChatActivity : Activity() {
             val skinNow = AssistantApp.from(this).settings.skinId
             if (appliedSkinId.isNotEmpty() && skinNow != appliedSkinId &&
                 turnJob?.isActive != true && !chatSwitching &&
+                !historyLoading &&
                 pendingImageBase64 == null && pendingFileText == null &&
                 !attachmentPreparing
             ) {
@@ -693,6 +744,7 @@ class ChatActivity : Activity() {
     }
 
     override fun onPause() {
+        resumed = false
         approvalUi.detach()
         // Ask-card bhi anumati dabbe wala hi niyam: screen
         // peeche = jawab na, card band.
@@ -1035,7 +1087,8 @@ class ChatActivity : Activity() {
         input.setText("")
         // Wake/retry ka rakha draft ab dabbe me wapas.
         restoreQueuedDraft()
-        attachmentGeneration++
+        photoGeneration++
+        fileGeneration++
         pendingImageBase64 = null
         pendingFileName = null
         pendingFileText = null
@@ -1154,9 +1207,16 @@ class ChatActivity : Activity() {
     private fun showPlusMenu() {
         try {
             val items = mutableListOf<Pair<String, () -> Unit>>()
-            if (pendingImageBase64 != null || pendingFileText != null) {
+            // Taiyaari chal rahi ho tab bhi hatane ka raasta
+            // rahe — warna atki taiyaari bhejna band rakhti thi.
+            if (pendingImageBase64 != null || pendingFileText != null ||
+                attachmentPreparing
+            ) {
                 items.add("Remove attachment" to {
-                    attachmentGeneration++
+                    photoGeneration++
+                    fileGeneration++
+                    photoPreparing = false
+                    filePreparing = false
                     pendingImageBase64 = null
                     pendingFileName = null
                     pendingFileText = null
@@ -1221,7 +1281,7 @@ class ChatActivity : Activity() {
             }
             if (pendingImageBase64 != null) {
                 // Dobara dabao = tasveer hata do.
-                attachmentGeneration++
+                photoGeneration++
                 pendingImageBase64 = null
                 refreshComposer()
                 paintStatus("Photo removed.")
@@ -1248,15 +1308,15 @@ class ChatActivity : Activity() {
      * Ghumav (EXIF) bhi seedha karo. Har raasta Throwable jaal me.
      */
     private fun preparePhoto(uri: android.net.Uri) {
-        val generation = ++attachmentGeneration
-        attachmentPreparing = true
+        val generation = ++photoGeneration
+        photoPreparing = true
         paintStatus("Preparing photo…")
         scope.launch {
             try {
                 val encoded = withContext(Dispatchers.IO) {
                     encodePhoto(uri)
                 }
-                if (generation != attachmentGeneration) return@launch
+                if (generation != photoGeneration) return@launch
                 if (encoded == null) {
                     paintStatus("")
                     addBubble(
@@ -1273,7 +1333,7 @@ class ChatActivity : Activity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (generation == attachmentGeneration) {
+                if (generation == photoGeneration) {
                     paintStatus("")
                     addBubble(
                         "Photo could not be prepared: ${error.message}",
@@ -1281,8 +1341,8 @@ class ChatActivity : Activity() {
                     )
                 }
             } finally {
-                if (generation == attachmentGeneration) {
-                    attachmentPreparing = false
+                if (generation == photoGeneration) {
+                    photoPreparing = false
                 }
             }
         }
@@ -1391,7 +1451,7 @@ class ChatActivity : Activity() {
         try {
             if (pendingFileText != null) {
                 // Dobara dabao = file hata do.
-                attachmentGeneration++
+                fileGeneration++
                 pendingFileName = null
                 pendingFileText = null
                 refreshComposer()
@@ -1420,15 +1480,15 @@ class ChatActivity : Activity() {
      * jata hai, chup-chaap nahi.
      */
     private fun prepareFile(uri: android.net.Uri) {
-        val generation = ++attachmentGeneration
-        attachmentPreparing = true
+        val generation = ++fileGeneration
+        filePreparing = true
         paintStatus("Reading file…")
         scope.launch {
             try {
                 val prepared = withContext(Dispatchers.IO) {
                     readTextFile(uri)
                 }
-                if (generation != attachmentGeneration) return@launch
+                if (generation != fileGeneration) return@launch
                 paintStatus("")
                 if (prepared == null) {
                     addBubble(
@@ -1450,7 +1510,7 @@ class ChatActivity : Activity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (generation == attachmentGeneration) {
+                if (generation == fileGeneration) {
                     paintStatus("")
                     addBubble(
                         "File could not be read: ${error.message}",
@@ -1458,8 +1518,8 @@ class ChatActivity : Activity() {
                     )
                 }
             } finally {
-                if (generation == attachmentGeneration) {
-                    attachmentPreparing = false
+                if (generation == fileGeneration) {
+                    filePreparing = false
                 }
             }
         }
@@ -1633,7 +1693,13 @@ class ChatActivity : Activity() {
         options: List<String>,
         multiSelect: Boolean
     ): String? = withContext(Dispatchers.Main) {
-        if (isFinishing || isDestroyed) return@withContext null
+        // Screen peeche ho (Settings/Home) toh card wahi atka
+        // rehta tha aur jawab ka intezaar pura samay band
+        // rakhta tha — onPause pehle hi nikal chuka hota hai,
+        // use band karne wala koi nahi aata tha.
+        if (isFinishing || isDestroyed || !resumed) {
+            return@withContext null
+        }
         val answer = CompletableDeferred<String?>()
         lateinit var cardRef: LinearLayout
         lateinit var submitRef: Button
@@ -1852,9 +1918,12 @@ class ChatActivity : Activity() {
                 val info = withContext(Dispatchers.IO) {
                     app.sessions.currentChatInfo()
                 }
+                // Sirf user/Jenna ke message share hon — note/
+                // tool/system wali kataar "Jenna:" bankar bahar
+                // ja sakti thi (history paint bhi unhe chhanta hai).
                 val messages = withContext(Dispatchers.IO) {
                     app.sessions.recentMessages(info?.first?.id, 200)
-                }
+                }.filter { it.role == "user" || it.role == "assistant" }
                 if (messages.isEmpty()) {
                     addBubble(
                         "This chat is empty — nothing to share yet.",
@@ -1961,14 +2030,20 @@ class ChatActivity : Activity() {
                             }
                             if (done) {
                                 historyGeneration++
-                                attachmentGeneration++
-                                attachmentPreparing = false
+                                photoGeneration++
+                                fileGeneration++
+                                photoPreparing = false
+                                filePreparing = false
                                 pendingImageBase64 = null
                                 pendingFileName = null
                                 pendingFileText = null
                                 lastSentText = null
                                 retryButton = null
                                 refreshComposer()
+                                // Card screen se ja raha hai —
+                                // peeche wale turn ka ask-card
+                                // jawab ke intezaar me atka na rahe.
+                                cancelPendingAskCards()
                                 messagesBox.removeAllViews()
                                 resetHistoryPaging()
                                 paintStatus("")

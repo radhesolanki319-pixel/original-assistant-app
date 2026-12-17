@@ -348,7 +348,7 @@ class BrowserActivity : Activity() {
             root.addView(view)
             setContentView(root)
 
-            loadIntentUrl(intent)
+            loadIntentUrl(intent, savedInstanceState)
         } catch (error: Throwable) {
             CrashRecorder.record(this, "BrowserActivity.onCreate", error)
             try {
@@ -380,13 +380,75 @@ class BrowserActivity : Activity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        try {
+            // Is screen par configChanges nahi hai: ghumane /
+            // process marne par screen dobara banti hai aur
+            // pehle hamesha intent wala pehla pata khul jata
+            // tha — user jis page par pahuncha tha (login ke
+            // baad wala, form wala) woh kho jata tha. Chalu
+            // pata, us samay ka intent pata aur anumati wala
+            // host rakho taaki dobara banne par wahi page
+            // wapas aaye.
+            outState.putString(
+                "browser_current_url", webView?.url.orEmpty()
+            )
+            outState.putString(
+                "browser_intent_url",
+                intent?.getStringExtra(EXTRA_URL).orEmpty()
+            )
+            outState.putString(
+                "browser_approved_host",
+                BrowserBridge.approvedHost.ifBlank {
+                    BrowserBridge.pendingHost
+                }
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
     /** Bridge is screen se bandho aur intent wala pata kholo. */
-    private fun loadIntentUrl(source: Intent?) {
+    private fun loadIntentUrl(
+        source: Intent?,
+        savedState: Bundle? = null
+    ) {
         val view = webView ?: return
         BrowserBridge.attach(view)
         currentInstance = java.lang.ref.WeakReference(this)
 
         val url = source?.getStringExtra(EXTRA_URL).orEmpty()
+        // Dobara bani screen (ghumana/process): intent pata
+        // wahi hai jo save ke samay tha toh chalu page hi
+        // wapas khulega. Intent pata badla hai toh naya
+        // browser_open hai — purana page use nahi rokega.
+        val savedCurrent =
+            savedState?.getString("browser_current_url")
+        if (savedState != null && !savedCurrent.isNullOrBlank() &&
+            savedState.getString("browser_intent_url") == url
+        ) {
+            val savedParsed = UrlGuard.parseHttp(savedCurrent)
+            if (savedParsed != null) {
+                // Anumati sirf usi host ko wapas milegi jise
+                // save ke samay mili thi — roka gaya local
+                // pata (403 wala) ghumane se anumati nahi
+                // utha sakta. Baaki page aam jaal se guzrega.
+                val host = savedParsed.host.orEmpty()
+                    .lowercase().trimEnd('.')
+                if (host.isNotEmpty() &&
+                    host == savedState
+                        .getString("browser_approved_host")
+                ) {
+                    BrowserBridge.noteApprovedHost(host)
+                }
+                view.loadUrl(savedCurrent)
+            } else {
+                // about:blank/data wala page tha — intent
+                // wala pehla page wapas zinda nahi hoga.
+                view.loadUrl("about:blank")
+            }
+            return
+        }
         val parsed = UrlGuard.parseHttp(url)
         if (parsed != null) {
             BrowserBridge.noteApprovedHost(parsed.host.orEmpty())
