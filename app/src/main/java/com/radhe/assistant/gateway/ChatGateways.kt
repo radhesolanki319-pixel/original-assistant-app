@@ -425,14 +425,27 @@ object DiscordGateway {
         }
         val owner = settings.discordOwnerId
         if (owner.isBlank()) {
+            // Rok per-sender hai (PairingGuard, Telegram
+            // wala hi niyam): ajnabi ki galat koshishon se
+            // malik ka darwaza band nahi hoga. Purani
+            // global rok sirf saaf karne ke liye best-
+            // effort, uska natija sahi code nahi rokega.
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                settings.tryDiscordPair(code) &&
-                // Beech me token/channel badla ho toh
+                PairingGuard.tryPair(
+                    context, "discord", authorId,
+                    code, settings.discordPairCode()
+                ) &&
+                // Beech me token/channel/code badla ho toh
                 // purani pairing naye par nahi chadhegi.
                 settings.discordBotToken == token &&
-                settings.discordChannelId == channel
+                settings.discordChannelId == channel &&
+                settings.discordPairCode() == code
             ) {
+                try {
+                    settings.tryDiscordPair(code)
+                } catch (ignored: Throwable) {
+                }
                 settings.discordOwnerId = authorId
                 settings.rotateDiscordPairCode()
                 send(context, http, token, channel,
@@ -892,12 +905,25 @@ object SlackGateway {
         }
         val owner = settings.slackOwnerId
         if (owner.isBlank()) {
+            // Rok per-sender hai (PairingGuard, Telegram
+            // wala hi niyam): ajnabi ki galat koshishon se
+            // malik ka darwaza band nahi hoga. Purani
+            // global rok sirf saaf karne ke liye best-
+            // effort, uska natija sahi code nahi rokega.
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                settings.trySlackPair(code) &&
+                PairingGuard.tryPair(
+                    context, "slack", userId,
+                    code, settings.slackPairCode()
+                ) &&
                 settings.slackBotToken == token &&
-                settings.slackChannelId == channel
+                settings.slackChannelId == channel &&
+                settings.slackPairCode() == code
             ) {
+                try {
+                    settings.trySlackPair(code)
+                } catch (ignored: Throwable) {
+                }
                 settings.slackOwnerId = userId
                 settings.rotateSlackPairCode()
                 send(context, http, token, channel,

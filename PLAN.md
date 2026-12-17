@@ -15495,3 +15495,69 @@ saamne aaye ya page peeche load ho? (3) 5xx/
 khaali-jawab par dusra dimag aazmana hai ya
 nahi (design faisla). 'Sab chalta hai' phone
 proof se pehle nahi kehna.
+
+## 311. Pairing griefing band + service jaal (2026-12-17 17:33 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. Do agent: pairing aur service parat.
+
+- **Pairing lockout griefing band:** rok global
+  thi — koi ajnabi 5 galat /pair CODE bhej kar
+  poora darwaza 15 min band kar sakta tha, malik
+  ka sahi code bhi rukta tha. Ab saza per-sender
+  (5 galat/15-min khidki par sirf wahi chat band,
+  malik dusre sender se turant andar); Sybil ke
+  liye unchi global seema (khaidki me kul 50 galat
+  = 15 min band, waha ek ajnabi pahunch hi nahi
+  sakta, ≥10 account chahiye). §299 wala
+  monotonic+boot+anchor jaal waisa hi; galat code
+  purani global rok tak jata hi nahi, update se
+  pehle lagi purani rok bhi malik ko nahi rokegi;
+  code badalne par ginati saaf. Zehreela stored
+  data seema-band (sender suchi ≤64, band sender
+  pehle bachte hain). Nayi PairingGuard +
+  PairingGuardLogic (shudh tark), apni alag prefs.
+- **Proactive zehreela data:** stored kinds bina
+  jaanch split hote the — kharab restore se ajnabi
+  naam ghus jaye toh din ke teeno pehle-message
+  band. Ab sirf subah/yaad/raat padhe jate hain;
+  lastAt dono taraf seema-band (negative nishan
+  par overflow se faasla jaanch hamesha band thi).
+- **CaptureProvider mode jaanch:** har mode seedha
+  parseMode ko jata tha — galat mode par exception
+  process se bahar, append purani photo kharab kar
+  sakta tha. Ab sirf r/w/wt/rw/rwt, ajnabi par saaf
+  FileNotFoundException.
+- **Band service ke peeche gateway nahi:** onCreate
+  thread/watchdog me zinda-jaanch sirf shuru me thi;
+  beech me service band ho toh baaki gateway/wake
+  band service ke peeche uth jate the. Ab har start
+  se pehle serviceAlive/generation jaanch.
+- BootReceiver/JennaWidget audit me pakka bug nahi
+  mila — badlav nahi.
+
+**Jaanch:** saari 100 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf /tmp me)
+compile — exit 0, error 0, 1160 classes, sirf
+purani warnings. Agenton ke alag JVM test: pairing
+32/32, service tark 14/14. git diff --check saaf,
+key grep diff me 0 hits.
+Bache point: 10+ nakli account ek khidki me 50
+galat bhejein toh malik 15 min ruk sakta hai
+(Settings se code badalna turant saaf karta hai);
+SettingsStore ki purani global-rok code ab lagbhag
+bekaar hai, saaf-safai me hat sakti hai; chat
+export ka pal store-hisso se mix reh sakta hai;
+targetSdk 35 par jaane se pehle Android 15 dataSync
+FGS onTimeout lagega.
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, PIN set hai
+ya nahi. (2) browser peeche ho toh screen
+saamne aaye ya page peeche load ho? (3) 5xx/
+khaali-jawab par dusra dimag aazmana hai ya
+nahi (design faisla). 'Sab chalta hai' phone
+proof se pehle nahi kehna.

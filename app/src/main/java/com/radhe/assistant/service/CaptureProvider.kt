@@ -22,6 +22,10 @@ class CaptureProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
+    private companion object {
+        val ALLOWED_MODES = setOf("r", "w", "wt", "rw", "rwt")
+    }
+
     private fun fileFor(uri: Uri): File {
         val ctx = context ?: throw FileNotFoundException("no context")
         // Raasta ek hi tukda ho: URI grant sub-raaste
@@ -70,7 +74,21 @@ class CaptureProvider : ContentProvider() {
         ) {
             throw FileNotFoundException("bad path")
         }
-        val parcelMode = ParcelFileDescriptor.parseMode(mode)
+        // Sirf wahi mode jo camera ko chahiye. Pehle har
+        // mode seedha parseMode ko jata tha: galat mode
+        // par IllegalArgumentException provider (hamare
+        // hi process) se bahar nikalta tha, aur "wa"
+        // (append) purani photo ke peeche jod kar use
+        // kharab kar sakta tha. Ab ajnabi mode par saaf
+        // mana — FileNotFoundException hi bahar jayega.
+        if (mode !in ALLOWED_MODES) {
+            throw FileNotFoundException("bad mode")
+        }
+        val parcelMode = try {
+            ParcelFileDescriptor.parseMode(mode)
+        } catch (ignored: Throwable) {
+            throw FileNotFoundException("bad mode")
+        }
         return ParcelFileDescriptor.open(file, parcelMode)
     }
 

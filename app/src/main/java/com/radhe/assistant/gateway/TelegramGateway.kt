@@ -245,14 +245,27 @@ object TelegramGateway {
 
         if (allowed == 0L) {
             // Pairing: sirf sahi code par malik banta hai.
+            // Rok per-sender hai (PairingGuard): ajnabi ki
+            // galat koshishon se malik ka darwaza band nahi
+            // hoga. Purani global rok sirf saaf karne ke
+            // liye best-effort bulayi jati hai, uska natija
+            // sahi code ko nahi rokega.
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                settings.tryTelegramPair(code) &&
-                // Beech me token badla ho toh purane bot
-                // ki pairing naye bot par nahi chadhegi
+                PairingGuard.tryPair(
+                    context, "telegram", chatId.toString(),
+                    code, settings.telegramPairCode()
+                ) &&
+                // Beech me token/code badla ho toh purane
+                // bot ki pairing naye par nahi chadhegi
                 // (Settings ka reset kuchla jata tha).
-                settings.telegramBotToken == token
+                settings.telegramBotToken == token &&
+                settings.telegramPairCode() == code
             ) {
+                try {
+                    settings.tryTelegramPair(code)
+                } catch (ignored: Throwable) {
+                }
                 settings.telegramAllowedChatId = chatId
                 settings.rotateTelegramPairCode()
                 // Pairing ho chuki hai; yeh note kho bhi jaye

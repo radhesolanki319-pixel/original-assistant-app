@@ -127,20 +127,28 @@ class AssistantService : Service() {
         // Phase 4: gateway server + cron phir-lagana peeche ke
         // thread par — startup halka rehta hai, agent ab bhi lazy.
         Thread {
+            // Har darwaze se pehle zinda-jaanch: pehle sirf
+            // shuru me aur wake se pehle jaanch thi — beech
+            // me service band ho jaye (system ne maara /
+            // stopSelf) toh baaki darwaze band service ke
+            // peeche uth jate the, wahi galat haalat jise
+            // serviceAlive rokne ke liye bana tha. Samay
+            // wale kaam (cron/feed/proactive) service ke
+            // bina bhi sahi hain, woh aage chalte rahenge.
             if (!serviceAlive) return@Thread
             try {
                 GatewayServer.start(this)
             } catch (ignored: Throwable) {
             }
-            try {
+            if (serviceAlive) try {
                 TelegramGateway.start(this)
             } catch (ignored: Throwable) {
             }
-            try {
+            if (serviceAlive) try {
                 DiscordGateway.start(this)
             } catch (ignored: Throwable) {
             }
-            try {
+            if (serviceAlive) try {
                 SlackGateway.start(this)
             } catch (ignored: Throwable) {
             }
@@ -252,6 +260,16 @@ class AssistantService : Service() {
                         }
                     }
                 }
+                // Chakkar ke beech service band ho gayi ho
+                // toh baaki darwaze band service ke peeche
+                // na uthen — jaanch sirf chakkar ke shuru
+                // me thi, ek start() der lagaye toh baaki
+                // sab bina jaanch uth jate the.
+                if (!watchdogAlive ||
+                    generation != watchdogGeneration
+                ) {
+                    break
+                }
                 // Chat darwazon ka running haal bahar nahi
                 // dikhta; start() khud daawa jaanchta hai,
                 // isliye bina shart bulana surakshit hai.
@@ -259,17 +277,23 @@ class AssistantService : Service() {
                     TelegramGateway.start(appContext)
                 } catch (ignored: Throwable) {
                 }
-                try {
+                if (watchdogAlive &&
+                    generation == watchdogGeneration
+                ) try {
                     DiscordGateway.start(appContext)
                 } catch (ignored: Throwable) {
                 }
-                try {
+                if (watchdogAlive &&
+                    generation == watchdogGeneration
+                ) try {
                     SlackGateway.start(appContext)
                 } catch (ignored: Throwable) {
                 }
                 // WhatsApp ka polling chakkar nahi hai; outbox
                 // me bacha jawab rakhwala hi phir bhejwayega.
-                try {
+                if (watchdogAlive &&
+                    generation == watchdogGeneration
+                ) try {
                     WhatsAppGateway.flushOutboxAsync(appContext)
                 } catch (ignored: Throwable) {
                 }
@@ -277,8 +301,11 @@ class AssistantService : Service() {
                 // baad me mili ho, seva baad me aayi ho ya
                 // engine atak gaya ho — har minute refresh
                 // use jaga dega. Pehle band-pada wake app
-                // dobara khulne tak mara rehta tha.
-                try {
+                // dobara khulne tak mara rehta tha. Band
+                // service ke peeche mic kabhi nahi khulega.
+                if (watchdogAlive &&
+                    generation == watchdogGeneration
+                ) try {
                     WakeWordEngine.refresh(appContext)
                 } catch (ignored: Throwable) {
                 }

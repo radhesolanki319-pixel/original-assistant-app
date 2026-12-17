@@ -95,6 +95,28 @@ object ProactiveMessages {
     // chalte hue bhi notification bhej sakta tha.
     private const val RECENT_CHAT_MS = 45 * 60_000L
 
+    // Sirf yahi teen tarah asal hain. Stored nishan me
+    // ajnabi naam ghus jaye (kharab restore/backup) toh
+    // woh MAX_PER_DAY ki ginti me jud kar asal teeno
+    // message din bhar rok deta tha — ajnabi naam
+    // padhte hi chhod do, stored chunav achhuta rahega.
+    private val KNOWN_KINDS = setOf("subah", "yaad", "raat")
+
+    internal fun parseKinds(raw: String): Set<String> =
+        raw.take(64).split(",")
+            .map { it.trim() }
+            .filter { it in KNOWN_KINDS }
+            .toSet()
+
+    // Aakhri-message samay ki hadd dono taraf: hadd se
+    // aage wala nishan ghadi-peeche wala jaal hai, aur
+    // bohot peeche/negative wala nishan now - lastAt
+    // ko overflow karke negative bana deta tha — faasla
+    // jaanch hamesha "abhi gaya" bolti aur pehle-
+    // message hamesha ke liye band ho jata tha.
+    internal fun saneLastAt(value: Long, now: Long): Long =
+        if (value in 1..now + MIN_GAP_MS) value else 0L
+
     /**
      * Peeche ghante-ghante jaanch wala kaam pakka karo.
      * Unique naam + KEEP: baar-baar bulane (boot, service,
@@ -187,8 +209,7 @@ object ProactiveMessages {
         val day = cal.get(Calendar.YEAR) * 1000 +
             cal.get(Calendar.DAY_OF_YEAR)
         val markedKinds = (if (settings.proactiveDay == day) {
-            settings.proactiveKindsToday
-                .split(",").filter { it.isNotBlank() }.toSet()
+            parseKinds(settings.proactiveKindsToday)
         } else {
             emptySet()
         }) + if (memDay == day) memKinds else emptySet()
@@ -228,7 +249,8 @@ object ProactiveMessages {
                 day,
                 kindsToday.joinToString(","),
                 maxOf(
-                    settings.proactiveLastAt, memLastAt,
+                    saneLastAt(settings.proactiveLastAt, now),
+                    saneLastAt(memLastAt, now),
                     healedAt
                 )
             )
@@ -266,11 +288,9 @@ object ProactiveMessages {
         // hai — nishan kho gaya ho toh faasla asal
         // message ke samay se gina jata hai.
         val lastProactiveAt = maxOf(
-            settings.proactiveLastAt
-                .takeIf { it <= now + MIN_GAP_MS } ?: 0L,
-            memLastAt.takeIf { it <= now + MIN_GAP_MS } ?: 0L,
-            proof.lastAt
-                .takeIf { it <= now + MIN_GAP_MS } ?: 0L
+            saneLastAt(settings.proactiveLastAt, now),
+            saneLastAt(memLastAt, now),
+            saneLastAt(proof.lastAt, now)
         )
         if (now - lastProactiveAt < MIN_GAP_MS) {
             return null
@@ -492,8 +512,9 @@ object ProactiveMessages {
                 context.applicationContext
             ).settings
             (settings.proactiveDay == day &&
-                "subah" in settings.proactiveKindsToday
-                    .split(",").filter { it.isNotBlank() }) ||
+                "subah" in parseKinds(
+                    settings.proactiveKindsToday
+                )) ||
                 (memDay == day && "subah" in memKinds)
         } catch (ignored: Throwable) {
             // Prefs na padhe toh bhi yaad wala nishan
@@ -559,8 +580,7 @@ object ProactiveMessages {
                 context.applicationContext
             ).settings
             val kinds = (if (settings.proactiveDay == day) {
-                settings.proactiveKindsToday
-                    .split(",").filter { it.isNotBlank() }.toSet()
+                parseKinds(settings.proactiveKindsToday)
             } else {
                 emptySet()
             }) + if (memDay == day) memKinds else emptySet()
@@ -570,14 +590,22 @@ object ProactiveMessages {
             // kuchal kar 3-ghante ka faasla purane samay
             // se ginne lagta tha (maybeSend ke heal wala
             // hi max wala jaal yaha bhi).
+            // Zehreela (bohot aage/negative) stored samay
+            // heal me wapas pakka na ho — wahi hadd jo
+            // maybeSend padhte waqt lagata hai.
+            val nowMs = System.currentTimeMillis()
             val lastAt = maxOf(
                 at,
                 if (settings.proactiveDay == day) {
-                    settings.proactiveLastAt
+                    saneLastAt(settings.proactiveLastAt, nowMs)
                 } else {
                     0L
                 },
-                if (memDay == day) memLastAt else 0L
+                if (memDay == day) {
+                    saneLastAt(memLastAt, nowMs)
+                } else {
+                    0L
+                }
             )
             rememberSent(day, "subah", at)
             settings.markProactiveSent(
