@@ -16209,3 +16209,47 @@ Tailscale/LAN only, pehle se band).
 Version 182 / 0.182.0. Debug mohar (user ka order:
 'purane ke upar nahi chadhega iske tension mat lo tum
 bas banao').
+
+## §323 Muse Connection darwaza sudhaar (2026-12-17)
+
+v182 phone par darwaza chalu dikha par Muse Tailscale
+se andar nahi aa payi. Screenshot me pata sirf
+mobile-data wala 172.17 dikha, Tailscale 100.x nahi;
+Muse ki maang par khaali jawab aaya.
+
+Wajah aur sudhaar:
+- **Pata dhoondhna:** sirf NetworkInterface ginne se
+  Android par VPN (tun) wala Tailscale pata aksar
+  dikhta hi nahi, mobile-data pata akele reh jata tha.
+  Ab ConnectivityManager ke har network ke
+  LinkProperties se pata + TRANSPORT_VPN se pehchan:
+  Tailscale sabse pehle, naam ke saath (Tailscale /
+  Wi-Fi / Mobile data). Tailscale pata na mile toh
+  dabbe me saaf line: Tailscale app Connected karke
+  phir kholo, mobile-data pate par Muse nahi aayegi.
+- **Imaandar haalat:** dabba pehle sirf switch dekh
+  kar "chalu hai" bolta tha. Ab asal running haalat +
+  na khulne ki wajah dikhti hai, dabba khulte hi
+  refresh se darwaza phir uthne ki koshish hoti hai.
+- **Sunna:** server pehle bhi wildcard (sab
+  interface) par tha; ab reuseAddress ke saath pakka
+  bind, backlog 16.
+- **Jaal:** IPv6 ULA fd00::/8 (Tailscale fd7a:...)
+  aur link-local fe80::/10 bhi private maane —
+  Java ka isSiteLocalAddress ULA nahi pakadta tha,
+  IPv6 se aane wali Tailscale maang 403 kha jati.
+- **Khaali jawab band:** adhoori/galat maang par bhi
+  saaf JSON jawab (400/500), Expect: 100-continue
+  ka jawab, aur GET /status + / + /muse/health bhi
+  wahi haalat (chaabi in par bhi lazmi). Galat
+  raaste par 404 ke saath sahi raaston ki suchi.
+Suraksha waisi hi: pehle se band, chaabi lazmi,
+bahaar ka internet mana, galat chaabi par rok.
+
+**Jaanch:** saari 103 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub sirf /tmp me) — exit 0, error 0,
+1208 classes. Push/APK nahi — v183 me jayega.
+**WAITING_USER:** v183 par dabbe me Tailscale pata
+sabse pehle dikhe aur Muse Tailscale se
+/muse/status par asal jawab le — tabhi pakka.

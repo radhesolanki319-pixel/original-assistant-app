@@ -3,6 +3,8 @@ package com.radhe.assistant.gateway
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Environment
 import com.radhe.assistant.AssistantApp
@@ -65,6 +67,13 @@ object MuseDoorServer {
     private var serverSocket: ServerSocket? = null
     private var serverThread: Thread? = null
 
+    // Aakhri baar darwaza kyun nahi khula — dabbe me
+    // imaandar haalat dikhane ko (chaabi kabhi nahi).
+    @Volatile
+    private var lastStartError: String = ""
+
+    fun lastErrorWord(): String = lastStartError
+
     // Galat chaabi ki rok: ek pate se lagatar galti ho
     // toh kuch der jawab hi nahi (chaabi andaza rok).
     private val authFails = mutableMapOf<String, Pair<Int, Long>>()
@@ -99,11 +108,18 @@ object MuseDoorServer {
             val thread = Thread {
                 var own: ServerSocket? = null
                 try {
-                    // Sab pate par bandho taaki Tailscale
-                    // (100.x) aur ghar ka Wi-Fi dono milein;
-                    // asal rok neeche hai — private pata +
-                    // chaabi, dono lazmi.
-                    val socket = ServerSocket(PORT, 8)
+                    // Sab interface par bandho (wildcard)
+                    // taaki Tailscale VPN (100.x), ghar ka
+                    // Wi-Fi aur loopback teeno milein; asal
+                    // rok neeche hai — private pata +
+                    // chaabi, dono lazmi. reuseAddress taaki
+                    // band karke turant chalu karne par purana
+                    // bandha pata rukawat na bane.
+                    val socket = ServerSocket()
+                    socket.reuseAddress = true
+                    socket.bind(
+                        java.net.InetSocketAddress(PORT), 16
+                    )
                     own = socket
                     synchronized(this@MuseDoorServer) {
                         if (gen != generation) {
@@ -112,6 +128,7 @@ object MuseDoorServer {
                         }
                         serverSocket = socket
                         running = true
+                        lastStartError = ""
                     }
                     var acceptFails = 0
                     while (!socket.isClosed) {
@@ -145,7 +162,18 @@ object MuseDoorServer {
                     }
                 } catch (error: Throwable) {
                     if (gen == generation) {
-                        CrashRecorder.record(appContext, "MuseDoor.start", error)
+                        // Watchdog baar-baar koshish karega;
+                        // crash record sirf pehli fail par,
+                        // warna asal crash report dab jayegi.
+                        val pehliFail = lastStartError.isBlank()
+                        lastStartError =
+                            error.javaClass.simpleName +
+                                (error.message?.let { ": $it" } ?: "")
+                        if (pehliFail) {
+                            CrashRecorder.record(
+                                appContext, "MuseDoor.start", error
+                            )
+                        }
                     }
                 } finally {
                     synchronized(this@MuseDoorServer) {
@@ -194,36 +222,118 @@ object MuseDoorServer {
         } catch (ignored: Throwable) {}
     }
 
-    /** Phone ke private/Tailscale pate (Settings me dikhane ko). */
-    fun addresses(): List<String> = try {
-        val out = mutableListOf<String>()
-        val interfaces = NetworkInterface.getNetworkInterfaces()
-        while (interfaces.hasMoreElements()) {
-            val iface = interfaces.nextElement()
-            if (!iface.isUp || iface.isLoopback) continue
-            val addrs = iface.inetAddresses
-            while (addrs.hasMoreElements()) {
-                val addr = addrs.nextElement()
-                if (addr is Inet4Address && isPrivate(addr)) {
-                    out.add(addr.hostAddress ?: continue)
-                }
+    /**
+     * Phone ke private/Tailscale pate naam ke saath
+     * (Settings me dikhane ko), Tailscale sabse pehle.
+     *
+     * Asal wajah jo v182 me mili: sirf
+     * NetworkInterface ginne se Android par VPN (tun)
+     * wala Tailscale pata aksar dikhta hi nahi, aur
+     * mobile-data wala 172.17 pata akele reh jata tha —
+     * user ko wahi dikha, Muse us pate tak pahunch hi
+     * nahi sakti. Isliye asal raasta
+     * ConnectivityManager hai: har network ke
+     * LinkProperties se pata, aur TRANSPORT_VPN se
+     * pehchan ki yeh Tailscale hai. NetworkInterface
+     * sirf peeche ka sahara hai.
+     */
+    fun labeledAddresses(
+        context: Context
+    ): List<Pair<String, String>> {
+        // pata -> (darja, naam); chhota darja pehle.
+        val found = linkedMapOf<String, Pair<Int, String>>()
+        fun offer(ip: String, rank: Int, label: String) {
+            val old = found[ip]
+            if (old == null || rank < old.first) {
+                found[ip] = rank to label
             }
         }
-        // Tailscale wala pata (100.64-127) pehle.
-        out.sortedByDescending { it.startsWith("100.") }
-    } catch (ignored: Throwable) {
-        emptyList()
+        try {
+            val cm = context.getSystemService(
+                Context.CONNECTIVITY_SERVICE
+            ) as? ConnectivityManager
+            if (cm != null) {
+                for (network in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(network)
+                    val props = cm.getLinkProperties(network)
+                        ?: continue
+                    val vpn = caps?.hasTransport(
+                        NetworkCapabilities.TRANSPORT_VPN
+                    ) == true
+                    val wifi = caps?.hasTransport(
+                        NetworkCapabilities.TRANSPORT_WIFI
+                    ) == true
+                    val cell = caps?.hasTransport(
+                        NetworkCapabilities.TRANSPORT_CELLULAR
+                    ) == true
+                    for (link in props.linkAddresses) {
+                        val addr = link.address
+                        if (addr !is Inet4Address) continue
+                        if (!isPrivate(addr)) continue
+                        val ip = addr.hostAddress ?: continue
+                        when {
+                            vpn && isTailscale(addr) ->
+                                offer(ip, 0, "Tailscale")
+                            vpn -> offer(ip, 1, "VPN")
+                            wifi -> offer(ip, 2, "Wi-Fi")
+                            cell -> offer(ip, 4, "Mobile data")
+                            else -> offer(ip, 3, "Ghar ka network")
+                        }
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (iface.isLoopback) continue
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr !is Inet4Address) continue
+                    if (!isPrivate(addr)) continue
+                    val ip = addr.hostAddress ?: continue
+                    if (isTailscale(addr)) {
+                        offer(ip, 0, "Tailscale")
+                    } else {
+                        offer(ip, 5, "Phone ka pata")
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        return found.entries
+            .sortedWith(
+                compareBy({ it.value.first }, { it.key })
+            )
+            .map { it.value.second to it.key }
+    }
+
+    /** Tailscale CGNAT pata: 100.64.0.0/10. */
+    private fun isTailscale(addr: InetAddress): Boolean {
+        val bytes = addr.address
+        if (bytes.size != 4) return false
+        val a = bytes[0].toInt() and 0xFF
+        val b = bytes[1].toInt() and 0xFF
+        return a == 100 && b in 64..127
     }
 
     /** Sirf ghar/Tailscale ke pate — bahar ka internet mana. */
     private fun isPrivate(addr: InetAddress): Boolean {
         if (addr.isLoopbackAddress || addr.isSiteLocalAddress) return true
+        if (isTailscale(addr)) return true
         val bytes = addr.address
-        if (bytes.size == 4) {
+        if (bytes.size == 16) {
             val a = bytes[0].toInt() and 0xFF
             val b = bytes[1].toInt() and 0xFF
-            // Tailscale CGNAT: 100.64.0.0/10
-            if (a == 100 && b in 64..127) return true
+            // IPv6 ULA fd00::/8 (Tailscale fd7a:... bhi
+            // yahi hai) — Java ka isSiteLocalAddress ise
+            // nahi pakadta, woh sirf purana fec0::/10 hai.
+            if (a == 0xFD || a == 0xFC) return true
+            // Link-local fe80::/10.
+            if (a == 0xFE && (b and 0xC0) == 0x80) return true
         }
         return false
     }
@@ -238,18 +348,33 @@ object MuseDoorServer {
             client.soTimeout = 30_000
             val deadline = System.currentTimeMillis() + 60_000L
             val input = BufferedInputStream(client.getInputStream())
-            val requestLine = readLine(input, client, deadline) ?: return
+            // Khaali band kabhi nahi: jo bhi ho, saaf
+            // jawab mile taaki Muse ko pata chale darwaza
+            // zinda hai aur galti kahan hai.
+            val requestLine = readLine(input, client, deadline)
+            if (requestLine.isNullOrBlank()) {
+                respond(client, 400, errorJson("Maang samajh nahi aayi. Sahi raasta: GET /muse/status, chaabi ke saath."))
+                return
+            }
             val parts = requestLine.split(" ")
-            if (parts.size < 2) return
+            if (parts.size < 2) {
+                respond(client, 400, errorJson("Maang samajh nahi aayi. Sahi raasta: GET /muse/status, chaabi ke saath."))
+                return
+            }
             val method = parts[0]
             val path = parts[1].substringBefore("?")
             val query = parts[1].substringAfter("?", "")
 
             var contentLength = 0L
             var authorization = ""
+            var expectContinue = false
             var headerLines = 0
             while (true) {
-                val line = readLine(input, client, deadline) ?: return
+                val line = readLine(input, client, deadline)
+                if (line == null) {
+                    respond(client, 400, errorJson("Maang adhoori aayi."))
+                    return
+                }
                 if (line.isEmpty()) break
                 if (++headerLines > 64) {
                     respond(client, 400, errorJson("Header bahut zyada hain."))
@@ -262,6 +387,20 @@ object MuseDoorServer {
                             .toLongOrNull() ?: -1L
                     lower.startsWith("authorization:") ->
                         authorization = line.substringAfter(":").trim()
+                    lower.startsWith("expect:") &&
+                        lower.contains("100-continue") ->
+                        expectContinue = true
+                }
+            }
+            if (expectContinue) {
+                try {
+                    val out = client.getOutputStream()
+                    out.write(
+                        "HTTP/1.1 100 Continue\r\n\r\n"
+                            .toByteArray(StandardCharsets.UTF_8)
+                    )
+                    out.flush()
+                } catch (ignored: Throwable) {
                 }
             }
             if (contentLength < 0 || contentLength > MAX_BODY) {
@@ -273,7 +412,10 @@ object MuseDoorServer {
             while (read < bodyBytes.size) {
                 armTimeout(client, deadline)
                 val n = input.read(bodyBytes, read, bodyBytes.size - read)
-                if (n < 0) return
+                if (n < 0) {
+                    respond(client, 400, errorJson("Maang adhoori aayi."))
+                    return
+                }
                 read += n
             }
             val body = String(bodyBytes, StandardCharsets.UTF_8)
@@ -302,7 +444,13 @@ object MuseDoorServer {
             synchronized(authFails) { authFails.remove(remoteKey) }
 
             when {
-                method == "GET" && path == "/muse/status" ->
+                // /status aur / bhi wahi haalat — Muse
+                // pehle wahi try karti hai, khaali/404 par
+                // darwaza mara hua lagta tha. Chaabi in
+                // par bhi lazmi hai (upar jaanch ho chuki).
+                method == "GET" && (path == "/muse/status" ||
+                    path == "/status" || path == "/" ||
+                    path == "/muse/health") ->
                     respond(client, 200, status(context).toString())
                 method == "POST" && path == "/muse/music" ->
                     respond(client, 200, music(context, body).toString())
@@ -321,12 +469,24 @@ object MuseDoorServer {
                     errorJson(
                         "Darwaza nahi mila: " +
                             "${PromptFence.strip(method)} " +
-                            PromptFence.strip(path)
+                            PromptFence.strip(path) +
+                            ". Sahi raaste: GET /muse/status, " +
+                            "POST /muse/music, POST /muse/open-app, " +
+                            "GET /muse/notifications, " +
+                            "GET /muse/files, POST /muse/message."
                     )
                 )
             }
-        } catch (ignored: Throwable) {
-            // Ek kharab connection darwaza nahi girayega.
+        } catch (error: Throwable) {
+            // Ek kharab connection darwaza nahi girayega,
+            // par khaali band bhi nahi hoga — saaf jawab.
+            try {
+                respond(
+                    client, 500,
+                    errorJson("Darwaze ke andar galti hui, phir try karo.")
+                )
+            } catch (ignored: Throwable) {
+            }
         } finally {
             try { client.close() } catch (ignored: Throwable) {}
         }
@@ -554,19 +714,43 @@ object MuseDoorServer {
                 .put("error", "Message khaali hai.")
         }
         val app = AssistantApp.from(context)
+        var kata = false
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(10 * 60_000L) {
-                    app.agent.reply(text.take(32_000), background = true) { }
+                    // storedLabel lazmi: Muse ki hidayat
+                    // user ke bulbule bankar chat me na
+                    // ghuse, sirf chhota note bache
+                    // (cron/Telegram wala hi niyam).
+                    app.agent.reply(
+                        text.take(32_000),
+                        background = true,
+                        storedLabel = "🔌 Muse Connection se: " +
+                            text.take(80)
+                    ) { }
                 }
             }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            // User beech me chat kare toh peeche wala
+            // turn katna aam baat hai, crash nahi.
+            kata = true
+            null
         } catch (error: Throwable) {
             CrashRecorder.record(context, "MuseDoor.message", error)
             null
         }
         return if (answer == null) {
             JSONObject().put("ok", false)
-                .put("error", "Jenna ka jawab samay par nahi aaya.")
+                .put(
+                    "error",
+                    if (kata) {
+                        "Chat chal rahi thi, isliye yeh " +
+                            "kaam kata — thodi der baad " +
+                            "phir bhejo."
+                    } else {
+                        "Jenna ka jawab samay par nahi aaya."
+                    }
+                )
         } else {
             JSONObject().put("ok", true).put("answer", answer)
         }
@@ -649,6 +833,7 @@ object MuseDoorServer {
                 404 -> "Not Found"
                 413 -> "Payload Too Large"
                 429 -> "Too Many Requests"
+                500 -> "Internal Server Error"
                 503 -> "Service Unavailable"
                 else -> "OK"
             }

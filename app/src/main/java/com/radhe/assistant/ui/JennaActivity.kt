@@ -3255,28 +3255,58 @@ class JennaActivity : Activity() {
             val settings =
                 AssistantApp.from(this@JennaActivity).settings
             val enabled = settings.museDoorEnabled
-            val addresses =
-                com.radhe.assistant.gateway.MuseDoorServer.addresses()
+            // Dabba khulte hi darwaza taaza karo — service
+            // mari ho toh yahi se phir uth jaye.
+            try {
+                com.radhe.assistant.gateway.MuseDoorServer
+                    .refresh(this@JennaActivity)
+            } catch (ignored: Throwable) {
+            }
+            val door =
+                com.radhe.assistant.gateway.MuseDoorServer
+            val addresses = door.labeledAddresses(
+                this@JennaActivity
+            )
+            val hasTailscale = addresses.any {
+                it.first == "Tailscale"
+            }
             val addressText = if (addresses.isEmpty()) {
                 "Pata nahi mila — Tailscale chalu karke " +
                     "phir kholo."
             } else {
                 addresses.joinToString("\n") {
-                    "http://$it:" +
-                        com.radhe.assistant.gateway.MuseDoorServer.PORT
+                    it.first + ": http://" + it.second + ":" +
+                        door.PORT
+                } + if (!hasTailscale) {
+                    "\n\nTailscale wala pata nahi dikh raha — " +
+                        "Tailscale app chalu (Connected) karke " +
+                        "phir kholo. Mobile data wale pate par " +
+                        "Muse nahi aa payegi."
+                } else {
+                    ""
                 }
             }
             val token = settings.museToken()
-            val message =
-                (if (enabled) {
-                    "Darwaza chalu hai. Muse is pate par " +
-                        "chaabi ke saath andar aa sakti hai:\n\n"
-                } else {
-                    "Darwaza band hai. Chalu karne par Muse " +
-                        "Tailscale se is pate par chaabi ke " +
-                        "saath andar aa sakegi:\n\n"
-                }) + addressText +
-                    "\n\nChaabi (Muse ko do):\n" + token
+            // Imaandar haalat: switch chalu hona aur
+            // darwaza asal me sunna do alag baatein hain.
+            val stateText = when {
+                !enabled -> "Darwaza band hai. Chalu karne " +
+                    "par Muse Tailscale se is pate par " +
+                    "chaabi ke saath andar aa sakegi:\n\n"
+                door.running -> "Darwaza chalu hai aur sun " +
+                    "raha hai. Muse Tailscale wale pate " +
+                    "par chaabi ke saath andar aa sakti " +
+                    "hai:\n\n"
+                else -> "Darwaza chalu kiya hai par abhi " +
+                    "khula nahi (" + door.statusWord() +
+                    (door.lastErrorWord().takeIf {
+                        it.isNotBlank()
+                    }?.let { ", wajah: $it" } ?: "") +
+                    "). Thodi der me phir kholo, na khule " +
+                    "toh Jenna band karke kholo.\n\n"
+            }
+            val message = stateText + addressText +
+                "\n\nChaabi (Muse ko do):\n" + token
             val builder = android.app.AlertDialog.Builder(
                 this@JennaActivity
             )
