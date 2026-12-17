@@ -16485,3 +16485,52 @@ Jaanch: 105 Kotlin file standalone kotlinc exit 0,
 1225 class. Phone proof baki: band haalat se Lark
 playlist play, sticker chat/WhatsApp pack, screen
 raasta.
+
+## §331 Relay ack + band par chalta kaam rok (2026-12-17 raat, v185 me gaya)
+
+§329 ke do bache point band hue, aur yeh kaam Build
+185 (§330) ke commit me hi chala gaya — isliye v185
+phone par lage toh yeh bhi saath hai, alag build nahi
+chahiye:
+
+- **Pump ack:** ack-capable Jenna (poll par
+  `X-Door-Ack: 1`) maang milte hi `POST /door/ack`
+  bhejti hai. Ack 20s me na aaye toh relay maang
+  kataar ke aage rakh kar dobara bhejta hai (adhiktam
+  5 baar, expiresAt ke baad nahi). Poll ka jawab
+  raaste me kho jaye toh maang ab 280s nahi atakti.
+- **Dohra kaam band:** Jenna maang id yaad rakhti hai
+  (64 tak, taiyaar jawab samet). Dobara aayi maang
+  par kaam phir nahi chalta — chal raha ho toh sirf
+  ack, jawab taiyaar ho toh wahi jawab dobara.
+- **Purani Jenna surakshit:** ack header na bhejne
+  wali (v184 tak) Jenna ko dobara delivery band hai,
+  warna lamba message turn do baar chalta. Relay
+  redeploy purane phone par bhi surakshit hai.
+- **Band/chaabi-badlav = chalta kaam ruka:**
+  darwaza band karne aur nayi chaabi banane par
+  doorEpoch badhta hai; chalta message turn 400ms ke
+  andar kat jata hai aur imaandar wajah milti hai.
+  Auth ke baad kaam shuru hone se pehle bhi jaanch.
+  Pehle purani chaabi wala kaam band darwaze ke baad
+  bhi pura ho jata tha.
+- **Hash-nishan jaan-bujh kar chhoda:** Jenna relay ko
+  chaabi ki jagah hash bheje toh wahi hash poll/reply
+  ki chaabi ban jayega (jiske paas hash, woh maang
+  chura/jhootha jawab de sakta hai) — asal suraksha
+  nahi badhti, isliye nahi kiya. Render free ghante
+  wala point bhi waisa hi hai (lagatar poll = service
+  jaga rehta hai; sone dena matlab pehli maang par
+  der — faisla user/main chat ka).
+
+**Jaanch:** relay asal server chala kar ack test
+13/13 pass (ack na mile toh wahi id dobara, ack mile
+toh dobara nahi, purani Jenna ko dobara nahi, jawab
+ke baad teesri delivery nahi, ack null-body guard).
+Kotlin compile Build 185 ki jaanch me shamil
+(105 file, exit 0, 1225 class).
+**WAITING_USER:** v185 phone proof waisa hi (§330):
+band haalat se Lark playlist play, sticker
+chat/WhatsApp, screen raasta, Gemini key/Google
+login, nayi chaabi. 'Sab chalta hai' proof se pehle
+nahi kehna.
