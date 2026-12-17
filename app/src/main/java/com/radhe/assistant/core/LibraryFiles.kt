@@ -61,7 +61,20 @@ object LibraryFiles {
     )
 
     private fun root(context: Context): File? = try {
-        File(context.filesDir, "workspace").canonicalFile
+        val workspace = File(context.filesDir, "workspace")
+        // Workspace khud symlink ho toh canonical root
+        // bahar ka folder ban jata tha aur suchi/resolve
+        // ki saari bandish usi bahar wale root se gin-ti
+        // thi — filesDir ki taraf ishara ho toh settings/
+        // key wali file bhi Library me khul sakti thi.
+        // Asal workspace hamesha asal folder hai; link
+        // ho toh imaandar mana (backup/cleanup wala hi
+        // niyam).
+        if (StoreGuard.isSymlink(workspace)) {
+            null
+        } else {
+            workspace.canonicalFile
+        }
     } catch (ignored: Throwable) {
         null
     }

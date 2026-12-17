@@ -60,15 +60,26 @@ class AnthropicClient : ModelClient {
         tools: List<ToolSpec>,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
-        val base = baseUrl.trim().trimEnd('/')
-        val url = if (base.endsWith("/messages")) base else "$base/messages"
+        // Poora endpoint chipkaya ho toh dohra raasta
+        // nahi, query wala pata ho toh raasta query se
+        // pehle (providerEndpoint dekho).
+        val url = providerEndpoint(baseUrl, "/messages")
+        // Chipki key ke aas-paas khaali jagah header me
+        // waisi hi jakar 401 deti thi; khaali key par
+        // header hi nahi jayega (bina-key local proxy
+        // par khaali x-api-key galat key lagta tha,
+        // OpenAI wala hi jaal). Stored key achhuti hai.
+        val key = apiKey.trim()
         val body = buildRequestBody(
             cleanModelName(model), messages, tools
         )
         val request = try {
-            Request.Builder()
+            val builder = Request.Builder()
             .url(url)
-            .header("x-api-key", apiKey)
+            if (key.isNotEmpty()) {
+                builder.header("x-api-key", key)
+            }
+            builder
             .header("anthropic-version", "2023-06-01")
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
@@ -96,7 +107,14 @@ class AnthropicClient : ModelClient {
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
                     val preview = try {
-                        BoundedRead.text(responseBody, 8_192).take(4_000)
+                        // Server galti me isi key ko ghuma
+                        // sakta hai — kataav se pehle mitao.
+                        scrubExactSecret(
+                            BoundedRead.text(
+                                responseBody, 8_192
+                            ),
+                            apiKey
+                        ).take(4_000)
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -113,13 +131,18 @@ class AnthropicClient : ModelClient {
             call.cancel()
             throw error
         } catch (error: ModelCallException) {
-            throw error
+            val message = error.message.orEmpty()
+            val clean = scrubExactSecret(message, apiKey)
+            if (clean == message) throw error
+            throw ModelCallException(clean)
         } catch (error: IOException) {
             // Cancel par call band hoti hai aur IOException aata
             // hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
             throw ModelCallException(
-                "Network galti: " + cleanNetworkError(error)
+                "Network galti: " + scrubExactSecret(
+                    cleanNetworkError(error), apiKey
+                )
             )
         } finally {
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
@@ -135,6 +158,10 @@ class AnthropicClient : ModelClient {
         val toolBlocks = linkedMapOf<Int, ToolBlockBuilder>()
         var finishReason: String? = null
         var promptTokens: Int? = null
+        // Cache token alag rakho: antim usage me sirf
+        // input_tokens aaye toh pehle ginay cache token
+        // hisaab se gir jate the.
+        var cacheTokens = 0
         var completionTokens: Int? = null
         var sawAnyData = false
         // Kuch server/proxy stream maangne par bhi saada
@@ -226,8 +253,10 @@ class AnthropicClient : ModelClient {
                     ) ?: 0) + (usageInt(
                         usage?.get("cache_read_input_tokens")
                     ) ?: 0)
+                    if (cache > 0) cacheTokens = cache
                     if (input != null || cache > 0) {
-                        promptTokens = (input ?: 0) + cache
+                        promptTokens =
+                            (input ?: 0) + cacheTokens
                     }
                     usageInt(usage?.get("output_tokens"))
                         ?.let { completionTokens = it }
@@ -387,9 +416,19 @@ class AnthropicClient : ModelClient {
                         usageInt(usage["output_tokens"])
                             ?.let { completionTokens = it }
                         // Naye server antim usage me input
-                        // bhi bhejte hain.
+                        // bhi bhejte hain; cache token uske
+                        // saath bhi judenge, pehle wale
+                        // cache hisaab se nahi girenge.
+                        val cache = (usageInt(
+                            usage["cache_creation_input_tokens"]
+                        ) ?: 0) + (usageInt(
+                            usage["cache_read_input_tokens"]
+                        ) ?: 0)
+                        if (cache > 0) cacheTokens = cache
                         usageInt(usage["input_tokens"])
-                            ?.let { promptTokens = it }
+                            ?.let {
+                                promptTokens = it + cacheTokens
+                            }
                     }
                     val delta = root["delta"] as? JsonObject
                     delta?.get("stop_reason").primitiveContent()?.let {
@@ -514,7 +553,11 @@ class AnthropicClient : ModelClient {
         // input aadha ho sakta hai. Tool chhodo; sirf tool hi
         // aaya tha toh imaandar galti (koi text stream nahi
         // hua, bulane wala dobara koshish kar sakta hai).
+        // stop_reason "error" (proxy roop) par bhi tool
+        // aadha ho sakta hai — pehle woh chal jata tha
+        // aur khaali haal me khaali safal jawab banta tha.
         if (streamCut || finishReason == "max_tokens" ||
+            finishReason == "error" ||
             finishReason == "model_context_window_exceeded") {
             val hadTools = toolBlocks.isNotEmpty()
             toolBlocks.clear()
@@ -557,6 +600,13 @@ class AnthropicClient : ModelClient {
         // bana hi nahi — khaali natije par bina-tool
         // dobara koshish bhi wahi degi. Wajah saaf do.
         if (finishReason == "max_tokens" &&
+            !hasVisibleText(text) && toolBlocks.isEmpty()
+        ) {
+            throw ModelCallException(
+                "abnormal-finish: jawab beech me ruk gaya"
+            )
+        }
+        if (finishReason == "error" &&
             !hasVisibleText(text) && toolBlocks.isEmpty()
         ) {
             throw ModelCallException(
@@ -787,10 +837,18 @@ class AnthropicClient : ModelClient {
                                         put("type", "tool_use")
                                         put("id", toolCall.id)
                                         put("name", toolCall.name)
+                                        // Input hamesha object:
+                                        // history dusre raaste
+                                        // se aayi ho aur args
+                                        // suchi/shabd ho toh
+                                        // har turn 400 deta tha.
                                         put(
                                             "input",
                                             try {
-                                                json.parseToJsonElement(toolCall.argumentsJson)
+                                                json.parseToJsonElement(
+                                                    toolCall.argumentsJson
+                                                ) as? JsonObject
+                                                    ?: buildJsonObject { }
                                             } catch (ignored: Throwable) {
                                                 buildJsonObject { }
                                             }
@@ -819,7 +877,16 @@ class AnthropicClient : ModelClient {
                                     }
                                     addJsonObject {
                                         put("type", "text")
-                                        put("text", message.content)
+                                        // Khaali text block par
+                                        // server 400 deta hai
+                                        // (bina caption wali
+                                        // tasveer) — baaki
+                                        // shakhaon wala hi jaal.
+                                        put(
+                                            "text",
+                                            message.content
+                                                .ifBlank { "…" }
+                                        )
                                     }
                                 }
                             } else {

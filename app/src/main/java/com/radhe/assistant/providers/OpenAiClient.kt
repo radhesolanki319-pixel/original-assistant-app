@@ -149,14 +149,16 @@ class OpenAiClient : ModelClient {
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         // Poora endpoint chipkaya ho toh dohra raasta
-        // (".../chat/completions/chat/completions") 404
-        // deta tha — Anthropic wala hi jaal.
-        val base = baseUrl.trim().trimEnd('/')
-        val url = if (base.endsWith("/chat/completions")) {
-            base
-        } else {
-            "$base/chat/completions"
-        }
+        // nahi, aur query wala pata ho toh raasta query
+        // se pehle judega (providerEndpoint dekho).
+        val url = providerEndpoint(
+            baseUrl, "/chat/completions"
+        )
+        // Chipki key ke aas-paas khaali jagah ho toh
+        // header me waisi hi jakar 401 deti thi (peeche
+        // wali call keyPoolOf se saaf key bhejti thi,
+        // asal chat nahi). Stored key achhuti hai.
+        val key = apiKey.trim()
         val body = buildRequestBody(
             cleanModelName(model), messages, tools
         )
@@ -168,9 +170,9 @@ class OpenAiClient : ModelClient {
             // server ko galat key lag kar 401 deta tha,
             // jabki bina header wahi call chalti thi
             // (model suchi wala raasta pehle se aisa hai).
-            if (apiKey.isNotBlank()) {
+            if (key.isNotEmpty()) {
                 builder.header(
-                    "Authorization", "Bearer $apiKey"
+                    "Authorization", "Bearer $key"
                 )
             }
             builder
@@ -202,7 +204,15 @@ class OpenAiClient : ModelClient {
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
                     val preview = try {
-                        BoundedRead.text(responseBody, 8_192).take(4_000)
+                        // Server galti me isi key ko ghuma
+                        // sakta hai — kataav se pehle mitao,
+                        // warna aadhi key bach sakti thi.
+                        scrubExactSecret(
+                            BoundedRead.text(
+                                responseBody, 8_192
+                            ),
+                            apiKey
+                        ).take(4_000)
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -219,13 +229,20 @@ class OpenAiClient : ModelClient {
             call.cancel()
             throw error
         } catch (error: ModelCallException) {
-            throw error
+            // Beech-stream galti ke shabdon me bhi isi
+            // key ka ghumaya roop ho sakta hai.
+            val message = error.message.orEmpty()
+            val clean = scrubExactSecret(message, apiKey)
+            if (clean == message) throw error
+            throw ModelCallException(clean)
         } catch (error: IOException) {
             // Cancel par call band hoti hai aur IOException aata
             // hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
             throw ModelCallException(
-                "Network galti: " + cleanNetworkError(error)
+                "Network galti: " + scrubExactSecret(
+                    cleanNetworkError(error), apiKey
+                )
             )
         } finally {
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
@@ -449,7 +466,15 @@ class OpenAiClient : ModelClient {
                     }
                 (message?.get("function_call") as? JsonObject)
                     ?.let { legacy ->
-                        if (toolCalls.isEmpty()) {
+                        // Poora message dohra aata hai, isliye
+                        // tool_calls ki tarah har baar taaza
+                        // builder: pehle sirf pehla tukda
+                        // rakha jata tha aur baad wala poora
+                        // naam/args kabhi aata hi nahi tha.
+                        if (-1 in toolCalls ||
+                            toolCalls.size <
+                            BoundedRead.MAX_TOOL_CALLS
+                        ) {
                             val builder = ToolCallBuilder()
                             appendToolName(
                                 builder,
@@ -684,7 +709,12 @@ class OpenAiClient : ModelClient {
         // JSON galti se sahi aakar ka lage. Tool chhodo; sirf
         // tool hi aaya tha toh imaandar galti — bulane wala
         // (koi text stream nahi hua) dobara koshish kar sakta hai.
-        if (streamCut || finishReason == "length") {
+        // finish_reason "error" par bhi tool aadha ho
+        // sakta hai — pehle woh kata stream/length se
+        // alag reh kar tool chala deta tha.
+        if (streamCut || finishReason == "length" ||
+            finishReason == "error"
+        ) {
             val hadTools = toolCalls.isNotEmpty()
             toolCalls.clear()
             // Tool aaya ho aur dikha text na ho toh soch
@@ -834,7 +864,16 @@ class OpenAiClient : ModelClient {
                     argumentsValid = valid
                 )
             }.filter { it.name.isNotBlank() }.withUniqueIds(),
-            finishReason = finishReason,
+            // Refusal aaya ho toh woh safety wala rukna
+            // hai, chahe finish_reason "stop" hi kyun na
+            // ho — warna saath aayi tool maang
+            // clearToolsOnSafetyStop se bach kar chal
+            // jati thi.
+            finishReason = if (refusal.isNotBlank()) {
+                "content_filter"
+            } else {
+                finishReason
+            },
             promptTokens = promptTokens,
             completionTokens = completionTokens
         ).also {
@@ -1025,7 +1064,15 @@ class OpenAiClient : ModelClient {
                 builder.name.setLength(0)
                 builder.name.append(piece)
             }
-            builderStartsWith(builder.name, piece) -> Unit
+            // Sirf bilkul barabar dohra tukda chhodo.
+            // Chhota tukda jama naam ka shuru hissa ho
+            // ("search_" ke baad "search") toh woh asal
+            // agla tukda hai — pehle woh gir jata tha
+            // aur naam "search_" reh kar tool milta hi
+            // nahi tha. Badhta-poora roop kabhi chhota
+            // hokar wapas nahi aata.
+            builder.name.length == piece.length &&
+                builderStartsWith(builder.name, piece) -> Unit
             else -> builder.name.append(piece)
         }
     }
@@ -1051,8 +1098,14 @@ class OpenAiClient : ModelClient {
             // Object poora args hai, tukda nahi — dohra
             // aaye ya pehle tukde aa chuke hon, antim
             // poora roop hi rakho, jodkar kharab mat karo.
+            // Poora roop pehle ke kharab tukde ko bhi
+            // badal deta hai, isliye invalid nishan bhi
+            // utrega (Anthropic wala hi jaal) — pehle
+            // sahi poora args aane par bhi maang
+            // invalid reh jati thi.
             builder.arguments.setLength(0)
             builder.arguments.append(piece)
+            builder.argumentsInvalid = false
             return piece
         }
         // Kuch proxy arguments bhi har baar poora badhta

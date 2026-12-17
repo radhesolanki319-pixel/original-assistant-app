@@ -579,10 +579,27 @@ class MaintenanceWorker(
                         // seema sirf nikaalne par thi, ek
                         // bade folder ke saare bacche pehle
                         // hi kataar me chadh jate the.
-                        file.listFiles()?.forEach {
-                            if (visited + stack.size < 2_000) {
-                                stack.add(it)
-                            }
+                        // listFiles() bhi wahi jaal tha: woh
+                        // folder ke saare bacche ek saath
+                        // memory me lata tha, seema uske
+                        // baad lagti thi. DirectoryStream
+                        // ek-ek karke deta hai, seema par
+                        // wahi ruk jate hain (Library wala
+                        // hi pattern).
+                        try {
+                            java.nio.file.Files
+                                .newDirectoryStream(file.toPath())
+                                .use { entries ->
+                                    for (entryPath in entries) {
+                                        if (visited +
+                                            stack.size >= 2_000
+                                        ) {
+                                            break
+                                        }
+                                        stack.add(entryPath.toFile())
+                                    }
+                                }
+                        } catch (ignored: Throwable) {
                         }
                     } else if (!isSymlink(file) &&
                         now - file.lastModified() > maxAgeMs
@@ -642,11 +659,25 @@ class MaintenanceWorker(
                             continue
                         }
                         // Kataar bhi seema-band (upar
-                        // cache wale ghumav wala hi jaal).
-                        file.listFiles()?.forEach {
-                            if (seen + stack.size < 2_000) {
-                                stack.add(it to depth + 1)
-                            }
+                        // cache wale ghumav wala hi jaal,
+                        // listFiles samet).
+                        try {
+                            java.nio.file.Files
+                                .newDirectoryStream(file.toPath())
+                                .use { entries ->
+                                    for (entryPath in entries) {
+                                        if (seen +
+                                            stack.size >= 2_000
+                                        ) {
+                                            break
+                                        }
+                                        stack.add(
+                                            entryPath.toFile() to
+                                                depth + 1
+                                        )
+                                    }
+                                }
+                        } catch (ignored: Throwable) {
                         }
                     } else if (file.isFile &&
                         !isSymlink(file) &&

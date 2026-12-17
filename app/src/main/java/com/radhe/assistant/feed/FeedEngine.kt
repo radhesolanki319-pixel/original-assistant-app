@@ -443,9 +443,21 @@ object FeedEngine {
             }
             title = BoundedRead.takeSafe(title, 180)
             if (title.isBlank()) continue
+            // Taaza link bhi wahi jaanch se guzre jo cache
+            // load par hai: pehle fresh item ka pata bina
+            // jaanche buildJson/Discuss prompt me jata tha
+            // (javascript:/file:/andar ke pate samet), sirf
+            // cache se dobara padhne par rukta tha. DNS
+            // nahi (NewsStore load wala hi niyam): asal
+            // judav par UrlGuard ki poori jaanch hai.
             val link = BoundedRead.takeSafe(
                 clean(tagText(block, "link")), 600
-            )
+            ).takeIf {
+                val uri = UrlGuard.parseHttp(it)
+                uri != null && !UrlGuard.isLiteralPrivateHost(
+                    uri.host.orEmpty()
+                )
+            } ?: ""
             val ts = parseDate(tagText(block, "pubDate"))
             items += JSONObject()
                 .put("icon", topic.icon)
@@ -642,7 +654,25 @@ object FeedEngine {
                                 600
                             )
                                 .takeIf {
-                                    UrlGuard.isPublicHttpUrl(it)
+                                    // Load par DNS nahi:
+                                    // isPublicHttpUrl har
+                                    // khabar ka host resolve
+                                    // karta tha aur cachedJson/
+                                    // isStale (bridge thread)
+                                    // dheeme net par atke
+                                    // rehte the (NewsStore
+                                    // load wala hi jaal).
+                                    // Yaha sirf dikhai dene
+                                    // wala local pata roko;
+                                    // asal judav par poori
+                                    // jaanch hai.
+                                    val uri =
+                                        UrlGuard.parseHttp(it)
+                                    uri != null &&
+                                        !UrlGuard
+                                            .isLiteralPrivateHost(
+                                                uri.host.orEmpty()
+                                            )
                                 } ?: ""
                         )
                         // Cache ka bhavishya ts bhi sort/

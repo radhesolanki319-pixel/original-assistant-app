@@ -27,18 +27,26 @@ import java.util.concurrent.TimeUnit
  * par fail hote the. Yahan sirf chat wala chipka
  * endpoint peeche se kaat kar asal base rakha jata
  * hai; stored choice kabhi badli/save nahi hoti.
- * Query/fragment chat me bhi nahi chalta (waha bhi
- * raasta query ke peeche jud jata hai), isliye use
- * chhua nahi gaya — andaze se kaatna sahi query
- * (jaise api-version) bhi uda sakta tha.
+ * Query/fragment rakha jata hai — andaze se kaatna
+ * sahi query (jaise api-version) bhi uda sakta tha;
+ * raasta jodne wale providerEndpoint se query se
+ * pehle jodein.
  */
 fun cleanProviderBaseUrl(raw: String): String {
-    val base = raw.trim().trimEnd('/')
-    return if (base.endsWith("/chat/completions")) {
-        base.removeSuffix("/chat/completions").trimEnd('/')
-    } else {
-        base
+    // Query/fragment ke peeche chipka endpoint bhi
+    // pehchano: ".../chat/completions?api-version=x"
+    // pehle waisa hi reh jata tha aur aage ka raasta
+    // uske peeche jud kar galat jagah jata tha.
+    val trimmed = raw.trim()
+    val cut = listOf(
+        trimmed.indexOf('?'), trimmed.indexOf('#')
+    ).filter { it >= 0 }.minOrNull() ?: trimmed.length
+    var path = trimmed.substring(0, cut).trimEnd('/')
+    if (path.endsWith("/chat/completions")) {
+        path = path.removeSuffix("/chat/completions")
+            .trimEnd('/')
     }
+    return path + trimmed.substring(cut)
 }
 
 /**
@@ -104,7 +112,10 @@ object ModelCatalog {
                 // sandesh hi bahar jayega.
                 val request = try {
                     val builder = Request.Builder()
-                        .url("$base/models").get()
+                        // Raasta query se pehle judega
+                        // (providerEndpoint dekho).
+                        .url(providerEndpoint(base, "/models"))
+                        .get()
                     if (key.isNotEmpty()) {
                         builder.header(
                             "Authorization", "Bearer $key"
@@ -139,21 +150,43 @@ object ModelCatalog {
                             keyRefused = isKeyQuotaRefusal(
                                 response.code, text
                             )
-                            // Server jawab me key/token
-                            // ghuma kar wapas bhej sakta
-                            // hai — saaf karke hi.
-                            lastError = IllegalStateException(
-                                "Server ne ${response.code} " +
-                                    "diya: " +
-                                    PromptFence.strip(
-                                        scrubBareProviderKeys(
-                                            CrashRecorder
-                                                .cleanMessage(
-                                                    text.take(200)
-                                                )
+                            // Redirect follow nahi hota
+                            // (key suraksha) — pata purana/
+                            // galat hai, wahi saaf kehna
+                            // hai, khaali jawab wala sandesh
+                            // nahi (chat wala hi jaal).
+                            lastError = if (
+                                response.code in 300..399
+                            ) {
+                                IllegalStateException(
+                                    "Server pata badal raha " +
+                                        "hai (HTTP " +
+                                        "${response.code}) — " +
+                                        "Settings me pata " +
+                                        "jaancho."
+                                )
+                            } else {
+                                // Server jawab me key/token
+                                // ghuma kar wapas bhej sakta
+                                // hai — isi key ko kataav
+                                // se PEHLE mitao, warna
+                                // aadhi key bach sakti thi.
+                                IllegalStateException(
+                                    "Server ne ${response.code} " +
+                                        "diya: " +
+                                        PromptFence.strip(
+                                            scrubBareProviderKeys(
+                                                CrashRecorder
+                                                    .cleanMessage(
+                                                        scrubExactSecret(
+                                                            text,
+                                                            key
+                                                        ).take(200)
+                                                    )
+                                            )
                                         )
-                                    )
-                            )
+                                )
+                            }
                             null
                         } else {
                             parse(text) to snap.model.trim()
@@ -202,7 +235,12 @@ object ModelCatalog {
                 "Server ka jawab model suchi jaisa nahi tha."
             )
         }
+        // Kuch compatible server "models" khane me
+        // suchi dete hain, kuch data me seedhe shabd —
+        // pehle dono haal me khaali suchi bankar
+        // "koi model nahi bataya" jhootha lagta tha.
         val data = root.optJSONArray("data")
+            ?: root.optJSONArray("models")
             ?: return emptyList()
         // Scan seema-band: 2 MB jawab me hazaaron dohre/khaali
         // naam ho sakte hain; `id !in names` wali khoj ke saath
@@ -210,8 +248,22 @@ object ModelCatalog {
         // asal model naam nahi hota — chhod do.
         val names = LinkedHashSet<String>()
         for (i in 0 until minOf(data.length(), MAX_SCAN)) {
-            val id = data.optJSONObject(i)?.optString("id")?.trim()
-            if (!id.isNullOrEmpty() && id.length <= MAX_ID_CHARS) {
+            val entry = data.opt(i)
+            val id = when (entry) {
+                is String -> entry.trim()
+                is JSONObject ->
+                    entry.optString("id").trim()
+                        .ifEmpty {
+                            entry.optString("name").trim()
+                        }
+                else -> ""
+            }
+            // Naam me control akshar (nayi line aadi)
+            // asal model naam nahi hai — woh tool
+            // natije me nakli linein ghusa sakta tha.
+            if (id.isNotEmpty() && id.length <= MAX_ID_CHARS &&
+                id.none { it.isISOControl() }
+            ) {
                 names.add(id)
             }
             if (names.size >= MAX_MODELS) break

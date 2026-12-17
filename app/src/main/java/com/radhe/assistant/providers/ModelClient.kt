@@ -41,6 +41,36 @@ fun cleanModelName(raw: String): String {
 }
 
 /**
+ * Provider pate ke aage raasta jodo — query/fragment se
+ * PEHLE. Pehle seedha peeche judta tha: pata
+ * ".../v1?api-version=..." ho toh raasta query ke
+ * peeche chala jata tha (".../v1?api-version=x/chat/
+ * completions") aur har call galat jagah jati thi.
+ * Poora endpoint chipka ho (".../chat/completions",
+ * query samet bhi) toh dohra raasta nahi banta.
+ * Stored pata kabhi badla/save nahi hota, sirf is
+ * call ka pata banta hai.
+ */
+fun providerEndpoint(baseUrl: String, suffix: String): String {
+    val trimmed = baseUrl.trim()
+    val cut = listOf(
+        trimmed.indexOf('?'), trimmed.indexOf('#')
+    ).filter { it >= 0 }.minOrNull() ?: trimmed.length
+    val path = trimmed.substring(0, cut).trimEnd('/')
+    val tail = trimmed.substring(cut)
+    val cleanSuffix = if (suffix.startsWith("/")) {
+        suffix
+    } else {
+        "/$suffix"
+    }
+    return (if (path.endsWith(cleanSuffix)) {
+        path
+    } else {
+        path + cleanSuffix
+    }) + tail
+}
+
+/**
  * User ko asal me kuch dikha hai ya nahi. Sirf mood tag
  * ([mood:...]), sirf soch wala dabba (<think>...</think>,
  * band na ho toh aakhir tak soch hi hai) ya sirf khaali
@@ -388,11 +418,79 @@ fun objectToolSchema(
     if (parsed is JsonObject) {
         val type = (parsed["type"] as? JsonPrimitive)
             ?.contentOrNull
-        if (type == "object") return parsed
-        if (type == null) {
+        if (type == null || type == "object") {
+            // Upar wale khano ka aakar bhi jaancho:
+            // properties shabd/suchi ho ya required me
+            // ank/object ho toh provider poori maang
+            // 400 kar deta tha — type object hote
+            // hue bhi ek kharab bahari tool chat band
+            // kar deta tha. Kharab khana saaf karo,
+            // sahi schema waisa hi jayega.
+            val rawProperties =
+                parsed["properties"] as? JsonObject
+            val properties = JsonObject(
+                rawProperties?.mapValues { entry ->
+                    if (entry.value is JsonObject) {
+                        entry.value
+                    } else {
+                        buildJsonObject { }
+                    }
+                } ?: emptyMap()
+            )
             return buildJsonObject {
                 put("type", "object")
-                for ((key, value) in parsed) put(key, value)
+                for ((key, value) in parsed) {
+                    when (key) {
+                        "type" -> Unit
+                        "properties" -> put(key, properties)
+                        "required" -> {
+                            val required =
+                                (value as? JsonArray)
+                                    ?.mapNotNull { entry ->
+                                        (entry as? JsonPrimitive)
+                                            ?.takeIf { it.isString }
+                                            ?.contentOrNull
+                                    }
+                                    ?.distinct()
+                                    .orEmpty()
+                            if (required.isNotEmpty()) {
+                                put(
+                                    key,
+                                    JsonArray(
+                                        required.map {
+                                            JsonPrimitive(it)
+                                        }
+                                    )
+                                )
+                            }
+                        }
+                        "additionalProperties" -> {
+                            val primitive =
+                                value as? JsonPrimitive
+                            if (value is JsonObject ||
+                                (primitive != null &&
+                                    !primitive.isString &&
+                                    (primitive.contentOrNull ==
+                                        "true" ||
+                                        primitive.contentOrNull ==
+                                        "false"))
+                            ) {
+                                put(key, value)
+                            }
+                        }
+                        "description", "title" -> {
+                            if ((value as? JsonPrimitive)
+                                    ?.isString == true
+                            ) {
+                                put(key, value)
+                            }
+                        }
+                        else -> put(key, value)
+                    }
+                }
+                if ("properties" !in parsed) {
+                    put("properties", properties)
+                }
             }
         }
     }
@@ -832,10 +930,38 @@ object ProviderErrorText {
                     clean.all {
                         it.isLetterOrDigit() || it == '_' ||
                             it == '-' || it == '.'
-                    } &&
-                    clean !in tags && tags.size < 4
+                    } && tags.size < 4
                 ) {
-                    tags.add(clean)
+                    // Tag wahi aakar rakhe jo aage ke jaal
+                    // pehchante hain: beech-stream error me
+                    // sirf ank-code ("429") aaye toh woh
+                    // "[http 429]" bane — hasErrorTag use
+                    // waisa hi padhta hai aur wajah-wali
+                    // line bhi "http 429" pehchanti hai,
+                    // pehle woh aam "jawab atak gaya" me
+                    // girta tha. Anthropic/OpenAI ke
+                    // api_error/server_error aur Google ke
+                    // INTERNAL ka matlab wahi hai jo
+                    // "internal error" nishan ka hai;
+                    // model_not_found par bhi wahi baat.
+                    val rendered = when {
+                        clean.length == 3 &&
+                            clean.all { it.isDigit() } &&
+                            clean.toInt() in 100..599 ->
+                            "http $clean"
+                        clean.equals("api_error", true) ||
+                            clean.equals("server_error", true) ||
+                            clean.equals("internal_error", true) ||
+                            clean.equals("internal", true) ->
+                            "$clean internal error"
+                        clean.equals("model_not_found", true) ->
+                            "$clean model not found"
+                        clean.equals(
+                            "content_policy_violation", true
+                        ) -> "$clean safety-block"
+                        else -> clean
+                    }
+                    if (rendered !in tags) tags.add(rendered)
                 }
             }
             for (source in listOfNotNull(errorObject, root)) {
@@ -957,6 +1083,29 @@ internal fun scrubBareProviderKeys(text: String): String =
     text.replace(
         Regex("""\bgsk_[A-Za-z0-9]{20,}\b"""), "***"
     )
+
+/**
+ * Isi call ki asal key sandesh me ghum kar wapas aaye
+ * toh use mitao. Aakar-wala jaal sirf jaane-pehchane
+ * roop (sk-/AIza/gsk_) pakadta hai; apna provider
+ * lagaya ho toh uski key ka aakar kuch bhi ho sakta
+ * hai aur server galti ke shabdon me use ghuma sakta
+ * hai — woh sandesh wajah-wali line/crash report/
+ * tool-natije tak ja sakta tha. Sirf lambi key
+ * mit-ti hai, chhota aam shabd sandesh nahi bigadega.
+ */
+internal fun scrubExactSecret(
+    text: String,
+    secret: String
+): String {
+    var result = text
+    for (candidate in listOf(secret, secret.trim()).distinct()) {
+        if (candidate.length >= 12) {
+            result = result.replace(candidate, "***")
+        }
+    }
+    return result
+}
 
 /**
  * Galti ke saar me rakha retry-after second me nikalo.

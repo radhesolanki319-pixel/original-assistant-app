@@ -14906,3 +14906,92 @@ peeche load ho? (3) 5xx/khaali-jawab par dusra
 dimag aazmana hai ya nahi (design faisla).
 'Sab chalta hai' phone proof se pehle nahi
 kehna.
+
+## 303. Automation/feed/library + Anthropic/OpenAI provider audit (2026-12-17 13:33 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. Do agent, alag-alag hisse.
+
+- **LibraryFiles symlink jaal:** workspace khud
+  symlink ho toh canonical root bahar ka folder
+  ban jata tha aur bandish usi se gin-ti thi —
+  filesDir ki taraf link ho toh settings/key
+  wali file Library preview me khul sakti thi.
+  Ab StoreGuard.isSymlink par imaandar mana.
+- **FeedEngine:** taaza RSS link bina jaanch
+  buildJson/Discuss prompt me jata tha
+  (javascript:/file:/andar ka pata samet) — ab
+  parse par UrlGuard jaanch, fail par khaali
+  link. Cache load har khabar ka host DNS se
+  resolve karta tha (bridge thread atak sakta
+  tha) — ab literal-private jaanch hi; asal
+  judav par poori jaanch waisi hi.
+- **AutomationEngine cleanup:** kataar seema-
+  band thi par listFiles() folder ke saare
+  bacche ek saath memory me lata tha — ab
+  newDirectoryStream ek-ek karke, seema par
+  break, har raasta Throwable jaal me.
+- **Provider endpoint (ModelClient naya
+  providerEndpoint):** query wala pata ho toh
+  /chat/completions query ke peeche jud jata
+  tha, har call galat jagah. Ab raasta
+  query/fragment se pehle; poora endpoint
+  chipka ho toh dohra nahi. ModelCatalog
+  /models bhi waisa hi; redirect par saaf
+  wajah; suchi models-khane/shabdon dono
+  aakar me padhti hai; nakli naam (control
+  akshar) tool-natije me nahi.
+- **Error tag mel:** beech-stream sirf ank-code
+  aaye toh [429] tag banta tha jo errorLine
+  pehchanti nahi thi — ab [http 429].
+  api_error/server_error/INTERNAL/
+  model_not_found/content_policy_violation
+  ke saath retry/fallback pehchan wale nishan.
+- **objectToolSchema:** kharab upar-wale khane
+  (properties shabd, required me ank aadi) ek
+  kharab bahari tool par poori maang 400 karte
+  the — ab kharab khana saaf, sahi schema
+  waisa hi. Gehri nested kharab schema ab bhi
+  400 de sakti hai (baki).
+- **Exact-key scrub:** aakar-wala scrub sirf
+  jaane-pehchane key roop pakadta tha; server
+  isi call ki asal key galti me ghuma sakta
+  tha — ab asal key (12+ akshar) sandesh se
+  mit-ti hai, kataav se pehle. Key trim hokar
+  header me (stored achhuti); Anthropic khaali
+  key par header hi nahi.
+- **OpenAI tool kinare:** naam tukda jama naam
+  ka shuru-hissa ho toh gir jata tha; poora
+  args object invalid nishan nahi utaarta tha;
+  legacy function_call dohre message par taaza
+  nahi banta tha; finish error par aadhi tool
+  maang chal padti thi; refusal+stop par tool
+  safety jaal se bach jata tha — sab band.
+- **Anthropic kinare:** stop error par tool/
+  khaali safal jawab; antim usage me cache
+  token girna; bina caption tasveer par khaali
+  text block 400; history tool args suchi/
+  shabd hon toh har turn 400 — sab band.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+1118 classes, sirf purani warnings.
+git diff --check saaf, key grep diff me 0 hits.
+Bache point: ImageTools/TranscribeTools/
+VideoTools me wahi query-endpoint bug (naya
+helper wahan lagana hai); AppLock legacy salt
+format ajnabi (andaaz fix nahi); OpenAI
+include_usage faisla baki; Anthropic
+pause_turn continuation nahi bana.
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna. (2) browser
+peeche ho toh screen saamne aaye ya page
+peeche load ho? (3) 5xx/khaali-jawab par dusra
+dimag aazmana hai ya nahi (design faisla).
+'Sab chalta hai' phone proof se pehle nahi
+kehna.
