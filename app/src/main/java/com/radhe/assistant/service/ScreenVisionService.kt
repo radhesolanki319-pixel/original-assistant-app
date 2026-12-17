@@ -323,7 +323,29 @@ class ScreenVisionService : Service() {
             "JennaScreenVision",
             width, height, density,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface, null, null
+            reader.surface,
+            object : VirtualDisplay.Callback() {
+                override fun onPaused() {
+                    // Screen band/pause: rakha frame ab
+                    // asal screen nahi hai. Pehle woh
+                    // bina seema "taaza" bankar jata
+                    // rehta tha jabki phone band pada
+                    // tha. Frame saaf — photo nahi
+                    // milegi, jhoothi photo se behtar.
+                    if (myGeneration == generation) {
+                        ScreenVision.clearFrame()
+                    }
+                }
+
+                override fun onResumed() {
+                    // Wapas chalu: agla frame throttle
+                    // me na atke.
+                    if (myGeneration == generation) {
+                        lastEncodeAt = 0L
+                    }
+                }
+            },
+            h
         ) ?: throw IllegalStateException("virtual display nahi bana")
         // Bante-bante aaya aakar-badlav ab laga do.
         synchronized(this) {
@@ -549,7 +571,13 @@ class ScreenVisionService : Service() {
             }
             scaled = scl
             val out = ByteArrayOutputStream()
-            scl.compress(Bitmap.CompressFormat.JPEG, 60, out)
+            val compressed = scl.compress(
+                Bitmap.CompressFormat.JPEG, 60, out
+            )
+            // Encode fail ho toh khaali base64 frame
+            // bankar jata tha — photo ki jagah khaali
+            // text. Fail = frame hi nahi, agla aayega.
+            if (!compressed || out.size() == 0) return
             // Resize ke baad purane aakar ka frame nayi
             // screen bankar na jaye: reader pehchan +
             // service taala (resize wahi taala lekar

@@ -486,7 +486,26 @@ class AssistantAgent(
         // Settings badle toh bhi yeh turn ek hi provider/
         // key-jodi par chalega — backup key galat host par
         // kabhi nahi jayegi.
-        val snap = settings.providerSnapshot()
+        val chosenSnap = settings.providerSnapshot()
+        // Pehla dimag setup hi na ho (key mit gayi / login
+        // utar gaya) par dusra dimag juda ho toh turn wahi
+        // dusre dimag se chalega — pehle earlyHint yahi
+        // rok deta tha aur teen-dimag kataar sirf quota
+        // par hi chalti thi, chaabi gayab hone par nahi.
+        // Stored chunav kabhi nahi badalta; yeh sirf is
+        // turn ka raasta hai. Koi dimag setup na ho toh
+        // chuna wala hi rehta hai, hint usi ke naam ka.
+        fun usable(
+            route: com.radhe.assistant.core.ProviderSnapshot
+        ): Boolean = route.url.isNotBlank() &&
+            route.model.isNotBlank() &&
+            route.apiKey.isNotBlank()
+        val snap = if (usable(chosenSnap)) {
+            chosenSnap
+        } else {
+            chosenSnap.fallbacks.firstOrNull { usable(it) }
+                ?: chosenSnap
+        }
         val baseUrl = snap.url
         val model = snap.model
         val apiKey = snap.apiKey
@@ -549,13 +568,29 @@ class AssistantAgent(
             return earlyHint
         }
 
-        val sessionId = sessions.currentSessionId()
-        val history = sessions.recentMessages(sessionId, HISTORY_LIMIT)
+        // Database fail ho toh bhi turn chalega (upar ka
+        // pakka niyam): pehle yahi teen call bina jaal ke
+        // the — DB atke toh jawab aata hi nahi tha, sirf
+        // galti wali line. Ab history khaali, save chhod
+        // kar bhi asal jawab jayega.
+        val sessionId = try {
+            sessions.currentSessionId()
+        } catch (ignored: Throwable) {
+            null
+        }
+        val history = try {
+            sessions.recentMessages(sessionId, HISTORY_LIMIT)
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
         // Peeche wale turn ki hidayat ("[Samay wala kaam…]")
         // session ka naam nahi banegi.
-        if (!background) sessions.ensureTitle(
-            sessionId, SecretGuard.scrub(userText)
-        )
+        if (!background) try {
+            sessions.ensureTitle(
+                sessionId, SecretGuard.scrub(userText)
+            )
+        } catch (ignored: Throwable) {
+        }
         // Tasveer ka base64 aur file ka poora content history/
         // DB me kabhi nahi — sirf nishan, taaki baad ki baat me
         // pata rahe kya aaya tha, aur history halki rahe.
@@ -581,21 +616,26 @@ class AssistantAgent(
         // aur baad ke context me hidayat bankar wapas bhi
         // nahi jayega — sirf chhota note bachta hai, natija
         // assistant bulbule me aata hai.
-        if (storedLabel.isNullOrBlank()) {
-            sessions.saveMessage(
-                sessionId, ROLE_USER, storedUserText
-            )
-        } else {
-            sessions.saveMessage(
-                sessionId, ROLE_NOTE,
-                // Label me bahar ke message ka shuru
-                // hissa hota hai — chipki key DB/
-                // history/export me nahi bachegi,
-                // rakhe user message wala hi jaal.
-                BoundedRead.takeSafe(
-                    SecretGuard.scrub(storedLabel.trim()), 160
+        try {
+            if (storedLabel.isNullOrBlank()) {
+                sessions.saveMessage(
+                    sessionId, ROLE_USER, storedUserText
                 )
-            )
+            } else {
+                sessions.saveMessage(
+                    sessionId, ROLE_NOTE,
+                    // Label me bahar ke message ka shuru
+                    // hissa hota hai — chipki key DB/
+                    // history/export me nahi bachegi,
+                    // rakhe user message wala hi jaal.
+                    BoundedRead.takeSafe(
+                        SecretGuard.scrub(storedLabel.trim()), 160
+                    )
+                )
+            }
+        } catch (ignored: Throwable) {
+            // Save fail ho toh bhi jawab jayega (upar
+            // wala DB niyam).
         }
 
         // Model tak na gaya saamne wala turn: user ka
@@ -605,9 +645,12 @@ class AssistantAgent(
         // dikhenge, welcome screen purani baat nahi
         // khayegi aur khoj me bhi baat milegi.
         if (earlyHint != null) {
-            sessions.saveMessage(
-                sessionId, ROLE_ASSISTANT, earlyHint
-            )
+            try {
+                sessions.saveMessage(
+                    sessionId, ROLE_ASSISTANT, earlyHint
+                )
+            } catch (ignored: Throwable) {
+            }
             onDelta(earlyHint)
             return earlyHint
         }
@@ -693,8 +736,17 @@ class AssistantAgent(
         // MCP server (40) judte hi OpenAI har turn 400
         // deta tha. Apne tool pehle, bahari baad me —
         // kata hissa bahari hoga, asal kaam nahi rukega.
-        val toolSpecs = tools.all().take(128).map { tool ->
-            ToolSpec(tool.name, tool.description, tool.parametersJson)
+        // Tool suchi hi fail ho jaye toh chat bina tool
+        // ke chalegi — jawab rukna usse bura hai.
+        val toolSpecs = try {
+            tools.all().take(128).map { tool ->
+                ToolSpec(
+                    tool.name, tool.description,
+                    tool.parametersJson
+                )
+            }
+        } catch (ignored: Throwable) {
+            emptyList()
         }
 
         val fullText = StringBuilder()
@@ -1047,9 +1099,17 @@ class AssistantAgent(
                 // kar dohrata tha (errorLine wala bulbula
                 // pehle se save nahi hota tha).
                 if (answer.isNotEmpty() || hitToolLimit) {
-                    sessions.saveMessage(
-                        sessionId, ROLE_ASSISTANT, finalText
-                    )
+                    // Save fail ho toh bhi bana jawab user
+                    // ko jayega — pehle save ki galti poore
+                    // jawab ko galti wali line se badal
+                    // deti thi (stream me jawab dikh chuka
+                    // hota tha).
+                    try {
+                        sessions.saveMessage(
+                            sessionId, ROLE_ASSISTANT, finalText
+                        )
+                    } catch (ignored: Throwable) {
+                    }
                 }
                 // Peeche wale turn par naam/review nahi:
                 // cron/Telegram ki hidayat se USER/MEMORY
@@ -1070,8 +1130,13 @@ class AssistantAgent(
                 // ka zip + Download mirror + Drive sync
                 // (juda ho toh). Peeche thread me chalta
                 // hai, jawab nahi rokta.
-                com.radhe.assistant.memory.SmartMemoryBackup
-                    .maybeAutoSnapshotAsync()
+                try {
+                    com.radhe.assistant.memory.SmartMemoryBackup
+                        .maybeAutoSnapshotAsync()
+                } catch (ignored: Throwable) {
+                    // Backup ki galti jawab kabhi nahi
+                    // khayegi.
+                }
                 return finalText
             }
 
@@ -2009,7 +2074,23 @@ class AssistantAgent(
         // me (Antigravity-login, ChatGPT, Gemini key).
         // Har dimag ek turn me ek hi baar; ek akshar
         // bhi dikh gaya ho toh switch kabhi nahi.
-        val routes = listOf(snap) + snap.fallbacks
+        // Dohra raasta ek hi baar: pehla dimag setup na
+        // hone par turn dusre dimag se shuru hota hai
+        // (runTurn), aur us dimag ki kataar me wahi
+        // dimag dobara aa sakta hai — quota par wahi
+        // mari chaabi dobara ghumti thi. Setup-hi-nahi
+        // wala raasta (khaali pata/model/chaabi) kataar
+        // me bhi nahi jayega; pehla raasta hamesha
+        // rahega taaki hint-wali galti waisi hi bane.
+        val routes = (listOf(snap) + snap.fallbacks)
+            .filterIndexed { index, route ->
+                index == 0 || (route.url.isNotBlank() &&
+                    route.model.isNotBlank() &&
+                    route.apiKey.isNotBlank())
+            }
+            .distinctBy {
+                listOf(it.kind, it.url, it.model, it.apiKey)
+            }
         var lastError: ModelCallException? = null
         for ((index, route) in routes.withIndex()) {
             try {
@@ -2042,7 +2123,7 @@ class AssistantAgent(
                 // galti chat me nahi jati). Kataar thi
                 // aur sab atke toh aakhri wajah hi asal
                 // hai, ishara jhootha hoga.
-                if (snap.fallbacks.isEmpty()) {
+                if (routes.size == 1) {
                     if (snap.kind == ProviderKind.GEMINI) {
                         throw ModelCallException(
                             "quota-login-hint: " +

@@ -297,7 +297,15 @@ object ShizukuControl {
                 append("Chalne wala: $who. ")
                 append("Service version: $version.")
                 if (selinux.isNotBlank()) {
-                    append(" SELinux: ${PromptFence.strip(selinux)}.")
+                    // Seema-band: binder se aaya text
+                    // bina seema tool-natije me nahi
+                    // jayega.
+                    append(
+                        " SELinux: " +
+                            PromptFence.strip(
+                                selinux.take(120)
+                            ) + "."
+                    )
                 }
             }
         } catch (error: Throwable) {

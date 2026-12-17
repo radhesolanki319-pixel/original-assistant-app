@@ -344,8 +344,19 @@ class TodoDeleteTool(context: Context) : Tool {
         } catch (ignored: Throwable) {
             null
         }
+        // Dabba aur pin ek hi khoj se (cron_delete
+        // wala hi niyam): pehle approvalSummary dusri
+        // khoj karta tha — beech me kaam badle toh
+        // dabbe me naya kaam, pin purane ka, aur haan
+        // par imaandar mana aata tha jabki user ne
+        // sahi kaam dekh kar haan di thi.
         return PreparedApproval(
-            dialogDetail = approvalSummary(argsJson),
+            dialogDetail = if (text == null) {
+                "Suchi se kaam hatana hai, par is id ka kaam mila nahi: " +
+                    id.take(64)
+            } else {
+                "Suchi se yeh kaam hata du?\n\n" + text.take(300)
+            },
             token = text?.let { sha256Hex(it) } ?: ""
         )
     }
@@ -871,10 +882,21 @@ class PatchFileTool(
         if (pinnedFileChanged(workspace, path, prepared)) {
             return PINNED_FILE_CHANGED_MSG
         }
-        return run(argsJson)
+        // Pin run ke andar taale me bhi lagega
+        // (write_file wala hi niyam): yaha ki jaanch
+        // aur run ke resolve ke beech raasta link se
+        // dusri file par ghum jaye toh purani haan
+        // wahan nahi chalegi.
+        return runInternal(argsJson, prepared.token)
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+    override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        expectedToken: String?
+    ): String = withContext(Dispatchers.IO) {
         val args = ToolArgs.parse(argsJson)
         val path = ToolArgs.string(args, "path")
         val oldText = ToolArgs.string(args, "old_text")
@@ -894,6 +916,18 @@ class PatchFileTool(
         // file badle toh uska badlav patch se nahi mitega.
         synchronized(WorkspaceFileLock.lock) {
         try {
+            // Taale ke andar manzil phir jaancho:
+            // anumati ke beech raasta dusri file par
+            // ghum gaya ho toh purani haan wahan nahi
+            // chalegi (write_file wala hi jaal, patch
+            // par bacha tha).
+            val recheck = workspace.resolve(path)
+            if (recheck == null || recheck.path != file.path ||
+                (expectedToken != null &&
+                    recheck.path != expectedToken)
+            ) {
+                return@withContext PINNED_FILE_CHANGED_MSG
+            }
             // Seema se ek byte zyada maango — file beech me
             // badh gayi ho toh bhi memory nahi phulegi.
             val bytes = BoundedRead.fileBytes(file, 2_000_001)

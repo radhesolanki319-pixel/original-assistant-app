@@ -15561,3 +15561,96 @@ saamne aaye ya page peeche load ho? (3) 5xx/
 khaali-jawab par dusra dimag aazmana hai ya
 nahi (design faisla). 'Sab chalta hai' phone
 proof se pehle nahi kehna.
+
+## 312. Khud chala kar jaanch — UI/chat + tools/service gehri audit (2026-12-17 shaam)
+
+User order: wasmdroid me Jenna ko test karna aur
+jo needs/upgrade/modification/feature/function
+chahiye woh khud Jenna chala kar karna. Browser
+jaanch main agent karegi; yeh code wala hissa hai.
+§301-§311 ke sudhaar pehle se jama the; is baar
+do agent ne UI/chat aur tools/service/voice ki
+gehri jaanch ki. Design/boli/persona/stored chunav
+achhuta. Push/APK nahi, agle build 181+ me jayega.
+
+- **Teen dimag asal kataar:** pehle dimag ki
+  key/login khaali ho toh turn "chaabi lagi nahi"
+  bolkar ruk jata tha, chahe Google/ChatGPT login
+  juda ho — kataar sirf quota par chalti thi. Ab
+  setup-na-hua dimag chhut-ta hai aur turn dusre
+  jude dimag se chalta hai; stored chunav nahi
+  badalta. Dohra/mari-chaabi raasta kataar se hata.
+- **Database fail par bhi jawab:** session/history/
+  save bina jaal ke the — DB atke toh bana jawab
+  galti line se badal jata tha. Ab sab jaal me;
+  tool suchi fail ho toh chat bina tool chalti hai.
+- **Login natija thread jaal:** Google/ChatGPT
+  login callback UI thread ke bahar se DOM chhu
+  sakte the — natija gir jata, page "login ho raha
+  hai" par atka rehta. Ab UI thread par, tala par
+  DOM me nahi. Settings callback bhi waisa hi.
+- **Wake command tala par khoya nahi:** ack ke
+  samay tala lage toh command chup-chaap gayab
+  hota tha; ab PIN khulne par imaandar note.
+- **Raw English galti chat se bahar:** ChatActivity
+  ki 9 jagah aur Settings ki 2 jagah error.message
+  seedha dikhta tha — sab Jenna boli wali line.
+- **Mara button zinda:** Settings saar card tap par
+  ab Powers khulta hai. Drive dabba/Shizuku/AppLock
+  bridge jaal me, battery switch likh-kar-padh-kar
+  sach bolta hai.
+- **Tools bandhi/safai:** browser_read ab WEB-DATA
+  bandhi me (page ki hidayat model ki hidayat nahi
+  banegi), browser_scroll ajnabi direction par
+  imaandar mana, browser JS scan seema-band,
+  bridge/cloud natija nishan-saaf, transcribe
+  AAWAZ-DATA bandhi me, image_generate galti me
+  asal key scrub.
+- **Screen rahasya:** vaakya ke beech card/Aadhaar
+  (12-19 ank samooh) screen_read me chhupta hai.
+  Screen vision: screen band (pause) par purana
+  frame "taaza" nahi jata, encode fail par khaali
+  frame nahi banta. Consent/frame-memory niyam
+  waisa hi.
+- **File jaal:** lambe naam par tmp naam seema paar
+  karke write/patch/rollback hamesha fail hota tha
+  — ab byte-seema me kata. list_files laakhon file
+  memory me nahi laata. patch_file pin taale ke
+  andar phir jaancha jata hai, todo_delete ek hi
+  khoj se, session_import content-hash pin.
+- **Imaandar backup khabar:** dabba/natija ab saaf
+  bolta hai ki chat + safe settings zip me jati hai
+  aur Download/JennaBackups me mirror banti hai;
+  key/token kabhi nahi. Enrich gire toh bana backup
+  safal hi gina jata hai. Restore dabba bolta hai
+  chat/settings is restore se wapas nahi aate.
+- **Chhote jaal:** web_fetch saada text/JSON jaisa
+  hai waisa padhta hai, video intezaar ek-disha
+  ghadi par, cron kharab samay par "samay pakka
+  nahi", Shizuku text seema-band, bhaari khoj IO
+  thread par.
+
+**Jaanch:** saari 100 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf /tmp me)
+compile — exit 0, error 0, 1169 classes, sirf
+purani warnings. Note: saath chalte dusre agent ka
+SmartMemoryBackup aadha kaam tree me tha, woh is
+commit me nahi gaya; compile me woh file HEAD wali
+rakh kar jaancha gaya. git diff --check saaf,
+key grep diff me 0 hits.
+Bache point: terminal shell app uid se chalta hai
+(design seema, anumati dabbe me poora command);
+javascript_run while(true) renderer phasa sakta
+hai (WebView seema); WakeWordEngine is baar
+jaancha nahi gaya.
+**WAITING_USER:** (1) wasmdroid jaanch — bina key
+hint + chat bachna, key hata kar dusra dimag jawab,
+login natija taaza, Drive dabba, tool chalana
+(file/todo/memory/cron/backup dabba), browser_read
+bandhi, Settings saar card tap. (2) Phone proof —
+screen vision consent/frame, Shizuku READY, voice
+asal awaaz, background zinda, teen dimag quota
+switch, Drive connect/backup/restore. (3) browser
+peeche design faisla, 5xx/khaali-jawab design
+faisla. 'Sab chalta hai' proof se pehle nahi kehna.

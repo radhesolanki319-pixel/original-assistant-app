@@ -267,14 +267,21 @@ class ImageGenerateTool(
                             )
                             // Server galti me key/token
                             // ghuma kar aa sakta hai —
-                            // rahasya-saaf jaal.
+                            // aakar-scrub ke saath asal key
+                            // mulya bhi mitao (transcribe/
+                            // video wala hi jaal, tasveer
+                            // par bacha tha).
                             serverError =
                                 "Server ne ${response.code} " +
                                     "diya: " +
                                     PromptFence.strip(
                                         BoundedRead.takeSafe(
                                             CrashRecorder
-                                                .cleanMessage(text),
+                                                .cleanMessage(
+                                                    scrubKeys(
+                                                        text, keys
+                                                    )
+                                                ),
                                             300
                                         )
                                     )
@@ -448,6 +455,18 @@ class ImageGenerateTool(
             if (++hops > 5) return null
             url = redirect
         }
+    }
+
+    /** Asal key mulya galti-text se mita do. */
+    private fun scrubKeys(
+        text: String?,
+        keys: List<String>
+    ): String {
+        var out = text ?: ""
+        for (key in keys) {
+            if (key.isNotEmpty()) out = out.replace(key, "***")
+        }
+        return out
     }
 
     private fun extensionOf(bytes: ByteArray): String? = when {

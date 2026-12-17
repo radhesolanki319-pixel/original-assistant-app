@@ -73,7 +73,12 @@ class WebTools {
     // katti hai. Pehle blocking execute() kataav ko dekhta
     // hi nahi tha — user rok de, phir bhi page 75s tak
     // aata rehta tha (download wala hi jaal, §285).
-    private suspend fun get(startUrl: String): Pair<Int, String> {
+    // Teesra hissa content-type hai: saada text/JSON
+    // page ko HTML samajh kar tag-kaatna uska asal
+    // text kha jata tha ("a < b > c" jaisi line).
+    private suspend fun get(
+        startUrl: String
+    ): Triple<Int, String, String> {
         var url = startUrl
         var hops = 0
         val job = currentCoroutineContext()[Job]
@@ -105,7 +110,7 @@ class WebTools {
                         val location = response.header("Location")
                             ?.trim().orEmpty()
                         if (location.isBlank()) {
-                            return response.code to ""
+                            return Triple(response.code, "", "")
                         }
                         return@use try {
                             URI(url).resolve(location).toString()
@@ -115,7 +120,8 @@ class WebTools {
                     }
                     // Seema-band padhai: bada page poora memory
                     // me nahi aayega, pehle 2 MB hi padhte hain.
-                    val body = response.body ?: return response.code to ""
+                    val body = response.body
+                        ?: return Triple(response.code, "", "")
                     val out = ByteArrayOutputStream()
                     body.byteStream().use { input ->
                         val buffer = ByteArray(32 * 1024)
@@ -138,7 +144,13 @@ class WebTools {
                     } catch (ignored: Throwable) {
                         Charsets.UTF_8
                     }
-                    return response.code to out.toString(charset.name())
+                    return Triple(
+                        response.code,
+                        out.toString(charset.name()),
+                        body.contentType()?.let {
+                            it.type + "/" + it.subtype
+                        } ?: ""
+                    )
                 }
             } catch (error: IOException) {
                 if (job?.isCancelled == true) {
@@ -239,11 +251,23 @@ class WebTools {
                     "lagta hai — web se woh nahi khulega: $shownUrl"
             }
             try {
-                val (code, html) = get(url)
+                val (code, html, contentType) = get(url)
                 if (code !in 200..299) {
                     return@withContext "Page nahi khula (HTTP $code): $shownUrl"
                 }
-                val text = htmlToText(html)
+                // Saada text/JSON/markdown page jaisa hai
+                // waisa padho — HTML tag-kaatna uske
+                // "<...>" wale hisse kha jata tha.
+                val text = if (
+                    contentType == "text/plain" ||
+                    contentType == "text/markdown" ||
+                    contentType == "application/json" ||
+                    contentType.endsWith("+json")
+                ) {
+                    html.trim()
+                } else {
+                    htmlToText(html)
+                }
                 if (text.isBlank()) {
                     "Page khula par padhne layak text nahi mila: $shownUrl"
                 } else if (text.length > MAX_FETCH_CHARS) {

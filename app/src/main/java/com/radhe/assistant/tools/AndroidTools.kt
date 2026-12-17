@@ -257,7 +257,11 @@ class OpenAppTool(private val context: Context) : Tool {
         argsJson: String
     ): PreparedApproval {
         val wanted = ToolArgs.string(ToolArgs.parse(argsJson), "name").trim()
-        val resolved = resolveQuietly(wanted)
+        // App suchi + har label padhna bhaari hai —
+        // bulane wale (kabhi main) thread par nahi.
+        val resolved = withContext(Dispatchers.IO) {
+            resolveQuietly(wanted)
+        }
         return PreparedApproval(
             dialogDetail = summaryFor(wanted, resolved),
             token = resolved?.let { it.second + "\n" + it.first } ?: ""
@@ -296,7 +300,7 @@ class OpenAppTool(private val context: Context) : Tool {
         // Dabba bina chale (user ka auto mode) tabhi
         // taaza khoj; dabbe wala raasta runPrepared hai.
         val resolved = try {
-            resolveApp(wanted)
+            withContext(Dispatchers.IO) { resolveApp(wanted) }
         } catch (error: Throwable) {
             return "App nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }

@@ -101,6 +101,21 @@ class SettingsActivity : Activity() {
             buildUi()
         } catch (error: Throwable) {
             CrashRecorder.record(this, "SettingsActivity.onCreate", error)
+            // Screen bante hi fail ho toh khaali kaali
+            // screen par atka nahi rahega — wajah saamne
+            // (JennaActivity wala hi jaal).
+            try {
+                setContentView(TextView(this).apply {
+                    text = "Settings khul nahi payi.\n\n" +
+                        "Peeche jakar phir kholo. Phir bhi " +
+                        "na khule toh naya APK lagana hoga."
+                    textSize = 17f
+                    setTextColor(Theme.textPrimary)
+                    setBackgroundColor(Theme.background)
+                    setPadding(64, 64, 64, 64)
+                })
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -290,6 +305,23 @@ class SettingsActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(4) }
+            // Tap = Powers screen (upar wala vaada):
+            // pehle card par "›" dikhta tha par tap par
+            // kuch hota hi nahi tha — mara hua button.
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Powers"
+            setOnClickListener {
+                try {
+                    startActivity(
+                        Intent(
+                            this@SettingsActivity,
+                            PowersActivity::class.java
+                        )
+                    )
+                } catch (ignored: Throwable) {
+                }
+            }
         }
         fun summaryRow(
             icon: String, name: String, value: String
@@ -559,7 +591,7 @@ class SettingsActivity : Activity() {
                                 "Tap again to pick one by one."
                         }
                     } catch (error: Throwable) {
-                        "Could not load models: ${error.message}"
+                        "Model suchi nahi aayi — pata/key jaanch kar phir try karo"
                     }
                     runOnUiThread {
                         fetchingModels = false
@@ -774,6 +806,13 @@ class SettingsActivity : Activity() {
                             .startLogin(
                                 this@SettingsActivity, settings
                             ) { ok, message ->
+                                // Natija peeche wale thread se
+                                // aa sakta hai — Toast/view
+                                // sirf UI thread se, warna
+                                // natija gir jata tha aur
+                                // screen purani haalat par
+                                // atki rehti thi.
+                                runOnUiThread {
                                 Toast.makeText(
                                     this@SettingsActivity, message,
                                     Toast.LENGTH_LONG
@@ -800,6 +839,7 @@ class SettingsActivity : Activity() {
                                         summaryRefresh?.invoke()
                                     } catch (ignored: Throwable) {
                                     }
+                                }
                                 }
                             }
                     // Login pehle se chal raha ho toh
@@ -971,6 +1011,9 @@ class SettingsActivity : Activity() {
                             .startLogin(
                                 this@SettingsActivity, settings
                             ) { ok, message ->
+                                // Google login wala hi jaal:
+                                // natija UI thread par.
+                                runOnUiThread {
                                 Toast.makeText(
                                     this@SettingsActivity, message,
                                     Toast.LENGTH_LONG
@@ -983,6 +1026,7 @@ class SettingsActivity : Activity() {
                                     }
                                 }
                                 refreshTeenDimag()
+                                }
                             }
                     // Login pehle se chal raha ho toh
                     // "browser me login karo" wala jhootha
@@ -1965,7 +2009,7 @@ class SettingsActivity : Activity() {
                     CrashRecorder.record(this@SettingsActivity, "Settings.save", error)
                     Toast.makeText(
                         this@SettingsActivity,
-                        "Could not save: ${error.message}",
+                        "Save nahi hua — phir try karo",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -2000,7 +2044,14 @@ class SettingsActivity : Activity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
         // Drive account chunna / anumati ka natija.
-        com.radhe.assistant.memory.DriveSyncManager
-            .onActivityResult(this, requestCode, resultCode, data)
+        // Natija sambhalte galti aaye toh Settings
+        // band nahi hogi.
+        try {
+            com.radhe.assistant.memory.DriveSyncManager
+                .onActivityResult(
+                    this, requestCode, resultCode, data
+                )
+        } catch (ignored: Throwable) {
+        }
     }
 }

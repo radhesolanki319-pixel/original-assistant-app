@@ -128,6 +128,17 @@ class ScreenControlService : AccessibilityService() {
         ) {
             return true
         }
+        // Vaakya ke beech ghusa card/Aadhaar number
+        // ("Card 4111 1111 1111 1111 expires…",
+        // "Aadhaar 1234 5678 9012") upar wale bandhe
+        // jaal se nikal jata tha aur screen_read me
+        // poora dikhta tha. 12-19 ank ka lagatar
+        // samooh (space/dash ke saath) rahasya hai —
+        // lamba order number bhi chhupega, woh keemat
+        // suraksha ke liye theek hai.
+        if (LONG_DIGIT_RUN.containsMatchIn(clean)) {
+            return true
+        }
         return false
     }
 
@@ -691,5 +702,12 @@ class ScreenControlService : AccessibilityService() {
         // hai) — hint "Enter code"/"Card" ho tab bhi rahasya.
         private val DIGIT_ONLY_SECRET = Regex("^\\d{4,8}$")
         private val CARD_LIKE = Regex("^\\d[\\d -]{11,21}\\d$")
+        // 12-19 ank, beech me ek-ek space/dash chalega.
+        // Ank se pehle/peeche ank ya dash-space wala
+        // ank ho toh woh aur lamba samooh hai — wahi
+        // ginati asal hai, aadha tukda nahi.
+        private val LONG_DIGIT_RUN = Regex(
+            "(?<!\\d)(?:\\d[ -]?){11,18}\\d(?!\\d)(?![ -]\\d)"
+        )
     }
 }

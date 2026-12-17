@@ -305,4 +305,11 @@ class CronDeleteTool(context: Context) : Tool {
 }
 
 internal fun formatTime(millis: Long): String =
-    SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(millis))
+    // Kharab/restore wala samay (0 ya rinatmak) 1970 ki
+    // tareekh bankar dikhta tha — imaandar "pakka nahi".
+    if (millis <= 0L) {
+        "samay pakka nahi"
+    } else {
+        SimpleDateFormat("d MMM, h:mm a", Locale.getDefault())
+            .format(Date(millis))
+    }

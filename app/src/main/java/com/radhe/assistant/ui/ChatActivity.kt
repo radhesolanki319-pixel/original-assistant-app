@@ -435,7 +435,7 @@ class ChatActivity : Activity() {
                 action()
             } catch (error: Throwable) {
                 addBubble(
-                    "$desc could not open: ${error.message}",
+                    "arre, yeh khul nahi paya 🙈 ek baar phir try karo na",
                     fromUser = false
                 )
             }
@@ -639,7 +639,7 @@ class ChatActivity : Activity() {
         } catch (error: Throwable) {
             try {
                 addBubble(
-                    "Shared item could not open: ${error.message}",
+                    "arre, bheji hui cheez khul nahi payi 🙈 ek baar phir bhej kar dekho na",
                     fromUser = false
                 )
             } catch (ignored: Throwable) {
@@ -1295,7 +1295,7 @@ class ChatActivity : Activity() {
             startActivityForResult(intent, REQUEST_PHOTO)
         } catch (error: Throwable) {
             addBubble(
-                "Photo picker could not open: ${error.message}",
+                "arre, photo chunne wali screen khuli nahi 🙈 ek baar phir try karo na",
                 fromUser = false
             )
         }
@@ -1336,7 +1336,7 @@ class ChatActivity : Activity() {
                 if (generation == photoGeneration) {
                     paintStatus("")
                     addBubble(
-                        "Photo could not be prepared: ${error.message}",
+                        "yeh photo padh nahi payi 🙈 dusri photo bhej kar dekho na",
                         fromUser = false
                     )
                 }
@@ -1466,7 +1466,7 @@ class ChatActivity : Activity() {
             startActivityForResult(intent, REQUEST_FILE)
         } catch (error: Throwable) {
             addBubble(
-                "File picker could not open: ${error.message}",
+                "arre, file chunne wali screen khuli nahi 🙈 ek baar phir try karo na",
                 fromUser = false
             )
         }
@@ -1513,7 +1513,7 @@ class ChatActivity : Activity() {
                 if (generation == fileGeneration) {
                     paintStatus("")
                     addBubble(
-                        "File could not be read: ${error.message}",
+                        "yeh file padh nahi payi 🙈 ek baar phir try karo na",
                         fromUser = false
                     )
                 }
@@ -1607,8 +1607,8 @@ class ChatActivity : Activity() {
                 WakeWordEngine.PauseReason.MIC, 300L
             )
             addBubble(
-                "Mic could not open — speech recognition (Google app) " +
-                    "is needed. Reason: ${error.message}",
+                "arre, mic khula nahi 🙈 phone me awaaz pehchanne wala " +
+                    "Google app chahiye hota hai. Likh kar bhej do na",
                 fromUser = false
             )
         }
@@ -1958,7 +1958,7 @@ class ChatActivity : Activity() {
                 throw error
             } catch (error: Throwable) {
                 addBubble(
-                    "Chat could not be shared: ${error.message}",
+                    "arre, chat share nahi ho payi 🙈 ek baar phir try karo na",
                     fromUser = false
                 )
             }
@@ -2061,7 +2061,7 @@ class ChatActivity : Activity() {
                             throw error
                         } catch (error: Throwable) {
                             addBubble(
-                                "Chat could not be cleared: ${error.message}",
+                                "arre, chat saaf nahi ho payi 🙈 ek baar phir try karo na",
                                 fromUser = false
                             )
                         } finally {
@@ -2104,7 +2104,7 @@ class ChatActivity : Activity() {
                         }
                     } catch (error: Throwable) {
                         addBubble(
-                            "Could not open: ${error.message}",
+                            "arre, yeh khul nahi paya 🙈 ek baar phir try karo na",
                             fromUser = false
                         )
                     }

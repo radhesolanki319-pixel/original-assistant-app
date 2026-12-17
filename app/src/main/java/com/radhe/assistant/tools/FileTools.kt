@@ -162,12 +162,23 @@ object WorkspaceFileLock {
     val lock = Any()
 
     /** Usi folder me khaali tmp naam pakka karo (createNewFile):
-     *  pehle se padi file/symlink par kabhi nahi likhenge. */
+     *  pehle se padi file/symlink par kabhi nahi likhenge.
+     *  Lamba asal naam (255 byte seema ke paas) tmp naam ko
+     *  seema ke paar le jata tha — write/patch/rollback/
+     *  download us file par hamesha fail hota tha. Tmp
+     *  naam ka aadhar byte-seema me kaato (aadha akshar
+     *  kabhi nahi); takraav par -n wala chakkar hai hi. */
     fun uniqueTmp(parent: File?, baseName: String): File? {
         val dir = parent ?: return null
+        var base = baseName
+        while (base.toByteArray(Charsets.UTF_8).size > 180) {
+            base = base.dropLast(
+                if (base.lastOrNull()?.isLowSurrogate() == true) 2 else 1
+            )
+        }
         for (n in 0 until 100) {
             val suffix = if (n == 0) ".tmp" else "-$n.tmp"
-            val tmp = File(dir, baseName + suffix)
+            val tmp = File(dir, base + suffix)
             try {
                 if (tmp.createNewFile()) return tmp
             } catch (ignored: Throwable) {
@@ -198,10 +209,27 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
         if (!dir.exists()) return@withContext "Folder nahi mila: ${PromptFence.strip(path.ifBlank { "." })}"
         if (!dir.isDirectory) return@withContext "Yeh folder nahi, file hai: ${PromptFence.strip(path)}"
+        // Seema-band ginati: listFiles() laakhon file
+        // wale folder ki poori suchi memory me laata
+        // tha, dikhana sirf 200 hai. Stream se pehli
+        // 5000 tak gin kar ruk jao; usse zyada ho toh
+        // imaandari se bolo ginati adhoori hai.
+        var capped = false
         val entries = try {
-            dir.listFiles()?.sortedWith(
+            val collected = mutableListOf<File>()
+            java.nio.file.Files.newDirectoryStream(dir.toPath())
+                .use { stream ->
+                    for (entryPath in stream) {
+                        if (collected.size >= 5_000) {
+                            capped = true
+                            break
+                        }
+                        collected.add(entryPath.toFile())
+                    }
+                }
+            collected.sortedWith(
                 compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() }
-            ) ?: emptyList()
+            )
         } catch (error: Throwable) {
             return@withContext "Suchi nahi mili: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
         }
@@ -215,7 +243,9 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
                     append(PromptFence.strip(entry.name)).append(" (").append(entry.length()).append(" bytes)\n")
                 }
             }
-            if (entries.size > MAX_LIST_ENTRIES) {
+            if (capped) {
+                append("... aur bahut saari cheezein (5000 se zyada, ginati yahi roki)\n")
+            } else if (entries.size > MAX_LIST_ENTRIES) {
                 append("... aur ").append(entries.size - MAX_LIST_ENTRIES).append(" cheezein\n")
             }
         }.trimEnd()

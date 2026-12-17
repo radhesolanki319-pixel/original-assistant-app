@@ -90,7 +90,12 @@ class MemorySearchTool(
             out.append("Yaad files se:\n")
             fileHits.forEach { out.append("- ").append(it).append("\n") }
         }
-        val rows = sessions.search(query, limit = 10)
+        // Database khoj bhi IO par — pehle yeh bulane
+        // wale thread par chalti thi (file khoj IO par
+        // thi, yeh bachi thi).
+        val rows = withContext(Dispatchers.IO) {
+            sessions.search(query, limit = 10)
+        }
         if (rows.isNotEmpty()) {
             out.append("Purani baatcheet se:\n")
             rows.forEach { row ->

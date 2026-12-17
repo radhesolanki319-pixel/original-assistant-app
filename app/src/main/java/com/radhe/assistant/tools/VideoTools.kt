@@ -303,10 +303,16 @@ class VideoGenerateTool(
                 // (300 second) tak atak sakti thi — 30
                 // dheeme poll matlab ghanto ka atka turn,
                 // "5 minute" wala vaada jhootha tha.
+                // Ek-disha ghadi: phone ki ghadi peeche
+                // ho jaye toh intezaar ghanto khisak
+                // jata tha (terminal wala hi niyam).
                 val deadlineMs =
-                    System.currentTimeMillis() + MAX_WAIT_MS
+                    android.os.SystemClock.elapsedRealtime() +
+                        MAX_WAIT_MS
                 while (status != "completed" && status != "failed") {
-                    if (System.currentTimeMillis() >= deadlineMs) {
+                    if (android.os.SystemClock
+                            .elapsedRealtime() >= deadlineMs
+                    ) {
                         return@withContext "Video abhi taiyaar nahi " +
                             "(id: ${PromptFence.strip(id)}, haal: " +
                                 "${PromptFence.strip(status.ifBlank { "?" })}). " +
@@ -317,13 +323,13 @@ class VideoGenerateTool(
                     // andar: pehle delay ke baad call apni
                     // 300s seema tak ja sakti thi, kul intezaar
                     // 5 minute ke vaade se dugna ho jata tha.
-                    val remainingMs =
-                        deadlineMs - System.currentTimeMillis()
+                    val remainingMs = deadlineMs -
+                        android.os.SystemClock.elapsedRealtime()
                     if (remainingMs <= 0) continue
                     delay(minOf(POLL_MS, remainingMs))
                     currentCoroutineContext().ensureActive()
-                    val pollTimeoutMs =
-                        deadlineMs - System.currentTimeMillis()
+                    val pollTimeoutMs = deadlineMs -
+                        android.os.SystemClock.elapsedRealtime()
                     if (pollTimeoutMs <= 0) continue
                     val polledOutcome = call(
                         base, jobKey, "/videos/$id", null,

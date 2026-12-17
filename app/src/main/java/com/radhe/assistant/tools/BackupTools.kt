@@ -632,7 +632,16 @@ class BackupCreateTool(private val context: Context) : Tool {
     override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String {
-        val head = "Poora backup banana hai (key/settings nahi jayegi)"
+        // Imaandar dabba: smart-backup kadam chat ki
+        // copy + surakshit settings bhi zip me jodta
+        // hai aur ek copy Download/JennaBackups me
+        // bhi rakhta hai — pehle dabba sirf "key/
+        // settings nahi jayegi" bolta tha aur mirror
+        // chhupa rehta tha. Key ab bhi kabhi nahi.
+        val head = "Poora backup banana hai (key kabhi " +
+            "nahi jayegi; chat ki copy aur surakshit " +
+            "settings judengi, aur ek copy Download/" +
+            "JennaBackups me bhi rakhi jayegi)"
         return when {
             checkedBackupDir(context) == null ->
                 head + "\n\nNote: $BACKUP_DIR_REFUSAL"
@@ -980,16 +989,39 @@ class BackupCreateTool(private val context: Context) : Tool {
                 // chat export/timeline/safe settings
                 // zip me jodo aur Download/JennaBackups
                 // me mirror karo. Fail ho toh asal
-                // backup waisa hi rehta hai.
-                com.radhe.assistant.memory.SmartMemoryBackup
-                    .enrichAndMirrorFromFile(target)
+                // backup waisa hi rehta hai — pehle yeh
+                // kadam bina jaal ke tha: enrich gire
+                // toh bana hua backup bhi "nahi bana"
+                // bolta tha. Ab fail par bhi asal
+                // backup safal gina jayega, khabar me
+                // imaandari se alag likha jayega.
+                var enriched = false
+                try {
+                    com.radhe.assistant.memory.SmartMemoryBackup
+                        .enrichAndMirrorFromFile(target)
+                    enriched = true
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                }
                 "Backup ban gaya: backups/${target.name} " +
                     "($files file, ${target.length() / 1024} KB" +
                     if (skipped > 0) {
                         ", $skipped rahasya/badi file chhodi gayi"
                     } else {
                         ""
-                    } + "). Key/settings isme nahi hai."
+                    } + "). Key isme nahi hai" +
+                    if (enriched) {
+                        "; chat ki copy aur surakshit " +
+                            "settings judi hain, aur ek copy " +
+                            "Download/JennaBackups me bhi " +
+                            "rakhi gayi hai."
+                    } else {
+                        "; chat/settings jodne aur " +
+                            "Download copy wala kadam is " +
+                            "baar nahi chala, asal backup " +
+                            "upar wali file me hai."
+                    }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -1082,7 +1114,13 @@ class BackupRestoreTool(private val context: Context) : Tool {
             name
         }
         val head = "Backup wapas lana hai (maujooda data " +
-            "badal jayega): $shownName"
+            "badal jayega): $shownName" +
+            // Smart-backup ke chat/settings hisse is
+            // tool ke allowlist me nahi hain — woh is
+            // restore se wapas nahi aayenge, dabbe me
+            // pehle se saaf rahe.
+            "\n(Chat/settings wale hisse is restore se " +
+            "wapas nahi aate.)"
         // Restore ek hi haan me woh sab le aata hai jinke
         // liye alag-alag anumati lagti hai — samay wale
         // kaam (khud chalenge), plugin/MCP (bahar ke

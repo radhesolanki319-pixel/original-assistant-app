@@ -1321,10 +1321,25 @@ class JennaActivity : Activity() {
                     // dobara bheje gaye command ko saaf
                     // nahi karega — nayi paint fail ho
                     // toh command kho jata.
+                    // Ack aate-aate tala lag gaya ho toh
+                    // page ka send tala par ruk chuka
+                    // hoga aur DOM scrub ho chuka hoga:
+                    // command chala hi nahi, isliye woh
+                    // "tala par chhoda" bankar khulne par
+                    // imaandar note dega — pehle woh
+                    // chup-chaap kho jata tha (draft/crash
+                    // ack par yeh jaal pehle se tha, wake
+                    // par bacha tha).
                     if (ok && pendingWakeCommand == command &&
                         page == pageGeneration.get()
                     ) {
                         pendingWakeCommand = null
+                        if (AppLock.isLocked(
+                                this@JennaActivity
+                            )
+                        ) {
+                            wakeDroppedWhileLocked = true
+                        }
                     }
                     again = ok && pendingWakeCommand != null
                 }
@@ -1781,16 +1796,24 @@ class JennaActivity : Activity() {
          * Theme/awaaz jaisi dikhawa-setting khuli rehti hai
          * taaki tala wala page sahi dikhe.
          */
-        private fun locked(): Boolean =
+        private fun locked(): Boolean = try {
             AppLock.isLocked(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            // Haalat hi na mile toh band maano — khula
+            // maan lene se niji bridge raaste khul jate.
+            true
+        }
         /** Shizuku app phone me hai ya nahi — asal haalat. */
         @JavascriptInterface
         fun shizukuInstalled(): Boolean =
             // Tala laga ho toh Shizuku ki koi haalat
             // page ko nahi milegi, baaki niji bridge
             // raasto ki tarah.
-            if (locked()) false
-            else ShizukuControl.installed(this@JennaActivity)
+            if (locked()) false else try {
+                ShizukuControl.installed(this@JennaActivity)
+            } catch (ignored: Throwable) {
+                false
+            }
 
         /**
          * Asal haalat ka chhota naam: not_installed,
@@ -1802,14 +1825,20 @@ class JennaActivity : Activity() {
             // Tala par asal haalat nahi; PIN khulne par
             // onAppUnlocked __jennaSyncShizuku se taaza
             // haalat paint karta hai.
-            if (locked()) "not_running"
-            else ShizukuControl.stateName(this@JennaActivity)
+            if (locked()) "not_running" else try {
+                ShizukuControl.stateName(this@JennaActivity)
+            } catch (ignored: Throwable) {
+                "not_running"
+            }
 
         /** Shizuku binder se phone haalat (sirf padhna). */
         @JavascriptInterface
         fun shizukuInfo(): String =
-            if (locked()) ""
-            else ShizukuControl.info(this@JennaActivity)
+            if (locked()) "" else try {
+                ShizukuControl.info(this@JennaActivity)
+            } catch (ignored: Throwable) {
+                ""
+            }
 
         /**
          * Anumati maango — Shizuku ka apna dabba khulega,
@@ -2054,36 +2083,50 @@ class JennaActivity : Activity() {
          * parda hai, tala asal me wahi lagta/khulta hai.
          */
         @JavascriptInterface
-        fun appLockOn(): Boolean =
+        fun appLockOn(): Boolean = try {
             AppLock.isEnabled(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            false
+        }
 
         /** Tala abhi laga hai ya nahi (page khulte hi). */
         @JavascriptInterface
-        fun appLockLocked(): Boolean =
+        fun appLockLocked(): Boolean = try {
             AppLock.isLocked(this@JennaActivity)
+        } catch (ignored: Throwable) {
+            // Haalat hi na mile toh tala laga maano —
+            // khula maan lena niji data khol deta.
+            true
+        }
 
         /** Naya PIN set karo (sirf jab lock band ho). */
         @JavascriptInterface
-        fun setAppLockPin(pin: String?): Boolean {
+        fun setAppLockPin(pin: String?): Boolean = try {
             val ok = AppLock.setPin(this@JennaActivity, pin)
             if (ok) onAppUnlocked()
-            return ok
+            ok
+        } catch (ignored: Throwable) {
+            false
         }
 
         /** PIN sahi hai ya nahi — sahi par tala khulta hai. */
         @JavascriptInterface
-        fun verifyAppLockPin(pin: String?): Boolean {
+        fun verifyAppLockPin(pin: String?): Boolean = try {
             val ok = AppLock.verify(this@JennaActivity, pin)
             if (ok) onAppUnlocked()
-            return ok
+            ok
+        } catch (ignored: Throwable) {
+            false
         }
 
         /** Sahi PIN par hi lock band hoga. */
         @JavascriptInterface
-        fun disableAppLock(pin: String?): Boolean {
+        fun disableAppLock(pin: String?): Boolean = try {
             val ok = AppLock.disable(this@JennaActivity, pin)
             if (ok) onAppUnlocked()
-            return ok
+            ok
+        } catch (ignored: Throwable) {
+            false
         }
 
         /**
@@ -2478,17 +2521,31 @@ class JennaActivity : Activity() {
                     .startLogin(
                         this@JennaActivity, settings
                     ) { ok, message ->
-                        try {
-                            val quotedOk = if (ok) "true" else "false"
-                            val quotedMsg =
-                                JSONObject.quote(message)
-                            web?.evaluateJavascript(
-                                "window.__jennaGoogleLogin && " +
-                                    "window.__jennaGoogleLogin(" +
-                                    "$quotedOk,$quotedMsg)",
-                                null
-                            )
-                        } catch (ignored: Throwable) {
+                        // Login natija peeche wale thread se
+                        // aa sakta hai — WebView sirf UI
+                        // thread se chhuna hai, warna natija
+                        // chup-chaap gir jata tha aur page
+                        // "login ho raha hai" par atka rehta
+                        // tha. Tala lag gaya ho toh natija
+                        // DOM me nahi jayega; haalat stored
+                        // hai, khulne par page wahi padhega.
+                        runOnUiThread {
+                            try {
+                                if (locked()) {
+                                    return@runOnUiThread
+                                }
+                                val quotedOk =
+                                    if (ok) "true" else "false"
+                                val quotedMsg =
+                                    JSONObject.quote(message)
+                                web?.evaluateJavascript(
+                                    "window.__jennaGoogleLogin && " +
+                                        "window.__jennaGoogleLogin(" +
+                                        "$quotedOk,$quotedMsg)",
+                                    null
+                                )
+                            } catch (ignored: Throwable) {
+                            }
                         }
                     }
             } catch (ignored: Throwable) {
@@ -2545,12 +2602,18 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun openDriveSync() {
             if (locked()) return
-            try {
-                runOnUiThread {
-                    com.radhe.assistant.memory.DriveSyncManager
-                        .openDriveDialog(this@JennaActivity)
+            runOnUiThread {
+                // Dabba khulte fail ho toh app band nahi
+                // hogi — jaal runnable ke andar hai,
+                // bahar wala try use pakad hi nahi sakta.
+                try {
+                    if (!locked()) {
+                        com.radhe.assistant.memory
+                            .DriveSyncManager
+                            .openDriveDialog(this@JennaActivity)
+                    }
+                } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
             }
         }
 
@@ -2573,17 +2636,26 @@ class JennaActivity : Activity() {
                     .startLogin(
                         this@JennaActivity, settings
                     ) { ok, message ->
-                        try {
-                            val quotedOk = if (ok) "true" else "false"
-                            val quotedMsg =
-                                JSONObject.quote(message)
-                            web?.evaluateJavascript(
-                                "window.__jennaChatGptLogin && " +
-                                    "window.__jennaChatGptLogin(" +
-                                    "$quotedOk,$quotedMsg)",
-                                null
-                            )
-                        } catch (ignored: Throwable) {
+                        // Google login wala hi jaal: natija
+                        // UI thread par, tala laga ho toh
+                        // DOM me nahi.
+                        runOnUiThread {
+                            try {
+                                if (locked()) {
+                                    return@runOnUiThread
+                                }
+                                val quotedOk =
+                                    if (ok) "true" else "false"
+                                val quotedMsg =
+                                    JSONObject.quote(message)
+                                web?.evaluateJavascript(
+                                    "window.__jennaChatGptLogin && " +
+                                        "window.__jennaChatGptLogin(" +
+                                        "$quotedOk,$quotedMsg)",
+                                    null
+                                )
+                            } catch (ignored: Throwable) {
+                            }
                         }
                     }
             } catch (ignored: Throwable) {
@@ -3336,8 +3408,13 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun setBatterySaverOn(on: Boolean): Boolean =
             if (locked()) false else try {
-            AssistantApp.from(this@JennaActivity).settings.batterySaver = on
-            true
+            // Sach = likh gaya (baaki switch wala hi
+            // niyam) — pehle bina jaanche true jata tha,
+            // page switch rang deta tha chahe save fail ho.
+            val settings =
+                AssistantApp.from(this@JennaActivity).settings
+            settings.batterySaver = on
+            settings.batterySaver == on
         } catch (ignored: Throwable) {
             false
         }

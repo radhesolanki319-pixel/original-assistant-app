@@ -223,7 +223,7 @@ class SessionImportTool(
     override val rememberApproval = false
 
     // Dabbe me jo dikha, wahi import hoga: taiyaari
-    // file ka aakar+samay+asal raasta PreparedApproval
+    // file ka hash+asal raasta PreparedApproval
     // ke token me bandh deti hai, runPrepared usi se
     // milaan karke badli file par mana karta hai. Pin
     // pehle tool ke saajhe field me tha aur
@@ -242,7 +242,7 @@ class SessionImportTool(
      * saajha haal badle. Khaali token = dabbe ke samay
      * file import layak thi hi nahi (symlink/bahar/
      * mili nahi/badi) — haan par bhi import nahi hoga.
-     * Token me pehle aakar:samay (usme nayi line hoti
+     * Token me pehle content-hash (usme nayi line hoti
      * hi nahi), phir asal canonical raasta — raaste me
      * nayi line ho bhi toh pehli nayi line hi alag
      * karne ka nishan hai.
@@ -282,9 +282,27 @@ class SessionImportTool(
         // Nishan preview padhne se pehle: beech me file
         // badle toh nishan purana rahega aur haan par
         // jaanch mana karegi, aadhi-badli file nahi
-        // aayegi.
-        val token = file.length().toString() + ":" +
-            file.lastModified().toString() + "\n" + file.path
+        // aayegi. Nishan content ka hash hai — pehle
+        // sirf aakar+samay tha, utne hi aakar ki dusri
+        // file samay mila kar badli ja sakti thi
+        // (cron/todo pin wala hi niyam).
+        val token = try {
+            val digest = java.security.MessageDigest
+                .getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(32 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest()
+                .joinToString("") { "%02x".format(it) } +
+                "\n" + file.path
+        } catch (ignored: Throwable) {
+            ""
+        }
         // Asal ginati dabbe me: header ke number par
         // bharosa nahi, file padh kar gino (seema-band).
         val preview = try {
@@ -422,11 +440,36 @@ class SessionImportTool(
         // Jaanch sirf isi taiyaari ke token se hai, kisi
         // saajhe pin se nahi.
         if (pinToken != null) {
-            val stamp = pinToken.substringBefore("\n")
+            val pinnedHash = pinToken.substringBefore("\n")
             val pinnedFile = pinToken.substringAfter("\n", "")
+            val nowHash = withContext(Dispatchers.IO) {
+                try {
+                    if (!file.isFile ||
+                        file.length() > MAX_IMPORT_FILE_BYTES
+                    ) {
+                        ""
+                    } else {
+                        val digest = java.security
+                            .MessageDigest
+                            .getInstance("SHA-256")
+                        file.inputStream().use { input ->
+                            val buffer = ByteArray(32 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                digest.update(buffer, 0, read)
+                            }
+                        }
+                        digest.digest().joinToString("") {
+                            "%02x".format(it)
+                        }
+                    }
+                } catch (ignored: Throwable) {
+                    ""
+                }
+            }
             if (pinnedFile != file.path ||
-                stamp != file.length().toString() + ":" +
-                file.lastModified().toString()
+                pinnedHash.isEmpty() || pinnedHash != nowHash
             ) {
                 return "File dabbe ke baad badal gayi hai — " +
                     "import nahi hua, phir se bolo toh nayi file" +
