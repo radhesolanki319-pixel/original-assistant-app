@@ -1,0 +1,966 @@
+package com.radhe.assistant.memory
+
+import android.accounts.Account
+import android.accounts.AccountManager
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.io.File
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+
+/**
+ * Google Drive backup sync — Antigravity v165-v174
+ * wala kaam local source me port (2026-12-17).
+ *
+ * Raasta: Android ke AccountManager se Google
+ * account chuno, drive.file scope ki anumati do,
+ * token phone ke system se milta hai (OAuth client
+ * package + signing mohar se bandha hai — Google
+ * Cloud me 'Jenna Drive Sync' Android client bana
+ * hai, scope sirf drive.file, app In production).
+ * Token kabhi disk/backup/chat me nahi rakha jata;
+ * sirf account email, Drive file id aur aakhri
+ * sync ki haalat prefs (jenna_drive_sync) me hai.
+ *
+ * Ek hi file 'jenna-drive-backup.zip' Drive par
+ * rehti hai — pehli baar banti hai, baad me wahi
+ * update hoti hai (PATCH media), doosri copy nahi
+ * banti. Backup zip SmartMemoryBackup banata hai:
+ * chat, yaad, safe settings — API key, login
+ * token, password kabhi nahi.
+ *
+ * needs_restore_check: naya connect hone par Drive
+ * par purana backup mile toh pehle user Restore ya
+ * Backup Now chune — tab tak auto-sync nahi chalta,
+ * taaki khaali/nayi chat purane backup ko kuchal
+ * na de.
+ */
+object DriveSyncManager {
+
+    private const val BACKUP_FILENAME =
+        "jenna-drive-backup.zip"
+    private const val DRIVE_SCOPE =
+        "oauth2:https://www.googleapis.com/auth/drive.file"
+    private const val PREFS_NAME = "jenna_drive_sync"
+    private const val KEY_ACCOUNT_EMAIL =
+        "drive_account_email"
+    private const val KEY_FILE_ID = "drive_file_id"
+    private const val KEY_LAST_SYNC_AT = "last_sync_at"
+    private const val KEY_LAST_STATUS = "last_sync_status"
+    private const val KEY_NEEDS_RESTORE_CHECK =
+        "needs_restore_check"
+    private const val REQ_PICK_ACCOUNT = 9150
+    private const val REQ_CONSENT = 9151
+
+    private val sSyncBusy = AtomicBoolean(false)
+
+    @Volatile
+    private var sStatusRef: java.lang.ref.WeakReference<TextView>? =
+        null
+
+    @Volatile
+    private var sConnectBtnRef:
+        java.lang.ref.WeakReference<Button>? = null
+
+    private class DriveFileMeta(
+        val id: String,
+        val sizeBytes: Long
+    )
+
+    private class HttpAuthException(
+        message: String
+    ) : Exception(message)
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(
+            PREFS_NAME, Context.MODE_PRIVATE
+        )
+
+    /** Jenna page ke Settings dabbe ke liye chhoti haalat. */
+    fun shortStatus(context: Context): String = try {
+        val email = prefs(context)
+            .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+        when {
+            email.isBlank() -> "Off"
+            prefs(context).getLong(KEY_LAST_SYNC_AT, 0L) > 0L ->
+                "Connected"
+            else -> "Setup"
+        }
+    } catch (ignored: Throwable) {
+        "Off"
+    }
+
+    // --------------------------------------------------
+    // Settings card + dialog
+    // --------------------------------------------------
+
+    fun attachSettingsCard(
+        activity: Activity,
+        parent: LinearLayout
+    ) {
+        try {
+            parent.addView(buildDrivePanel(activity, false))
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    fun openDriveDialog(activity: Activity) {
+        try {
+            val panel = buildDrivePanel(activity, true)
+            val scroll = ScrollView(activity)
+            scroll.addView(panel)
+            AlertDialog.Builder(activity)
+                .setTitle("Google Drive Backup Sync")
+                .setView(scroll)
+                .setNegativeButton("Band Karo", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun buildDrivePanel(
+        activity: Activity,
+        inDialog: Boolean
+    ): LinearLayout {
+        val density = activity.resources.displayMetrics.density
+        fun dp(value: Float): Int = (value * density).toInt()
+        val panel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), dp(16f), dp(16f), dp(16f))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12f) }
+        }
+        if (!inDialog) {
+            panel.addView(TextView(activity).apply {
+                text = "Google Drive Backup Sync"
+                textSize = 16f
+                setTextColor(Color.parseColor("#EDEDED"))
+            })
+        }
+        panel.addView(TextView(activity).apply {
+            text = "Scope: sirf drive.file (ek hi file " +
+                "'jenna-drive-backup.zip'). Chat, yaad aur " +
+                "safe settings backup hoti hain; API keys, " +
+                "tokens aur passwords kabhi nahi jate."
+            textSize = 13f
+            setTextColor(Color.parseColor("#9B9B9B"))
+            setPadding(0, dp(6f), 0, dp(6f))
+        })
+        val status = TextView(activity).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#EDEDED"))
+            setPadding(0, dp(4f), 0, dp(4f))
+        }
+        sStatusRef = java.lang.ref.WeakReference(status)
+        panel.addView(status)
+        val connectBtn = makeButton(activity, density, true)
+        sConnectBtnRef =
+            java.lang.ref.WeakReference(connectBtn)
+        connectBtn.setOnClickListener {
+            val email = prefs(activity)
+                .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+            if (email.isBlank()) {
+                launchAccountPicker(activity)
+            } else {
+                showDisconnectOrSwitchDialog(activity, email)
+            }
+        }
+        panel.addView(connectBtn)
+        val backupBtn = makeButton(activity, density, false)
+        backupBtn.text = "Backup Now"
+        backupBtn.setOnClickListener {
+            manualBackupNow(activity)
+        }
+        panel.addView(backupBtn)
+        val restoreBtn = makeButton(activity, density, false)
+        restoreBtn.text = "Restore Backup"
+        restoreBtn.setOnClickListener {
+            confirmAndRestore(activity)
+        }
+        panel.addView(restoreBtn)
+        refreshUi(activity)
+        return panel
+    }
+
+    private fun makeButton(
+        context: Context,
+        density: Float,
+        primary: Boolean
+    ): Button {
+        fun dp(value: Float): Int = (value * density).toInt()
+        return Button(context).apply {
+            isAllCaps = false
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(
+                Color.parseColor(
+                    if (primary) "#171717" else "#EDEDED"
+                )
+            )
+            setBackgroundColor(
+                Color.parseColor(
+                    if (primary) "#B7D8A8" else "#262626"
+                )
+            )
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10f) }
+        }
+    }
+
+    private fun refreshUi(activity: Activity) {
+        try {
+            val store = prefs(activity)
+            val email =
+                store.getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+            val lastSync = store.getLong(KEY_LAST_SYNC_AT, 0L)
+            val lastStatus =
+                store.getString(KEY_LAST_STATUS, "") ?: ""
+            val statusText = when {
+                email.isBlank() -> "Abhi Drive connect nahi hai"
+                lastSync > 0L -> {
+                    val whenText = SimpleDateFormat(
+                        "dd MMM HH:mm", Locale.getDefault()
+                    ).format(Date(lastSync))
+                    "Drive Connected ($email)\n" +
+                        "Last Sync: $whenText" +
+                        if (lastStatus.isNotBlank()) {
+                            "\n$lastStatus"
+                        } else {
+                            ""
+                        }
+                }
+                else -> "Account: $email\n" +
+                    lastStatus.ifBlank {
+                        "Setup chal raha hai..."
+                    }
+            }
+            sStatusRef?.get()?.text = statusText
+            sConnectBtnRef?.get()?.text = if (email.isBlank()) {
+                "Connect Google Drive"
+            } else {
+                "Drive Connected ($email)"
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun setStatus(activity: Activity, text: String) {
+        try {
+            prefs(activity).edit()
+                .putString(KEY_LAST_STATUS, text)
+                .commit()
+        } catch (ignored: Throwable) {
+        }
+        activity.runOnUiThread {
+            try {
+                sStatusRef?.get()?.text = text
+                refreshUi(activity)
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    private fun toast(activity: Activity, text: String) {
+        activity.runOnUiThread {
+            try {
+                Toast.makeText(
+                    activity, text, Toast.LENGTH_LONG
+                ).show()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // Account chunna + anumati
+    // --------------------------------------------------
+
+    private fun launchAccountPicker(activity: Activity) {
+        try {
+            val intent = AccountManager.newChooseAccountIntent(
+                null, null, arrayOf("com.google"),
+                null, null, null, null
+            )
+            activity.startActivityForResult(
+                intent, REQ_PICK_ACCOUNT
+            )
+        } catch (error: Throwable) {
+            toast(
+                activity,
+                "Account picker error: " + errText(error)
+            )
+        }
+    }
+
+    fun onActivityResult(
+        activity: Activity,
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        try {
+            when (requestCode) {
+                REQ_PICK_ACCOUNT -> {
+                    if (resultCode != Activity.RESULT_OK ||
+                        data == null
+                    ) {
+                        return
+                    }
+                    val email = data.getStringExtra(
+                        AccountManager.KEY_ACCOUNT_NAME
+                    ) ?: data.getStringExtra("authAccount")
+                        ?: return
+                    prefs(activity).edit()
+                        .putString(KEY_ACCOUNT_EMAIL, email)
+                        .putBoolean(
+                            KEY_NEEDS_RESTORE_CHECK, true
+                        )
+                        .putString(
+                            KEY_LAST_STATUS,
+                            "Permission maang rahi hu..."
+                        )
+                        .commit()
+                    refreshUi(activity)
+                    authorizeAccountAndCheckDrive(activity, email)
+                }
+                REQ_CONSENT -> {
+                    val email = prefs(activity)
+                        .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+                    if (resultCode == Activity.RESULT_OK &&
+                        email.isNotBlank()
+                    ) {
+                        authorizeAccountAndCheckDrive(
+                            activity, email
+                        )
+                    } else {
+                        setStatus(
+                            activity,
+                            "Drive permission cancel hui."
+                        )
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun authorizeAccountAndCheckDrive(
+        activity: Activity,
+        email: String
+    ) {
+        try {
+            val account = Account(email, "com.google")
+            AccountManager.get(activity).getAuthToken(
+                account, DRIVE_SCOPE, null, activity,
+                { future ->
+                    try {
+                        val bundle = future.result
+                        val consent = bundle
+                            .getParcelable<Intent>(
+                                AccountManager.KEY_INTENT
+                            )
+                        if (consent != null) {
+                            activity.startActivityForResult(
+                                consent, REQ_CONSENT
+                            )
+                            return@getAuthToken
+                        }
+                        val token = bundle.getString(
+                            AccountManager.KEY_AUTHTOKEN
+                        )
+                        if (token.isNullOrBlank()) {
+                            setStatus(
+                                activity,
+                                "Drive token nahi mila."
+                            )
+                            return@getAuthToken
+                        }
+                        runInThread {
+                            try {
+                                val existing =
+                                    findExistingDriveFile(token)
+                                if (existing != null) {
+                                    prefs(activity).edit()
+                                        .putString(
+                                            KEY_FILE_ID,
+                                            existing.id
+                                        )
+                                        .commit()
+                                    setStatus(
+                                        activity,
+                                        "Connected! Cloud " +
+                                            "backup mila (" +
+                                            (existing.sizeBytes /
+                                                1024) +
+                                            " KB). Restore ya " +
+                                            "Backup Now dabao."
+                                    )
+                                } else {
+                                    setStatus(
+                                        activity,
+                                        "Connected! Pehli " +
+                                            "backup bana " +
+                                            "rahi hu..."
+                                    )
+                                    val zip =
+                                        SmartMemoryBackup
+                                            .buildDriveBackupZip(
+                                                activity
+                                            )
+                                    if (zip == null) {
+                                        setStatus(
+                                            activity,
+                                            "Local backup zip " +
+                                                "nahi ban payi."
+                                        )
+                                    } else {
+                                        uploadOrUpdateSingleFile(
+                                            activity, email, zip
+                                        )
+                                        prefs(activity).edit()
+                                            .putBoolean(
+                                                KEY_NEEDS_RESTORE_CHECK,
+                                                false
+                                            )
+                                            .commit()
+                                    }
+                                }
+                                activity.runOnUiThread {
+                                    refreshUi(activity)
+                                }
+                            } catch (error: Throwable) {
+                                setStatus(
+                                    activity,
+                                    "Drive check fail: " +
+                                        errText(error)
+                                )
+                            }
+                        }
+                    } catch (error: Throwable) {
+                        setStatus(
+                            activity,
+                            "Drive auth error: " +
+                                errText(error)
+                        )
+                    }
+                },
+                Handler(Looper.getMainLooper())
+            )
+        } catch (error: Throwable) {
+            setStatus(
+                activity, "Drive auth error: " + errText(error)
+            )
+        }
+    }
+
+    private fun showDisconnectOrSwitchDialog(
+        activity: Activity,
+        email: String
+    ) {
+        try {
+            AlertDialog.Builder(activity)
+                .setTitle("Google Drive Connected")
+                .setMessage(
+                    "Abhi $email juda hai. Kya karna hai?"
+                )
+                .setPositiveButton("Account Badlo") { _, _ ->
+                    launchAccountPicker(activity)
+                }
+                .setNegativeButton("Disconnect") { _, _ ->
+                    disconnect(activity)
+                }
+                .setNeutralButton("Raho", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun disconnect(activity: Activity) {
+        try {
+            prefs(activity).edit()
+                .remove(KEY_ACCOUNT_EMAIL)
+                .remove(KEY_FILE_ID)
+                .remove(KEY_NEEDS_RESTORE_CHECK)
+                .putString(KEY_LAST_STATUS, "Disconnected")
+                .commit()
+            refreshUi(activity)
+            toast(activity, "Drive disconnect ho gaya")
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    // --------------------------------------------------
+    // Backup / Restore (haath se)
+    // --------------------------------------------------
+
+    private fun manualBackupNow(activity: Activity) {
+        val email = prefs(activity)
+            .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+        if (email.isBlank()) {
+            launchAccountPicker(activity)
+            return
+        }
+        if (!sSyncBusy.compareAndSet(false, true)) {
+            toast(activity, "Sync pehle se chal raha hai...")
+            return
+        }
+        setStatus(
+            activity,
+            "Chat, yaad aur settings Drive par upload " +
+                "ho rahi hai..."
+        )
+        runInThread {
+            try {
+                val zip = SmartMemoryBackup
+                    .buildDriveBackupZip(activity)
+                    ?: throw IllegalStateException(
+                        "Local backup zip nahi ban payi."
+                    )
+                uploadOrUpdateSingleFile(activity, email, zip)
+                prefs(activity).edit()
+                    .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
+                    .commit()
+                toast(activity, "Drive backup ho gaya 😊")
+            } catch (error: Throwable) {
+                setStatus(
+                    activity, "Upload fail: " + errText(error)
+                )
+            } finally {
+                sSyncBusy.set(false)
+                activity.runOnUiThread { refreshUi(activity) }
+            }
+        }
+    }
+
+    private fun confirmAndRestore(activity: Activity) {
+        val email = prefs(activity)
+            .getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+        if (email.isBlank()) {
+            launchAccountPicker(activity)
+            return
+        }
+        try {
+            AlertDialog.Builder(activity)
+                .setTitle("Google Drive se Restore")
+                .setMessage(
+                    "Drive par rakhi " +
+                        "'jenna-drive-backup.zip' se purani " +
+                        "chat, yaad (MEMORY/USER) aur safe " +
+                        "settings wapas layein? API " +
+                        "keys/tokens change nahi hongi."
+                )
+                .setPositiveButton("Restore Karo") { _, _ ->
+                    startRestore(activity, email)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun startRestore(activity: Activity, email: String) {
+        if (!sSyncBusy.compareAndSet(false, true)) {
+            toast(activity, "Sync busy hai, thoda ruko...")
+            return
+        }
+        setStatus(
+            activity, "Drive se backup download ho raha hai..."
+        )
+        runInThread {
+            try {
+                val token = blockingGetAuthToken(activity, email)
+                    ?: throw IllegalStateException(
+                        "Drive token nahi mila."
+                    )
+                val existing = findExistingDriveFile(token)
+                    ?: throw IllegalStateException(
+                        "Drive par 'jenna-drive-backup.zip' " +
+                            "abhi nahi mili."
+                    )
+                val tmp = File(
+                    activity.cacheDir, "drive-restore-tmp.zip"
+                )
+                downloadDriveFile(token, existing.id, tmp)
+                val result = SmartMemoryBackup
+                    .restoreFromZip(activity, tmp)
+                tmp.delete()
+                prefs(activity).edit()
+                    .putString(KEY_FILE_ID, existing.id)
+                    .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
+                    .putLong(
+                        KEY_LAST_SYNC_AT,
+                        System.currentTimeMillis()
+                    )
+                    .commit()
+                setStatus(activity, result)
+                toast(activity, result)
+            } catch (error: Throwable) {
+                setStatus(
+                    activity,
+                    "Restore fail: " + errText(error)
+                )
+            } finally {
+                sSyncBusy.set(false)
+                activity.runOnUiThread { refreshUi(activity) }
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // Auto-sync (snapshot ke baad)
+    // --------------------------------------------------
+
+    fun syncBackupIfReady(
+        context: Context,
+        zipFile: File,
+        messageCount: Int
+    ) {
+        try {
+            val store = prefs(context)
+            val email =
+                store.getString(KEY_ACCOUNT_EMAIL, "") ?: ""
+            if (email.isBlank()) return
+            if (messageCount <= 0) return
+            if (store.getBoolean(
+                    KEY_NEEDS_RESTORE_CHECK, false
+                )
+            ) {
+                // Purana backup Drive par ho sakta hai —
+                // user ke Restore/Backup Now chune bina
+                // auto-sync use kuchal nahi dega.
+                return
+            }
+            if (!sSyncBusy.compareAndSet(false, true)) return
+            try {
+                uploadOrUpdateSingleFile(context, email, zipFile)
+            } catch (ignored: Throwable) {
+                // Auto-sync chup-chaap fail — agli baar phir.
+            } finally {
+                sSyncBusy.set(false)
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    // --------------------------------------------------
+    // Drive API (ek hi file)
+    // --------------------------------------------------
+
+    private fun uploadOrUpdateSingleFile(
+        context: Context,
+        email: String,
+        zipFile: File
+    ) {
+        val store = prefs(context)
+        var token = blockingGetAuthToken(context, email)
+            ?: throw IllegalStateException(
+                "Drive token nahi mila."
+            )
+        try {
+            uploadWithToken(context, token, zipFile)
+        } catch (auth: HttpAuthException) {
+            // Token purana pad gaya — system ko bhoolne
+            // bolo, taaza token lo, ek baar phir.
+            try {
+                AccountManager.get(context)
+                    .invalidateAuthToken("com.google", token)
+            } catch (ignored: Throwable) {
+            }
+            token = blockingGetAuthToken(context, email)
+                ?: throw IllegalStateException(
+                    "Fresh Drive token nahi mila"
+                )
+            uploadWithToken(context, token, zipFile)
+        }
+        markSyncSuccess(store, zipFile.length())
+    }
+
+    private fun uploadWithToken(
+        context: Context,
+        token: String,
+        zipFile: File
+    ) {
+        val store = prefs(context)
+        var fileId = store.getString(KEY_FILE_ID, "") ?: ""
+        if (fileId.isBlank()) {
+            fileId = findExistingDriveFile(token)?.id ?: ""
+        }
+        if (fileId.isNotBlank()) {
+            val code = patchMedia(token, fileId, zipFile)
+            if (code == 401 || code == 403) {
+                throw HttpAuthException(
+                    "Drive update HTTP $code"
+                )
+            }
+            if (code in 200..299) {
+                store.edit().putString(KEY_FILE_ID, fileId)
+                    .commit()
+                return
+            }
+            if (code != 404) {
+                throw IllegalStateException(
+                    "Drive update HTTP $code"
+                )
+            }
+            // File Drive se gayab — nayi banao.
+            store.edit().remove(KEY_FILE_ID).commit()
+        }
+        val newId = createMultipartFile(token, zipFile)
+        store.edit().putString(KEY_FILE_ID, newId).commit()
+    }
+
+    private fun markSyncSuccess(
+        store: SharedPreferences,
+        sizeBytes: Long
+    ) {
+        try {
+            store.edit()
+                .putLong(
+                    KEY_LAST_SYNC_AT,
+                    System.currentTimeMillis()
+                )
+                .putString(
+                    KEY_LAST_STATUS,
+                    "Synced (" + (sizeBytes / 1024) +
+                        " KB) • single file updated"
+                )
+                .commit()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun blockingGetAuthToken(
+        context: Context,
+        email: String
+    ): String? = try {
+        val account = Account(email, "com.google")
+        val bundle = AccountManager.get(context)
+            .getAuthToken(
+                account, DRIVE_SCOPE, null, false, null, null
+            )
+            .result
+        bundle?.getString(AccountManager.KEY_AUTHTOKEN)
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    private fun findExistingDriveFile(
+        token: String
+    ): DriveFileMeta? {
+        val url = "https://www.googleapis.com/drive/v3/" +
+            "files?q=name%3D%27jenna-drive-backup.zip%27" +
+            "%20and%20trashed%3Dfalse" +
+            "&orderBy=modifiedTime%20desc&pageSize=1" +
+            "&fields=files(id%2Cname%2Csize)"
+        val connection = openConnection(url, token, "GET")
+        val code = connection.responseCode
+        if (code == 401 || code == 403) {
+            throw HttpAuthException("Drive list HTTP $code")
+        }
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                "Drive list HTTP $code: " +
+                    trimMsg(readStream(connection.errorStream))
+            )
+        }
+        val body = readStream(connection.inputStream)
+        val files = JSONObject(body).optJSONArray("files")
+        if (files == null || files.length() == 0) return null
+        val first = files.optJSONObject(0) ?: return null
+        val id = first.optString("id", "")
+        if (id.isBlank()) return null
+        val size = first.optString("size", "0")
+            .toLongOrNull() ?: 0L
+        return DriveFileMeta(id, size)
+    }
+
+    private fun createMultipartFile(
+        token: String,
+        zipFile: File
+    ): String {
+        val boundary = "----JennaDriveBoundary"
+        val url = "https://www.googleapis.com/upload/" +
+            "drive/v3/files?uploadType=multipart&fields=id"
+        val connection = openConnection(url, token, "POST")
+        connection.doOutput = true
+        connection.setRequestProperty(
+            "Content-Type",
+            "multipart/related; boundary=$boundary"
+        )
+        val head = "--$boundary\r\n" +
+            "Content-Type: application/json; " +
+            "charset=UTF-8\r\n\r\n" +
+            "{\"name\":\"$BACKUP_FILENAME\"," +
+            "\"mimeType\":\"application/zip\"}\r\n" +
+            "--$boundary\r\n" +
+            "Content-Type: application/zip\r\n\r\n"
+        val tail = "\r\n--$boundary--\r\n"
+        val headBytes = head.toByteArray(Charsets.UTF_8)
+        val tailBytes = tail.toByteArray(Charsets.UTF_8)
+        connection.setFixedLengthStreamingMode(
+            headBytes.size + zipFile.length() + tailBytes.size
+        )
+        connection.outputStream.use { out ->
+            out.write(headBytes)
+            zipFile.inputStream().buffered().use { input ->
+                input.copyTo(out)
+            }
+            out.write(tailBytes)
+        }
+        val code = connection.responseCode
+        if (code == 401 || code == 403) {
+            throw HttpAuthException("Drive create HTTP $code")
+        }
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                "Drive create HTTP $code: " +
+                    trimMsg(readStream(connection.errorStream))
+            )
+        }
+        val body = readStream(connection.inputStream)
+        val id = JSONObject(body).optString("id", "")
+        if (id.isBlank()) {
+            throw IllegalStateException(
+                "Drive file id khaali mila"
+            )
+        }
+        return id
+    }
+
+    private fun patchMedia(
+        token: String,
+        fileId: String,
+        zipFile: File
+    ): Int {
+        val url = "https://www.googleapis.com/upload/" +
+            "drive/v3/files/$fileId?uploadType=media"
+        val connection = openConnection(url, token, "PATCH")
+        connection.doOutput = true
+        connection.setRequestProperty(
+            "Content-Type", "application/zip"
+        )
+        connection.setFixedLengthStreamingMode(zipFile.length())
+        connection.outputStream.use { out ->
+            zipFile.inputStream().buffered().use { input ->
+                input.copyTo(out)
+            }
+        }
+        val code = connection.responseCode
+        try {
+            readStream(
+                if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+            )
+        } catch (ignored: Throwable) {
+        }
+        return code
+    }
+
+    private fun downloadDriveFile(
+        token: String,
+        fileId: String,
+        target: File
+    ) {
+        val url = "https://www.googleapis.com/drive/v3/" +
+            "files/$fileId?alt=media"
+        val connection = openConnection(url, token, "GET")
+        val code = connection.responseCode
+        if (code == 401 || code == 403) {
+            throw HttpAuthException(
+                "Drive download HTTP $code"
+            )
+        }
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                "Drive download HTTP $code: " +
+                    trimMsg(readStream(connection.errorStream))
+            )
+        }
+        target.parentFile?.mkdirs()
+        connection.inputStream.buffered().use { input ->
+            target.outputStream().buffered().use { out ->
+                input.copyTo(out)
+            }
+        }
+    }
+
+    private fun openConnection(
+        url: String,
+        token: String,
+        method: String
+    ): HttpURLConnection {
+        val connection =
+            URL(url).openConnection() as HttpURLConnection
+        connection.requestMethod = method
+        // v174 wale timeout: suchi chhoti call hai,
+        // upload/download ko zyada samay.
+        if (method == "GET" && "/files?" in url) {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+        } else {
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 60_000
+        }
+        connection.setRequestProperty(
+            "Authorization", "Bearer $token"
+        )
+        return connection
+    }
+
+    private fun readStream(stream: InputStream?): String =
+        try {
+            stream?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() } ?: ""
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+    private fun trimMsg(text: String): String =
+        text.replace(Regex("\\s+"), " ").trim().take(200)
+
+    private fun errText(error: Throwable): String =
+        trimMsg(error.message ?: "unknown")
+            .ifBlank { error.javaClass.simpleName }
+
+    private fun runInThread(block: () -> Unit) {
+        Thread({
+            try {
+                block()
+            } catch (ignored: Throwable) {
+            }
+        }, "jenna-drive-sync").apply {
+            isDaemon = true
+            start()
+        }
+    }
+}

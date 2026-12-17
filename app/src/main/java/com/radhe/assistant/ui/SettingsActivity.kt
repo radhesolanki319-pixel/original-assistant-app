@@ -1960,6 +1960,12 @@ class SettingsActivity : Activity() {
         }
         column.addView(saveButton)
 
+        // Google Drive backup sync card (v174 port):
+        // account chuno, drive.file anumati, ek hi
+        // file update, Restore/Backup Now yahi se.
+        com.radhe.assistant.memory.DriveSyncManager
+            .attachSettingsCard(this, column)
+
         val scroller = ScrollView(this).apply {
             setBackgroundColor(Theme.background)
             layoutParams = LinearLayout.LayoutParams(
@@ -1973,5 +1979,15 @@ class SettingsActivity : Activity() {
             addView(scroller)
         }
         setContentView(root)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(
+        requestCode: Int, resultCode: Int, data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+        // Drive account chunna / anumati ka natija.
+        com.radhe.assistant.memory.DriveSyncManager
+            .onActivityResult(this, requestCode, resultCode, data)
     }
 }

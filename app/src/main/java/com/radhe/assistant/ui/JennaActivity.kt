@@ -1065,6 +1065,17 @@ class JennaActivity : Activity() {
         requestCode: Int, resultCode: Int, data: Intent?
     ) {
         try {
+            // Drive account chunna / anumati ka natija
+            // (v174 port). Tala laga ho toh band.
+            if (requestCode == 9150 || requestCode == 9151) {
+                if (!AppLock.isLocked(this)) {
+                    com.radhe.assistant.memory.DriveSyncManager
+                        .onActivityResult(
+                            this, requestCode, resultCode, data
+                        )
+                }
+                return
+            }
             if (requestCode == REQUEST_SCREEN) {
                 handleScreenConsent(resultCode, data)
                 return
@@ -2506,6 +2517,40 @@ class JennaActivity : Activity() {
                 ok
             } catch (ignored: Throwable) {
                 false
+            }
+        }
+
+        /**
+         * Google Drive sync ki chhoti haalat (Off /
+         * Setup / Connected) — Settings dabbe ke
+         * saamne wahi dikhta hai jo v174 me tha.
+         * Token page ko kabhi nahi jata.
+         */
+        @JavascriptInterface
+        fun driveSyncStatus(): String {
+            if (locked()) return "Locked"
+            return try {
+                com.radhe.assistant.memory.DriveSyncManager
+                    .shortStatus(this@JennaActivity)
+            } catch (ignored: Throwable) {
+                "Off"
+            }
+        }
+
+        /**
+         * Drive sync dabba kholo: account chuno,
+         * Backup Now, Restore — sab native dabbe me.
+         * Tala laga ho toh band.
+         */
+        @JavascriptInterface
+        fun openDriveSync() {
+            if (locked()) return
+            try {
+                runOnUiThread {
+                    com.radhe.assistant.memory.DriveSyncManager
+                        .openDriveDialog(this@JennaActivity)
+                }
+            } catch (ignored: Throwable) {
             }
         }
 

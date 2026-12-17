@@ -75,7 +75,7 @@ object GoogleLogin {
     const val BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
     private const val LOAD_BASE_URL =
         "https://cloudcode-pa.googleapis.com"
-    const val DEFAULT_MODEL = "gemini-2.5-flash"
+    const val DEFAULT_MODEL = "gemini-4-hydrogen"
 
     // Antigravity installed-app OAuth client (public).
     private val CLIENT_ID =
@@ -99,11 +99,11 @@ object GoogleLogin {
     // 1.11.5 par Google ne rok laga di hai — phone par
     // 2026-12-16 ko seedha "This version of Antigravity
     // is no longer supported." jawab aaya. Isliye taaza
-    // Antigravity App version (2.41.1, 2026-12-15)
+    // Antigravity App version (2.41.2, v174 APK me yahi tha)
     // bhejo. Phone par asal jawab se pushti baki hai;
     // Google phir roke toh JennaPersona wali line
     // angrezi galti ko chat me aane nahi degi.
-    const val USER_AGENT = "antigravity/2.41.1 windows/amd64"
+    const val USER_AGENT = "antigravity/2.41.2 windows/amd64"
     const val API_CLIENT =
         "google-cloud-sdk vscode_cloudshelleditor/0.1"
     const val CLIENT_METADATA =

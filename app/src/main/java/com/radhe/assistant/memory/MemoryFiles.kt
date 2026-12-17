@@ -399,7 +399,7 @@ class MemoryFiles(context: Context) {
         private val LOCK = Any()
         const val KIND_MEMORY = "memory"
         const val KIND_USER = "user"
-        private const val MAX_PROMPT_CHARS = 4_000
+        private const val MAX_PROMPT_CHARS = 8_000
         private const val MAX_NOTE_CHARS = 500
         private const val MAX_FILE_CHARS = 64_000
     }

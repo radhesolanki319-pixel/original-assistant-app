@@ -14214,3 +14214,109 @@ switch na hona; ChatGPT login/logout/phir
 login, model suchi, tool round; app restart par
 dono login bache rehna; peeche wali call par
 kataar; chat me raw English kabhi nahi.
+
+## §292 Drive sync + smart backup port — v174 Antigravity ka kaam local source me (2026-12-17, agle build 175+ se pehle lazmi)
+
+**Jaanch:** v164 (`apk/Jenna-Antigravity-latest2-2026-12-16.apk`)
+vs v174 (`apk/Jenna-Antigravity-v174-2026-12-17.apk`) apktool
+se khol kar farak nikala. Manifest/res bilkul same (koi nayi
+permission nahi), asset sirf `index.html` me Drive row + JS.
+Nayi class sirf do: `memory/DriveSyncManager` +
+`memory/SmartMemoryBackup` (Java me the, yaha Kotlin me
+port hue, wahi package/naam/vyavhaar).
+
+**Drive sync port (`memory/DriveSyncManager.kt`):**
+- AccountManager se Google account chuno, scope sirf
+  `oauth2:https://www.googleapis.com/auth/drive.file`.
+  OAuth client ID code me nahi hai — Android client
+  package + signing mohar se bandha hai (Google Cloud
+  'Jenna Drive Sync', In production). Token kahin save
+  nahi hota, har baar system se milta hai; 401/403 par
+  invalidate + taaza token + ek retry.
+- Ek hi file `jenna-drive-backup.zip`: naam se khoj,
+  mile toh PATCH media update, na mile toh multipart
+  create, 404 par nayi. Prefs `jenna_drive_sync`:
+  `drive_account_email`, `drive_file_id`, `last_sync_at`,
+  `last_sync_status`, `needs_restore_check`.
+- Settings card (native Settings ke aakhir me) + Jenna
+  page Settings me Shizuku ke neeche "Google Drive Sync"
+  row (Off/Setup/Connected, tala par Locked) + native
+  dabba: Connect/Disconnect/Account Badlo, Backup Now,
+  Restore Backup (pakki haan ke baad). Account na juda
+  ho toh Backup/Restore dabane par picker khulta hai.
+- Connect par cloud backup mile toh status me Restore/
+  Backup Now ka ishara; na mile toh pehli backup turant.
+  Ek sudhaar v174 se aage: cloud backup milne par
+  `needs_restore_check` tab tak rehta hai jab tak user
+  Restore ya Backup Now na chune — auto-sync purane
+  cloud backup ko khaali/nayi chat se kuchal nahi sakta
+  (v174 me yeh jaal tha).
+- Auto-sync sirf tab: account juda, message count > 0,
+  restore-check baki nahi, dusra sync nahi chal raha.
+
+**Smart backup port (`memory/SmartMemoryBackup.kt`):**
+- Zip me: memory, skills, workspace, goals/kanban/
+  learnings/todo/usage JSON, cron, plugins, mcp,
+  checkpoints + `settings_safe.json` (allowlist +
+  `power_on_`, naam me api_key/token/secret/password/
+  cipher/_iv/verify/email wali key kabhi nahi) +
+  chat export `workspace/exports/sessions_full_backup.json`
+  (format `original-assistant-chat-v1`, message 32768
+  akshar seema) + `CHAT_TIMELINE_READABLE.txt`.
+  API key/login token/password kabhi nahi; rahasya-jaisi
+  file (.env/*.key/*token* aadi) aur backups/exports
+  folder kahin bhi mile toh skip. Gehrai 8, ~3000 file,
+  16 MB/file seema.
+- Har ~30 minute auto-snapshot: AssistantAgent turn ke
+  baad `maybeAutoSnapshotAsync()` (marker
+  `memory/.last_auto_backup_ms`), zip +
+  `Download/JennaBackups/Jenna-Latest-Backup.zip` mirror
+  + Drive sync. App band ho toh nahi chalega (v174 bhi
+  aisa hi tha, koi WorkManager nahi).
+- Haath wala backup (`BackupCreateTool`) banne ke baad
+  enrich: chat/timeline/safe settings/yaad filein na hon
+  toh jodo, rahasya entry hatao, Download mirror
+  (zip + `Jenna-Chats-Latest.json`), Drive sync try.
+- Restore: allowlist top-hisse hi, `..` mana, 5000
+  entry / 50 MB entry seema, safe settings 256 KB cap
+  + wahi allowlist, chat DB me merge (title+createdAt
+  se dohra session nahi, maujooda session me baat ho
+  toh dohra message nahi), FTS rebuild,
+  `active_session_id` set, timeline file roop me
+  restore nahi hoti. Key/token kabhi nahi badalte.
+
+**v174 ke baaki badlav — kya liya, kya chhoda:**
+- Liya: `HISTORY_LIMIT` 40→120, `REVIEW_MIN_USER_CHARS`
+  25→10, MemoryFiles `MAX_PROMPT_CHARS` 4000→8000
+  (lambi yaad), GoogleLogin `DEFAULT_MODEL`
+  gemini-2.5-flash→gemini-4-hydrogen, Antigravity
+  user-agent 2.41.1→2.41.2.
+- Chhoda (wajah): persona/system prompt ka naya spicy
+  roop aur reply-safaai (boli/design badalna mana hai,
+  explicit seema pakki hai); ContextCompressor sakht
+  number (KEEP_RECENT 4, MAX_TOTAL 4500) aur phrase
+  filter (tool kaam ka context kat sakta hai);
+  OpenAiClient sampling params (temperature aadi —
+  boli badlav); SmartFallback kataar (NVIDIA/Mistral/
+  OpenRouter/FreeLLMAPI model suchi — FreeLLM seed
+  user ke order se hata tha, stored chunav override
+  nahi hoga, teen-dimag kataar §291 iski jagah hai).
+
+**Jaanch:** poora tree 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch ke
+liye) compile — exit 0, 1103 classes, error 0.
+`git diff --check` saaf, index.html script
+`node --check` pass, key grep saaf (koi key/token
+value nahi). Push/APK nahi — agla bada build 175+
+main agent ki haan se, wahi signing mohar.
+
+**Phone proof pending (175+ build par):** Drive
+connect (account chunna + anumati), pehli backup
+upload, Backup Now se wahi file update (dusri copy
+na bane), Restore se purani chat/yaad/safe settings
+wapas aur key/token achhute, 30-minute auto-snapshot
++ Download/JennaBackups mirror, cloud backup hote hue
+auto-sync ka na kuchalna, disconnect/account badalna,
+Jenna page row ki haalat (Off/Setup/Connected/Locked).
+'Sab chalta hai' phone proof se pehle nahi kehna.

@@ -915,6 +915,13 @@ class AssistantAgent(
                         finalText, snap
                     )
                 }
+                // Smart backup auto-snapshot (v174 port):
+                // har ~30 minute chat/yaad/safe settings
+                // ka zip + Download mirror + Drive sync
+                // (juda ho toh). Peeche thread me chalta
+                // hai, jawab nahi rokta.
+                com.radhe.assistant.memory.SmartMemoryBackup
+                    .maybeAutoSnapshotAsync()
                 return finalText
             }
 
@@ -2288,7 +2295,7 @@ class AssistantAgent(
         private const val ROLE_USER = "user"
         private const val ROLE_ASSISTANT = "assistant"
         private const val ROLE_NOTE = "note"
-        private const val HISTORY_LIMIT = 40
+        private const val HISTORY_LIMIT = 120
         private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8
         private const val MAX_TOOL_RESULT_CHARS = 12_000
@@ -2303,7 +2310,7 @@ class AssistantAgent(
         private const val SUMMARY_INPUT_CHARS = 24_000
         private const val SUMMARY_INPUT_TURN_CHARS = 600
         private const val MAX_MODEL_SUMMARY_CHARS = 4_000
-        private const val REVIEW_MIN_USER_CHARS = 25
+        private const val REVIEW_MIN_USER_CHARS = 10
         private const val REVIEW_TIMEOUT_MS = 30_000L
         private const val REVIEW_INPUT_CHARS = 2_000
         private const val REVIEW_MAX_ITEMS = 3

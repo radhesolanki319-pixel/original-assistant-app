@@ -976,6 +976,13 @@ class BackupCreateTool(private val context: Context) : Tool {
                     tmp.delete()
                     return@withContext "Backup nahi bana — jagah jaancho."
                 }
+                // Smart backup pura karo (v174 port):
+                // chat export/timeline/safe settings
+                // zip me jodo aur Download/JennaBackups
+                // me mirror karo. Fail ho toh asal
+                // backup waisa hi rehta hai.
+                com.radhe.assistant.memory.SmartMemoryBackup
+                    .enrichAndMirrorFromFile(target)
                 "Backup ban gaya: backups/${target.name} " +
                     "($files file, ${target.length() / 1024} KB" +
                     if (skipped > 0) {
