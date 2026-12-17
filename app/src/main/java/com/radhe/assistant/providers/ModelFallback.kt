@@ -29,13 +29,28 @@ import kotlinx.coroutines.delay
  * jagah yahi ek factory hai taaki koi raasta galat
  * client par na chale.
  */
+// Bina-haalat wale client ek hi baar bante hain: har
+// aux/subagent/MoA call aur har kataar-switch par naya
+// OkHttpClient banta tha — har ek ka apna connection
+// pool/dispatcher thread, jo band hone me samay leta
+// hai. Client ke andar koi badalne wali haalat nahi
+// hai (sab kuch call ke andar local hai), isliye ek
+// hi namuna sab jagah surakshit hai. ChatGPT wala
+// tasveer ki pehchan rakhta hai, woh har baar naya.
+private val sharedOpenAiClient by lazy { OpenAiClient() }
+private val sharedAnthropicClient by lazy { AnthropicClient() }
+private val sharedGeminiClient by lazy { GeminiClient() }
+private val sharedGoogleLoginClient by lazy {
+    GeminiClient(loginMode = true)
+}
+
 fun modelClientFor(snap: ProviderSnapshot): ModelClient =
     when (snap.kind) {
-        ProviderKind.OPENAI_COMPAT -> OpenAiClient()
-        ProviderKind.ANTHROPIC -> AnthropicClient()
-        ProviderKind.GEMINI -> GeminiClient()
+        ProviderKind.OPENAI_COMPAT -> sharedOpenAiClient
+        ProviderKind.ANTHROPIC -> sharedAnthropicClient
+        ProviderKind.GEMINI -> sharedGeminiClient
         ProviderKind.GOOGLE_LOGIN ->
-            GeminiClient(loginMode = true)
+            sharedGoogleLoginClient
         ProviderKind.CHATGPT_LOGIN -> ChatGptClient(
             snap.chatGptClientId,
             snap.onChatGptRefreshRotated,
@@ -204,9 +219,16 @@ private suspend fun streamWithKeyPoolOnce(
                 // khada hai: backup key ghumana ya 5xx-retry
                 // bekaar hai (404 ke shabdon me "unavailable"/
                 // "quota" bhi ho sakta hai) — seedha bahar,
-                // wahan asal model aazmayega.
-                if (stopOnModelNotFound &&
-                    isModelNotFound(message)
+                // wahan asal model aazmayega. Peeche asal
+                // model na bhi ho toh wahi galat naam isi
+                // key par dobara ghumana bekaar hai — pehle
+                // 404 ke shabdon me "unavailable" hote hi
+                // wahi call do baar aur jati thi. Key/quota
+                // nishan saath ho toh backup key ka mauka
+                // phir bhi rahega (neeche wala jaal).
+                if (isModelNotFound(message) &&
+                    (stopOnModelNotFound ||
+                        !isKeyProblem(message))
                 ) {
                     throw error
                 }
@@ -223,7 +245,8 @@ private suspend fun streamWithKeyPoolOnce(
                         "http 429", "resource_exhausted",
                         "rate_limit", "rate limit",
                         "too many requests"
-                    ).any { it in message }
+                    ).any { it in message } ||
+                        hasErrorTag(message, "429")
                     // Peeche dusra raasta khada ho
                     // (retryRateLimit band) toh 429 par
                     // yahi rukna nahi — agli key/dusra
@@ -246,15 +269,25 @@ private suspend fun streamWithKeyPoolOnce(
                 }
                 // Server bheed/network: isi key par 2 baar
                 // aur, phir haar (backup key server ki
-                // gadbad ka ilaaj nahi hai).
-                val retryable = attempt <= 2 && listOf(
+                // gadbad ka ilaaj nahi hai). Khaamosh
+                // server (stall jaal) bhi wahi net wali
+                // baat hai — pehle uske shabdon ka koi
+                // match nahi tha, jabki adhuri line par
+                // kata stream ("stream beech me kat")
+                // dobara koshish pata tha. Beech-stream
+                // error me HTTP code tag bankar aata hai
+                // ("[503]"), woh bhi wahi pehchan hai.
+                val retryable = attempt <= 2 && (listOf(
                     "network galti", "stream beech me kat",
+                    "jawab nahi de raha",
                     "http 408", "http 500", "http 502",
                     "http 503", "http 504", "http 529",
                     "overloaded", "unavailable",
                     "deadline_exceeded", "internal_error",
                     "internal error"
-                ).any { it in message }
+                ).any { it in message } || listOf(
+                    "408", "500", "502", "503", "504", "529"
+                ).any { hasErrorTag(message, it) })
                 if (!retryable) throw error
                 // 503/529 par bhi server ka rukne ka samay
                 // maano — usse pehle dobara call wahi
@@ -298,9 +331,37 @@ private fun isModelNotFound(lowerMessage: String): Boolean {
         "unknown model", "invalid model"
     )
     if (markers.any { it in lowerMessage }) return true
-    return "http 404" in lowerMessage &&
+    // Beech-stream error me HTTP code/status tag bankar
+    // aata hai ("[404 NOT_FOUND]", wajah ke shabd aam
+    // "Requested entity was not found" jaise) — pehle
+    // woh pehchan hi nahi hoti thi, asal model wala
+    // fallback chalta hi nahi tha.
+    return ("http 404" in lowerMessage ||
+        hasErrorTag(lowerMessage, "404") ||
+        hasErrorTag(lowerMessage, "not_found")) &&
         !isKeyProblem(lowerMessage)
 }
+
+/**
+ * ProviderErrorText wajah ke code tag bankar jodta hai:
+ * "sandes [429 RESOURCE_EXHAUSTED]". Beech-stream error
+ * me HTTP code wala "http 429" hissa hota hi nahi, sirf
+ * yahi tag rehta hai — tag ke andar poora shabd mile
+ * tabhi pehchan hai, sandes ke beech ka ank nahi.
+ */
+private fun hasErrorTag(
+    lowerMessage: String,
+    tag: String
+): Boolean =
+    // Sirf kone-wale dabbe ke andar ka poora shabd:
+    // sandes ke beech ka ank ("429 token lage") tag
+    // nahi hai, aur "[retry-after:429s]" bhi nahi.
+    Regex("""\[([^\]]*)\]""").findAll(lowerMessage)
+        .any { group ->
+            group.groupValues[1].split(' ').any {
+                it == tag
+            }
+        }
 
 /** Do naam asal me ek hi model hain ya nahi — provider ke
  *  saaf roop se milao (Gemini "google/x" aur "x" ek hi hai). */
@@ -312,7 +373,14 @@ private fun normalizedModelName(
     return if (kind == ProviderKind.GEMINI ||
         kind == ProviderKind.GOOGLE_LOGIN
     ) {
-        cleaned.removePrefix("models/")
+        // GeminiClient wali hi safai: chipka "?alt=..."
+        // /"#..." ya aakhir ka "/" asal naam ka hissa
+        // nahi hai — warna ek hi model do naam lagta
+        // tha aur wahi call dobara jati thi.
+        cleaned.trimEnd('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .removePrefix("models/")
             .substringAfterLast('/')
             .substringBefore(':')
             .filterNot { it.isWhitespace() }
@@ -372,7 +440,14 @@ private val KEY_PROBLEM_MARKERS = listOf(
 )
 
 private fun isKeyProblem(lowerMessage: String): Boolean =
-    KEY_PROBLEM_MARKERS.any { it in lowerMessage }
+    KEY_PROBLEM_MARKERS.any { it in lowerMessage } ||
+        // Beech-stream error me sirf code tag rehta hai
+        // ("[429]", "[401]") — shabd-nishan na ho toh
+        // pehle backup key / dusra dimag aazmaya hi
+        // nahi jata tha, quota par kataar ruk jati thi.
+        listOf("401", "402", "403", "429").any {
+            hasErrorTag(lowerMessage, it)
+        }
 
 /**
  * Ek raaste ki key kataar: asal key pehle, phir backup

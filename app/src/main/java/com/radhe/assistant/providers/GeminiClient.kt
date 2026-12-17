@@ -80,7 +80,12 @@ class GeminiClient(
         // "...:streamGenerateContent?alt=sse" peeche se
         // kaat kar asal base rakho.
         var base = baseUrl.trim().trimEnd('/')
-        base = base.substringBefore('?').trimEnd('/')
+        // Chipki query/fragment pata ka hissa nahi hai:
+        // fragment reh jaye toh uske baad ka poora
+        // raasta OkHttp fragment maan leta hai aur
+        // call galat pate par jati hai.
+        base = base.substringBefore('?')
+            .substringBefore('#').trimEnd('/')
         if (base.contains(":streamGenerateContent")) {
             base = base.substringBeforeLast("/models/")
                 .trimEnd('/')
@@ -90,8 +95,15 @@ class GeminiClient(
         // Dusre provider se aaya naam ("google/gemini-…",
         // "gemini-…:free", beech me space) Google par 404
         // deta tha — asal Gemini model naam me '/', ':'
-        // ya space kabhi nahi hota.
+        // ya space kabhi nahi hota. Chipka "?alt=..."/
+        // "#..." ya aakhir ka "/" bhi naam ka hissa
+        // nahi hai: "?" reh jaye toh uske baad ka
+        // ":streamGenerateContent" query ban jata tha
+        // aur call galat raaste par 404 deti thi.
         val cleanModel = cleanModelName(model)
+            .trimEnd('/')
+            .substringBefore('?')
+            .substringBefore('#')
             .removePrefix("models/")
             .substringAfterLast('/')
             .substringBefore(':')
@@ -243,8 +255,6 @@ class GeminiClient(
             }
         return try {
             call.execute().use { response ->
-                val responseBody = response.body
-                    ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
                     // Login token purana pad gaya ho toh
                     // cache saaf — agli koshish taaza token
@@ -252,8 +262,17 @@ class GeminiClient(
                     if (loginMode && response.code == 401) {
                         GoogleLogin.clearCaches()
                     }
+                    // Body khaali ho tab bhi asal HTTP
+                    // wajah (429/quota, Retry-After) aur
+                    // login-401 ki taaza-token koshish
+                    // bachi rahe — pehle khaali body par
+                    // "khaali jawab" bankar quota pehchan
+                    // aur kataar-switch dono ruk jate the.
                     val preview = try {
-                        BoundedRead.text(responseBody, 8_192).take(4_000)
+                        response.body?.let {
+                            BoundedRead.text(it, 8_192)
+                                .take(4_000)
+                        } ?: ""
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -264,6 +283,8 @@ class GeminiClient(
                         )
                     )
                 }
+                val responseBody = response.body
+                    ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 readStream(responseBody, model, onDelta)
             }
         } catch (error: CancellationException) {
@@ -377,7 +398,12 @@ class GeminiClient(
                 ?: parsedRoot
 
             // "error":null asal galti nahi (proxy ka khaali khana).
-            root["error"]?.takeUnless { it is JsonNull }?.let {
+            // Lapete jawab me galti andar bhi aa sakti hai
+            // aur bahar bhi — bahar wali pehle chup-chaap
+            // gir jati thi aur kata jawab pura lagta tha.
+            (root["error"]?.takeUnless { it is JsonNull }
+                ?: parsedRoot["error"]
+                    ?.takeUnless { it is JsonNull })?.let {
                 // Sirf message nahi, wajah ke code bhi
                 // (status/details.reason) — warna beech-
                 // stream ki galti par jaal andhe rehte the.
@@ -491,8 +517,13 @@ class GeminiClient(
             if (root != null) {
                 sawAnyData = true
                 sawDone = true
-                if (root["error"] != null &&
-                    root["error"] !is JsonNull) {
+                // Galti lapete ke andar bhi, bahar bhi —
+                // dono dekho (stream wala hi jaal).
+                if ((root["error"] != null &&
+                        root["error"] !is JsonNull) ||
+                    (parsedPlain?.get("error") != null &&
+                        parsedPlain?.get("error") !is JsonNull)
+                ) {
                     throw ModelCallException(
                         "Server galti: " +
                             ProviderErrorText.extract(
@@ -615,6 +646,22 @@ class GeminiClient(
             if (hadTools && !hasVisibleText(text)) {
                 serverError?.let {
                     throw ModelCallException("Server galti: $it")
+                }
+                // MAX_TOKENS par ruka jawab net ki galti
+                // nahi hai: wahi maang dobara bhejne par
+                // wahi seema phir lagegi — pehle net-wale
+                // shabdon par wahi call do baar aur
+                // ghumti thi (kharcha bhi, der bhi) aur
+                // boli bhi "net atak raha hai" wali galat
+                // banti thi. Sirf-soch MAX_TOKENS wala
+                // hi jaal hai.
+                if (finishReason == "MAX_TOKENS" &&
+                    !streamCut
+                ) {
+                    throw ModelCallException(
+                        "abnormal-finish: jawab beech me " +
+                            "ruk gaya"
+                    )
                 }
                 throw ModelCallException(
                     "Network galti: stream beech me kat gaya, " +

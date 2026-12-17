@@ -8,6 +8,7 @@ import com.radhe.assistant.core.SettingsStore
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLEncoder
@@ -26,12 +27,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -143,6 +144,13 @@ object GoogleLogin {
     @Volatile private var loginServer: ServerSocket? = null
     @Volatile private var loginClientSocket: Socket? = null
 
+    // Code-badli/email wali network call ka Job: cancel
+    // sirf socket band karta tha, isliye logout ke baad
+    // bhi woh call apne timeout (60+60 second) tak
+    // chalti rehti thi aur utni der dobara login
+    // "pehle se chal raha hai" par rukta tha.
+    @Volatile private var loginJob: Job? = null
+
     // Access token + project sirf yaad me (process bhar).
     // Dono refresh-token hash se bandhe hain — dusre
     // account ka cache kabhi nahi ghumega. cacheLock ke
@@ -174,6 +182,32 @@ object GoogleLogin {
         }
     }
 
+    /** Mara login sirf apna cache udaye: purane
+     *  account ki refresh galti beech me naye login ka
+     *  taaza token/project cache bhi uda deti thi
+     *  (clearCaches bina jaanch ke tha). Hash na mile
+     *  toh cache dusre account ka hai — haath mat
+     *  lagao, peedhi bhi mat badhao warna uski chal
+     *  rahi fetch cache me bhar hi nahi payegi. */
+    private fun clearCachesForDead(hash: String) {
+        synchronized(cacheLock) {
+            val accessDead = cachedForRefreshHash == hash
+            val projectDead =
+                cachedProjectForRefreshHash == hash
+            if (!accessDead && !projectDead) return
+            cacheGeneration.incrementAndGet()
+            if (accessDead) {
+                cachedAccessToken = ""
+                cachedAccessExpiryMs = 0L
+                cachedForRefreshHash = ""
+            }
+            if (projectDead) {
+                cachedProject = ""
+                cachedProjectForRefreshHash = ""
+            }
+        }
+    }
+
     /**
      * Chal raha login roko (logout ke samay, stored
      * token mitane se PEHLE bulao): peedhi badhao aur
@@ -188,6 +222,11 @@ object GoogleLogin {
         try {
             loginClientSocket?.close()
         } catch (ignored: Throwable) {}
+        // Peedhi pehle badhi hai, isliye Job abhi laga
+        // hi na ho toh login thread lagate hi peedhi
+        // jaanch me ruk jayega; laga ho toh yahi cancel
+        // network call band kar dega.
+        try { loginJob?.cancel() } catch (ignored: Throwable) {}
     }
 
     /**
@@ -238,11 +277,22 @@ object GoogleLogin {
                     "Login nahi ho paya 🥺 ek baar phir try karo na"
                 val browserFailed = AtomicBoolean(false)
                 try {
-                    server = ServerSocket(
-                        CALLBACK_PORT, 1,
-                        InetAddress.getByName("127.0.0.1")
+                    // Backlog 1 par kachra judav ke peeche
+                    // asal browser callback kataar me jagah
+                    // na pakar kat sakta tha; reuse bina
+                    // pichle login ke TIME_WAIT par turant
+                    // dobara login bind par hi mar sakta tha.
+                    val created = ServerSocket()
+                    server = created
+                    created.reuseAddress = true
+                    created.bind(
+                        InetSocketAddress(
+                            InetAddress.getByName("127.0.0.1"),
+                            CALLBACK_PORT
+                        ),
+                        16
                     )
-                    loginServer = server
+                    loginServer = created
                     if (generation != loginGeneration.get()) {
                         throw IllegalStateException(
                             "login-cancelled"
@@ -271,6 +321,14 @@ object GoogleLogin {
                                 server.close()
                             } catch (ignored2: Throwable) {
                             }
+                            // Kachra judav padhai me atka ho
+                            // toh sirf server band karne se
+                            // woh 30 second tak nahi rukta
+                            // tha aur galti der se aati thi.
+                            try {
+                                loginClientSocket?.close()
+                            } catch (ignored2: Throwable) {
+                            }
                         }
                     }
                     val code = awaitCallback(
@@ -281,14 +339,43 @@ object GoogleLogin {
                             "login-cancelled"
                         )
                     }
-                    val tokens = runBlocking {
-                        exchangeCode(code, verifier)
+                    // Ek hi runBlocking + Job cancelLogin
+                    // ke haath me: logout is beech aaye toh
+                    // network call wahi band, save toh
+                    // peedhi jaanch se pehle bhi nahi hota
+                    // tha par dobara login timeout tak
+                    // rukta tha. Job lagane ke turant baad
+                    // peedhi jaanch woh khidki bhi band
+                    // karti hai jisme cancel Job lagne se
+                    // pehle aa gaya ho.
+                    val exchangeStartMs =
+                        System.currentTimeMillis()
+                    val (tokens, email) = runBlocking {
+                        val job =
+                            currentCoroutineContext()[Job]
+                        loginJob = job
+                        try {
+                            if (generation !=
+                                loginGeneration.get()
+                            ) {
+                                throw CancellationException(
+                                    "login-cancelled"
+                                )
+                            }
+                            val exchanged = exchangeCode(
+                                code, verifier
+                            )
+                            exchanged to fetchEmail(
+                                exchanged.second
+                            )
+                        } finally {
+                            if (loginJob === job) {
+                                loginJob = null
+                            }
+                        }
                     }
                     val refresh = tokens.first
                     val access = tokens.second
-                    val email = runBlocking {
-                        fetchEmail(access)
-                    }
                     // Save aur cancel ek hi taale me:
                     // cancel pehle aaya ho toh save nahi,
                     // save pehle ho toh logout uske baad
@@ -323,9 +410,20 @@ object GoogleLogin {
                                 loginGeneration.get()
                             ) {
                                 clearCaches()
+                                // Expiry code-badli ke samay
+                                // se ginno: email laane ki der
+                                // (60 second tak) cache ki
+                                // umar utni hi badha deti thi
+                                // aur mara token cache se
+                                // nikal sakta tha.
+                                val elapsedSeconds =
+                                    (System.currentTimeMillis() -
+                                        exchangeStartMs) / 1_000
                                 cacheAccess(
                                     refresh, access,
-                                    tokens.third,
+                                    (tokens.third -
+                                        elapsedSeconds)
+                                        .coerceAtLeast(0),
                                     cacheGeneration.get()
                                 )
                             }
@@ -340,6 +438,13 @@ object GoogleLogin {
                     ) {
                         message = "Browser nahi khula 🥺 " +
                             "ek baar phir try karo na"
+                    } else if (
+                        error.message == "login-scope" &&
+                        generation == loginGeneration.get()
+                    ) {
+                        message = "Login me zaroori ijazat " +
+                            "nahi mili 🥺 phir try karke " +
+                            "saari ijazat de do na"
                     }
                 }
                 try { server?.close() } catch (ignored: Throwable) {}
@@ -422,7 +527,7 @@ object GoogleLogin {
                 val requestLine: String
                 try {
                     requestLine = readLineCapped(
-                        reader, 8_192, deadline, budget
+                        reader, 8_192, deadline, budget, socket
                     ).orEmpty()
                 } catch (junk: LoginJunkException) {
                     continue
@@ -448,7 +553,8 @@ object GoogleLogin {
                     var guard = 0
                     while (guard++ < 50) {
                         val line = readLineCapped(
-                            reader, 8_192, deadline, budget
+                            reader, 8_192, deadline, budget,
+                            socket
                         ) ?: break
                         if (line.isEmpty()) break
                     }
@@ -462,9 +568,24 @@ object GoogleLogin {
                 }
                 val target = requestLine.split(' ')
                     .getOrNull(1).orEmpty()
-                val uri = Uri.parse("http://localhost$target")
-                val code = uri.getQueryParameter("code").orEmpty()
-                val state = uri.getQueryParameter("state").orEmpty()
+                // Kachra target par Uri.parse/
+                // getQueryParameter phenk sakta hai —
+                // woh bhi kachra judav hi hai, asal
+                // callback ka intezaar jaari rakho.
+                // Pehle yahi galti poora login maar
+                // deti thi.
+                val code: String
+                val state: String
+                try {
+                    val uri =
+                        Uri.parse("http://localhost$target")
+                    code = uri.getQueryParameter("code")
+                        .orEmpty()
+                    state = uri.getQueryParameter("state")
+                        .orEmpty()
+                } catch (ignored: Throwable) {
+                    continue
+                }
                 val ok = code.isNotBlank() &&
                     state == expectedState
                 if (state != expectedState) {
@@ -476,8 +597,13 @@ object GoogleLogin {
                 val page = if (ok) {
                     "<html><body style=\"font-family:sans-serif;" +
                         "text-align:center;padding:40px\">" +
-                        "<h2>Ho gaya 😊</h2><p>Jenna par wapas " +
-                        "jao, login lag gaya hai.</p></body></html>"
+                        // Code mila hai, token-badli/save
+                        // abhi baki hai — page pehle hi
+                        // "login lag gaya" ka jhootha
+                        // daawa karta tha.
+                        "<h2>Ek minute 😊</h2><p>Jenna par " +
+                        "wapas jao, login pakka kar rahi " +
+                        "hu.</p></body></html>"
                 } else {
                     "<html><body style=\"font-family:sans-serif;" +
                         "text-align:center;padding:40px\">" +
@@ -522,10 +648,27 @@ object GoogleLogin {
         reader: BufferedReader,
         cap: Int,
         deadline: Long,
-        budget: IntArray
+        budget: IntArray,
+        socket: Socket
     ): String? {
         val builder = StringBuilder()
         while (true) {
+            // Har read se pehle socket timeout deadline
+            // se bandho: pehle timeout judav ke shuru me
+            // ek baar lagta tha, isliye deadline se pehle
+            // aaya akhiri akshar agli read ko poore 30
+            // second deadline ke paar phansa sakta tha
+            // aur dobara login utni der rukta tha.
+            val remaining =
+                deadline - System.currentTimeMillis()
+            if (remaining <= 0) {
+                throw IllegalStateException("login-timeout")
+            }
+            try {
+                socket.soTimeout = minOf(30_000L, remaining)
+                    .toInt().coerceAtLeast(1)
+            } catch (ignored: Throwable) {
+            }
             val ch = reader.read()
             if (ch < 0) {
                 return if (builder.isEmpty()) null
@@ -566,6 +709,32 @@ object GoogleLogin {
         val access = root.str("access_token")
         if (refresh.isBlank() || access.isBlank()) {
             throw IllegalStateException("login-token")
+        }
+        // Bearer ke alawa koi token prakar aaye toh woh
+        // Authorization me chalega hi nahi — save karke
+        // har call 401 par marne se behtar login wahi
+        // imaandari se roko.
+        val tokenType = root.str("token_type")
+        if (tokenType.isNotBlank() &&
+            !tokenType.equals("Bearer", ignoreCase = true)
+        ) {
+            throw IllegalStateException("login-token")
+        }
+        // Consent par user zaroori ijazat (cloud-
+        // platform) kaat de toh Google kam-scope wala
+        // token de deta hai: login "safal" save ho jata
+        // tha aur har model call 403 par marti thi,
+        // wajah kabhi samajh nahi aati thi. Scope jawab
+        // me ho aur usme cloud-platform na ho toh save
+        // hi mat karo.
+        val grantedScope = root.str("scope")
+        if (grantedScope.isNotBlank() &&
+            grantedScope.split(Regex("\\s+")).none {
+                it == "cloud-platform" ||
+                    it.endsWith("/cloud-platform")
+            }
+        ) {
+            throw IllegalStateException("login-scope")
         }
         val expiresIn = (root["expires_in"] as? JsonPrimitive)
             ?.contentOrNull?.toLongOrNull() ?: 3_600L
@@ -618,12 +787,31 @@ object GoogleLogin {
                     "grant_type" to "refresh_token"
                 )
             } catch (error: ModelCallException) {
-                val message = (error.message ?: "").lowercase()
-                if ("invalid_grant" in message ||
-                    "invalid_client" in message ||
-                    "http 400" in message || "http 401" in message
+                // Sirf asal HTTP code, woh bhi sandesh ke
+                // shuru se bandha: pehle poore sandesh me
+                // "http 400"/"invalid_grant" shabd khoja
+                // jata tha, isliye quota (429) ya server
+                // (5xx) galti ke shabdon me woh akshar aa
+                // jaye toh woh bhi "login purana" ban
+                // jati thi — quota pehchan/fallback
+                // signal galat, aur sahi cache bhi ud
+                // jata tha. Token pate ka asal 400/401
+                // hi mara login hai (invalid_grant/
+                // invalid_client wahi aata hai).
+                val message = error.message ?: ""
+                if (message.startsWith(
+                        "Server galti HTTP 400:"
+                    ) || message.startsWith(
+                        "Server galti HTTP 401:"
+                    ) || message.startsWith(
+                        "Server ne khaali jawab diya " +
+                            "(HTTP 400)"
+                    ) || message.startsWith(
+                        "Server ne khaali jawab diya " +
+                            "(HTTP 401)"
+                    )
                 ) {
-                    clearCaches()
+                    clearCachesForDead(hash)
                     throw ModelCallException(
                         "google-login-expired: login purana pad gaya"
                     )
@@ -632,6 +820,7 @@ object GoogleLogin {
             }
             val access = root.str("access_token")
             if (access.isBlank()) {
+                clearCachesForDead(hash)
                 throw ModelCallException(
                     "google-login-expired: login purana pad gaya"
                 )
@@ -660,6 +849,20 @@ object GoogleLogin {
                 expiresInSeconds.coerceIn(60, 7_200) * 1_000
         }
     }
+
+    /** Project dono aakar me aa sakta hai: loadCodeAssist
+     *  me seedha naam (string), onboard operation me
+     *  {id: ...} wala dabba. Pehle load par sirf string
+     *  aur operation par sirf dabba padha jata tha —
+     *  dusra aakar aaye toh project hote hue bhi
+     *  "account taiyaar nahi hua" ban jata tha. */
+    private fun projectValue(element: JsonElement?): String =
+        when (element) {
+            is JsonPrimitive ->
+                element.contentOrNull?.trim().orEmpty()
+            is JsonObject -> element.str("id")
+            else -> ""
+        }
 
     private fun cachedProjectIfValid(hash: String): String? =
         synchronized(cacheLock) {
@@ -705,7 +908,9 @@ object GoogleLogin {
                     put("metadata", metadata)
                 }.toString()
             )
-            var project = loaded.str("cloudaicompanionProject")
+            var project = projectValue(
+                loaded["cloudaicompanionProject"]
+            )
             if (project.isBlank()) {
                 val tier = ((loaded["currentTier"] as? JsonObject)
                     ?.str("id")).orEmpty()
@@ -720,28 +925,72 @@ object GoogleLogin {
                 )
                 var guard = 0
                 while (project.isBlank() && guard++ < 20) {
-                    project = ((operation["response"]
-                        as? JsonObject)
-                        ?.get("cloudaicompanionProject")
-                        as? JsonObject)?.str("id").orEmpty()
+                    project = projectValue(
+                        (operation["response"] as? JsonObject)
+                            ?.get("cloudaicompanionProject")
+                    )
                     if (project.isNotBlank()) break
+                    // Operation ki asal galti mat niglo:
+                    // pehle error wala hissa padha hi nahi
+                    // jata tha, isliye quota/permission
+                    // wali onboarding galti bhi aam
+                    // "google-login-project" bankar
+                    // "login purana, phir login karo" wali
+                    // line deti thi aur quota signal
+                    // kataar ko milta hi nahi tha.
+                    val operationError = operation["error"]
+                    if (operationError != null &&
+                        !(operationError is JsonObject &&
+                            operationError.isEmpty())
+                    ) {
+                        val errorText = ProviderErrorText
+                            .extract(operation.toString())
+                        val lower = errorText.lowercase()
+                        if (listOf(
+                                "resource_exhausted", "quota",
+                                "rate_limit", "rate limit",
+                                "too many requests"
+                            ).any { it in lower }
+                        ) {
+                            throw ModelCallException(
+                                "quota: $errorText"
+                            )
+                        }
+                        throw ModelCallException(
+                            "google-login-project: $errorText"
+                        )
+                    }
                     val done = (operation["done"]
                         as? JsonPrimitive)
                         ?.contentOrNull == "true"
                     val name = operation.str("name")
                     if (done || name.isBlank()) break
-                    currentCoroutineContext().ensureActive()
-                    delay(3_000)
-                    currentCoroutineContext().ensureActive()
                     // Operation naam server ka diya hai;
                     // use pata me kachcha mat ghusao —
                     // har hissa encode, "/" wala aakar
-                    // waisa hi (operations/xyz).
-                    val safeName = name.split('/')
+                    // waisa hi (operations/xyz). "." /
+                    // ".." wala hissa encode nahi hota
+                    // tha aur OkHttp use pata me ghula
+                    // kar v1internal se bahar le ja sakta
+                    // tha, isliye woh alag se bandha hai.
+                    val safeName = name.trim()
+                        .trimStart('/').split('/')
+                        .filter { it.isNotEmpty() }
                         .joinToString("/") { segment ->
-                            URLEncoder.encode(segment, "UTF-8")
-                                .replace("+", "%20")
+                            if (segment == "." ||
+                                segment == ".."
+                            ) {
+                                segment.replace(".", "%2E")
+                            } else {
+                                URLEncoder.encode(
+                                    segment, "UTF-8"
+                                ).replace("+", "%20")
+                            }
                         }
+                    if (safeName.isBlank()) break
+                    currentCoroutineContext().ensureActive()
+                    delay(3_000)
+                    currentCoroutineContext().ensureActive()
                     operation = getJson(
                         "$BASE_URL/v1internal/$safeName",
                         accessToken

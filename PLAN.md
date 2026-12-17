@@ -14781,3 +14781,63 @@ jab woh kadam pura ho — debug mohar wala APK
 phone par nahi bhejna. Phone proof baki: teen
 dimag jawab, quota par kataar switch, Drive
 connect/backup/restore, chat bachi rehna.
+
+## 301. Google-login + Gemini/fallback audit (2026-12-17 12:33 run)
+
+v180 user ko bhej diya gaya hai (debug mohar,
+user ki haan se); yeh fix push/APK nahi, commit
+local, agle build (181+) ke saath jayenge.
+Design/persona/boli/stored chunav achhuta.
+§291 ke naye teen-dimag code ka bacha audit
+(ChatGPT/Drive pehle ho chuka tha) — do agent.
+
+- **GoogleLogin:** mara-login pehchan ab shuru
+  se bandha HTTP 400/401 (quota/server galti ke
+  shabdon se login-purana nahi banta); mara
+  token sirf apna cache udata hai (hash-bandha),
+  purane account ki galti naye login ka token/
+  project nahi udati; logout/cancel code-badli
+  network call bhi band karta hai (dobara login
+  "chal raha hai" par nahi atkega); loopback
+  backlog/SO_REUSEADDR/kachra-callback jaal,
+  har read deadline-bandha; token_type + granted
+  scope jaanch (kam-scope token save nahi hoga);
+  cache umar code-badli samay se; callback page
+  save se pehle safalta ka daawa nahi; onboard
+  quota signal sahi marker ke saath; project
+  dono aakar me; operation naam me dot-hissa
+  bandha.
+- **ModelFallback:** beech-stream galti me HTTP
+  code sirf tag ([429]/[401] aadi) bankar aata
+  tha — ab tag pehchan se quota/key switch,
+  model-not-found aur 5xx/stall retry pakka
+  chalega; galat model naam par dohra kharcha
+  band; bina-haalat client shared (har call par
+  naya OkHttpClient nahi).
+- **GeminiClient:** khaali body par bhi HTTP
+  wajah banti hai (429/quota/Retry-After/401
+  pehchan gayab nahi); MAX_TOKENS tool-only par
+  jhoothi network galti + dohra retry band;
+  lapete jawab ki bahar wali galti bhi dikhti
+  hai; base URL/model naam me chipka ?/#/slash
+  pata nahi bigadega.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+696 classes. git diff --check saaf.
+Bache wiring/design point: GeminiClient 401
+pehchan hash-bandhi karna + project cache 403
+par saaf/umar-seema; MoA me quota switch par
+4 guna dohra kharcha rokna; AssistantAgent ki
+local retry suchi me [429] tag + stall shabd;
+5xx/khaali-jawab par dusra dimag aazmana hai
+ya nahi (design faisla); SAFETY finish par
+tool suchi saaf karna.
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna. (2) browser
+peeche ho toh screen saamne aaye ya page
+peeche load ho? 'Sab chalta hai' phone proof
+se pehle nahi kehna.
