@@ -17191,3 +17191,62 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §347 ScreenVision daud/idle/consent, login scrub, proactive khoj-seema (2026-12-18 raat, 04:03 run)
+
+Do-agent audit (§346 ke bache jaal; design/boli/
+persona achhuta) ke pakke jaal band:
+
+- **ScreenVision start/stop daud:** puri shuruaat
+  (foreground + projection + virtual display) ek hi
+  taale me — beech me aaya system onStop/bridge band
+  aadhe bane sansadhan saaf karke vision ko hamesha
+  ke liye atka (running=true, frame kabhi nahi,
+  consent phir kabhi nahi) nahi chhod sakta.
+  Shuruaat ke beech manga band bhi yaad rehta hai
+  (15s seema) aur shuruaat puri hote hi band hota
+  hai — khoya band band. Khaali/ajnabi start chalti
+  vision ko nahi marega. Ajnabi rowStride par
+  vishaal bitmap wala jaal bhi band (padding seema).
+- **Idle auto-stop:** frame 60 minute tak koi na
+  maange toh vision khud band (5-minute jaanch,
+  handler thread par). Frame maangna ghadi taaza
+  karta hai — saath-dekhna/game beech me nahi
+  katega. Bhool kar chalu chhodi screen battery +
+  niji frame dono band.
+- **Consent der-seema (2 minute):** dabba khula
+  chhod dene par maang atki rehti thi, baad ki har
+  "screen dekho" chup-chaap gir jati thi. Ab seema
+  par maang saaf + imaandar khabar, aur der se aaya
+  haan vision shuru hi nahi karega (purana sawaal
+  taaza screen par bina bole nahi jayega).
+- **Login executeJson secret scrub:** ChatGptLogin
+  + GoogleLogin dono — isi call ke rahasya
+  (Authorization header + form ke token/code/
+  code_verifier/client_secret khane) galti-preview
+  se kataav se pehle aur network galti-sandesh se
+  mit-te hain. Server bina-label token ghuma de toh
+  woh wajah-line/crash record tak nahi jayega.
+- **Proactive khoj din+role seema:** khoj ab query
+  ke andar din-shuruaat + role=assistant seema ke
+  saath (FTS + LIKE dono), limit 200 — taaza-50 ki
+  khidki purane din/aam baatcheet ke milanon se
+  bhar kar aaj ka saboot bahar nahi dhakelegi,
+  nishan heal hoga, dohra pehle-message band.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1243 class, sirf purani warnings.
+git diff --check saaf. Local commit, push/APK nahi
+— §337–§347 agle ek-saath build me jayenge, v187
+proof pehle.
+Bache jaal (audit se): restart par purani vision
+naye consent jaanch se pehle mar jati hai (kharab
+token par khabar saaf nahi), idle seema 60 minute
+lambi hai (chhoti karni ho toh user ki pasand).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

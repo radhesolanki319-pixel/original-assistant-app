@@ -112,6 +112,12 @@ object GoogleLogin {
             "\"platform\":\"PLATFORM_UNSPECIFIED\"," +
             "\"pluginType\":\"GEMINI\"}"
 
+    private val SECRET_FORM_FIELDS = setOf(
+        "token", "refresh_token", "access_token",
+        "id_token", "code", "code_verifier",
+        "client_secret"
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -1125,6 +1131,28 @@ object GoogleLogin {
      *  waisa hi upar — "Network galti" bankar nahi. */
     private suspend fun executeJson(request: Request): JsonObject {
         currentCoroutineContext().ensureActive()
+        // Isi call ke rahasya (Authorization header +
+        // form ke token/code khane) galti-preview se
+        // kataav se PEHLE mitein — server bina-label
+        // token ghuma de toh woh wajah-line/crash
+        // record tak nahi jayega (ChatGptLogin wala
+        // hi jaal).
+        val secrets = mutableListOf<String>()
+        try {
+            request.header("Authorization")
+                ?.removePrefix("Bearer ")?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { secrets.add(it) }
+            (request.body as? FormBody)?.let { form ->
+                for (i in 0 until form.size) {
+                    if (form.name(i) in SECRET_FORM_FIELDS) {
+                        form.value(i).takeIf { it.isNotBlank() }
+                            ?.let { secrets.add(it) }
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
         val call = http.newCall(request)
         val cancelHandle = currentCoroutineContext()[Job]
             ?.invokeOnCompletion { cause ->
@@ -1143,7 +1171,9 @@ object GoogleLogin {
                 if (!response.isSuccessful) {
                     throw ModelCallException(
                         httpErrorMessage(
-                            response.code, text.take(4_000),
+                            response.code,
+                            scrubExactSecrets(text, secrets)
+                                .take(4_000),
                             response.header("Retry-After")
                         )
                     )
@@ -1165,7 +1195,9 @@ object GoogleLogin {
             // aata hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
             throw ModelCallException(
-                "Network galti: " + cleanNetworkError(error)
+                "Network galti: " + scrubExactSecrets(
+                    cleanNetworkError(error), secrets
+                )
             )
         } finally {
             try {

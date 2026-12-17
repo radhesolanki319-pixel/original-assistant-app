@@ -125,6 +125,23 @@ interface SessionDao {
     )
     suspend fun searchLike(term: String, limit: Int): List<MessageEntity>
 
+    // Din-seema wali khoj: seema query ke andar hai,
+    // natije par baad me nahi — warna taaza-50 ki
+    // khidki purane din ke milanon se bhar kar aaj ka
+    // saboot bahar dhakel deti thi.
+    @Query(
+        "SELECT messages.* FROM messages " +
+            "JOIN sessions ON sessions.id = messages.sessionId " +
+            "WHERE messages.content LIKE '%' || :term || '%' ESCAPE '\\' " +
+            "AND messages.createdAt >= :sinceMs " +
+            "AND (:role IS NULL OR messages.role = :role) " +
+            "ORDER BY messages.id DESC LIMIT :limit"
+    )
+    suspend fun searchLikeSince(
+        term: String, sinceMs: Long, limit: Int,
+        role: String?
+    ): List<MessageEntity>
+
     /** Taaza sessions pehle, seema ke andar (barabar
      *  updatedAt par badi pehchan pehle, latestSession
      *  wala hi pakka kram). */

@@ -213,6 +213,11 @@ class JennaActivity : Activity() {
     // Haan mile toh frame ke saath jayega, na mile toh
     // imaandar mana chat me.
     @Volatile private var pendingScreenText: String? = null
+    // Consent maang ka samay: dabba ghanto khula reh
+    // jaye (user dusre kaam me chala gaya) toh haan
+    // milne par purana sawaal taaza screen ke saath
+    // nahi jayega — sawaal us pal ka tha.
+    @Volatile private var screenConsentAtMs: Long = 0L
     // Attach picker ke intezaar me rakha sawaal (composer me
     // likha hua). Photo/file chunte hi wahi sawaal saath
     // jayega; picker band kar de toh sawaal composer me hi
@@ -1625,10 +1630,40 @@ class JennaActivity : Activity() {
             val manager = getSystemService(
                 android.content.Context.MEDIA_PROJECTION_SERVICE
             ) as android.media.projection.MediaProjectionManager
+            val consentStamp =
+                android.os.SystemClock.elapsedRealtime()
+            screenConsentAtMs = consentStamp
             @Suppress("DEPRECATION")
             startActivityForResult(
                 manager.createScreenCaptureIntent(), REQUEST_SCREEN
             )
+            // Consent ki der-seema (2 minute): dabba
+            // khula chhod kar user chala jaye toh maang
+            // atki rehti thi — baad ki har "screen
+            // dekho" chup-chaap gir jati thi, jawab
+            // kabhi nahi. Seema par maang saaf + imaandar
+            // khabar; der se aaya haan bhi nahi chalega
+            // (handleScreenConsent wahi stamp jaanchta
+            // hai), warna purana sawaal taaza screen
+            // par bina bole chala jata tha.
+            window.decorView.postDelayed({
+                try {
+                    if (screenInFlight &&
+                        screenConsentAtMs == consentStamp
+                    ) {
+                        screenInFlight = false
+                        pendingScreenText = null
+                        jsCall(
+                            "__jennaDone",
+                            "Screen dekhne ki permission " +
+                                "ka intezaar khatam kar " +
+                                "diya. Jab dekhna ho toh " +
+                                "phir bolo na.",
+                            turnGeneration.get()
+                        )
+                    }
+                } catch (ignored: Throwable) {}
+            }, 120_000L)
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ScreenVision.request", error)
             screenInFlight = false
@@ -1647,11 +1682,33 @@ class JennaActivity : Activity() {
             if (resultCode != RESULT_OK || data == null) {
                 screenInFlight = false
                 pendingScreenText = null
+                screenConsentAtMs = 0L
                 jsCall(
                     "__jennaDone",
                     "Theek hai, screen nahi dekhungi. Jab mann " +
                         "ho toh \"screen dekho\" bolna, permission " +
                         "de dena.",
+                    turnGeneration.get()
+                )
+                return
+            }
+            // Der-seema paar haan: vision shuru hi nahi
+            // hogi aur purana sawaal bhi nahi jayega —
+            // user ne woh haan us pal ke liye di thi.
+            // Stamp 0 ho (activity dobara bani) toh bhi
+            // wahi: bina maang ke screen nahi khulegi.
+            val consentAge =
+                android.os.SystemClock.elapsedRealtime() -
+                    screenConsentAtMs
+            screenConsentAtMs = 0L
+            if (consentAge < 0L || consentAge > 120_000L) {
+                screenInFlight = false
+                pendingScreenText = null
+                jsCall(
+                    "__jennaDone",
+                    "Permission me der ho gayi, isliye " +
+                        "screen nahi kholi. Phir bolo, " +
+                        "turant dekh lungi.",
                     turnGeneration.get()
                 )
                 return

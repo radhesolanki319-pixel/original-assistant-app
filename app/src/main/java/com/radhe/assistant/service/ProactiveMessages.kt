@@ -413,7 +413,10 @@ object ProactiveMessages {
                 >()
             for ((_, lines) in proactiveLines) {
                 for ((_, phrase) in lines) {
-                    for (row in app.sessions.search(phrase, 50)) {
+                    for (row in app.sessions.search(
+                        phrase, 200, startOfDayNumber(day),
+                        role = "assistant"
+                    )) {
                         rowsById[row.id] = row
                     }
                 }
@@ -570,6 +573,18 @@ object ProactiveMessages {
         cal.get(Calendar.YEAR) * 1000 +
             cal.get(Calendar.DAY_OF_YEAR)
 
+    // Din-number se us din ki shuruaat (ms): khoj ki
+    // seema query ke andar jayegi, taaki taaza-50 ki
+    // khidki purane din ke milanon se bhar kar aaj ka
+    // saboot bahar na dhakele (dohra pehle-message).
+    private fun startOfDayNumber(day: Int): Long {
+        val cal = Calendar.getInstance()
+        cal.clear()
+        cal.set(Calendar.YEAR, day / 1000)
+        cal.set(Calendar.DAY_OF_YEAR, day % 1000)
+        return cal.timeInMillis
+    }
+
     /**
      * "Subah" nishan ek hi editor commit me — aadha
      * nishan kabhi nahi. Commit fail ho toh yaad wala
@@ -651,7 +666,11 @@ object ProactiveMessages {
                 // hai; khoj IO par jati hai, taala kisi aur
                 // ko nahi chahiye — atakne ka raasta nahi.
                 runBlocking {
-                    app.sessions.search("Subah ho gayi", 50)
+                    app.sessions.search(
+                        "Subah ho gayi", 200,
+                        startOfDayNumber(day),
+                        role = "assistant"
+                    )
                 }.filter { row ->
                     row.role == "assistant" &&
                         isMorningBriefText(row.content) &&

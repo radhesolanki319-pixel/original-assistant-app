@@ -399,7 +399,12 @@ class SessionStore(context: Context) {
      * Saare message me khoj. FTS5 ho toh usse, na ho toh LIKE se —
      * dono ka natija ek jaisa aakar rakhta hai.
      */
-    suspend fun search(query: String, limit: Int = 20): List<MessageEntity> {
+    suspend fun search(
+        query: String,
+        limit: Int = 20,
+        sinceMs: Long = 0L,
+        role: String? = null
+    ): List<MessageEntity> {
         val safeLimit = limit.coerceIn(0, 200)
         val term = query.trim()
         if (term.isEmpty()) return emptyList()
@@ -412,7 +417,9 @@ class SessionStore(context: Context) {
                 row.copy(content = SecretGuard.scrub(row.content))
             }
         if (SessionDb.ftsAvailable == true) {
-            val ftsRows = quietly { searchFts(term, safeLimit) }
+            val ftsRows = quietly {
+                searchFts(term, safeLimit, sinceMs, role)
+            }
             if (ftsRows != null) return scrubbed(ftsRows)
         }
         val escaped = term
@@ -420,8 +427,15 @@ class SessionStore(context: Context) {
             .replace("%", "\\%")
             .replace("_", "\\_")
         return scrubbed(
-            quietly { dao.searchLike(escaped, safeLimit) }
-                ?: emptyList()
+            quietly {
+                if (sinceMs > 0L || role != null) {
+                    dao.searchLikeSince(
+                        escaped, sinceMs, safeLimit, role
+                    )
+                } else {
+                    dao.searchLike(escaped, safeLimit)
+                }
+            } ?: emptyList()
         )
     }
 
@@ -852,15 +866,23 @@ class SessionStore(context: Context) {
         sessionCount to messageCount
     }
 
-    private fun searchFts(term: String, limit: Int): List<MessageEntity> {
+    private fun searchFts(
+        term: String, limit: Int, sinceMs: Long = 0L,
+        role: String? = null
+    ): List<MessageEntity> {
         val rows = mutableListOf<MessageEntity>()
         val readable = db.openHelper.readableDatabase
         readable.query(
             "SELECT m.id, m.sessionId, m.role, m.content, m.createdAt " +
                 "FROM messages_fts f JOIN messages m ON m.id = f.rowid " +
                 "JOIN sessions s ON s.id = m.sessionId " +
-                "WHERE messages_fts MATCH ? ORDER BY m.id DESC LIMIT ?",
-            arrayOf<Any>(ftsQuery(term), limit)
+                "WHERE messages_fts MATCH ? " +
+                "AND m.createdAt >= ? " +
+                "AND (? IS NULL OR m.role = ?) " +
+                "ORDER BY m.id DESC LIMIT ?",
+            arrayOf<Any?>(
+                ftsQuery(term), sinceMs, role, role, limit
+            )
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 rows.add(

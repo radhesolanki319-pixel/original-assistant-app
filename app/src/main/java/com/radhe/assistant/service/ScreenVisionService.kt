@@ -46,6 +46,11 @@ object ScreenVision {
     // purana frame nahi rakh payega (running jaanch
     // akele nayi shuruaat par pass ho jati thi).
     @Volatile private var session: Long = 0L
+    // Aakhri istemaal (shuruaat ya frame padhna):
+    // bina istemaal lambe samay chalta vision battery
+    // + niji-screen dono ka kharcha hai — service
+    // idle seema par khud band ho jati hai.
+    @Volatile private var lastUseAtMs: Long = 0L
 
     internal fun started(stop: () -> Unit): Long {
         // Nayi shuruaat par purana frame kabhi nahi:
@@ -60,6 +65,7 @@ object ScreenVision {
             frameAtMs = 0L
             stopper = stop
             running = true
+            lastUseAtMs = SystemClock.elapsedRealtime()
             return session
         }
     }
@@ -109,7 +115,21 @@ object ScreenVision {
      * hi frame saaf ho jata hai.
      */
     fun latestFrame(): String? = synchronized(this) {
-        if (!running) null else frameBase64
+        if (!running) {
+            null
+        } else {
+            // Frame maangna hi istemaal hai — idle
+            // ghadi yahi se taaza hoti hai.
+            lastUseAtMs = SystemClock.elapsedRealtime()
+            frameBase64
+        }
+    }
+
+    /** Kitni der se istemaal nahi hua (ms). */
+    internal fun idleMs(): Long = synchronized(this) {
+        if (!running || lastUseAtMs == 0L) 0L
+        else (SystemClock.elapsedRealtime() - lastUseAtMs)
+            .coerceAtLeast(0L)
     }
 
     /** Frame kitna purana hai (ms), na ho toh -1. */
@@ -121,8 +141,48 @@ object ScreenVision {
             .coerceAtLeast(0L)
     }
 
+    // Shuruaat ke beech aaya band: consent mil gaya,
+    // service abhi khadi ho rahi hai, stopper abhi
+    // null hai — band ki maang chup-chaap gir jati
+    // thi aur vision chalu ho jata tha. Maang yaad
+    // rakho; shuruaat puri hote hi service use
+    // dekh kar band ho jayegi. Purani maang (15s se
+    // zyada) agli asal shuruaat ko nahi maregi.
+    @Volatile private var startRequestedAtMs: Long = 0L
+    @Volatile private var stopRequestedAtMs: Long = 0L
+
+    internal fun markStarting() {
+        synchronized(this) {
+            startRequestedAtMs =
+                SystemClock.elapsedRealtime()
+            stopRequestedAtMs = 0L
+        }
+    }
+
+    internal fun consumeStopRequest(): Boolean =
+        synchronized(this) {
+            val wanted = stopRequestedAtMs > 0L &&
+                stopRequestedAtMs >= startRequestedAtMs &&
+                SystemClock.elapsedRealtime() -
+                stopRequestedAtMs < 15_000L
+            stopRequestedAtMs = 0L
+            wanted
+        }
+
     fun stop() {
-        try { stopper?.invoke() } catch (ignored: Throwable) {}
+        val current = stopper
+        if (current == null) {
+            synchronized(this) {
+                if (SystemClock.elapsedRealtime() -
+                    startRequestedAtMs < 15_000L
+                ) {
+                    stopRequestedAtMs =
+                        SystemClock.elapsedRealtime()
+                }
+            }
+            return
+        }
+        try { current.invoke() } catch (ignored: Throwable) {}
     }
 }
 
@@ -201,7 +261,12 @@ class ScreenVisionService : Service() {
             val data: Intent? =
                 intent?.getParcelableExtra(EXTRA_RESULT_DATA)
             if (resultCode == 0 || data == null) {
-                stopSelf()
+                // Khaali/ajnabi start chalti vision ko
+                // na mare: chal rahi ho toh chup-chaap
+                // chhodo, warna sirf is start ko roko.
+                if (!ScreenVision.running) {
+                    stopSelf(startId)
+                }
                 return START_NOT_STICKY
             }
             // Dobara shuruaat (dohra consent / band ke turant
@@ -210,24 +275,43 @@ class ScreenVisionService : Service() {
             // service band hi nahi hoti thi (stopVision
             // pehle se true dekh kar laut jata tha) aur
             // purani projection/virtual display leak hoti thi.
+            // Puri shuruaat ek hi taale me: dusri thread
+            // ka stopVision (system onStop / notification
+            // band) beech me ghus kar aadhe bane sansadhan
+            // saaf karke laut jata tha, phir shuruaat aage
+            // badh kar band service ke peeche vision
+            // zinda kar deti thi (frame banta rehta,
+            // band karne wala koi nahi). Taala reentrant
+            // hai — andar ke synchronized surakshit hain.
             synchronized(this) {
                 generation++
                 stopping = false
                 releaseResources()
+                // Android 14 niyam: pehle mediaProjection
+                // type ke saath foreground, phir
+                // projection maango.
+                createChannel()
+                val notification = buildNotification()
+                if (Build.VERSION.SDK_INT >=
+                    Build.VERSION_CODES.Q
+                ) {
+                    startForeground(
+                        NOTIFICATION_ID, notification,
+                        ServiceInfo
+                            .FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                } else {
+                    startForeground(
+                        NOTIFICATION_ID, notification
+                    )
+                }
+                startProjection(resultCode, data)
+                // Shuruaat ke beech band manga gaya tha
+                // toh ab band karo (taala reentrant hai).
+                if (ScreenVision.consumeStopRequest()) {
+                    stopVision(generation)
+                }
             }
-            // Android 14 niyam: pehle mediaProjection type ke
-            // saath foreground, phir projection maango.
-            createChannel()
-            val notification = buildNotification()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-            startProjection(resultCode, data)
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ScreenVision.start", error)
             stopVision()
@@ -387,6 +471,36 @@ class ScreenVisionService : Service() {
             // sirf ghumav par aakar purana rahega.
             displayListener = null
         }
+        scheduleIdleCheck(myGeneration, h)
+    }
+
+    /**
+     * Bina istemaal ki seema: frame 60 minute tak koi
+     * na maange toh vision khud band — bhool kar chalu
+     * chhodi screen battery bhi khaati thi aur niji
+     * screen ka frame banta rehta tha. Frame maangna
+     * (latestFrame) ghadi taaza karta hai, isliye
+     * saath-dekhna/game wala istemaal kabhi beech me
+     * nahi katega. Jaanch isi handler par hai; band
+     * hone par thread ke saath khud mar jati hai.
+     */
+    private fun scheduleIdleCheck(gen: Int, h: Handler) {
+        try {
+            h.postDelayed({
+                try {
+                    if (gen != generation || stopping) {
+                        return@postDelayed
+                    }
+                    if (ScreenVision.idleMs() >=
+                        IDLE_STOP_MS
+                    ) {
+                        stopVision(gen)
+                    } else {
+                        scheduleIdleCheck(gen, h)
+                    }
+                } catch (ignored: Throwable) {}
+            }, IDLE_CHECK_MS)
+        } catch (ignored: Throwable) {}
     }
 
     /**
@@ -547,8 +661,15 @@ class ScreenVisionService : Service() {
             val rowPadding =
                 (rowStride - pixelStride * image.width)
                     .coerceAtLeast(0)
-            val bitmapWidth = image.width +
-                if (pixelStride > 0) rowPadding / pixelStride else 0
+            // Ajnabi rowStride par padding aasmaan chhu
+            // sakti thi — vishaal bitmap OOM se process
+            // hila deta tha. Asal padding chhoti hoti
+            // hai; seema se zyada ho toh frame chhodo.
+            val padPixels =
+                if (pixelStride > 0) rowPadding / pixelStride
+                else 0
+            if (padPixels > 64) return
+            val bitmapWidth = image.width + padPixels
             val bmp = Bitmap.createBitmap(
                 bitmapWidth, image.height, Bitmap.Config.ARGB_8888
             )
@@ -733,9 +854,12 @@ class ScreenVisionService : Service() {
         private const val ACTION_STOP = "com.radhe.assistant.SCREEN_VISION_STOP"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
+        private const val IDLE_STOP_MS = 60L * 60_000L
+        private const val IDLE_CHECK_MS = 5L * 60_000L
 
         /** Consent milne ke baad JennaActivity yahi bulati hai. */
         fun start(context: Context, resultCode: Int, data: Intent) {
+            ScreenVision.markStarting()
             val intent = Intent(context, ScreenVisionService::class.java)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, data)

@@ -98,6 +98,14 @@ object ChatGptLogin {
         "openid profile email offline_access " +
             "resource.invoke $PLAN_SCOPE"
 
+    // Form ke woh khane jinki value galti-preview me
+    // kabhi nahi jani chahiye (executeJson scrub).
+    private val SECRET_FORM_FIELDS = setOf(
+        "token", "refresh_token", "access_token",
+        "id_token", "code", "code_verifier",
+        "client_secret"
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -1485,6 +1493,28 @@ object ChatGptLogin {
         maxBytes: Int
     ): JsonObject {
         currentCoroutineContext().ensureActive()
+        // Isi call ke rahasya (Authorization header +
+        // form ke token/code wale khane): server galti
+        // ke shabdon me inhe ghuma kar bhej de toh
+        // preview/network galti-sandesh me woh waisi hi
+        // nahi jayengi — kataav se PEHLE scrub, warna
+        // aadha kata rahasya jaal se bach jata tha.
+        val secrets = mutableListOf<String>()
+        try {
+            request.header("Authorization")
+                ?.removePrefix("Bearer ")?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { secrets.add(it) }
+            (request.body as? okhttp3.FormBody)?.let { form ->
+                for (i in 0 until form.size) {
+                    if (form.name(i) in SECRET_FORM_FIELDS) {
+                        form.value(i).takeIf { it.isNotBlank() }
+                            ?.let { secrets.add(it) }
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
         val call = http.newCall(request)
         val cancelHandle = currentCoroutineContext()[Job]
             ?.invokeOnCompletion { cause ->
@@ -1503,7 +1533,9 @@ object ChatGptLogin {
                 if (!response.isSuccessful) {
                     throw ModelCallException(
                         httpErrorMessage(
-                            response.code, text.take(4_000),
+                            response.code,
+                            scrubExactSecrets(text, secrets)
+                                .take(4_000),
                             response.header("Retry-After")
                         )
                     )
@@ -1525,7 +1557,9 @@ object ChatGptLogin {
             // aata hai — woh network galti nahi, rukna hai.
             currentCoroutineContext().ensureActive()
             throw ModelCallException(
-                "Network galti: " + cleanNetworkError(error)
+                "Network galti: " + scrubExactSecrets(
+                    cleanNetworkError(error), secrets
+                )
             )
         } finally {
             try {
