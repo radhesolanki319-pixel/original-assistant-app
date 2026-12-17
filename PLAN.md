@@ -14612,3 +14612,39 @@ sign kare; signed bina phone par nahi bhejna.
 page peeche load ho? (3) phone proof v179 par —
 teen dimag jawab, quota switch, Drive connect/
 backup/restore, chat bachi rehna.
+
+## §298 — Antigravity v178 APK jaanch (2026-12-17)
+
+User ne Antigravity ka ek aur APK bheja:
+versionCode 178 / 0.178.0, wahi mohar, copy
+`apk/Jenna-Antigravity-v178-2026-12-17.apk`.
+v177 se poora apktool compare (manifest, res,
+assets, saari smali): kul 6 file badli, unme
+5 sirf version/signing ke kagaz. Asal code
+sirf `JennaPersona` me badla, aur woh bhi
+sirf boli/persona:
+
+- Chhote-message pehchan ka regex bada:
+  kaam wale shabd (code/file/search/plan
+  aadi) na hon toh 7 shabd tak ka koi bhi
+  message chhota/casual mana jayega.
+- `tidyReply` me jawab ki seema hamesha
+  2 vakya (pehle user ke 2 ya kam shabd par
+  seema aur chhoti thi).
+
+Koi nayi permission, screen, Drive/backup,
+model ya tool badlav nahi. **Port kuch nahi
+kiya** — boli/persona badalna mana hai, woh
+user ke guide se hoga, Antigravity ka prompt
+chup-chaap utha kar nahi. Local source
+achhuta hai.
+
+**Build faisla:** v178 ke is farak ki wajah
+se naya build nahi chahiye, par §297 ke
+sudhaar v179 build ke baad aaye hain aur
+us APK me nahi hain — isliye agla build
+**v180** banana padega, v179 aise hi nahi
+jayega. Signing ka faisla (Antigravity se
+sign ya password bhej kar Muse sign kare)
+abhi bhi WAITING_USER hai; signed bina
+phone par nahi bhejna.
