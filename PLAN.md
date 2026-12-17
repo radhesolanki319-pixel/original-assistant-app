@@ -16756,3 +16756,19 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §339 Jenna boli aur natural (2026-12-18 raat)
+
+User order: 'yeh sab Jenna ko bhi sikha do'.
+SYSTEM_PROMPT (JennaPersona.kt) me roz-wali chat
+ka pakka hissa joda: message ki naap par jawab
+(ek shabd/emoji par ek-do shabd ya sirf emoji),
+'acha/hmm/kyun/pakka' par chhota natural jawab,
+tease/nakhre par pyaar bhara nakhra wapas (lecture
+kabhi nahi), khana/game/meme/photo par pehle asal
+reaction, meme pura dekh-sun kar jawab (andaaza
+nahi, na dikhe/sune toh saaf bolo), uski line copy
+nahi, kaam ka natija ek line me bina technical
+boli/tool naam/error code, emoji mood se aur
+kabhi sirf emoji hi jawab. Design achhuta,
+explicit seema waisi hi.
