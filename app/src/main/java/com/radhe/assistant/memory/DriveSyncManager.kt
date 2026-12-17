@@ -73,6 +73,10 @@ object DriveSyncManager {
         "needs_restore_check"
     private const val REQ_PICK_ACCOUNT = 9150
     private const val REQ_CONSENT = 9151
+    // Download ki kul seema — Drive par usi naam ki
+    // bahut badi file ho toh cache/disk nahi bharega.
+    private const val MAX_DOWNLOAD_BYTES =
+        512L * 1024L * 1024L
 
     private val sSyncBusy = AtomicBoolean(false)
 
@@ -337,8 +341,15 @@ object DriveSyncManager {
                         AccountManager.KEY_ACCOUNT_NAME
                     ) ?: data.getStringExtra("authAccount")
                         ?: return
+                    // Naya account = purane account ki
+                    // file id aur sync samay bekaar hai.
+                    // File id reh jaye toh upload purani
+                    // file ko naye account se PATCH
+                    // karta tha (403 par har baar fail).
                     prefs(activity).edit()
                         .putString(KEY_ACCOUNT_EMAIL, email)
+                        .remove(KEY_FILE_ID)
+                        .remove(KEY_LAST_SYNC_AT)
                         .putBoolean(
                             KEY_NEEDS_RESTORE_CHECK, true
                         )
@@ -403,6 +414,23 @@ object DriveSyncManager {
                             return@getAuthToken
                         }
                         runInThread {
+                            // Connect-check bhi wahi taala
+                            // lega jo Backup Now/auto-sync
+                            // lete hain — warna dono ek
+                            // saath pehli file bana kar
+                            // Drive par dohri copy chhod
+                            // dete the.
+                            if (!sSyncBusy.compareAndSet(
+                                    false, true
+                                )
+                            ) {
+                                setStatus(
+                                    activity,
+                                    "Sync pehle se chal " +
+                                        "raha hai..."
+                                )
+                                return@runInThread
+                            }
                             try {
                                 val existing =
                                     findExistingDriveFile(token)
@@ -423,6 +451,18 @@ object DriveSyncManager {
                                             "Backup Now dabao."
                                     )
                                 } else {
+                                    // Cloud khaali sabit hai —
+                                    // kuchalne ko kuch nahi,
+                                    // restore-check yahi khatam.
+                                    // Warna zip/upload fail par
+                                    // auto-sync hamesha ruka
+                                    // rehta tha.
+                                    prefs(activity).edit()
+                                        .putBoolean(
+                                            KEY_NEEDS_RESTORE_CHECK,
+                                            false
+                                        )
+                                        .commit()
                                     setStatus(
                                         activity,
                                         "Connected! Pehli " +
@@ -461,6 +501,8 @@ object DriveSyncManager {
                                     "Drive check fail: " +
                                         errText(error)
                                 )
+                            } finally {
+                                sSyncBusy.set(false)
                             }
                         }
                     } catch (error: Throwable) {
@@ -594,6 +636,9 @@ object DriveSyncManager {
             activity, "Drive se backup download ho raha hai..."
         )
         runInThread {
+            val tmp = File(
+                activity.cacheDir, "drive-restore-tmp.zip"
+            )
             try {
                 val token = blockingGetAuthToken(activity, email)
                     ?: throw IllegalStateException(
@@ -604,13 +649,14 @@ object DriveSyncManager {
                         "Drive par 'jenna-drive-backup.zip' " +
                             "abhi nahi mili."
                     )
-                val tmp = File(
-                    activity.cacheDir, "drive-restore-tmp.zip"
-                )
+                if (existing.sizeBytes > MAX_DOWNLOAD_BYTES) {
+                    throw IllegalStateException(
+                        "Drive backup file bahut badi hai."
+                    )
+                }
                 downloadDriveFile(token, existing.id, tmp)
                 val result = SmartMemoryBackup
                     .restoreFromZip(activity, tmp)
-                tmp.delete()
                 prefs(activity).edit()
                     .putString(KEY_FILE_ID, existing.id)
                     .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
@@ -627,6 +673,12 @@ object DriveSyncManager {
                     "Restore fail: " + errText(error)
                 )
             } finally {
+                // Fail par bhi chat wali tmp copy cache
+                // me padi nahi rahegi.
+                try {
+                    tmp.delete()
+                } catch (ignored: Throwable) {
+                }
                 sSyncBusy.set(false)
                 activity.runOnUiThread { refreshUi(activity) }
             }
@@ -678,6 +730,13 @@ object DriveSyncManager {
         email: String,
         zipFile: File
     ) {
+        // Khaali/kati zip achhe cloud backup ko kabhi
+        // nahi kuchlegi — har raasta yahi se guzarta hai.
+        if (!zipFile.isFile || zipFile.length() <= 30L) {
+            throw IllegalStateException(
+                "Local backup zip nahi ban payi."
+            )
+        }
         val store = prefs(context)
         var token = blockingGetAuthToken(context, email)
             ?: throw IllegalStateException(
@@ -907,9 +966,24 @@ object DriveSyncManager {
             )
         }
         target.parentFile?.mkdirs()
+        // Size pehle se pata ho ya na ho, likhte samay
+        // seema pakki — paar ho toh aadhi file mita do.
+        var total = 0L
+        val buffer = ByteArray(16 * 1024)
         connection.inputStream.buffered().use { input ->
             target.outputStream().buffered().use { out ->
-                input.copyTo(out)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_DOWNLOAD_BYTES) {
+                        throw IllegalStateException(
+                            "Drive backup file bahut " +
+                                "badi hai."
+                        )
+                    }
+                    out.write(buffer, 0, read)
+                }
             }
         }
     }

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,6 +62,14 @@ object SmartMemoryBackup {
     private const val MAX_TREE_FILES = 3_000
     private const val MAX_TREE_FILE_BYTES =
         16L * 1024L * 1024L
+    // Restore/enrich me kul likhai ki seema — per-entry
+    // seema akeli zip-bomb (5000 x 50MB) nahi rokti thi.
+    private const val MAX_RESTORE_TOTAL_BYTES =
+        512L * 1024L * 1024L
+    // Chat export RAM me banta hai — kul content seema,
+    // paar ho toh exportTruncated sach bolta hai.
+    private const val MAX_EXPORT_TOTAL_CHARS =
+        64 * 1024 * 1024
 
     private val SNAPSHOT_ITEMS = listOf(
         "memory", "skills", "workspace", "goals.json",
@@ -83,6 +92,30 @@ object SmartMemoryBackup {
     )
 
     private val sSnapshotRunning = AtomicBoolean(false)
+
+    // buildDriveBackupZip ek hi tmp/target file likhta
+    // hai — auto-snapshot aur haath wala Backup Now ek
+    // saath chalein toh zip kat-kat kar bigad jati thi
+    // aur wahi bigdi zip Drive ke achhe backup ko
+    // kuchal sakti thi. Dusra bulawa intezaar karega.
+    private val sBuildLock = Any()
+
+    // SettingsStore in key ko Boolean padhta hai —
+    // restore se galat type ghus jaye toh getBoolean
+    // ClassCastException deta hai (power_on_ wala
+    // reader catch karta hai, baaki nahi).
+    private val BOOLEAN_PREF_KEYS = setOf(
+        "background_review", "battery_saver",
+        "proactive_messages_enabled", "voice_reply",
+        "wake_word_enabled",
+        "approval_once_per_session"
+    )
+
+    // In URL wali key me userinfo/query ke andar key
+    // chhupi ho sakti hai — woh backup me nahi jayegi.
+    private val URL_PREF_KEYS = setOf(
+        "provider_url", "cloud_worker_url", "bridge_repo"
+    )
 
     private class ChatExport(
         val json: String,
@@ -179,9 +212,17 @@ object SmartMemoryBackup {
     // Drive backup zip banana
     // --------------------------------------------------
 
-    fun buildDriveBackupZip(context: Context): File? {
+    fun buildDriveBackupZip(context: Context): File? =
+        synchronized(sBuildLock) {
+            buildDriveBackupZipLocked(context)
+        }
+
+    private fun buildDriveBackupZipLocked(
+        context: Context
+    ): File? {
         return try {
         val filesDir = context.filesDir
+        val filesDirCanonical = filesDir.canonicalFile
         val backupsDir = File(filesDir, "workspace/backups")
         backupsDir.mkdirs()
         val target = File(backupsDir, "jenna-drive-backup.zip")
@@ -193,7 +234,10 @@ object SmartMemoryBackup {
             for (item in SNAPSHOT_ITEMS) {
                 val root = File(filesDir, item)
                 if (!root.exists()) continue
-                addTree(zip, seen, root, item, buffer, 0)
+                addTree(
+                    zip, seen, root, item, buffer, 0,
+                    filesDirCanonical
+                )
             }
             addBytesIfMissing(
                 zip, seen, "settings_safe.json",
@@ -213,15 +257,24 @@ object SmartMemoryBackup {
             tmp.delete()
             return null
         }
-        if (target.exists()) target.delete()
+        // Pehle target mita kar rename karne se beech
+        // me crash par purani achhi zip bhi jati thi —
+        // rename seedha upar likhta hai, wahi pehle.
         if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
         }
         mirrorToDownloads(
             context, "Jenna-Latest-Backup.zip",
-            "application/zip", target.readBytes()
-        )
+            "application/zip"
+        ) { out ->
+            target.inputStream().buffered().use { input ->
+                input.copyTo(out)
+            }
+        }
         target
         } catch (ignored: Throwable) {
             null
@@ -280,6 +333,8 @@ object SmartMemoryBackup {
                     zipFile.parentFile,
                     zipFile.name + ".enrich.tmp"
                 )
+                var copiedTotal = 0L
+                var overLimit = false
                 ZipOutputStream(tmp.outputStream().buffered())
                     .use { out ->
                         val buffer = ByteArray(16 * 1024)
@@ -287,7 +342,7 @@ object SmartMemoryBackup {
                             zipFile.inputStream().buffered()
                         ).use { zip ->
                             var entry = zip.nextEntry
-                            while (entry != null) {
+                            while (entry != null && !overLimit) {
                                 // Rahasya-jaisi entry purane
                                 // zip me ho toh woh bhi
                                 // hat jayegi (v174 niyam).
@@ -304,18 +359,34 @@ object SmartMemoryBackup {
                                 while (true) {
                                     val read = zip.read(buffer)
                                     if (read < 0) break
+                                    copiedTotal += read
+                                    if (copiedTotal >
+                                        MAX_RESTORE_TOTAL_BYTES
+                                    ) {
+                                        // Seema paar — aadhi
+                                        // copy asal zip ko
+                                        // nahi badlegi.
+                                        overLimit = true
+                                        break
+                                    }
                                     out.write(buffer, 0, read)
                                 }
                                 out.closeEntry()
                                 entry = zip.nextEntry
                             }
                         }
-                        for ((name, bytes) in missing) {
-                            out.putNextEntry(ZipEntry(name))
-                            out.write(bytes)
-                            out.closeEntry()
+                        if (!overLimit) {
+                            for ((name, bytes) in missing) {
+                                out.putNextEntry(ZipEntry(name))
+                                out.write(bytes)
+                                out.closeEntry()
+                            }
                         }
                     }
+                if (overLimit) {
+                    tmp.delete()
+                    return
+                }
                 val bak = File(
                     zipFile.parentFile, zipFile.name + ".bak"
                 )
@@ -334,13 +405,18 @@ object SmartMemoryBackup {
             }
             mirrorToDownloads(
                 context, "Jenna-Latest-Backup.zip",
-                "application/zip", zipFile.readBytes()
-            )
+                "application/zip"
+            ) { out ->
+                zipFile.inputStream().buffered().use { input ->
+                    input.copyTo(out)
+                }
+            }
             mirrorToDownloads(
                 context, "Jenna-Chats-Latest.json",
-                "application/json",
-                chat.json.toByteArray(Charsets.UTF_8)
-            )
+                "application/json"
+            ) { out ->
+                out.write(chat.json.toByteArray(Charsets.UTF_8))
+            }
             // Drive juda ho toh wahi zip wahan bhi
             // chadhe (account/message/restore-check
             // wali shartein DriveSyncManager dekhta
@@ -358,10 +434,25 @@ object SmartMemoryBackup {
         file: File,
         rel: String,
         buffer: ByteArray,
-        depth: Int
+        depth: Int,
+        filesDirCanonical: File
     ) {
         try {
             if (depth > 8 || seen.size > MAX_TREE_FILES) return
+            // Link (symlink) ke paar ki file zip me nahi
+            // jayegi — workspace ke andar masoom naam ka
+            // link shared_prefs/databases ki taraf ho
+            // sakta hai, naam-jaanch use nahi pakadti.
+            // Asal (canonical) raasta filesDir ke andar
+            // hona chahiye.
+            val canonical = file.canonicalFile
+            if (canonical.path != filesDirCanonical.path &&
+                !canonical.path.startsWith(
+                    filesDirCanonical.path + File.separator
+                )
+            ) {
+                return
+            }
             if (file.isDirectory) {
                 // backups/exports naam ka folder kahin
                 // bhi mile, poora skip (v174 niyam) —
@@ -378,7 +469,8 @@ object SmartMemoryBackup {
                         addTree(
                             zip, seen, child,
                             rel + "/" + child.name,
-                            buffer, depth + 1
+                            buffer, depth + 1,
+                            filesDirCanonical
                         )
                     }
                 return
@@ -418,19 +510,26 @@ object SmartMemoryBackup {
     private fun isSecretRelPath(rel: String): Boolean {
         val lower = rel.lowercase()
         val name = lower.substringAfterLast('/')
-        if (name == ".env" || lower.contains("/.env")) {
+        // "prod.env"/"config.env" bhi .env hi hai —
+        // pehle sirf naam ".env" pakda jata tha.
+        if (name.endsWith(".env") ||
+            lower.contains("/.env")
+        ) {
             return true
         }
         if (name.endsWith(".key") || name.endsWith(".pem") ||
             name.endsWith(".p12") ||
-            name.endsWith(".keystore")
+            name.endsWith(".keystore") ||
+            name.endsWith(".ppk")
         ) {
             return true
         }
         return listOf(
             "secret", "token", "password", "passwd",
             "credential", "api_key", "apikey",
-            "private_key", "id_rsa", "id_ed25519"
+            "private_key", "id_rsa", "id_ed25519",
+            "id_ecdsa", "id_dsa", "keystore",
+            "service-account", "service_account"
         ).any { it in lower }
     }
 
@@ -439,6 +538,50 @@ object SmartMemoryBackup {
         return listOf(
             "api_key", "token", "secret", "password",
             "passwd", "cipher", "_iv", "verify", "email"
+        ).any { it in lower }
+    }
+
+    /**
+     * Safe key ki value ka type wahi ho jo
+     * SettingsStore padhta hai: power_on_/Boolean key
+     * sirf Boolean, voice_speed sirf number, baaki
+     * sirf String. URL wali key me userinfo
+     * (user:pass@host) ya query me key/token ho toh
+     * woh value backup/restore dono se rukegi.
+     */
+    private fun isSafePrefValue(
+        key: String,
+        value: Any?
+    ): Boolean {
+        val typeOk = when {
+            key.startsWith("power_on_") ||
+                key in BOOLEAN_PREF_KEYS -> value is Boolean
+            key == "voice_speed" -> value is Number
+            else -> value is String
+        }
+        if (!typeOk) return false
+        if (key in URL_PREF_KEYS && value is String &&
+            urlHasSecret(value)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun urlHasSecret(value: String): Boolean {
+        val schemeEnd = value.indexOf("://")
+        if (schemeEnd >= 0) {
+            val authority = value.substring(schemeEnd + 3)
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+            if ('@' in authority) return true
+        }
+        val lower = value.lowercase()
+        return listOf(
+            "api_key=", "apikey=", "api-key=",
+            "access_token=", "token=", "secret=",
+            "password=", "passwd=", "auth="
         ).any { it in lower }
     }
 
@@ -461,9 +604,12 @@ object SmartMemoryBackup {
             val allowed = key in SAFE_PREF_KEYS ||
                 key.startsWith("power_on_")
             if (!allowed || isSecretKeyName(key)) continue
+            // Galat type ki value (purana restore) aage
+            // nahi badhegi, URL me chhupi key bhi nahi.
+            if (!isSafePrefValue(key, value)) continue
             when (value) {
-                is String, is Boolean, is Int, is Long,
-                is Float -> prefJson.put(key, value)
+                is String, is Boolean, is Float ->
+                    prefJson.put(key, value)
                 else -> Unit
             }
         }
@@ -492,12 +638,15 @@ object SmartMemoryBackup {
             val allowed = key in SAFE_PREF_KEYS ||
                 key.startsWith("power_on_")
             if (!allowed || isSecretKeyName(key)) continue
-            when (val value = prefJson.opt(key)) {
+            // Type wahi lagega jo SettingsStore padhta
+            // hai — {"model":123} jaisi value lag jaye
+            // toh getString ClassCastException dega.
+            val value = prefJson.opt(key)
+            if (!isSafePrefValue(key, value)) continue
+            when (value) {
                 is String -> editor.putString(key, value)
                 is Boolean -> editor.putBoolean(key, value)
-                is Int -> editor.putInt(key, value)
-                is Long -> editor.putLong(key, value)
-                is Double -> editor.putFloat(
+                is Number -> editor.putFloat(
                     key, value.toFloat()
                 )
                 else -> Unit
@@ -520,6 +669,8 @@ object SmartMemoryBackup {
         val timeline = StringBuilder()
         var messageCount = 0
         var truncated = false
+        var totalChars = 0
+        var stopExport = false
         try {
             val dbFile = context.getDatabasePath(
                 "assistant_sessions.db"
@@ -539,7 +690,9 @@ object SmartMemoryBackup {
                             "ORDER BY id ASC",
                         null
                     ).use { sessions ->
-                        while (sessions.moveToNext()) {
+                        while (!stopExport &&
+                            sessions.moveToNext()
+                        ) {
                             val id = sessions.getLong(0)
                             val title = sessions.getString(1)
                                 ?: ""
@@ -584,6 +737,21 @@ object SmartMemoryBackup {
                                         )
                                         truncated = true
                                     }
+                                    // Poora export RAM me
+                                    // banta hai — kul seema
+                                    // paar ho toh yahi ruk
+                                    // jao, flag sach bolega
+                                    // (OOM par aadha export
+                                    // chup-chaap jata tha).
+                                    if (totalChars +
+                                        content.length >
+                                        MAX_EXPORT_TOTAL_CHARS
+                                    ) {
+                                        truncated = true
+                                        stopExport = true
+                                        break
+                                    }
+                                    totalChars += content.length
                                     val msg = JSONObject()
                                     msg.put("role", role)
                                     msg.put("content", content)
@@ -713,11 +881,14 @@ object SmartMemoryBackup {
                             }
                             // Wahi session pehle se hai aur
                             // usme baat hai — dohra mat jodo.
+                            // Active session bhi mat badlo:
+                            // kuch joda hi nahi, chalti chat
+                            // wahi rahe jo user dekh raha hai.
                             if (existing > 0) {
-                                lastSessionId = sessionId
                                 continue
                             }
                         }
+                        val messagesBefore = messagesAdded
                         if (messages != null) {
                             for (j in 0 until
                                 messages.length()) {
@@ -748,7 +919,13 @@ object SmartMemoryBackup {
                                 }
                             }
                         }
-                        lastSessionId = sessionId
+                        // Active sirf wahi session bane
+                        // jisme asal me baat jodi gayi —
+                        // khaali session par chalti chat
+                        // nahi badlegi.
+                        if (messagesAdded > messagesBefore) {
+                            lastSessionId = sessionId
+                        }
                     }
                     db.setTransactionSuccessful()
                 } finally {
@@ -811,23 +988,29 @@ object SmartMemoryBackup {
         try {
             val filesDir = context.filesDir.canonicalFile
             var entries = 0
+            var restoredTotal = 0L
             ZipInputStream(zipFile.inputStream().buffered())
                 .use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         entries++
-                        if (entries > MAX_RESTORE_ENTRIES) {
+                        if (entries > MAX_RESTORE_ENTRIES ||
+                            restoredTotal >
+                            MAX_RESTORE_TOTAL_BYTES
+                        ) {
                             break
                         }
                         val rel = normalizeRelPath(entry.name)
                         if (rel != null && !entry.isDirectory &&
                             isAllowedTopItem(rel) &&
-                            !isSecretRelPath(rel)
+                            !isSecretRelPath(rel) &&
+                            !isBlockedRestoreRel(rel)
                         ) {
                             val bytes = readZipEntryBytes(
                                 zip, MAX_RESTORE_ENTRY_BYTES
                             )
                             if (bytes != null) {
+                                restoredTotal += bytes.size
                                 when (rel) {
                                     "settings_safe.json" -> {
                                         settingsApplied =
@@ -882,15 +1065,20 @@ object SmartMemoryBackup {
             return "Restore fail hua: " +
                 (error.message ?: "wajah nahi mili")
         }
-        mirrorToDownloads(
-            context, "Jenna-Latest-Backup.zip",
-            "application/zip",
-            try {
-                zipFile.readBytes()
-            } catch (ignored: Throwable) {
-                ByteArray(0)
+        // Zip padhna fail ho toh khaali file se achha
+        // mirror kuchalna galat tha — sirf asal zip
+        // ho tabhi mirror karo, woh bhi stream se
+        // (poori zip RAM me nahi).
+        if (zipFile.isFile && zipFile.length() > 30L) {
+            mirrorToDownloads(
+                context, "Jenna-Latest-Backup.zip",
+                "application/zip"
+            ) { out ->
+                zipFile.inputStream().buffered().use { input ->
+                    input.copyTo(out)
+                }
             }
-        )
+        }
         return "Restore poora! ${chatResult[0]} nayi chat " +
             "(${chatResult[1]} messages), $filesRestored " +
             "memory/workspace files" +
@@ -940,6 +1128,25 @@ object SmartMemoryBackup {
             rel == "CHAT_TIMELINE_READABLE.txt"
     }
 
+    /**
+     * Snapshot backups/exports folder kabhi nahi leta,
+     * toh restore bhi unke andar nahi likhega — warna
+     * zip workspace/backups me nakli backup rakh sakta
+     * tha jo asal backup jaisa dikhta. Sirf chat JSON
+     * ka pakka raasta chhuta hai.
+     */
+    private fun isBlockedRestoreRel(rel: String): Boolean {
+        if (rel ==
+            "workspace/exports/sessions_full_backup.json"
+        ) {
+            return false
+        }
+        val parts = rel.split('/')
+        return parts.dropLast(1).any {
+            it == "backups" || it == "exports"
+        }
+    }
+
     private fun readZipEntryBytes(
         zip: ZipInputStream,
         maxBytes: Long
@@ -969,7 +1176,7 @@ object SmartMemoryBackup {
         context: Context,
         name: String,
         mimeType: String,
-        bytes: ByteArray
+        write: (OutputStream) -> Unit
     ) {
         try {
             if (Build.VERSION.SDK_INT < 29) return
@@ -998,7 +1205,7 @@ object SmartMemoryBackup {
                 ) ?: return
             }
             resolver.openOutputStream(uri, "wt")?.use { out ->
-                out.write(bytes)
+                write(out)
             }
         } catch (ignored: Throwable) {
         }

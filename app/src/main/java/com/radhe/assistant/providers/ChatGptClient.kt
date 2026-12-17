@@ -151,8 +151,22 @@ class ChatGptClient(
                 gate.finish()
                 return@withContext result
             } catch (error: ModelCallException) {
-                val is401 =
-                    "HTTP 401" in (error.message ?: "")
+                // Sirf asal HTTP 401 wali galti: pehle
+                // poore sandesh me "HTTP 401" shabd
+                // khoja jata tha, isliye beech-stream
+                // quota/server galti ke shabdon me woh
+                // akshar aa jaye toh woh bhi 401 maan
+                // kar dobara call jaati thi aur aakhir
+                // me wajah "login purana" bankar quota
+                // pehchan (fallback) kho deti thi.
+                // httpErrorMessage ka pakka aakar yahi
+                // hai; khaali-body wala roop neeche hai.
+                val message = error.message ?: ""
+                val is401 = message.startsWith(
+                    "Server galti HTTP 401:"
+                ) || message.startsWith(
+                    "Server ne khaali jawab diya (HTTP 401)"
+                )
                 if (!is401) throw error
                 if (attempt == 0 && !gate.forwarded) {
                     attempt++
@@ -201,9 +215,17 @@ class ChatGptClient(
                     val preview = try {
                         BoundedRead.text(responseBody, 8_192)
                             .take(4_000)
+                    } catch (error: CancellationException) {
+                        throw error
                     } catch (ignored: Throwable) {
                         ""
                     }
+                    // Preview padhte samay rukna (cancel)
+                    // aaya ho toh HTTP galti use nahi
+                    // chhupayegi — warna ruka turn galti
+                    // bankar fallback/dobara koshish me
+                    // ghus jata tha.
+                    currentCoroutineContext().ensureActive()
                     throw ModelCallException(
                         httpErrorMessage(
                             response.code, preview,
@@ -362,7 +384,26 @@ class ChatGptClient(
                         if (type == "response.output_item.done" &&
                             finishedItems.size < MAX_FINISHED_ITEMS
                         ) {
-                            finishedItems.add(item)
+                            // Wahi item (ek hi id) dobara
+                            // done aaye toh ek hi rakho —
+                            // terminal output khaali ho toh
+                            // yahi suchi maang banti hai,
+                            // dohra item dohra tool kaam
+                            // chala deta tha. Id na ho toh
+                            // pehchan nahi, waisa hi rakho
+                            // (alag call ek jaise call_id
+                            // par bhi asal ho sakte hain).
+                            val itemId = item["id"]
+                                .primitiveContent()
+                                ?.takeIf { it.isNotBlank() }
+                            if (itemId == null ||
+                                finishedItems.none {
+                                    it["id"].primitiveContent() ==
+                                        itemId
+                                }
+                            ) {
+                                finishedItems.add(item)
+                            }
                         }
                         if (item["type"].primitiveContent() ==
                             "function_call"
@@ -472,17 +513,36 @@ class ChatGptClient(
                             .orEmpty()
                     val output = terminalItems
                         .ifEmpty { finishedItems }
+                    // Dohra reasoning item (ek hi id ya
+                    // ek hi encrypted hissa) replay me
+                    // dobara nahi jayega — server dohre
+                    // item par 400 de sakta hai aur poora
+                    // agla round wahi atak jata tha.
                     val reasoningItems = output.filter { item ->
                         item["type"].primitiveContent() ==
                             "reasoning" &&
                             !item["encrypted_content"]
                                 .primitiveContent()
                                 .isNullOrBlank()
+                    }.distinctBy { item ->
+                        item["id"].primitiveContent()
+                            ?.takeIf { it.isNotBlank() }
+                            ?: item["encrypted_content"]
+                                .primitiveContent().orEmpty()
                     }
-                    // Text tukdo me aaya hi na ho aur
-                    // terminal message me poora ho toh
-                    // wahi jawab hai, khaali bulbula nahi.
-                    if (text.isEmpty()) {
+                    // Dikhne wala text tukdo me aaya hi
+                    // na ho (sirf mood tag/soch aayi ho)
+                    // aur terminal message me poora jawab
+                    // ho toh wahi jawab hai — pehle sirf
+                    // bilkul khaali text par terminal
+                    // padha jata tha, isliye mood-tag ke
+                    // baad terminal me aaya asal jawab
+                    // kho kar "koi jawab nahi aaya"
+                    // ban jata tha. Dohra hissa sirf
+                    // adrishya tag ka hoga, woh saaf ho
+                    // jata hai; dikha text ho toh terminal
+                    // dobara nahi judta (dohra jawab nahi).
+                    if (!hasVisibleText(text)) {
                         val terminalText = output
                             .filter { item ->
                                 item["type"]
@@ -505,6 +565,13 @@ class ChatGptClient(
                                     .primitiveContent().orEmpty()
                             }
                         if (terminalText.isNotEmpty()) {
+                            // Jama hissa adrishya hi tha;
+                            // terminal jawab uski jagah
+                            // lega, warna adhura <think>
+                            // uske peeche jud kar asal
+                            // jawab ko bhi soch me nigal
+                            // leta tha.
+                            text.setLength(0)
                             text.append(terminalText)
                             onDelta(terminalText)
                         }

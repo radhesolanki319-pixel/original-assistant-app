@@ -14545,3 +14545,70 @@ main agent ke paas nahi hai, isliye signed APK
 tabhi jayega jab woh kadam pura ho. Phone proof
 baki: teen dimag jawab, quota par kataar switch,
 Drive connect/backup/restore, chat bachi rehna.
+
+## 297. ChatGPT + Drive-sync naye code ka audit (2026-12-17 11:03 run)
+
+v179 taiyaar hai, signing ka faisla user ke paas
+hai; yeh fix push/APK nahi, commit local, agle
+build (180+) ke saath jayenge. Design/persona/
+boli nahi badla (ek naya Drive error text maujooda
+boli me: "Drive backup file bahut badi hai.").
+Do agent ne §291 ChatGPT aur §292 Drive-sync ke
+naye code ka audit karke pakke bug theek kiye.
+
+- **ChatGPT login/client:** refresh-token ghumne
+  par purana snapshot mara token phir bhejta tha
+  (invalid_grant, jhootha login-purana, parivaar
+  band ka khatra) — yaad-me vansh-soochi se purana
+  naam naye par sulajhta hai, logout ke baad kadi
+  wapas nahi. Mara token sahi cache nahi udata.
+  Logout race (peedhi CAS se pehle), loopback
+  kachra judav login nahi marega, slow-drip
+  deadline har akshar par. Plan marker fallback
+  ko dikhega (chatgpt-login-plan). Phir-login par
+  model suchi atke toh stored model bachega.
+  Mara-login pehchan sirf token call par (HTTP
+  400 samet). ID token: azp/crit/typ/iat jaanch.
+  expires_in sakhti hati. JWKS jaanch OkHttp
+  HttpUrl se. Client: 401 pehchan pakka aakar,
+  cancel HTTP galti me nahi chhupta, terminal
+  jawab kho nahi hota, dohra tool/reasoning
+  dedupe. Token leak jaanch saaf.
+- **Drive sync/smart backup:** zip banane par
+  taala (auto + haath wala ek saath zip bigaad
+  kar cloud kuchal sakte the). Symlink paar
+  secret leak band (canonical raasta filesDir
+  ke andar). Restore type-poisoning crash band
+  (safe settings type jaanch), URL me chhupi key
+  backup se bahar, prod.env jaisi file bhi ruki.
+  Zip-bomb kul 512MB cap, restore nakli backup
+  nahi rakh sakta, chalti chat bina wajah nahi
+  badalti, chat export OOM cap, mirror stream
+  copy + khaali mirror se achha backup nahi
+  kuchalta, purani zip rename se pehle nahi
+  mitti. Account badalne par purana file id
+  mita, connect race se dohri Drive copy band,
+  cloud khaali ho toh auto-sync hamesha atka
+  nahi rahega, download 512MB cap, khaali zip
+  cloud nahi kuchalegi, restore tmp saaf.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1108 classes,
+sirf purani warnings (main agent ne poora tree
+compile karke sabit kiya). git diff --check saaf.
+Bache audit point: ChatGPT subject jaanch wiring
+(snapshot+factory+client, 3 jagah bahar), refresh
+id_token network-fail faisla, chatgpt-namespace
+marker, rotation callback safalta, logout par
+server revocation; Drive dohri copy purani
+mitana, trashed file PATCH, 403 quota, token
+revoke par consent raasta, restore rollback.
+**WAITING_USER:** (1) v179 signing faisla —
+Antigravity se sign ya password bhej kar Muse
+sign kare; signed bina phone par nahi bhejna.
+(2) browser peeche ho toh screen saamne aaye ya
+page peeche load ho? (3) phone proof v179 par —
+teen dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna.
