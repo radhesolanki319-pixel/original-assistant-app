@@ -21,7 +21,8 @@ object SecretGuard {
         // aur aam baat yaad me ruk jati thi. api_token
         // jaisa roop ab bhi pakda jayega (_ akshar nahi).
         if (Regex(
-                "(?<![a-z])(?:otp|secret|token|cvv)(?![a-z])"
+                "(?<![a-z])(?:otp|secret|token|cvv|pin|" +
+                    "passcode|passwd)(?![a-z])"
             ).containsMatchIn(lower)
         ) {
             return true
@@ -75,6 +76,43 @@ object SecretGuard {
      */
     fun scrub(text: String): String {
         var s = text
+        // PEM private key ka poora hissa: naam-wala jaal
+        // "PRIVATE KEY-----" par rukta tha aur base64
+        // body waisi ki waisi bach jati thi. Band wala
+        // nishan kata ho toh ant tak saaf.
+        s = s.replace(
+            Regex(
+                "(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----" +
+                    ".*?(?:-----END [A-Z ]*PRIVATE KEY-----|\\z)"
+            ), "***"
+        )
+        // Cookie header ka mulya (session=...; ...) —
+        // naam-wala jaal use pakadta hi nahi tha.
+        s = s.replace(
+            Regex("(?i)(cookie\\s*[:=]\\s*)[^\\r\\n]*=[^\\r\\n]*"),
+            "$1***"
+        )
+        // Quote me band mulya me jagah ho sakti hai
+        // ("password": "correct horse") — aam jaal
+        // pehle shabd par ruk kar baaki chhod deta tha.
+        s = s.replace(
+            Regex(
+                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                    "access[_-]?token|token|secret|password|" +
+                    "passwd|passcode|otp|pin|authorization|" +
+                    "x-api-key|x-goog-api-key)" +
+                    "[\"']?\\s*[:=]\\s*\")[^\"]*(\")"
+            ), "$1***$2"
+        )
+        s = s.replace(
+            Regex(
+                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                    "access[_-]?token|token|secret|password|" +
+                    "passwd|passcode|otp|pin|authorization|" +
+                    "x-api-key|x-goog-api-key)" +
+                    "[\"']?\\s*[:=]\\s*')[^']*(')"
+            ), "$1***$2"
+        )
         // Bearer mulya me base64 ke +/= bhi hote hain —
         // pehle woh wahi ruk jata tha aur baaki hissa
         // rahasya bankar bach jata tha.
@@ -156,9 +194,13 @@ object SecretClean {
     fun clean(value: String): String {
         var result = value.trim()
         // Chipkaya hua "Bearer xxx" roop.
-        if (result.startsWith("bearer ", ignoreCase = true)) {
-            result = result.substring(7).trim()
-        }
+        // "Bearer\t..." / "Bearer: ..." roop bhi: pehle
+        // sirf ek-jagah wala roop kat-ta tha, baaki me
+        // neeche ki jagah-safai "Bearer" ko key se
+        // chipka deti thi aur asal key bigad jati thi.
+        result = result.replace(
+            Regex("(?i)^bearer[\\s:]+"), ""
+        ).trim()
         // Aas-paas ke quote/backtick (ek ya dohre).
         while (result.length >= 2 &&
             ((result.first() == '"' && result.last() == '"') ||

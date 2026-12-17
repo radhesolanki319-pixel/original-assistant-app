@@ -104,7 +104,7 @@ object BoundedRead {
      * Buffered stream do, warna byte-byte padhai dheemi hogi.
      */
     fun line(input: InputStream, maxBytes: Int): String? {
-        val limit = maxBytes.coerceAtLeast(1)
+        val limit = maxBytes.coerceIn(1, Int.MAX_VALUE - 1)
         val out = ByteArrayOutputStream(minOf(limit, 8192))
         // Kachche byte bhi gino: pehle '\r' seema me
         // gin ta hi nahi tha — server sirf '\r' bheje
@@ -142,7 +142,9 @@ object BoundedRead {
             val want = minOf(buffer.size, limit - out.size())
             val read = input.read(buffer, 0, want)
             if (read < 0) break
-            if (read == 0) continue
+            // Contract todne wala stream 0 deta rahe toh
+            // chakkar hamesha phansa rehta tha.
+            if (read == 0) break
             out.write(buffer, 0, read)
         }
         return String(out.toByteArray(), StandardCharsets.UTF_8)
@@ -163,7 +165,9 @@ object BoundedRead {
             val want = minOf(buffer.size, limit - out.size())
             val read = input.read(buffer, 0, want)
             if (read < 0) break
-            if (read == 0) continue
+            // Contract todne wala stream 0 deta rahe toh
+            // chakkar hamesha phansa rehta tha.
+            if (read == 0) break
             out.write(buffer, 0, read)
         }
         return out.toByteArray()
@@ -213,7 +217,9 @@ object BoundedRead {
         while (done < limit) {
             val read = input.read(buffer, 0, minOf(buffer.size, limit - done))
             if (read < 0) break
-            if (read == 0) continue
+            // Contract todne wala stream 0 deta rahe toh
+            // chakkar hamesha phansa rehta tha.
+            if (read == 0) break
             done += read
         }
     }

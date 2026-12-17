@@ -271,7 +271,11 @@ class ScreenVisionService : Service() {
                 // User ne system se band kiya — saaf band karo.
                 // Purani projection ka onStop nayi shuruaat
                 // ko na mare.
-                if (myGeneration == generation) stopVision()
+                // Pehchan jaanch aur band ek hi taale me
+                // (stopVision ke andar) — beech me nayi
+                // shuruaat aa jaye toh purana onStop use
+                // band nahi karega.
+                stopVision(myGeneration)
             }
 
             // Android 14+: pakde hue hisse ka aakar badla
@@ -284,12 +288,9 @@ class ScreenVisionService : Service() {
                 width: Int, height: Int
             ) {
                 try {
-                    if (width >= 64 && height >= 64) {
-                        contentCallbackSeen = true
-                    }
                     resizeCapture(
                         width, height, captureDensity,
-                        myGeneration
+                        myGeneration, fromContent = true
                     )
                 } catch (ignored: Throwable) {}
             }
@@ -315,7 +316,9 @@ class ScreenVisionService : Service() {
         // ruki screen par dusra frame aata hi nahi,
         // vision chalu par photo kabhi nahi milti thi.
         // VD na bane toh catch stopVision saaf karega.
-        visionSession = ScreenVision.started { stopVision() }
+        visionSession = ScreenVision.started {
+            stopVision(myGeneration)
+        }
         virtualDisplay = proj.createVirtualDisplay(
             "JennaScreenVision",
             width, height, density,
@@ -373,7 +376,8 @@ class ScreenVisionService : Service() {
      * turant baad naya frame banta hai.
      */
     private fun resizeCapture(
-        width: Int, height: Int, density: Int, gen: Int
+        width: Int, height: Int, density: Int, gen: Int,
+        fromContent: Boolean = false
     ) {
         // Chhoti khidki (floating/ek-app capture) bhi
         // asal aakar hai; 320 se chhoti par purana
@@ -381,6 +385,13 @@ class ScreenVisionService : Service() {
         if (width < 64 || height < 64) return
         synchronized(this) {
             if (stopping || gen != generation) return
+            // Purani projection ka callback nayi shuruaat
+            // ka jhanda nahi lagayega — pehle woh jaanch
+            // se pehle lag jata tha aur display-listener
+            // wala ghumav hamesha chup ho jata tha.
+            if (fromContent && width >= 64 && height >= 64) {
+                contentCallbackSeen = true
+            }
             val display = virtualDisplay ?: run {
                 pendingResizeWidth = width
                 pendingResizeHeight = height
@@ -610,8 +621,13 @@ class ScreenVisionService : Service() {
         thread = null
     }
 
-    private fun stopVision() {
+    private fun stopVision(expectedGeneration: Int? = null) {
         synchronized(this) {
+            if (expectedGeneration != null &&
+                expectedGeneration != generation
+            ) {
+                return
+            }
             if (stopping) return
             stopping = true
             generation++

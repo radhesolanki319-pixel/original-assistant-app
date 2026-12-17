@@ -42,7 +42,11 @@ object UsageRecorder {
             if (prompt <= 0 && completion <= 0) return
             UsageStore.add(
                 context,
-                BoundedRead.takeSafe(model.ifBlank { "unknown" }, 80),
+                BoundedRead.takeSafe(
+                    SecretGuard.scrub(
+                        model.ifBlank { "unknown" }
+                    ), 80
+                ),
                 prompt.coerceAtLeast(0),
                 completion.coerceAtLeast(0)
             )
@@ -262,7 +266,7 @@ object UsageStore {
                     // pehle 100 ki hi banti hai.
                     if (models.size < MAX_MODELS_PER_DAY) {
                         models.add(
-                            "${BoundedRead.takeSafe(PromptFence.strip(model), 80)}: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
+                            "${BoundedRead.takeSafe(PromptFence.strip(SecretGuard.scrub(model)), 80)}: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
                                 "${entry.optLong("prompt").coerceAtLeast(0L)} bheje + " +
                                 "${entry.optLong("completion").coerceAtLeast(0L)} aaye token"
                         )

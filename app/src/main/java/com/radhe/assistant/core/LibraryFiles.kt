@@ -74,7 +74,10 @@ object LibraryFiles {
      * se khul jata tha.
      */
     fun resolve(context: Context, path: String?): File? {
-        val clean = path?.trim()?.trimStart('/').orEmpty()
+        // Raasta jaisa suchi me hai waisa hi: trim
+        // karne se aage-peeche jagah wali file dusri
+        // file khol deti thi (ya khulti hi nahi thi).
+        val clean = path?.trimStart('/').orEmpty()
         if (clean.isEmpty()) return null
         val segments = clean.split('/').filter {
             it.isNotEmpty() && it != "."
@@ -816,7 +819,7 @@ object LibraryFiles {
      * raasta (settings/key/token) hamesha khaali.
      */
     fun systemText(context: Context, path: String?): String {
-        val clean = path?.trim()?.trimStart('/').orEmpty()
+        val clean = path?.trimStart('/').orEmpty()
         val allowed = SYSTEM_FIXED.any { it.path == clean } ||
             Regex("skills/[^/]+/SKILL\\.md").matches(clean)
         if (!allowed) return ""

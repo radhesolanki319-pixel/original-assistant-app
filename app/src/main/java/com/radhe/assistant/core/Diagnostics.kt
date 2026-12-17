@@ -155,6 +155,12 @@ object Diagnostics {
     internal fun safeUrlForReport(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return "(set nahi)"
+        // Raaste me chipka token (host/path/<key>) bhi
+        // report me nahi jayega — scrub aakhri jaal hai.
+        return SecretGuard.scrub(safeUrlInner(trimmed))
+    }
+
+    private fun safeUrlInner(trimmed: String): String {
         return try {
             val uri = java.net.URI(trimmed)
             val host = uri.host
@@ -166,7 +172,9 @@ object Diagnostics {
                     append(uri.scheme ?: "https")
                     append("://")
                     append(host)
-                    if (uri.port > 0) append(":").append(uri.port)
+                    if (uri.port in 1..65535) {
+                        append(":").append(uri.port)
+                    }
                     append(uri.path.orEmpty())
                 }
             }

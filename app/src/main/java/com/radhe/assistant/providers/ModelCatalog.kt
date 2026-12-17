@@ -146,8 +146,11 @@ object ModelCatalog {
                                 "Server ne ${response.code} " +
                                     "diya: " +
                                     PromptFence.strip(
-                                        CrashRecorder.cleanMessage(
-                                            text.take(200)
+                                        scrubBareProviderKeys(
+                                            CrashRecorder
+                                                .cleanMessage(
+                                                    text.take(200)
+                                                )
                                         )
                                     )
                             )
@@ -249,8 +252,11 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
             throw error
         } catch (error: Throwable) {
             return "Model suchi nahi aayi: " +
-                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                    .ifBlank { error.javaClass.simpleName }
+                PromptFence.strip(
+                    scrubBareProviderKeys(
+                        CrashRecorder.cleanMessage(error.message)
+                    )
+                ).ifBlank { error.javaClass.simpleName }
         }
         if (models.isEmpty()) return "Server ne koi model nahi bataya."
         val head = "Server par ${models.size} model hain. " +

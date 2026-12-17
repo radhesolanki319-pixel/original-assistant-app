@@ -46,6 +46,12 @@ class AssistantService : Service() {
     @Volatile
     private var foregroundFailed = false
 
+    // onCreate wala peeche-thread service marne ke
+    // baad darwaze na uthaye — band service ke peeche
+    // gateway/wake chalte rehna galat haalat thi.
+    @Volatile
+    private var serviceAlive = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -117,9 +123,11 @@ class AssistantService : Service() {
             try { stopSelf() } catch (ignored: Throwable) {}
             return
         }
+        serviceAlive = true
         // Phase 4: gateway server + cron phir-lagana peeche ke
         // thread par — startup halka rehta hai, agent ab bhi lazy.
         Thread {
+            if (!serviceAlive) return@Thread
             try {
                 GatewayServer.start(this)
             } catch (ignored: Throwable) {
@@ -139,7 +147,7 @@ class AssistantService : Service() {
             try {
                 CronScheduler.scheduleAll(this)
                 lastCronScheduleAllAt.set(
-                    System.currentTimeMillis()
+                    android.os.SystemClock.elapsedRealtime()
                 )
             } catch (ignored: Throwable) {
             }
@@ -154,13 +162,23 @@ class AssistantService : Service() {
                 ProactiveMessages.schedule(this)
             } catch (ignored: Throwable) {
             }
+            if (!serviceAlive) return@Thread
             try {
                 // Wake word default band hai; chalu+anumati ho
                 // tabhi sunna shuru hoga (main thread par).
                 WakeWordEngine.refresh(this)
             } catch (ignored: Throwable) {
             }
-        }.apply { isDaemon = true; start() }
+        }.apply {
+            isDaemon = true
+            try {
+                start()
+            } catch (ignored: Throwable) {
+                // Thread na uthe toh service phir bhi
+                // foreground rahe; watchdog darwaze
+                // uthane ki koshish karega.
+            }
+        }
         startWatchdog()
     }
 
@@ -300,6 +318,7 @@ class AssistantService : Service() {
     }
 
     override fun onDestroy() {
+        serviceAlive = false
         synchronized(this) {
             watchdogAlive = false
             watchdogGeneration++
@@ -337,7 +356,10 @@ class AssistantService : Service() {
         // maintenance (12 ghante tak) atke rehte the.
         // KEEP policy hai: chalta worker nahi katega,
         // laga alarm dohra nahi hoga.
-        val nowMs = System.currentTimeMillis()
+        // Ek-disha ghadi: phone ki ghadi peeche ho jaye
+        // toh 5-minute seema ghanto tak scheduleAll
+        // rokti rehti thi.
+        val nowMs = android.os.SystemClock.elapsedRealtime()
         val lastMs = lastCronScheduleAllAt.get()
         if (nowMs - lastMs >= 5 * 60_000L &&
             lastCronScheduleAllAt.compareAndSet(lastMs, nowMs)
@@ -348,7 +370,19 @@ class AssistantService : Service() {
                     CronScheduler.scheduleAll(appContext)
                 } catch (ignored: Throwable) {
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                try {
+                    start()
+                } catch (ignored: Throwable) {
+                    // Thread na uthe toh nishan wapas —
+                    // agla khulna phir koshish karega,
+                    // 5 minute chuppi nahi lagegi.
+                    lastCronScheduleAllAt.compareAndSet(
+                        nowMs, lastMs
+                    )
+                }
+            }
         }
         // Jenna dobara khulne / Settings save par service
         // yahi aati hai: mic type taaza karo (wake baad me
@@ -433,8 +467,11 @@ class AssistantService : Service() {
         // Aakhri scheduleAll (app khulne wala) kab hua —
         // har onStartCommand par file/WorkManager na
         // thoke, isliye 5 minute ki seema.
+        // Shuru me seema se peeche: elapsedRealtime
+        // boot ke turant baad chhota hota hai, 0 rakhne
+        // se pehla scheduleAll 5 minute ruk jata tha.
         private val lastCronScheduleAllAt =
-            java.util.concurrent.atomic.AtomicLong(0L)
+            java.util.concurrent.atomic.AtomicLong(-300_000L)
 
         /**
          * Service uthane ki koshish. Android 12+ peeche se

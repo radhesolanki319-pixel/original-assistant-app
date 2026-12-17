@@ -206,12 +206,18 @@ object GoogleLogin {
         settings: SettingsStore,
         onDone: (Boolean, String) -> Unit
     ): Boolean {
+        // Peedhi CAS se PEHLE pakdo: beech me logout/
+        // cancel aa jaye toh peedhi badal chuki hogi
+        // aur yeh login save nahi kar payega. Pehle
+        // peedhi CAS ke baad pakdi jati thi — cancel
+        // usi chhoti khidki me aaye toh login nayi
+        // peedhi ka bankar logout ko paar kar jata tha.
+        val generation = loginGeneration.get()
         if (!loginRunning.compareAndSet(false, true)) {
             finish(activity, onDone, false,
                 "Login pehle se chal raha hai, ek minute ruko na 🥺")
             return false
         }
-        val generation = loginGeneration.get()
         try {
             val verifier = randomToken(48)
             val state = randomToken(24)
@@ -418,6 +424,27 @@ object GoogleLogin {
                     requestLine = readLineCapped(
                         reader, 8_192, deadline, budget
                     ).orEmpty()
+                } catch (junk: LoginJunkException) {
+                    continue
+                } catch (io: java.io.IOException) {
+                    // Kachra judav chup baitha rahe (read
+                    // timeout) ya beech me kat jaye toh
+                    // asal callback ka intezaar jaari
+                    // rakho — pehle yahi galti poora
+                    // login maar deti thi, jabki asal
+                    // callback abhi aana baaki tha.
+                    // Cancel/deadline/server-band par
+                    // rukna hi hai, agla intezaar nahi.
+                    if (generation !=
+                        loginGeneration.get() ||
+                        System.currentTimeMillis() >
+                        deadline || server.isClosed
+                    ) {
+                        throw io
+                    }
+                    continue
+                }
+                try {
                     var guard = 0
                     while (guard++ < 50) {
                         val line = readLineCapped(
@@ -425,8 +452,13 @@ object GoogleLogin {
                         ) ?: break
                         if (line.isEmpty()) break
                     }
-                } catch (junk: LoginJunkException) {
-                    continue
+                } catch (ignored: LoginJunkException) {
+                    // Header kachra ho toh bhi request
+                    // line ka code/state hi asal hai.
+                } catch (ignored: java.io.IOException) {
+                    // Wahi: code request line me hai,
+                    // header padhai ki galti use nahi
+                    // maregi.
                 }
                 val target = requestLine.split(' ')
                     .getOrNull(1).orEmpty()
@@ -453,16 +485,22 @@ object GoogleLogin {
                         "wapas jaakar phir try karo.</p></body></html>"
                 }
                 val bytes = page.toByteArray(Charsets.UTF_8)
-                val out = socket.getOutputStream()
-                out.write(
-                    ("HTTP/1.1 200 OK\r\nContent-Type: " +
-                        "text/html; charset=utf-8\r\n" +
-                        "Content-Length: ${bytes.size}\r\n" +
-                        "Connection: close\r\n\r\n")
-                        .toByteArray(Charsets.UTF_8)
-                )
-                out.write(bytes)
-                out.flush()
+                try {
+                    val out = socket.getOutputStream()
+                    out.write(
+                        ("HTTP/1.1 200 OK\r\nContent-Type: " +
+                            "text/html; charset=utf-8\r\n" +
+                            "Content-Length: ${bytes.size}\r\n" +
+                            "Connection: close\r\n\r\n")
+                            .toByteArray(Charsets.UTF_8)
+                    )
+                    out.write(bytes)
+                    out.flush()
+                } catch (ignored: java.io.IOException) {
+                    // Browser page liye bina band ho gaya
+                    // ho toh bhi mila code asal hai —
+                    // page na dikhna login nahi marega.
+                }
                 if (!ok) throw IllegalStateException("login-code")
                 return code
             } finally {
@@ -495,9 +533,13 @@ object GoogleLogin {
             }
             budget[0]++
             if (budget[0] > 65_536) throw LoginJunkException()
-            if (budget[0] % 64 == 0 &&
-                System.currentTimeMillis() > deadline
-            ) {
+            // Deadline har akshar par: pehle har 64
+            // akshar par jaanch hoti thi, isliye dheere
+            // tapakta kachra judav (har read par socket
+            // timeout taaza) deadline ke bohot baad tak
+            // login phansa sakta tha aur dobara login
+            // bhi "pehle se chal raha hai" par rukta tha.
+            if (System.currentTimeMillis() > deadline) {
                 throw IllegalStateException("login-timeout")
             }
             if (ch == '\n'.code) {

@@ -305,6 +305,12 @@ class GeminiClient(
         )
         var streamChars = 0L
         var streamTruncated = false
+        // Kata-note ek hi baar: seema par ruka jawab
+        // kata stream bhi ginna jata hai, aur safety/
+        // ajeeb-wajah wala note bhi usi par lag sakta
+        // tha — pehle do note ek ke baad ek chat/
+        // history me jate the.
+        var cutNoteAdded = false
         // Stream kata / error aaya toh aage ke tool call
         // chhoote ho sakte hain — aadhi yojana nahi chalegi.
         var streamCut = false
@@ -592,6 +598,7 @@ class GeminiClient(
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
+                cutNoteAdded = true
             } else {
                 throw ModelCallException(
                     "Server ka jawab seema se bada tha, rok diya gaya"
@@ -614,7 +621,7 @@ class GeminiClient(
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (hasVisibleText(text)) {
+            if (!cutNoteAdded && hasVisibleText(text)) {
                 // Sirf text wala jawab kata ho toh bhi note
                 // lazmi hai — warna aadha jawab pura bankar
                 // chat aur history dono me chala jata tha.
@@ -627,6 +634,7 @@ class GeminiClient(
                 }
                 text.append(note)
                 onDelta(note)
+                cutNoteAdded = true
             }
         }
 
@@ -656,7 +664,7 @@ class GeminiClient(
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
-        if (safetyStop && hasVisibleText(text)) {
+        if (!cutNoteAdded && safetyStop && hasVisibleText(text)) {
             // Aadha text safety par ruka ho toh note lazmi —
             // warna aadha jawab pura bankar chat/history me
             // chala jata tha.
@@ -708,7 +716,7 @@ class GeminiClient(
         // jayega (safety wala hi jaal; tool maang saath
         // ho toh agla round jawab pura karega, note
         // beech me nahi lagega).
-        if (finishReason in setOf(
+        if (!cutNoteAdded && finishReason in setOf(
                 "OTHER", "IMAGE_OTHER",
                 "MALFORMED_FUNCTION_CALL",
                 "UNEXPECTED_TOOL_CALL",

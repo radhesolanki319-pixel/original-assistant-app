@@ -23,7 +23,10 @@ object UrlGuard {
         val uri = URI(url.trim())
         val scheme = uri.scheme?.lowercase(Locale.US)
         if ((scheme == "http" || scheme == "https") &&
-            !uri.host.isNullOrBlank() && uri.userInfo == null
+            !uri.host.isNullOrBlank() && uri.userInfo == null &&
+            // Hadd-bada port wala pata "public" bankar
+            // nikal jata tha, judav par hi girta tha.
+            (uri.port == -1 || uri.port in 1..65535)
         ) {
             uri
         } else {
@@ -39,6 +42,7 @@ object UrlGuard {
      */
     fun isPrivateHost(host: String): Boolean = try {
         val lower = host.lowercase(Locale.US).trimEnd('.')
+            .removeSurrounding("[", "]")
         if (lower == "localhost" || lower.endsWith(".localhost") ||
             lower.endsWith(".local") ||
             lower.endsWith(".internal") || lower.endsWith(".home") ||
@@ -49,7 +53,7 @@ object UrlGuard {
         ) {
             true
         } else {
-            val addresses = InetAddress.getAllByName(host)
+            val addresses = InetAddress.getAllByName(lower)
             addresses.isEmpty() || addresses.any { isPrivateAddress(it) }
         }
     } catch (ignored: Throwable) {
@@ -234,13 +238,19 @@ object UrlGuard {
      */
     val pluginDns: Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val lower = hostname.lowercase(Locale.US).trimEnd('.')
+            val lower = hostname.lowercase(Locale.US)
+                .trimEnd('.').removeSurrounding("[", "]")
             if (lower == "localhost") return Dns.SYSTEM.lookup(hostname)
             if (lower.endsWith(".localhost") ||
                 lower.endsWith(".local") ||
                 lower.endsWith(".internal") ||
                 lower.endsWith(".home")
             ) {
+                throw UnknownHostException(
+                    "Local pata band hai: $hostname"
+                )
+            }
+            if (isObfuscatedNumericHost(lower)) {
                 throw UnknownHostException(
                     "Local pata band hai: $hostname"
                 )
@@ -268,7 +278,8 @@ object UrlGuard {
      */
     fun dnsForApprovedUrl(url: String): Dns {
         val approvedHost = parseHttp(url)?.host
-            ?.lowercase(Locale.US)?.trimEnd('.').orEmpty()
+            ?.lowercase(Locale.US)?.trimEnd('.')
+            ?.removeSurrounding("[", "]").orEmpty()
         val visiblyLocal = approvedHost.isNotEmpty() &&
             isLiteralPrivateHost(approvedHost)
         return object : Dns {
@@ -277,6 +288,7 @@ object UrlGuard {
             ): List<InetAddress> {
                 val lower = hostname.lowercase(Locale.US)
                     .trimEnd('.')
+                    .removeSurrounding("[", "]")
                 if (visiblyLocal && lower == approvedHost) {
                     return Dns.SYSTEM.lookup(hostname)
                 }
@@ -292,11 +304,17 @@ object UrlGuard {
      */
     val publicOnlyDns: Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val lower = hostname.lowercase(Locale.US).trimEnd('.')
+            val lower = hostname.lowercase(Locale.US)
+                .trimEnd('.').removeSurrounding("[", "]")
             if (lower == "localhost" || lower.endsWith(".localhost") ||
                 lower.endsWith(".local") ||
                 lower.endsWith(".internal") || lower.endsWith(".home")
             ) {
+                throw UnknownHostException(
+                    "Local pata band hai: $hostname"
+                )
+            }
+            if (isObfuscatedNumericHost(lower)) {
                 throw UnknownHostException(
                     "Local pata band hai: $hostname"
                 )

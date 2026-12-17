@@ -14320,3 +14320,88 @@ wapas aur key/token achhute, 30-minute auto-snapshot
 auto-sync ka na kuchalna, disconnect/account badalna,
 Jenna page row ki haalat (Off/Setup/Connected/Locked).
 'Sab chalta hai' phone proof se pehle nahi kehna.
+
+## 293. Agent/provider + terminal/screen/service/core jaal (2026-12-17 10:03 run)
+
+v174 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (175+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne agent/providers aur terminal/
+screen/service/core audit karke pakke bug sabit
+karke theek kiye. Beech me main agent ke teen-
+dimag (§291) aur Drive-sync (§292) commit bhi
+hue; agent-side ke kuch fix §291 commit me sama
+gaye, baaki is commit me hain.
+
+- **Agent/provider:** summary aux-call aux taale
+  se bahar tha (ek key par do aux takra sakte
+  the) — tryLock, busy par Tier1 fallback.
+  Kataav-pehle-scrub-baad se cap-seema par kata
+  rahasya provider tak ja sakta tha — har jagah
+  scrub pehle. Subagent round scrub gayab tha.
+  hasVisibleText band-na-hue think tag par
+  chaukor samay (~7s) — linear scan, fuzz
+  5,00,000 case 0 mismatch. Groq gsk_ key
+  error-scrub me nahi thi. Bina-key local
+  provider par khaali Bearer header band. 8M
+  seema par dohra kata-note band (teeno client).
+  GoogleLogin: loopback junk login maar deta
+  tha, dheera kachra deadline paar phansata
+  tha, cancel race me login logout ko paar kar
+  sakta tha — teeno band.
+- **Terminal/screen:** remembered-map 4096 cap,
+  process umar ek-disha ghadi, kata turn kill
+  nahi karega. App-label/tap-text me nayi line
+  nakli "App:" line bana sakti thi — control
+  akshar dikhai roop me. "A1B2C3 is your code"
+  jaisa code screen_read me leak — mask;
+  tapByText chhota substring jeet-ta tha
+  ("Delete" → "Do not delete") — pakka match
+  pehle.
+- **Service/core:** mare service ka thread
+  gateway/wake utha sakta tha; thread-start
+  fail jaal me; proactive schedule race taale
+  me; vision purana onStop/resize nayi shuruaat
+  bigaad sakta tha — generation bandhan.
+  AppLock purani jaanch khula tala phir band
+  kar sakti thi, setPin turant band ho jata
+  tha. BoundedRead read==0 par phansna band,
+  overflow seema. Crash/SecretGuard: PEM body,
+  Cookie, quote-me-jagah password, AKIA, pin/
+  passcode scrub jaal; crash record race taale
+  me, shown-copy seema. Diagnostics/Usage me
+  chipka token/key scrub. LibraryFiles trim se
+  dusri file khulna band. NewsStore restore
+  khabar bell jaal + load DNS atkav band.
+  StoreGuard quarantine kuchalna band.
+  UrlGuard hadd-bada port/IPv6 bracket/uljha
+  ank-pata jaal.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1103 classes,
+sirf purani warnings (main agent ne poora tree
+compile karke sabit kiya). Saaf key grep diff me:
+0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye): §290 wale
+design point waise ke waise, aur naye: Settings
+pairing lock ghadi-peeche par tootna + fail-ginati
+apply (faisla), KeyVault chaabi permanently-invalid
+par alias retry (faisla), screen/terminal natija
+fence (design), chhupe accessibility node
+(vyavhaar), Shizuku pending suchi seema,
+waitForTurnIdle takraav (chat-delay tradeoff),
+emitClean O(n²) batching, cachedSummaryIds seema,
+cancelCurrent kataar turn + overall timeout
+(design), system-prompt block scrub/seema
+(persona-adjacent), gsk_ CrashRecorder scrub baki.
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (175+) par — kata
+rahasya provider tak na jaye, screen code mask
+ho, "Do not delete" galat na dabe, login junk
+par na mare, tala sahi PIN ke baad phir band
+na ho. Yeh §257-§293 fix agle bade build me
+jayenge; push/APK main agent ki haan se.

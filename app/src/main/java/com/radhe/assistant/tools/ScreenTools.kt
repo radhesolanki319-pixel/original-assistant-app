@@ -83,7 +83,7 @@ private fun appApprovalCapture(
     // App ka naam dusri app deti hai — dabbe me nakli
     // line/nishan ghusakar asal app chhupa na sake.
     val line = "\n\nApp: " +
-        PromptFence.strip(app.first).take(80) +
+        dialogLine(PromptFence.strip(app.first).take(80)) +
         " (${app.second})"
     val token = app.second + "\n" + argsJson.hashCode()
     // Apni-app jaanch bhi isi pehchan par: pehle
@@ -98,6 +98,20 @@ private fun appApprovalCapture(
     }
     return AppCapture(line, token, abort)
 }
+
+/**
+ * Dabbe me ek hi line: app ka naam / tap wala text
+ * nayi line lekar nakli "App: ..." line bana sakta tha
+ * aur asal app uske neeche chhup jati thi. Aam text
+ * waisa hi dikhta hai; sirf control akshar dikhai
+ * dene wale roop me badalte hain.
+ */
+private fun dialogLine(text: String): String =
+    text.replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+        .replace("\r", "\\n")
+        .map { if (it.isISOControl()) ' ' else it }
+        .joinToString("")
 
 private const val OWN_PACKAGE = "com.radhe.assistant"
 
@@ -221,7 +235,7 @@ class ScreenTapTool : Tool {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         val head = if (text.isNotBlank()) {
-            "Screen par \"${text.take(200)}\" dabau?" +
+            "Screen par \"${dialogLine(text.take(200))}\" dabau?" +
                 if (text.length > 200) {
                     " (text seema 200 akshar se bada hai — " +
                         "haan par bhi nahi dabega)"

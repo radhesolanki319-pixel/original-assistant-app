@@ -147,6 +147,12 @@ class AnthropicClient : ModelClient {
         )
         var streamChars = 0L
         var streamTruncated = false
+        // Kata-note ek hi baar: seema par ruka jawab
+        // kata stream bhi ginna jata hai, aur refusal/
+        // pause wala note bhi usi par lag sakta tha —
+        // pehle do note ek ke baad ek chat/history me
+        // jate the.
+        var cutNoteAdded = false
         // Stream kata / error aaya toh tool block aadha ho
         // sakta hai — woh kabhi nahi chalega.
         var streamCut = false
@@ -496,6 +502,7 @@ class AnthropicClient : ModelClient {
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
+                cutNoteAdded = true
             } else {
                 throw ModelCallException(
                     "Server ka jawab seema se bada tha, rok diya gaya"
@@ -529,7 +536,7 @@ class AnthropicClient : ModelClient {
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (hasVisibleText(text)) {
+            if (!cutNoteAdded && hasVisibleText(text)) {
                 // Sirf text wala jawab kata ho toh bhi note
                 // lazmi hai — warna aadha jawab pura bankar
                 // chat aur history dono me chala jata tha.
@@ -542,6 +549,7 @@ class AnthropicClient : ModelClient {
                 }
                 text.append(note)
                 onDelta(note)
+                cutNoteAdded = true
             }
         }
 
@@ -562,7 +570,9 @@ class AnthropicClient : ModelClient {
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
-        if (finishReason == "refusal" && hasVisibleText(text)) {
+        if (!cutNoteAdded && finishReason == "refusal" &&
+            hasVisibleText(text)
+        ) {
             val note = "\n\n[Jawab yahi rok diya gaya tha — " +
                 "yeh pura jawab nahi hai.]"
             text.append(note)
@@ -579,7 +589,7 @@ class AnthropicClient : ModelClient {
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
-        if (finishReason == "pause_turn" &&
+        if (!cutNoteAdded && finishReason == "pause_turn" &&
             hasVisibleText(text)
         ) {
             val note = "\n\n[Jawab beech me ruk gaya tha — " +

@@ -108,6 +108,11 @@ class ScreenControlService : AccessibilityService() {
     ): Boolean {
         val clean = text.trim()
         if (SECRET_TEXT.containsMatchIn(clean)) return true
+        // Akshar+ank wala code ("A1B2C3 is your code")
+        // aur bina-shabd wala OTP ("482913 is valid for
+        // 10 minutes") ank-wale jaal se nikal jata tha.
+        if (ALNUM_SECRET_TEXT.containsMatchIn(clean)) return true
+        if (VALID_DIGIT_SECRET.containsMatchIn(clean)) return true
         if (DIGIT_ONLY_SECRET.matches(clean)) return true
         // Jagah/dash se baanta OTP ("48 29 13",
         // "4 8 2 9 1 3", "482-913") ank-only jaal se
@@ -263,7 +268,7 @@ class ScreenControlService : AccessibilityService() {
                 return "Saamne wali app badal gayi — click " +
                     "nahi hua, nayi anumati lagegi."
             }
-            val found = mutableListOf<AccessibilityNodeInfo>()
+            val found = mutableListOf<Triple<AccessibilityNodeInfo, Boolean, Int>>()
             var seen = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 // Badi/gehri screen par bina seema khoj thread
@@ -286,7 +291,28 @@ class ScreenControlService : AccessibilityService() {
                 if (text.contains(target, ignoreCase = true) ||
                     desc.contains(target, ignoreCase = true)
                 ) {
-                    found.add(node)
+                    // Pakka barabar wala match pehle:
+                    // "Delete" khojne par chhota substring
+                    // match "Do not delete" jeet jata tha
+                    // aur galat cheez dab jati thi. Lambai
+                    // bhi usi hisse ki jis se match hua —
+                    // dusre (chhupe) hisse ki nahi.
+                    val exact =
+                        text.trim().equals(target, true) ||
+                            desc.trim().equals(target, true)
+                    val matchLen = minOf(
+                        if (text.contains(target, true)) {
+                            text.trim().length
+                        } else {
+                            Int.MAX_VALUE
+                        },
+                        if (desc.contains(target, true)) {
+                            desc.trim().length
+                        } else {
+                            Int.MAX_VALUE
+                        }
+                    )
+                    found.add(Triple(node, exact, matchLen))
                 }
                 for (i in 0 until node.childCount) {
                     if (found.size >= 20 ||
@@ -304,10 +330,12 @@ class ScreenControlService : AccessibilityService() {
             if (found.isEmpty()) {
                 return "\"${PromptFence.strip(target)}\" screen par nahi mila — pehle screen_read karo."
             }
-            // Sabse chhota (sabse theek) match pehle.
-            val best = found.minByOrNull {
-                (it.text?.length ?: it.contentDescription?.length ?: 999)
-            } ?: found.first()
+            // Pakka barabar match ho toh wahi, warna
+            // sabse chhota (sabse theek) substring match.
+            val exactFound = found.filter { it.second }
+            val best = (exactFound.ifEmpty { found })
+                .minByOrNull { it.third }?.first
+                ?: found.first().first
             var node: AccessibilityNodeInfo? = best
             var hops = 0
             while (node != null && hops++ < MAX_DEPTH) {
@@ -634,6 +662,23 @@ class ScreenControlService : AccessibilityService() {
                 "\\b(otp|one[\\s-]?time|" +
                 "verification|security|code|pin|cvv|cvc|passcode|" +
                 "authentication|authenticator|login|2fa|totp)\\b)"
+        )
+        private val ALNUM_SECRET_TEXT = Regex(
+            "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
+                "code|pin|cvv|cvc|passcode|authentication|" +
+                "authenticator|login|2fa|totp)\\b[^0-9]{0,40}" +
+                "(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])" +
+                "[A-Za-z0-9]{4,8}\\b" +
+                "|\\b(?=[A-Za-z0-9]*[0-9])" +
+                "(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{4,8}" +
+                "[^0-9]{0,40}" +
+                "\\b(otp|one[\\s-]?time|verification|security|" +
+                "code|pin|cvv|cvc|passcode|authentication|" +
+                "authenticator|login|2fa|totp)\\b)"
+        )
+        private val VALID_DIGIT_SECRET = Regex(
+            "(?i)(?:[0-9][ -]?){3,8}[^0-9]{0,40}" +
+                "\\b(valid|expires|expiry)\\b"
         )
         private val SPACED_DIGIT_SECRET = Regex(
             "^(?:\\d[ -]){3,7}\\d$" +

@@ -77,7 +77,18 @@ object StoreGuard {
                 // aur rename use kuchal deta — woh naam
                 // chhodo, agla lo.
                 if (!aside.exists() && !isSymlink(aside)) {
-                    moved = file.renameTo(aside)
+                    // renameTo jaanch ke baad bani aside
+                    // file ko kuchal deta tha; bina-badle
+                    // move par woh naam chhut jayega aur
+                    // agla naam aazmaya jayega.
+                    moved = try {
+                        java.nio.file.Files.move(
+                            file.toPath(), aside.toPath()
+                        )
+                        true
+                    } catch (ignored: Throwable) {
+                        false
+                    }
                 }
                 attempt++
             }

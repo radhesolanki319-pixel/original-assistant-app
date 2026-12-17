@@ -51,6 +51,12 @@ object ProactiveMessages {
     // toh dohra pehle-message nahi jayega.
     private val sendMutex = Mutex()
 
+    // schedule() ke padh-laga/hata kadam ek saath:
+    // boot/service/Settings ek saath bulayein toh
+    // band chunav ke baad purani jaanch kaam phir
+    // laga sakti thi (ya chalu kaam hata sakti thi).
+    private val scheduleLock = Any()
+
     // Yaad wala (in-memory) dohra-rok nishan:
     // markProactiveSent commit ka natija (true/false)
     // deta hai, par dono bulane wale use nigal rahe the.
@@ -99,6 +105,10 @@ object ProactiveMessages {
      * jata hai, kabhi badla/reset nahi hota.
      */
     fun schedule(context: Context) {
+        synchronized(scheduleLock) { scheduleLocked(context) }
+    }
+
+    private fun scheduleLocked(context: Context) {
         try {
             val ctx = context.applicationContext
             val enabled = try {

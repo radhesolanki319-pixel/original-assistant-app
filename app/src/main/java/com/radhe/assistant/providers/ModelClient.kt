@@ -54,27 +54,26 @@ fun cleanModelName(raw: String): String {
  * dohra jawab kabhi nahi banta.
  */
 fun hasVisibleText(raw: CharSequence): Boolean {
-    var rest = raw.toString()
-        .replace(
-            Regex("""\[mood:[^\]]{0,40}\]""", RegexOption.IGNORE_CASE),
-            ""
-        )
-        .replace(
-            Regex("""(?is)<(think|thinking|reasoning)>.*?</\1>"""),
-            ""
-        )
-        .replace(
-            Regex("""(?is)<(think|thinking|reasoning)>.*$"""),
-            ""
-        )
-        .replace(
-            Regex("""(?is)\[(thinking|reasoning)\].*?\[/\1\]"""),
-            ""
-        )
-        .replace(
-            Regex("""(?is)\[(thinking|reasoning)\].*$"""),
-            ""
-        )
+    // Pehle yeh paanch regex the; band-na-hua <think>
+    // baar-baar aaye (loop me phansa model) toh
+    // "<think>.*?</think>" har shuruaat se aakhir tak
+    // khojta tha — 65k akshar par ek jaanch hi ~7
+    // second (naapa hua), gate har tukde par jaanchta
+    // tha, turn bina seema phans jata tha aur cancel
+    // bhi usi thread par atka rehta tha. Neeche wale
+    // seedhe scan wahi paanch kadam, wahi kram me
+    // karte hain (mood, band soch, adhuri soch, phir
+    // kone-wali soch ke wahi do kadam) — har kadam
+    // ek-seedha samay, natija wahi.
+    val start = raw.toString()
+    if ('<' !in start && '[' !in start) {
+        return start.isNotBlank()
+    }
+    var rest = stripMoodTags(start)
+    rest = stripClosedThinkBlocks(rest, angle = true)
+    rest = stripUnclosedThinkBlock(rest, angle = true)
+    rest = stripClosedThinkBlocks(rest, angle = false)
+    rest = stripUnclosedThinkBlock(rest, angle = false)
     // Aakhir me adhura tag: agent use bulbule me rokta hai
     // (mood wala 48, kone wala 16 akshar tak) — user ne
     // woh hissa dekha hi nahi.
@@ -102,6 +101,165 @@ fun hasVisibleText(raw: CharSequence): Boolean {
         }
     }
     return rest.isNotBlank()
+}
+
+/** [mood:...] tag hatao — band nishan 40 akshar ke
+ *  andar hi; na mile toh woh shuruaat tag nahi hai. */
+private fun stripMoodTags(s: String): String {
+    if ('[' !in s) return s
+    var out: StringBuilder? = null
+    var copyFrom = 0
+    var i = 0
+    while (i < s.length) {
+        if (s[i] == '[' &&
+            s.regionMatches(i + 1, "mood:", 0, 5, true)
+        ) {
+            var j = i + 6
+            var count = 0
+            while (j < s.length && count <= 40 &&
+                s[j] != ']'
+            ) {
+                j++
+                count++
+            }
+            if (j < s.length && s[j] == ']' &&
+                count <= 40
+            ) {
+                if (out == null) out = StringBuilder()
+                out.append(s, copyFrom, i)
+                i = j + 1
+                copyFrom = i
+                continue
+            }
+        }
+        i++
+    }
+    val builder = out ?: return s
+    builder.append(s, copyFrom, s.length)
+    return builder.toString()
+}
+
+private class ThinkTagHit(
+    val pos: Int,
+    val name: String,
+    val length: Int
+)
+
+private fun findThinkOpening(
+    s: String,
+    from: Int,
+    angle: Boolean
+): ThinkTagHit? {
+    val open = if (angle) '<' else '['
+    val close = if (angle) '>' else ']'
+    val names = if (angle) {
+        listOf("think", "thinking", "reasoning")
+    } else {
+        listOf("thinking", "reasoning")
+    }
+    var i = from
+    while (i < s.length) {
+        if (s[i] == open) {
+            for (name in names) {
+                val end = i + 1 + name.length
+                if (end < s.length && s[end] == close &&
+                    s.regionMatches(
+                        i + 1, name, 0, name.length, true
+                    )
+                ) {
+                    return ThinkTagHit(
+                        i, name, name.length + 2
+                    )
+                }
+            }
+        }
+        i++
+    }
+    return null
+}
+
+private fun findThinkClosing(
+    s: String,
+    from: Int,
+    angle: Boolean,
+    name: String
+): ThinkTagHit? {
+    val open = if (angle) '<' else '['
+    val close = if (angle) '>' else ']'
+    var i = from
+    while (i < s.length) {
+        if (s[i] == open && i + 1 < s.length &&
+            s[i + 1] == '/'
+        ) {
+            val end = i + 2 + name.length
+            if (end < s.length && s[end] == close &&
+                s.regionMatches(
+                    i + 2, name, 0, name.length, true
+                )
+            ) {
+                return ThinkTagHit(
+                    i, name, name.length + 3
+                )
+            }
+        }
+        i++
+    }
+    return null
+}
+
+/**
+ * Band soch-dabbe hatao: shuruaat ke baad pehla wahi
+ * band tag. Band tag na mile toh us naam ki baad wali
+ * shuruaat bhi band nahi hogi (khoj ka hissa chhota
+ * hi hota hai) — woh naam "mara" gin kar aage badho,
+ * warna har shuruaat aakhir tak khojti aur chaukor
+ * samay lagta. Dusre naam ke dabbe phir bhi hatenge,
+ * jaise regex me hat-te the.
+ */
+private fun stripClosedThinkBlocks(
+    s: String,
+    angle: Boolean
+): String {
+    if ((if (angle) '<' else '[') !in s) return s
+    var out: StringBuilder? = null
+    var copyFrom = 0
+    var i = 0
+    val dead = mutableSetOf<String>()
+    while (true) {
+        val opening = findThinkOpening(s, i, angle)
+            ?: break
+        if (opening.name in dead) {
+            i = opening.pos + opening.length
+            continue
+        }
+        val closing = findThinkClosing(
+            s, opening.pos + opening.length,
+            angle, opening.name
+        )
+        if (closing == null) {
+            dead.add(opening.name)
+            i = opening.pos + opening.length
+            continue
+        }
+        if (out == null) out = StringBuilder()
+        out.append(s, copyFrom, opening.pos)
+        i = closing.pos + closing.length
+        copyFrom = i
+    }
+    val builder = out ?: return s
+    builder.append(s, copyFrom, s.length)
+    return builder.toString()
+}
+
+/** Band-na-hui soch aakhir tak soch hi hai. */
+private fun stripUnclosedThinkBlock(
+    s: String,
+    angle: Boolean
+): String {
+    if ((if (angle) '<' else '[') !in s) return s
+    val opening = findThinkOpening(s, 0, angle)
+        ?: return s
+    return s.substring(0, opening.pos)
 }
 
 /**
@@ -141,15 +299,21 @@ class VisibleDeltaGate(
         held.append(piece)
         // Lambi soch par har tukde par poora jama text
         // dobara jaanchna chaukor samay khata tha — tag
-        // band hone ke nishan (] ya >) par, shuru ke
-        // chhote hisse par, ya seema paar hone par hi
-        // jaancho. Beech me dikhne wala text aa bhi gaya
-        // ho toh woh roka hi rehta hai: bulane wale ne
-        // dekha nahi, isliye galti par dobara koshish
-        // ab bhi surakshit hai, aur finish() use bhej
-        // deta hai.
+        // band hone ke nishan (] ya >) par bhi tabhi
+        // jaancho jab pichli jaanch ke baad kuch badha
+        // ho: code wali soch me har chhote tukde me
+        // ] ya > hota hai, aur 262k roke text par har
+        // tukde ki jaanch stream thread ko phansa deti
+        // thi. Shuru ke chhote hisse par, badhne ki
+        // seema paar hone par, ya kul seema par jaancho.
+        // Beech me dikhne wala text aa bhi gaya ho toh
+        // woh roka hi rehta hai: bulane wale ne dekha
+        // nahi, isliye galti par dobara koshish ab bhi
+        // surakshit hai, aur finish() use bhej deta hai.
         if (held.length <= SMALL_HELD_CHARS ||
-            ']' in piece || '>' in piece ||
+            ((']' in piece || '>' in piece) &&
+                held.length - lastCheckedLength >=
+                TAG_CHECK_STEP_CHARS) ||
             held.length - lastCheckedLength >= CHECK_STEP_CHARS ||
             held.length > MAX_HELD_CHARS
         ) {
@@ -185,6 +349,7 @@ class VisibleDeltaGate(
     private companion object {
         const val SMALL_HELD_CHARS = 8_192
         const val CHECK_STEP_CHARS = 1_024
+        const val TAG_CHECK_STEP_CHARS = 256
         // Itni lambi adrishya soch par rok chhod do —
         // memory bandhi rahegi, fallback us haal me
         // pehle jaisa hi rukega.
@@ -729,8 +894,9 @@ object ProviderErrorText {
             // Wajah ke code (api_key_invalid aadi) isse
             // kat-te nahi: jaal sirf mulya wala hissa
             // (bearer/key= ke baad) band karta hai.
-            val base = CrashRecorder.cleanMessage(message)
-                .take(300)
+            val base = scrubBareProviderKeys(
+                CrashRecorder.cleanMessage(message)
+            ).take(300)
             val withTags = if (tags.isEmpty()) {
                 base
             } else {
@@ -746,7 +912,9 @@ object ProviderErrorText {
             // JSON na bane toh kachcha jawab bhi waisa
             // hi nahi jayega — usi me ghumayi key ho
             // sakti hai.
-            CrashRecorder.cleanMessage(raw).take(300)
+            scrubBareProviderKeys(
+                CrashRecorder.cleanMessage(raw)
+            ).take(300)
         }
     }
 
@@ -770,9 +938,25 @@ object ProviderErrorText {
  * jod dete the.
  */
 fun cleanNetworkError(error: Throwable): String =
-    CrashRecorder.cleanMessage(
-        error.message ?: error.javaClass.simpleName
+    scrubBareProviderKeys(
+        CrashRecorder.cleanMessage(
+            error.message ?: error.javaClass.simpleName
+        )
     ).ifBlank { error.javaClass.simpleName }
+
+/**
+ * Groq ki key (gsk_...) ka aakar aam scrub me nahi
+ * hai: "sk-..." wala jaal use pakadta hi nahi (beech
+ * me shabd-seema nahi banti), isliye server galti ke
+ * shabdon me key ghuma kar bhej de toh woh waisi hi
+ * wajah-wali line/crash report tak ja sakti thi.
+ * Groq taiyaar profile me hai, isliye provider wale
+ * har saaf-sandesh raaste par yeh jaal bhi lagega.
+ */
+internal fun scrubBareProviderKeys(text: String): String =
+    text.replace(
+        Regex("""\bgsk_[A-Za-z0-9]{20,}\b"""), "***"
+    )
 
 /**
  * Galti ke saar me rakha retry-after second me nikalo.

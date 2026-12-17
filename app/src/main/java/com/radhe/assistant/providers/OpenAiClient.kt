@@ -161,9 +161,19 @@ class OpenAiClient : ModelClient {
             cleanModelName(model), messages, tools
         )
         val request = try {
-            Request.Builder()
+            val builder = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer $apiKey")
+            // Bina key wale local provider par header hi
+            // nahi jayega — khaali "Bearer" kuch local
+            // server ko galat key lag kar 401 deta tha,
+            // jabki bina header wahi call chalti thi
+            // (model suchi wala raasta pehle se aisa hai).
+            if (apiKey.isNotBlank()) {
+                builder.header(
+                    "Authorization", "Bearer $apiKey"
+                )
+            }
+            builder
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
@@ -254,6 +264,12 @@ class OpenAiClient : ModelClient {
         )
         var streamChars = 0L
         var streamTruncated = false
+        // Kata-note ek hi baar: seema par ruka jawab
+        // kata stream bhi ginna jata hai, aur safety/
+        // error wala note bhi usi par lag sakta tha —
+        // pehle do note ek ke baad ek chat/history me
+        // jate the.
+        var cutNoteAdded = false
         // Stream beech me kata / server error aaya toh tool
         // maang aadhi ho sakti hai — woh kabhi nahi chalegi.
         var streamCut = false
@@ -644,6 +660,7 @@ class OpenAiClient : ModelClient {
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
+                cutNoteAdded = true
             } else if (reasoning.isNotBlank()) {
                 // Seema par ruki sirf-soch neeche jawab
                 // banti hai — kata-note uske saath bhi,
@@ -654,6 +671,7 @@ class OpenAiClient : ModelClient {
                     "\n\n[Jawab beech me kat gaya tha — " +
                         "yeh pura jawab nahi hai.]"
                 )
+                cutNoteAdded = true
             } else if (reasoning.isBlank()) {
                 throw ModelCallException(
                     "Server ka jawab seema se bada tha, rok diya gaya"
@@ -682,13 +700,16 @@ class OpenAiClient : ModelClient {
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (!hasVisibleText(text) && reasoning.isNotBlank()) {
+            if (!cutNoteAdded && !hasVisibleText(text) &&
+                reasoning.isNotBlank()
+            ) {
                 reasoning.append(
                     "\n\n[Jawab beech me kat gaya tha — " +
                         "yeh pura jawab nahi hai.]"
                 )
+                cutNoteAdded = true
             }
-            if (hasVisibleText(text)) {
+            if (!cutNoteAdded && hasVisibleText(text)) {
                 // Sirf text wala jawab kata ho toh bhi note
                 // lazmi hai — warna aadha jawab pura bankar
                 // chat aur history dono me chala jata tha.
@@ -701,6 +722,7 @@ class OpenAiClient : ModelClient {
                 }
                 text.append(note)
                 onDelta(note)
+                cutNoteAdded = true
             }
         }
 
@@ -739,7 +761,8 @@ class OpenAiClient : ModelClient {
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
-        if ((finishReason == "content_filter" ||
+        if (!cutNoteAdded &&
+            (finishReason == "content_filter" ||
                 refusal.isNotBlank()) && hasVisibleText(text)
         ) {
             val note = "\n\n[Jawab yahi rok diya gaya tha — " +
@@ -758,8 +781,8 @@ class OpenAiClient : ModelClient {
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
-        if (finishReason == "error" && hasVisibleText(text) &&
-            toolCalls.isEmpty()
+        if (!cutNoteAdded && finishReason == "error" &&
+            hasVisibleText(text) && toolCalls.isEmpty()
         ) {
             // Galti par ruka aadha text pura jawab
             // bankar chat/history me nahi jayega

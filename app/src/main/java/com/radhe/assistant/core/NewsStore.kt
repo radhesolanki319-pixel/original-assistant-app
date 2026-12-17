@@ -70,9 +70,22 @@ object NewsStore {
                 .mapNotNull { i ->
                     val obj = arr.optJSONObject(i)
                         ?: return@mapNotNull null
-                    val title = BoundedRead.takeSafe(
+                    val rawTitle = BoundedRead.takeSafe(
                         obj.optString("title"), MAX_TITLE
                     )
+                    val rawBody = BoundedRead.takeSafe(
+                        obj.optString("body"), MAX_BODY
+                    )
+                    // Restore/banayi file ki khabar bhi
+                    // add() wale rahasya-jaal se guzre —
+                    // pehle woh seedhi bell me dikh jati thi.
+                    val title = if (
+                        SecretGuard.looksSecret(rawTitle)
+                    ) {
+                        "Jenna ki khabar"
+                    } else {
+                        rawTitle
+                    }
                     if (title.isBlank()) {
                         null
                     } else {
@@ -82,9 +95,15 @@ object NewsStore {
                                 obj.optString("icon"), 4
                             ).ifBlank { "🔔" },
                             title = title,
-                            body = BoundedRead.takeSafe(
-                                obj.optString("body"), MAX_BODY
-                            ),
+                            body = if (
+                                SecretGuard.looksSecret(
+                                    rawTitle + " " + rawBody
+                                )
+                            ) {
+                                "Natija chat me hai."
+                            } else {
+                                rawBody
+                            },
                             ts = obj.optLong("ts"),
                             read = obj.optBoolean("read"),
                             target = obj.optString("target")
@@ -94,7 +113,23 @@ object NewsStore {
                                 obj.optString("url"), 600
                             )
                                 .takeIf {
-                                    UrlGuard.isPublicHttpUrl(it)
+                                    // Load par DNS nahi:
+                                    // isPublicHttpUrl har
+                                    // khabar ke liye naam
+                                    // resolve karta tha aur
+                                    // poora store taale me
+                                    // atka rehta tha. Add par
+                                    // asal jaanch ho chuki
+                                    // hoti hai; yaha sirf
+                                    // dikhai dene wala local
+                                    // pata roko.
+                                    val uri =
+                                        UrlGuard.parseHttp(it)
+                                    uri != null &&
+                                        !UrlGuard
+                                            .isLiteralPrivateHost(
+                                                uri.host.orEmpty()
+                                            )
                                 } ?: ""
                         )
                     }

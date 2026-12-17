@@ -387,6 +387,7 @@ internal object ProcessTreeKill {
         if (rootPid <= 1) return emptyMap()
         val out = HashMap<Int, Long>()
         for (pid in descendantsOf(rootPid)) {
+            if (out.size >= 4_096) break
             val started = startTimeOf(pid)
             if (started != null) out[pid] = started
         }
@@ -453,6 +454,15 @@ internal object ProcessTreeKill {
         if (remembered.size <= 512) return
         val alive = rememberedAlive(remembered).toSet()
         remembered.keys.retainAll(alive)
+        // Zinda bachche hi hazaaron hon (fork-bomb jaisa
+        // command) toh sirf mare hatane se suchi phir bhi
+        // bina-seema phoolti thi aur har jaanch har pid
+        // ka /proc padhti thi. Ped-kill asal rok hai;
+        // yaad-suchi pakki seema me rakho.
+        if (remembered.size > 4_096) {
+            val keep = remembered.keys.take(4_096).toSet()
+            remembered.keys.retainAll(keep)
+        }
     }
 
     /**
@@ -1054,10 +1064,11 @@ object ProcessRegistry {
     fun list(): String {
         prune()
         if (entries.isEmpty()) return "Koi peeche wala kaam nahi hai."
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         return entries.values.joinToString("\n") { entry ->
             val state = if (entry.process.isAlive) {
-                "chal raha hai, ${(now - entry.startedAt) / 1000}s se"
+                "chal raha hai, " +
+                    "${(now - entry.startedElapsed) / 1000}s se"
             } else if (entry.timedOut) {
                 "samay-seema par roka gaya " +
                     "($MAX_BACKGROUND_MINUTES minute)"
@@ -1207,6 +1218,7 @@ class ProcessKillTool : Tool {
         // Kill me marne ki pushti ka seema-band intezaar
         // hai — woh IO par, bulane wale thread par nahi.
         return withContext(Dispatchers.IO) {
+            currentCoroutineContext().ensureActive()
             ProcessRegistry.kill(id)
         }
     }

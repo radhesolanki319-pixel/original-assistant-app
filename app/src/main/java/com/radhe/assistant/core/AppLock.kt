@@ -71,16 +71,32 @@ object AppLock {
         if (bg > 0L &&
             SystemClock.elapsedRealtime() - bg > GRACE_MS
         ) {
-            unlockedInProcess = false
-            return true
+            // Taale me dobara jaanch: beech me sahi PIN
+            // se tala khul chuka ho (verify bg saaf kar
+            // deta hai) toh purani jaanch use phir band
+            // nahi karegi.
+            synchronized(LOCK) {
+                val freshBg = backgroundAtElapsed
+                if (unlockedInProcess && freshBg > 0L &&
+                    SystemClock.elapsedRealtime() - freshBg >
+                    GRACE_MS
+                ) {
+                    unlockedInProcess = false
+                    return true
+                }
+                return !unlockedInProcess
+            }
         }
         return false
     }
 
     /** App peeche gaya (koi screen saamne nahi). */
     fun onAppBackground() {
-        if (backgroundAtElapsed == 0L) {
-            backgroundAtElapsed = SystemClock.elapsedRealtime()
+        synchronized(LOCK) {
+            if (backgroundAtElapsed == 0L) {
+                backgroundAtElapsed =
+                    SystemClock.elapsedRealtime()
+            }
         }
     }
 
@@ -88,7 +104,7 @@ object AppLock {
     fun onAppForeground(context: Context) {
         // isLocked chhoot beet chuki ho toh tala laga dega.
         isLocked(context)
-        backgroundAtElapsed = 0L
+        synchronized(LOCK) { backgroundAtElapsed = 0L }
     }
 
     private fun pbkdf2(saltHex: String, pin: String): String {
@@ -142,7 +158,13 @@ object AppLock {
                 .remove("wait_until")
                 .remove("wait_until_elapsed")
                 .commit()
-            if (saved) unlockedInProcess = true
+            if (saved) {
+                unlockedInProcess = true
+                // Purana peeche-samay bacha ho toh naya
+                // tala turant phir band ho jata tha
+                // (verify wala hi saaf yaha bhi).
+                backgroundAtElapsed = 0L
+            }
             saved
         }
     } catch (ignored: Throwable) {

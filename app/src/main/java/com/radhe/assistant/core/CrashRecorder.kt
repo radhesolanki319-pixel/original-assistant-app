@@ -13,6 +13,12 @@ import java.io.File
  */
 object CrashRecorder {
 
+    // record / takeCrashNote / readAndClear ek saath:
+    // do thread ek hi file par likhein toh report
+    // aadhi-adhuri milti thi, aur do screen ek hi
+    // crash-note do baar utha sakti thi.
+    private val LOCK = Any()
+
     private const val FILE_NAME = "last-crash.txt"
 
     // Dikhayi ja chuki report ka andar wala bhandaar —
@@ -45,6 +51,37 @@ object CrashRecorder {
 
     private fun clean(raw: String?): String {
         var s = BoundedRead.takeSafe(raw ?: "", 2000)
+        // PEM / Cookie / quote-wala mulya — SecretGuard
+        // scrub wala hi jaal, yaha bhi (chat + bahari
+        // crash file dono isi se guzarte hain).
+        s = s.replace(
+            Regex(
+                "(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----" +
+                    ".*?(?:-----END [A-Z ]*PRIVATE KEY-----|\\z)"
+            ), "***"
+        )
+        s = s.replace(
+            Regex("(?i)(cookie\\s*[:=]\\s*)[^\\r\\n]*=[^\\r\\n]*"),
+            "$1***"
+        )
+        s = s.replace(
+            Regex(
+                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                    "access[_-]?token|token|secret|password|" +
+                    "passwd|passcode|otp|pin|authorization|" +
+                    "x-api-key|x-goog-api-key)" +
+                    "[\"']?\\s*[:=]\\s*\")[^\"]*(\")"
+            ), "$1***$2"
+        )
+        s = s.replace(
+            Regex(
+                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                    "access[_-]?token|token|secret|password|" +
+                    "passwd|passcode|otp|pin|authorization|" +
+                    "x-api-key|x-goog-api-key)" +
+                    "[\"']?\\s*[:=]\\s*')[^']*(')"
+            ), "$1***$2"
+        )
         s = s.replace(
             Regex("(?i)(bearer\\s+)[^\\s\"']+"), "$1***"
         )
@@ -88,7 +125,7 @@ object CrashRecorder {
         )
         s = s.replace(Regex("\\b\\d{6,}:[A-Za-z0-9_-]{20,}\\b"), "***")
         s = s.replace(
-            Regex("\\b(?:sk|gh[pousr]|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{10,}\\b"),
+            Regex("\\b(?:sk|gh[pousr]|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{10,}\\b|\\bAKIA[0-9A-Z]{16}\\b"),
             "***"
         )
         // Gemini (AIza…) aur WhatsApp (EAA…) key ka aakar —
@@ -120,6 +157,12 @@ object CrashRecorder {
     }
 
     fun record(context: Context, where: String, error: Throwable) {
+        synchronized(LOCK) { recordLocked(context, where, error) }
+    }
+
+    private fun recordLocked(
+        context: Context, where: String, error: Throwable
+    ) {
         try {
             val text = buildString {
                 append(BoundedRead.takeSafe(clean(where), 120)).append(": ")
@@ -162,7 +205,10 @@ object CrashRecorder {
      * bahari copy saaf ho jati hai. Ek hi baar sach
      * lautaata hai, taaki note har baar na aaye.
      */
-    fun takeCrashNote(context: Context): Boolean {
+    fun takeCrashNote(context: Context): Boolean =
+        synchronized(LOCK) { takeCrashNoteLocked(context) }
+
+    private fun takeCrashNoteLocked(context: Context): Boolean {
         return try {
             val file = File(context.filesDir, FILE_NAME)
             val external = try {
@@ -185,14 +231,22 @@ object CrashRecorder {
                     // mari) bahari asal detail ko chhupa kar
                     // mita deti thi — detail wali hi bachegi.
                     file.exists() && file.length() > 0L -> {
-                        shown.delete()
-                        if (!file.renameTo(shown)) {
-                            file.copyTo(shown, overwrite = true)
-                            file.delete()
-                        }
+                        // Seema-band copy: banayi hui
+                        // hadd-badi file rename/copy se
+                        // shown-bhandaar me waisi ki waisi
+                        // aa jati thi (asal report 8k ki
+                        // hi hoti hai).
+                        shown.writeText(
+                            BoundedRead.fileText(file, 262_144)
+                        )
+                        file.delete()
                     }
                     external?.exists() == true -> {
-                        external.copyTo(shown, overwrite = true)
+                        shown.writeText(
+                            BoundedRead.fileText(
+                                external, 262_144
+                            )
+                        )
                     }
                 }
             } catch (ignored: Throwable) {
@@ -215,7 +269,10 @@ object CrashRecorder {
      *  report har baar na dikhe. Bahari copy bhi saath saaf —
      *  pehle woh hamesha padi rehti thi. Chat ke liye iska
      *  istemaal band hai — waha takeCrashNote chalega. */
-    fun readAndClear(context: Context): String? {
+    fun readAndClear(context: Context): String? =
+        synchronized(LOCK) { readAndClearLocked(context) }
+
+    private fun readAndClearLocked(context: Context): String? {
         return try {
             val file = File(context.filesDir, FILE_NAME)
             // Andar wali copy na bani ho (jagah khatam) par
