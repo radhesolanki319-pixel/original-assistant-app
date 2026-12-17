@@ -16351,3 +16351,32 @@ khud chalaya tha tab session tha, isliye status sahi tha.
 - Design/boli/persona achhuta. Push/APK nahi — agle
   build me jayega, phone par band haalat se play ka
   asal proof tabhi hoga.
+## §328 Meme sticker (v185 me joda, sticker-door-v184 se) (agle build me, user order 2026-12-17)
+- Muse WhatsApp par sticker jaisa chhota meme nahi bhej
+  sakti (photo hamesha badi) — user: "Tum khud banao na
+  yaar, jaise Jenna tum ne banai hai." Isliye Jenna ke
+  andar meme-sticker hissa bana. Pehle door-v182 branch par
+  bana tha; master v182 (Muse Connection darwaza §321)
+  uske bina ban gaya, isliye sticker commit ko master ke
+  upar jod kar agle build ke liye taiyaar rakha hai —
+  sticker khoyega nahi, do baar install se bachna ho toh
+  ek hi APK me milakar bhejna.
+- Pack: 10 sticker (no_no_no, chaliye, arey_yaar,
+  samajh_gaya, nahi_yaar, khana_khaya, so_jao,
+  kaam_ho_gaya, sach_me, pakka) — Jenna chehra + neeche
+  bada bold text, 512x512 WebP har ek 100KB se kam,
+  tray 96x96 PNG. Banane wala tools/make_stickers.py,
+  filein assets/1 + assets/contents.json.
+- Chat: plus menu me "Stickers" — panel khulta hai,
+  sticker dabao toh [[sticker:id]] message jata hai,
+  chat me 140px chhota sticker dikhta hai (poster nahi),
+  history me bhi wahi bachta hai. Jenna khud bhi kabhi-
+  kabhi jawab me wahi nishan bhej sakti hai (persona
+  hidayat), user ka sticker bhi samajhti hai.
+- WhatsApp raasta: StickerContentProvider (authority
+  com.radhe.assistant.stickercontentprovider,
+  readPermission com.whatsapp.sticker.READ) + panel ka
+  "WhatsApp me jodo" button ENABLE_STICKER_PACK intent
+  bhejta hai; Add user WhatsApp me khud dabayega.
+  Phone par asal jodna WAITING_USER test hai.
+

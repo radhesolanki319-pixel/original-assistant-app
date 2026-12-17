@@ -25,6 +25,7 @@ import com.radhe.assistant.service.ProactiveMessages
 import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.service.ScreenVisionService
 import com.radhe.assistant.service.ShizukuControl
+import com.radhe.assistant.stickers.StickerContentProvider
 import com.radhe.assistant.voice.VoiceEngine
 import com.radhe.assistant.voice.WakeWordEngine
 import android.content.Intent
@@ -2363,6 +2364,50 @@ class JennaActivity : Activity() {
             // maan lene se niji bridge raaste khul jate.
             true
         }
+        /**
+         * Meme sticker pack WhatsApp me jodo — WhatsApp
+         * apni screen kholega, Add user khud dabayega.
+         * Natija: "ok" ya "no_whatsapp".
+         */
+        @JavascriptInterface
+        fun addWhatsAppStickers(): String {
+            if (locked()) return "locked"
+            for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                try {
+                    packageManager.getPackageInfo(pkg, 0)
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                return try {
+                    val intent = Intent(
+                        "com.whatsapp.intent.action.ENABLE_STICKER_PACK"
+                    ).apply {
+                        putExtra(
+                            "sticker_pack_id",
+                            StickerContentProvider.PACK_ID
+                        )
+                        putExtra(
+                            "sticker_pack_authority",
+                            StickerContentProvider.AUTHORITY
+                        )
+                        putExtra(
+                            "sticker_pack_name",
+                            StickerContentProvider.PACK_NAME
+                        )
+                        setPackage(pkg)
+                    }
+                    runOnUiThread {
+                        try { startActivity(intent) }
+                        catch (ignored: Throwable) {}
+                    }
+                    "ok"
+                } catch (ignored: Throwable) {
+                    "no_whatsapp"
+                }
+            }
+            return "no_whatsapp"
+        }
+
         /** Shizuku app phone me hai ya nahi — asal haalat. */
         @JavascriptInterface
         fun shizukuInstalled(): Boolean =
