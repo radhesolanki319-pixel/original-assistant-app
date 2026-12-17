@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SecretGuard
+import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UsageStore
 import com.radhe.assistant.cron.CronScheduler
 import com.radhe.assistant.cron.CronStore
@@ -31,6 +32,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -126,6 +132,18 @@ object SmartMemoryBackup {
     // kuchal sakti thi. Dusra bulawa intezaar karega.
     private val sBuildLock = Any()
 
+    // Aakhri Drive zip kyun nahi bani / adhuri kyun
+    // hai — bulane wala status me sach dikhaye.
+    // Pehle har nakami par wahi "zip nahi ban payi"
+    // aata tha aur adhura backup poora lagta tha.
+    @Volatile
+    var lastDriveBuildProblem: String? = null
+        private set
+
+    @Volatile
+    var lastDriveBuildWarning: String? = null
+        private set
+
     // SettingsStore in key ko Boolean padhta hai —
     // restore se galat type ghus jaye toh getBoolean
     // ClassCastException deta hai (power_on_ wala
@@ -146,7 +164,8 @@ object SmartMemoryBackup {
     private class ChatExport(
         val json: String,
         val timeline: String,
-        val messageCount: Int
+        val messageCount: Int,
+        val truncated: Boolean = false
     )
 
     // Chat ki kachchi katarein, ek-pal snapshot se.
@@ -217,22 +236,30 @@ object SmartMemoryBackup {
                                 val zip =
                                     buildDriveBackupZip(app)
                                 if (zip != null) {
-                                    DriveSyncManager
-                                        .syncBackupIfReady(
-                                            app, zip,
-                                            countMessagesInDb(
-                                                app
+                                    val synced =
+                                        DriveSyncManager
+                                            .syncBackupIfReady(
+                                                app, zip,
+                                                countMessagesInDb(
+                                                    app
+                                                )
                                             )
-                                        )
-                                    try {
-                                        marker.parentFile
-                                            ?.mkdirs()
-                                        marker.writeText(
-                                            now.toString()
-                                        )
-                                    } catch (
-                                        ignored: Throwable
-                                    ) {
+                                    // Drive nakami par
+                                    // nishan aage nahi —
+                                    // agli baar phir
+                                    // koshish hogi, retry
+                                    // 30 minute nahi talega.
+                                    if (synced) {
+                                        try {
+                                            marker.parentFile
+                                                ?.mkdirs()
+                                            marker.writeText(
+                                                now.toString()
+                                            )
+                                        } catch (
+                                            ignored: Throwable
+                                        ) {
+                                        }
                                     }
                                 }
                             } finally {
@@ -309,6 +336,8 @@ object SmartMemoryBackup {
     private fun buildDriveBackupZipLocked(
         context: Context
     ): File? {
+        lastDriveBuildProblem = null
+        lastDriveBuildWarning = null
         return try {
         val filesDir = context.filesDir
         val filesDirCanonical = filesDir.canonicalFile
@@ -358,7 +387,51 @@ object SmartMemoryBackup {
         val chat = buildChatExport(
             rawChat ?: captureChatSnapshot(context)
         )
+        if (chat.truncated) {
+            // Adhura chat poora backup bankar status
+            // me sach bole — pehle kataav sirf zip ke
+            // andar ke flag me chhupa rehta tha.
+            lastDriveBuildWarning =
+                "chat ka kuch hissa seema ki wajah se " +
+                    "backup me nahi aaya"
+        }
         val snap = snapshot
+        // Kharab local store achhe cloud backup ko
+        // kabhi nahi kuchlega: tasveer me aayi har
+        // critical file jaancho; tasveer na bani ho
+        // (bahut badi) toh live file uske taale me
+        // padh kar jaancho. Kharab mile toh zip hi
+        // nahi banti, wajah status me jayegi.
+        val corruptRel = if (snap != null) {
+            snap.entries.firstOrNull { (rel, bytes) ->
+                rel in CRITICAL_STORE_RELS &&
+                    !storeBytesUsable(rel, bytes)
+            }?.first
+        } else {
+            CRITICAL_STORE_RELS.firstOrNull { rel ->
+                val file = File(filesDir, rel)
+                file.isFile && withStoreLock(context, rel) {
+                    val bytes = try {
+                        if (file.length() > 4_000_000L) {
+                            null
+                        } else {
+                            file.readBytes()
+                        }
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    bytes == null ||
+                        !storeBytesUsable(rel, bytes)
+                }
+            }
+        }
+        if (corruptRel != null) {
+            lastDriveBuildProblem =
+                corruptRel + " file kharab hai, isliye " +
+                    "backup nahi bana — purana cloud " +
+                    "backup achhuta hai"
+            return null
+        }
         val seen = snap?.seen ?: HashSet()
         val visitedDirs = HashSet<String>()
         ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
@@ -399,6 +472,8 @@ object SmartMemoryBackup {
         }
         if (tmp.length() <= 30L) {
             tmp.delete()
+            lastDriveBuildProblem =
+                "backup zip khaali bani"
             return null
         }
         // Pehle target mita kar rename karne se beech
@@ -421,6 +496,10 @@ object SmartMemoryBackup {
         }
         target
         } catch (ignored: Throwable) {
+            if (lastDriveBuildProblem == null) {
+                lastDriveBuildProblem =
+                    "local backup zip nahi ban payi"
+            }
             null
         }
     }
@@ -678,6 +757,12 @@ object SmartMemoryBackup {
             val chat = buildChatExport(
                 rawChat ?: captureChatSnapshot(context)
             )
+            lastDriveBuildWarning = if (chat.truncated) {
+                "chat ka kuch hissa seema ki wajah se " +
+                    "backup me nahi aaya"
+            } else {
+                null
+            }
             wanted["CHAT_TIMELINE_READABLE.txt"] =
                 chat.timeline.toByteArray(Charsets.UTF_8)
             wanted["workspace/exports/sessions_full_backup.json"] =
@@ -1348,7 +1433,7 @@ object SmartMemoryBackup {
         root.put("sessions", sessionsJson)
         return ChatExport(
             root.toString(2), timeline.toString(),
-            messageCount
+            messageCount, truncated
         )
     }
 
@@ -1689,6 +1774,123 @@ object SmartMemoryBackup {
         false
     }
 
+
+    // --------------------------------------------------
+    // Kharab store jaanch (Drive raasta)
+    // --------------------------------------------------
+
+    /**
+     * Jaani-pehchani JSON store file asal me store ke
+     * layak hai ya nahi — BackupTools restore wali
+     * hi jaanch (wahi parser, wahi size-seema, suchi
+     * khaali na ho toh kam se kam ek kaam ka element).
+     * Drive restore pehle in fileon ko bina jaanche
+     * badal deta tha: kharab goals/cron/mcp file par
+     * "Restore poora" aata, store use khaali dikhata,
+     * agla badlav asal data kuchal deta aur auto-sync
+     * khaali haalat cloud par chadha deta tha. Ulti
+     * disha me bhi: kharab local store achhe cloud
+     * backup ko kuchal deta tha. Dono raaston par yahi
+     * jaanch ab pehle chalti hai. Khaali suchi asal
+     * haalat hai — chalegi. Baaki fileon (memory/
+     * skills/workspace) ki banawat-jaanch nahi hai,
+     * woh imaandar seema hai.
+     */
+    private fun storeBytesUsable(
+        rel: String,
+        bytes: ByteArray
+    ): Boolean = try {
+        fun strictArray(): JsonArray? =
+            if (bytes.size > 4_000_000) {
+                null
+            } else {
+                Json.parseToJsonElement(
+                    String(bytes, Charsets.UTF_8)
+                ) as? JsonArray
+            }
+        fun orgArray(): JSONArray? =
+            if (bytes.size > 4_000_000) {
+                null
+            } else {
+                JSONArray(String(bytes, Charsets.UTF_8))
+            }
+        fun field(
+            element: kotlinx.serialization.json.JsonElement,
+            name: String
+        ): String {
+            val obj = element as? JsonObject ?: return ""
+            val prim = obj[name] as? JsonPrimitive
+                ?: return ""
+            return prim.contentOrNull ?: ""
+        }
+        when (rel) {
+            "goals.json", "kanban.json" -> {
+                val array = strictArray()
+                array != null && (array.isEmpty() ||
+                    array.any {
+                        field(it, "title").isNotBlank()
+                    })
+            }
+            "learnings.json" -> {
+                val array = strictArray()
+                array != null && (array.isEmpty() ||
+                    array.any {
+                        field(it, "topic").isNotBlank() &&
+                            field(it, "lesson").isNotBlank()
+                    })
+            }
+            "jenna-todo.json" -> {
+                val array = orgArray()
+                array != null && (array.length() == 0 ||
+                    (0 until array.length()).any { i ->
+                        array.optJSONObject(i)
+                            ?.optString("text")
+                            ?.isNotBlank() == true
+                    })
+            }
+            "usage.json" -> {
+                if (bytes.size > 1_000_000) {
+                    false
+                } else {
+                    val root = JSONObject(
+                        String(bytes, Charsets.UTF_8)
+                    )
+                    root.length() == 0 ||
+                        root.optJSONObject("days") != null
+                }
+            }
+            "cron/jobs.json" -> {
+                val array = orgArray()
+                array != null && (array.length() == 0 ||
+                    (0 until array.length()).any { i ->
+                        val id = array.optJSONObject(i)
+                            ?.opt("id")
+                        id is String && id.isNotBlank()
+                    })
+            }
+            "mcp/servers.json" -> {
+                val array = strictArray()
+                array != null && (array.isEmpty() ||
+                    array.any { element ->
+                        val url = field(element, "url").trim()
+                        field(element, "name")
+                            .isNotBlank() &&
+                            url.length <= 500 &&
+                            UrlGuard.parseHttp(url) != null
+                    })
+            }
+            else -> true
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    private val CRITICAL_STORE_RELS = setOf(
+        "goals.json", "kanban.json", "learnings.json",
+        "jenna-todo.json", "usage.json",
+        "cron/jobs.json", "mcp/servers.json"
+    )
+
     // --------------------------------------------------
     // Restore
     // --------------------------------------------------
@@ -1716,6 +1918,7 @@ object SmartMemoryBackup {
         var settingsText: String? = null
         var chatText: String? = null
         var restorable = 0
+        val seenCritical = HashSet<String>()
         try {
             var entries = 0
             var totalBytes = 0L
@@ -1757,6 +1960,26 @@ object SmartMemoryBackup {
                                     "ya bahut badi hai"
                             )
                             totalBytes += bytes.size
+                            // Kharab store file restore
+                            // se pehle hi roko — kuch
+                            // badla nahi hoga, asal data
+                            // achhuta rahega aur bulane
+                            // wala sync-check band nahi
+                            // karega. Dohri entry me
+                            // pehli hi lagti hai, isliye
+                            // jaanch bhi pehli par hi.
+                            if (rel in CRITICAL_STORE_RELS &&
+                                seenCritical.add(rel) &&
+                                !storeBytesUsable(rel, bytes)
+                            ) {
+                                throw IllegalStateException(
+                                    "backup ki " + rel +
+                                        " file kharab hai — " +
+                                        "restore roka gaya, " +
+                                        "phone ka data " +
+                                        "achhuta hai"
+                                )
+                            }
                             if (totalBytes >
                                 MAX_RESTORE_TOTAL_BYTES
                             ) {

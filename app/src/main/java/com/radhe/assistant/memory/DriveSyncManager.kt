@@ -84,6 +84,76 @@ object DriveSyncManager {
 
     private val sSyncBusy = AtomicBoolean(false)
 
+    // Kul deadline (watchdog): per-call timeout akela
+    // kaafi nahi tha — slow-drip download (59s par ek
+    // byte), atka upload write, 20 page suchi, hazaaron
+    // trash PATCH, auth-retry dobara upload — har call
+    // seema me, kul kaam bina seema ke. Busy+shell-gate
+    // hamesha atke rehte the, disconnect bhi nahi
+    // kholta tha. Ab har sync kaam ki kul ghadi hai:
+    // har network kadam/loop use jaanchta hai, aur
+    // watchdog samay par chalta connection kaat deta
+    // hai (atka write/read wahi rukega). Busy/gate
+    // sirf kaam ke finally me chhut-te hain — beech
+    // me zabardasti kholna do kaam ek hi Drive file
+    // par chala deta.
+    private const val SYNC_DEADLINE_MS =
+        20L * 60L * 1000L
+    private val sSyncOp = AtomicLong(0L)
+    private val sSyncDeadlineAt = AtomicLong(0L)
+
+    @Volatile
+    private var sActiveConnection: HttpURLConnection? =
+        null
+
+    private class DeadlineExceededException :
+        Exception(
+            "Drive kaam samay seema paar kar gaya, " +
+                "roka gaya — phir try karo"
+        )
+
+    /** Natija: kaam number, 0 = pehle se chal raha. */
+    private fun beginSync(): Long {
+        if (!sSyncBusy.compareAndSet(false, true)) {
+            return 0L
+        }
+        val op = sSyncOp.incrementAndGet()
+        sSyncDeadlineAt.set(
+            System.currentTimeMillis() + SYNC_DEADLINE_MS
+        )
+        try {
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (sSyncOp.get() == op &&
+                    sSyncBusy.get()
+                ) {
+                    try {
+                        sActiveConnection?.disconnect()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }, SYNC_DEADLINE_MS)
+        } catch (ignored: Throwable) {
+        }
+        return op
+    }
+
+    private fun endSync(op: Long) {
+        if (op != 0L && sSyncOp.get() == op) {
+            sSyncDeadlineAt.set(0L)
+            sActiveConnection = null
+            sSyncBusy.set(false)
+        }
+    }
+
+    private fun checkDeadline() {
+        val deadline = sSyncDeadlineAt.get()
+        if (deadline > 0L &&
+            System.currentTimeMillis() > deadline
+        ) {
+            throw DeadlineExceededException()
+        }
+    }
+
     // Account badlav/disconnect peedhi badha deta hai.
     // Chalta sync purani peedhi pakde rehta hai; uske
     // prefs-likhai/trash kadam naye account par kabhi
@@ -528,10 +598,8 @@ object DriveSyncManager {
                             // saath pehli file bana kar
                             // Drive par dohri copy chhod
                             // dete the.
-                            if (!sSyncBusy.compareAndSet(
-                                    false, true
-                                )
-                            ) {
+                            val syncOp = beginSync()
+                            if (syncOp == 0L) {
                                 setStatus(
                                     activity,
                                     "Sync pehle se chal " +
@@ -601,8 +669,11 @@ object DriveSyncManager {
                                         if (zip == null) {
                                             setStatus(
                                                 activity,
-                                                "Local backup zip " +
-                                                    "nahi ban payi."
+                                                SmartMemoryBackup
+                                                    .lastDriveBuildProblem
+                                                    ?: "Local backup " +
+                                                    "zip nahi ban " +
+                                                    "payi."
                                             )
                                         } else {
                                             uploadOrUpdateSingleFile(
@@ -654,7 +725,7 @@ object DriveSyncManager {
                                         errText(error)
                                 )
                             } finally {
-                                sSyncBusy.set(false)
+                                endSync(syncOp)
                             }
                         }
                     } catch (error: Throwable) {
@@ -777,7 +848,8 @@ object DriveSyncManager {
             launchAccountPicker(activity)
             return
         }
-        if (!sSyncBusy.compareAndSet(false, true)) {
+        val syncOp = beginSync()
+        if (syncOp == 0L) {
             toast(activity, "Sync pehle se chal raha hai...")
             return
         }
@@ -790,7 +862,7 @@ object DriveSyncManager {
         val gateRefusal =
             ShellBackupGate.tryBeginBackupOrRestore()
         if (gateRefusal != null) {
-            sSyncBusy.set(false)
+            endSync(syncOp)
             setStatus(
                 activity, "Drive backup abhi nahi: " +
                     gateRefusal
@@ -807,8 +879,12 @@ object DriveSyncManager {
                 val zip = SmartMemoryBackup
                     .buildDriveBackupZip(activity)
                     ?: throw IllegalStateException(
-                        "Local backup zip nahi ban payi."
+                        SmartMemoryBackup
+                            .lastDriveBuildProblem
+                            ?: "Local backup zip nahi " +
+                            "ban payi."
                     )
+                checkDeadline()
                 uploadOrUpdateSingleFile(
                     activity, email, zip, generation
                 )
@@ -818,7 +894,17 @@ object DriveSyncManager {
                 prefs(activity).edit()
                     .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
                     .commit()
-                toast(activity, "Drive backup ho gaya 😊")
+                val warning = SmartMemoryBackup
+                    .lastDriveBuildWarning
+                toast(
+                    activity,
+                    if (warning.isNullOrBlank()) {
+                        "Drive backup ho gaya 😊"
+                    } else {
+                        "Drive backup ho gaya, par " +
+                            "adhura: " + warning
+                    }
+                )
             } catch (changed: AccountChangedException) {
             } catch (consent: ConsentNeededException) {
                 launchConsent(
@@ -835,7 +921,7 @@ object DriveSyncManager {
                 )
             } finally {
                 ShellBackupGate.endBackupOrRestore()
-                sSyncBusy.set(false)
+                endSync(syncOp)
                 activity.runOnUiThread { refreshUi(activity) }
             }
         }
@@ -843,7 +929,7 @@ object DriveSyncManager {
             // Thread hi na utha toh busy/gate hamesha
             // atke rehte — yahi chhodo.
             ShellBackupGate.endBackupOrRestore()
-            sSyncBusy.set(false)
+            endSync(syncOp)
             setStatus(
                 activity,
                 "Drive backup shuru nahi ho paya, " +
@@ -885,7 +971,8 @@ object DriveSyncManager {
     ) {
         if (userInitiated) sConsentAttempts.set(0)
         val generation = sAccountGeneration.get()
-        if (!sSyncBusy.compareAndSet(false, true)) {
+        val syncOp = beginSync()
+        if (syncOp == 0L) {
             toast(activity, "Sync busy hai, thoda ruko...")
             return
         }
@@ -895,7 +982,7 @@ object DriveSyncManager {
         val gateRefusal =
             ShellBackupGate.tryBeginBackupOrRestore()
         if (gateRefusal != null) {
-            sSyncBusy.set(false)
+            endSync(syncOp)
             setStatus(
                 activity, "Drive restore abhi nahi: " +
                     gateRefusal
@@ -987,13 +1074,13 @@ object DriveSyncManager {
                 } catch (ignored: Throwable) {
                 }
                 ShellBackupGate.endBackupOrRestore()
-                sSyncBusy.set(false)
+                endSync(syncOp)
                 activity.runOnUiThread { refreshUi(activity) }
             }
         }
         if (!started) {
             ShellBackupGate.endBackupOrRestore()
-            sSyncBusy.set(false)
+            endSync(syncOp)
             setStatus(
                 activity,
                 "Drive restore shuru nahi ho paya, " +
@@ -1006,17 +1093,27 @@ object DriveSyncManager {
     // Auto-sync (snapshot ke baad)
     // --------------------------------------------------
 
+    /**
+     * Natija: true = sync ho gaya ya is baar sync ka
+     * kaam hi nahi tha (connect nahi / restore-check
+     * / dusra sync chal raha); false = asal nakami,
+     * bulane wala auto-snapshot nishan aage na
+     * badhaye taaki agli baar phir koshish ho.
+     * Pehle nakami chup rehti thi, purana "Synced"
+     * status khada rehta tha aur nishan badh jane se
+     * retry 30 minute tal jata tha.
+     */
     fun syncBackupIfReady(
         context: Context,
         zipFile: File,
         messageCount: Int
-    ) {
+    ): Boolean {
         try {
             val store = prefs(context)
             val email =
                 store.getString(KEY_ACCOUNT_EMAIL, "") ?: ""
-            if (email.isBlank()) return
-            if (messageCount <= 0) return
+            if (email.isBlank()) return true
+            if (messageCount <= 0) return true
             if (store.getBoolean(
                     KEY_NEEDS_RESTORE_CHECK, false
                 )
@@ -1024,10 +1121,11 @@ object DriveSyncManager {
                 // Purana backup Drive par ho sakta hai —
                 // user ke Restore/Backup Now chune bina
                 // auto-sync use kuchal nahi dega.
-                return
+                return true
             }
             val generation = sAccountGeneration.get()
-            if (!sSyncBusy.compareAndSet(false, true)) return
+            val syncOp = beginSync()
+            if (syncOp == 0L) return true
             // Local backup ke andar se aaya ho toh wahi
             // thread darwaza gehraai se le lega; shell
             // chal raha ho toh auto-sync is baar rukega
@@ -1035,13 +1133,14 @@ object DriveSyncManager {
             if (ShellBackupGate
                     .tryBeginBackupOrRestore() != null
             ) {
-                sSyncBusy.set(false)
-                return
+                endSync(syncOp)
+                return false
             }
             try {
                 uploadOrUpdateSingleFile(
                     context, email, zipFile, generation
                 )
+                return true
             } catch (consent: ConsentNeededException) {
                 // Peeche se consent dabba nahi khul
                 // sakta — wajah status me dikhe, user
@@ -1054,13 +1153,25 @@ object DriveSyncManager {
                     ).commit()
                 } catch (ignored: Throwable) {
                 }
-            } catch (ignored: Throwable) {
-                // Auto-sync chup-chaap fail — agli baar phir.
+                return false
+            } catch (error: Throwable) {
+                // Nakami status me sach bole — purana
+                // "Synced" khada rehna jhooth tha.
+                try {
+                    store.edit().putString(
+                        KEY_LAST_STATUS,
+                        "Auto Drive backup fail: " +
+                            errText(error)
+                    ).commit()
+                } catch (ignored: Throwable) {
+                }
+                return false
             } finally {
                 ShellBackupGate.endBackupOrRestore()
-                sSyncBusy.set(false)
+                endSync(syncOp)
             }
         } catch (ignored: Throwable) {
+            return false
         }
     }
 
@@ -1074,6 +1185,7 @@ object DriveSyncManager {
         zipFile: File,
         generation: Long
     ) {
+        checkDeadline()
         requireAccountCurrent(context, email, generation)
         // Khaali/kati zip achhe cloud backup ko kabhi
         // nahi kuchlegi — har raasta yahi se guzarta hai.
@@ -1104,6 +1216,7 @@ object DriveSyncManager {
                 ?: throw IllegalStateException(
                     "Fresh Drive token nahi mila"
                 )
+            checkDeadline()
             trashFailed = uploadWithToken(
                 context, email, generation, token, zipFile
             )
@@ -1181,10 +1294,20 @@ object DriveSyncManager {
         keepId: String
     ): Int {
         var failed = 0
-        for (meta in all) {
-            if (meta.id != keepId &&
-                !trashDriveFileBestEffort(token, meta.id)
+        val targets = all.filter { it.id != keepId }
+        for ((index, meta) in targets.withIndex()) {
+            // Kul ghadi paar ho toh bachi copy ginati
+            // me fail dikhao — upload safal ho chuka
+            // hai, use nakami mat banao, par hazaaron
+            // trash PATCH par atke bhi mat raho.
+            val deadline = sSyncDeadlineAt.get()
+            if (deadline > 0L &&
+                System.currentTimeMillis() > deadline
             ) {
+                failed += targets.size - index
+                break
+            }
+            if (!trashDriveFileBestEffort(token, meta.id)) {
                 failed++
             }
         }
@@ -1257,6 +1380,10 @@ object DriveSyncManager {
                     KEY_LAST_STATUS,
                     "Synced (" + (sizeBytes / 1024) +
                         " KB) • single file updated" +
+                        (SmartMemoryBackup
+                            .lastDriveBuildWarning
+                            ?.let { " • adhura: " + it }
+                            ?: "") +
                         if (trashFailed > 0) {
                             " • dohri copy trash nahi " +
                                 "hui (" + trashFailed + ")"
@@ -1273,6 +1400,7 @@ object DriveSyncManager {
         context: Context,
         email: String
     ): String? {
+        checkDeadline()
         val bundle = try {
             val account = Account(email, "com.google")
             AccountManager.get(context)
@@ -1322,6 +1450,7 @@ object DriveSyncManager {
         var pageToken: String? = null
         var pages = 0
         while (pages < 20) {
+            checkDeadline()
             pages++
             var url = "https://www.googleapis.com/" +
                 "drive/v3/files" +
@@ -1454,7 +1583,7 @@ object DriveSyncManager {
         connection.outputStream.use { out ->
             out.write(headBytes)
             zipFile.inputStream().buffered().use { input ->
-                input.copyTo(out)
+                copyWithDeadline(input, out)
             }
             out.write(tailBytes)
         }
@@ -1492,7 +1621,7 @@ object DriveSyncManager {
         connection.setFixedLengthStreamingMode(zipFile.length())
         connection.outputStream.use { out ->
             zipFile.inputStream().buffered().use { input ->
-                input.copyTo(out)
+                copyWithDeadline(input, out)
             }
         }
         val code = connection.responseCode
@@ -1532,6 +1661,7 @@ object DriveSyncManager {
         connection.inputStream.buffered().use { input ->
             target.outputStream().buffered().use { out ->
                 while (true) {
+                    checkDeadline()
                     val read = input.read(buffer)
                     if (read < 0) break
                     total += read
@@ -1552,8 +1682,10 @@ object DriveSyncManager {
         token: String,
         method: String
     ): HttpURLConnection {
+        checkDeadline()
         val connection =
             URL(url).openConnection() as HttpURLConnection
+        sActiveConnection = connection
         connection.requestMethod = method
         // v174 wale timeout: suchi chhoti call hai,
         // upload/download ko zyada samay.
@@ -1564,10 +1696,42 @@ object DriveSyncManager {
             connection.connectTimeout = 20_000
             connection.readTimeout = 60_000
         }
+        // Per-call timeout kul ghadi se bada na ho.
+        val deadline = sSyncDeadlineAt.get()
+        if (deadline > 0L) {
+            val remaining = (deadline -
+                System.currentTimeMillis())
+                .coerceAtLeast(1_000L)
+            connection.connectTimeout =
+                minOf(
+                    connection.connectTimeout.toLong(),
+                    remaining
+                ).toInt()
+            connection.readTimeout =
+                minOf(
+                    connection.readTimeout.toLong(),
+                    remaining
+                ).toInt()
+        }
         connection.setRequestProperty(
             "Authorization", "Bearer $token"
         )
         return connection
+    }
+
+    /** Upload copy tukdo me, har tukde par kul ghadi.
+     *  Atka write watchdog ke disconnect se rukega. */
+    private fun copyWithDeadline(
+        input: InputStream,
+        out: java.io.OutputStream
+    ) {
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            checkDeadline()
+            val read = input.read(buffer)
+            if (read < 0) break
+            out.write(buffer, 0, read)
+        }
     }
 
     // Jawab seema-band padho: suchi/id/gali ki body
@@ -1580,6 +1744,7 @@ object DriveSyncManager {
                 val out = StringBuilder()
                 val buffer = CharArray(8_192)
                 while (out.length < 262_144) {
+                    checkDeadline()
                     val read = reader.read(
                         buffer, 0,
                         minOf(buffer.size, 262_144 - out.length)
@@ -1589,6 +1754,8 @@ object DriveSyncManager {
                 }
                 out.toString()
             } ?: ""
+        } catch (deadline: DeadlineExceededException) {
+            throw deadline
         } catch (ignored: Throwable) {
             ""
         }

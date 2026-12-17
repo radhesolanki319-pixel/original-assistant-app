@@ -16939,3 +16939,74 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §343 Drive kharab-store/deadline + music imaandari (2026-12-18 raat, 02:03 run)
+
+§342 ke bache jaalon par do-agent audit ke baad teen
+band (design/boli/persona achhuta):
+
+- **Drive kharab store jaanch:** restore pehle
+  goals/kanban/learnings/todo/usage/cron-jobs/
+  mcp-servers ko bina jaanche badal deta tha —
+  kharab file par "Restore poora", store khaali,
+  agla badlav asal data kuchal deta, auto-sync
+  khaali haalat cloud par chadha deta. Ab restore
+  ke pehle hisse me wahi jaanch jo local restore
+  lagata hai (wahi parser/seema/kaam-ka-element),
+  kharab mile toh kuch badle bina imaandar mana,
+  sync-check band nahi hota. Ulti disha bhi:
+  kharab local store par Drive zip hi nahi banti,
+  purana cloud backup achhuta, wajah status me.
+  Chat kataav (truncation) ab status/toast me
+  "adhura" bankar dikhta hai, sirf zip ke andar
+  ke flag me chhupa nahi rehta.
+- **Drive kul deadline/watchdog:** per-call timeout
+  akela slow-drip download, atka upload write,
+  20-page suchi, hazaaron trash PATCH aur auth-
+  retry ko nahi rokta tha — busy+shell-gate
+  hamesha atke reh sakte the. Ab har sync ki kul
+  20-minute ghadi: har network kadam/loop jaanch,
+  watchdog samay par chalta connection kaat deta
+  hai, busy/gate sirf finally me chhut-te hain.
+  Auto-sync nakami status me sach bolti hai
+  (purana "Synced" nahi khada rehta) aur snapshot
+  nishan nakami par aage nahi badhta — retry
+  30 minute nahi talta.
+- **Music dohra-skip/naam-bina pause/listener:**
+  seedhi ka skip kadam bina shart skipToNext
+  karta tha (ek next par do gaane, previous par
+  ulta, play par bina-maange badlav) — ab skip
+  sirf maange hue agla/pichhla par aur ek hi baar
+  (jagane wala skip bhi ginati me). Pause/toggle/
+  pick ab state se faisla karte hain: naam na ho
+  par gaana baj raha ho toh pause asal me dabta
+  hai, jhootha ok nahi; "baj raha hai" ka daawa
+  waisa hi sakht (STATE_PLAYING + asal naam).
+  Ek app ke kai session me sabse asal haalat wala
+  chunta hai, proof kisi bhi session se milta hai.
+  Anumati chalu par seva judi na ho toh ab
+  "gaana nahi baj raha" jhooth nahi: imaandar
+  pakka-nahi jawab, rebind koshish, pause ka ek
+  media-button dabav bina daawe ke, seedhi proof-
+  bina kadam bajte gaane par nahi chalati.
+  Der se aayi browser callback mari maang ki
+  judai held bana kar nayi judai nahi kaatti.
+  Darwaze par music timeout par outcome_unknown
+  — blind retry toggle ulta/next dohra nahi karega.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, JAVA_OPTS -Xmx3g, pipefail)
+exit 0, error 0, sirf purani warnings.
+git diff --check saaf. Local commit, push/APK
+nahi — §337–§343 agle ek-saath build me jayenge,
+v187 proof pehle.
+Bache jaal: adhura backup ki chhuti-file ginati +
+enrich asal natija, music seedhi deadline har
+kadam (tool ke andar ghadi), Drive prefs kharab-
+type jaanch + shuru par purana atka status saaf.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

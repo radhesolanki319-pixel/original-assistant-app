@@ -143,6 +143,22 @@ class MusicListenerService : NotificationListenerService() {
             false
         }
 
+        /**
+         * Anumati chalu par seva judi na ho toh system
+         * ko phir jodne ko bolo. Band gali thi: "anumati
+         * pehle se mili hai" aata tha aur seva kabhi
+         * judti hi nahi thi.
+         */
+        fun requestRebind(context: Context) {
+            try {
+                if (isEnabled(context) && !isConnected()) {
+                    NotificationListenerService
+                        .requestRebind(component(context))
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+
         /** Anumati wali Settings screen kholo. */
         fun openSettings(context: Context): Boolean = try {
             val intent = Intent(

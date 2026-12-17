@@ -128,9 +128,21 @@ class MusicControlTool(private val context: Context) : Tool {
             }
         }
 
-    /** Anumati ho toh asal session, warna khaali suchi. */
+    /**
+     * Anumati chalu hona aur seva asal me judi hona
+     * alag baatein hain. App update / force-stop /
+     * OEM kill ke baad anumati chalu rehti hai par
+     * seva judi nahi hoti — tab session suchi khaali
+     * aati thi aur "gaana nahi baj raha" jhootha ok
+     * ban jata tha, bajta gaana chalta rehta tha.
+     */
+    private fun listenerReady(): Boolean =
+        MusicListenerService.isEnabled(context) &&
+            MusicListenerService.isConnected()
+
+    /** Anumati+seva dono hon toh asal session. */
     private fun sessions(): List<MediaController> {
-        if (!MusicListenerService.isEnabled(context)) {
+        if (!listenerReady()) {
             return emptyList()
         }
         return try {
@@ -145,28 +157,87 @@ class MusicControlTool(private val context: Context) : Tool {
         }
     }
 
-    /**
-     * Kaun sa app control ho: Lark Player pehle, fir jo
-     * baj raha hai, fir jo aakhri me baja.
-     */
-    private fun pick(list: List<MediaController>): MediaController? =
-        list.firstOrNull {
-            it.packageName == LARK_PACKAGE && isPlaying(it)
-        }
-            ?: list.firstOrNull { isPlaying(it) }
-            ?: list.firstOrNull { it.packageName == LARK_PACKAGE }
+    /** Ek hi app ke kai session hon toh sabse asal
+     *  haalat wala: bajta (naam sahit), fir bajne ki
+     *  taraf, fir bina-naam bajta, fir naam wala ruka,
+     *  fir pehla. Pehle pehla session hi dekha jata
+     *  tha — placeholder pehle ho toh bajta dusra
+     *  session chhup jata aur seedhi bajte gaane par
+     *  skip/tap chala deti thi. */
+    private fun bestOf(
+        list: List<MediaController>
+    ): MediaController? =
+        list.firstOrNull { isPlaying(it) }
+            ?: list.firstOrNull { isActive(it) }
+            ?: list.firstOrNull { isAudibleState(it) }
+            ?: list.firstOrNull { realTitle(it) != null }
             ?: list.firstOrNull()
 
-    private fun larkSession(): MediaController? =
-        sessions().firstOrNull { it.packageName == LARK_PACKAGE }
+    /**
+     * Kaun sa app control ho, kaam ke hisab se:
+     * - pause/toggle: jo asal me baj raha hai wahi
+     *   ruke, chahe naam ho ya na ho (Lark bina-naam
+     *   baj raha ho aur dusra app naam sahit, toh
+     *   dusre ko rok kar ok bolna jhooth tha).
+     * - play/next/previous: Lark pehle (roz wali
+     *   playlist wahi hai) — Lark ruka ho aur dusra
+     *   app baj raha ho toh play dusre par "safal"
+     *   bolna galat tha, Lark chalu hi nahi hota tha.
+     */
+    private fun pickFor(
+        action: String,
+        list: List<MediaController>
+    ): MediaController? {
+        val lark = bestOf(
+            list.filter { it.packageName == LARK_PACKAGE }
+        )
+        return when (action) {
+            "now_playing" ->
+                list.firstOrNull {
+                    it.packageName == LARK_PACKAGE &&
+                        isPlaying(it)
+                }
+                    ?: list.firstOrNull { isPlaying(it) }
+                    ?: list.firstOrNull {
+                        isAudibleState(it)
+                    }
+                    ?: lark
+                    ?: bestOf(list)
+            "pause", "toggle" ->
+                list.firstOrNull { isAudibleState(it) }
+                    ?: lark
+                    ?: bestOf(list)
+            else ->
+                lark?.takeIf {
+                    isAudibleState(it) ||
+                        realTitle(it) != null
+                }
+                    ?: list.firstOrNull { isPlaying(it) }
+                    ?: lark
+                    ?: bestOf(list)
+        }
+    }
 
-    /** Usi app ka taaza session, na mile toh purana hi. */
+    private fun pick(
+        list: List<MediaController>
+    ): MediaController? = pickFor("now_playing", list)
+
+    private fun larkSession(): MediaController? =
+        bestOf(
+            sessions().filter {
+                it.packageName == LARK_PACKAGE
+            }
+        )
+
+    /** Usi app ka taaza sabse asal session. */
     private fun freshOf(
         controller: MediaController
     ): MediaController =
-        sessions().firstOrNull {
-            it.packageName == controller.packageName
-        } ?: controller
+        bestOf(
+            sessions().filter {
+                it.packageName == controller.packageName
+            }
+        ) ?: controller
 
     private fun appLabel(packageName: String): String {
         if (packageName == LARK_PACKAGE) return "Lark Player"
@@ -254,6 +325,27 @@ class MusicControlTool(private val context: Context) : Tool {
             false
         }
 
+    /**
+     * State se bajne ki taraf hai, naam ho ya na ho.
+     * Daawa ("baj raha hai") isse kabhi nahi banta —
+     * woh isPlaying ka sakht niyam hai. Par pause/
+     * toggle/pick me naam-na-hone ko "ruka hua"
+     * manna jhooth tha: bina-tag/transition wala
+     * gaana STATE_PLAYING me bajta rehta tha aur
+     * pause bina dabaye ok mil jata tha.
+     */
+    private fun isAudibleState(
+        controller: MediaController
+    ): Boolean = try {
+        controller.playbackState?.state in setOf(
+            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_BUFFERING,
+            PlaybackState.STATE_CONNECTING
+        )
+    } catch (ignored: Throwable) {
+        false
+    }
+
     private fun describe(controller: MediaController): String {
         val meta = try {
             controller.metadata
@@ -284,8 +376,11 @@ class MusicControlTool(private val context: Context) : Tool {
             isPlaying(controller) -> "Abhi baj raha hai: "
             state == PlaybackState.STATE_PLAYING ->
                 // Session bajta dikhta hai par asal gaane
-                // ka naam nahi — daawa nahi karenge.
-                "Gaana shuru hua pakka nahi hai: "
+                // ka naam nahi — "baj raha hai" ka
+                // daawa nahi, par ruka hua bhi nahi
+                // bolenge.
+                "Gaana bajta lag raha hai, par naam " +
+                    "pakka nahi hai: "
             state == PlaybackState.STATE_BUFFERING ||
                 state == PlaybackState.STATE_CONNECTING ->
                 "Gaana load ho raha hai: "
@@ -305,6 +400,16 @@ class MusicControlTool(private val context: Context) : Tool {
     private fun nowPlaying(): String {
         if (!MusicListenerService.isEnabled(context)) {
             return permissionHint()
+        }
+        if (!MusicListenerService.isConnected()) {
+            // Anumati hai, seva judi nahi — khaali
+            // suchi ka matlab gaana band nahi hai.
+            MusicListenerService.requestRebind(context)
+            return "Gaana pakka nahi bata sakti — " +
+                "notification seva abhi judi nahi hai. " +
+                "Thodi der baad phir poochho, ya " +
+                "Settings me Jenna ki notification " +
+                "anumati band karke phir chalu karo."
         }
         // Session hi nahi toh bajne ka daawa kabhi nahi,
         // chahe phone par koi aur awaaz chal rahi ho.
@@ -330,9 +435,16 @@ class MusicControlTool(private val context: Context) : Tool {
         val targetPackage = controller?.packageName ?: LARK_PACKAGE
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
-            val fresh = sessions()
-                .firstOrNull { it.packageName == targetPackage }
-            if (fresh != null && isPlaying(fresh)) return true
+            // Usi app ke kisi bhi session par asal
+            // bajna dikhe toh pakka — pehla placeholder
+            // bajte dusre ko chhupa deta tha.
+            if (sessions().any {
+                    it.packageName == targetPackage &&
+                        isPlaying(it)
+                }
+            ) {
+                return true
+            }
             if (controller != null && isPlaying(controller)) {
                 return true
             }
@@ -350,12 +462,19 @@ class MusicControlTool(private val context: Context) : Tool {
     ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
-            val fresh = controller?.let { target ->
-                sessions().firstOrNull {
-                    it.packageName == target.packageName
-                }
-            } ?: controller
-            val playing = fresh?.let { isActive(it) } ?: false
+            // Rukne ka proof state se: us app ka koi
+            // session bajne ki haalat me na ho. Naam
+            // gayab hona rukna nahi hai — pehle naam
+            // saaf hote hi "ruka" bol dete the, state
+            // PLAYING rehte hue bhi.
+            val pkg = controller?.packageName
+            val playing = sessions().any {
+                (pkg == null || it.packageName == pkg) &&
+                    isAudibleState(it)
+            } || (controller != null &&
+                sessions().none {
+                    it.packageName == pkg
+                } && isAudibleState(controller))
             if (!playing) return true
             if (System.currentTimeMillis() >= deadline) {
                 return false
@@ -393,9 +512,16 @@ class MusicControlTool(private val context: Context) : Tool {
                 null
             }
             when {
-                queueId != null -> controls.skipToQueueItem(queueId)
+                // Wahi gaana pehle: kataar ke pehle
+                // gaane par koodna resume nahi hai —
+                // ruka gaana chhod kar dusra baj jata
+                // tha. Kataar-jump sirf placeholder
+                // (naam hi nahi) par aakhri raasta hai.
                 !mediaId.isNullOrBlank() ->
                     controls.playFromMediaId(mediaId, null)
+                queueId != null &&
+                    realTitle(controller) == null ->
+                    controls.skipToQueueItem(queueId)
                 else -> controls.prepare()
             }
         }
@@ -403,8 +529,37 @@ class MusicControlTool(private val context: Context) : Tool {
     }
 
     private suspend fun control(action: String): String {
-        val controller = pick(sessions())
-        val wasPlaying = controller?.let { isActive(it) } ?: false
+        // Seva judi na ho toh pause/toggle andha hai:
+        // session dikhta hi nahi, "koi gaana nahi baj
+        // raha" ok jhooth tha aur dabav bhi nahi
+        // jata tha. Pause ka ek media-button dabav
+        // bhej kar imaandar bina-proof jawab do;
+        // toggle andha ulta pad sakta hai, woh nahi.
+        if (!listenerReady() &&
+            (action == "pause" || action == "toggle")
+        ) {
+            MusicListenerService.requestRebind(context)
+            return if (action == "pause" &&
+                mediaButton("pause")
+            ) {
+                "Pause ka dabav bhej diya, par " +
+                    "notification seva judi na hone se " +
+                    "ruka pakka nahi hai. Awaaz aati " +
+                    "rahe toh Lark me rok do, aur " +
+                    "Settings me Jenna ki notification " +
+                    "anumati band karke phir chalu karo."
+            } else {
+                "Gaana pakka nahi rok sakti — " +
+                    "notification seva abhi judi nahi " +
+                    "hai. Lark me rok do, aur Settings " +
+                    "me Jenna ki notification anumati " +
+                    "band karke phir chalu karo."
+            }
+        }
+        val controller = pickFor(action, sessions())
+        val wasPlaying = controller?.let {
+            isAudibleState(it)
+        } ?: false
         if (controller != null) {
             val done = try {
                 transport(action, controller)
@@ -459,7 +614,7 @@ class MusicControlTool(private val context: Context) : Tool {
                 }
             }
             "pause" -> {
-                if (!isActive(controller)) {
+                if (!isAudibleState(controller)) {
                     "Koi gaana baj hi nahi raha, rokne ko " +
                         "kuch hai hi nahi 😊"
                 } else {
@@ -471,7 +626,7 @@ class MusicControlTool(private val context: Context) : Tool {
                     }
                 }
             }
-            "toggle" -> if (isActive(controller)) {
+            "toggle" -> if (isAudibleState(controller)) {
                 transport("pause", controller)
             } else {
                 transport("play", controller)
@@ -521,32 +676,57 @@ class MusicControlTool(private val context: Context) : Tool {
         alreadySkipped: Boolean = false
     ): String {
         val woken = wakeLark()
+        var skippedHere = false
         if (woken != null && action != "play" &&
             action != "toggle" && !alreadySkipped
         ) {
-            // Agla/pichhla: pehle badlo, fir seedhi se bajao.
+            // Agla/pichhla: pehle badlo, fir seedhi se
+            // bajao. Skip fire hote hi nishan lagao —
+            // seedhi ka skip kadam dusra skip karega
+            // warna (ek "next" par do gaane).
             try {
                 if (action == "next") {
                     woken.transportControls.skipToNext()
                 } else {
                     woken.transportControls.skipToPrevious()
                 }
+                skippedHere = true
                 delay(600)
             } catch (ignored: Throwable) {
             }
         }
-        if (playLadder(woken)) {
+        if (playLadder(
+                woken, action,
+                alreadySkipped || skippedHere
+            )
+        ) {
             // Seedhi tabhi true deti hai jab Lark session
             // asal gaane ke naam ke saath baj raha ho.
-            val fresh = larkSession()
+            // Seva band ho toh suchi khaali hogi, par
+            // jagaya controller wahi proof deta hai.
+            val fresh = larkSession() ?: woken
             if (fresh != null && isPlaying(fresh)) {
                 return describe(fresh)
             }
         }
-        return "Lark Player khola, par gaana shuru nahi " +
-            "hua 🫠 Ek baar Lark me apni playlist wala " +
-            "gaana dabaa do, fir play, pause, agla, " +
-            "pichhla sab main kar dungi."
+        return if (!listenerReady()) {
+            // Seva band ho toh seedhi ke baad wale
+            // kadam proof bina bajte gaane par nahi
+            // chalaye gaye — baja ho sakta hai, pakka
+            // nahi hai. "Shuru nahi hua" jhooth hota.
+            "Gaana shuru pakka nahi hai — " +
+                "notification seva judi na hone se " +
+                "asal haalat dekh nahi payi. Awaaz na " +
+                "aaye toh Lark me playlist wala gaana " +
+                "dabaa do, aur Settings me Jenna ki " +
+                "notification anumati band karke phir " +
+                "chalu karo."
+        } else {
+            "Lark Player khola, par gaana shuru nahi " +
+                "hua 🫠 Ek baar Lark me apni playlist " +
+                "wala gaana dabaa do, fir play, pause, " +
+                "agla, pichhla sab main kar dungi."
+        }
     }
 
     /**
@@ -556,7 +736,9 @@ class MusicControlTool(private val context: Context) : Tool {
      * par akela play() no-op hai, isliye kadam kai hain.
      */
     private suspend fun playLadder(
-        controller: MediaController?
+        controller: MediaController?,
+        action: String = "play",
+        alreadySkipped: Boolean = false
     ): Boolean {
         // 1) Session ke raaste, ek-ek karke.
         val session = controller ?: larkSession()
@@ -581,8 +763,25 @@ class MusicControlTool(private val context: Context) : Tool {
                     controls.play()
                 },
                 {
-                    controls.skipToNext()
-                    controls.play()
+                    // Skip sirf tab jab user ne agla/
+                    // pichhla maanga ho aur skip abhi
+                    // hua na ho. Pehle yeh kadam bina
+                    // shart skipToNext karta tha: ek
+                    // "next" par do gaane aage, "previous"
+                    // par ulta agla, saada "play" par
+                    // bina maange gaana badal jata tha.
+                    if (!alreadySkipped) {
+                        when (action) {
+                            "next" -> {
+                                controls.skipToNext()
+                                controls.play()
+                            }
+                            "previous" -> {
+                                controls.skipToPrevious()
+                                controls.play()
+                            }
+                        }
+                    }
                 },
                 {
                     // App ka apna play-jaisa custom action.
@@ -611,6 +810,14 @@ class MusicControlTool(private val context: Context) : Tool {
                 if (awaitPlaying(session, 1800)) return true
             }
         }
+        // Seva judi na ho toh aage ke kadam (notification
+        // tap / search intent / accessibility tap /
+        // media-button) proof bina hain — baja hua
+        // gaana pehchana nahi jayega aur kadam bajte
+        // gaane par chalte rahenge. Session wale kadam
+        // controller se proof de sakte the, wahi tak
+        // rukna surakshit hai.
+        if (!listenerReady()) return false
         // 2) "Tap to play" notification ka dabav.
         if (MusicListenerService.firePackagePlay(LARK_PACKAGE)) {
             if (awaitPlaying(null, 2500)) return true
@@ -730,6 +937,16 @@ class MusicControlTool(private val context: Context) : Tool {
             val controller = withTimeoutOrNull(4000) {
                 suspendCancellableCoroutine<MediaController?> { cont ->
                     var browser: MediaBrowser? = null
+                    // Timeout/cancel ke baad der se aaya
+                    // onConnected purani judai ko held
+                    // bana kar nayi maang ki judai kaat
+                    // deta tha. Zinda-nishan + taala:
+                    // mari maang ki callback sirf apni
+                    // judai band karegi, held ko haath
+                    // nahi lagayegi.
+                    val alive =
+                        java.util.concurrent.atomic
+                            .AtomicBoolean(true)
                     val callback = object :
                         MediaBrowser.ConnectionCallback() {
                         override fun onConnected() {
@@ -738,17 +955,43 @@ class MusicControlTool(private val context: Context) : Tool {
                             } catch (ignored: Throwable) {
                                 null
                             }
-                            if (token == null) {
-                                if (cont.isActive) cont.resume(null)
-                                return
-                            }
-                            heldBrowser?.let { old ->
+                            if (token == null || !alive.get() ||
+                                !cont.isActive
+                            ) {
                                 try {
-                                    old.disconnect()
+                                    browser?.disconnect()
                                 } catch (ignored: Throwable) {
                                 }
+                                if (cont.isActive) {
+                                    cont.resume(null)
+                                }
+                                return
                             }
-                            heldBrowser = browser
+                            synchronized(BROWSER_LOCK) {
+                                if (!alive.get()) {
+                                    try {
+                                        browser?.disconnect()
+                                    } catch (
+                                        ignored: Throwable
+                                    ) {
+                                    }
+                                    if (cont.isActive) {
+                                        cont.resume(null)
+                                    }
+                                    return
+                                }
+                                heldBrowser?.let { old ->
+                                    if (old !== browser) {
+                                        try {
+                                            old.disconnect()
+                                        } catch (
+                                            ignored: Throwable
+                                        ) {
+                                        }
+                                    }
+                                }
+                                heldBrowser = browser
+                            }
                             if (cont.isActive) {
                                 cont.resume(
                                     try {
@@ -783,6 +1026,12 @@ class MusicControlTool(private val context: Context) : Tool {
                         }
                     }
                     cont.invokeOnCancellation {
+                        synchronized(BROWSER_LOCK) {
+                            alive.set(false)
+                            if (heldBrowser === browser) {
+                                heldBrowser = null
+                            }
+                        }
                         try {
                             browser?.disconnect()
                         } catch (ignored: Throwable) {
@@ -880,6 +1129,14 @@ class MusicControlTool(private val context: Context) : Tool {
 
     private fun requestPermission(): String {
         if (MusicListenerService.isEnabled(context)) {
+            if (!MusicListenerService.isConnected()) {
+                MusicListenerService.requestRebind(context)
+                return "Anumati mili hui hai, par seva " +
+                    "abhi judi nahi hai 🫠 Settings me " +
+                    "Jenna ki notification anumati band " +
+                    "karke phir chalu karo, fir gaana " +
+                    "bata bhi dungi aur badal bhi dungi."
+            }
             return "Anumati pehle se mili hui hai 😊 " +
                 "Chal raha gaana poochho, bata dungi."
         }
@@ -903,5 +1160,7 @@ class MusicControlTool(private val context: Context) : Tool {
         // session fir so sakta hai.
         @Volatile
         var heldBrowser: MediaBrowser? = null
+
+        val BROWSER_LOCK = Any()
     }
 }

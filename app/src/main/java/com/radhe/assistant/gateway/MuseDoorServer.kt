@@ -726,6 +726,14 @@ object MuseDoorServer {
         val out = JSONObject().put("ok", ok)
             .put("result", result)
         if (!ok) out.put("error", result)
+        if (result ==
+            "Music ka jawab samay par nahi aaya."
+        ) {
+            // Seedhi ka kadam fire ho chuka ho sakta
+            // hai aur asar der se aa sakta hai — blind
+            // retry toggle ulta / next dohra karega.
+            out.put("outcome_unknown", true)
+        }
         return out
     }
 
@@ -968,6 +976,9 @@ object MuseDoorServer {
                 !result.startsWith(
                     "Gaane ka naam padhne ke liye"
                 ) &&
+                    !result.startsWith(
+                        "Gaana pakka nahi"
+                    ) &&
                     result != "Music ka jawab samay par nahi aaya." &&
                     result != "Music control nahi chala."
             else -> false
