@@ -14763,3 +14763,21 @@ connect/backup/restore, chat bachi rehna, ghadi
 badal kar pairing rok na toote, lamba jawab na
 atke. 'Sab chalta hai' phone proof se pehle nahi
 kehna.
+
+## §300 Bada build v180 (2026-12-17)
+
+User ki haan par v180 build: versionCode 180 /
+0.180.0. Isme v179 ka saara kaam (teen dimag
+kataar, Drive sync port, §295 chat-bachav) +
+§297-§299 ke audit sudhaar (ChatGPT login/client
+jaal, Drive zip/restore suraksha, pairing lock,
+KeyVault quarantine, emitClean batching,
+cancelCurrent kataar + 30 minute kul seema,
+screen/terminal fence). Antigravity v178 jaanch
+§298 me hai — boli/persona farak port nahi hua.
+Signing phone wali mohar se hogi; password
+Muse ke paas nahi hai, signed APK tabhi jayega
+jab woh kadam pura ho — debug mohar wala APK
+phone par nahi bhejna. Phone proof baki: teen
+dimag jawab, quota par kataar switch, Drive
+connect/backup/restore, chat bachi rehna.
