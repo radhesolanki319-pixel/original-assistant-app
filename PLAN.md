@@ -16644,3 +16644,18 @@ Local commit, push/APK nahi — agle build me jayega.
 Phone proof tabhi: band haalat se relay play par
 asal awaaz + status me gaane ka naam; awaaz na aaye
 toh jawab imaandar "shuru nahi hua" hi aana chahiye.
+
+## §336 Build 187 (2026-12-17 raat)
+
+§335 Lark bajne ka jhootha daawa band (sirf Lark
+session STATE_PLAYING + asal gaane ka naam par sach,
+isMusicActive hata) + §334 darwaza slow-connection
+jaal (chaabi body se pehle, header 15s seema) ek hi
+build me. Version 187 / 0.187.0. Design/boli/persona
+achhuta, mohar v180–v186 wali hi debug, purane ke
+upar chadh jayega, chat bachegi.
+
+Phone proof tabhi: band haalat se relay play par
+asal awaaz + status me gaane ka naam; awaaz na aaye
+toh jawab imaandar "shuru nahi hua" hi aana chahiye,
+jhootha "baj raha hai" kabhi nahi.
