@@ -115,6 +115,33 @@ class JennaActivity : Activity() {
     private var pendingTurnFinalDecidedGeneration = -1L
     private var pendingTurnFinalInFlightPage = -1L
     private var rendererNoteInFlightPage = -1L
+    // Chalte turn ka aadha streaming jawab native taraf
+    // bhi rakha hai: renderer mare toh taaza page par
+    // wahi bulbula wapas paint hoga (note "kaam jaari
+    // hai" ke saath), warna jawab pura hone tak screen
+    // par sirf note dikhta tha. Snapshot har paint
+    // (90ms) par taaza hota hai. Pura jawab aane par
+    // JS restored bulbula hata kar final paint karta
+    // hai (DB kataar/sync ya pending ack — §318 wala
+    // ek-hi-raasta jaal waisa hi), dohra nahi banta.
+    @Volatile private var streamSnapshotGeneration = -1L
+    @Volatile private var streamSnapshotText = ""
+    private var streamRestoredPage = -1L
+    private var streamRestoreInFlightPage = -1L
+    // Composer me likha draft (bheja nahi gaya) bhi
+    // native snapshot me hai: renderer mare/page
+    // reload ho toh likha text + cursor wapas aayega.
+    // Page har badlav bridge se batata hai; bheja/
+    // mita draft snapshot se saaf ho jata hai, wapas
+    // nahi aata. Tala par snapshot native me hi rehta
+    // hai (share draft/crash note ki tarah), DOM me
+    // nahi — PIN khulne par hi wapas paint hoga.
+    @Volatile private var composerDraftText: String? = null
+    @Volatile private var composerDraftSelStart = 0
+    @Volatile private var composerDraftSelEnd = 0
+    @Volatile private var composerDraftFocused = false
+    private var composerDraftRestoredPage = -1L
+    private var composerDraftInFlightPage = -1L
     // Wake word se suna kaam: page taiyaar hote hi chat me
     // jayega. Page pehle se khula ho toh turant.
     @Volatile private var pendingWakeCommand: String? = null
@@ -330,13 +357,14 @@ class JennaActivity : Activity() {
                 } else {
                     deliverPendingTurnFinal()
                     deliverWakeCommand()
-                    deliverDraft()
+                    deliverComposerDraftThenDraft()
                     // Crash wajah ka "mil gaya" jawab pehle na
                     // aaya ho toh yaha phir koshish — pehle woh
                     // sirf history wale raaste se jati thi, ek
                     // baar atki toh hamesha pending reh jati.
                     deliverCrashNote()
                 }
+                deliverStreamRestore()
                 deliverRendererGoneNote()
             }
 
@@ -475,7 +503,7 @@ class JennaActivity : Activity() {
         // PIN khulte hi jayenge — tala ke peeche nahi.
         if (!AppLock.isLocked(this)) {
             deliverWakeCommand()
-            deliverDraft()
+            deliverComposerDraftThenDraft()
             maybeStartListening()
             syncChatFromDb()
         }
@@ -844,8 +872,9 @@ class JennaActivity : Activity() {
                 // pehchan badal kar purana jawab dab jata.
                 deliverPendingTurnFinal()
                 deliverWakeCommand()
-                deliverDraft()
+                deliverComposerDraftThenDraft()
                 deliverWakeDroppedNote()
+                deliverStreamRestore()
                 deliverRendererGoneNote()
             }
         }
@@ -916,6 +945,121 @@ class JennaActivity : Activity() {
                 }
                 if (again) deliverDraft()
             }
+        }
+    }
+
+    /**
+     * Composer draft taaza page par wapas, phir share
+     * draft uske aage judega — ulta kram hota toh
+     * restore share wale text ko dekh kar ruk jata aur
+     * user ka likha kho jata. Is page par restore ho
+     * chuka ho (ya draft hai hi nahi) toh share turant.
+     * Ack fail (renderer phir mara/tala) toh share agle
+     * trigger tak rukega, wahi kram phir chalega.
+     */
+    private fun deliverComposerDraftThenDraft() {
+        try {
+            if (AppLock.isLocked(this)) return
+            val text: String?
+            val page: Long
+            synchronized(this) {
+                text = composerDraftText
+                page = pageGeneration.get()
+                if (text.isNullOrEmpty() ||
+                    composerDraftRestoredPage == page
+                ) {
+                    // Kuch restore karna hi nahi.
+                    deliverDraft()
+                    return
+                }
+                if (!pageReady || !historySettled) return
+                if (composerDraftInFlightPage == page) return
+                composerDraftInFlightPage = page
+            }
+            val payload = JSONObject()
+                .put("text", text)
+                .put("start", composerDraftSelStart)
+                .put("end", composerDraftSelEnd)
+                .put("focused", composerDraftFocused)
+                .toString()
+            deliverPending(
+                "__jennaComposerRestore", payload, page
+            ) { ok ->
+                var go = false
+                synchronized(this@JennaActivity) {
+                    if (composerDraftInFlightPage == page) {
+                        composerDraftInFlightPage = -1L
+                    }
+                    // Purane page/tala ke baad ka ack is
+                    // page ki paint ka saboot nahi —
+                    // restore agle trigger par phir hoga.
+                    if (ok && page == pageGeneration.get() &&
+                        !AppLock.isLocked(this@JennaActivity)
+                    ) {
+                        composerDraftRestoredPage = page
+                        go = true
+                    }
+                }
+                if (go) deliverDraft()
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Aadha streaming bulbula taaza page par wapas.
+     * Sirf chalte turn ka, final jawab tay hone se
+     * pehle, ek page par ek baar. Final aane par JS
+     * restored bulbula hata deta hai (paintDbRows/
+     * __jennaDone), isliye dohra jawab nahi banta.
+     * Snapshot khaali ho (jawab abhi shuru hi nahi
+     * hua) toh typing wala bulbula banta hai taaki
+     * aage ke tukde wahi paint hon.
+     */
+    private fun deliverStreamRestore() {
+        try {
+            if (AppLock.isLocked(this) || !pageReady ||
+                !historySettled
+            ) {
+                return
+            }
+            val generation = turnGeneration.get()
+            if (turnJob?.isActive != true) return
+            val text: String
+            val page: Long
+            synchronized(this) {
+                // Final jawab tay ho chuka hai toh aadha
+                // bulbula wapas nahi — pura jawab apne
+                // ek raaste (DB/pending ack) se aayega.
+                if (streamSnapshotGeneration != generation ||
+                    pendingTurnFinalGeneration == generation
+                ) {
+                    return
+                }
+                page = pageGeneration.get()
+                if (streamRestoredPage == page ||
+                    streamRestoreInFlightPage == page
+                ) {
+                    return
+                }
+                streamRestoreInFlightPage = page
+                text = streamSnapshotText
+            }
+            deliverPending(
+                "__jennaStreamRestore", text, page
+            ) { ok ->
+                synchronized(this@JennaActivity) {
+                    if (streamRestoreInFlightPage == page) {
+                        streamRestoreInFlightPage = -1L
+                    }
+                    if (ok && page == pageGeneration.get() &&
+                        !AppLock.isLocked(this@JennaActivity)
+                    ) {
+                        streamRestoredPage = page
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
         }
     }
 
@@ -1836,9 +1980,10 @@ class JennaActivity : Activity() {
                     } else {
                         deliverPendingTurnFinal()
                         deliverWakeCommand()
-                        deliverDraft()
+                        deliverComposerDraftThenDraft()
                         deliverCrashNote()
                         deliverWakeDroppedNote()
+                        deliverStreamRestore()
                         deliverRendererGoneNote()
                     }
                     maybeStartListening()
@@ -1974,6 +2119,14 @@ class JennaActivity : Activity() {
                 // deliverDraft isi page par atka rehta
                 // aur draft kabhi composer me nahi aata.
                 draftInFlightPage = -1L
+                // Scrub composer draft + aadha bulbula
+                // DOM se mita deta hai; snapshot native
+                // me rehte hain, PIN khulne par dono
+                // isi page par phir paint honge.
+                composerDraftRestoredPage = -1L
+                composerDraftInFlightPage = -1L
+                streamRestoredPage = -1L
+                streamRestoreInFlightPage = -1L
             }
             // __jennaRelock chat DOM scrub karta hai;
             // history/crash note PIN khulne par phir
@@ -2006,9 +2159,10 @@ class JennaActivity : Activity() {
         } else {
             deliverPendingTurnFinal()
             deliverWakeCommand()
-            deliverDraft()
+            deliverComposerDraftThenDraft()
             deliverCrashNote()
             deliverWakeDroppedNote()
+            deliverStreamRestore()
             deliverRendererGoneNote()
         }
         maybeStartListening()
@@ -2300,6 +2454,44 @@ class JennaActivity : Activity() {
         }
 
         /**
+         * Composer draft ka snapshot: page har badlav
+         * (likhna, cursor, focus) yaha batata hai taaki
+         * renderer mare toh likha text wapas aaye.
+         * Khaali text = draft mita, snapshot saaf.
+         * Tala laga ho toh kuch nahi rakha jayega —
+         * scrub ke baad ka khaali dabba asal draft ko
+         * nahi mitayega, woh PIN khulne par aayega.
+         */
+        @JavascriptInterface
+        fun composerDraft(
+            text: String?,
+            selStart: Int,
+            selEnd: Int,
+            focused: Boolean
+        ) {
+            try {
+                if (locked()) return
+                val clean = text?.take(MAX_MESSAGE_CHARS)
+                synchronized(this@JennaActivity) {
+                    if (clean.isNullOrEmpty()) {
+                        composerDraftText = null
+                        composerDraftSelStart = 0
+                        composerDraftSelEnd = 0
+                        composerDraftFocused = false
+                    } else {
+                        composerDraftText = clean
+                        composerDraftSelStart =
+                            selStart.coerceIn(0, clean.length)
+                        composerDraftSelEnd =
+                            selEnd.coerceIn(0, clean.length)
+                        composerDraftFocused = focused
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        /**
          * "Screen dekho" wala sawaal: vision chalu ho toh
          * taaza frame photo ki tarah saath jayega; band ho
          * toh pehle Android ka consent dabba khulega.
@@ -2344,6 +2536,15 @@ class JennaActivity : Activity() {
                 pendingTurnFinalText = null
                 pendingTurnFinalDecidedGeneration = -1L
                 rendererGoneNote = false
+                // Aadha bulbula + composer draft bhi
+                // saaf — mita chat/draft reload par
+                // wapas nahi aayega.
+                streamSnapshotGeneration = -1L
+                streamSnapshotText = ""
+                composerDraftText = null
+                composerDraftSelStart = 0
+                composerDraftSelEnd = 0
+                composerDraftFocused = false
                 turnJob
             }
             var cleared = false
@@ -4458,6 +4659,19 @@ class JennaActivity : Activity() {
             if (isDestroyed) return
             val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return
+            // Bheja gaya text hi composer draft tha toh
+            // snapshot saaf — bheja draft reload par
+            // wapas nahi aayega. Wake/chip wala send
+            // composer ke alag likhe draft ko nahi
+            // mitayega (text alag hai).
+            synchronized(this@JennaActivity) {
+                if (composerDraftText?.trim() == clean) {
+                    composerDraftText = null
+                    composerDraftSelStart = 0
+                    composerDraftSelEnd = 0
+                    composerDraftFocused = false
+                }
+            }
             // Aakhri jaal: tala laga ho toh send yahi atka
             // rahega, PIN khulte hi jayega. Attach taiyaar
             // hote-hote ya screen frame aate-aate tala lag
@@ -4496,6 +4710,10 @@ class JennaActivity : Activity() {
                 pendingTurnFinalGeneration = -1L
                 pendingTurnFinalText = null
                 pendingTurnFinalDecidedGeneration = -1L
+                // Naya turn: purana aadha bulbula saaf,
+                // is turn ka snapshot khaali se shuru.
+                streamSnapshotGeneration = generation
+                streamSnapshotText = ""
             }
             turnJob?.cancel()
             // Naya message = purani awaaz band, baat kat-ti nahi.
@@ -4538,7 +4756,37 @@ class JennaActivity : Activity() {
                                         streamed.toString()
                                     }
                                     if (snapshot.isNotBlank()) {
+                                        // Native snapshot taaza:
+                                        // renderer mare toh
+                                        // taaza page par yahi
+                                        // aadha bulbula wapas
+                                        // paint hoga.
+                                        synchronized(
+                                            this@JennaActivity
+                                        ) {
+                                            if (streamSnapshotGeneration ==
+                                                generation
+                                            ) {
+                                                streamSnapshotText =
+                                                    snapshot.take(
+                                                        MAX_PAINT_CHARS
+                                                    )
+                                            }
+                                        }
                                         jsCall("__jennaDelta", snapshot, generation)
+                                        // Renderer is turn me
+                                        // mara tha aur taaza
+                                        // page par bulbula abhi
+                                        // restore nahi hua toh
+                                        // yahi se koshish —
+                                        // delta akela taaza
+                                        // page par bulbula
+                                        // nahi bana sakta.
+                                        if (rendererDiedTurnGeneration ==
+                                            generation
+                                        ) {
+                                            deliverStreamRestore()
+                                        }
                                     }
                                 }
                             }
@@ -4802,6 +5050,18 @@ class JennaActivity : Activity() {
                         }
                     } else {
                         clearPendingTurnFinal(generation)
+                    }
+                    // Turn khatm: aadha bulbula snapshot
+                    // saaf, pura jawab apne raaste paint
+                    // hoga. Naya turn shuru ho chuka ho toh
+                    // uska snapshot haath nahi lagega.
+                    synchronized(this@JennaActivity) {
+                        if (streamSnapshotGeneration ==
+                            generation
+                        ) {
+                            streamSnapshotGeneration = -1L
+                            streamSnapshotText = ""
+                        }
                     }
                     // Apna job pehle saaf, phir sync — warna
                     // sync "turn chal raha hai" dekh kar ruk

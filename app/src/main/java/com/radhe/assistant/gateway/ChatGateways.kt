@@ -60,6 +60,30 @@ import java.util.concurrent.atomic.AtomicLong
  *   polling utni der rukega — waisa hi jaisa stop na
  *   hua hota (ek hi thread tha).
  */
+/** Polling darwaze ki asal haalat — status isi se banta
+ *  hai, sirf daawe (running) se nahi. Daawa milte hi
+ *  running true ho jata tha, par permit purane turn ke
+ *  paas ho toh naya thread polling karta hi nahi tha —
+ *  status phir bhi "chalu" bolta tha (§318 bacha point). */
+internal enum class GatewayPollState {
+    /** Permit is peedhi ke paas hai, polling asal me hai. */
+    POLLING,
+
+    /** Daawa hai par permit purani peedhi ke paas hai —
+     *  purana kaam khatam hote hi polling shuru hogi. */
+    WAITING_OLD,
+
+    /** Daawa hai, permit khaali hai, thread uth raha hai. */
+    STARTING,
+
+    /** Stop ho chuka, par purana thread permit liye
+     *  chalta kaam/jawab khatam kar raha hai. */
+    FINISHING,
+
+    /** Band hai, koi thread permit liye nahi hai. */
+    STOPPED
+}
+
 internal class GatewayPollGate {
 
     val running = AtomicBoolean(false)
@@ -70,12 +94,21 @@ internal class GatewayPollGate {
     @Volatile
     private var pollCall: Call? = null
 
+    // Permit kis peedhi ke paas hai / polling kis peedhi
+    // ki asal me chal rahi hai. Dono sirf synchronized
+    // me badalte hain, aur har badlav apni peedhi se
+    // bandha hai — purana thread nayi haalat nahi
+    // bigadta.
+    private var holderGen: Long? = null
+    private var pollingGen: Long? = null
+
     /** Daawa mile toh peedhi, warna null (pehle se chalu). */
     fun claim(): Long? = synchronized(this) {
         if (running.get()) {
             null
         } else {
             running.set(true)
+            pollingGen = null
             generation.incrementAndGet()
         }
     }
@@ -85,6 +118,11 @@ internal class GatewayPollGate {
         synchronized(this) {
             generation.incrementAndGet()
             running.set(false)
+            // Polling band; holderGen purani peedhi ka
+            // bana rehta hai taaki status "purana kaam
+            // khatam ho raha hai" imaandari se bole,
+            // jab tak woh thread permit na chhode.
+            pollingGen = null
             call = pollCall
             pollCall = null
         }
@@ -96,17 +134,39 @@ internal class GatewayPollGate {
 
     fun isCurrent(gen: Long): Boolean = gen == generation.get()
 
+    /** Ek pal ki asal haalat, daud (race) ke bina. */
+    fun state(): GatewayPollState = synchronized(this) {
+        val gen = generation.get()
+        when {
+            running.get() && pollingGen == gen ->
+                GatewayPollState.POLLING
+            running.get() && holderGen != null &&
+                holderGen != gen ->
+                GatewayPollState.WAITING_OLD
+            running.get() -> GatewayPollState.STARTING
+            holderGen != null -> GatewayPollState.FINISHING
+            else -> GatewayPollState.STOPPED
+        }
+    }
+
     /** Thread khatm: sirf apni peedhi ka nishan kholo. */
     fun finish(gen: Long) {
         synchronized(this) {
-            if (isCurrent(gen)) running.set(false)
+            if (isCurrent(gen)) {
+                running.set(false)
+                if (pollingGen == gen) pollingGen = null
+            }
         }
     }
 
     /**
      * Polling ka permit lo; peedhi purani pad jaye toh
-     * intezaar chhod do. true mile toh release() lazmi
-     * hai, chahe peedhi beech me purani ho gayi ho.
+     * intezaar chhod do. true mile toh release(gen)
+     * lazmi hai, chahe peedhi beech me purani ho gayi
+     * ho. Permit milte hi holder nishan lagta hai;
+     * polling nishan sirf tab jab peedhi ab bhi wahi
+     * ho — stop ke baad mila permit status ko "chalu"
+     * nahi banayega.
      */
     fun acquire(gen: Long): Boolean {
         var acquired = false
@@ -118,13 +178,32 @@ internal class GatewayPollGate {
             }
         } catch (ignored: Throwable) {
         }
+        if (acquired) {
+            synchronized(this) {
+                holderGen = gen
+                if (isCurrent(gen)) pollingGen = gen
+            }
+        }
         return acquired
     }
 
-    fun release() {
+    fun release(gen: Long) {
+        // Sirf permit-dhaarak peedhi hi chhodegi: dohra
+        // ya purani peedhi ka release permit ki ginati
+        // badha kar dohre poll ka darwaza nahi kholega.
+        val own = synchronized(this) { holderGen == gen }
+        if (!own) return
         try {
             permit.release()
         } catch (ignored: Throwable) {
+        }
+        // Nishan sirf apni peedhi ke kholo: permit
+        // chhutte hi naya thread use lekar apna nishan
+        // laga chuka ho toh purana release use nahi
+        // mitayega.
+        synchronized(this) {
+            if (holderGen == gen) holderGen = null
+            if (pollingGen == gen) pollingGen = null
         }
     }
 
@@ -244,18 +323,35 @@ object DiscordGateway {
 
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
+        // Asal haalat ek pal me pakdo (Telegram wala hi
+        // niyam): permit purane turn ke paas ho toh
+        // polling ruki hai, status "chalu" nahi bolega.
+        val state = gate.state()
         when {
             settings.discordBotToken.isBlank() ||
                 !settings.discordChannelId
                     .matches(Regex("[0-9]{5,25}")) ->
                 "Discord: band (Settings me token + channel id dalo)"
+            state == GatewayPollState.WAITING_OLD -> {
+                val pending = ReplyOutbox.pendingCount(context, "discord")
+                "Discord: intezaar me hai — purana kaam " +
+                    "khatam hote hi shuru hoga" +
+                    if (pending > 0) {
+                        ", $pending jawab bhejna baki hai"
+                    } else {
+                        ""
+                    }
+            }
+            state == GatewayPollState.FINISHING ->
+                "Discord: band hai — purana kaam khatam " +
+                    "ho raha hai, naya message nahi uthega"
             failWatch.isFailing() ->
                 "Discord: atka hai ($lastError)"
             failWatch.isSendFailing() ->
                 "Discord: jawab bhejna atka hai"
             settings.discordOwnerId.isBlank() ->
                 "Discord: token hai, pairing baki hai"
-            gate.running.get() -> {
+            state == GatewayPollState.POLLING -> {
                 val pending = ReplyOutbox.pendingCount(context, "discord")
                 if (pending > 0) {
                     "Discord: chalu, $pending jawab bhejna baki hai"
@@ -263,8 +359,13 @@ object DiscordGateway {
                     "Discord: chalu, malik juda hai"
                 }
             }
-            lastError.isNotBlank() -> "Discord: atka hai ($lastError)"
-            else -> "Discord: shuru ho raha hai"
+            state == GatewayPollState.STARTING ->
+                "Discord: shuru ho raha hai"
+            lastError.isNotBlank() ->
+                "Discord: band hai ($lastError) — " +
+                    "service phir uthayegi"
+            else ->
+                "Discord: band hai — service uthne par chalu hoga"
         }
     } catch (ignored: Throwable) {
         "Discord: haal maloom nahi"
@@ -290,7 +391,7 @@ object DiscordGateway {
                         )
                     }
                 } finally {
-                    if (acquired) gate.release()
+                    if (acquired) gate.release(gen)
                     gate.finish(gen)
                 }
             }.apply { isDaemon = true; name = "discord-gateway"; start() }
@@ -860,17 +961,34 @@ object SlackGateway {
 
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
+        // Asal haalat ek pal me pakdo (Telegram wala hi
+        // niyam): permit purane turn ke paas ho toh
+        // polling ruki hai, status "chalu" nahi bolega.
+        val state = gate.state()
         when {
             settings.slackBotToken.isBlank() ||
                 settings.slackChannelId.isBlank() ->
                 "Slack: band (Settings me token + channel id dalo)"
+            state == GatewayPollState.WAITING_OLD -> {
+                val pending = ReplyOutbox.pendingCount(context, "slack")
+                "Slack: intezaar me hai — purana kaam " +
+                    "khatam hote hi shuru hoga" +
+                    if (pending > 0) {
+                        ", $pending jawab bhejna baki hai"
+                    } else {
+                        ""
+                    }
+            }
+            state == GatewayPollState.FINISHING ->
+                "Slack: band hai — purana kaam khatam " +
+                    "ho raha hai, naya message nahi uthega"
             failWatch.isFailing() ->
                 "Slack: atka hai ($lastError)"
             failWatch.isSendFailing() ->
                 "Slack: jawab bhejna atka hai"
             settings.slackOwnerId.isBlank() ->
                 "Slack: token hai, pairing baki hai"
-            gate.running.get() -> {
+            state == GatewayPollState.POLLING -> {
                 val pending = ReplyOutbox.pendingCount(context, "slack")
                 if (pending > 0) {
                     "Slack: chalu, $pending jawab bhejna baki hai"
@@ -878,8 +996,13 @@ object SlackGateway {
                     "Slack: chalu, malik juda hai"
                 }
             }
-            lastError.isNotBlank() -> "Slack: atka hai ($lastError)"
-            else -> "Slack: shuru ho raha hai"
+            state == GatewayPollState.STARTING ->
+                "Slack: shuru ho raha hai"
+            lastError.isNotBlank() ->
+                "Slack: band hai ($lastError) — " +
+                    "service phir uthayegi"
+            else ->
+                "Slack: band hai — service uthne par chalu hoga"
         }
     } catch (ignored: Throwable) {
         "Slack: haal maloom nahi"
@@ -905,7 +1028,7 @@ object SlackGateway {
                         )
                     }
                 } finally {
-                    if (acquired) gate.release()
+                    if (acquired) gate.release(gen)
                     gate.finish(gen)
                 }
             }.apply { isDaemon = true; name = "slack-gateway"; start() }

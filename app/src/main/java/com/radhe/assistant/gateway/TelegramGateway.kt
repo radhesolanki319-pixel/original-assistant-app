@@ -40,16 +40,34 @@ object TelegramGateway {
     fun statusLine(context: Context): String {
         return try {
             val settings = AssistantApp.from(context).settings
+            // Asal haalat ek pal me pakdo: daawa (running)
+            // akela "chalu" nahi hai — permit purane turn
+            // ke paas ho toh polling ruki hai, status wahi
+            // bolega.
+            val state = gate.state()
             when {
                 settings.telegramBotToken.isBlank() ->
                     "Telegram: band (Settings me bot token dalo)"
+                state == GatewayPollState.WAITING_OLD -> {
+                    val pending = ReplyOutbox.pendingCount(context, "telegram")
+                    "Telegram: intezaar me hai — purana kaam " +
+                        "khatam hote hi shuru hoga" +
+                        if (pending > 0) {
+                            ", $pending jawab bhejna baki hai"
+                        } else {
+                            ""
+                        }
+                }
+                state == GatewayPollState.FINISHING ->
+                    "Telegram: band hai — purana kaam khatam " +
+                        "ho raha hai, naya message nahi uthega"
                 failWatch.isFailing() ->
                     "Telegram: atka hai ($lastError)"
                 failWatch.isSendFailing() ->
                     "Telegram: jawab bhejna atka hai"
                 settings.telegramAllowedChatId == 0L ->
                     "Telegram: token hai, pairing baki hai"
-                gate.running.get() -> {
+                state == GatewayPollState.POLLING -> {
                     val pending = ReplyOutbox.pendingCount(context, "telegram")
                     if (pending > 0) {
                         "Telegram: chalu, $pending jawab bhejna baki hai"
@@ -57,8 +75,13 @@ object TelegramGateway {
                         "Telegram: chalu, malik juda hai"
                     }
                 }
-                lastError.isNotBlank() -> "Telegram: atka hai ($lastError)"
-                else -> "Telegram: shuru ho raha hai"
+                state == GatewayPollState.STARTING ->
+                    "Telegram: shuru ho raha hai"
+                lastError.isNotBlank() ->
+                    "Telegram: band hai ($lastError) — " +
+                        "service phir uthayegi"
+                else ->
+                    "Telegram: band hai — service uthne par chalu hoga"
             }
         } catch (ignored: Throwable) {
             "Telegram: haal maloom nahi"
@@ -86,7 +109,7 @@ object TelegramGateway {
                         )
                     }
                 } finally {
-                    if (acquired) gate.release()
+                    if (acquired) gate.release(gen)
                     gate.finish(gen)
                 }
             }.apply { isDaemon = true; name = "telegram-gateway"; start() }

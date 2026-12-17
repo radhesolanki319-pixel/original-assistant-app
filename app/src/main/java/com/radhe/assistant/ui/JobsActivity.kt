@@ -291,7 +291,9 @@ class JobsActivity : Activity() {
         } catch (ignored: Throwable) {
             "(token nahi bana)"
         }
-        val haal = if (GatewayServer.running) "chal raha hai" else "band hai"
+        // Bind baki ho toh "shuru ho raha hai" —
+        // uth raha server "band" nahi dikhega.
+        val haal = GatewayServer.statusWord()
         return "Engine jaanch\n" +
                 "Gateway server: $haal — http://127.0.0.1:${GatewayServer.PORT}\n" +
                 "Token: $token\n" +

@@ -4,6 +4,7 @@ import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.cron.CronStore
 import com.radhe.assistant.gateway.GatewayServer
+import com.radhe.assistant.gateway.TelegramGateway
 import com.radhe.assistant.goals.GoalStore
 import com.radhe.assistant.kanban.KanbanStore
 import com.radhe.assistant.memory.SkillStore
@@ -125,19 +126,21 @@ object Diagnostics {
             "${jobs.count { it.enabled }} chalu / ${jobs.size} kul"
         }
         check("Gateway") {
-            if (GatewayServer.running) {
-                "chal raha hai (127.0.0.1:${GatewayServer.PORT}, " +
-                    "chat + ACP + MCP darwaze)"
-            } else {
-                "band hai — service uthne par chalu hota hai"
+            when (GatewayServer.statusWord()) {
+                "chal raha hai" ->
+                    "chal raha hai (127.0.0.1:${GatewayServer.PORT}, " +
+                        "chat + ACP + MCP darwaze)"
+                "shuru ho raha hai" -> "shuru ho raha hai"
+                else -> "band hai — service uthne par chalu hota hai"
             }
         }
         check("Telegram") {
-            when {
-                app.settings.telegramBotToken.isBlank() -> "token nahi (band)"
-                app.settings.telegramAllowedChatId != 0L -> "malik juda hai"
-                else -> "token hai, pairing baaki"
-            }
+            // Wahi asal haalat jo Jobs/Engine jaanch
+            // dikhati hai (intezaar/band/chalu) — sirf
+            // token/pairing se "malik juda hai" polling
+            // ruki hone par bhi bol deta tha.
+            TelegramGateway.statusLine(context)
+                .removePrefix("Telegram: ")
         }
         check("Jagah") {
             val freeMb = File(context.filesDir.absolutePath)

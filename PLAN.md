@@ -16025,3 +16025,73 @@ aaye ya page peeche load ho? (3) 5xx/khaali-jawab
 par dusra dimag aazmana hai ya nahi (design
 faisla). 'Sab chalta hai' phone proof se pehle
 nahi kehna.
+
+## 319. Reload par draft/streaming bacha + darwaza status imaandar (2026-12-17 20:03 run)
+
+v181 ban chuka hai; yeh fix push/APK nahi, commit
+local, agle build (182+) ke saath jayenge.
+Design/persona/boli/stored chunav achhuta. Do agent.
+
+- **Renderer reload par aadha bulbula + draft bacha
+  (§318 bache point):** native snapshot — streaming
+  text (90ms paint-throttle par taaza) aur composer
+  draft (text/cursor/focus, har badlav bridge se).
+  Taaza page par history settled ke baad, ek page
+  ek baar, ack ke saath wahi maujooda pending
+  bulbula paint hota hai (jawab shuru na ho toh
+  typing dots); pura jawab aane par restored
+  bulbula hat jata hai — dohra jawab nahi. Draft
+  pehle, share draft uske aage; page par user pehle
+  likh chuka ho toh wahi jeetega. Naya send/
+  clear-chat/turn-khatam par snapshot saaf (mita
+  chat/draft wapas nahi), tala scrub par snapshot
+  native me rehta hai, PIN khulne par wapas paint,
+  tala ke peeche DOM me kuch nahi. Chalta turn/
+  approval dabba achhuta.
+- **Darwaza status imaandar (§318 bacha point):**
+  GatewayPollGate ab asal state deta hai (POLLING /
+  WAITING_OLD / STARTING / FINISHING / STOPPED),
+  peedhi-bandha synchronized snapshot — purani
+  peedhi ka der-wala release nayi haalat nahi
+  bigadta, dohra release permit nahi badhata.
+  Telegram/Discord/Slack status: "chalu" sirf asal
+  polling par, purana kaam chale toh "intezaar me
+  hai — purana kaam khatam hote hi shuru hoga",
+  band-khatam par "band hai — purana kaam khatam
+  ho raha hai, naya message nahi uthega".
+  GatewayServer statusWord (bind pura tabhi "chal
+  raha hai"), WhatsApp local darwaza band/uth raha
+  ho toh "taiyaar" jhooth band. Jobs Engine jaanch
+  + Diagnostics wahi status use karte hain. Chalta
+  turn/outbox/cursor achhuta, key/token status me
+  kabhi nahi.
+- **Bina-tag purane cron alarm — jaanch ke baad
+  code nahi chhua:** WorkInfo input data/unique
+  naam deta hi nahi, bina-tag alarm chalu kaam ka
+  ekmatra alarm bhi ho sakta hai; kaatna chalu
+  kaam rok sakta hai. Maujooda seema surakshit hai
+  (anath fire hokar daawa-gate par rukta hai) —
+  yeh bacha point jaan-boojh kar band mana jaye.
+
+**Jaanch:** saari 102 Kotlin file standalone
+kotlinc (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf /tmp
+me) compile — exit 0, error 0, sirf purani
+warnings. Agenton ke test: gate tark 23/23,
+JS restore stub-DOM 15/15 (ek paintDbRows test
+tark ki nakal, asal function nahi), native guard
+state-model 11/11, HTML node --check pass.
+git diff --check saaf, key grep diff me 0 hits.
+Bache point: snapshot 90ms throttle par purana
+ho sakta hai (agla delta theek karega); token
+khaali ho toh config wali line mukhya; API 26-28
+atka renderer; taiyaari ke baad stale wake
+callback.
+**WAITING_USER:** (1) v181 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, Lark music
+control. (2) browser peeche ho toh screen saamne
+aaye ya page peeche load ho? (3) 5xx/khaali-jawab
+par dusra dimag aazmana hai ya nahi (design
+faisla). 'Sab chalta hai' phone proof se pehle
+nahi kehna.

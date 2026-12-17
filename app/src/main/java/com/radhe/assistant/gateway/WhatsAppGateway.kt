@@ -64,6 +64,10 @@ object WhatsAppGateway {
 
     fun statusLine(context: Context): String = try {
         val settings = AssistantApp.from(context).settings
+        // Webhook local gateway server par aata hai —
+        // server band/uth raha ho toh setting puri hone
+        // par bhi "taiyaar" jhooth hai.
+        val serverWord = GatewayServer.statusWord()
         when {
             settings.whatsappToken.isBlank() ->
                 "WhatsApp: band (token Settings me dalo)"
@@ -74,6 +78,12 @@ object WhatsAppGateway {
             settings.whatsappAppSecret.isBlank() ->
                 "WhatsApp: band (app secret Settings me dalo — " +
                     "bina uske nakli message aa sakta hai)"
+            serverWord == "shuru ho raha hai" ->
+                "WhatsApp: local darwaza shuru ho raha hai — " +
+                    "webhook uske baad chalega"
+            serverWord != "chal raha hai" ->
+                "WhatsApp: local darwaza band hai — " +
+                    "service uthne par webhook chalega"
             failWatch.isSendFailing() ->
                 "WhatsApp: jawab bhejna atka hai"
             else -> {

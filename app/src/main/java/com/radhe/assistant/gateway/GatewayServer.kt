@@ -61,6 +61,22 @@ object GatewayServer {
     @Volatile
     private var serverThread: Thread? = null
 
+    /**
+     * Status ke liye asal haalat ek shabd me: bind pura
+     * ho tabhi "chal raha hai", daawa ho par bind baki
+     * ho toh "shuru ho raha hai", warna "band hai".
+     * Sirf running dekhne se uth raha server "band"
+     * dikhta tha, aur WhatsApp "taiyaar" bolta rehta tha
+     * jabki webhook lene wala server band tha.
+     */
+    fun statusWord(): String = synchronized(this) {
+        when {
+            running -> "chal raha hai"
+            startClaimed -> "shuru ho raha hai"
+            else -> "band hai"
+        }
+    }
+
     fun start(context: Context) {
         val generation: Long
         synchronized(this) {

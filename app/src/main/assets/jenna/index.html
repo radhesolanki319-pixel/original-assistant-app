@@ -6121,6 +6121,54 @@
       var b = __pendingRow.querySelector('.msgbubble');
       if (b) { b.dataset.streamed='1'; b.textContent = String(text || '').replace(/\[mood:[^\]]{0,40}\]\s*/gi, ''); scrollChat(); }
     };
+    /* Renderer marne ke baad taaza page par aadha
+       streaming bulbula wapas (app native snapshot se
+       bhejta hai). Wahi maujooda pending bulbula hai —
+       design naya nahi. Pura jawab aane par yeh hata
+       diya jata hai (paintDbRows/__jennaDone), dohra
+       bulbula nahi banta. Khaali text = jawab abhi
+       shuru nahi hua, typing wale bindu. */
+    window.__jennaStreamRestore = function (text) {
+      if (__jennaNativeLocked()) return 0;
+      if (!chatBox) return 0;
+      var clean = String(text || '')
+        .replace(/\[mood:[^\]]{0,40}\]\s*/gi, '');
+      if (__pendingRow) {
+        var eb = __pendingRow.querySelector('.msgbubble');
+        if (eb && clean) {
+          eb.dataset.streamed = '1';
+          eb.textContent = clean;
+          scrollChat();
+        }
+        return 1;
+      }
+      var row = document.createElement('div');
+      row.className = 'msgrow jenna';
+      row.dataset.restoredStream = '1';
+      var img = document.createElement('img');
+      img.className = 'msgface'; img.alt = 'Jenna';
+      if (av) img.src = av.src;
+      var col = document.createElement('div');
+      col.className = 'msgcol';
+      var nm = document.createElement('div');
+      nm.className = 'msgname'; nm.textContent = 'Jenna';
+      var b = document.createElement('div');
+      b.className = 'msgbubble';
+      if (clean) {
+        b.dataset.streamed = '1';
+        b.textContent = clean;
+      } else {
+        b.innerHTML =
+          '<span class="typingdots"><i></i><i></i><i></i></span>';
+      }
+      col.appendChild(nm); col.appendChild(b);
+      row.appendChild(img); row.appendChild(col);
+      chatBox.appendChild(row);
+      __pendingRow = row;
+      phone.classList.add('chatting');
+      scrollChat();
+      return 1;
+    };
     /* Jawab ke emoji/shabdon se avatar ka bhaav — chehra
        boli ke saath badle, murda photo na lage. */
     window.__jennaMood = function (mood) {
@@ -6311,6 +6359,15 @@
           if (!r || !r.text) return;
           if (r.id && __paintedIds[r.id]) return;
           if (r.id) __paintedIds[r.id] = 1;
+          /* Pura jawab paint ho raha hai toh restored
+             aadha bulbula hata do — dohra jawab nahi.
+             Aam pending bulbula (is page par bheja
+             message) haath nahi lagta. */
+          if (r.role === 'assistant' && __pendingRow &&
+              __pendingRow.dataset.restoredStream) {
+            __pendingRow.remove();
+            __pendingRow = null;
+          }
           if (r.role === 'user') addMe(r.text);
           else addJenna(r.text);
           var row = chatBox.lastElementChild;
@@ -9468,6 +9525,61 @@
       msgInput.dispatchEvent(new Event('input', { bubbles: true }));
       msgInput.focus();
       return 1; /* app ko "mil gaya" — warna draft pending rehta hai */
+    };
+    /* Composer draft app ko batate raho: renderer
+       mare/page reload ho toh likha text + cursor
+       wapas aayega. Bheja/mita draft app snapshot se
+       saaf kar deta hai. */
+    var __composerHadText = false;
+    function reportComposerDraft() {
+      try {
+        if (!msgInput || !window.JennaBridge ||
+            !JennaBridge.composerDraft) return;
+        /* Taaza page par khaali dabbe ka focus/blur
+           app ke snapshot ko nahi mitayega — restore
+           abhi aana baaki ho sakta hai. Khaali report
+           sirf tab jab is page par text tha aur user
+           ne mita/bhej diya. */
+        if (!msgInput.value && !__composerHadText) return;
+        __composerHadText = !!msgInput.value;
+        JennaBridge.composerDraft(
+          msgInput.value || '',
+          msgInput.selectionStart || 0,
+          msgInput.selectionEnd || 0,
+          document.activeElement === msgInput);
+      } catch (e) {}
+    }
+    if (msgInput) {
+      msgInput.addEventListener('input', reportComposerDraft);
+      msgInput.addEventListener('select', reportComposerDraft);
+      msgInput.addEventListener('focus', reportComposerDraft);
+      msgInput.addEventListener('blur', reportComposerDraft);
+    }
+    /* Taaza page par composer draft wapas. Is page par
+       user pehle se kuch likh chuka ho toh wahi
+       jeetega, purana snapshot use nahi katega. */
+    window.__jennaComposerRestore = function (json) {
+      if (!msgInput) return 0;
+      if (lockOverlay.classList.contains('open')) return 0;
+      var d;
+      try { d = JSON.parse(json || '{}'); } catch (e) { return 0; }
+      var text = String(d.text || '');
+      if (!text) return 1;
+      if (msgInput.value && msgInput.value !== text) return 1;
+      msgInput.value = text;
+      msgInput.dispatchEvent(
+        new Event('input', { bubbles: true }));
+      if (d.focused) {
+        msgInput.focus();
+        try {
+          var start = Math.max(0, Math.min(
+            parseInt(d.start, 10) || 0, text.length));
+          var end = Math.max(start, Math.min(
+            parseInt(d.end, 10) || start, text.length));
+          msgInput.setSelectionRange(start, end);
+        } catch (e) {}
+      }
+      return 1;
     };
     /* Asal app me message seedha asal dimag ko — neeche wale
        namuna-jawab (purana bike plan, nakli alarm/torch/
