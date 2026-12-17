@@ -2,6 +2,7 @@ package com.radhe.assistant.core
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
@@ -44,19 +45,116 @@ class KeyVault(context: Context) {
         // pehli chaabi banayein toh dusri pehli ko badal kar
         // pehle slot ka rahasya hamesha ke liye band kar deti
         // thi; clear ke baad put rahasya zinda bhi kar sakta tha.
-        return synchronized(LOCK) { try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-            val encrypted = cipher.doFinal(secret.trim().toByteArray(Charsets.UTF_8))
-            prefs.edit()
-                .putString(cipherKey(slot), Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                .putString(ivKey(slot), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .commit() && get(slot) == secret.trim()
+        return synchronized(LOCK) {
+            try {
+                putLocked(secret.trim(), slot)
+            } catch (failure: Throwable) {
+                // Sirf pakki mari chaabi ka ilaaj hai (neeche).
+                // Baaki har galti — UserNotAuthenticated samet,
+                // jo asthaayi hai aur pramanikaran ke baad wahi
+                // chaabi phir chal sakti hai — par alias ko
+                // haath nahi lagta, imaandar false lautta hai.
+                if (isPermanentlyInvalidated(failure)) {
+                    recoverInvalidatedKey(secret.trim(), slot)
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /** Encrypt karke rakho aur wapas padhkar milan karo. */
+    private fun putLocked(clean: String, slot: String): Boolean {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
+        return prefs.edit()
+            .putString(cipherKey(slot), Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString(ivKey(slot), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .commit() && getLocked(slot) == clean
+    }
+
+    /**
+     * Galti asal me KeyPermanentlyInvalidatedException hai ya
+     * nahi — cause chain samet, par sirf yahi pakki mari
+     * haalat. Aam InvalidKeyException / UserNotAuthenticated
+     * isme nahi aate: woh asthaayi ho sakte hain aur unpar
+     * chaabi mitana bacha hua data hamesha ke liye maar deta.
+     */
+    private fun isPermanentlyInvalidated(failure: Throwable): Boolean {
+        var current: Throwable? = failure
+        var depth = 0
+        while (current != null && depth < 8) {
+            if (current is KeyPermanentlyInvalidatedException) {
+                return true
+            }
+            current = current.cause
+            depth++
+        }
+        return false
+    }
+
+    /**
+     * Mari chaabi ka ilaaj (§293 bacha point): pehle alias wahi
+     * mita hua milta tha, isliye put() hamesha fail hota tha —
+     * user nayi key daale toh bhi kabhi save nahi hoti thi.
+     * Ab sirf is pakki haalat me, aur sirf put() par (user khud
+     * naya rahasya de raha hai; get() kabhi kuch nahi mitata):
+     * 1. Koi bhi slot asal me padha ja raha ho toh chaabi mari
+     *    nahi hai — virodh me alias ko haath nahi lagta.
+     * 2. Saare sloton ka encrypted data pehle kinare wali
+     *    kunji (quarantine) me copy hokar commit hota hai —
+     *    maujooda data chup-chaap nahi mitta, aur asal slot
+     *    bhi waisi ki waisi rehti hain (sirf put wala slot
+     *    naye rahasya se badalta hai, woh bhi user ke kehne par).
+     * 3. Tab purana alias hat-ta hai, nayi chaabi banti hai aur
+     *    ek hi retry hoti hai. Kuch bhi fail ho toh false —
+     *    chakkar nahi, jhootha save nahi.
+     * Dhyaan: quarantine copy purani chaabi ke bina padhi nahi
+     * ja sakti — woh data mitane se bachane ka saboot hai,
+     * wapas laane ka raasta nahi. Mari chaabi ke sloton ko
+     * user ko dobara dalna hoga, jaise pehle bhi padta tha.
+     */
+    private fun recoverInvalidatedKey(clean: String, slot: String): Boolean {
+        return try {
+            val all = prefs.all
+            for (key in all.keys) {
+                val existingSlot = when {
+                    key == KEY_CIPHER_TEXT -> SLOT_MAIN
+                    key.startsWith(CIPHER_PREFIX) ->
+                        key.removePrefix(CIPHER_PREFIX)
+                    else -> null
+                }
+                if (!existingSlot.isNullOrBlank() &&
+                    getLocked(existingSlot).isNotBlank()
+                ) {
+                    return false
+                }
+            }
+            val editor = prefs.edit()
+            var copied = 0
+            for ((key, value) in all) {
+                val isVaultData = key == KEY_CIPHER_TEXT ||
+                    key == KEY_IV ||
+                    key.startsWith(CIPHER_PREFIX) ||
+                    key.startsWith(IV_PREFIX)
+                if (isVaultData && value is String &&
+                    value.isNotEmpty()
+                ) {
+                    editor.putString(QUARANTINE_PREFIX + key, value)
+                    copied++
+                }
+            }
+            if (copied > 0 && !editor.commit()) return false
+            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER)
+                .apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+            }
+            putLocked(clean, slot)
         } catch (ignored: Throwable) {
-            // Tijori band na ho toh bhi app chalti rahegi; key save
-            // nahi hogi aur Settings me khaali dikhegi — imaandar halat.
             false
-        } }
+        }
     }
 
     /** Key padho (decrypt karke). Na mile ya galti ho toh khaali. */
@@ -130,10 +228,10 @@ class KeyVault(context: Context) {
 
     // Main slot purani keys par hi hai — purani key kabhi nahi khoyegi.
     private fun cipherKey(slot: String): String =
-        if (slot == SLOT_MAIN) KEY_CIPHER_TEXT else "api_key_cipher_$slot"
+        if (slot == SLOT_MAIN) KEY_CIPHER_TEXT else CIPHER_PREFIX + slot
 
     private fun ivKey(slot: String): String =
-        if (slot == SLOT_MAIN) KEY_IV else "api_key_iv_$slot"
+        if (slot == SLOT_MAIN) KEY_IV else IV_PREFIX + slot
 
     private fun secretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -176,6 +274,11 @@ class KeyVault(context: Context) {
         private const val PREFS_NAME = "assistant_vault"
         private const val KEY_CIPHER_TEXT = "api_key_cipher"
         private const val KEY_IV = "api_key_iv"
+        private const val CIPHER_PREFIX = "api_key_cipher_"
+        private const val IV_PREFIX = "api_key_iv_"
+        // Mari chaabi ke samay ka encrypted data kinare —
+        // ek hi peedhi, har ilaaj par taaza copy se badalti hai.
+        private const val QUARANTINE_PREFIX = "invalidated_backup_"
         private const val KEY_ALIAS = "assistant_api_key"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

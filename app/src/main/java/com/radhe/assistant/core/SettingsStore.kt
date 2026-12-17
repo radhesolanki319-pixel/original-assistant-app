@@ -1,6 +1,8 @@
 package com.radhe.assistant.core
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 import com.radhe.assistant.providers.ProviderKind
 import org.json.JSONArray
 import org.json.JSONObject
@@ -161,20 +163,180 @@ class SettingsStore(context: Context) {
      * hai, app band karke kholne se nahi mit ti. Sahi code par
      * ginati saaf. Settings se pairing todna bhi rok hatata hai
      * (malik ke paas hamesha rasta rahe).
+     *
+     * Ghadi ka jaal (§293 bacha point): pehle rok sirf wall-clock
+     * deadline thi, aur deadline aaj se 15 minute se zyada aage
+     * dikhe (ghadi peeche ki gayi) toh rok + ginati saaf karke
+     * turant nayi koshish mil jati thi — ghadi peeche = rok gayab.
+     * Ab rok ek-saath teen nishan rakhti hai: wall deadline,
+     * monotonic (elapsedRealtime) deadline aur boot ginati.
+     * Usi boot me sirf monotonic samay chalta hai — ghadi aage
+     * ya peeche karne se kuch nahi hota. Boot badle (reboot) toh
+     * bacha hua samay naye boot par phir se bandhta hai, rok
+     * reboot se kabhi nahi khulti; malik Settings se pairing
+     * todkar hamesha rok hata sakta hai. Ginati/rok ki har
+     * likhai commit() se disk par pakki — pehle apply() thi,
+     * process turant mare/reboot ho toh ginati kho sakti thi.
+     * Stored pairing code/settings ko yeh jaal kabhi nahi chhuta.
      */
     private fun tryPair(slot: String, plainKey: String, given: String): Boolean =
         synchronized(SHARED_LOCK) { tryPairLocked(slot, plainKey, given) }
 
+    /** Boot ginati; na mile toh -1 (purane/ajeeb device). */
+    private fun bootCount(): Long = try {
+        Settings.Global.getInt(
+            appContext.contentResolver,
+            Settings.Global.BOOT_COUNT, -1
+        ).toLong()
+    } catch (ignored: Throwable) {
+        -1L
+    }
+
+    /** Rok ke saare nishan + ginati ek commit me saaf. */
+    private fun clearPairLockKeys(slot: String) {
+        prefs.edit()
+            .remove(KEY_PAIR_LOCK_PREFIX + slot)
+            .remove(KEY_PAIR_LOCK_ELAPSED_PREFIX + slot)
+            .remove(KEY_PAIR_LOCK_BOOT_PREFIX + slot)
+            .remove(KEY_PAIR_LOCK_REMAIN_PREFIX + slot)
+            .remove(KEY_PAIR_FAIL_PREFIX + slot)
+            .commit()
+    }
+
+    /**
+     * Rok ko diye bache samay ke saath abhi ke wall/monotonic/
+     * boot par bandho aur commit karo. Ginati bhi saaf hoti hai
+     * (rok lagne ke baad ginati ka kaam khatam).
+     */
+    private fun anchorPairLock(
+        slot: String,
+        remainingMs: Long,
+        nowWall: Long,
+        nowElapsed: Long,
+        boot: Long
+    ) {
+        val remaining = remainingMs.coerceIn(1L, PAIR_LOCK_MS)
+        prefs.edit()
+            .putLong(KEY_PAIR_LOCK_PREFIX + slot, nowWall + remaining)
+            .putLong(
+                KEY_PAIR_LOCK_ELAPSED_PREFIX + slot,
+                nowElapsed + remaining
+            )
+            .putLong(KEY_PAIR_LOCK_BOOT_PREFIX + slot, boot)
+            .putLong(KEY_PAIR_LOCK_REMAIN_PREFIX + slot, remaining)
+            .remove(KEY_PAIR_FAIL_PREFIX + slot)
+            .commit()
+    }
+
     private fun tryPairLocked(slot: String, plainKey: String, given: String): Boolean {
-        val now = System.currentTimeMillis()
-        val lockUntil = prefs.getLong(KEY_PAIR_LOCK_PREFIX + slot, 0L)
-        if (lockUntil > now && lockUntil - now <= PAIR_LOCK_MS) return false
-        if (lockUntil != 0L) {
-            // Rok pura hua ya ghadi peeche gayi — saaf shuruaat.
-            prefs.edit()
-                .remove(KEY_PAIR_LOCK_PREFIX + slot)
-                .remove(KEY_PAIR_FAIL_PREFIX + slot)
-                .apply()
+        // Kharab type ka prefs record (restore/chhed) getLong/
+        // getInt phenk sakta tha — jaal ke bahar tha. Galti par
+        // darwaza band (false), kuch saaf/reset nahi hota;
+        // malik Settings se pairing todkar raasta khol sakta hai.
+        return try {
+            tryPairLockedInner(slot, plainKey, given)
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    private fun tryPairLockedInner(slot: String, plainKey: String, given: String): Boolean {
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val boot = bootCount()
+        val lockWall = prefs.getLong(KEY_PAIR_LOCK_PREFIX + slot, 0L)
+        val lockElapsed =
+            prefs.getLong(KEY_PAIR_LOCK_ELAPSED_PREFIX + slot, 0L)
+        val lockBoot =
+            prefs.getLong(KEY_PAIR_LOCK_BOOT_PREFIX + slot, -1L)
+        val remainAnchor =
+            prefs.getLong(KEY_PAIR_LOCK_REMAIN_PREFIX + slot, 0L)
+        val anchored = lockElapsed > 0L && remainAnchor > 0L
+        if (lockWall != 0L || anchored) {
+            when {
+                anchored && lockBoot >= 0L && boot >= 0L &&
+                    lockBoot == boot -> {
+                    // Wahi boot: sirf monotonic samay asal hai,
+                    // wall ghadi aage/peeche se rok nahi hilti.
+                    val remaining = lockElapsed - nowElapsed
+                    if (remaining > PAIR_LOCK_MS) {
+                        // Kharab record: rok hadd se lambi kabhi
+                        // nahi, poori seema par phir bandho.
+                        anchorPairLock(
+                            slot, PAIR_LOCK_MS,
+                            nowWall, nowElapsed, boot
+                        )
+                        return false
+                    }
+                    if (remaining > 0L) {
+                        // Bacha samay minute-seema par taaza rakho
+                        // taaki reboot par utna hi bacha bandhe,
+                        // poora 15 minute dobara na lage. Har
+                        // koshish par disk likhai nahi hoti.
+                        if (remaining < remainAnchor - 60_000L) {
+                            prefs.edit().putLong(
+                                KEY_PAIR_LOCK_REMAIN_PREFIX + slot,
+                                remaining.coerceAtMost(PAIR_LOCK_MS)
+                            ).commit()
+                        }
+                        return false
+                    }
+                    // Monotonic samay asal me pura — rok khatam.
+                    clearPairLockKeys(slot)
+                }
+                anchored && lockBoot >= 0L && boot >= 0L -> {
+                    // Boot badla = reboot. Wall ghadi par bharosa
+                    // nahi (aage karke reboot = purana bypass):
+                    // bacha samay naye boot par phir bandhta hai.
+                    anchorPairLock(
+                        slot, remainAnchor, nowWall, nowElapsed, boot
+                    )
+                    return false
+                }
+                anchored -> {
+                    // Boot ginati nahi mili: elapsed + wall dono
+                    // ka surakshit sangam. Elapsed deadline se
+                    // hadd se peeche ho toh reboot ka sanket hai.
+                    val remainingElapsed = lockElapsed - nowElapsed
+                    when {
+                        remainingElapsed > PAIR_LOCK_MS -> {
+                            anchorPairLock(
+                                slot, remainAnchor,
+                                nowWall, nowElapsed, boot
+                            )
+                            return false
+                        }
+                        remainingElapsed > 0L -> return false
+                        lockWall > nowWall -> {
+                            // Elapsed pura par wall peeche hai —
+                            // virodh me surakshit taraf: wall ka
+                            // bacha samay (seema me) phir bandho.
+                            anchorPairLock(
+                                slot, lockWall - nowWall,
+                                nowWall, nowElapsed, boot
+                            )
+                            return false
+                        }
+                        else -> clearPairLockKeys(slot)
+                    }
+                }
+                lockWall > nowWall -> {
+                    // Purana record: sirf wall deadline hai.
+                    // Deadline hadd se aage = ghadi peeche gayi
+                    // ya record kharab — pehle yahi rok saaf
+                    // karke bypass deta tha; ab poori rok naye
+                    // nishano ke saath bandhti hai.
+                    anchorPairLock(
+                        slot, lockWall - nowWall,
+                        nowWall, nowElapsed, boot
+                    )
+                    return false
+                }
+                else -> {
+                    // Purana record wall samay se asal me pura.
+                    clearPairLockKeys(slot)
+                }
+            }
         }
         val expected = pairCode(slot, plainKey)
         val matches = java.security.MessageDigest.isEqual(
@@ -182,30 +344,30 @@ class SettingsStore(context: Context) {
             expected.toByteArray(Charsets.UTF_8)
         )
         if (matches) {
-            prefs.edit()
-                .remove(KEY_PAIR_LOCK_PREFIX + slot)
-                .remove(KEY_PAIR_FAIL_PREFIX + slot)
-                .apply()
+            clearPairLockKeys(slot)
             return true
         }
         val fails = prefs.getInt(KEY_PAIR_FAIL_PREFIX + slot, 0) + 1
-        val editor = prefs.edit()
         if (fails >= PAIR_MAX_FAILS) {
-            editor.putLong(KEY_PAIR_LOCK_PREFIX + slot, now + PAIR_LOCK_MS)
-            editor.remove(KEY_PAIR_FAIL_PREFIX + slot)
+            anchorPairLock(
+                slot, PAIR_LOCK_MS, nowWall, nowElapsed, boot
+            )
         } else {
-            editor.putInt(KEY_PAIR_FAIL_PREFIX + slot, fails)
+            // commit: apply kho jaye (process mara/reboot) toh
+            // ginati peeche jaakar andaze dobara mil jate the.
+            prefs.edit()
+                .putInt(KEY_PAIR_FAIL_PREFIX + slot, fails)
+                .commit()
         }
-        editor.apply()
         return false
     }
 
     private fun clearPairLock(slot: String) {
         synchronized(SHARED_LOCK) {
-            prefs.edit()
-                .remove(KEY_PAIR_LOCK_PREFIX + slot)
-                .remove(KEY_PAIR_FAIL_PREFIX + slot)
-                .apply()
+            try {
+                clearPairLockKeys(slot)
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -2272,6 +2434,12 @@ class SettingsStore(context: Context) {
         private const val KEY_CLOUD_WORKER_URL = "cloud_worker_url"
         private const val KEY_PAIR_FAIL_PREFIX = "pair_fail_"
         private const val KEY_PAIR_LOCK_PREFIX = "pair_lock_"
+        private const val KEY_PAIR_LOCK_ELAPSED_PREFIX =
+            "pair_lock_elapsed_"
+        private const val KEY_PAIR_LOCK_BOOT_PREFIX =
+            "pair_lock_boot_"
+        private const val KEY_PAIR_LOCK_REMAIN_PREFIX =
+            "pair_lock_remain_"
         private const val PAIR_MAX_FAILS = 5
         private const val PAIR_LOCK_MS = 15 * 60_000L
     }

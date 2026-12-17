@@ -3,8 +3,8 @@ package com.radhe.assistant.core
 /**
  * Prompt bandhi (fence) ke nishan — ek hi jagah.
  *
- * Yaad/seekh/goal/plugin/skill/cron/kanban/mcp/todo ka data
- * system prompt ya
+ * Yaad/seekh/goal/plugin/skill/cron/kanban/mcp/todo/screen/
+ * terminal ka data system prompt ya
  * tool natije me bandhi ke andar jata hai taaki model use
  * hidayat na maane. Data ke andar wahi nishan likha ho toh
  * woh bandhi ka jhootha ant/shuru bana sakta hai, isliye
@@ -28,7 +28,8 @@ package com.radhe.assistant.core
 object PromptFence {
 
     private val MARKER = Regex(
-        "(?i)(YAAD|SEEKH|GOAL|PLUGIN|SKILL|CRON|KANBAN|MCP|TODO)-DATA"
+        "(?i)(YAAD|SEEKH|GOAL|PLUGIN|SKILL|CRON|KANBAN|MCP|TODO|" +
+            "SCREEN|TERMINAL)-DATA"
     )
 
     /** Text me bandhi ka koi nishan hai kya? */

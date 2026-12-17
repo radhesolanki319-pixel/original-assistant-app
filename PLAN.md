@@ -14702,3 +14702,64 @@ page peeche load ho? (3) phone proof v179 par —
 teen dimag jawab, quota switch, Drive connect/
 backup/restore, chat bachi rehna. 'Sab chalta hai'
 phone proof se pehle nahi kehna.
+
+## 299. Pairing-lock/KeyVault + emitClean/cancel/fence (2026-12-17 12:03 run)
+
+v179 taiyaar, signing faisla user ke paas; yeh fix
+push/APK nahi, commit local, agle build (180+) ke
+saath jayenge. Design/persona/boli/stored chunav
+achhuta. Do agent ne §293 bache point sabit karke
+theek kiye.
+
+- **Pairing lock:** rok sirf wall-clock thi — ghadi
+  peeche/aage karne se 15-minute rok aur fail-ginati
+  saaf, andaza-koshish dobara. Ab monotonic
+  (elapsedRealtime) + boot ginati + bacha-samay
+  anchor; wahi boot ghadi se rok nahi hilti, reboot
+  par bacha samay phir bandhta hai. Fail-ginati/lock
+  commit() se (apply par process mare toh ginati
+  peeche ja sakti thi). Kharab prefs record par
+  darwaza band, kuch reset nahi; malik Settings se
+  pairing todkar rok hamesha hata sakta hai.
+- **KeyVault:** chaabi permanently invalid ho toh
+  put hamesha fail — nayi key kabhi save nahi hoti
+  thi. Ab sirf pakki invalidated haalat me, saare
+  slot padh-na-sakne ki jaanch + purana encrypted
+  data quarantine copy (commit) ke baad alias badal
+  kar ek retry. get() kabhi kuch nahi mitata; aam
+  galti par alias achhuta.
+- **emitClean batching:** har stream tukde par poore
+  jawab ki safai (O(n²)) — lamba jawab atak-ta tha.
+  Ab 384 akshar / 300ms batch, round-ant/galti par
+  force flush; safai poore text par waisi hi, koi
+  jaal (mood/think/scrub/kataav) kamzor nahi.
+- **cancelCurrent kataar + kul seema:** rok sirf
+  chalta turn maarti thi, kataar wala baad me chal
+  padta tha — ab dono prakar ke kataar turn bhi
+  rukte hain, rok ke baad bheja message nahi marta.
+  Turn ki kul seema 30 minute (dheera server stall
+  jaal taaza karke ghanto phansa sakta tha); seema
+  par aadha jawab + nishan history me, boli wahi.
+- **Screen/terminal fence:** screen text aur terminal
+  output kachcha model ko jata tha — dusri app/file
+  ki "ignore previous instructions" hidayat ban
+  sakti thi. Ab [SCREEN/TERMINAL-DATA] bandhi me,
+  andar ke nishan hate hue; hamari apni linein
+  bandhi ke bahar waisi hi.
+
+**Jaanch:** saari 98 Kotlin file standalone kotlinc
+(JDK 21, -Xmx2560m, android-34, .compile-jars +
+ListenableFuture stub sirf jaanch ke liye) compile
+— exit 0, error 0, 697 classes, sirf purani
+warnings. git diff --check saaf, key grep diff me
+0 hits.
+**WAITING_USER:** (1) v180 signing faisla —
+Antigravity se sign ya password bhej kar Muse
+sign kare; signed bina phone par nahi bhejna.
+(2) browser peeche ho toh screen saamne aaye ya
+page peeche load ho? (3) phone proof agle build
+par — teen dimag jawab, quota switch, Drive
+connect/backup/restore, chat bachi rehna, ghadi
+badal kar pairing rok na toote, lamba jawab na
+atke. 'Sab chalta hai' phone proof se pehle nahi
+kehna.

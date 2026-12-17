@@ -130,6 +130,20 @@ class AssistantAgent(
             java.util.concurrent.ConcurrentHashMap<Job, Boolean>()
         )
 
+    /**
+     * Taale ke intezaar me khade saamne wale (chat) turnon
+     * ke job — waitingBackgroundJobs wala hi hisaab.
+     * cancelCurrent pehle sirf chal raha turn maarta tha:
+     * kataar me khada chat turn uske baad taala pakad kar
+     * poora chal padta tha, jabki user rok chuka tha.
+     * Job taala maangne se pehle darj hota hai, taala
+     * milte hi (ya rukte hi) hat jata hai.
+     */
+    private val waitingForegroundJobs: MutableSet<Job> =
+        java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<Job, Boolean>()
+        )
+
     /** Peeche ke chhote kaam (session naam) — turn ko kabhi nahi rokte. */
     private val backgroundScope by lazy {
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -186,10 +200,25 @@ class AssistantAgent(
         // turn ko maar deta tha. Pakdi hui pehchan khatm
         // ho chuki ho toh cancel bekaar jayega, nuksaan
         // nahi.
-        val target = synchronized(turnGate) { currentJob }
-        try {
-            target?.cancel()
-        } catch (ignored: Throwable) {
+        // Kataar me khade turn bhi rukte hain, sirf chal
+        // raha wala nahi — warna roka hua kaam kataar
+        // wala turn taala milte hi phir chala deta tha.
+        // Snapshot ke baad aaya naya turn is suchi me
+        // nahi hoga, isliye cancel ke baad bheja naya
+        // message kabhi nahi marta. Kataar wala job
+        // taala maangte samay kata ho toh withLock
+        // CancellationException dega, taala kabhi
+        // lega hi nahi — kataar dusro ke liye saaf.
+        val targets = synchronized(turnGate) {
+            listOfNotNull(currentJob) +
+                waitingForegroundJobs.toList() +
+                waitingBackgroundJobs.toList()
+        }
+        for (target in targets) {
+            try {
+                target.cancel()
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -236,6 +265,12 @@ class AssistantAgent(
             val toCancel = synchronized(turnGate) {
                 foregroundPending++
                 foregroundClaimed = true
+                // Kataar me darj: cancelCurrent ise bhi
+                // rokega, warna chal raha turn rukne ke
+                // baad yeh taala pakad kar chal padta tha.
+                if (job != null) {
+                    waitingForegroundJobs.add(job)
+                }
                 val targets = waitingBackgroundJobs.toList()
                 val running = currentJob
                 if (currentBackground && running != null) {
@@ -292,6 +327,7 @@ class AssistantAgent(
                 synchronized(turnGate) {
                     if (job != null) {
                         waitingBackgroundJobs.remove(job)
+                        waitingForegroundJobs.remove(job)
                     }
                     if (foregroundClaimed) {
                         foregroundPending--
@@ -304,10 +340,36 @@ class AssistantAgent(
                     ApprovalGate.backgroundTurns.incrementAndGet()
                 }
                 try {
-                    runTurn(
-                        userText, onDelta, onStatus, imageBase64,
-                        attachmentName, attachmentText, background,
-                        storedLabel
+                    // Poore turn ki kul seema: har hisse ki
+                    // apni seema hai (stream stall 5 minute,
+                    // anumati dabba 3 minute, terminal 120s,
+                    // tool round 8), par kul jod bina seema
+                    // tha — dheere-dheere tukda deta server
+                    // (stall jaal har tukde par taaza) ya
+                    // round-dar-round retry/backup kataar
+                    // turn ko taale samet ghanto phansa
+                    // sakti thi, kataar wale turn atke
+                    // rehte. Seema peeche wale kaam ki
+                    // adhiktam umar (30 minute) jitni hai;
+                    // aam chat/tool kaam isse kahin pehle
+                    // pura hota hai. Seema par runTurn ka
+                    // catch aadha jawab + shuru hue kaam
+                    // ka nishan history me rakhta hai, phir
+                    // yaha timeout wali galti jati hai
+                    // (Jenna ki timeout line errorLine se).
+                    // Bahari cancel (user ka rokna) isse
+                    // alag hai — woh CancellationException
+                    // bankar waisa hi aage jata hai.
+                    withTimeoutOrNull(TURN_TIMEOUT_MS) {
+                        runTurn(
+                            userText, onDelta, onStatus,
+                            imageBase64, attachmentName,
+                            attachmentText, background,
+                            storedLabel
+                        )
+                    } ?: throw ModelCallException(
+                        "turn timeout: jawab samay-seema " +
+                            "me pura nahi hua"
                     )
                 } finally {
                     if (background) {
@@ -332,6 +394,7 @@ class AssistantAgent(
             synchronized(turnGate) {
                 if (job != null) {
                     waitingBackgroundJobs.remove(job)
+                    waitingForegroundJobs.remove(job)
                 }
                 if (foregroundClaimed) {
                     foregroundPending--
@@ -690,12 +753,50 @@ class AssistantAgent(
             }
             return clean
         }
+        // Safai ka batch hisaab: aakhri safai ke baad
+        // kitne naye akshar jama hue, aur safai kab hui.
+        var pendingSinceClean = 0
+        var lastCleanAtMs = System.currentTimeMillis()
         // true = user ko asal me kuch dikha. Sirf mood tag /
         // soch / khaali jagah par false — tabhi backup key /
         // dusra raasta chal sakta hai, dohra jawab nahi.
-        fun emitClean(piece: String): Boolean {
-            if (piece.isEmpty()) return false
-            fullText.append(piece)
+        //
+        // Batching: pehle har tukde par poora fullText
+        // dobara saaf hota tha (cleanForChat ke darjanon
+        // regex poore text par) — lamba jawab tukda-dar-
+        // tukda chaukor (O(n²)) samay khata tha aur stream
+        // atakti thi. Ab safai tabhi hoti hai jab batch
+        // bhar jaye (EMIT_BATCH_CHARS naye akshar), ya
+        // chhota hissa bhi EMIT_BATCH_MS ruka ho (dheemi
+        // stream par bulbula zinda lage), ya force ho
+        // (round khatm / galti par bacha hissa). Safai
+        // hamesha poore text par waisi hi hai — mood tag,
+        // think tag, rahasya, adhura tag rokna, kataav:
+        // koi jaal kamzor nahi, sirf safai ki baari kam
+        // hui. Batch me ruka hissa user ko dikha hi nahi,
+        // isliye return false sahi hai: beech me galti
+        // aaye toh backup/retry wahi adrishya hissa kaat
+        // kar taaza shuru hota hai (resetForAttempt),
+        // dohra jawab phir bhi nahi banta.
+        fun emitClean(
+            piece: String,
+            force: Boolean = false
+        ): Boolean {
+            if (piece.isNotEmpty()) {
+                fullText.append(piece)
+                pendingSinceClean += piece.length
+            }
+            if (pendingSinceClean == 0) return false
+            val nowMs = System.currentTimeMillis()
+            if (!force &&
+                pendingSinceClean < EMIT_BATCH_CHARS &&
+                !(pendingSinceClean >= EMIT_BATCH_MIN_CHARS &&
+                    nowMs - lastCleanAtMs >= EMIT_BATCH_MS)
+            ) {
+                return false
+            }
+            pendingSinceClean = 0
+            lastCleanAtMs = nowMs
             // 16k se upar tukde-dar-tukda safai par mat giro:
             // kata <think> waha asal soch leak kar deta tha.
             // Poore text ki safai hi pakki hai; lamba jawab
@@ -712,6 +813,10 @@ class AssistantAgent(
             lastCleanSent = cleanFull
             return shown
         }
+        // Round khatm / galti par batch me ruka hissa
+        // bhi dikha do — antim jawab stream se adhoora
+        // na lage. Kuch ruka na ho toh safai bhi nahi.
+        fun flushClean(): Boolean = emitClean("", force = true)
         fun onPiece(piece: String): Boolean {
             if (moodResolved) {
                 return emitClean(piece)
@@ -741,6 +846,10 @@ class AssistantAgent(
             moodResolved = false
             fullText.setLength(attemptBaseLength)
             lastCleanSent = attemptBaseClean
+            // Kata adrishya hissa batch hisaab me bhi
+            // gaya — agli koshish ka batch taaza.
+            pendingSinceClean = 0
+            lastCleanAtMs = System.currentTimeMillis()
         }
         var round = 0
         // Khaali jawab par ek baar bina tool ke koshish: kuch
@@ -860,6 +969,12 @@ class AssistantAgent(
                 }
                 emitClean(JennaPersona.stripMoodTag(buffered))
             }
+            // Round ka jawab pura aa gaya — batch me
+            // ruka aakhri hissa bhi bulbule me jaye,
+            // warna chhota jawab (batch se chhota)
+            // stream me dikhta hi nahi aur tool se
+            // pehle ki baat anumati dabbe ke baad aati.
+            flushClean()
 
             // Sirf mood-tag / sirf soch wala jawab bhi
             // khaali hi hai: raw text blank nahi hota,
@@ -892,6 +1007,8 @@ class AssistantAgent(
                 // dobara koshish taaza shuru karo.
                 fullText.setLength(0)
                 lastCleanSent = ""
+                pendingSinceClean = 0
+                lastCleanAtMs = System.currentTimeMillis()
                 onStatus("hmm, ruk ek second…")
                 continue
             }
@@ -1039,10 +1156,19 @@ class AssistantAgent(
             }
             // Tool se pehle ki baat aur agla jawab chipke nahi.
             if (fullText.isNotBlank() && !fullText.endsWith("\n")) {
-                emitClean("\n\n")
+                emitClean("\n\n", force = true)
             }
         }
         } catch (error: Throwable) {
+            // Batch me ruka aakhri hissa bhi bulbule me:
+            // pehle har tukda turant dikhta tha, isliye
+            // ruka aadha jawab screen aur history dono
+            // me ek jaisa tha. Flush ki apni galti asal
+            // galti ko kabhi na dabaye.
+            try {
+                flushClean()
+            } catch (ignored: Throwable) {
+            }
             // Ruka hua aadha jawab bhi history me: user ne woh
             // screen par dekha tha, par pehle woh DB me jata
             // hi nahi tha — app band karke kholne par aadhi
@@ -2342,6 +2468,17 @@ class AssistantAgent(
             HISTORY_LIMIT * 2
         private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8
+        /** Poore turn ki kul samay-seema (reply dekho). */
+        private const val TURN_TIMEOUT_MS = 30 * 60_000L
+        /** Streaming safai ka batch: itne naye akshar
+         *  jama hon tabhi poora text dobara saaf hota
+         *  hai (emitClean dekho). */
+        private const val EMIT_BATCH_CHARS = 384
+        /** Batch se chhota hissa bhi itni der ruka ho
+         *  toh saaf karke dikha do — dheemi stream par
+         *  bulbula khaali na lage. */
+        private const val EMIT_BATCH_MIN_CHARS = 32
+        private const val EMIT_BATCH_MS = 300L
         private const val MAX_TOOL_RESULT_CHARS = 12_000
         /** Ek round ke saare tool natijon ka kul budget
          *  (akshar) — maangon me barabar bant-ta hai. */
