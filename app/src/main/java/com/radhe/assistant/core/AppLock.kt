@@ -125,6 +125,13 @@ object AppLock {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    /** Taaza 16-byte namak, chhote hex aksharon me. */
+    private fun newSaltHex(): String {
+        val saltBytes = ByteArray(16)
+        SecureRandom().nextBytes(saltBytes)
+        return saltBytes.joinToString("") { "%02x".format(it) }
+    }
+
     /** Naya PIN set karo (sirf jab lock band ho). */
     fun setPin(context: Context, pin: String?): Boolean =
         synchronized(LOCK) { setPinLocked(context, pin) }
@@ -145,11 +152,7 @@ object AppLock {
         ) {
             false
         } else {
-            val saltBytes = ByteArray(16)
-            SecureRandom().nextBytes(saltBytes)
-            val salt = saltBytes.joinToString("") {
-                "%02x".format(it)
-            }
+            val salt = newSaltHex()
             val saved = prefs(context).edit()
                 .putString("pin_salt", salt)
                 .putString("pin_hash", pbkdf2(salt, clean))
@@ -210,8 +213,26 @@ object AppLock {
                     .remove("fail_count").remove("wait_until")
                     .remove("wait_until_elapsed")
                 if (algo != "pbkdf2") {
-                    edit.putString("pin_hash", pbkdf2(salt, clean))
-                        .putString("pin_algo", "pbkdf2")
+                    // Purana hash sahi PIN par PBKDF2 banta
+                    // hai, par taaze namak ke saath: purana
+                    // namak yaha hex maan kar khola jata tha,
+                    // isliye hex na hone par (dusre build ka
+                    // namak) sahi PIN par bhi tala band reh
+                    // jata tha. Legacy jaanch upar namak ko
+                    // jaisa hai waisa hi istemal karti hai —
+                    // uska roop andaaz se nahi badla gaya.
+                    // Badlav ki koi galti sahi PIN ko nahi
+                    // rokegi; purana hash waisa hi rahega
+                    // aur agli sahi koshish par phir koshish
+                    // hogi.
+                    try {
+                        val freshSalt = newSaltHex()
+                        val freshHash = pbkdf2(freshSalt, clean)
+                        edit.putString("pin_salt", freshSalt)
+                            .putString("pin_hash", freshHash)
+                            .putString("pin_algo", "pbkdf2")
+                    } catch (ignored: Throwable) {
+                    }
                 }
                 edit.commit()
                 unlockedInProcess = true
@@ -307,10 +328,14 @@ object AppLock {
             false
         } else {
             val cleared = prefs(context).edit().clear().commit()
-            if (cleared) unlockedInProcess = false
+            // Mitaana fail ho toh bhi process khula nahi
+            // rahega: prefs me tala bacha hai, haalat bhi
+            // band wali hi sach hai (fail-closed).
+            unlockedInProcess = false
             cleared
         }
     } catch (ignored: Throwable) {
+        unlockedInProcess = false
         false
     }
 }

@@ -1,7 +1,7 @@
 package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
-import com.radhe.assistant.core.UsageRecorder
+import com.radhe.assistant.core.UsageLedger
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -62,6 +62,33 @@ class AnthropicClient : ModelClient {
         tools: List<ToolSpec>,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
+        // Turn ka khata har ant par band hoga — safal,
+        // fail, cancel. Koi segment usage bhej chuka
+        // ho aur phir call gire/ruke toh kharcha
+        // hisaab me rahega; record ek hi baar, saare
+        // segment jud kar (UsageLedger dekho). Cancel
+        // par aadha jawab pura nahi banta — sirf khata
+        // band hota hai, rukna waisa hi aage jata hai.
+        val ledger = UsageLedger(model)
+        try {
+            streamChatInner(
+                baseUrl, apiKey, model, messages,
+                tools, ledger, onDelta
+            )
+        } finally {
+            ledger.recordOnce()
+        }
+    }
+
+    private suspend fun streamChatInner(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        tools: List<ToolSpec>,
+        ledger: UsageLedger,
+        onDelta: (String) -> Unit
+    ): ChatResult {
         // Poora endpoint chipkaya ho toh dohra raasta
         // nahi, query wala pata ho toh raasta query se
         // pehle (providerEndpoint dekho).
@@ -88,23 +115,19 @@ class AnthropicClient : ModelClient {
         val continuationContents = mutableListOf<JsonArray>()
         val mergedText = StringBuilder()
         val mergedToolCalls = mutableListOf<ToolCall>()
-        var totalPromptTokens: Int? = null
-        var totalCompletionTokens: Int? = null
         var continuations = 0
 
+        // Record yaha nahi hota: streamChat ka finally
+        // khata ek hi baar band karta hai, chahe natija
+        // safal ho, galti phenki jaye ya cancel aaye.
         fun mergedResult(finishReason: String?): ChatResult =
             ChatResult(
                 text = mergedText.toString(),
                 toolCalls = mergedToolCalls.withUniqueIds(),
                 finishReason = finishReason,
-                promptTokens = totalPromptTokens,
-                completionTokens = totalCompletionTokens
-            ).also {
-                UsageRecorder.record(
-                    model, it.promptTokens,
-                    it.completionTokens
-                )
-            }
+                promptTokens = ledger.promptTokens,
+                completionTokens = ledger.completionTokens
+            )
 
         while (true) {
             // Cancel continuation ke beech aaye toh agli
@@ -117,7 +140,7 @@ class AnthropicClient : ModelClient {
             )
             val segment = try {
                 executeOnce(
-                    url, key, apiKey, body, onDelta,
+                    url, key, apiKey, body, ledger, onDelta,
                     allowPauseContinuation =
                         continuations <
                             MAX_PAUSE_CONTINUATIONS,
@@ -143,14 +166,11 @@ class AnthropicClient : ModelClient {
                     (!hasVisibleText(mergedText) &&
                         mergedToolCalls.isEmpty())
                 ) {
-                    if (continuations > 0) {
-                        // Pehle ke segment ka kharcha asal
-                        // me hua hai; hisaab me rahe.
-                        UsageRecorder.record(
-                            model, totalPromptTokens,
-                            totalCompletionTokens
-                        )
-                    }
+                    // Kharcha streamChat ke finally me
+                    // hisaab me jayega — pehle ke segment
+                    // ka bhi, is gire segment ka bhi
+                    // (executeOnce use khate me jod
+                    // chuka hai).
                     throw error
                 }
                 if (hasVisibleText(mergedText)) {
@@ -160,16 +180,10 @@ class AnthropicClient : ModelClient {
                     mergedText.append(note)
                     onDelta(note)
                 }
-                return@withContext mergedResult("pause_turn")
+                return mergedResult("pause_turn")
             }
-            totalPromptTokens = sumTokens(
-                totalPromptTokens,
-                segment.result.promptTokens
-            )
-            totalCompletionTokens = sumTokens(
-                totalCompletionTokens,
-                segment.result.completionTokens
-            )
+            // Segment ka usage executeOnce khate me
+            // jod chuka hai (safal ho ya gira ho).
             mergedText.append(segment.result.text)
             for (call in segment.result.toolCalls) {
                 // Continuation wahi tool_use block
@@ -187,30 +201,18 @@ class AnthropicClient : ModelClient {
                 if (!repeated) mergedToolCalls.add(call)
             }
             val partial = segment.continuationContent
-                ?: return@withContext mergedResult(
+                ?: return mergedResult(
                     segment.result.finishReason
                 )
             continuationContents.add(partial)
             continuations++
         }
         // Yaha kabhi nahi pahunchta: loop sirf
-        // return@withContext / throw se nikalta hai.
+        // return / throw se nikalta hai.
         // Line sirf compiler ke type ke liye hai.
         @Suppress("UNREACHABLE_CODE")
         mergedResult(null)
     }
-
-    /** Usage judao: ek taraf ginati na aayi ho toh
-     *  dusri taraf wali hi kul hai; dono na aayein
-     *  toh null (hisaab me kuch nahi judta). Cache
-     *  token har segment ke promptTokens me pehle
-     *  se jude hain (readStream dekho). */
-    private fun sumTokens(a: Int?, b: Int?): Int? =
-        if (a == null && b == null) {
-            null
-        } else {
-            (a ?: 0) + (b ?: 0)
-        }
 
     /** Ek Messages API call: maang bhejo, stream
      *  padho. Galti ka roop purana hi hai — HTTP
@@ -221,11 +223,18 @@ class AnthropicClient : ModelClient {
         key: String,
         apiKey: String,
         body: String,
+        ledger: UsageLedger,
         onDelta: (String) -> Unit,
         allowPauseContinuation: Boolean,
         priorVisibleText: Boolean,
         priorHasToolCalls: Boolean
     ): SegmentResult {
+        // Is segment ka apna khata: safal, fail ya
+        // cancel — har ant par turn ke khate me ek
+        // hi baar judta hai (neeche finally). Gira
+        // segment usage bhej chuka ho toh uska
+        // kharcha bhi hisaab me rahega.
+        val segmentUsage = UsageLedger("")
         val request = try {
             val builder = Request.Builder()
             .url(url)
@@ -279,7 +288,7 @@ class AnthropicClient : ModelClient {
                     )
                 }
                 readStream(
-                    responseBody, onDelta,
+                    responseBody, segmentUsage, onDelta,
                     allowPauseContinuation,
                     priorVisibleText,
                     priorHasToolCalls
@@ -303,12 +312,14 @@ class AnthropicClient : ModelClient {
                 )
             )
         } finally {
+            ledger.addSegment(segmentUsage)
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
         }
     }
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
+        ledger: UsageLedger,
         onDelta: (String) -> Unit,
         allowPauseContinuation: Boolean,
         priorVisibleText: Boolean,
@@ -344,12 +355,10 @@ class AnthropicClient : ModelClient {
             return builder
         }
         var finishReason: String? = null
-        var promptTokens: Int? = null
         // Cache token alag rakho: antim usage me sirf
         // input_tokens aaye toh pehle ginay cache token
         // hisaab se gir jate the.
         var cacheTokens = 0
-        var completionTokens: Int? = null
         var sawAnyData = false
         // Kuch server/proxy stream maangne par bhi saada
         // JSON bhej dete hain — woh linein yaha jama hoti
@@ -434,25 +443,13 @@ class AnthropicClient : ModelClient {
 
             when (root["type"].primitiveContent()) {
                 "message_start" -> {
-                    val usage = (root["message"] as? JsonObject)
-                        ?.get("usage") as? JsonObject
                     // Cache se padhe/likhe token bhi
-                    // prompt ka hissa hain.
-                    val input = usageInt(
-                        usage?.get("input_tokens")
+                    // prompt ka hissa hain (readUsage).
+                    cacheTokens = readUsage(
+                        (root["message"] as? JsonObject)
+                            ?.get("usage") as? JsonObject,
+                        ledger, cacheTokens
                     )
-                    val cache = (usageInt(
-                        usage?.get("cache_creation_input_tokens")
-                    ) ?: 0) + (usageInt(
-                        usage?.get("cache_read_input_tokens")
-                    ) ?: 0)
-                    if (cache > 0) cacheTokens = cache
-                    if (input != null || cache > 0) {
-                        promptTokens =
-                            (input ?: 0) + cacheTokens
-                    }
-                    usageInt(usage?.get("output_tokens"))
-                        ?.let { completionTokens = it }
                     // Kuch proxy message_start me hi poora
                     // text block bhej dete hain, delta aata
                     // hi nahi — pehle woh jawab gayab tha.
@@ -685,24 +682,14 @@ class AnthropicClient : ModelClient {
                     rawBlocks[index]?.stopped = true
                 }
                 "message_delta" -> {
-                    (root["usage"] as? JsonObject)?.let { usage ->
-                        usageInt(usage["output_tokens"])
-                            ?.let { completionTokens = it }
-                        // Naye server antim usage me input
-                        // bhi bhejte hain; cache token uske
-                        // saath bhi judenge, pehle wale
-                        // cache hisaab se nahi girenge.
-                        val cache = (usageInt(
-                            usage["cache_creation_input_tokens"]
-                        ) ?: 0) + (usageInt(
-                            usage["cache_read_input_tokens"]
-                        ) ?: 0)
-                        if (cache > 0) cacheTokens = cache
-                        usageInt(usage["input_tokens"])
-                            ?.let {
-                                promptTokens = it + cacheTokens
-                            }
-                    }
+                    // Naye server antim usage me input
+                    // bhi bhejte hain; cache token uske
+                    // saath bhi judenge, pehle wale
+                    // cache hisaab se nahi girenge.
+                    cacheTokens = readUsage(
+                        root["usage"] as? JsonObject,
+                        ledger, cacheTokens
+                    )
                     val delta = root["delta"] as? JsonObject
                     delta?.get("stop_reason").primitiveContent()?.let {
                         finishReason = it
@@ -710,6 +697,17 @@ class AnthropicClient : ModelClient {
                 }
                 "message_stop" -> sawStop = true
                 "error" -> {
+                    // Error ke saath usage aaya ho toh
+                    // khata me pehle rakho — phenke jaane
+                    // par bhi kharcha hisaab me rahega.
+                    cacheTokens = readUsage(
+                        (root["usage"] as? JsonObject)
+                            ?: ((root["message"]
+                                as? JsonObject)
+                                ?.get("usage")
+                                as? JsonObject),
+                        ledger, cacheTokens
+                    )
                     // type (overloaded_error aadi) bhi bache —
                     // usi par dobara-koshish/wajah line chalti hai.
                     val message =
@@ -742,6 +740,13 @@ class AnthropicClient : ModelClient {
             if (root != null) {
                 sawAnyData = true
                 sawStop = true
+                // Usage galti se PEHLE: galti wale
+                // jawab me bhi usage ho toh kharcha
+                // hisaab me rahe.
+                cacheTokens = readUsage(
+                    root["usage"] as? JsonObject,
+                    ledger, cacheTokens
+                )
                 if (root["type"].primitiveContent() == "error" ||
                     (root["error"] != null &&
                         root["error"] !is JsonNull)
@@ -763,20 +768,6 @@ class AnthropicClient : ModelClient {
                 }
                 finishReason = root["stop_reason"]
                     .primitiveContent()
-                (root["usage"] as? JsonObject)?.let { usage ->
-                    val input =
-                        usageInt(usage["input_tokens"])
-                    val cache = (usageInt(
-                        usage["cache_creation_input_tokens"]
-                    ) ?: 0) + (usageInt(
-                        usage["cache_read_input_tokens"]
-                    ) ?: 0)
-                    if (input != null || cache > 0) {
-                        promptTokens = (input ?: 0) + cache
-                    }
-                    usageInt(usage["output_tokens"])
-                        ?.let { completionTokens = it }
-                }
                 val blocks = root["content"] as? JsonArray
                     ?: JsonArray(emptyList())
                 for ((index, element) in
@@ -1004,10 +995,13 @@ class AnthropicClient : ModelClient {
             }
         }
 
-        // Usage yaha record nahi hota: streamChat
-        // saare segment jod kar ek baar record karta
-        // hai, warna har continuation alag ginati
-        // ban jati aur kul hisaab bikharta.
+        // Usage yaha record nahi hota: executeOnce
+        // segment ka khata turn ke khate me jodta hai
+        // aur streamChat saare segment jod kar ek
+        // baar record karta hai, warna har
+        // continuation alag ginati ban jati aur kul
+        // hisaab bikharta. Segment gira ho tab bhi
+        // wahi judav hota hai (finally).
         return SegmentResult(
             result = ChatResult(
                 text = text.toString(),
@@ -1027,11 +1021,52 @@ class AnthropicClient : ModelClient {
                     )
                 }.filter { it.name.isNotBlank() }.withUniqueIds(),
                 finishReason = finishReason,
-                promptTokens = promptTokens,
-                completionTokens = completionTokens
+                promptTokens = ledger.promptTokens,
+                completionTokens = ledger.completionTokens
             ),
             continuationContent = continuationContent
         )
+    }
+
+    /**
+     * Usage dabba segment ke khate me rakho, taaza
+     * cache ginati wapas do. Cache se padhe/likhe
+     * token prompt ka hissa hain; antim usage me
+     * sirf input aaye toh pehle ginay cache token
+     * hisaab se nahi girenge, aur sirf cache aaye
+     * toh pehle wala prompt (input samet) cache
+     * bhar se nahi badlega. Sirf total_tokens aaye
+     * (kuch proxy) toh kul alag khane me judta hai,
+     * bantwara andaaz se nahi banta (UsageLedger).
+     * Ulti ginati kachra hai, khaali maano.
+     */
+    private fun readUsage(
+        usage: JsonObject?,
+        ledger: UsageLedger,
+        cacheSoFar: Int
+    ): Int {
+        if (usage == null) return cacheSoFar
+        fun count(name: String): Int? =
+            usageInt(usage[name])?.takeIf { it >= 0 }
+        val cache = (count("cache_creation_input_tokens")
+            ?: 0) + (count("cache_read_input_tokens")
+            ?: 0)
+        val cacheTokens =
+            if (cache > 0) cache else cacheSoFar
+        val input = count("input_tokens")
+        if (input != null ||
+            (cache > 0 && ledger.promptTokens == null)
+        ) {
+            ledger.promptTokens =
+                (input ?: 0) + cacheTokens
+        }
+        count("output_tokens")?.let {
+            ledger.completionTokens = it
+        }
+        count("total_tokens")?.let {
+            ledger.totalTokens = it
+        }
+        return cacheTokens
     }
 
     /**

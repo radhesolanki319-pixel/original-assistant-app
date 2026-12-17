@@ -18,6 +18,16 @@ import org.json.JSONObject
  * Server ginati na de toh kuch nahi judta — khaali hisaab saaf
  * batata hai.
  *
+ * Server sirf kul ginati (total_tokens) de, bheje/aaye ka
+ * bantwara na de, toh kul alag khane (total_only) me judta
+ * hai — bantwara andaaz se kabhi nahi banta. Bantwara poora
+ * aaya ho toh kul wahi baat dohrata hai, alag se nahi judta
+ * (dohri ginati nahi).
+ *
+ * Call fail/cancel ho jaye par server usage bhej chuka ho
+ * toh woh kharcha bhi hisaab me aata hai (UsageLedger):
+ * kharcha asal me hua tha, jawab na aana use mitata nahi.
+ *
  * Likhai chhoti file me, synchronized + atomic (tmp + rename).
  * Record kabhi jawab ko nahi rokta: har raasta Throwable jaal me.
  */
@@ -34,12 +44,30 @@ object UsageRecorder {
         }
     }
 
-    fun record(model: String, promptTokens: Int?, completionTokens: Int?) {
+    /**
+     * [totalOnlyTokens] sirf woh kul ginati hai jiska
+     * bheje/aaye bantwara server ne diya hi nahi —
+     * bantwara poora aaya ho toh bulane wala kul yaha
+     * bhejta hi nahi (UsageLedger dekho), warna wahi
+     * token do baar jud jate.
+     */
+    fun record(
+        model: String,
+        promptTokens: Int?,
+        completionTokens: Int?,
+        totalOnlyTokens: Int? = null
+    ) {
         try {
             val context = appContext ?: return
-            val prompt = promptTokens ?: 0
-            val completion = completionTokens ?: 0
-            if (prompt <= 0 && completion <= 0) return
+            val prompt = (promptTokens ?: 0)
+                .coerceAtLeast(0)
+            val completion = (completionTokens ?: 0)
+                .coerceAtLeast(0)
+            val totalOnly = (totalOnlyTokens ?: 0)
+                .coerceAtLeast(0)
+            if (prompt <= 0 && completion <= 0 &&
+                totalOnly <= 0
+            ) return
             UsageStore.add(
                 context,
                 BoundedRead.takeSafe(
@@ -47,11 +75,124 @@ object UsageRecorder {
                         model.ifBlank { "unknown" }
                     ), 80
                 ),
-                prompt.coerceAtLeast(0),
-                completion.coerceAtLeast(0)
+                prompt,
+                completion,
+                totalOnly
             )
         } catch (ignored: Throwable) {
             // Hisaab fail ho toh bhi jawab chalega.
+        }
+    }
+}
+
+/**
+ * Ek model call (ya Anthropic ke jude segmenton wale
+ * ek turn) ka usage khata.
+ *
+ * Pehle record sirf safal natije par hota tha: server
+ * usage bhej chuka ho aur phir call fail/cancel ho
+ * jaye toh asal kharcha hisaab se gayab ho jata tha.
+ * Ab client stream padhte hue ginati yaha rakhta hai
+ * aur call ke har ant par — safal, fail, cancel —
+ * finally me [recordOnce] bulata hai. Record ek hi
+ * baar hota hai, isliye safal natije ke baad upar
+ * wala jaal (safety-stop aadi) phenke toh bhi dohri
+ * ginati nahi banti, aur cancel par aadha jawab pura
+ * bhi nahi banta — sirf khata band hota hai, galti/
+ * rukna waisa hi aage jata hai.
+ *
+ * Ginati assignment hai, jod nahi: kuch server har
+ * chunk me badhti kul ginati bhejte hain. Anthropic
+ * ke har segment ka khata [addSegment] se judta hai
+ * (har segment alag HTTP call hai, uski ginati usi
+ * ki kul hai).
+ */
+class UsageLedger(private val model: String) {
+
+    var promptTokens: Int? = null
+    var completionTokens: Int? = null
+
+    /** Server ki kul ginati (total_tokens aadi), jaisi aayi. */
+    var totalTokens: Int? = null
+
+    // Segmenton se aayi woh kul ginati jiska bantwara
+    // nahi aaya tha — bantware wale khano se alag,
+    // warna dusre segment ka bantwara use nigal leta.
+    private var segmentTotalOnlyTokens = 0
+    private var recorded = false
+
+    /**
+     * Ek segment ka khata isme jodo — segment ke har
+     * ant par ek hi baar (bulane wale ka finally).
+     */
+    fun addSegment(segment: UsageLedger) {
+        val (prompt, completion, totalOnly) =
+            segment.normalized()
+        promptTokens = sumTokens(promptTokens, prompt)
+        completionTokens =
+            sumTokens(completionTokens, completion)
+        segmentTotalOnlyTokens = saturatingAdd(
+            segmentTotalOnlyTokens, totalOnly ?: 0
+        )
+    }
+
+    /** Khata band karo: hisaab me ek hi baar jodo. */
+    fun recordOnce() {
+        if (recorded) return
+        recorded = true
+        val (prompt, completion, totalOnly) = normalized()
+        UsageRecorder.record(
+            model, prompt, completion,
+            saturatingAdd(
+                totalOnly ?: 0, segmentTotalOnlyTokens
+            ).takeIf { it > 0 }
+        )
+    }
+
+    /**
+     * (bheje, aaye, kul-bina-bantwara) roop.
+     * Bantwara poora aaya ho toh kul wahi baat hai —
+     * alag se nahi judta. Bantwara adhura ho aur kul
+     * aaya ho toh sirf kul judta hai: aadha bantwara
+     * rakh kar baaki andaaz se bharna jhootha hisaab
+     * hota, aur dono rakhne se dohri ginati banti.
+     * Kul jaane hue bantware ke jod se bhi chhota ho
+     * toh server ki ginati aapas me takrati hai —
+     * jaana hua bantwara rakho, kul chhodo.
+     * Ulti (negative) ginati kachra hai, khaali maano.
+     */
+    private fun normalized(): Triple<Int?, Int?, Int?> {
+        val prompt = promptTokens?.takeIf { it >= 0 }
+        val completion =
+            completionTokens?.takeIf { it >= 0 }
+        val total = totalTokens?.takeIf { it > 0 }
+        if (total == null ||
+            (prompt != null && completion != null)
+        ) {
+            return Triple(prompt, completion, null)
+        }
+        val known = (prompt ?: 0).toLong() +
+            (completion ?: 0).toLong()
+        return if (total.toLong() >= known) {
+            Triple(null, null, total)
+        } else {
+            Triple(prompt, completion, null)
+        }
+    }
+
+    private fun sumTokens(a: Int?, b: Int?): Int? =
+        if (a == null && b == null) {
+            null
+        } else {
+            saturatingAdd(a ?: 0, b ?: 0)
+        }
+
+    private fun saturatingAdd(a: Int, b: Int): Int {
+        val sum = a.toLong() + b.toLong()
+        return when {
+            sum > Int.MAX_VALUE -> Int.MAX_VALUE
+            sum < 0 -> 0
+            else -> sum.toInt()
         }
     }
 }
@@ -79,7 +220,11 @@ object UsageStore {
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     @Synchronized
-    fun add(context: Context, model: String, prompt: Int, completion: Int) {
+    fun add(
+        context: Context, model: String,
+        prompt: Int, completion: Int,
+        totalOnly: Int = 0
+    ) {
         try {
             // Kharab file ko khaali maan kar upar likhne se
             // purana hisaab mit jata tha — pehle kinare rakho;
@@ -145,6 +290,15 @@ object UsageStore {
             entry.put(
                 "completion",
                 addTokens(entry.optLong("completion"), completion)
+            )
+            // Sirf kul ginati wala khana alag: bantwara
+            // server ne diya hi nahi tha, isliye yeh
+            // bheje/aaye me ghusaya nahi jata. Purani
+            // file me yeh khana nahi hai — optLong
+            // waha 0 dega, purana hisaab waisa hi.
+            entry.put(
+                "total_only",
+                addTokens(entry.optLong("total_only"), totalOnly)
             )
             dayObject.put(safeModel, entry)
             days.put(day, dayObject)
@@ -230,6 +384,7 @@ object UsageStore {
                 var calls = 0L
                 var prompt = 0L
                 var completion = 0L
+                var totalOnly = 0L
                 val models = mutableListOf<String>()
                 // File ki ulti/badi ginati kul ko ulti
                 // nahi karegi (add wala hi jaal): har
@@ -258,6 +413,10 @@ object UsageStore {
                         completion,
                         entry.optLong("completion")
                     )
+                    totalOnly = satAdd(
+                        totalOnly,
+                        entry.optLong("total_only")
+                    )
                     // Dikhayi kataar seema-band: add par
                     // 100 model ki seema hai, par bani hui
                     // file me hazaaron model hon toh report
@@ -265,10 +424,20 @@ object UsageStore {
                     // ginati upar saari judti hai, kataar
                     // pehle 100 ki hi banti hai.
                     if (models.size < MAX_MODELS_PER_DAY) {
+                        val modelTotalOnly = entry
+                            .optLong("total_only")
+                            .coerceAtLeast(0L)
                         models.add(
                             "${BoundedRead.takeSafe(PromptFence.strip(SecretGuard.scrub(model)), 80)}: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
                                 "${entry.optLong("prompt").coerceAtLeast(0L)} bheje + " +
-                                "${entry.optLong("completion").coerceAtLeast(0L)} aaye token"
+                                "${entry.optLong("completion").coerceAtLeast(0L)} aaye token" +
+                                if (modelTotalOnly > 0) {
+                                    " + $modelTotalOnly kul " +
+                                        "token (bantwara " +
+                                        "server ne nahi diya)"
+                                } else {
+                                    ""
+                                }
                         )
                     }
                 }
@@ -280,15 +449,20 @@ object UsageStore {
                 )
                     .append(" — ").append(calls).append(" call, ")
                     .append(prompt).append(" bheje + ")
-                    .append(completion).append(" aaye = ")
+                    .append(completion).append(" aaye")
+                if (totalOnly > 0) {
+                    builder.append(" + ").append(totalOnly)
+                        .append(
+                            " kul (bantwara server ne " +
+                                "nahi diya)"
+                        )
+                }
+                builder.append(" = ")
                     .append(
-                        if (prompt >
-                            Long.MAX_VALUE - completion
-                        ) {
-                            Long.MAX_VALUE
-                        } else {
-                            prompt + completion
-                        }
+                        satAdd(
+                            satAdd(prompt, completion),
+                            totalOnly
+                        )
                     ).append(" token\n")
                 models.sorted().forEach {
                     builder.append("  ").append(it).append('\n')
@@ -304,7 +478,9 @@ object UsageStore {
             }
             builder.append(
                 "\nNote: yeh sirf woh token hain jo server ne " +
-                    "jawab me bataye. Paisa ka hisaab yaha nahi " +
+                    "bataye — fail/ruki call par server ne " +
+                    "ginati bheji ho toh woh bhi judti hai. " +
+                    "Paisa ka hisaab yaha nahi " +
                     "lagta — daam har company ke alag hote hain."
             )
             builder.toString().trim()

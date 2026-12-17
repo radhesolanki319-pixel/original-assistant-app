@@ -196,6 +196,11 @@ class KeyVault(context: Context) {
         prefs.edit()
             .remove(cipherKey(slot))
             .remove(ivKey(slot))
+            // Mari chaabi wali kinare copy bhi saath mite:
+            // "asal me mitao" ke baad usi slot ka encrypted
+            // roop tijori me bacha nahi rehna chahiye.
+            .remove(QUARANTINE_PREFIX + cipherKey(slot))
+            .remove(QUARANTINE_PREFIX + ivKey(slot))
             .commit() &&
             prefs.getString(cipherKey(slot), null).isNullOrEmpty()
     } catch (ignored: Throwable) {

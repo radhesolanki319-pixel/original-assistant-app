@@ -15124,3 +15124,73 @@ peeche load ho? (3) 5xx/khaali-jawab par dusra
 dimag aazmana hai ya nahi (design faisla).
 'Sab chalta hai' phone proof se pehle nahi
 kehna.
+
+## 306. Fail-call usage hisaab + AppLock legacy saboot (2026-12-17 15:03 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. §305 ke bache point, do agent.
+
+- **Fail/cancel call ka kharcha hisaab me:**
+  chaaro provider me record sirf safal natije
+  par hota tha — server usage bhej chuka ho aur
+  phir call fail/cancel ho (ChatGPT
+  response.failed, Anthropic message_start ke
+  baad error, Gemini/OpenAI error chunk) toh
+  kharcha gum ho jata tha. Ab UsageLedger
+  (core/Usage.kt) ek call ka khata hai,
+  recordOnce() finally me ek hi baar — safal,
+  fail, cancel teeno par; dohra kabhi nahi.
+  Cancel par CancellationException waisa hi,
+  aadha jawab pura nahi banta. Anthropic me
+  har segment (gira hua bhi) judta hai.
+- **Sirf total_tokens wala server:** bantwara
+  andaaz nahi — naya total_only khana, report
+  me "+ X kul token (bantwara server ne nahi
+  diya)", kul jod me shamil. Bantwara poora
+  aaye toh kul alag se nahi judta; adhura
+  bantwara + kul ho toh sirf kul; kul jaane
+  hue bantware se chhota ho toh bantwara
+  rehta hai. Purani usage file waisi hi
+  padhti hai.
+- **AppLock legacy salt saboot se band:**
+  git history se pakka — legacy format kabhi
+  badla hi nahi (1cbd660: pin_salt 32-hex,
+  pin_hash SHA-256 "salt:pin", pin_algo tha
+  hi nahi; 0c3270b se naye PIN PBKDF2, purana
+  wahi formula se jaancha jata raha). Asal
+  bug: sahi PIN par PBKDF2 migration purane
+  salt ko hex maan kar kholti thi — salt hex
+  na ho (dusre build ka) toh sahi PIN par bhi
+  tala hamesha band, disable bhi nahi. Ab
+  migration taaze salt ke saath ek hi edit me,
+  migration galti sahi PIN ko nahi rokti,
+  galat PIN kabhi pass nahi. Disable commit
+  fail ho toh process khula nahi rehta
+  (fail-closed). KeyVault clear(slot) ab
+  quarantine copy bhi mitata hai.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+1134 classes, sirf purani warnings.
+UsageLedger 13-case aur AppLock 9-case alag
+JVM test pass. git diff --check saaf, key
+grep diff me 0 hits.
+Bache point: HTTP non-2xx error body me usage
+aaye toh nahi padha jata (server waha aam
+taur par bhejta hi nahi); Antigravity build
+me set PIN ka format repo se sabit nahi —
+andaaz se tala nahi kholna, fail-closed;
+pin_algo=pbkdf2 ke saath non-hex salt par
+jaanch false (hamare build likhte hi nahi).
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna, PIN set hai
+ya nahi. (2) browser peeche ho toh screen
+saamne aaye ya page peeche load ho? (3) 5xx/
+khaali-jawab par dusra dimag aazmana hai ya
+nahi (design faisla). 'Sab chalta hai' phone
+proof se pehle nahi kehna.

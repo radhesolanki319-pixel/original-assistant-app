@@ -1,7 +1,7 @@
 package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
-import com.radhe.assistant.core.UsageRecorder
+import com.radhe.assistant.core.UsageLedger
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -397,12 +397,29 @@ class GeminiClient(
         model: String,
         onDelta: (String) -> Unit
     ): ChatResult {
+        // Khata har ant par band hoga — safal, fail,
+        // cancel. Server usageMetadata bhej chuka ho
+        // aur phir call gire/ruke toh kharcha hisaab
+        // me rahega; record ek hi baar (UsageLedger).
+        // Login-retry ki har koshish ka apna khata hai
+        // (executeStream har baar naya readStream).
+        val usage = UsageLedger(model)
+        try {
+            return readStreamInner(body, usage, onDelta)
+        } finally {
+            usage.recordOnce()
+        }
+    }
+
+    private suspend fun readStreamInner(
+        body: okhttp3.ResponseBody,
+        usage: UsageLedger,
+        onDelta: (String) -> Unit
+    ): ChatResult {
         val text = StringBuilder()
         val toolCalls = mutableListOf<ToolCall>()
         var finishReason: String? = null
         var blockReason: String? = null
-        var promptTokens: Int? = null
-        var completionTokens: Int? = null
         var sawAnyData = false
         // Kuch server/proxy stream maangne par bhi saada
         // JSON bhej dete hain — woh linein yaha jama hoti
@@ -485,6 +502,14 @@ class GeminiClient(
             val root = (parsedRoot["response"] as? JsonObject)
                 ?: parsedRoot
 
+            // Usage error se PEHLE padho: error wale
+            // chunk me bhi usageMetadata ho sakta hai —
+            // peeche rakha toh fail hui call ki ginati
+            // gum ho jati thi.
+            readUsage(
+                root["usageMetadata"] as? JsonObject, usage
+            )
+
             // "error":null asal galti nahi (proxy ka khaali khana).
             // Lapete jawab me galti andar bhi aa sakti hai
             // aur bahar bhi — bahar wali pehle chup-chaap
@@ -506,21 +531,6 @@ class GeminiClient(
             }
             if (streamCut) break
 
-            (root["usageMetadata"] as? JsonObject)?.let { usage ->
-                usageInt(usage["promptTokenCount"])?.let {
-                    promptTokens = it
-                }
-                // Soch ke token bhi kharcha hain — hisaab
-                // me woh chhut jate the.
-                val candidates =
-                    usageInt(usage["candidatesTokenCount"])
-                val thoughts =
-                    usageInt(usage["thoughtsTokenCount"]) ?: 0
-                if (candidates != null || thoughts > 0) {
-                    completionTokens =
-                        (candidates ?: 0) + thoughts
-                }
-            }
             // Prompt hi rok diya gaya ho toh candidates
             // aate hi nahi — wajah yaha pakdo, warna jawab
             // khaali bankar "phir bolo" wala jhooth banta tha.
@@ -605,6 +615,13 @@ class GeminiClient(
             if (root != null) {
                 sawAnyData = true
                 sawDone = true
+                // Usage galti se PEHLE: galti wale
+                // jawab me bhi usageMetadata ho toh
+                // kharcha hisaab me rahe.
+                readUsage(
+                    root["usageMetadata"] as? JsonObject,
+                    usage
+                )
                 // Galti lapete ke andar bhi, bahar bhi —
                 // dono dekho (stream wala hi jaal).
                 if ((root["error"] != null &&
@@ -619,23 +636,6 @@ class GeminiClient(
                             )
                     )
                 }
-                (root["usageMetadata"] as? JsonObject)
-                    ?.let { usage ->
-                        usageInt(usage["promptTokenCount"])
-                            ?.let { promptTokens = it }
-                        val candidates = usageInt(
-                            usage["candidatesTokenCount"]
-                        )
-                        val thoughts = usageInt(
-                            usage["thoughtsTokenCount"]
-                        ) ?: 0
-                        if (candidates != null ||
-                            thoughts > 0
-                        ) {
-                            completionTokens =
-                                (candidates ?: 0) + thoughts
-                        }
-                    }
                 ((root["promptFeedback"] as? JsonObject)
                     ?.get("blockReason").primitiveContent())?.let { blockReason = it }
                 val candidate = (root["candidates"]
@@ -884,10 +884,41 @@ class GeminiClient(
         return ChatResult(
             text.toString(), toolCalls.withUniqueIds(),
             finishReason,
-            promptTokens, completionTokens
-        ).also {
-            UsageRecorder.record(model, it.promptTokens, it.completionTokens)
+            usage.promptTokens, usage.completionTokens
+        )
+    }
+
+    /**
+     * usageMetadata khate me rakho. Ginati assignment
+     * hai, jod nahi — har chunk me badhti kul ginati
+     * aati hai, dohri ginati nahi hoti. Soch ke token
+     * bhi kharcha hain — hisaab me woh chhut jate the.
+     * Sirf totalTokenCount aaye (bantwara na aaye) toh
+     * kul alag khane me judta hai, bantwara andaaz se
+     * nahi banta (UsageLedger dekho). Ulti ginati
+     * kachra hai, khaali maano.
+     */
+    private fun readUsage(
+        usage: JsonObject?,
+        ledger: UsageLedger
+    ) {
+        if (usage == null) return
+        usageInt(usage["promptTokenCount"])
+            ?.takeIf { it >= 0 }
+            ?.let { ledger.promptTokens = it }
+        val candidates = usageInt(
+            usage["candidatesTokenCount"]
+        )?.takeIf { it >= 0 }
+        val thoughts = usageInt(
+            usage["thoughtsTokenCount"]
+        )?.takeIf { it >= 0 } ?: 0
+        if (candidates != null || thoughts > 0) {
+            ledger.completionTokens =
+                (candidates ?: 0) + thoughts
         }
+        usageInt(usage["totalTokenCount"])
+            ?.takeIf { it >= 0 }
+            ?.let { ledger.totalTokens = it }
     }
 
     /** Soch wala hissa: thought kabhi boolean, kabhi

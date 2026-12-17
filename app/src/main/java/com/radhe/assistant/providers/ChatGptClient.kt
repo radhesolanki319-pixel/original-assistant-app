@@ -1,7 +1,7 @@
 package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
-import com.radhe.assistant.core.UsageRecorder
+import com.radhe.assistant.core.UsageLedger
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -269,6 +269,28 @@ class ChatGptClient(
         toolNames: Map<String, String>,
         onDelta: (String) -> Unit
     ): ChatResult {
+        // Khata har ant par band hoga — safal, fail,
+        // cancel. response.failed/incomplete me usage
+        // aata hai; pehle woh parse hokar bhi phenke
+        // jaane par gum ho jata tha. Record ek hi
+        // baar (UsageLedger dekho). 401-retry ki har
+        // koshish ka apna khata hai.
+        val usage = UsageLedger(model)
+        try {
+            return readStreamInner(
+                body, usage, toolNames, onDelta
+            )
+        } finally {
+            usage.recordOnce()
+        }
+    }
+
+    private suspend fun readStreamInner(
+        body: okhttp3.ResponseBody,
+        usage: UsageLedger,
+        toolNames: Map<String, String>,
+        onDelta: (String) -> Unit
+    ): ChatResult {
         val text = StringBuilder()
         // Model mana kare toh jawab output_text me nahi,
         // refusal me aata hai — pehle woh gayab hokar
@@ -285,8 +307,6 @@ class ChatGptClient(
         val finishedItems = mutableListOf<JsonObject>()
         var finalCalls: List<ToolCall> = emptyList()
         var finishReason: String? = null
-        var promptTokens: Int? = null
-        var completionTokens: Int? = null
         var completed = false
         // Stream beech me kata / server error aaya toh
         // tool maang aadhi ho sakti hai — woh kabhi
@@ -496,13 +516,10 @@ class ChatGptClient(
                         as? JsonObject
                     val status = response?.get("status")
                         .primitiveContent()
-                    (response?.get("usage") as? JsonObject)
-                        ?.let { usage ->
-                            usageInt(usage["input_tokens"])
-                                ?.let { promptTokens = it }
-                            usageInt(usage["output_tokens"])
-                                ?.let { completionTokens = it }
-                        }
+                    readUsage(
+                        response?.get("usage") as? JsonObject,
+                        usage
+                    )
                     if (status != null && status != "completed") {
                         serverError = errorSummary(root)
                         streamCut = true
@@ -707,13 +724,14 @@ class ChatGptClient(
                 "error" -> {
                     val response = root["response"]
                         as? JsonObject
-                    (response?.get("usage") as? JsonObject)
-                        ?.let { usage ->
-                            usageInt(usage["input_tokens"])
-                                ?.let { promptTokens = it }
-                            usageInt(usage["output_tokens"])
-                                ?.let { completionTokens = it }
-                        }
+                    // Fail hue jawab ka usage bhi asal
+                    // kharcha hai — khate me rakho, neeche
+                    // phenka jaye tab bhi hisaab me rahega.
+                    readUsage(
+                        (response?.get("usage") as? JsonObject)
+                            ?: (root["usage"] as? JsonObject),
+                        usage
+                    )
                     val incompleteReason =
                         (response?.get("incomplete_details")
                             as? JsonObject)?.get("reason")
@@ -824,13 +842,33 @@ class ChatGptClient(
             text = text.toString(),
             toolCalls = finalCalls,
             finishReason = finishReason,
-            promptTokens = promptTokens,
-            completionTokens = completionTokens
-        ).also {
-            UsageRecorder.record(
-                model, it.promptTokens, it.completionTokens
-            )
-        }
+            promptTokens = usage.promptTokens,
+            completionTokens = usage.completionTokens
+        )
+    }
+
+    /**
+     * Usage dabba khate me rakho. Sirf total_tokens
+     * aaye toh kul alag khane me judta hai, bantwara
+     * andaaz se nahi banta (UsageLedger dekho).
+     * Ulti ginati kachra hai, khaali maano.
+     */
+    private fun readUsage(
+        usage: JsonObject?,
+        ledger: UsageLedger
+    ) {
+        if (usage == null) return
+        (usageInt(usage["input_tokens"])
+            ?: usageInt(usage["prompt_tokens"]))
+            ?.takeIf { it >= 0 }
+            ?.let { ledger.promptTokens = it }
+        (usageInt(usage["output_tokens"])
+            ?: usageInt(usage["completion_tokens"]))
+            ?.takeIf { it >= 0 }
+            ?.let { ledger.completionTokens = it }
+        usageInt(usage["total_tokens"])
+            ?.takeIf { it >= 0 }
+            ?.let { ledger.totalTokens = it }
     }
 
     /**

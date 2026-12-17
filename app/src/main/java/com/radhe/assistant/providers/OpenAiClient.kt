@@ -2,7 +2,7 @@ package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.PromptFence
-import com.radhe.assistant.core.UsageRecorder
+import com.radhe.assistant.core.UsageLedger
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -257,11 +257,26 @@ class OpenAiClient : ModelClient {
         model: String,
         onDelta: (String) -> Unit
     ): ChatResult {
+        // Khata har ant par band hoga — safal, fail,
+        // cancel. Server usage bhej chuka ho aur phir
+        // call gire/ruke toh kharcha hisaab me rahega;
+        // record ek hi baar (UsageLedger dekho).
+        val usage = UsageLedger(model)
+        try {
+            return readStreamInner(body, usage, onDelta)
+        } finally {
+            usage.recordOnce()
+        }
+    }
+
+    private suspend fun readStreamInner(
+        body: okhttp3.ResponseBody,
+        usage: UsageLedger,
+        onDelta: (String) -> Unit
+    ): ChatResult {
         val text = StringBuilder()
         val toolCalls = linkedMapOf<Int, ToolCallBuilder>()
         var finishReason: String? = null
-        var promptTokens: Int? = null
-        var completionTokens: Int? = null
         var sawAnyData = false
         // Kuch model asal jawab reasoning_content me rakh dete
         // hain aur content khaali chhodte hain. Soch chat me
@@ -361,6 +376,18 @@ class OpenAiClient : ModelClient {
                 continue
             }
 
+            // Usage error/choices se PEHLE padho: asal
+            // OpenAI ka antim usage chunk khaali choices
+            // ke saath aata hai, aur error wale chunk me
+            // bhi usage ho sakta hai — peeche rakha toh
+            // fail hui call ki ginati gum ho jati thi.
+            // Khaali choices par neeche continue hai:
+            // na crash, na khaali-jawab galti. Ginati
+            // assignment hai, jod nahi — kuch server
+            // har chunk me badhti kul ginati bhejte
+            // hain, dohra ginati kabhi nahi hoti.
+            readUsage(root["usage"] as? JsonObject, usage)
+
             // Kuch server stream ke beech me error object bhejte hain.
             // "error":null asal galti nahi hai — kuch proxy har
             // sahi chunk me woh khana khaali bhej dete hain;
@@ -393,20 +420,6 @@ class OpenAiClient : ModelClient {
             }
             if (streamCut) break
 
-            // Usage choices se PEHLE padho: asal OpenAI
-            // ka antim usage chunk khaali choices ke
-            // saath aata hai (finish_reason wala chunk
-            // usse pehle aa chuka hota hai) — choices
-            // ke peeche rakha toh ginati gum ho jati.
-            // Khaali choices par neeche continue hai:
-            // na crash, na khaali-jawab galti. Ginati
-            // assignment hai, jod nahi — kuch server
-            // har chunk me badhti kul ginati bhejte
-            // hain, dohra ginati kabhi nahi hoti.
-            val (usagePrompt, usageCompletion) =
-                usageTokens(root["usage"] as? JsonObject)
-            usagePrompt?.let { promptTokens = it }
-            usageCompletion?.let { completionTokens = it }
             val choice = (root["choices"] as? JsonArray)
                 ?.firstOrNull() as? JsonObject ?: continue
             choice["finish_reason"].primitiveContent()?.let {
@@ -619,10 +632,9 @@ class OpenAiClient : ModelClient {
             } catch (ignored: Throwable) {
                 null
             }
-            val (usagePrompt, usageCompletion) =
-                usageTokens(root?.get("usage") as? JsonObject)
-            usagePrompt?.let { promptTokens = it }
-            usageCompletion?.let { completionTokens = it }
+            readUsage(
+                root?.get("usage") as? JsonObject, usage
+            )
             val choice = (root?.get("choices") as? JsonArray)
                 ?.firstOrNull() as? JsonObject
             val message = choice?.get("message") as? JsonObject
@@ -877,11 +889,9 @@ class OpenAiClient : ModelClient {
             } else {
                 finishReason
             },
-            promptTokens = promptTokens,
-            completionTokens = completionTokens
-        ).also {
-            UsageRecorder.record(model, it.promptTokens, it.completionTokens)
-        }
+            promptTokens = usage.promptTokens,
+            completionTokens = usage.completionTokens
+        )
     }
 
     /**
@@ -944,27 +954,33 @@ class OpenAiClient : ModelClient {
         }
 
     /**
-     * Usage dabbe se (bheje, aaye) token ginati.
-     * Kuch server input_tokens/output_tokens naam
-     * bhejte hain, ginati shabd me bhi (usageInt).
-     * Ulti (negative) ginati kachra hai — woh khana
+     * Usage dabba khate me rakho. Kuch server
+     * input_tokens/output_tokens naam bhejte hain,
+     * ginati shabd me bhi (usageInt). Ulti
+     * (negative) ginati kachra hai — woh khana
      * khaali maano, dusra sahi khana phir bhi jude.
-     * Sirf total_tokens aaye toh kuch nahi: bheje/
-     * aaye ka bantwara andaaz se nahi banta, jhootha
-     * hisaab imaandar nahi (core/Usage.kt).
+     * Sirf total_tokens aaye toh kul khate me jata
+     * hai: bheje/aaye ka bantwara andaaz se nahi
+     * banta, kul alag khane me judta hai
+     * (core/Usage.kt UsageLedger dekho).
      */
-    private fun usageTokens(
-        usage: JsonObject?
-    ): Pair<Int?, Int?> {
-        if (usage == null) return null to null
-        val prompt = (usageInt(usage["prompt_tokens"])
+    private fun readUsage(
+        usage: JsonObject?,
+        ledger: UsageLedger
+    ) {
+        if (usage == null) return
+        (usageInt(usage["prompt_tokens"])
             ?: usageInt(usage["input_tokens"]))
             ?.takeIf { it >= 0 }
-        val completion =
-            (usageInt(usage["completion_tokens"])
-                ?: usageInt(usage["output_tokens"]))
-                ?.takeIf { it >= 0 }
-        return prompt to completion
+            ?.let { ledger.promptTokens = it }
+        (usageInt(usage["completion_tokens"])
+            ?: usageInt(usage["output_tokens"]))
+            ?.takeIf { it >= 0 }
+            ?.let { ledger.completionTokens = it }
+        (usageInt(usage["total_tokens"])
+            ?: usageInt(usage["totalTokens"]))
+            ?.takeIf { it >= 0 }
+            ?.let { ledger.totalTokens = it }
     }
 
     private fun buildRequestBody(
