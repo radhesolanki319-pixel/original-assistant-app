@@ -163,6 +163,13 @@ object GoogleLogin {
     @Volatile private var cachedForRefreshHash = ""
     @Volatile private var cachedProject = ""
     @Volatile private var cachedProjectForRefreshHash = ""
+    // Project cache ki umar-seema: pehle project ek
+    // baar cache hokar process bhar chipka rehta tha —
+    // account ka project badal/mit jaye ya anumati
+    // hate toh har call wahi stale project lekar 403
+    // khati thi, dobara login/process band kiye bina
+    // sudhaar hi nahi hota tha.
+    @Volatile private var cachedProjectAtMs = 0L
 
     // Ek saath kai turn taaza token/project maangein toh
     // ek hi network call jaye, baaki cache se lein.
@@ -179,6 +186,7 @@ object GoogleLogin {
             cachedForRefreshHash = ""
             cachedProject = ""
             cachedProjectForRefreshHash = ""
+            cachedProjectAtMs = 0L
         }
     }
 
@@ -204,7 +212,42 @@ object GoogleLogin {
             if (projectDead) {
                 cachedProject = ""
                 cachedProjectForRefreshHash = ""
+                cachedProjectAtMs = 0L
             }
+        }
+    }
+
+    /** Stream par 401 aaya ho toh cache sirf usi
+     *  refresh token ke hash se bandha saaf ho:
+     *  purane account ki der se aayi galti beech me
+     *  lage naye login ka taaza token/project nahi
+     *  udayegi (GeminiClient pehle bina jaanch
+     *  clearCaches bulata tha). */
+    fun clearCachesForRefresh(refreshToken: String) {
+        val refresh = refreshToken.trim()
+        if (refresh.isBlank()) return
+        clearCachesForDead(sha256Hex(refresh))
+    }
+
+    /** Stream par 403 (quota wala nahi) aaya ho toh
+     *  sirf usi account ka project cache saaf ho —
+     *  stale project chipka ho toh agli koshish taaza
+     *  project layegi; access token sahi hai, use
+     *  haath nahi lagega. Dusre account ka project
+     *  hash na milne par achhuta rahega. */
+    fun clearProjectCacheForRefresh(refreshToken: String) {
+        val refresh = refreshToken.trim()
+        if (refresh.isBlank()) return
+        val hash = sha256Hex(refresh)
+        synchronized(cacheLock) {
+            if (cachedProjectForRefreshHash != hash) return
+            // Peedhi badhao taaki peeche chal rahi
+            // purani project fetch stale id cache me
+            // wapas na bhare.
+            cacheGeneration.incrementAndGet()
+            cachedProject = ""
+            cachedProjectForRefreshHash = ""
+            cachedProjectAtMs = 0L
         }
     }
 
@@ -866,8 +909,15 @@ object GoogleLogin {
 
     private fun cachedProjectIfValid(hash: String): String? =
         synchronized(cacheLock) {
+            // Umar-seema ke baad project taaza laao:
+            // stale id hamesha chipka nahi rahega.
+            // Ghadi peeche gayi ho (umar nakaratmak)
+            // toh bhi taaza laana hi surakshit hai.
+            val ageMs =
+                System.currentTimeMillis() - cachedProjectAtMs
             if (cachedProject.isNotBlank() &&
-                cachedProjectForRefreshHash == hash
+                cachedProjectForRefreshHash == hash &&
+                ageMs in 0 until PROJECT_CACHE_TTL_MS
             ) {
                 cachedProject
             } else {
@@ -1006,6 +1056,8 @@ object GoogleLogin {
                 if (generation == cacheGeneration.get()) {
                     cachedProject = project
                     cachedProjectForRefreshHash = hash
+                    cachedProjectAtMs =
+                        System.currentTimeMillis()
                 }
             }
             project
@@ -1151,4 +1203,10 @@ object GoogleLogin {
 
     private val JSON_MEDIA_TYPE =
         "application/json; charset=utf-8".toMediaType()
+
+    // Project cache ki umar-seema (6 ghante): itne
+    // samay baad loadCodeAssist se taaza project
+    // aayega, stale id process bhar nahi chipkega.
+    private const val PROJECT_CACHE_TTL_MS =
+        6L * 60 * 60 * 1_000
 }

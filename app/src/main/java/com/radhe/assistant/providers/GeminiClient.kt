@@ -132,7 +132,7 @@ class GeminiClient(
             )
         }
 
-        executeStream(request, model, onDelta)
+        executeStream(request, model, onDelta = onDelta)
         }
     }
 
@@ -162,8 +162,22 @@ class GeminiClient(
         // nahi hai — gate use rokta hai, isliye 401 par
         // taaza token wali koshish chalegi aur adhura
         // <think> us koshish ka jawab nahi niglega.
+        // 403 (quota wala nahi) par stale project ka
+        // shak hai: sirf project cache saaf karke taaza
+        // project se EK koshish; phir bhi 403 toh asal
+        // galti waisi hi aage (login-purana nahi banti,
+        // kataar dusra dimag aazmayegi). Cache saaf
+        // hamesha isi refresh token ke hash se bandha
+        // hai — purane account ki der se aayi galti
+        // naye login ka cache nahi udayegi.
         val gate = VisibleDeltaGate(onDelta)
         var attempt = 0
+        // Pichli nakam koshish ki pehchan: taaza token/
+        // project bhi bilkul wahi nikle toh dusri call
+        // wahi galti dohrayegi — kharcha/der bekaar.
+        var failedAccessToken = ""
+        var failedProject = ""
+        var failedError: ModelCallException? = null
         while (true) {
             try {
                 val accessToken =
@@ -171,6 +185,16 @@ class GeminiClient(
                 val project = GoogleLogin.projectId(
                     accessToken, refreshToken
                 )
+                if (attempt > 0 &&
+                    accessToken == failedAccessToken &&
+                    project == failedProject
+                ) {
+                    throw failedError ?: ModelCallException(
+                        "google-login-expired: login purana pad gaya"
+                    )
+                }
+                failedAccessToken = accessToken
+                failedProject = project
                 val innerBody = try {
                     json.parseToJsonElement(
                         buildRequestBody(messages, tools)
@@ -218,30 +242,73 @@ class GeminiClient(
                 // adrishya hissa saaf.
                 gate.resetHeld()
                 val result = executeStream(
-                    request, cleanModel
+                    request, cleanModel, refreshToken
                 ) { piece -> gate.accept(piece) }
                 gate.finish()
                 return result
             } catch (error: ModelCallException) {
-                val is401 =
-                    "HTTP 401" in (error.message ?: "")
-                if (!is401) throw error
+                // Sirf asal HTTP code, sandesh ke shuru
+                // se bandha: pehle poore sandesh me
+                // "HTTP 401" khoja jata tha, isliye quota
+                // (429) ya server (5xx) galti ke shabdon
+                // me woh akshar aa jaye toh woh bhi
+                // login-purana bankar cache uda deti thi
+                // aur quota pehchan/kataar-switch ruk
+                // jata tha (ChatGPT/GoogleLogin wala hi
+                // jaal).
+                val message = error.message ?: ""
+                val is401 = message.startsWith(
+                    "Server galti HTTP 401:"
+                )
+                // Quota wala 403 project ki galti nahi
+                // hai — use saaf karke dobara call quota
+                // hi jalayegi, kataar-switch der se hoga.
+                val is403 = message.startsWith(
+                    "Server galti HTTP 403:"
+                ) && !isQuotaText(message.lowercase())
+                if (!is401 && !is403) throw error
                 if (attempt == 0 && !gate.forwarded) {
                     attempt++
-                    GoogleLogin.clearCaches()
+                    failedError = error
+                    if (is401) {
+                        GoogleLogin.clearCachesForRefresh(
+                            refreshToken
+                        )
+                    } else {
+                        GoogleLogin
+                            .clearProjectCacheForRefresh(
+                                refreshToken
+                            )
+                    }
                     continue
                 }
-                throw ModelCallException(
-                    "google-login-expired: login purana pad gaya"
-                )
+                if (is401) {
+                    throw ModelCallException(
+                        "google-login-expired: login purana pad gaya"
+                    )
+                }
+                throw error
             }
         }
     }
 
-    /** Taiyaar request chalao, jawab stream padho. */
+    /** Quota wale shabd: aisi galti par project/token
+     *  cache saaf karna ilaaj nahi hai. */
+    private fun isQuotaText(lowerMessage: String): Boolean =
+        listOf(
+            "resource_exhausted", "quota", "rate_limit",
+            "rate limit", "too many requests"
+        ).any { it in lowerMessage }
+
+    /** Taiyaar request chalao, jawab stream padho.
+     *  [refreshToken] sirf login raaste par aata hai —
+     *  401/403 par cache saaf usi ke hash se bandha
+     *  rahega, purani call naye login ka cache nahi
+     *  udayegi. */
     private suspend fun executeStream(
         request: Request,
         model: String,
+        refreshToken: String? = null,
         onDelta: (String) -> Unit
     ): ChatResult {
         val call = http.newCall(request)
@@ -256,12 +323,6 @@ class GeminiClient(
         return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    // Login token purana pad gaya ho toh
-                    // cache saaf — agli koshish taaza token
-                    // layegi, wahi mara token nahi ghumega.
-                    if (loginMode && response.code == 401) {
-                        GoogleLogin.clearCaches()
-                    }
                     // Body khaali ho tab bhi asal HTTP
                     // wajah (429/quota, Retry-After) aur
                     // login-401 ki taaza-token koshish
@@ -275,6 +336,33 @@ class GeminiClient(
                         } ?: ""
                     } catch (ignored: Throwable) {
                         ""
+                    }
+                    // Login token purana pad gaya ho toh
+                    // cache saaf — agli koshish taaza token
+                    // layegi, wahi mara token nahi ghumega.
+                    // Saaf sirf isi call ke refresh token
+                    // ke hash se bandha hai: purane account
+                    // ki der se aayi 401 beech me lage naye
+                    // login ka cache nahi udayegi. 403
+                    // (quota wala nahi) par stale project
+                    // ka shak hai — sirf project cache
+                    // saaf, token achhuta. Jawab ka text
+                    // ja chuka ho tab bhi yeh saaf lazmi
+                    // hai, warna agli call wahi mara
+                    // token/stale project phir ghumayegi.
+                    if (loginMode && refreshToken != null) {
+                        if (response.code == 401) {
+                            GoogleLogin.clearCachesForRefresh(
+                                refreshToken
+                            )
+                        } else if (response.code == 403 &&
+                            !isQuotaText(preview.lowercase())
+                        ) {
+                            GoogleLogin
+                                .clearProjectCacheForRefresh(
+                                    refreshToken
+                                )
+                        }
                     }
                     throw ModelCallException(
                         httpErrorMessage(

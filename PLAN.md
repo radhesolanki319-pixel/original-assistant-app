@@ -14841,3 +14841,68 @@ backup/restore, chat bachi rehna. (2) browser
 peeche ho toh screen saamne aaye ya page
 peeche load ho? 'Sab chalta hai' phone proof
 se pehle nahi kehna.
+
+## 302. §301 bache wiring point (2026-12-17 13:03 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. Do agent ne §301 ke bache point theek
+kiye.
+
+- **Gemini 401 hash-bandhi:** purane account ki
+  der se aayi 401 naye login ka token/project
+  cache uda deti thi — ab clear sirf usi refresh
+  token ke hash se bandha; 401 pehchan shuru-
+  bandhi ("Server galti HTTP 401:") taaki quota/
+  5xx ke shabdon me "HTTP 401" aane par login-
+  purana na bane aur quota-switch na ruke.
+- **Project cache:** 6 ghante umar-seema; stream
+  403 (quota wala nahi) par sirf usi hash ka
+  project cache saaf + taaza project se ek
+  koshish (text gaya na ho tabhi); token/project
+  wahi nikle toh doosri call hi nahi (dohra
+  kharcha band). Phir bhi 403 toh asal galti
+  aage, kataar dusra dimag aazmayegi.
+- **MoA dohra kharcha band:** chaaro parallel
+  model apni poori teen-dimag kataar chalate the
+  — quota par chaaro dusre dimag ke ek hi model
+  par wahi sawaal (4 guna kharcha). Ab parallel
+  sirf pehle dimag par (429 ruk-ruk retry bhi
+  band jab dusra dimag peeche ho); do rai na
+  bani hon aur quota/key/login atka ho toh dusre
+  dimag se EK jawab, imaandar note ke saath.
+- **AssistantAgent retry tag:** beech-stream
+  galti me code sirf tag ([429]/[401] aadi)
+  bankar aata tha — local retry/key/quota-hint
+  suchi me tag pehchan + stall shabd ("jawab
+  nahi de raha") + 5xx tag; retry sirf jab
+  dikhne wala ek akshar bhi na aaya ho.
+- **SAFETY finish tool saaf:** text+tool dono
+  aaye hon toh safety jaal tool suchi nahi
+  saaf karta tha — aadhi tool maang chal padti
+  thi. Ab dono streamChat raaston par
+  clearToolsOnSafetyStop; text ho toh waisa hi,
+  na ho toh purani safety-block boli; safety
+  par retry/dusra dimag nahi ghumta.
+- **5xx/khaali-jawab design faisla (code nahi
+  badla):** ab 5xx par dusra dimag nahi — wahi
+  raasta 2 aur koshish, phir Jenna ki 5xx line;
+  khaali jawab par bina-tool ek koshish wahi
+  dimag, phir khaali-jawab line. Badalna hai
+  ya nahi, yeh faisla baki hai.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+1118 classes, sirf purani warnings.
+git diff --check saaf.
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna. (2) browser
+peeche ho toh screen saamne aaye ya page
+peeche load ho? (3) 5xx/khaali-jawab par dusra
+dimag aazmana hai ya nahi (design faisla).
+'Sab chalta hai' phone proof se pehle nahi
+kehna.

@@ -65,6 +65,14 @@ suspend fun streamWithKeyPool(
     messages: List<ChatMessage>,
     tools: List<ToolSpec> = emptyList(),
     fallbackModel: String? = null,
+    // Bulane wala 429-retry khud tay kar sakta hai:
+    // MoA ki chaar parallel call ek saath quota par
+    // atkein toh har ek ruk-ruk kar wahi kataar
+    // dohrati thi (4 guna bekaar call/der) — wahan
+    // retry band karke ek hi fallback call chalti
+    // hai. Null = purana niyam (aakhri raaste par hi
+    // retry).
+    retryRateLimit: Boolean? = null,
     onDelta: (String) -> Unit = {}
 ): ChatResult {
     // Adrishya shuruaat (mood tag/soch) gate me rukti
@@ -110,7 +118,8 @@ suspend fun streamWithKeyPool(
                 // — quota wahi jalta tha, agla dimag der
                 // se aata tha (asal chat wala hi niyam).
                 // Aakhri/akele raaste par retry waisa hi.
-                retryRateLimit = index == routes.lastIndex
+                retryRateLimit = retryRateLimit
+                    ?: (index == routes.lastIndex)
             )
             gate.finish()
             return result
@@ -209,6 +218,7 @@ private suspend fun streamWithKeyPoolOnce(
                 return client.streamChat(
                     snap.url, key, model, messages, tools
                 ) { piece -> gate.accept(piece) }
+                    .clearToolsOnSafetyStop()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ModelCallException) {
@@ -349,7 +359,7 @@ private fun isModelNotFound(lowerMessage: String): Boolean {
  * yahi tag rehta hai — tag ke andar poora shabd mile
  * tabhi pehchan hai, sandes ke beech ka ank nahi.
  */
-private fun hasErrorTag(
+fun hasErrorTag(
     lowerMessage: String,
     tag: String
 ): Boolean =
@@ -488,3 +498,36 @@ fun isKeyQuotaRefusal(code: Int, body: String): Boolean =
     code == 401 || code == 402 || code == 403 ||
         code == 429 ||
         (code == 400 && isKeyProblem(body.lowercase()))
+
+/**
+ * Safety par ruka jawab (Gemini SAFETY aadi, Anthropic
+ * refusal, OpenAI content_filter): saath aayi tool maang
+ * kabhi nahi chalegi. Client safety jaal sirf khaali
+ * tool-suchi par lagta tha — text/tool dono aaye hon toh
+ * aadhi maang asal chat me chal padti thi, jabki jawab
+ * udhar se roka gaya tha. Dikhne wala text ho toh woh
+ * (client ka kata-note samet) waisa hi rahega, sirf tool
+ * suchi saaf hogi; text hi na ho toh wahi maujooda
+ * safety-block wajah jayegi jo khaali haal me jati hai
+ * (Jenna ki boli wahi purani, nayi line nahi). Dono
+ * streamChat raaste (asal chat + peeche wali call) yahi
+ * jaal lagate hain, isliye koi client chhoota nahi.
+ */
+fun ChatResult.clearToolsOnSafetyStop(): ChatResult {
+    if (toolCalls.isEmpty()) return this
+    val safetyStop = finishReason in setOf(
+        // Gemini
+        "SAFETY", "RECITATION", "BLOCKLIST",
+        "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
+        "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION",
+        // Anthropic / OpenAI
+        "refusal", "content_filter"
+    )
+    if (!safetyStop) return this
+    if (!hasVisibleText(text)) {
+        throw ModelCallException(
+            "safety-block: jawab udhar se rok diya gaya"
+        )
+    }
+    return copy(toolCalls = emptyList())
+}

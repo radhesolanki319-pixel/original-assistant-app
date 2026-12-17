@@ -17,6 +17,8 @@ import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ToolSpec
+import com.radhe.assistant.providers.clearToolsOnSafetyStop
+import com.radhe.assistant.providers.hasErrorTag
 import com.radhe.assistant.providers.hasVisibleText
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.modelClientFor
@@ -2061,7 +2063,11 @@ class AssistantAgent(
                             "http 429", "resource_exhausted",
                             "quota", "rate_limit",
                             "rate limit", "too many requests"
-                        ).any { it in lower }
+                        ).any { it in lower } ||
+                            // Beech-stream quota sirf [429]
+                            // tag bankar aaye toh bhi ishara
+                            // lagega.
+                            hasErrorTag(lower, "429")
                         if (!loginProblem && quotaProblem) {
                             throw ModelCallException(
                                 "quota-key-hint: " +
@@ -2082,7 +2088,8 @@ class AssistantAgent(
                             "too many requests",
                             "subscription_sharing_" +
                                 "usage_limit_exceeded"
-                        ).any { it in lower }
+                        ).any { it in lower } ||
+                            hasErrorTag(lower, "429")
                         if (!loginProblem && quotaProblem) {
                             throw ModelCallException(
                                 "quota-brain-hint: " +
@@ -2136,7 +2143,7 @@ class AssistantAgent(
             try {
                 return client.streamChat(baseUrl, key, model, messages, toolSpecs) { piece ->
                     if (onDelta(piece)) streamedAny = true
-                }
+                }.clearToolsOnSafetyStop()
             } catch (error: ModelCallException) {
                 val message = error.message ?: ""
                 val lowerRetry = message.lowercase()
@@ -2161,7 +2168,15 @@ class AssistantAgent(
                     // dusra raasta der se aata tha.
                     "credit balance", "failed_precondition",
                     "permission_error", "unauthenticated"
-                ).any { it in lowerRetry }
+                ).any { it in lowerRetry } ||
+                    // Beech-stream galti me HTTP code sirf
+                    // tag bankar aata hai ("[429]") — shabd
+                    // na ho toh pehle yeh pehchan hi nahi
+                    // hoti thi (peeche wali call me §301
+                    // me theek hua, asal chat me bacha tha).
+                    listOf("401", "402", "403", "429").any {
+                        hasErrorTag(lowerRetry, it)
+                    }
                 // Key/quota wali galti par dobara koshish
                 // sirf bheed (429) par, woh bhi akeli/
                 // aakhri key par — pehle jawab ke aam
@@ -2174,7 +2189,8 @@ class AssistantAgent(
                     "http 429", "resource_exhausted",
                     "rate_limit", "rate limit",
                     "too many requests"
-                ).any { it in lowerRetry }
+                ).any { it in lowerRetry } ||
+                    hasErrorTag(lowerRetry, "429")
                 val retryable = !streamedAny && attempt <= 2 &&
                     (!keyProblem ||
                         (retryRateLimit && rateLimitProblem)) &&
@@ -2182,8 +2198,18 @@ class AssistantAgent(
                         // Kata stream (text aane se pehle)
                         // bhi wahi net wali baat hai.
                         "stream beech me kat" in lowerRetry ||
+                        // Khaamosh server (stall jaal: "Server
+                        // jawab nahi de raha") bhi wahi baat
+                        // hai — pehle uske shabdon ka koi
+                        // match nahi tha, ek akshar na aaya
+                        // ho tab bhi dobara koshish nahi hoti
+                        // thi (peeche wali call me pehle se
+                        // hai). streamedAny jaal upar hai,
+                        // dohra text kabhi nahi.
+                        "jawab nahi de raha" in lowerRetry ||
                         (retryRateLimit &&
                             ("HTTP 429" in message ||
+                                hasErrorTag(lowerRetry, "429") ||
                                 // Beech-stream quota error me
                                 // HTTP code nahi hota.
                                 "resource_exhausted" in
@@ -2202,7 +2228,15 @@ class AssistantAgent(
                             "overloaded_error", "overloaded",
                             "unavailable", "deadline_exceeded",
                             "internal_error", "internal error")
-                            .any { it in message || it in lowerRetry })
+                            .any { it in message || it in lowerRetry } ||
+                        // Beech-stream 5xx me code sirf tag
+                        // bankar aata hai ("[503]") — [429]
+                        // wala hi jaal, warna shabd na ho
+                        // toh dobara koshish nahi hoti thi.
+                        listOf(
+                            "408", "500", "502", "503", "504",
+                            "529"
+                        ).any { hasErrorTag(lowerRetry, it) })
                 if (!retryable) throw error
                 // Server ne rukne ka samay bataya ho
                 // (Retry-After / Gemini retryDelay) toh

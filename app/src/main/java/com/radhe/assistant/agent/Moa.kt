@@ -7,7 +7,9 @@ import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ChatMessage
+import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
+import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.Tool
@@ -70,7 +72,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 "Settings me 'Kai model (MoA)' me comma se alag model naam " +
                 "dalo (usi provider ke), ya chhota model alag rakho."
         }
-        val answers = try {
+        val collected = try {
             collectAnswers(snap, models, question)
         } catch (error: CancellationException) {
             throw error
@@ -78,6 +80,38 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             return "Modelon se puchna fail hua: " +
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
+        }
+        var answers = collected.answers
+        var fallbackUsed = false
+        // Pehla dimag quota/key/login par atka ho aur
+        // do rai bhi na bani hon toh dusre dimag se
+        // EK hi jawab laao. Pehle chaaro parallel
+        // call apni-apni poori teen-dimag kataar
+        // chalati thi: pehla dimag quota par atke toh
+        // chaaro dusre dimag ke EK hi model par wahi
+        // sawaal chaar baar bhejti thi — 4 guna
+        // kharcha, aur ek hi model ke chaar jawab
+        // chaar alag rai bankar tolte the (jhoothi
+        // ginati). Ab kataar ek baar, jawab ek, aur
+        // neeche note me saaf ki ek rai dusre dimag
+        // se aayi hai.
+        if (answers.count { it.second.isNotBlank() } < 2 &&
+            collected.routeProblem &&
+            snap.fallbacks.isNotEmpty()
+        ) {
+            val fallbackAnswer = try {
+                askFallbackOnce(snap, question)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (fallbackAnswer != null &&
+                fallbackAnswer.second.isNotBlank()
+            ) {
+                answers = answers + fallbackAnswer
+                fallbackUsed = true
+            }
         }
         val good = answers.filter { it.second.isNotBlank() }
         if (good.isEmpty()) {
@@ -105,13 +139,28 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         }
         val synthesis = synthesize(snap, question, joined)
         // Kuch model mare hon toh aadhi rai ko poori toli
-        // hui rai mat batao — ginati saaf bolo.
-        val partialNote = if (good.size < models.size) {
-            "\n\n(${models.size} me se ${models.size - good.size} " +
-                "model jawab nahi de paye; upar wali rai bache " +
-                "${good.size} modelon ki hai.)"
-        } else {
-            ""
+        // hui rai mat batao — ginati saaf bolo. Dusre
+        // dimag wala jawab ginati me alag se dikhe:
+        // woh suchi ke modelon me se nahi hai.
+        val primaryGood =
+            good.size - if (fallbackUsed) 1 else 0
+        val partialNote = buildString {
+            if (primaryGood < models.size) {
+                append(
+                    "\n\n(${models.size} me se " +
+                        "${models.size - primaryGood} " +
+                        "model jawab nahi de paye; upar " +
+                        "wali rai bache ${good.size} " +
+                        "modelon ki hai.)"
+                )
+            }
+            if (fallbackUsed) {
+                append(
+                    "\n\n(Ek rai dusre dimag se aayi hai, " +
+                        "kyunki pehla dimag quota/key par " +
+                        "atak gaya tha.)"
+                )
+            }
         }
         return if (synthesis.isNullOrBlank()) {
             "Modelon ke jawab (antim jod nahi ban paya, kachche jawab " +
@@ -124,65 +173,159 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         }
     }
 
-    /** Har model se ek saath jawab; ek fail ho toh baaki bachein. */
+    private class CollectResult(
+        val answers: List<Pair<String, String>>,
+        /** Koi call quota/key/login par atki thi —
+         *  dusre dimag se ek jawab laana banta hai. */
+        val routeProblem: Boolean
+    )
+
+    /**
+     * Har model se ek saath jawab, SIRF pehle dimag
+     * par; ek fail ho toh baaki bachein. Teen-dimag
+     * kataar yaha band hai (fallbacks khaali): warna
+     * pehla dimag quota par atke toh chaaro call
+     * dusre dimag ke ek hi model par wahi sawaal
+     * chaar baar bhejti thi. Kataar ka kaam ab
+     * [askFallbackOnce] ek baar karta hai. Peeche
+     * dusra dimag khada ho toh 429 par ruk-ruk kar
+     * retry bhi band — chaaro ek saath wahi quota
+     * chaar guna dohrati thi; dusra dimag hi na ho
+     * toh purana retry waisa hi (akele raaste par
+     * chhota 429 paar ho sakta hai).
+     */
     private suspend fun collectAnswers(
         snap: ProviderSnapshot,
         models: List<String>,
         question: String
-    ): List<Pair<String, String>> = coroutineScope {
-        val client = moaClientFor(snap)
-        models.map { model ->
+    ): CollectResult = coroutineScope {
+        val primary = snap.copy(fallbacks = emptyList())
+        val client = moaClientFor(primary)
+        val results = models.map { model ->
             async {
+                var routeProblem = false
                 val text = try {
-                    withTimeoutOrNull(MODEL_TIMEOUT_MS) {
-                        val builder = StringBuilder()
-                        streamWithKeyPool(
-                            client, snap, model,
-                            listOf(
-                                ChatMessage(
-                                    role = "system",
-                                    content = "Tum ek bade sawaal par apni " +
-                                        "alag rai de rahe ho. Seedha, saaf " +
-                                        "jawab do; jahan pakka na ho wahan " +
-                                        "saaf bolo. Sawaal ki bhasha me jawab do."
-                                ),
-                                ChatMessage(
-                                    role = "user",
-                                    content = SecretGuard.scrub(question)
-                                )
-                            ),
-                            emptyList()
-                        ) { piece ->
-                            // Antim istemal 6k akshar hai;
-                            // 4 model ek saath 8M-8M ka
-                            // jawab memory me na rakhein.
-                            if (builder.length < MAX_RAW_CHARS) {
-                                builder.append(
-                                    BoundedRead.takeSafe(
-                                        piece,
-                                        MAX_RAW_CHARS -
-                                            builder.length
-                                    )
-                                )
-                            }
-                        }
-                        // Raw jawab (soch/mood tag) jod wale
-                        // aur main model ko nahi jayega.
-                        JennaPersona.cleanForChat(
-                            JennaPersona.stripAllMoodTags(
-                                builder.toString()
-                            )
-                        ).trim()
-                    } ?: ""
+                    askOne(
+                        client, primary, model, question,
+                        retryRateLimit =
+                            snap.fallbacks.isEmpty()
+                    )
                 } catch (error: CancellationException) {
                     throw error
-                } catch (ignored: Throwable) {
+                } catch (error: Throwable) {
+                    routeProblem = isRouteProblem(
+                        (error.message ?: "").lowercase()
+                    )
                     ""
                 }
-                model to text
+                Triple(model, text, routeProblem)
             }
         }.map { it.await() }
+        CollectResult(
+            results.map { it.first to it.second },
+            results.any { it.third }
+        )
     }
+
+    /**
+     * Dusre dimag se EK jawab: kataar ke raaste ek-ek
+     * karke, har raaste par ek hi call, pehla safal
+     * jawab hi natija (naam usi raaste ke model ka —
+     * ginati imaandar rahe). Raasta quota/key/login
+     * par atke tabhi agla raasta; dusri galti par
+     * wahi ruk jao, kataar bekaar nahi ghumegi.
+     */
+    private suspend fun askFallbackOnce(
+        snap: ProviderSnapshot,
+        question: String
+    ): Pair<String, String>? {
+        for ((index, route) in snap.fallbacks.withIndex()) {
+            val single = route.copy(fallbacks = emptyList())
+            try {
+                val text = askOne(
+                    moaClientFor(single), single,
+                    single.model, question,
+                    // Aakhri raaste par hi 429-retry,
+                    // peeche agla dimag ho toh turant
+                    // wahi aazmaye (kataar wala niyam).
+                    retryRateLimit =
+                        index == snap.fallbacks.lastIndex
+                )
+                if (text.isNotBlank()) {
+                    return single.model to text
+                }
+                // Khaali jawab raaste ki galti nahi
+                // hai — agla dimag bhi wahi de sakta
+                // hai, kharcha bekaar hoga.
+                return null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: ModelCallException) {
+                if (!isRouteProblem(
+                        (error.message ?: "").lowercase()
+                    )
+                ) {
+                    return null
+                }
+                // Agla dimag aazmayega.
+            } catch (ignored: Throwable) {
+                return null
+            }
+        }
+        return null
+    }
+
+    /** Ek model se ek jawab (samay-seema ke saath);
+     *  galti upar jati hai taaki bulane wala wajah
+     *  pehchan sake. Samay khatam ho toh khaali. */
+    private suspend fun askOne(
+        client: ModelClient,
+        snap: ProviderSnapshot,
+        model: String,
+        question: String,
+        retryRateLimit: Boolean
+    ): String =
+        withTimeoutOrNull(MODEL_TIMEOUT_MS) {
+            val builder = StringBuilder()
+            streamWithKeyPool(
+                client, snap, model,
+                listOf(
+                    ChatMessage(
+                        role = "system",
+                        content = "Tum ek bade sawaal par apni " +
+                            "alag rai de rahe ho. Seedha, saaf " +
+                            "jawab do; jahan pakka na ho wahan " +
+                            "saaf bolo. Sawaal ki bhasha me jawab do."
+                    ),
+                    ChatMessage(
+                        role = "user",
+                        content = SecretGuard.scrub(question)
+                    )
+                ),
+                emptyList(),
+                retryRateLimit = retryRateLimit
+            ) { piece ->
+                // Antim istemal 6k akshar hai;
+                // 4 model ek saath 8M-8M ka
+                // jawab memory me na rakhein.
+                if (builder.length < MAX_RAW_CHARS) {
+                    builder.append(
+                        BoundedRead.takeSafe(
+                            piece,
+                            MAX_RAW_CHARS -
+                                builder.length
+                        )
+                    )
+                }
+            }
+            // Raw jawab (soch/mood tag) jod wale
+            // aur main model ko nahi jayega.
+            JennaPersona.cleanForChat(
+                JennaPersona.stripAllMoodTags(
+                    builder.toString()
+                )
+            ).trim()
+        } ?: ""
 
     /** Asal model sab rai tolkar ek antim jawab banaye. */
     private suspend fun synthesize(
