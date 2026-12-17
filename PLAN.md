@@ -14405,3 +14405,52 @@ ho, "Do not delete" galat na dabe, login junk
 par na mare, tala sahi PIN ke baad phir band
 na ho. Yeh §257-§293 fix agle bade build me
 jayenge; push/APK main agent ki haan se.
+
+## §293 v177 Antigravity APK jaanch — v174 se farak sirf boli/persona (2026-12-17)
+
+User ne Antigravity ka ek aur APK bheja: versionCode
+177 / 0.177.0, wahi signing mohar, copy
+`apk/Jenna-Antigravity-v177-2026-12-17.apk`. v174 aur
+v177 dono apktool se khol kar poora compare kiya:
+manifest, res, assets, saari smali — kul 8 file
+badli, unme 5 sirf version/signing kagaz, asal code
+sirf 3 file me badla. Koi nayi permission, screen,
+Drive/backup, model ya tool badlav nahi.
+
+**v175–v177 me kya badla (sab boli/persona):**
+- `JennaPersona.SYSTEM_PROMPT` aur AssistantAgent me
+  usi ki inline copy — naya "live chat" roop: kahani/
+  scene narration aur 3rd-person ("uski/uske") mana,
+  moral lecture mana, normal baat me 1–2 chhoti line
+  (10–35 shabd), mood ke hisab se emoji, mood swing/
+  nakhre/playful zabardasti, bold spicy teasing.
+- Mood wali hidayat line badli — mood badalne aur
+  1–2 tight line + emoji par zor.
+- Reply-safaai halki hui: `*expression*` wala
+  asterisk-strip regex hata, chhote jawab se kuch
+  emoji (💕🙈😤😳🙄) hatane wala hissa hata.
+- `ContextCompressor` ke phrase filter se 💕 wala
+  check hata.
+
+**Port kuch nahi kiya, wajah:** yeh saara badlav
+boli/persona ka hai. Pakka niyam hai — design/boli/
+persona Muse apne andaaz se nahi badlegi, persona
+ka spicy roop nahi lena, explicit seema pakki hai.
+Kahani-na-likhna / chhoti line wali baat hamari
+max-natural boli se milti hai, par woh bhi persona
+badlav hi hai — user khud bole toh usi ke guide se
+hoga, Antigravity ke prompt ko chup-chaap utha kar
+nahi. Isliye local source achhuta rakha; faltu
+badlav nahi kiya.
+
+**Jaanch:** poora tree 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch ke
+liye) compile — exit 0, 1103 classes, sirf purani
+warnings. (Tree me dusre audit agent ki uncommitted
+filein bhi thi, woh achhuti hain, is commit me
+nahi.) `git diff --check` saaf, key grep saaf.
+Push/APK nahi — agla bada build ab **178+** hoga
+(phone par v177 hai), wahi signing mohar, main
+agent ki haan se. 'Sab chalta hai' phone proof se
+pehle nahi kehna.
