@@ -548,11 +548,26 @@ object ProactiveMessages {
             } else {
                 emptySet()
             }) + if (memDay == day) memKinds else emptySet()
+            // Aakhri-message samay peeche kabhi nahi:
+            // heal wala samay haal ka purana samay hai,
+            // uske baad "yaad" gaya ho toh uska nishan
+            // kuchal kar 3-ghante ka faasla purane samay
+            // se ginne lagta tha (maybeSend ke heal wala
+            // hi max wala jaal yaha bhi).
+            val lastAt = maxOf(
+                at,
+                if (settings.proactiveDay == day) {
+                    settings.proactiveLastAt
+                } else {
+                    0L
+                },
+                if (memDay == day) memLastAt else 0L
+            )
             rememberSent(day, "subah", at)
             settings.markProactiveSent(
                 day,
                 (kinds + "subah").joinToString(","),
-                at
+                lastAt
             )
         } catch (ignored: Throwable) {
             // Yaad wala nishan bhi na lage toh chat wala

@@ -39,10 +39,12 @@ object AcpBridge {
 
     private val sessions = ConcurrentHashMap.newKeySet<String>()
 
-    /** Sirf ACP se chale turn — cancel inhi ko rokega, user ki
-     *  chat ya cron ka turn kabhi nahi (pehle global cancel
-     *  dusro ka chalta turn bhi maar sakta tha). */
-    private val activeJobs = ConcurrentHashMap.newKeySet<Job>()
+    /** Sirf ACP se chale turn, session ke saath bandhe —
+     *  cancel sirf usi session ke turn rokega, user ki
+     *  chat/cron ya dusre ACP session ka turn kabhi nahi
+     *  (pehle sessionId dekha hi nahi jata tha, ek client
+     *  ka cancel sab ACP turn maar deta tha). */
+    private val activeJobs = ConcurrentHashMap<Job, String>()
 
     /**
      * JSON-RPC request ka jawab JSON text me. Kabhi exception nahi.
@@ -73,9 +75,18 @@ object AcpBridge {
                 "session/new" -> result(id, newSession())
                 "session/prompt" -> prompt(context, id, params, onTurnJob)
                 "session/cancel" -> {
-                    // Sirf ACP ke apne turn rukein — chat/cron ka
-                    // chalta turn isse kabhi nahi marega.
-                    for (job in activeJobs) {
+                    // Sirf usi session ke turn rukein —
+                    // chat/cron ya dusre session ka chalta
+                    // turn isse kabhi nahi marega. sessionId
+                    // na aaye toh purana bartav (saare ACP
+                    // turn) — kuch client bina id bhejte hain.
+                    val cancelSession = params.optString("sessionId")
+                    for ((job, jobSession) in activeJobs) {
+                        if (cancelSession.isNotBlank() &&
+                            jobSession != cancelSession
+                        ) {
+                            continue
+                        }
                         try {
                             job.cancel()
                         } catch (ignored: Throwable) {
@@ -173,7 +184,7 @@ object AcpBridge {
                     // Apna job darj karo taaki session/cancel
                     // sirf isi turn ko roke.
                     val job = currentCoroutineContext()[Job]
-                    if (job != null) activeJobs.add(job)
+                    if (job != null) activeJobs[job] = sessionId
                     try {
                         onTurnJob?.invoke(job)
                     } catch (ignored: Throwable) {

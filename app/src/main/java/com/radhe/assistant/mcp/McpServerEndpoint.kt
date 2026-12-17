@@ -260,14 +260,18 @@ object McpServerEndpoint {
                             discardQuietly()
                             return@runBlocking it to true
                         }
+                        // toolKey hamesha null: "ek baar haan"
+                        // wali yaad chat ke liye hai. Wahi
+                        // yaad yaha lagti thi — chat me ek
+                        // baar haan mila tool bahar wala bina
+                        // dabba, alag args par, chala sakta
+                        // tha, aur yaha ki haan chat ke liye
+                        // yaad bhi ho jati thi. Bahar ke har
+                        // khatarnak kaam par dabba lazmi hai.
                         val allowed = ApprovalGate.request(
                             "Bahar se anumati chahiye",
                             prep.dialogDetail,
-                            toolKey = if (tool.rememberApproval) {
-                                name
-                            } else {
-                                null
-                            }
+                            toolKey = null
                         )
                         if (!allowed) {
                             discardQuietly()

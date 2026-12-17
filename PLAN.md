@@ -13208,3 +13208,118 @@ page ki rok galat describe na de, terminal
 thread-fail haal me backup gate na atke. Yeh
 §257-§281 fix agle bade build me jayenge;
 push/APK main agent ki haan se.
+
+## 282. Gateway anumati/config jaal + khabar/usage samay jaal (2026-12-17 05:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne gateway aur feed/automation/
+proactive/usage hisse audit karke pakke bug
+sabit karke theek kiye; FeedEngine, GatewayServer,
+ReplyOutbox, GatewayFailWatch me pakka bug nahi
+mila, achhute chhode.
+
+- **MCP anumati bypass band:** McpServerEndpoint
+  yaad-wale tool ka toolKey bhejta tha — chat me
+  ek baar haan mila khatarnak tool bahar wala MCP
+  client alag args par bina dabba chala sakta tha,
+  aur yaha ki haan chat ke liye yaad bhi ho jati
+  thi. Ab toolKey hamesha null: bahar ke har
+  khatarnak kaam par dabba lazmi, yaad na lagti
+  hai na banti hai.
+- **Config badalne par purana batch:** teeno poll
+  darwaze (Telegram/Discord/Slack) token/channel
+  chakkar ki shuruaat me pakadte the; turn ke
+  beech Settings badle toh purana batch cursor/
+  offset/baseline likh kar reset kuchal deta
+  (naye bot/channel ke shuru ke message chhoot
+  jate), jawab purane channel me ja sakta tha,
+  purani pairing naye bot par chadh sakti thi.
+  Ab offset/cursor/baseline/pairing/send/outbox
+  flush se pehle token+channel+malik taaza
+  jaanch, badla ho toh fail-closed rukna (jawab
+  chat me rehta hai). WhatsApp outbox flush par
+  bhi wahi jaanch; seedha jawab bhejne wale ko
+  jana jaan-bujh kar rakha design hai. Seema:
+  jaanch check-then-send hai, tukde jaate waqt
+  config badle toh bache tukde purane channel
+  par ja sakte hain (bohot chhoti khidki).
+- **ACP cancel bandhan:** session/cancel sessionId
+  dekhta hi nahi tha, saare ACP turn maar deta
+  tha. Ab activeJobs Job->sessionId map, cancel
+  sirf usi session ke turn rokta hai. Seema:
+  sessionId bilkul na aaye toh purana bartav
+  (saare ACP turn) rakha hai.
+- **NewsStore throttle pakka + bhavishya samay:**
+  throttle nishan apply() se lagta tha — process
+  pehle mare toh nishan gayab, wahi khabar phir
+  jud sakti thi; clearThrottle bhi apply() tha,
+  purani rok bach kar nayi khabar chup kara sakti
+  thi. Dono ab commit(). Ghadi aage karke bana
+  nishan/khabar, ghadi peeche hone par dedupe aur
+  24-ghante throttle dinon atka deta tha; hadd se
+  aage wala samay (> now + 60s) ab khidki me nahi
+  gina jata. Seema: badi ghadi-sudhaar ke turant
+  baad wahi khabar ek baar dohra jud sakti hai.
+- **Automation subah khidki + cleanup seema:**
+  MorningWorker samay khidki (5-11) taale se pehle
+  jaanchta tha, taale ke andar sirf toggle — der
+  ho toh dopahar me "Subah ho gayi" ja sakta tha.
+  Ab khidki taale ke andar bhi jaanchi jati hai.
+  Cleanup ghumav me 2,000 seema sirf nikaalne par
+  thi, bade folder ke saare bacche stack me chadh
+  jate the; ab chadhana bhi seema-band hai.
+  Seema: listFiles() ka array File API se banta
+  hai, woh seema-band nahi ho sakta.
+- **Usage hisaab jaal:** bhavishya ke 60 din file
+  me hon toh prune me aaj ka hisaab mit sakta tha
+  — ab aaj kabhi nahi katta. Kharab file ki
+  hadd-badi/ulti ginati jod par lapet kar negative
+  ho jati thi — ab ginati seema me, jod hadd par
+  atakta hai. Bani file ke hazaaron model/lamba
+  naam report phula sakta tha — dikhayi kataar
+  ab add wali seema (100 model/80 akshar) me hai,
+  kul ginati saari judti hai.
+- **Proactive heal samay:** healSubahMark purana
+  haal-samay likh kar baad ke "yaad" samay ko
+  kuchal sakta tha, 3-ghante faasla purane samay
+  se ginne lagta. Ab maxOf(haal, stored, yaad)
+  wala jaal yaha bhi.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 987 classes,
+sirf purani warnings (main agent ne poora tree
+dobara compile karke sabit kiya). Saaf key grep
+diff me: 0 hits. git diff --check saaf.
+Bache audit point (agle run ke liye):
+browser peeche ho toh open saamne laana (user
+faisla, §281), rotation history/configChanges
+(faisla), element-level kharab entry chup
+(jaan-bujh kar pattern), session Room DB kharab
+par Android default handler chup-chaap mita
+sakta hai (design faisla), web/file/browser +
+MCP remote natija bandhi me nahi (bada badlav,
+faisla), cron claim ke baad process maut par
+khabar (design), .old-restore recovery (design),
+workspace restore merge hai exact replace nahi
+(design), clipboard scrub (user faisla), signing
+chaabi public repo (user faisla), screen
+session+overlay (user faisla + phone proof),
+Library delete/rename (user faisla), notification
+shade me cron/proactive asal text (user faisla),
+OPENAI/ANTHROPIC khaali url/model par login
+alternate (design), query/fragment wala provider
+pata (faisla).
+
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — bahar ke
+MCP khatarnak kaam par har baar dabba aaye,
+token/channel badalne par purana jawab purane
+channel par na jaye, subah haal dopahar me na
+aaye. Yeh §257-§282 fix agle bade build me
+jayenge; push/APK main agent ki haan se.

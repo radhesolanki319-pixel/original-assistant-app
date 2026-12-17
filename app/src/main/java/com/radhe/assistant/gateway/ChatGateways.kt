@@ -268,7 +268,15 @@ object DiscordGateway {
                         val baselineId =
                             sorted.lastOrNull()
                                 ?.optString("id", "") ?: ""
-                        if (baselineId.isNotBlank()) {
+                        // Fetch chalte token/channel badla
+                        // ho toh Settings ka reset (cursor
+                        // khaali + jaanch saaf) purane
+                        // channel ke nishan se nahi kuchlega.
+                        val configCurrent =
+                            settings.discordBotToken == token &&
+                                settings.discordChannelId == channel
+                        if (configCurrent &&
+                            baselineId.isNotBlank()) {
                             settings.discordLastMessageId =
                                 baselineId
                         }
@@ -276,8 +284,9 @@ object DiscordGateway {
                         // nahi: cursor khaali + nishan laga ho
                         // toh agla chakkar wahi purane message
                         // phir chala deta tha.
-                        if (sorted.isEmpty() ||
-                            baselineId.isNotBlank()
+                        if (configCurrent &&
+                            (sorted.isEmpty() ||
+                                baselineId.isNotBlank())
                         ) {
                             settings.discordBaselineDone = true
                         }
@@ -306,7 +315,18 @@ object DiscordGateway {
                                 // id par hi aage badho.
                                 val mid =
                                     message.optString("id", "")
-                                if (mid.isNotBlank()) {
+                                // Turn chalte token/channel
+                                // badla ho toh purana cursor
+                                // Settings ke reset ko nahi
+                                // kuchlega — warna naye
+                                // channel ke message chhoot
+                                // jate the.
+                                if (mid.isNotBlank() &&
+                                    settings.discordBotToken ==
+                                        token &&
+                                    settings.discordChannelId ==
+                                        channel
+                                ) {
                                     settings.discordLastMessageId =
                                         mid
                                 }
@@ -354,7 +374,11 @@ object DiscordGateway {
         if (owner.isBlank()) {
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                settings.tryDiscordPair(code)
+                settings.tryDiscordPair(code) &&
+                // Beech me token/channel badla ho toh
+                // purani pairing naye par nahi chadhegi.
+                settings.discordBotToken == token &&
+                settings.discordChannelId == channel
             ) {
                 settings.discordOwnerId = authorId
                 settings.rotateDiscordPairCode()
@@ -388,6 +412,16 @@ object DiscordGateway {
         channel: String,
         text: String
     ): Boolean {
+        // Turn chalte token/channel badal gaya ho toh
+        // jawab purane channel me nahi jayega (waha ke
+        // baaki sadasya padh sakte the) — khatam maano,
+        // jawab chat me hai hi.
+        val settings = AssistantApp.from(context).settings
+        if (settings.discordBotToken != token ||
+            settings.discordChannelId != channel
+        ) {
+            return true
+        }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         val remaining = sendChunks(http, token, channel, clean)
         if (remaining == null) {
@@ -464,7 +498,13 @@ object DiscordGateway {
             val guard = ReplyOutbox.guardOf(token, channel)
             var anySent = false
             var anyFailed = false
+            val settings = AssistantApp.from(context).settings
             for (entry in ReplyOutbox.due(context, "discord", guard).take(3)) {
+                if (settings.discordBotToken != token ||
+                    settings.discordChannelId != channel
+                ) {
+                    break
+                }
                 val remaining = sendChunks(http, token, channel, entry.text)
                 if (remaining == null) {
                     anySent = true
@@ -679,11 +719,20 @@ object SlackGateway {
                     val baselineTs =
                         sorted.lastOrNull()
                             ?.optString("ts", "") ?: ""
-                    if (baselineTs.isNotBlank()) {
+                    // Discord wala hi niyam: fetch chalte
+                    // token/channel badla ho toh purana
+                    // nishan Settings ke reset ko nahi
+                    // kuchlega.
+                    val configCurrent =
+                        settings.slackBotToken == token &&
+                            settings.slackChannelId == channel
+                    if (configCurrent &&
+                        baselineTs.isNotBlank()) {
                         settings.slackLastTs = baselineTs
                     }
-                    if (sorted.isEmpty() ||
-                        baselineTs.isNotBlank()
+                    if (configCurrent &&
+                        (sorted.isEmpty() ||
+                            baselineTs.isNotBlank())
                     ) {
                         settings.slackBaselineDone = true
                     }
@@ -705,7 +754,10 @@ object SlackGateway {
                         // rukta hai, batch bhi.
                         if (consumed) {
                             val mts = message.optString("ts", "")
-                            if (mts.isNotBlank()) {
+                            if (mts.isNotBlank() &&
+                                settings.slackBotToken == token &&
+                                settings.slackChannelId == channel
+                            ) {
                                 settings.slackLastTs = mts
                             }
                         } else {
@@ -752,7 +804,9 @@ object SlackGateway {
         if (owner.isBlank()) {
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                settings.trySlackPair(code)
+                settings.trySlackPair(code) &&
+                settings.slackBotToken == token &&
+                settings.slackChannelId == channel
             ) {
                 settings.slackOwnerId = userId
                 settings.rotateSlackPairCode()
@@ -785,6 +839,15 @@ object SlackGateway {
         channel: String,
         text: String
     ): Boolean {
+        // Discord wala hi niyam: turn chalte token/
+        // channel badla ho toh jawab purane channel
+        // me nahi jayega — khatam maano.
+        val settings = AssistantApp.from(context).settings
+        if (settings.slackBotToken != token ||
+            settings.slackChannelId != channel
+        ) {
+            return true
+        }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         val remaining = sendChunks(http, token, channel, clean)
         if (remaining == null) {
@@ -843,7 +906,13 @@ object SlackGateway {
             val guard = ReplyOutbox.guardOf(token, channel)
             var anySent = false
             var anyFailed = false
+            val settings = AssistantApp.from(context).settings
             for (entry in ReplyOutbox.due(context, "slack", guard).take(3)) {
+                if (settings.slackBotToken != token ||
+                    settings.slackChannelId != channel
+                ) {
+                    break
+                }
                 val remaining = sendChunks(http, token, channel, entry.text)
                 if (remaining == null) {
                     anySent = true

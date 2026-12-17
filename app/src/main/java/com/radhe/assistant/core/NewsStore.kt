@@ -188,6 +188,7 @@ object NewsStore {
             false
         } else {
             val items = loadForChange(context)
+            val now = System.currentTimeMillis()
             if (items == null) {
                 false
             } else if (items.any {
@@ -199,16 +200,20 @@ object NewsStore {
                     // sirf download pata badla hota hai —
                     // pata alag ho toh nayi khabar judni
                     // chahiye, purani par "mil gayi" nahi.
+                    // Bhavishya ke samay wali khabar (ghadi
+                    // aage karke bani, phir peeche) dohra rok
+                    // ko utne din atka deti thi — hadd se
+                    // aage wala samay khidki me nahi gina
+                    // jayega (Feed wale stamp wala hi jaal).
                     !it.read && it.title == cleanTitle &&
                         it.body == cleanBody &&
                         it.url == cleanUrl &&
-                        System.currentTimeMillis() - it.ts <
-                            DEDUPE_WINDOW_MS
+                        it.ts <= now + 60_000L &&
+                        now - it.ts < DEDUPE_WINDOW_MS
                 }
             ) {
                 true
             } else {
-                val now = System.currentTimeMillis()
                 val id = maxOf(
                     now,
                     (items.maxOfOrNull { it.id } ?: 0L) + 1L
@@ -255,10 +260,23 @@ object NewsStore {
         val prefs = context.applicationContext
             .getSharedPreferences("news_throttle", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong(key, 0L) < 24 * 60 * 60_000L) {
+        val last = prefs.getLong(key, 0L)
+        // Bhavishya wala nishan (ghadi aage karke lagi
+        // khabar, phir ghadi peeche) 24 ghante ki rok ko
+        // utne din atka deta tha — hadd se aage wala
+        // nishan bekaar maano, naya nishan usi par
+        // likha jayega.
+        if (last <= now + 60_000L &&
+            now - last < 24 * 60 * 60_000L
+        ) {
             false
         } else if (add(context, icon, title, body)) {
-            prefs.edit().putLong(key, now).apply()
+            // Commit pakka: apply() ka nishan process
+            // marne par disk tak pahuncha hi nahi toh
+            // restart ke paar wali rok toot jati thi aur
+            // wahi khabar phir jud sakti thi (pehle-
+            // message wale nishan wala hi pattern).
+            prefs.edit().putLong(key, now).commit()
             true
         } else {
             false
@@ -273,10 +291,14 @@ object NewsStore {
     @Synchronized
     fun clearThrottle(context: Context, key: String) {
         try {
+            // Commit pakka: apply() wali safai process
+            // marne par disk tak na pahunche toh purani
+            // rok bachi rehti thi aur agli bigdi haalat
+            // ki khabar 24 ghante chup rehti thi.
             context.applicationContext
                 .getSharedPreferences(
                     "news_throttle", Context.MODE_PRIVATE
-                ).edit().remove(key).apply()
+                ).edit().remove(key).commit()
         } catch (ignored: Throwable) {
         }
     }

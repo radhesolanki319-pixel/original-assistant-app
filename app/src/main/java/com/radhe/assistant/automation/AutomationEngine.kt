@@ -541,7 +541,15 @@ class MaintenanceWorker(
                         if (file != root && isSymlink(file)) {
                             continue
                         }
-                        file.listFiles()?.forEach { stack.add(it) }
+                        // Kataar bhi seema-band: visited ki
+                        // seema sirf nikaalne par thi, ek
+                        // bade folder ke saare bacche pehle
+                        // hi kataar me chadh jate the.
+                        file.listFiles()?.forEach {
+                            if (visited + stack.size < 2_000) {
+                                stack.add(it)
+                            }
+                        }
                     } else if (!isSymlink(file) &&
                         now - file.lastModified() > maxAgeMs
                     ) {
@@ -599,8 +607,12 @@ class MaintenanceWorker(
                         ) {
                             continue
                         }
+                        // Kataar bhi seema-band (upar
+                        // cache wale ghumav wala hi jaal).
                         file.listFiles()?.forEach {
-                            stack.add(it to depth + 1)
+                            if (seen + stack.size < 2_000) {
+                                stack.add(it to depth + 1)
+                            }
                         }
                     } else if (file.isFile &&
                         !isSymlink(file) &&
@@ -948,6 +960,19 @@ class MorningWorker(
                         false
                     }
                     if (!stillEnabled) {
+                        return@withSendLock
+                    }
+                    // Subah ki khidki bhi taale ke andar
+                    // dobara jaancho: upar wali jaanch ke
+                    // baad haal banne aur taala milne me
+                    // samay lag sakta hai (ghante wala
+                    // worker chat khoj me atka ho) — dopahar
+                    // paar ho jaye toh "Subah ho gayi"
+                    // jhooth hoga. Kal ka schedule neeche
+                    // wale raaste se phir lagega.
+                    val lockHour = Calendar.getInstance()
+                        .get(Calendar.HOUR_OF_DAY)
+                    if (lockHour !in 5..11) {
                         return@withSendLock
                     }
                     // Subah ka namaste pehle-message se ja chuka ho

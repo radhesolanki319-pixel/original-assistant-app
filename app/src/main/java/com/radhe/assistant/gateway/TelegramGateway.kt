@@ -166,7 +166,14 @@ object TelegramGateway {
                     // khoye nahi (dobara turn mumkin hai, par
                     // yeh haal network+disk dono fail par hai).
                     if (consumed) {
-                        if (updateId >= 0L) {
+                        // Turn chalte token badal gaya ho toh
+                        // Settings ne offset 0 kiya hoga —
+                        // purane bot ka offset wapas likhne
+                        // se naye bot ke shuru ke message
+                        // chup-chaap chhoot jate the.
+                        if (updateId >= 0L &&
+                            settings.telegramBotToken == token
+                        ) {
                             settings.telegramOffset = updateId + 1L
                         }
                     } else {
@@ -223,7 +230,11 @@ object TelegramGateway {
             // Pairing: sirf sahi code par malik banta hai.
             val code = text.removePrefix("/pair").trim()
             if (text.startsWith("/pair") && code.isNotBlank() &&
-                settings.tryTelegramPair(code)
+                settings.tryTelegramPair(code) &&
+                // Beech me token badla ho toh purane bot
+                // ki pairing naye bot par nahi chadhegi
+                // (Settings ka reset kuchla jata tha).
+                settings.telegramBotToken == token
             ) {
                 settings.telegramAllowedChatId = chatId
                 settings.rotateTelegramPairCode()
@@ -284,6 +295,16 @@ object TelegramGateway {
         chatId: Long,
         text: String
     ): Boolean {
+        // Turn chalte token/malik badal gaya ho toh jawab
+        // purane bot se purane malik ko nahi jayega —
+        // khatam maano, cursor bhi wahi nahi badhega
+        // (upar token jaanch hai), jawab chat me hai hi.
+        val settings = AssistantApp.from(context).settings
+        if (settings.telegramBotToken != token ||
+            settings.telegramAllowedChatId != chatId
+        ) {
+            return true
+        }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         val remaining = sendChunks(http, token, chatId, clean)
         if (remaining == null) {
@@ -334,6 +355,14 @@ object TelegramGateway {
             var anySent = false
             var anyFailed = false
             for (entry in ReplyOutbox.due(context, "telegram", guard).take(3)) {
+                // Beech me token/malik badla toh bachi
+                // entry purane bot/malik ko nahi jayegi;
+                // agla chakkar naye guard se saaf karega.
+                if (settings.telegramBotToken != token ||
+                    settings.telegramAllowedChatId != chatId
+                ) {
+                    break
+                }
                 val remaining = sendChunks(http, token, chatId, entry.text)
                 if (remaining == null) {
                     anySent = true

@@ -112,16 +112,51 @@ object UsageStore {
                 dayObject.length() < MAX_MODELS_PER_DAY
             ) model else "anya-model"
             val entry = dayObject.optJSONObject(safeModel) ?: JSONObject()
-            entry.put("calls", entry.optInt("calls") + 1)
-            entry.put("prompt", entry.optLong("prompt") + prompt)
-            entry.put("completion", entry.optLong("completion") + completion)
+            // File ki ginati hadd se badi/ulti (kharab ya
+            // banayi file) ho toh jod lapet kar ginati
+            // ulti (negative) ho jati thi — pehle seema
+            // me rakho, jod hadd par atke, lapte nahi.
+            val prevCalls = entry.optInt("calls").coerceAtLeast(0)
+            entry.put(
+                "calls",
+                if (prevCalls >= Int.MAX_VALUE) {
+                    Int.MAX_VALUE
+                } else {
+                    prevCalls + 1
+                }
+            )
+            fun addTokens(prev: Long, add: Int): Long {
+                val base = prev.coerceAtLeast(0L)
+                val inc = add.coerceAtLeast(0)
+                return if (base > Long.MAX_VALUE - inc) {
+                    Long.MAX_VALUE
+                } else {
+                    base + inc
+                }
+            }
+            entry.put(
+                "prompt",
+                addTokens(entry.optLong("prompt"), prompt)
+            )
+            entry.put(
+                "completion",
+                addTokens(entry.optLong("completion"), completion)
+            )
             dayObject.put(safeModel, entry)
             days.put(day, dayObject)
             // Purane din kaato — file phoolti nahi rahegi.
+            // Aaj ka din kabhi nahi katega: bhavishya ke
+            // 60 din file me hon (ghadi aage karke bane)
+            // toh kram me aaj peeche pad kar abhi-juda
+            // hisaab yahi mit jata tha.
             val keys = mutableListOf<String>()
             val iterator = days.keys()
             while (iterator.hasNext()) keys.add(iterator.next())
-            keys.sorted().dropLast(MAX_DAYS).forEach { days.remove(it) }
+            val excess = keys.size - MAX_DAYS
+            if (excess > 0) {
+                keys.sorted().filter { it != day }
+                    .take(excess).forEach { days.remove(it) }
+            }
             root.put("days", days)
             write(context, root)
         } catch (ignored: Throwable) {
@@ -188,28 +223,64 @@ object UsageStore {
             val builder = StringBuilder()
             fun appendDay(day: String) {
                 val dayObject = days.optJSONObject(day) ?: return
-                var calls = 0
+                var calls = 0L
                 var prompt = 0L
                 var completion = 0L
                 val models = mutableListOf<String>()
+                // File ki ulti/badi ginati kul ko ulti
+                // nahi karegi (add wala hi jaal): har
+                // ginati seema me, kul jod hadd par
+                // atke, lapte nahi.
+                fun satAdd(total: Long, value: Long): Long {
+                    val inc = value.coerceAtLeast(0L)
+                    return if (total > Long.MAX_VALUE - inc) {
+                        Long.MAX_VALUE
+                    } else {
+                        total + inc
+                    }
+                }
                 val modelIterator = dayObject.keys()
                 while (modelIterator.hasNext()) {
                     val model = modelIterator.next()
                     val entry = dayObject.optJSONObject(model) ?: continue
-                    calls += entry.optInt("calls")
-                    prompt += entry.optLong("prompt")
-                    completion += entry.optLong("completion")
-                    models.add(
-                        "${PromptFence.strip(model)}: ${entry.optInt("calls")} call, " +
-                            "${entry.optLong("prompt")} bheje + " +
-                            "${entry.optLong("completion")} aaye token"
+                    calls = satAdd(
+                        calls,
+                        entry.optInt("calls").toLong()
                     )
+                    prompt = satAdd(
+                        prompt, entry.optLong("prompt")
+                    )
+                    completion = satAdd(
+                        completion,
+                        entry.optLong("completion")
+                    )
+                    // Dikhayi kataar seema-band: add par
+                    // 100 model ki seema hai, par bani hui
+                    // file me hazaaron model hon toh report
+                    // (tool natija) phool jata tha. Kul
+                    // ginati upar saari judti hai, kataar
+                    // pehle 100 ki hi banti hai.
+                    if (models.size < MAX_MODELS_PER_DAY) {
+                        models.add(
+                            "${PromptFence.strip(model).take(80)}: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
+                                "${entry.optLong("prompt").coerceAtLeast(0L)} bheje + " +
+                                "${entry.optLong("completion").coerceAtLeast(0L)} aaye token"
+                        )
+                    }
                 }
                 builder.append(day)
                     .append(" — ").append(calls).append(" call, ")
                     .append(prompt).append(" bheje + ")
                     .append(completion).append(" aaye = ")
-                    .append(prompt + completion).append(" token\n")
+                    .append(
+                        if (prompt >
+                            Long.MAX_VALUE - completion
+                        ) {
+                            Long.MAX_VALUE
+                        } else {
+                            prompt + completion
+                        }
+                    ).append(" token\n")
                 models.sorted().forEach {
                     builder.append("  ").append(it).append('\n')
                 }

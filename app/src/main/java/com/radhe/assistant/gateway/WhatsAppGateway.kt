@@ -559,6 +559,17 @@ object WhatsAppGateway {
                     var anySent = false
                     var anyFailed = false
                     for (entry in due.take(3)) {
+                        // Beech me token/phone/malik badla
+                        // toh bachi entry purane number ko
+                        // nahi jayegi; agla flush naye
+                        // guard se purani saaf karega.
+                        if (settings.whatsappToken != token ||
+                            settings.whatsappPhoneNumberId !=
+                                phoneId ||
+                            settings.whatsappOwnerNumber != owner
+                        ) {
+                            break
+                        }
                         val remaining =
                             sendChunks(token, phoneId, owner, entry.text)
                         if (remaining == null) {
