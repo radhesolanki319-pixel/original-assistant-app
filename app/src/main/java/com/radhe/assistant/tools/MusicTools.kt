@@ -987,7 +987,7 @@ class MusicControlTool(
         for (label in listOf("Play", "Tap to play")) {
             if (!fireAllowed(400L)) return false
             val result = try {
-                service.tapByText(label, LARK_PACKAGE)
+                service.tapByText(label, LARK_PACKAGE, exactOnly = true)
             } catch (ignored: Throwable) {
                 ""
             }

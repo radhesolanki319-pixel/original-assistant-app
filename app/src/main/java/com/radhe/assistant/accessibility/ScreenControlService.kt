@@ -294,7 +294,8 @@ class ScreenControlService : AccessibilityService() {
     /** Diye text wali cheez par click — pehle node action, warna tap. */
     suspend fun tapByText(
         wanted: String,
-        expectedPackage: String? = null
+        expectedPackage: String? = null,
+        exactOnly: Boolean = false
     ): String {
         val target = wanted.trim()
         if (target.isEmpty()) return "Click ke liye text khaali hai."
@@ -345,10 +346,20 @@ class ScreenControlService : AccessibilityService() {
                 } catch (ignored: Throwable) {
                     false
                 }
-                if (tappableShape &&
-                    (text.contains(target, ignoreCase = true) ||
-                        desc.contains(target, ignoreCase = true))
-                ) {
+                // exactOnly: "Play" khojte hue
+                // "Playlists" dab jata tha (music
+                // ladder) — wahan substring band.
+                val textHit = if (exactOnly) {
+                    text.trim().equals(target, true)
+                } else {
+                    text.contains(target, ignoreCase = true)
+                }
+                val descHit = if (exactOnly) {
+                    desc.trim().equals(target, true)
+                } else {
+                    desc.contains(target, ignoreCase = true)
+                }
+                if (tappableShape && (textHit || descHit)) {
                     // Pakka barabar wala match pehle:
                     // "Delete" khojne par chhota substring
                     // match "Do not delete" jeet jata tha
@@ -359,12 +370,12 @@ class ScreenControlService : AccessibilityService() {
                         text.trim().equals(target, true) ||
                             desc.trim().equals(target, true)
                     val matchLen = minOf(
-                        if (text.contains(target, true)) {
+                        if (textHit) {
                             text.trim().length
                         } else {
                             Int.MAX_VALUE
                         },
-                        if (desc.contains(target, true)) {
+                        if (descHit) {
                             desc.trim().length
                         } else {
                             Int.MAX_VALUE

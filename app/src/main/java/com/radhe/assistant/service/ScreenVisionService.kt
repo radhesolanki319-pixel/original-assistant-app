@@ -53,7 +53,9 @@ object ScreenVision {
     @Volatile private var lastUseAtMs: Long = 0L
 
     internal fun started(stop: () -> Unit): Long {
-        // Nayi shuruaat par purana frame kabhi nahi:
+            startErrorWord = ""
+            startErrorAtMs = 0L
+            // Nayi shuruaat par purana frame kabhi nahi:
         // band hote samay encode khatam hua frame race
         // me bach gaya ho toh woh nayi screen bankar
         // nahi jayega. Saara haal ek hi taale me —
@@ -171,18 +173,48 @@ object ScreenVision {
 
     fun stop() {
         val current = stopper
-        if (current == null) {
-            synchronized(this) {
-                if (SystemClock.elapsedRealtime() -
-                    startRequestedAtMs < 15_000L
-                ) {
-                    stopRequestedAtMs =
-                        SystemClock.elapsedRealtime()
-                }
+        // Restart ke beech band manga jaye toh maang
+        // hamesha likho: pehle stopper purana hone par
+        // maang likhi hi nahi jati thi aur queued
+        // restart vision wapas chalu kar deta tha —
+        // user ka "band karo" ulta padta tha. Taaza
+        // shuruaat na ho toh purani maang agli asal
+        // shuruaat ko nahi maregi (consumeStopRequest
+        // ki 15s + kram jaanch).
+        synchronized(this) {
+            if (SystemClock.elapsedRealtime() -
+                startRequestedAtMs < 15_000L
+            ) {
+                stopRequestedAtMs =
+                    SystemClock.elapsedRealtime()
             }
-            return
         }
+        if (current == null) return
         try { current.invoke() } catch (ignored: Throwable) {}
+    }
+
+    // Aakhri shuruaat fail hone ki wajah (samay ke
+    // saath): restart me purani vision pehle saaf
+    // hoti hai, naya token kharab ho toh chalti
+    // vision chup-chaap mar jati thi aur khabar
+    // sirf "frame nahi aaya" milti thi. Activity
+    // yahi padh kar saaf bolti hai.
+    @Volatile private var startErrorAtMs: Long = 0L
+    @Volatile private var startErrorWord: String = ""
+
+    internal fun noteStartError(word: String) {
+        synchronized(this) {
+            startErrorWord = word
+            startErrorAtMs = SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** Taaza (30s ke andar) shuruaat-galti, warna khaali. */
+    fun recentStartError(): String = synchronized(this) {
+        if (startErrorAtMs > 0L &&
+            SystemClock.elapsedRealtime() -
+            startErrorAtMs < 30_000L
+        ) startErrorWord else ""
     }
 }
 
@@ -314,6 +346,13 @@ class ScreenVisionService : Service() {
             }
         } catch (error: Throwable) {
             CrashRecorder.record(this, "ScreenVision.start", error)
+            ScreenVision.noteStartError(
+                "Screen dekhna shuru nahi ho paya — " +
+                    "permission purani/kharab ho sakti " +
+                    "hai, chalti screen-dekhna bhi band " +
+                    "ho gaya. Dobara bolo, nayi " +
+                    "permission dungi toh dekh lungi."
+            )
             stopVision()
         }
         return START_NOT_STICKY

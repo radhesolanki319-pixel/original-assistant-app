@@ -48,6 +48,9 @@ object MuseRelayClient {
         connected &&
             System.currentTimeMillis() - lastPollOkMs < 40_000L ->
             "relay se judi hai"
+        lastErrorWord ==
+            "relay-dusri-jenna-judi-hai" ->
+            "dusri Jenna pehle se judi hai"
         claimed -> "relay se jud rahi hai"
         else -> "relay band hai"
     }
@@ -60,6 +63,15 @@ object MuseRelayClient {
 
     @Volatile
     private var generation = 0L
+
+    // Is judai ki pehchan: do Jenna ek hi chaabi se
+    // juden toh relay pehli ko rakhta hai, dusri ko
+    // 409 deta hai — pehle dono ek-dusre ko hata kar
+    // tez ghumti thi aur maang galat phone ja sakti
+    // thi. Nayi judai = nayi pehchan.
+    @Volatile
+    private var instanceId: String =
+        java.util.UUID.randomUUID().toString()
     private var thread: Thread? = null
 
     // Maang id -> taiyaar jawab payload (null = kaam
@@ -113,6 +125,8 @@ object MuseRelayClient {
             if (claimed) return
             claimed = true
             gen = ++generation
+            instanceId = java.util.UUID.randomUUID()
+                .toString()
         }
         val appContext = context.applicationContext
         val t = Thread {
@@ -214,6 +228,11 @@ object MuseRelayClient {
             conn.outputStream.use { it.write(ByteArray(0)) }
             val code = conn.responseCode
             if (code == 204) return null
+            if (code == 409) {
+                throw IllegalStateException(
+                    "relay-dusri-jenna-judi-hai"
+                )
+            }
             if (code != 200) {
                 throw IllegalStateException("relay $code")
             }
@@ -378,8 +397,18 @@ object MuseRelayClient {
         // toh Muse dobara bhejegi aur kaam do baar
         // hoga. Relay par dohra jawab surakshit hai
         // (waiter na mile toh ok).
+        // 3 koshish par jawab kho jata tha aur Muse
+        // 280s latak kar nayi id se retry karti thi
+        // (kaam dohra). Ab ~2 minute tak backoff se
+        // koshish; relay ka reply-redelivery bhi
+        // cached jawab mangta rahega. 410 = relay
+        // par intezaar hi nahi bacha, ruk jao.
         var delayMs = 2_000L
-        for (attempt in 1..3) {
+        val replyDeadline =
+            System.currentTimeMillis() + 120_000L
+        var attempt = 0
+        while (System.currentTimeMillis() < replyDeadline) {
+            attempt++
             if (gen != generation) return
             try {
                 val conn = open("$base/door/reply", token)
@@ -395,16 +424,20 @@ object MuseRelayClient {
                 // band ho jati thi aur jawab kho jata tha,
                 // kaam phone par ho chuka hota tha.
                 if (replyCode in 200..299) return
+                if (replyCode == 410) return
                 throw IllegalStateException(
                     "relay-reply-$replyCode"
                 )
             } catch (ignored: Throwable) {
-                if (attempt < 3) {
+                if (System.currentTimeMillis() +
+                    delayMs < replyDeadline
+                ) {
                     try {
                         Thread.sleep(delayMs)
                     } catch (ignored2: Throwable) {
                     }
-                    delayMs *= 2
+                    delayMs = (delayMs * 2)
+                        .coerceAtMost(15_000L)
                 }
             }
         }
@@ -424,7 +457,12 @@ object MuseRelayClient {
         // ack na mile toh maang dobara bhej sakte ho.
         // Purani Jenna yeh nahi bhejti, uske liye
         // dobara bhejna band rehta hai.
-        if (ack) conn.setRequestProperty("X-Door-Ack", "1")
+        if (ack) {
+            conn.setRequestProperty("X-Door-Ack", "1")
+            conn.setRequestProperty(
+                "X-Door-Instance", instanceId
+            )
+        }
         conn.setRequestProperty(
             "Content-Type", "application/json; charset=utf-8"
         )

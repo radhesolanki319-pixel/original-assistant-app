@@ -17250,3 +17250,66 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §348 Relay jawab/dohri-Jenna, Drive nayi copy, screen/music/approval jaal (2026-12-18 raat, 04:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/
+persona achhuta):
+
+- **Relay jawab khojana band:** ack ke baad reply
+  kho jaye toh relay wahi id 60s par dobara bhejta
+  hai (Jenna dedup se cached jawab, kaam dohra
+  nahi); client sendReply ~2 minute backoff se
+  koshish karta hai, 410 (intezaar khatam) par
+  rukta hai — pehle 3 koshish + jhootha 200 tha,
+  Muse 280s latak kar nayi id se kaam dohra
+  karti thi.
+- **Dohri Jenna ping-pong band:** har judai ki
+  instance pehchan; dusri Jenna ko relay 409 deta
+  hai (status me "dusri Jenna pehle se judi hai"),
+  pehli mare toh hold khatam hote hi dusri judti
+  hai. Maang galat phone jaane ka raasta band.
+- **Relay body trickle band:** readBody 15s
+  deadline — aadhi body latka kar kamre bharne
+  par asal Jenna ko 429 nahi milega.
+- **Drive nayi dohri copy surakshit:** modifiedTime
+  aata hai; stored copy se alag nayi copy aakhri
+  sync se nayi ho toh upload rukta hai,
+  needs_restore_check lagta hai — dusre phone ki
+  taaza backup PATCH+trash se chup-chaap nahi
+  maregi, pehle Restore hoga.
+- **ScreenVision band-maang + asal wajah:**
+  restart ke beech "band karo" hamesha likha jata
+  hai (purana stopper ho tab bhi); shuruaat fail
+  ho toh khabar asal wajah bolti hai (permission
+  kharab, chalti vision band), sirf "frame nahi
+  aaya" nahi.
+- **Music galat dabav band:** notification play
+  sirf media notification par, action exact
+  "play"/"tap to play" (promo/download ka
+  contentIntent aur "Play next" band); Lark ke
+  andar Play exact-match se ("Playlists" nahi
+  dabega).
+- **ask_user tap-through jaal:** chunav-dabbe par
+  bhi 800ms jaal + obscured-tap band (pehle sirf
+  Yes/No dabbe par tha); jaldi wala tap jawab
+  nahi banta.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, error 0,
+1243 class, sirf purani warnings. relay/server.js
+node --check + local asal test pass (dusri
+instance 409, ack ke baad jawab na aane par wahi
+id redeliver, ajnabi reply 410, trickle body
+~0.6s me kata). git diff --check saaf. Local
+commit, push/APK nahi — §337–§348 agle ek-saath
+build me jayenge, v187 proof pehle. Relay badlav
+relay deploy par lagega; purana relay ho toh
+client peeche-sangat hai (409/reply-timer bina
+purana bartav).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

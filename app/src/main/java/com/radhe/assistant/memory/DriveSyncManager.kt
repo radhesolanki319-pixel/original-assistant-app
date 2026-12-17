@@ -189,7 +189,8 @@ object DriveSyncManager {
 
     private class DriveFileMeta(
         val id: String,
-        val sizeBytes: Long
+        val sizeBytes: Long,
+        val modifiedAtMs: Long = 0L
     )
 
     private class HttpAuthException(
@@ -1337,6 +1338,31 @@ object DriveSyncManager {
             prefString(store, KEY_FILE_ID)
         val chosen = all.firstOrNull { it.id == storedId }
             ?: all.firstOrNull()
+        // Dusre phone ki nayi copy: stored (purani)
+        // copy PATCH karke nayi copy trash kar dena
+        // taaza backup ka chup nuksan tha. Suchi
+        // modifiedTime desc hai — pehli copy stored
+        // se alag aur hamare aakhri sync se nayi ho
+        // toh upload roko, restore-check lagao;
+        // user Restore karke wahi nayi copy lega.
+        val newest = all.firstOrNull()
+        if (chosen != null && newest != null &&
+            newest.id != chosen.id &&
+            newest.modifiedAtMs > 0L &&
+            newest.modifiedAtMs >
+                prefLong(store, KEY_LAST_SYNC_AT) + 60_000L &&
+            newest.modifiedAtMs > chosen.modifiedAtMs
+        ) {
+            store.edit()
+                .putBoolean(KEY_NEEDS_RESTORE_CHECK, true)
+                .commit()
+            throw IllegalStateException(
+                "Drive par dusri nayi backup copy mili " +
+                    "hai (dusra phone?). Use kuchalne " +
+                    "se rok diya — pehle Restore dabao, " +
+                    "phir backup hoga."
+            )
+        }
         requireAccountCurrent(context, email, generation)
         if (chosen != null) {
             val (code, body) =
@@ -1551,7 +1577,7 @@ object DriveSyncManager {
                 "&orderBy=modifiedTime%20desc" +
                 "&pageSize=100" +
                 "&fields=nextPageToken%2C" +
-                "files(id%2Cname%2Csize)"
+                "files(id%2Cname%2Csize%2CmodifiedTime)"
             if (!pageToken.isNullOrBlank()) {
                 url += "&pageToken=" +
                     java.net.URLEncoder.encode(
@@ -1580,7 +1606,16 @@ object DriveSyncManager {
                     if (id.isBlank()) continue
                     val size = item.optString("size", "0")
                         .toLongOrNull() ?: 0L
-                    out.add(DriveFileMeta(id, size))
+                    val modifiedAtMs = try {
+                        java.time.Instant.parse(
+                            item.optString("modifiedTime", "")
+                        ).toEpochMilli()
+                    } catch (ignored: Throwable) {
+                        0L
+                    }
+                    out.add(
+                        DriveFileMeta(id, size, modifiedAtMs)
+                    )
                 }
             }
             val next = root.optString(

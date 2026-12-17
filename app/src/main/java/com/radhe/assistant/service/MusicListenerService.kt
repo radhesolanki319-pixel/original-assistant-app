@@ -98,17 +98,39 @@ class MusicListenerService : NotificationListenerService() {
                     .filter { it.packageName == packageName }
                     .sortedByDescending { it.postTime }
                 for (sbn in mine) {
-                    val actions = sbn.notification.actions
+                    // Sirf media notification: Lark ki
+                    // download/promo notification ka
+                    // contentIntent dabane se galat page
+                    // saamne aa jata tha (game ke beech
+                    // foreground-steal) aur gaana bhi
+                    // nahi bajta tha.
+                    val notif = sbn.notification
+                    val isMedia =
+                        notif.category ==
+                            android.app.Notification
+                                .CATEGORY_TRANSPORT ||
+                        notif.extras?.containsKey(
+                            android.app.Notification
+                                .EXTRA_MEDIA_SESSION
+                        ) == true ||
+                        (notif.extras?.getString(
+                            android.app.Notification.EXTRA_TITLE
+                        )?.contains(
+                            "tap to play", ignoreCase = true
+                        ) == true)
+                    if (!isMedia) continue
+                    val actions = notif.actions
+                    // Exact-ish play: "Play next" jaisa
+                    // action asal play ki jagah skip
+                    // kar sakta tha.
                     val play = actions?.firstOrNull { action ->
                         val title = action.title?.toString()
-                            .orEmpty()
-                        title.contains("play", ignoreCase = true) &&
-                            !title.contains(
-                                "pause", ignoreCase = true
-                            )
+                            ?.trim().orEmpty()
+                        title.equals("play", true) ||
+                            title.equals("tap to play", true)
                     }
                     val intent = play?.actionIntent
-                        ?: sbn.notification.contentIntent
+                        ?: notif.contentIntent
                         ?: continue
                     try {
                         intent.send()

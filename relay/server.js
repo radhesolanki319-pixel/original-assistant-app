@@ -59,7 +59,17 @@ const MAX_ROOMS = Math.floor(
 // Jenna ack nahi bhejti — uske liye dobara bhejna
 // band hai, warna lamba kaam do baar hota.
 const ACK_MS = envMs("ACK_MS", 20_000, 100, 120_000);
-const MAX_REDELIVER = 5;
+const MAX_REDELIVER = 12;
+// Ack ke baad jawab kho jaye toh pehle maang kabhi
+// dobara nahi jati thi — Muse 280s latakti, retry
+// nayi id se kaam dohra hota. Ab jawab na aaye toh
+// wahi id dobara bhejte hain; Jenna dedup se cached
+// jawab degi, kaam dobara nahi hoga.
+const REPLY_MS = envMs("REPLY_MS", 60_000, 100, 240_000);
+// Body trickle: aadhi body latka kar kamre bhare
+// ja sakte the (pending wala kamra evict nahi
+// hota) aur asal Jenna ko 429 milta tha.
+const BODY_MS = envMs("BODY_MS", 15_000, 100, 120_000);
 
 // hash -> { hash, poller, pollerTimer, queue, waiting,
 //           pending, lastTouch }
@@ -82,6 +92,7 @@ function evictRoom() {
   for (const waiter of victim.waiting.values()) {
     clearTimeout(waiter.timer);
     if (waiter.ackTimer) clearTimeout(waiter.ackTimer);
+    if (waiter.replyTimer) clearTimeout(waiter.replyTimer);
     sendJson(waiter.res, 503, {
       ok: false,
       error: "Jenna relay se judi nahi hai. Jenna me Muse Connection chalu hai na, jaancho.",
@@ -109,6 +120,7 @@ function roomFor(auth) {
     }
     room = {
       hash, poller: null, pollerTimer: null,
+      pollerInstance: null,
       queue: [], waiting: new Map(),
       pending: 0, lastTouch: Date.now(),
       ackCapable: false,
@@ -152,6 +164,11 @@ function sendEmpty(res) {
 function readBody(req, limit) {
   const max = limit || MAX_BODY;
   return new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => {
+      reject(new Error("body-der"));
+      req.destroy();
+    }, BODY_MS);
+    const done = (fn, v) => { clearTimeout(deadline); fn(v); };
     const chunks = [];
     let size = 0;
     let overflow = false;
@@ -165,7 +182,7 @@ function readBody(req, limit) {
         overflow = true;
         chunks.length = 0;
         if (size > max + 1_000_000) {
-          reject(new Error("body-badi"));
+          done(reject, new Error("body-badi"));
           req.destroy();
         }
         return;
@@ -173,10 +190,10 @@ function readBody(req, limit) {
       chunks.push(c);
     });
     req.on("end", () => {
-      if (overflow) reject(new Error("body-badi"));
-      else resolve(Buffer.concat(chunks).toString("utf8"));
+      if (overflow) done(reject, new Error("body-badi"));
+      else done(resolve, Buffer.concat(chunks).toString("utf8"));
     });
-    req.on("error", reject);
+    req.on("error", (e) => done(reject, e));
   });
 }
 
@@ -186,6 +203,7 @@ function pump(room) {
   const item = room.queue.shift();
   const res = room.poller;
   room.poller = null;
+  room.pollerInstance = null;
   if (room.pollerTimer) {
     clearTimeout(room.pollerTimer);
     room.pollerTimer = null;
@@ -193,6 +211,19 @@ function pump(room) {
   // Ack ka intezaar: jawab khoya ho toh maang kataar
   // ke aage wapas, agle poll par dobara jayegi.
   const waiter = room.waiting.get(item.id);
+  if (waiter && room.ackCapable) {
+    if (waiter.replyTimer) clearTimeout(waiter.replyTimer);
+    waiter.replyTimer = setTimeout(() => {
+      waiter.replyTimer = null;
+      if (!room.waiting.has(item.id)) return;
+      if (waiter.redeliveries >= MAX_REDELIVER) return;
+      if (Date.now() >= item.expiresAt) return;
+      if (room.queue.includes(item)) return;
+      waiter.redeliveries++;
+      room.queue.unshift(item);
+      pump(room);
+    }, REPLY_MS);
+  }
   if (waiter && room.ackCapable && !waiter.acked) {
     if (waiter.ackTimer) clearTimeout(waiter.ackTimer);
     waiter.ackTimer = setTimeout(() => {
@@ -234,16 +265,37 @@ async function handlePoll(req, res) {
   } finally {
     room.pending--;
   }
-  // Purana poller hatao — ek kamre me ek Jenna.
+  // Ek kamre me ek Jenna: dusri Jenna (alag
+  // instance) pehli ko hata kar ghusegi nahi —
+  // pehle dono tez ghumti thi aur maang galat
+  // phone ja sakti thi. Dusri ko 409, woh backoff
+  // karegi; pehli mare toh uska poller hold
+  // khatam hote hi dusri jud jayegi. Wahi instance
+  // dobara poll kare (network kata) toh purana
+  // hatao. Instance na bhejne wali purani Jenna
+  // instance-wali ko nahi hatayegi.
+  const instance = req.headers["x-door-instance"] || null;
+  if (room.poller && room.poller !== res &&
+      !room.poller.writableEnded &&
+      room.pollerInstance &&
+      room.pollerInstance !== instance) {
+    cleanupRoom(room);
+    return sendJson(res, 409, {
+      ok: false,
+      error: "Dusri Jenna pehle se judi hai.",
+    });
+  }
   if (room.poller && room.poller !== res &&
       !room.poller.writableEnded) {
     sendEmpty(room.poller);
   }
   if (room.pollerTimer) clearTimeout(room.pollerTimer);
   room.poller = res;
+  room.pollerInstance = instance;
   room.pollerTimer = setTimeout(() => {
     if (room.poller === res) {
       room.poller = null;
+      room.pollerInstance = null;
       room.pollerTimer = null;
       sendEmpty(res);
       cleanupRoom(room);
@@ -252,6 +304,7 @@ async function handlePoll(req, res) {
   res.on("close", () => {
     if (room.poller === res) {
       room.poller = null;
+      room.pollerInstance = null;
       if (room.pollerTimer) {
         clearTimeout(room.pollerTimer);
         room.pollerTimer = null;
@@ -322,10 +375,19 @@ async function handleReply(req, res) {
     return sendJson(res, 400, { ok: false, error: "Jawab samajh nahi aaya." });
   }
   const waiter = room.waiting.get(data.id);
+  if (!waiter) {
+    // Intezaar hi nahi bacha (relay restart/timeout):
+    // jhootha 200 Jenna ko retry band karwa deta tha.
+    cleanupRoom(room);
+    return sendJson(res, 410, {
+      ok: false, error: "Intezaar khatam ho gaya.",
+    });
+  }
   if (waiter) {
     room.waiting.delete(data.id);
     clearTimeout(waiter.timer);
     if (waiter.ackTimer) clearTimeout(waiter.ackTimer);
+    if (waiter.replyTimer) clearTimeout(waiter.replyTimer);
     const qi = room.queue.findIndex((q) => q.id === data.id);
     if (qi >= 0) room.queue.splice(qi, 1);
     // Ajeeb status (999, 204-body wala) Muse ko na jaye.
@@ -390,6 +452,7 @@ async function handleDoor(req, res, url) {
   const timer = setTimeout(() => {
     const w = room.waiting.get(id);
     if (w && w.ackTimer) clearTimeout(w.ackTimer);
+    if (w && w.replyTimer) clearTimeout(w.replyTimer);
     room.waiting.delete(id);
     const i = room.queue.indexOf(item);
     if (i >= 0) room.queue.splice(i, 1);
@@ -401,7 +464,7 @@ async function handleDoor(req, res, url) {
   }, WAIT_MS);
   room.waiting.set(id, {
     res, timer, acked: false, ackTimer: null,
-    redeliveries: 0,
+    replyTimer: null, redeliveries: 0,
   });
   room.queue.push(item);
   // Muse beech me kat jaye toh maang kataar se hatao —
@@ -411,6 +474,7 @@ async function handleDoor(req, res, url) {
     if (room.waiting.delete(id)) {
       clearTimeout(timer);
       if (w && w.ackTimer) clearTimeout(w.ackTimer);
+      if (w && w.replyTimer) clearTimeout(w.replyTimer);
       const i = room.queue.indexOf(item);
       if (i >= 0) room.queue.splice(i, 1);
       cleanupRoom(room);

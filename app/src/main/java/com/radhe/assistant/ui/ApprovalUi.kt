@@ -172,6 +172,15 @@ class ApprovalUi(private val activity: Activity) {
         }
         val answer = CompletableDeferred<String?>()
         val picked = BooleanArray(options.size)
+        // Tap-through jaal (ask() wala hi): kataar
+        // wala dabba pehle wale ki jagah khule toh
+        // double-tap seedha kisi option/Submit par
+        // na pade — pehle 800ms chunav band.
+        var shownAtMs = android.os.SystemClock
+            .elapsedRealtime()
+        fun tooSoon(): Boolean =
+            android.os.SystemClock.elapsedRealtime() -
+                shownAtMs < 800L
         val builder = AlertDialog.Builder(
             activity,
             android.R.style.Theme_Material_Dialog_Alert
@@ -179,8 +188,20 @@ class ApprovalUi(private val activity: Activity) {
         if (multiSelect) {
             builder.setMultiChoiceItems(
                 options.toTypedArray(), picked
-            ) { _, which, checked -> picked[which] = checked }
+            ) { dialog, which, checked ->
+                if (tooSoon()) {
+                    // Achanak laga tap wapas karo.
+                    (dialog as? AlertDialog)?.listView
+                        ?.setItemChecked(which, !checked)
+                } else {
+                    picked[which] = checked
+                }
+            }
             builder.setPositiveButton("Submit") { _, _ ->
+                if (tooSoon()) {
+                    answer.complete(null)
+                    return@setPositiveButton
+                }
                 val chosen = options.filterIndexed { i, _ -> picked[i] }
                 answer.complete(
                     if (chosen.isEmpty()) null
@@ -189,7 +210,14 @@ class ApprovalUi(private val activity: Activity) {
             }
         } else {
             builder.setItems(options.toTypedArray()) { _, which ->
-                answer.complete(options.getOrNull(which))
+                // Dabba click par band ho jata hai —
+                // jaldi wala tap jawab nahi, null hai
+                // (agent phir pooch sakta hai), warna
+                // intezaar atka rehta.
+                answer.complete(
+                    if (tooSoon()) null
+                    else options.getOrNull(which)
+                )
             }
         }
         val dialog = builder
@@ -208,7 +236,14 @@ class ApprovalUi(private val activity: Activity) {
         }
         activeCancels.add(cancel)
         try {
+            shownAtMs = android.os.SystemClock
+                .elapsedRealtime()
             dialog.show()
+            try {
+                dialog.window?.decorView
+                    ?.filterTouchesWhenObscured = true
+            } catch (ignored: Throwable) {
+            }
             answer.await()
         } finally {
             activeCancels.remove(cancel)

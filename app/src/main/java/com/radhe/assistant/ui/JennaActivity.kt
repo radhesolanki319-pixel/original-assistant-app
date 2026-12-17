@@ -1797,11 +1797,15 @@ class JennaActivity : Activity() {
         if (frame == null) {
             // Frame abhi nahi aaya — sawaal gaya hai, par
             // imaandari se keh do photo nahi gayi.
+            // Shuruaat fail hui ho toh asal wajah bolo,
+            // sirf "frame nahi aaya" gumrah karta tha.
+            val startError = ScreenVision.recentStartError()
             jsCall(
                 "__jennaNote",
-                "Screen ka frame abhi nahi aaya, isliye is " +
-                    "baar photo nahi gayi. Ek pal ruk kar " +
-                    "phir \"screen dekho\" bolo.",
+                if (startError.isNotBlank()) startError
+                else "Screen ka frame abhi nahi aaya, " +
+                    "isliye is baar photo nahi gayi. Ek " +
+                    "pal ruk kar phir \"screen dekho\" bolo.",
                 turnGeneration.get()
             )
         }
