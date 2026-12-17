@@ -15058,3 +15058,69 @@ peeche load ho? (3) 5xx/khaali-jawab par dusra
 dimag aazmana hai ya nahi (design faisla).
 'Sab chalta hai' phone proof se pehle nahi
 kehna.
+
+## 305. Anthropic pause_turn + OpenAI include_usage (2026-12-17 14:33 run)
+
+v180 user ko bhej diya gaya hai; yeh fix push/APK
+nahi, commit local, agle build (181+) ke saath
+jayenge. Design/persona/boli/stored chunav
+achhuta. §304 ke do bache point, do agent.
+
+- **Anthropic pause_turn continuation:** server-side
+  tool (web search aadi) ka lamba turn beech me
+  rukta tha aur kata-note aa jata tha. Ab partial
+  content (text, tool_use, server_tool_use,
+  web_search_tool_result, thinking signature samet,
+  citations, ajnabi block — kachche block stream ke
+  saath bachte hain) ek hi assistant message me
+  wapas jod kar dobara call, adhiktam 3
+  continuation. Text dohra nahi, ek hi tool maang
+  (wahi id+naam+args) ek hi ginni, usage saari
+  calls ka jud kar ek baar record. Content adhura/
+  kharab ho (thinking bina signature, aadha tool
+  JSON, 128 se zyada block aadi) toh continuation
+  nahi — purana kata-note/abnormal-finish roop.
+  Continuation call gire aur dikha jawab/tool
+  haath me ho toh aadha jawab kata-note ke saath
+  bacha; kuch dikha na ho toh galti tag samet
+  waisi hi. Cancel turant rukta hai, aadha jawab
+  pura nahi banta.
+- **OpenAI include_usage:** asal OpenAI par
+  streaming usage kabhi aata hi nahi tha (khana
+  bheja hi nahi jata tha) — token hisaab waha
+  khaali rehta tha. Ab `stream_options
+  include_usage` sirf exact host api.openai.com
+  par (nakli pata — userinfo/subdomain/raaste me
+  naam — sab false, shak par false); baaki har
+  compatible server par body bilkul pehle jaisi,
+  ajnabi-field 400 ka naya risk kahin nahi.
+  Usage chunk handling pehle se sahi tha (khaali
+  choices, finish ke baad aaya usage, null usage);
+  sirf ulti (negative) ginati wala khana ab khaali
+  maana jata hai, dusra sahi khana judta hai.
+  Dohra ginati nahi — record safal natije par ek
+  baar.
+
+**Jaanch:** saari 98 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf
+jaanch ke liye) compile — exit 0, error 0,
+1129 classes, sirf purani warnings. Pehli
+jaanch me Anthropic loop ka ek type error mila
+(while(true) antim roop) — unreachable line jod
+kar theek, phir poori jaanch pass. git diff
+--check saaf, key grep diff me 0 hits.
+Bache point: AppLock legacy salt format ajnabi
+(andaaz fix nahi); fail hui call ke token hisaab
+me nahi judte (teeno provider ek jaisa, badalna
+ho toh ek saath faisla); sirf total_tokens wale
+server ka hisaab nahi judta (bantwara andaaz
+nahi).
+**WAITING_USER:** (1) v180 phone proof — teen
+dimag jawab, quota switch, Drive connect/
+backup/restore, chat bachi rehna. (2) browser
+peeche ho toh screen saamne aaye ya page
+peeche load ho? (3) 5xx/khaali-jawab par dusra
+dimag aazmana hai ya nahi (design faisla).
+'Sab chalta hai' phone proof se pehle nahi
+kehna.

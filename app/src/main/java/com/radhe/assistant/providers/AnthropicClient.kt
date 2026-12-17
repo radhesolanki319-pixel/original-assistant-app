@@ -34,6 +34,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * tool maang `tool_use` block me, tool natija user ke
  * `tool_result` block me wapas jata hai.
  * Key URL me kabhi nahi. Kata stream = jo text aaya wohi natija.
+ * `pause_turn` par partial content wapas jod kar
+ * seema-band continuation hota hai (streamChat dekho).
  */
 class AnthropicClient : ModelClient {
 
@@ -70,9 +72,160 @@ class AnthropicClient : ModelClient {
         // par khaali x-api-key galat key lagta tha,
         // OpenAI wala hi jaal). Stored key achhuti hai.
         val key = apiKey.trim()
-        val body = buildRequestBody(
-            cleanModelName(model), messages, tools
-        )
+
+        // pause_turn continuation: server-side tool
+        // (web search aadi) ka lamba turn beech me
+        // rukta hai; official raasta hai assistant ka
+        // partial content waisa hi conversation me
+        // wapas jod kar dobara call karna, bina naya
+        // user message. Seema bandhi hai — adhiktam
+        // MAX_PAUSE_CONTINUATIONS baar; uske baad
+        // purana kata-note / abnormal-finish roop.
+        // Har segment ka text onDelta se ek hi baar
+        // jata hai (continuation aage ka hissa deta
+        // hai, peeche wala dohrata nahi), tool maangein
+        // judti hain, usage saari calls ka judta hai.
+        val continuationContents = mutableListOf<JsonArray>()
+        val mergedText = StringBuilder()
+        val mergedToolCalls = mutableListOf<ToolCall>()
+        var totalPromptTokens: Int? = null
+        var totalCompletionTokens: Int? = null
+        var continuations = 0
+
+        fun mergedResult(finishReason: String?): ChatResult =
+            ChatResult(
+                text = mergedText.toString(),
+                toolCalls = mergedToolCalls.withUniqueIds(),
+                finishReason = finishReason,
+                promptTokens = totalPromptTokens,
+                completionTokens = totalCompletionTokens
+            ).also {
+                UsageRecorder.record(
+                    model, it.promptTokens,
+                    it.completionTokens
+                )
+            }
+
+        while (true) {
+            // Cancel continuation ke beech aaye toh agli
+            // call shuru hi nahi hogi; aadha jawab
+            // "pura" bankar nahi jayega.
+            currentCoroutineContext().ensureActive()
+            val body = buildRequestBody(
+                cleanModelName(model), messages, tools,
+                continuationContents
+            )
+            val segment = try {
+                executeOnce(
+                    url, key, apiKey, body, onDelta,
+                    allowPauseContinuation =
+                        continuations <
+                            MAX_PAUSE_CONTINUATIONS,
+                    priorVisibleText =
+                        hasVisibleText(mergedText),
+                    priorHasToolCalls =
+                        mergedToolCalls.isNotEmpty()
+                )
+            } catch (error: ModelCallException) {
+                // Continuation call gir gayi par pehle ka
+                // dikha jawab / tool maang haath me hai:
+                // kata stream wala hi purana bartav —
+                // aadha jawab kata-note ke saath bacha
+                // rahe, dohra jawab banane wala fallback
+                // waise bhi nahi chal sakta tha. Kuch
+                // dikha hi na ho (sirf server-side kaam
+                // ruka tha) toh galti waisi hi phenko —
+                // tag samet, taaki retry/backup-key
+                // wala jaal pehchan sake. Cancel yaha
+                // nahi phansta: woh ModelCallException
+                // nahi hai, seedha upar jata hai.
+                if (continuations == 0 ||
+                    (!hasVisibleText(mergedText) &&
+                        mergedToolCalls.isEmpty())
+                ) {
+                    if (continuations > 0) {
+                        // Pehle ke segment ka kharcha asal
+                        // me hua hai; hisaab me rahe.
+                        UsageRecorder.record(
+                            model, totalPromptTokens,
+                            totalCompletionTokens
+                        )
+                    }
+                    throw error
+                }
+                if (hasVisibleText(mergedText)) {
+                    val note = "\n\n[Jawab beech me " +
+                        "ruk gaya tha — yeh pura " +
+                        "jawab nahi hai.]"
+                    mergedText.append(note)
+                    onDelta(note)
+                }
+                return@withContext mergedResult("pause_turn")
+            }
+            totalPromptTokens = sumTokens(
+                totalPromptTokens,
+                segment.result.promptTokens
+            )
+            totalCompletionTokens = sumTokens(
+                totalCompletionTokens,
+                segment.result.completionTokens
+            )
+            mergedText.append(segment.result.text)
+            for (call in segment.result.toolCalls) {
+                // Continuation wahi tool_use block
+                // dohra de (ek hi id, naam aur args)
+                // toh woh ek hi maang hai — do baar
+                // chalana galat hoga. Alag args wali
+                // do maangein dono rahengi; id takraye
+                // toh withUniqueIds alag nishan dega.
+                val repeated = mergedToolCalls.any {
+                    it.id == call.id &&
+                        it.name == call.name &&
+                        it.argumentsJson ==
+                            call.argumentsJson
+                }
+                if (!repeated) mergedToolCalls.add(call)
+            }
+            val partial = segment.continuationContent
+                ?: return@withContext mergedResult(
+                    segment.result.finishReason
+                )
+            continuationContents.add(partial)
+            continuations++
+        }
+        // Yaha kabhi nahi pahunchta: loop sirf
+        // return@withContext / throw se nikalta hai.
+        // Line sirf compiler ke type ke liye hai.
+        @Suppress("UNREACHABLE_CODE")
+        mergedResult(null)
+    }
+
+    /** Usage judao: ek taraf ginati na aayi ho toh
+     *  dusri taraf wali hi kul hai; dono na aayein
+     *  toh null (hisaab me kuch nahi judta). Cache
+     *  token har segment ke promptTokens me pehle
+     *  se jude hain (readStream dekho). */
+    private fun sumTokens(a: Int?, b: Int?): Int? =
+        if (a == null && b == null) {
+            null
+        } else {
+            (a ?: 0) + (b ?: 0)
+        }
+
+    /** Ek Messages API call: maang bhejo, stream
+     *  padho. Galti ka roop purana hi hai — HTTP
+     *  galti tag samet, network galti saaf shabd me,
+     *  key har jagah se scrub. */
+    private suspend fun executeOnce(
+        url: String,
+        key: String,
+        apiKey: String,
+        body: String,
+        onDelta: (String) -> Unit,
+        allowPauseContinuation: Boolean,
+        priorVisibleText: Boolean,
+        priorHasToolCalls: Boolean
+    ): SegmentResult {
         val request = try {
             val builder = Request.Builder()
             .url(url)
@@ -102,7 +255,7 @@ class AnthropicClient : ModelClient {
                 if (cause != null) try { call.cancel() } catch (ignored: Throwable) {}
             }
         try {
-            call.execute().use { response ->
+            return call.execute().use { response ->
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
@@ -125,7 +278,12 @@ class AnthropicClient : ModelClient {
                         )
                     )
                 }
-                readStream(responseBody, model, onDelta)
+                readStream(
+                    responseBody, onDelta,
+                    allowPauseContinuation,
+                    priorVisibleText,
+                    priorHasToolCalls
+                )
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -151,11 +309,40 @@ class AnthropicClient : ModelClient {
 
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
-        model: String,
-        onDelta: (String) -> Unit
-    ): ChatResult {
+        onDelta: (String) -> Unit,
+        allowPauseContinuation: Boolean,
+        priorVisibleText: Boolean,
+        priorHasToolCalls: Boolean
+    ): SegmentResult {
+        // Pehle ke pause segment se dikha jawab / tool
+        // maang haath me ho toh is segment ka khaali
+        // rukna poora turn nahi girayega — aadha jawab
+        // kata-note ke saath bacha rahega (streamChat
+        // wala jaal). Pehli call par dono false hain,
+        // bartav bilkul purana hai.
+        val priorHasContent = priorVisibleText ||
+            priorHasToolCalls
         val text = StringBuilder()
         val toolBlocks = linkedMapOf<Int, ToolBlockBuilder>()
+        // Kachche content block waisi hi bacha rakho:
+        // pause_turn par yahi partial content server
+        // ko wapas jata hai. Sirf text/tool_use nahi —
+        // server_tool_use, web_search_tool_result,
+        // thinking (signature samet) aur ajnabi block
+        // bhi, warna wapas bheja content adhura hoga
+        // aur server ya toh 400 dega ya kaam dohraega.
+        val rawBlocks = linkedMapOf<Int, RawBlockBuilder>()
+        var rawOverflow = false
+        fun rawBlock(index: Int): RawBlockBuilder? {
+            rawBlocks[index]?.let { return it }
+            if (rawBlocks.size >= MAX_RAW_BLOCKS) {
+                rawOverflow = true
+                return null
+            }
+            val builder = RawBlockBuilder()
+            rawBlocks[index] = builder
+            return builder
+        }
         var finishReason: String? = null
         var promptTokens: Int? = null
         // Cache token alag rakho: antim usage me sirf
@@ -196,7 +383,10 @@ class AnthropicClient : ModelClient {
                 BoundedRead.line(source, BoundedRead.MAX_STREAM_LINE_BYTES)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (hasVisibleText(text) || toolBlocks.isNotEmpty()) {
+                if (hasVisibleText(text) ||
+                    toolBlocks.isNotEmpty() ||
+                    priorHasContent
+                ) {
                     streamCut = true
                     break
                 }
@@ -207,7 +397,10 @@ class AnthropicClient : ModelClient {
             } ?: break
 
             if (stallGuard.stalled()) {
-                if (hasVisibleText(text) || toolBlocks.isNotEmpty()) {
+                if (hasVisibleText(text) ||
+                    toolBlocks.isNotEmpty() ||
+                    priorHasContent
+                ) {
                     streamCut = true
                     break
                 }
@@ -270,6 +463,8 @@ class AnthropicClient : ModelClient {
                         startBlocks.withIndex()) {
                         val block = element as? JsonObject
                             ?: continue
+                        rawBlock(blockIndex)
+                            ?.mergeBase(block)
                         if (block["type"].primitiveContent() == "text"
                         ) {
                             val piece = block["text"]
@@ -312,6 +507,9 @@ class AnthropicClient : ModelClient {
                 "content_block_start" -> {
                     val index = root["index"].primitiveInt() ?: 0
                     val block = root["content_block"] as? JsonObject
+                    if (block != null) {
+                        rawBlock(index)?.mergeBase(block)
+                    }
                     // Kuch proxy shuru wale block me hi text
                     // bhej dete hain, delta aata hi nahi.
                     if (block?.get("type").primitiveContent() == "text"
@@ -353,6 +551,12 @@ class AnthropicClient : ModelClient {
                                 stallGuard.progressed()
                                 text.append(piece)
                                 onDelta(piece)
+                                rawBlock(index)?.let {
+                                    if (it.type.isEmpty()) {
+                                        it.type = "text"
+                                    }
+                                    it.deltaText.append(piece)
+                                }
                             }
                         }
                         "thinking_delta" -> {
@@ -360,6 +564,41 @@ class AnthropicClient : ModelClient {
                                 .primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()
+                                rawBlock(index)?.let {
+                                    if (it.type.isEmpty()) {
+                                        it.type = "thinking"
+                                    }
+                                    it.deltaText.append(piece)
+                                }
+                            }
+                        }
+                        "signature_delta" -> {
+                            // Thinking block ki mohar:
+                            // wapas bhejte waqt waisi hi
+                            // chahiye, warna server 400
+                            // deta hai.
+                            val piece = delta["signature"]
+                                .primitiveContent()
+                            if (!piece.isNullOrEmpty()) {
+                                stallGuard.progressed()
+                                rawBlock(index)?.let {
+                                    if (it.type.isEmpty()) {
+                                        it.type = "thinking"
+                                    }
+                                    it.signature = piece
+                                }
+                            }
+                        }
+                        "citations_delta" -> {
+                            val citation =
+                                delta["citation"]
+                            if (citation != null &&
+                                citation !is JsonNull
+                            ) {
+                                stallGuard.progressed()
+                                rawBlock(index)
+                                    ?.citations
+                                    ?.add(citation)
                             }
                         }
                         "input_json_delta" -> {
@@ -381,6 +620,26 @@ class AnthropicClient : ModelClient {
                                 malformed
                             ) {
                                 stallGuard.progressed()
+                            }
+                            // Kachcha tukda tool-seema se
+                            // alag bacha rakho — pause par
+                            // tool input waisa hi wapas
+                            // jayega. Kharab tukda
+                            // continuation rokega
+                            // (buildRawContent dekho).
+                            if (!piece.isNullOrEmpty() ||
+                                malformed
+                            ) {
+                                rawBlock(index)?.let { raw ->
+                                    if (malformed) {
+                                        raw.deltaInvalid = true
+                                    } else if (piece != null) {
+                                        raw.hasPartialJson =
+                                            true
+                                        raw.partialJson
+                                            .append(piece)
+                                    }
+                                }
                             }
                             if ((!piece.isNullOrEmpty() ||
                                     malformed) &&
@@ -409,7 +668,21 @@ class AnthropicClient : ModelClient {
                                 }
                             }
                         }
+                        else -> {
+                            // Ajnabi delta tukda: kachcha
+                            // block pura nahi ban sakta,
+                            // isliye is turn par
+                            // continuation nahi hoga —
+                            // purana kata-note raasta.
+                            rawBlock(index)
+                                ?.deltaInvalid = true
+                        }
                     }
+                }
+                "content_block_stop" -> {
+                    val index =
+                        root["index"].primitiveInt() ?: 0
+                    rawBlocks[index]?.stopped = true
                 }
                 "message_delta" -> {
                     (root["usage"] as? JsonObject)?.let { usage ->
@@ -441,7 +714,10 @@ class AnthropicClient : ModelClient {
                     // usi par dobara-koshish/wajah line chalti hai.
                     val message =
                         ProviderErrorText.extract(root.toString())
-                    if (!hasVisibleText(text) && toolBlocks.isEmpty()) {
+                    if (!hasVisibleText(text) &&
+                        toolBlocks.isEmpty() &&
+                        !priorHasContent
+                    ) {
                         throw ModelCallException("Server galti: $message")
                     }
                     // Asal wajah bacha rakho (sirf tool aaya
@@ -470,12 +746,20 @@ class AnthropicClient : ModelClient {
                     (root["error"] != null &&
                         root["error"] !is JsonNull)
                 ) {
-                    throw ModelCallException(
-                        "Server galti: " +
-                            ProviderErrorText.extract(
-                                plainJson.toString()
-                            )
-                    )
+                    if (!priorHasContent) {
+                        throw ModelCallException(
+                            "Server galti: " +
+                                ProviderErrorText.extract(
+                                    plainJson.toString()
+                                )
+                        )
+                    }
+                    // Pehle ka dikha jawab haath me
+                    // hai: kata stream wala bartav,
+                    // neeche kata-note lagega.
+                    serverError = ProviderErrorText
+                        .extract(plainJson.toString())
+                    streamCut = true
                 }
                 finishReason = root["stop_reason"]
                     .primitiveContent()
@@ -499,6 +783,7 @@ class AnthropicClient : ModelClient {
                     blocks.withIndex()) {
                     val block = element as? JsonObject
                         ?: continue
+                    rawBlock(index)?.mergeBase(block)
                     when (block["type"].primitiveContent()) {
                         "text" -> {
                             val piece = block["text"]
@@ -535,14 +820,33 @@ class AnthropicClient : ModelClient {
             streamCut = true
         }
 
+        // pause_turn continuation tabhi hoga jab seema
+        // bachi ho, stream kata/truncated na ho, aur
+        // kachcha partial content pura ban sake
+        // (buildRawContent). Warna neeche purana
+        // kata-note / abnormal-finish roop hi chalega
+        // — aadha-adhura content server ko wapas
+        // bhejkar 400 ya dohra kaam nahi karwana.
+        val continuationContent =
+            if (allowPauseContinuation &&
+                finishReason == "pause_turn" &&
+                !streamCut && !streamTruncated &&
+                !rawOverflow
+            ) {
+                buildRawContent(rawBlocks)
+            } else {
+                null
+            }
+        val willContinue = continuationContent != null
+
         if (streamTruncated) {
             toolBlocks.clear()
-            if (hasVisibleText(text)) {
+            if (hasVisibleText(text) || priorVisibleText) {
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
                 cutNoteAdded = true
-            } else {
+            } else if (!priorHasToolCalls) {
                 throw ModelCallException(
                     "Server ka jawab seema se bada tha, rok diya gaya"
                 )
@@ -561,7 +865,9 @@ class AnthropicClient : ModelClient {
             finishReason == "model_context_window_exceeded") {
             val hadTools = toolBlocks.isNotEmpty()
             toolBlocks.clear()
-            if (hadTools && !hasVisibleText(text)) {
+            if (hadTools && !hasVisibleText(text) &&
+                !priorHasContent
+            ) {
                 // Context seema par net ka dosh jhooth hoga.
                 if (finishReason ==
                     "model_context_window_exceeded"
@@ -579,7 +885,9 @@ class AnthropicClient : ModelClient {
                         "aadha tool kaam nahi chalaya gaya"
                 )
             }
-            if (!cutNoteAdded && hasVisibleText(text)) {
+            if (!cutNoteAdded &&
+                (hasVisibleText(text) || priorVisibleText)
+            ) {
                 // Sirf text wala jawab kata ho toh bhi note
                 // lazmi hai — warna aadha jawab pura bankar
                 // chat aur history dono me chala jata tha.
@@ -600,47 +908,58 @@ class AnthropicClient : ModelClient {
         // bana hi nahi — khaali natije par bina-tool
         // dobara koshish bhi wahi degi. Wajah saaf do.
         if (finishReason == "max_tokens" &&
-            !hasVisibleText(text) && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty() &&
+            !priorHasContent
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
         if (finishReason == "error" &&
-            !hasVisibleText(text) && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty() &&
+            !priorHasContent
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
         if (finishReason == "refusal" &&
-            !hasVisibleText(text) && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty() &&
+            !priorHasContent
         ) {
             throw ModelCallException(
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
         if (!cutNoteAdded && finishReason == "refusal" &&
-            hasVisibleText(text)
+            (hasVisibleText(text) || priorVisibleText)
         ) {
             val note = "\n\n[Jawab yahi rok diya gaya tha — " +
                 "yeh pura jawab nahi hai.]"
             text.append(note)
             onDelta(note)
         }
-        // pause_turn: server ka kaam beech me ruka hai,
-        // jawab pura nahi. Khaali ho toh wajah-wali line
-        // (khaali-jawab wali dobara koshish bekaar hai);
-        // aadha text ho toh note ke saath bacha rahe.
-        if (finishReason == "pause_turn" &&
-            !hasVisibleText(text) && toolBlocks.isEmpty()
+        // pause_turn: continuation ho raha ho toh na
+        // note, na galti — agla segment jawab pura
+        // karega. Continuation na ho sake (seema
+        // khatm, kata stream, ya kachcha content
+        // adhura) toh purana roop: khaali ho toh
+        // wajah-wali line (khaali-jawab wali dobara
+        // koshish bekaar hai); aadha text ho toh
+        // note ke saath bacha rahe. Sirf tool maang
+        // aayi ho toh woh waisi hi jayegi, pehle jaisi.
+        if (!willContinue &&
+            finishReason == "pause_turn" &&
+            !hasVisibleText(text) && toolBlocks.isEmpty() &&
+            !priorHasContent
         ) {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
             )
         }
-        if (!cutNoteAdded && finishReason == "pause_turn" &&
-            hasVisibleText(text)
+        if (!willContinue && !cutNoteAdded &&
+            finishReason == "pause_turn" &&
+            (hasVisibleText(text) || priorVisibleText)
         ) {
             val note = "\n\n[Jawab beech me ruk gaya tha — " +
                 "yeh pura jawab nahi hai.]"
@@ -649,7 +968,8 @@ class AnthropicClient : ModelClient {
         }
         if (finishReason ==
             "model_context_window_exceeded" &&
-            !hasVisibleText(text) && toolBlocks.isEmpty()
+            !hasVisibleText(text) && toolBlocks.isEmpty() &&
+            !priorHasContent
         ) {
             throw ModelCallException(
                 "context_length_exceeded: baat bahut " +
@@ -660,7 +980,7 @@ class AnthropicClient : ModelClient {
         // kachra tukde) toh khaali "safal" jawab nahi:
         // retry/backup-key wala jaal chalega.
         if (streamCut && !hasVisibleText(text) &&
-            toolBlocks.isEmpty()
+            toolBlocks.isEmpty() && !priorHasContent
         ) {
             serverError?.let {
                 throw ModelCallException("Server galti: $it")
@@ -670,32 +990,48 @@ class AnthropicClient : ModelClient {
             )
         }
         if (!sawAnyData && text.isEmpty() && toolBlocks.isEmpty()) {
-            throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
+            if (priorVisibleText && !cutNoteAdded) {
+                // Continuation par server ne kuch bheja
+                // hi nahi; pehle ka aadha jawab note ke
+                // saath bacha rahe.
+                val note = "\n\n[Jawab beech me kat " +
+                    "gaya tha — yeh pura jawab nahi hai.]"
+                text.append(note)
+                onDelta(note)
+                cutNoteAdded = true
+            } else if (!priorHasContent) {
+                throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
+            }
         }
 
-        return ChatResult(
-            text = text.toString(),
-            toolCalls = toolBlocks.values.mapIndexed { index, builder ->
-                val rawArgs = builder.arguments.toString()
-                    .ifBlank { "{}" }
-                val valid = !builder.argumentsInvalid &&
-                    validToolArgs(rawArgs)
-                ToolCall(
-                    id = builder.id.ifBlank {
-                        "toolu_${index}_" +
-                            System.nanoTime().toString(36)
-                    },
-                    name = builder.name,
-                    argumentsJson = if (valid) rawArgs else "{}",
-                    argumentsValid = valid
-                )
-            }.filter { it.name.isNotBlank() }.withUniqueIds(),
-            finishReason = finishReason,
-            promptTokens = promptTokens,
-            completionTokens = completionTokens
-        ).also {
-            UsageRecorder.record(model, it.promptTokens, it.completionTokens)
-        }
+        // Usage yaha record nahi hota: streamChat
+        // saare segment jod kar ek baar record karta
+        // hai, warna har continuation alag ginati
+        // ban jati aur kul hisaab bikharta.
+        return SegmentResult(
+            result = ChatResult(
+                text = text.toString(),
+                toolCalls = toolBlocks.values.mapIndexed { index, builder ->
+                    val rawArgs = builder.arguments.toString()
+                        .ifBlank { "{}" }
+                    val valid = !builder.argumentsInvalid &&
+                        validToolArgs(rawArgs)
+                    ToolCall(
+                        id = builder.id.ifBlank {
+                            "toolu_${index}_" +
+                                System.nanoTime().toString(36)
+                        },
+                        name = builder.name,
+                        argumentsJson = if (valid) rawArgs else "{}",
+                        argumentsValid = valid
+                    )
+                }.filter { it.name.isNotBlank() }.withUniqueIds(),
+                finishReason = finishReason,
+                promptTokens = promptTokens,
+                completionTokens = completionTokens
+            ),
+            continuationContent = continuationContent
+        )
     }
 
     /**
@@ -748,7 +1084,9 @@ class AnthropicClient : ModelClient {
     private fun buildRequestBody(
         model: String,
         messages: List<ChatMessage>,
-        tools: List<ToolSpec>
+        tools: List<ToolSpec>,
+        continuationContents: List<JsonArray> =
+            emptyList()
     ): String {
         val systemText = messages
             .filter { it.role == "system" }
@@ -895,6 +1233,27 @@ class AnthropicClient : ModelClient {
                         }
                     }
                 }
+                if (continuationContents.isNotEmpty()) {
+                    // pause_turn continuation: assistant
+                    // ka partial content waisa hi wapas,
+                    // naya user message nahi — server
+                    // wahi se aage badhta hai. Saare
+                    // ruke segment ek hi assistant turn
+                    // ke hisse hain, isliye ek hi message
+                    // me kram se jude hain (lagataar
+                    // assistant message par kuch proxy
+                    // 400 dete hain).
+                    addJsonObject {
+                        put("role", "assistant")
+                        put(
+                            "content",
+                            JsonArray(
+                                continuationContents
+                                    .flatten()
+                            )
+                        )
+                    }
+                }
             }
             if (tools.isNotEmpty()) {
                 putJsonArray("tools") {
@@ -924,6 +1283,200 @@ class AnthropicClient : ModelClient {
     }
 
 
+    /**
+     * Kachche blockon se wapas bhejne layak partial
+     * content banao. Kuch bhi adhura/kharab ho toh
+     * null — continuation nahi hoga, purana
+     * kata-note raasta chalega. Aadha content bhejkar
+     * server se 400 lena ya server-side kaam dohra
+     * karwana dono se bura hai.
+     */
+    private fun buildRawContent(
+        rawBlocks: Map<Int, RawBlockBuilder>
+    ): JsonArray? {
+        if (rawBlocks.isEmpty()) return null
+        val out = mutableListOf<JsonElement>()
+        for (raw in rawBlocks.entries
+            .sortedBy { it.key }.map { it.value }
+        ) {
+            if (raw.deltaInvalid) return null
+            val base = raw.base
+            val type = raw.type.ifEmpty {
+                base?.get("type").primitiveContent() ?: ""
+            }
+            if (type.isEmpty()) return null
+            val fields =
+                LinkedHashMap<String, JsonElement>()
+            if (base != null) fields.putAll(base)
+            fields["type"] = JsonPrimitive(type)
+            when (type) {
+                "text" -> {
+                    val full = (base?.get("text")
+                        .primitiveContent() ?: "") +
+                        raw.deltaText.toString()
+                    // Khaali text block wapas bhejne par
+                    // server 400 deta hai; chhod do.
+                    if (full.isEmpty()) continue
+                    fields["text"] = JsonPrimitive(full)
+                    if (raw.citations.isNotEmpty()) {
+                        val old = (base?.get("citations")
+                            as? JsonArray)?.toList()
+                            ?: emptyList()
+                        fields["citations"] =
+                            JsonArray(old + raw.citations)
+                    }
+                }
+                "thinking" -> {
+                    val full = (base?.get("thinking")
+                        .primitiveContent() ?: "") +
+                        raw.deltaText.toString()
+                    val signature = raw.signature
+                        ?: base?.get("signature")
+                            .primitiveContent()
+                    // Mohar (signature) bina thinking
+                    // block wapas bheja toh server 400
+                    // deta hai — continuation chhodo.
+                    if (signature.isNullOrEmpty()) {
+                        return null
+                    }
+                    fields["thinking"] =
+                        JsonPrimitive(full)
+                    fields["signature"] =
+                        JsonPrimitive(signature)
+                }
+                "tool_use", "server_tool_use" -> {
+                    val id = base?.get("id")
+                        .primitiveContent()
+                    val name = base?.get("name")
+                        .primitiveContent()
+                    if (id.isNullOrEmpty() ||
+                        name.isNullOrEmpty()
+                    ) {
+                        return null
+                    }
+                    if (raw.hasPartialJson) {
+                        // Tukde jud kar poora object
+                        // banna chahiye; aadha JSON
+                        // wapas bhejna matlab kharab
+                        // maang — continuation chhodo.
+                        val parsed = try {
+                            json.parseToJsonElement(
+                                raw.partialJson.toString()
+                            )
+                        } catch (ignored: Throwable) {
+                            null
+                        }
+                        if (parsed !is JsonObject) {
+                            return null
+                        }
+                        fields["input"] = parsed
+                    } else {
+                        when (val input =
+                            base?.get("input")) {
+                            null, is JsonNull ->
+                                fields["input"] =
+                                    buildJsonObject { }
+                            is JsonObject ->
+                                fields["input"] = input
+                            else -> return null
+                        }
+                    }
+                }
+                else -> {
+                    // web_search_tool_result,
+                    // redacted_thinking aur ajnabi
+                    // block: base waisa hi wapas.
+                    // Base hi na ho, ya us par samajh
+                    // na aaya delta aaya ho, toh
+                    // content adhura hai.
+                    if (base == null) return null
+                    if (raw.deltaText.isNotEmpty() ||
+                        raw.hasPartialJson ||
+                        raw.citations.isNotEmpty() ||
+                        raw.signature != null
+                    ) {
+                        return null
+                    }
+                }
+            }
+            out.add(JsonObject(fields))
+        }
+        if (out.isEmpty()) return null
+        return JsonArray(out)
+    }
+
+    /** Ek segment ka natija + pause par wapas
+     *  bhejne wala partial content (null = is
+     *  segment ke baad continuation nahi hoga). */
+    private class SegmentResult(
+        val result: ChatResult,
+        val continuationContent: JsonArray?
+    )
+
+    /**
+     * Ek kachcha content block: shuru wala block
+     * (base) + baad ke delta tukde. message_start
+     * me poora block aur content_block_start me
+     * khaali roop dono aayein (proxy andaaz) toh
+     * bhara hissa khaali se nahi mitta.
+     */
+    private class RawBlockBuilder {
+        var type: String = ""
+        var base: JsonObject? = null
+        val deltaText = StringBuilder()
+        val partialJson = StringBuilder()
+        var hasPartialJson: Boolean = false
+        var signature: String? = null
+        val citations = mutableListOf<JsonElement>()
+        var deltaInvalid: Boolean = false
+        var stopped: Boolean = false
+
+        fun mergeBase(block: JsonObject) {
+            val blockType = block["type"]
+                .primitiveContent() ?: ""
+            if (type.isEmpty()) {
+                type = blockType
+            } else if (blockType.isNotEmpty() &&
+                blockType != type
+            ) {
+                // Ek hi index par do alag prakar:
+                // kachche par bharosa nahi.
+                deltaInvalid = true
+            }
+            val old = base
+            if (old == null) {
+                base = block
+                return
+            }
+            val merged =
+                LinkedHashMap<String, JsonElement>(old)
+            for ((key, value) in block) {
+                if (value is JsonNull) continue
+                val oldValue = merged[key]
+                if ((key == "text" ||
+                        key == "thinking" ||
+                        key == "id" || key == "name") &&
+                    value.primitiveContent()
+                        .isNullOrEmpty() &&
+                    !oldValue.primitiveContent()
+                        .isNullOrEmpty()
+                ) {
+                    continue
+                }
+                if (key == "input" &&
+                    value is JsonObject &&
+                    value.isEmpty() &&
+                    oldValue is JsonObject &&
+                    oldValue.isNotEmpty()
+                ) {
+                    continue
+                }
+                merged[key] = value
+            }
+            base = JsonObject(merged)
+        }
+    }
+
     private class ToolBlockBuilder {
         var id: String = ""
         var name: String = ""
@@ -934,6 +1487,14 @@ class AnthropicClient : ModelClient {
 
     companion object {
         private const val MAX_TOKENS = 8192
+        // pause_turn continuation ki seema: isse
+        // zyada ruke toh kata-note ke saath imaandar
+        // rukna, bina seema call nahi.
+        private const val MAX_PAUSE_CONTINUATIONS = 3
+        // Kachche blockon ki seema: isse zyada block
+        // aayein toh continuation nahi hoga (memory
+        // bandhi rahe, purana kata-note raasta).
+        private const val MAX_RAW_BLOCKS = 128
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

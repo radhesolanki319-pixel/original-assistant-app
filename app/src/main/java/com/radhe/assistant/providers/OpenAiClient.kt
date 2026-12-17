@@ -160,7 +160,10 @@ class OpenAiClient : ModelClient {
         // asal chat nahi). Stored key achhuti hai.
         val key = apiKey.trim()
         val body = buildRequestBody(
-            cleanModelName(model), messages, tools
+            cleanModelName(model), messages, tools,
+            // Streaming usage sirf asal OpenAI par
+            // maango (buildRequestBody dekho).
+            includeUsage = isRealOpenAiHost(baseUrl)
         )
         val request = try {
             val builder = Request.Builder()
@@ -390,16 +393,20 @@ class OpenAiClient : ModelClient {
             }
             if (streamCut) break
 
-            (root["usage"] as? JsonObject)?.let { usage ->
-                // Kuch server input_tokens/output_tokens
-                // naam bhejte hain, ginati shabd me bhi.
-                (usageInt(usage["prompt_tokens"])
-                    ?: usageInt(usage["input_tokens"]))
-                    ?.let { promptTokens = it }
-                (usageInt(usage["completion_tokens"])
-                    ?: usageInt(usage["output_tokens"]))
-                    ?.let { completionTokens = it }
-            }
+            // Usage choices se PEHLE padho: asal OpenAI
+            // ka antim usage chunk khaali choices ke
+            // saath aata hai (finish_reason wala chunk
+            // usse pehle aa chuka hota hai) — choices
+            // ke peeche rakha toh ginati gum ho jati.
+            // Khaali choices par neeche continue hai:
+            // na crash, na khaali-jawab galti. Ginati
+            // assignment hai, jod nahi — kuch server
+            // har chunk me badhti kul ginati bhejte
+            // hain, dohra ginati kabhi nahi hoti.
+            val (usagePrompt, usageCompletion) =
+                usageTokens(root["usage"] as? JsonObject)
+            usagePrompt?.let { promptTokens = it }
+            usageCompletion?.let { completionTokens = it }
             val choice = (root["choices"] as? JsonArray)
                 ?.firstOrNull() as? JsonObject ?: continue
             choice["finish_reason"].primitiveContent()?.let {
@@ -612,14 +619,10 @@ class OpenAiClient : ModelClient {
             } catch (ignored: Throwable) {
                 null
             }
-            (root?.get("usage") as? JsonObject)?.let { usage ->
-                (usageInt(usage["prompt_tokens"])
-                    ?: usageInt(usage["input_tokens"]))
-                    ?.let { promptTokens = it }
-                (usageInt(usage["completion_tokens"])
-                    ?: usageInt(usage["output_tokens"]))
-                    ?.let { completionTokens = it }
-            }
+            val (usagePrompt, usageCompletion) =
+                usageTokens(root?.get("usage") as? JsonObject)
+            usagePrompt?.let { promptTokens = it }
+            usageCompletion?.let { completionTokens = it }
             val choice = (root?.get("choices") as? JsonArray)
                 ?.firstOrNull() as? JsonObject
             val message = choice?.get("message") as? JsonObject
@@ -918,14 +921,74 @@ class OpenAiClient : ModelClient {
         else -> null
     }
 
+    /**
+     * Pata asal OpenAI ka hai kya — sirf host dekho,
+     * raasta/query/userinfo nahi ("api.openai.com@"
+     * wala nakli pata ya raaste me likha naam asal
+     * host nahi hai). Samajh na aaye toh false:
+     * surakshit taraf wahi hai jaha ajnabi khana
+     * bheja hi na jaye.
+     */
+    private fun isRealOpenAiHost(baseUrl: String): Boolean =
+        try {
+            val trimmed = baseUrl.trim().lowercase()
+            val afterScheme =
+                trimmed.substringAfter("://", trimmed)
+            val authority = afterScheme
+                .substringBefore('/').substringBefore('?')
+                .substringBefore('#').substringAfterLast('@')
+            authority.substringBefore(':').trimEnd('.') ==
+                "api.openai.com"
+        } catch (ignored: Throwable) {
+            false
+        }
+
+    /**
+     * Usage dabbe se (bheje, aaye) token ginati.
+     * Kuch server input_tokens/output_tokens naam
+     * bhejte hain, ginati shabd me bhi (usageInt).
+     * Ulti (negative) ginati kachra hai — woh khana
+     * khaali maano, dusra sahi khana phir bhi jude.
+     * Sirf total_tokens aaye toh kuch nahi: bheje/
+     * aaye ka bantwara andaaz se nahi banta, jhootha
+     * hisaab imaandar nahi (core/Usage.kt).
+     */
+    private fun usageTokens(
+        usage: JsonObject?
+    ): Pair<Int?, Int?> {
+        if (usage == null) return null to null
+        val prompt = (usageInt(usage["prompt_tokens"])
+            ?: usageInt(usage["input_tokens"]))
+            ?.takeIf { it >= 0 }
+        val completion =
+            (usageInt(usage["completion_tokens"])
+                ?: usageInt(usage["output_tokens"]))
+                ?.takeIf { it >= 0 }
+        return prompt to completion
+    }
+
     private fun buildRequestBody(
         model: String,
         messages: List<ChatMessage>,
-        tools: List<ToolSpec>
+        tools: List<ToolSpec>,
+        includeUsage: Boolean
     ): String {
         val root = buildJsonObject {
             put("model", model)
             put("stream", true)
+            if (includeUsage) {
+                // Asal OpenAI streaming me usage tabhi
+                // bhejta hai jab yeh maango — bina iske
+                // token hisaab hamesha khaali rehta tha.
+                // Par kai OpenAI-compatible server ajnabi
+                // khane par 400 de dete hain, isliye yeh
+                // sirf api.openai.com par jata hai
+                // (isRealOpenAiHost); baaki serveron ka
+                // bartav bilkul pehle jaisa.
+                putJsonObject("stream_options") {
+                    put("include_usage", true)
+                }
+            }
             putJsonArray("messages") {
                 for (message in messages) {
                     addJsonObject {
