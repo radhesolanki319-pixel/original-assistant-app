@@ -307,7 +307,7 @@ class DelegateTaskTool(
         resultCap: Int = MAX_TOOL_RESULT_CHARS
     ): String {
         val tool = tools.firstOrNull { it.name == name }
-            ?: return "Tool '${PromptFence.strip(name)}' subagent ke liye uplabdh nahi hai."
+            ?: return "Tool '${BoundedRead.takeSafe(PromptFence.strip(name), 80)}' subagent ke liye uplabdh nahi hai."
         var prepared: com.radhe.assistant.tools.PreparedApproval? =
             null
         // Taiyaari ki safai har raaste par (main loop
@@ -397,7 +397,7 @@ class DelegateTaskTool(
             throw error
         } catch (error: Throwable) {
             discardQuietly()
-            "Tool '${PromptFence.strip(name)}' fail hua: " +
+            "Tool '${BoundedRead.takeSafe(PromptFence.strip(name), 80)}' fail hua: " +
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         }
@@ -539,15 +539,21 @@ class MakePlanTool(
             if (suffix > 99) throw IllegalStateException("plan naam nahi mila")
             file = File(dir, "plan-$stamp-${suffix++}.md")
         }
-        try {
-            file.writeText(
+        // Likhai atomic: beech me app mare toh aadhi
+        // yojana poori bankar file me nahi bachegi.
+        // Upar createNewFile se naam pakka hai, isliye
+        // dusri yojana wahi naam nahi legi; likhai
+        // fail ho toh khaali pakki file bhi saaf.
+        val written = com.radhe.assistant.core.AtomicWrite
+            .text(
+                file,
                 "# Yojana\n\nKaam: " +
                     SecretGuard.scrub(goal) +
                     "\n\n" + SecretGuard.scrub(plan) + "\n"
             )
-        } catch (error: Throwable) {
+        if (!written) {
             try { file.delete() } catch (ignored: Throwable) { }
-            throw error
+            throw IllegalStateException("plan likhai fail")
         }
         "plans/" + file.name
         }

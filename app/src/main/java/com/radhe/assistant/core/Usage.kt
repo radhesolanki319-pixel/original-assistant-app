@@ -42,7 +42,7 @@ object UsageRecorder {
             if (prompt <= 0 && completion <= 0) return
             UsageStore.add(
                 context,
-                model.ifBlank { "unknown" }.take(80),
+                BoundedRead.takeSafe(model.ifBlank { "unknown" }, 80),
                 prompt.coerceAtLeast(0),
                 completion.coerceAtLeast(0)
             )
@@ -262,13 +262,18 @@ object UsageStore {
                     // pehle 100 ki hi banti hai.
                     if (models.size < MAX_MODELS_PER_DAY) {
                         models.add(
-                            "${PromptFence.strip(model).take(80)}: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
+                            "${BoundedRead.takeSafe(PromptFence.strip(model), 80)}: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
                                 "${entry.optLong("prompt").coerceAtLeast(0L)} bheje + " +
                                 "${entry.optLong("completion").coerceAtLeast(0L)} aaye token"
                         )
                     }
                 }
-                builder.append(day)
+                // Din ki kunji file se aati hai — usme
+                // nayi line/bandhi-nishan ho toh report
+                // (tool natija) me jhoothi line nahi banegi.
+                builder.append(
+                    BoundedRead.takeSafe(PromptFence.strip(day), 32)
+                )
                     .append(" — ").append(calls).append(" call, ")
                     .append(prompt).append(" bheje + ")
                     .append(completion).append(" aaye = ")

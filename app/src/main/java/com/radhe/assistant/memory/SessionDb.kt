@@ -223,6 +223,21 @@ abstract class SessionDb : RoomDatabase() {
                     "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts " +
                         "USING fts5(content, content='messages', content_rowid='id')"
                 )
+                // Rebuild trigger se PEHLE: pehle trigger
+                // bankar rebuild fail ho jaye toh agli baar
+                // trigger pure (3) milte the aur rebuild
+                // kabhi dobara hota hi nahi tha — khoj
+                // purani baat hamesha chhodti rehti thi.
+                // Ab rebuild fail ho toh trigger adhure
+                // rahenge aur agli khulne par phir koshish
+                // hogi. DB khulne ke taale me hain, beech
+                // me koi insert nahi ghusega.
+                if (!existed || triggerCount < 3) {
+                    db.execSQL(
+                        "INSERT INTO messages_fts(messages_fts) " +
+                            "VALUES ('rebuild')"
+                    )
+                }
                 db.execSQL(
                     "CREATE TRIGGER IF NOT EXISTS messages_fts_insert " +
                         "AFTER INSERT ON messages BEGIN " +
@@ -243,13 +258,6 @@ abstract class SessionDb : RoomDatabase() {
                         "INSERT INTO messages_fts(rowid, content) " +
                         "VALUES (new.id, new.content); END"
                 )
-                if (!existed || triggerCount < 3) {
-                    // Purane message bhi khoj me aayein.
-                    db.execSQL(
-                        "INSERT INTO messages_fts(messages_fts) " +
-                            "VALUES ('rebuild')"
-                    )
-                }
                 ftsAvailable = true
             } catch (ignored: Throwable) {
                 // Is phone ke SQLite me fts5 nahi hai — LIKE khoj chalegi.

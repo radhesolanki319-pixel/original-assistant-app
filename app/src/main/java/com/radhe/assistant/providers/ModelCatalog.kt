@@ -96,14 +96,28 @@ object ModelCatalog {
             var lastError: IllegalStateException? = null
             for ((keyIndex, key) in keys.withIndex()) {
                 currentCoroutineContext().ensureActive()
-                val builder = Request.Builder()
-                    .url("$base/models").get()
-                if (key.isNotEmpty()) {
-                    builder.header(
-                        "Authorization", "Bearer $key"
+                // Galat pata ya header me ajnabi akshar
+                // wali key par OkHttp ki galti me pura
+                // pata/key chipka aata hai, aur woh
+                // sandesh Settings me waisa hi dikhta
+                // hai — chat wale clienton jaisa saaf
+                // sandesh hi bahar jayega.
+                val request = try {
+                    val builder = Request.Builder()
+                        .url("$base/models").get()
+                    if (key.isNotEmpty()) {
+                        builder.header(
+                            "Authorization", "Bearer $key"
+                        )
+                    }
+                    builder.build()
+                } catch (ignored: IllegalArgumentException) {
+                    throw IllegalStateException(
+                        "Server ka pata ya key sahi nahi " +
+                            "lag raha."
                     )
                 }
-                val call = http.newCall(builder.build())
+                val call = http.newCall(request)
                 // Cancel asal me call band kare: blocking
                 // execute() coroutine cancel ko khud nahi
                 // sunta tha, isliye naya message bhi ~60s

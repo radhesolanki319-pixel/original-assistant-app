@@ -12,12 +12,33 @@ object SecretGuard {
     fun looksSecret(line: String): Boolean {
         val lower = line.lowercase()
         val banned = listOf(
-            "password", "api key", "api_key", "otp", "secret",
-            "token", "card number", "cvv", "pin code", "पासवर्ड"
+            "password", "api key", "api_key",
+            "card number", "pin code", "पासवर्ड"
         )
         if (banned.any { it in lower }) return true
-        // Lambi ank-shrankhala (card/phone/OTP jaisi) bhi nahi.
-        if (Regex("\\d[\\d\\s-]{7,}\\d").containsMatchIn(line)) {
+        // Chhote shabd shabd-seema par hi: pehle "hotpot"
+        // me otp aur "secretary" me secret mil jata tha
+        // aur aam baat yaad me ruk jati thi. api_token
+        // jaisa roop ab bhi pakda jayega (_ akshar nahi).
+        if (Regex(
+                "(?<![a-z])(?:otp|secret|token|cvv)(?![a-z])"
+            ).containsMatchIn(lower)
+        ) {
+            return true
+        }
+        // Lambi ank-shrankhala (card/phone/OTP jaisi) bhi
+        // nahi — par asal tareekh (2026-12-17) rahasya
+        // nahi hai; pehle tareekh wali har baat yaad/
+        // seekh me ruk jati thi.
+        val withoutDates = line.replace(
+            Regex(
+                "\\b(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-" +
+                    "(?:0[1-9]|[12]\\d|3[01])\\b"
+            ), " "
+        )
+        if (Regex("\\d[\\d\\s-]{7,}\\d")
+                .containsMatchIn(withoutDates)
+        ) {
             return true
         }
         // Key-aakar wali cheez bina "key/token" shabd ke bhi
@@ -29,6 +50,8 @@ object SecretGuard {
                 "(?i)(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|" +
                     "github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|" +
                     "xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|" +
+                    "gh[pousr]_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{20,}|" +
+                    "ya29\\.[A-Za-z0-9_-]{10,}|1//[A-Za-z0-9_-]{20,}|" +
                     "eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}|" +
                     "bearer\\s+[A-Za-z0-9._-]{16,})"
             ).containsMatchIn(line)
@@ -52,23 +75,40 @@ object SecretGuard {
      */
     fun scrub(text: String): String {
         var s = text
+        // Bearer mulya me base64 ke +/= bhi hote hain —
+        // pehle woh wahi ruk jata tha aur baaki hissa
+        // rahasya bankar bach jata tha.
         s = s.replace(
-            Regex("(?i)(bearer\\s+)[A-Za-z0-9._-]{16,}"), "$1***"
+            Regex("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{16,}"),
+            "$1***"
+        )
+        // "Authorization: Basic <base64>" me aam jaal sirf
+        // "Basic" shabd ko mulya samajh kar mitata tha,
+        // asal credential peeche bach jata tha.
+        s = s.replace(
+            Regex(
+                "(?i)(authorization[\"']?\\s*[:=]\\s*[\"']?" +
+                    "(?:bearer|basic|token)\\s+)[^\\s\"',}]+"
+            ), "$1***"
         )
         // Naam ke baad quote (JSON roop "api_key": "…")
         // bhi jaal me hai — pehle woh quote jaanch tod
         // deta tha aur aam-aakar wala rahasya bach jata tha.
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|access[_-]?token|token|secret|" +
-                    "password|authorization|x-api-key|x-goog-api-key)" +
+                "(?i)((?:api[_-]?key|private[_-]?key|access[_-]?token|" +
+                    "token|secret|password|passwd|passcode|otp|pin|" +
+                    "authorization|x-api-key|x-goog-api-key)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )
         s = s.replace(
             Regex(
-                "(?i)([?&](?:key|token|secret|password|" +
-                    "access_token|api_key)=)[^&\\s\"']+"
+                "(?i)([?&](?:key|api[_-]?key|access[_-]?token|" +
+                    "refresh[_-]?token|id[_-]?token|auth[_-]?token|" +
+                    "token|client[_-]?secret|secret|password|passwd|" +
+                    "private[_-]?key|signature|sig|auth|" +
+                    "session[_-]?id|cookie)=)[^&\\s\"']+"
             ), "$1***"
         )
         s = s.replace(

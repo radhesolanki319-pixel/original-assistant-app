@@ -493,7 +493,13 @@ class AssistantAgent(
         } else {
             sessions.saveMessage(
                 sessionId, ROLE_NOTE,
-                BoundedRead.takeSafe(storedLabel.trim(), 160)
+                // Label me bahar ke message ka shuru
+                // hissa hota hai — chipki key DB/
+                // history/export me nahi bachegi,
+                // rakhe user message wala hi jaal.
+                BoundedRead.takeSafe(
+                    SecretGuard.scrub(storedLabel.trim()), 160
+                )
             )
         }
 
@@ -1033,8 +1039,22 @@ class AssistantAgent(
                                         "[Pichla turn beech me ruk " +
                                             "gaya tha. Yeh kaam " +
                                             "shuru hue the: " +
+                                            // Naam model ka diya
+                                            // hai — seema-band,
+                                            // warna lakhon
+                                            // akshar ka nakli
+                                            // naam note/DB/
+                                            // history phula
+                                            // deta tha.
                                             attemptedTools.distinct()
-                                                .joinToString(", ") +
+                                                .joinToString(", ") {
+                                                    BoundedRead
+                                                        .takeSafe(
+                                                            PromptFence
+                                                                .strip(it),
+                                                            80
+                                                        )
+                                                } +
                                             ". Kuch pura ho chuka " +
                                             "ho sakta hai — wahi " +
                                             "kaam bina jaanche " +
@@ -1870,8 +1890,22 @@ class AssistantAgent(
                     "credit balance", "failed_precondition",
                     "permission_error", "unauthenticated"
                 ).any { it in lowerRetry }
+                // Key/quota wali galti par dobara koshish
+                // sirf bheed (429) par, woh bhi akeli/
+                // aakhri key par — pehle jawab ke aam
+                // shabdon ("unavailable"/"internal
+                // error") par 401/403 wali mari key bhi
+                // akeli hone par do baar aur ghumti thi
+                // (peeche wali call me yeh jaal pehle
+                // se hai, asal chat me bacha tha).
+                val rateLimitProblem = listOf(
+                    "http 429", "resource_exhausted",
+                    "rate_limit", "rate limit",
+                    "too many requests"
+                ).any { it in lowerRetry }
                 val retryable = !streamedAny && attempt <= 2 &&
-                    (retryRateLimit || !keyProblem) &&
+                    (!keyProblem ||
+                        (retryRateLimit && rateLimitProblem)) &&
                     ("Network galti" in message ||
                         // Kata stream (text aane se pehle)
                         // bhi wahi net wali baat hai.
@@ -1935,7 +1969,7 @@ class AssistantAgent(
             tools.find(name)
         } catch (ignored: Throwable) {
             null
-        } ?: return "Tool '${PromptFence.strip(name)}' abhi uplabdh nahi hai."
+        } ?: return "Tool '${BoundedRead.takeSafe(PromptFence.strip(name), 80)}' abhi uplabdh nahi hai."
         var prepared: com.radhe.assistant.tools.PreparedApproval? =
             null
         // Taiyaari ki safai (browser pin/screen pin) har
@@ -2034,7 +2068,7 @@ class AssistantAgent(
             throw error
         } catch (error: Throwable) {
             discardQuietly()
-            return "Tool '${PromptFence.strip(name)}' fail hua: " +
+            return "Tool '${BoundedRead.takeSafe(PromptFence.strip(name), 80)}' fail hua: " +
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
         } finally {

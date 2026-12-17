@@ -128,14 +128,14 @@ class CronStore(context: Context) {
                     // Field seema-band (restore/haath se bani file
                     // ke liye); seema wahi jo create() lagata hai.
                     CronJob(
-                        id = o.getString("id").take(64),
-                        title = o.optString("title").take(120),
-                        prompt = o.optString("prompt").take(4_000),
+                        id = BoundedRead.takeSafe(o.getString("id"), 64),
+                        title = BoundedRead.takeSafe(o.optString("title"), 120),
+                        prompt = BoundedRead.takeSafe(o.optString("prompt"), 4_000),
                         intervalMinutes = o.optLong("intervalMinutes")
                             .let { if (it <= 0L) 0L else it.coerceIn(15L, 525_600L) },
                         nextRunAt = o.optLong("nextRunAt"),
                         lastRunAt = o.optLong("lastRunAt"),
-                        lastResult = o.optString("lastResult").take(2_000),
+                        lastResult = BoundedRead.takeSafe(o.optString("lastResult"), 2_000),
                         enabled = o.optBoolean("enabled", true),
                         createdAt = o.optLong("createdAt")
                     )
@@ -234,8 +234,16 @@ class CronStore(context: Context) {
             ?: return@synchronized null
         val updated = transform(current)
             ?: return@synchronized null
-        if (writeAll(jobs.filter { it.id != id } + updated)) {
+        // Badlav pehchan badal de toh do kaam ek id par
+        // aa sakte the (dusre kaam ki id) — pehchan wahi
+        // rahegi jo khoji thi.
+        val safeUpdated = if (updated.id == id) {
             updated
+        } else {
+            updated.copy(id = id)
+        }
+        if (writeAll(jobs.filter { it.id != id } + safeUpdated)) {
+            safeUpdated
         } else {
             null
         }
@@ -352,7 +360,10 @@ class CronStore(context: Context) {
                         .put("intervalMinutes", job.intervalMinutes)
                         .put("nextRunAt", job.nextRunAt)
                         .put("lastRunAt", job.lastRunAt)
-                        .put("lastResult", job.lastResult.take(2000))
+                        .put(
+                        "lastResult",
+                        BoundedRead.takeSafe(job.lastResult, 2000)
+                    )
                         .put("enabled", job.enabled)
                         .put("createdAt", job.createdAt)
                 )
@@ -388,7 +399,9 @@ object CronScheduler {
             intervalMinutes < MIN_INTERVAL_MINUTES -> MIN_INTERVAL_MINUTES
             else -> intervalMinutes.coerceAtMost(MAX_MINUTES)
         }
-        val cleanPrompt = prompt.trim().take(MAX_PROMPT_CHARS)
+        val cleanPrompt = BoundedRead.takeSafe(
+            prompt.trim(), MAX_PROMPT_CHARS
+        )
         // Id takraav par nayi id se dobara koshish — pehle
         // takraav wala naya kaam purane ko badal deta tha.
         // Suchi bhari/kharab ho toh koshishen jaldi khatm
@@ -396,8 +409,9 @@ object CronScheduler {
         repeat(8) {
             val job = CronJob(
                 id = UUID.randomUUID().toString().take(8),
-                title = title.trim().take(MAX_TITLE_CHARS)
-                    .ifBlank { cleanPrompt.take(40) },
+                title = BoundedRead.takeSafe(
+                    title.trim(), MAX_TITLE_CHARS
+                ).ifBlank { BoundedRead.takeSafe(cleanPrompt, 40) },
                 prompt = cleanPrompt,
                 intervalMinutes = safeInterval,
                 nextRunAt = System.currentTimeMillis() +
@@ -1083,9 +1097,10 @@ class CronWorker(
             manager.notify(
                 notificationId,
                 newBuilder()
-                    .setContentTitle(title.take(120))
-                    .setContentText(text.take(120))
-                    .setStyle(Notification.BigTextStyle().bigText(text.take(1000)))
+                    .setContentTitle(BoundedRead.takeSafe(title, 120))
+                    .setContentText(BoundedRead.takeSafe(text, 120))
+                    .setStyle(Notification.BigTextStyle()
+                        .bigText(BoundedRead.takeSafe(text, 1000)))
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentIntent(tap)
                     .setAutoCancel(true)

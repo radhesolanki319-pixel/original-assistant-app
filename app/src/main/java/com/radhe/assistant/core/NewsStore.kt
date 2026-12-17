@@ -70,25 +70,29 @@ object NewsStore {
                 .mapNotNull { i ->
                     val obj = arr.optJSONObject(i)
                         ?: return@mapNotNull null
-                    val title = obj.optString("title")
-                        .take(MAX_TITLE)
+                    val title = BoundedRead.takeSafe(
+                        obj.optString("title"), MAX_TITLE
+                    )
                     if (title.isBlank()) {
                         null
                     } else {
                         Item(
                             id = obj.optLong("id"),
-                            icon = obj.optString("icon")
-                                .take(4).ifBlank { "🔔" },
+                            icon = BoundedRead.takeSafe(
+                                obj.optString("icon"), 4
+                            ).ifBlank { "🔔" },
                             title = title,
-                            body = obj.optString("body")
-                                .take(MAX_BODY),
+                            body = BoundedRead.takeSafe(
+                                obj.optString("body"), MAX_BODY
+                            ),
                             ts = obj.optLong("ts"),
                             read = obj.optBoolean("read"),
                             target = obj.optString("target")
                                 .takeIf { it in TARGETS }
                                 ?: "main",
-                            url = obj.optString("url")
-                                .take(600)
+                            url = BoundedRead.takeSafe(
+                                obj.optString("url"), 600
+                            )
                                 .takeIf {
                                     UrlGuard.isPublicHttpUrl(it)
                                 } ?: ""
@@ -104,11 +108,17 @@ object NewsStore {
                 if (item.id > 0L && seen.add(item.id)) {
                     item
                 } else {
-                    nextId = if (nextId >= Long.MAX_VALUE - 1L) {
-                        System.currentTimeMillis()
-                    } else {
-                        nextId + 1L
-                    }
+                    // Naya id pehle se maujood id se takraye
+                    // toh do khabar ek id par reh jati thi
+                    // (LearningGraph wala hi jaal) — khaali
+                    // id tak badho.
+                    do {
+                        nextId = if (nextId >= Long.MAX_VALUE - 1L) {
+                            System.currentTimeMillis()
+                        } else {
+                            nextId + 1L
+                        }
+                    } while (nextId in seen)
                     seen.add(nextId)
                     item.copy(id = nextId)
                 }
@@ -182,7 +192,8 @@ object NewsStore {
         } else {
             BoundedRead.takeSafe(body.trim(), MAX_BODY)
         }
-        val cleanUrl = url?.trim()?.take(600)
+        val cleanUrl = url?.trim()
+            ?.let { BoundedRead.takeSafe(it, 600) }
             ?.takeIf { UrlGuard.isPublicHttpUrl(it) } ?: ""
         if (cleanTitle.isBlank()) {
             false
@@ -214,16 +225,27 @@ object NewsStore {
             ) {
                 true
             } else {
-                val id = maxOf(
+                // Hadd-badi id par +1 lapet kar negative ho
+                // jata tha aur now wali id maujood khabar se
+                // takra sakti thi — khaali id pakki karo.
+                var id = maxOf(
                     now,
-                    (items.maxOfOrNull { it.id } ?: 0L) + 1L
+                    (items.maxOfOrNull { it.id } ?: 0L)
+                        .let {
+                            if (it >= Long.MAX_VALUE - 1L) 0L
+                            else it + 1L
+                        }
                 )
+                val existingIds = items.map { it.id }.toSet()
+                while (id in existingIds) id++
                 save(
                     context,
                     listOf(
                         Item(
                             id = id,
-                            icon = icon.trim().take(4)
+                            icon = BoundedRead.takeSafe(
+                                icon.trim(), 4
+                            )
                                 .ifBlank { "🔔" },
                             title = cleanTitle,
                             body = cleanBody,

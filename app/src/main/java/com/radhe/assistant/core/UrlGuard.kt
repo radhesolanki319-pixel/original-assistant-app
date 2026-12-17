@@ -39,8 +39,13 @@ object UrlGuard {
      */
     fun isPrivateHost(host: String): Boolean = try {
         val lower = host.lowercase(Locale.US).trimEnd('.')
-        if (lower == "localhost" || lower.endsWith(".local") ||
-            lower.endsWith(".internal") || lower.endsWith(".home")
+        if (lower == "localhost" || lower.endsWith(".localhost") ||
+            lower.endsWith(".local") ||
+            lower.endsWith(".internal") || lower.endsWith(".home") ||
+            // Uljha ank-pata (0x7f000001, 127.1) browser
+            // loopback bana deta hai — DNS bharose mat chhodo
+            // (isLiteralPrivateHost wala hi niyam).
+            isObfuscatedNumericHost(lower)
         ) {
             true
         } else {
@@ -173,7 +178,8 @@ object UrlGuard {
     fun isLiteralPrivateHost(host: String): Boolean {
         val lower = host.lowercase(Locale.US).trimEnd('.')
             .removeSurrounding("[", "]")
-        if (lower == "localhost" || lower.endsWith(".local") ||
+        if (lower == "localhost" || lower.endsWith(".localhost") ||
+            lower.endsWith(".local") ||
             lower.endsWith(".internal") || lower.endsWith(".home")
         ) {
             return true
@@ -230,7 +236,8 @@ object UrlGuard {
         override fun lookup(hostname: String): List<InetAddress> {
             val lower = hostname.lowercase(Locale.US).trimEnd('.')
             if (lower == "localhost") return Dns.SYSTEM.lookup(hostname)
-            if (lower.endsWith(".local") ||
+            if (lower.endsWith(".localhost") ||
+                lower.endsWith(".local") ||
                 lower.endsWith(".internal") ||
                 lower.endsWith(".home")
             ) {
@@ -286,7 +293,8 @@ object UrlGuard {
     val publicOnlyDns: Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val lower = hostname.lowercase(Locale.US).trimEnd('.')
-            if (lower == "localhost" || lower.endsWith(".local") ||
+            if (lower == "localhost" || lower.endsWith(".localhost") ||
+                lower.endsWith(".local") ||
                 lower.endsWith(".internal") || lower.endsWith(".home")
             ) {
                 throw UnknownHostException(

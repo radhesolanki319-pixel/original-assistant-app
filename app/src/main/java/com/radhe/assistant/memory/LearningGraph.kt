@@ -7,6 +7,7 @@ import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
+import com.radhe.assistant.tools.PreparedApproval
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.serialization.json.Json
@@ -299,18 +300,25 @@ object LearningStore {
      */
     @Synchronized
     fun search(context: Context, query: String, limit: Int = 8): List<Learning> {
-        val words = query.lowercase()
+        // Hadd-badi query ke hazaaron shabd har seekh se
+        // milte the — shabd seema-band, aur chhota roop
+        // har seekh ka ek hi baar banta hai.
+        val words = BoundedRead.takeSafe(query, 1_000).lowercase()
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 3 }
             .distinct()
+            .take(32)
         if (words.isEmpty()) return emptyList()
         val items = loadOrNull(context) ?: return emptyList()
         val scored = items.map { item ->
             var score = 0
+            val topicLower = item.topic.lowercase()
+            val lessonLower = item.lesson.lowercase()
+            val relatedLower = item.related.map { it.lowercase() }
             for (word in words) {
-                if (word in item.topic.lowercase()) score += 3
-                if (word in item.lesson.lowercase()) score += 2
-                if (item.related.any { word in it.lowercase() }) score += 1
+                if (word in topicLower) score += 3
+                if (word in lessonLower) score += 2
+                if (relatedLower.any { word in it }) score += 1
             }
             item to score
         }.filter { it.second > 0 }
@@ -343,6 +351,19 @@ object LearningStore {
         return items.firstOrNull { it.topic.lowercase() == q }
             ?: items.firstOrNull { q in it.topic.lowercase() }
             ?: items.firstOrNull { q in it.lesson.lowercase() }
+    }
+
+    /** Pin wali pehchan se mitao — anumati dabbe me jo
+     *  seekh dikhi thi, haan ke baad wahi mitegi. */
+    @Synchronized
+    fun deleteById(context: Context, id: Long): Learning? {
+        val items = loadForChange(context) ?: return null
+        val target = items.firstOrNull { it.id == id } ?: return null
+        return if (save(context, items.filter { it.id != target.id })) {
+            target
+        } else {
+            null
+        }
     }
 
     @Synchronized
@@ -502,6 +523,33 @@ class LearningDeleteTool(private val context: Context) : Tool {
         } else {
             "Yeh seekh hamesha ke liye hatani hai:\n\n" + describe(item)
         }
+    }
+
+    // Dabbe me dikhi seekh ki pehchan pin: dabba khula
+    // rehte peeche background review nayi seekh jod de
+    // (query se pakka milan wali) toh haan ke baad query
+    // dobara khojne par woh nayi seekh mit sakti thi,
+    // dabbe wali nahi (goal_delete wala hi jaal, §286).
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
+        val item = LearningStore.find(context, query)
+        return PreparedApproval(
+            dialogDetail = approvalSummary(argsJson),
+            token = item?.id?.toString() ?: ""
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val id = prepared.token?.toLongOrNull()
+            ?: return "Woh seekh nahi mili — pehle learning_list se jaancho."
+        val item = LearningStore.deleteById(context, id)
+            ?: return "Woh seekh nahi mili — pehle learning_list se jaancho."
+        return "Seekh hatayi gayi: " + PromptFence.strip(describe(item))
     }
 
     override suspend fun run(argsJson: String): String {

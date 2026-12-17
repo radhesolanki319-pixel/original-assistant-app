@@ -703,6 +703,24 @@ class GeminiClient(
                     "kharab bani"
             )
         }
+        // Ajeeb wajah/kharab tool maang par ruka aadha
+        // text pura jawab bankar chat/history me nahi
+        // jayega (safety wala hi jaal; tool maang saath
+        // ho toh agla round jawab pura karega, note
+        // beech me nahi lagega).
+        if (finishReason in setOf(
+                "OTHER", "IMAGE_OTHER",
+                "MALFORMED_FUNCTION_CALL",
+                "UNEXPECTED_TOOL_CALL",
+                "TOO_MANY_TOOL_CALLS",
+                "MISSING_THOUGHT_SIGNATURE"
+            ) && hasVisibleText(text) && toolCalls.isEmpty()
+        ) {
+            val note = "\n\n[Jawab yahi rok diya gaya tha — " +
+                "yeh pura jawab nahi hai.]"
+            text.append(note)
+            onDelta(note)
+        }
         // Kata stream par kuch bhi na aaya ho toh khaali
         // "safal" jawab nahi: retry/backup-key wala jaal
         // chalega.

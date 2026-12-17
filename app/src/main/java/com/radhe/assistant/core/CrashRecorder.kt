@@ -44,17 +44,27 @@ object CrashRecorder {
     fun cleanMessage(raw: String?): String = clean(raw)
 
     private fun clean(raw: String?): String {
-        var s = (raw ?: "").take(2000)
+        var s = BoundedRead.takeSafe(raw ?: "", 2000)
         s = s.replace(
             Regex("(?i)(bearer\\s+)[^\\s\"']+"), "$1***"
+        )
+        // "Authorization: Basic <base64>" me neeche wala
+        // aam jaal sirf "Basic" mitata tha, credential
+        // peeche bach jata tha (SecretGuard wala hi jaal).
+        s = s.replace(
+            Regex(
+                "(?i)(authorization[\"']?\\s*[:=]\\s*[\"']?" +
+                    "(?:bearer|basic|token)\\s+)[^\\s\"',}]+"
+            ), "$1***"
         )
         // JSON roop ("api_key": "…") me mulya se pehle quote
         // hota hai — pehle woh quote jaal tod deta tha aur
         // rahasya jaisa tha waisa reh jata tha.
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|access[_-]?token|token|secret|" +
-                    "password|authorization|x-api-key|x-goog-api-key)" +
+                "(?i)((?:api[_-]?key|private[_-]?key|access[_-]?token|" +
+                    "token|secret|password|passwd|passcode|otp|pin|" +
+                    "authorization|x-api-key|x-goog-api-key)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )
@@ -62,7 +72,13 @@ object CrashRecorder {
             Regex("(?i)(https?://)[^/\\s@]+@"), "$1***@"
         )
         s = s.replace(
-            Regex("(?i)([?&](?:key|token|secret|password|access_token|api_key)=)[^&\\s\"']+"),
+            Regex(
+                "(?i)([?&](?:key|api[_-]?key|access[_-]?token|" +
+                    "refresh[_-]?token|id[_-]?token|auth[_-]?token|" +
+                    "token|client[_-]?secret|secret|password|passwd|" +
+                    "private[_-]?key|signature|sig|auth|" +
+                    "session[_-]?id|cookie)=)[^&\\s\"']+"
+            ),
             "$1***"
         )
         // Telegram bot token aakar: ank, colon, lambe akshar.
@@ -100,27 +116,29 @@ object CrashRecorder {
             ),
             "***"
         )
-        return s.take(500)
+        return BoundedRead.takeSafe(s, 500)
     }
 
     fun record(context: Context, where: String, error: Throwable) {
         try {
             val text = buildString {
-                append(where.take(120)).append(": ")
-                append(error.javaClass.name.take(200)).append(": ")
+                append(BoundedRead.takeSafe(clean(where), 120)).append(": ")
+                append(BoundedRead.takeSafe(error.javaClass.name, 200)).append(": ")
                 append(clean(error.message)).append('\n')
                 var cause = error.cause
                 var depth = 0
                 while (cause != null && depth < 5) {
-                    append("Caused by: ").append(cause.javaClass.name.take(200))
+                    append("Caused by: ")
+                    .append(BoundedRead.takeSafe(cause.javaClass.name, 200))
                     append(": ").append(clean(cause.message)).append('\n')
                     cause = cause.cause
                     depth++
                 }
                 for (frame in error.stackTrace.take(20)) {
-                    append("  at ").append(frame.toString().take(300)).append('\n')
+                    append("  at ")
+                    .append(BoundedRead.takeSafe(frame.toString(), 300)).append('\n')
                 }
-            }.take(8000)
+            }.let { BoundedRead.takeSafe(it, 8000) }
             try {
                 File(context.filesDir, FILE_NAME).writeText(text)
             } catch (ignored: Throwable) {
@@ -163,7 +181,10 @@ object CrashRecorder {
             try {
                 val shown = File(context.filesDir, SHOWN_FILE_NAME)
                 when {
-                    file.exists() -> {
+                    // Andar wali khaali file (likhai beech me
+                    // mari) bahari asal detail ko chhupa kar
+                    // mita deti thi — detail wali hi bachegi.
+                    file.exists() && file.length() > 0L -> {
                         shown.delete()
                         if (!file.renameTo(shown)) {
                             file.copyTo(shown, overwrite = true)
@@ -207,7 +228,7 @@ object CrashRecorder {
                 null
             }
             val text = when {
-                file.exists() ->
+                file.exists() && file.length() > 0L ->
                     BoundedRead.fileText(file, 262_144)
                 external?.exists() == true ->
                     BoundedRead.fileText(external, 262_144)

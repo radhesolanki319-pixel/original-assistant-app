@@ -204,6 +204,17 @@ fun objectToolSchema(
     json: Json,
     raw: String
 ): kotlinx.serialization.json.JsonElement {
+    // Bahari schema hazaaron teh gehra ho sakta hai
+    // (seema ke andar bhi) — parse/sanitize ki
+    // recursion stack gira deti thi aur har turn
+    // wahi marti thi. Teh seema se zyada ho toh
+    // khaali object schema, jaise kharab schema par.
+    if (jsonNestingDepth(raw) > MAX_SCHEMA_DEPTH) {
+        return buildJsonObject {
+            put("type", "object")
+            put("properties", buildJsonObject { })
+        }
+    }
     val parsed = try {
         json.parseToJsonElement(raw)
     } catch (ignored: Throwable) {
@@ -224,6 +235,42 @@ fun objectToolSchema(
         put("type", "object")
         put("properties", buildJsonObject { })
     }
+}
+
+private const val MAX_SCHEMA_DEPTH = 64
+
+/** JSON teh ginati — string ke andar ke bandhi
+ *  nishan nahi ginte. Seema paar hote hi ruk jata
+ *  hai, poora schema scan nahi hota. */
+private fun jsonNestingDepth(raw: String): Int {
+    var depth = 0
+    var deepest = 0
+    var inString = false
+    var escaped = false
+    for (ch in raw) {
+        if (inString) {
+            when {
+                escaped -> escaped = false
+                ch == '\\' -> escaped = true
+                ch == '"' -> inString = false
+            }
+            continue
+        }
+        when (ch) {
+            '"' -> inString = true
+            '{', '[' -> {
+                depth++
+                if (depth > deepest) {
+                    deepest = depth
+                    if (deepest > MAX_SCHEMA_DEPTH) {
+                        return deepest
+                    }
+                }
+            }
+            '}', ']' -> if (depth > 0) depth--
+        }
+    }
+    return deepest
 }
 
 /**

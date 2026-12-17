@@ -13835,3 +13835,98 @@ padhai me na dikhe, split-screen me dusri app
 par tap na ho, bada rahasya save karke wapas
 padha jaye. Yeh §257-§287 fix agle bade build
 me jayenge; push/APK main agent ki haan se.
+
+## 288. Agent/provider + yaad/cron/core jaal (2026-12-17 08:33 run)
+
+v164 phone par hai; yeh fix push/APK nahi, commit
+local, agle bade build (165+) ke saath jayenge.
+Design/persona/boli/dabbe ka text bilkul nahi
+badla. Do agent ne agent/providers aur
+memory/cron/automation/proactive/core audit
+karke pakke bug sabit karke theek kiye;
+AgentEngine/Moa/ModelFallback/Anthropic/
+GoogleLogin, ContextCompressor/MemoryFiles/
+PromptFence/StoreGuard me naya pakka bug nahi
+mila, achhute.
+
+- **Agent/provider:** ModelCatalog request
+  banate samay ajnabi akshar wali key/pata
+  error me chipak kar Settings screen par leak
+  ho sakta tha — saaf sandesh. Peeche wale turn
+  ka label (Telegram/cron title) bina scrub DB
+  me jata tha. Akeli key par quota/key galti
+  aam shabdon par 2 baar aur retry (dohra
+  kharcha) band. OpenAI finishReason=error aur
+  seema-ruki soch, Gemini ke kai finishReason
+  par aadha jawab bina kata-note ke pura banta
+  tha — note laga. Nakli tool-naam bina seema
+  context/DB phula sakta tha — 80 seema.
+  Bahari tool schema gehri teh se stack gira
+  sakta tha — 64 teh seema. Yojana file aadhi
+  bach sakti thi — AtomicWrite.
+- **Rahasya jaal:** Authorization Basic ka asal
+  credential aur +/= wala Bearer hissa scrub se
+  bachta tha; private_key/passwd/otp/pin aur
+  query ke client_secret/refresh_token aadi
+  jaal me nahi the; ya29./gh[pousr]_ aakar
+  looksSecret me nahi the. Ulta, tareekh wali
+  baat ("bike service 2026-12-13") aur
+  hotpot/secretary jaise shabd galat rukte the
+  — tareekh jaanch + shabd-seema. Crash file
+  khaali andar wali copy asal bahari detail ko
+  bina padhe mita deti thi.
+- **Yaad/session:** learning_delete dabbe wali
+  seekh ki jagah nayi milti-julti mita sakta
+  tha — id pin; khoj shabd seema. Session
+  chunav/delete race taale me (miti baatcheet
+  par chunav, do anath session band); rakha/
+  duplicate naam scrub. FTS rebuild fail par
+  trigger pure milne se khoj hamesha adhuri
+  rehti thi — rebuild pehle. Skill marker
+  folder ko seeded maan leta tha; save naam
+  seema.
+- **Cron/automation/core:** cron update
+  pehchan badal kar do kaam ek id par la sakta
+  tha; kataav takeSafe. Bhavishya-samay backup
+  roz-wala niyam tod kar asal backup prune
+  karwa sakta tha. Worker cancellation nigalna
+  band (automation/proactive). Plain token/key
+  ki saadi copy prefs me hamesha bachi reh
+  sakti thi — commit se saaf. Google-login par
+  "google/gemini-…" chuna model badal jata tha.
+  NewsStore id takraav/lapet, Diagnostics
+  kharab suchi par jhootha "0" + model khane
+  ki key scrub, UrlGuard foo.localhost/uljha
+  ank-pata loopback, Usage din-kunji bandhi,
+  Settings suchi bojh seema.
+
+**Jaanch:** saari 94 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, -J-Xmx2560m, android-34,
+.compile-jars + ListenableFuture stub sirf jaanch
+ke liye) compile — exit 0, error 0, 1023 classes,
+sirf purani/chhoti warnings (main agent ne poora
+tree compile karke sabit kiya; pehli koshish me
+SessionStore return galti mili, sudhari).
+Saaf key grep diff me: 0 hits. git diff --check
+saaf.
+Bache audit point (agle run ke liye): §287
+wale saare design/user-faisla point waise ke
+waise, aur naye: bina-key local provider
+chalana (user faisla), logout ke baad peeche
+wali chhoti call purani key se (faisla), main
+fullText/tool-args context bojh seema
+(design), purani install ke adhure FTS index
+ki har-khulne jaanch (kharcha faisla),
+pluginDns localhost naam lookup (sabit nahi),
+cron lastResult me rahasya-aakar stored
+(design), proactive saboot khoj seema 50
+(design).
+**WAITING_USER:** (1) browser peeche ho aur naya
+browser_open anumati ke baad chale toh screen
+saamne aaye ya page peeche load ho jaise ab?
+(2) phone proof agle build (165+) par — key
+galti par dohra retry na ho, aadha jawab kata-
+note ke saath aaye, tareekh wali baat yaad me
+jaye, saadi key copy prefs me na bache.
+Yeh §257-§288 fix agle bade build me jayenge;
+push/APK main agent ki haan se.

@@ -9,6 +9,7 @@ import com.radhe.assistant.kanban.KanbanStore
 import com.radhe.assistant.memory.SkillStore
 import com.radhe.assistant.tools.Tool
 import java.io.File
+import kotlinx.coroutines.CancellationException
 
 /**
  * Self-test jaanch — phone par "kya chal raha hai, kya atka hai"
@@ -26,6 +27,8 @@ object Diagnostics {
             lines.add(
                 try {
                     "✓ $label: ${block()}"
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Throwable) {
                     "✗ $label: fail — " +
                         PromptFence.strip(
@@ -48,9 +51,17 @@ object Diagnostics {
             "${PromptFence.strip(url)}, prakar ${s.providerKind().label}"
         }
         check("Model") {
-            PromptFence.strip(app.settings.model.ifBlank { "(set nahi)" }) +
+            // Model khane me galti se key chipki ho toh woh
+            // report (tool natija) me nahi jayegi.
+            PromptFence.strip(
+                SecretGuard.scrub(
+                    app.settings.model.ifBlank { "(set nahi)" }
+                )
+            ) +
                 ", chhota: " +
-                PromptFence.strip(app.settings.auxModelOrMain())
+                PromptFence.strip(
+                    SecretGuard.scrub(app.settings.auxModelOrMain())
+                )
         }
         check("API key") {
             if (app.settings.providerKind() ==
@@ -75,6 +86,8 @@ object Diagnostics {
                 val count = app.sessions.listSessions(201).size
                 val shown = if (count > 200) "200+" else "$count"
                 "✓ Baatcheet DB: $shown baatcheet rakhi hain"
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 "✗ Baatcheet DB: fail — " +
                     PromptFence.strip(
@@ -87,16 +100,28 @@ object Diagnostics {
             val user = app.memory.read("user").length
             "MEMORY $mem akshar, USER $user akshar"
         }
-        check("Skills") { "${SkillStore(context).list().size} skills" }
+        check("Skills") {
+            // Kharab/symlink suchi "0 skills" nahi hai.
+            if (SkillStore(context).unreadableNames() == null) {
+                throw IllegalStateException("skills suchi kharab hai")
+            }
+            "${SkillStore(context).list().size} skills"
+        }
         check("Auzaar") { "${app.tools.all().size} tools taiyaar" }
         check("Goals") {
-            val goals = GoalStore.load(context)
+            val goals = GoalStore.loadOrNull(context)
+                ?: throw IllegalStateException("goals suchi kharab hai")
             "${goals.count { !it.done }} chalu, " +
                 "${goals.count { it.done }} pure"
         }
-        check("Board") { "${KanbanStore.load(context).size} card" }
+        check("Board") {
+            val cards = KanbanStore.loadOrNull(context)
+                ?: throw IllegalStateException("board suchi kharab hai")
+            "${cards.size} card"
+        }
         check("Samay wale kaam") {
-            val jobs = CronStore(context).all()
+            val jobs = CronStore(context).allOrNull()
+                ?: throw IllegalStateException("kaam suchi kharab hai")
             "${jobs.count { it.enabled }} chalu / ${jobs.size} kul"
         }
         check("Gateway") {
@@ -163,6 +188,8 @@ class SelfTestTool(private val context: Context) : Tool {
 
     override suspend fun run(argsJson: String): String = try {
         Diagnostics.run(context)
+    } catch (error: CancellationException) {
+        throw error
     } catch (error: Throwable) {
         "Jaanch fail hui: " +
             PromptFence.strip(

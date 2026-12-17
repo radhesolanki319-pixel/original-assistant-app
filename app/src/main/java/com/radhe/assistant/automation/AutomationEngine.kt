@@ -269,10 +269,19 @@ object AutomationEngine {
             manager.notify(
                 id,
                 builder()
-                    .setContentTitle(safeTitle.take(80))
-                    .setContentText(safeText.take(160))
+                    .setContentTitle(
+                        com.radhe.assistant.core.BoundedRead
+                            .takeSafe(safeTitle, 80)
+                    )
+                    .setContentText(
+                        com.radhe.assistant.core.BoundedRead
+                            .takeSafe(safeText, 160)
+                    )
                     .setStyle(
-                        Notification.BigTextStyle().bigText(safeText.take(600))
+                        Notification.BigTextStyle().bigText(
+                            com.radhe.assistant.core.BoundedRead
+                                .takeSafe(safeText, 600)
+                        )
                     )
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentIntent(tap)
@@ -299,7 +308,11 @@ object AutomationEngine {
         try {
             context.applicationContext
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_NOTIFIED_BUILD, tag.take(64))
+                .edit().putString(
+                    KEY_NOTIFIED_BUILD,
+                    com.radhe.assistant.core.BoundedRead
+                        .takeSafe(tag, 64)
+                )
                 .commit()
         } catch (ignored: Throwable) {
         }
@@ -324,11 +337,15 @@ class MaintenanceWorker(
             ) {
                 failed = true
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (ignored: Throwable) {
             failed = true
         }
         try {
             FeedEngine.schedule(ctx)
+        } catch (error: CancellationException) {
+            throw error
         } catch (ignored: Throwable) {
         }
         try {
@@ -340,6 +357,8 @@ class MaintenanceWorker(
         }
         try {
             cleanup(ctx)
+        } catch (error: CancellationException) {
+            throw error
         } catch (ignored: Throwable) {
         }
         // Agli subah wala kaal bhi pakka rakho.
@@ -389,7 +408,16 @@ class MaintenanceWorker(
                 ?.sortedByDescending { it.lastModified() }
                 ?: emptyList()
         }
-        val newest = backups.firstOrNull()?.lastModified() ?: 0L
+        // Bhavishya-samay wala backup due-jaanch ka aadhar
+        // nahi: pehle wahi sabse upar rehta tha, isliye har
+        // 12-ghante chakkar me naya backup banta tha (roz
+        // wala niyam toot-ta tha) aur prune asal backup ko
+        // saat ke bahar dhakel kar mita sakta tha. Due
+        // jaanch sabse taaza asal-samay wale backup se hogi.
+        val newest = backups.firstOrNull {
+            it.lastModified() <= System.currentTimeMillis() +
+                5 * 60_000L
+        }?.lastModified() ?: 0L
         var made = false
         val nowMs = System.currentTimeMillis()
         // Mana/fail ki wajah pehle stored state me
@@ -423,9 +451,7 @@ class MaintenanceWorker(
         }
         // Bhavishya wala samay (ghadi badli/file par aage
         // ka samay) roz-backup ko utne din rok deta tha.
-        if (nowMs - newest > 24 * 60 * 60_000L ||
-            newest > nowMs + 5 * 60_000L
-        ) {
+        if (nowMs - newest > 24 * 60 * 60_000L) {
             val result = try {
                 BackupCreateTool(ctx).run("{}")
             } catch (error: CancellationException) {
@@ -803,7 +829,8 @@ class UpdateCheckWorker(
             // milan bhi utna hi — pehle lamba tag kabhi
             // milta hi nahi tha, khabar roz dohra jati thi.
             if (isNewer &&
-                tag.take(64) !=
+                com.radhe.assistant.core.BoundedRead
+                    .takeSafe(tag, 64) !=
                 AutomationEngine.notifiedBuild(ctx)
             ) {
                 // Bell fail + shade gayi ho toh bhi khabar
@@ -907,7 +934,9 @@ class MorningWorker(
                     }
                     .minByOrNull { it.nextRunAt }
                 if (nextJob != null) {
-                    lines += "Aaj ka kaam yaad hai: ${nextJob.title.take(120)}"
+                    lines += "Aaj ka kaam yaad hai: " +
+                        com.radhe.assistant.core.BoundedRead
+                            .takeSafe(nextJob.title, 120)
                 }
             } catch (ignored: Throwable) {
             }
@@ -915,7 +944,10 @@ class MorningWorker(
                 val goal = GoalStore.load(ctx)
                     .firstOrNull { !it.done }
                 if (goal != null) {
-                    lines += "Aur haan, ${goal.title.take(120)} wala kaam " +
+                    lines += "Aur haan, " +
+                        com.radhe.assistant.core.BoundedRead
+                            .takeSafe(goal.title, 120) +
+                        " wala kaam " +
                         "bhi chal raha hai."
                 }
             } catch (ignored: Throwable) {
@@ -937,7 +969,9 @@ class MorningWorker(
                     ?.trim()
                     .orEmpty()
                 if (headline.isNotBlank()) {
-                    lines += "Ek khabar bhi hai: ${headline.take(120)}"
+                    lines += "Ek khabar bhi hai: " +
+                        com.radhe.assistant.core.BoundedRead
+                            .takeSafe(headline, 120)
                 }
             } catch (ignored: Throwable) {
             }
@@ -1014,6 +1048,8 @@ class MorningWorker(
                                     app.sessions.currentSessionId(),
                                     "assistant", text
                                 )
+                            } catch (error: CancellationException) {
+                                throw error
                             } catch (ignored: Throwable) {
                                 false
                             }

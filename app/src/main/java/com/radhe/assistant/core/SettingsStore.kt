@@ -75,12 +75,25 @@ class SettingsStore(context: Context) {
      */
     private fun vaultToken(slot: String, plainKey: String, make: () -> String): String {
         val inVault = vault.get(slot)
-        if (inVault.isNotBlank()) return inVault
+        if (inVault.isNotBlank()) {
+            // Saadi copy bachi ho (purani migration ki
+            // apply() process marne par disk tak na
+            // pahunchi ho) toh woh hamesha ke liye prefs
+            // me padi rehti thi — tijori wala token hi
+            // asal hai, saadi copy yahi saaf karo.
+            try {
+                if (!prefs.getString(plainKey, "").isNullOrBlank()) {
+                    prefs.edit().remove(plainKey).commit()
+                }
+            } catch (ignored: Throwable) {
+            }
+            return inVault
+        }
         val plain = prefs.getString(plainKey, "") ?: ""
         if (plain.isNotBlank()) {
             vault.put(plain, slot)
             if (vault.get(slot) == plain) {
-                prefs.edit().remove(plainKey).apply()
+                prefs.edit().remove(plainKey).commit()
             }
             return plain
         }
@@ -92,7 +105,9 @@ class SettingsStore(context: Context) {
     private fun rotateVaultToken(slot: String, plainKey: String, make: () -> String): String {
         val fresh = make()
         vault.put(fresh, slot)
-        prefs.edit().remove(plainKey).apply()
+        // Commit: apply kho jaye toh purana saadi token
+        // prefs me hamesha bacha rehta tha.
+        prefs.edit().remove(plainKey).commit()
         return fresh
     }
 
@@ -1020,9 +1035,19 @@ class SettingsStore(context: Context) {
         jsonArrayOrNull(KEY_FEED_LIKES)?.let { arr ->
             // Restore wali hadd-badi suchi bhi seema me
             // (likhai wali hi 200, taaza aakhir me hain).
-            (0 until arr.length()).mapNotNull { i ->
-                arr.optString(i).takeIf { it.isNotBlank() }
-            }.takeLast(200)
+            // Peeche se gino: pehle poori suchi memory me
+            // banti thi aur har kunji bina-seema thi —
+            // ek bada element likhai ko bhi phula deta tha.
+            val kept = ArrayDeque<String>()
+            var i = arr.length() - 1
+            while (i >= 0 && kept.size < 200) {
+                val item = BoundedRead.takeSafe(
+                    arr.optString(i).trim(), 600
+                )
+                if (item.isNotBlank()) kept.addFirst(item)
+                i--
+            }
+            kept.toList()
         }
     } catch (ignored: Throwable) {
         null
@@ -1101,11 +1126,18 @@ class SettingsStore(context: Context) {
     private fun librarySpacesOrNull():
         List<Pair<String, String>>? = try {
         jsonArrayOrNull(KEY_LIBRARY_SPACES)?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
+            // Seema pehle se: hadd-badi suchi ke saare
+            // element padhne ki zaroorat nahi, aur naam/
+            // rang likhai wali seema me hi rahenge.
+            (0 until minOf(arr.length(), 500)).mapNotNull { i ->
                 val obj = arr.optJSONObject(i)
                     ?: return@mapNotNull null
-                val name = obj.optString("name").trim()
-                val colour = obj.optString("colour").trim()
+                val name = BoundedRead.takeSafe(
+                    obj.optString("name").trim(), 40
+                )
+                val colour = BoundedRead.takeSafe(
+                    obj.optString("colour").trim(), 32
+                )
                 if (name.isBlank()) null else name to colour
             }.take(50)
         }
@@ -1391,14 +1423,23 @@ class SettingsStore(context: Context) {
     var whatsappLastMessageId: String
         get() = prefs.getString(KEY_WHATSAPP_LAST, "") ?: ""
         set(value) {
-            var kept = value.trim()
-            while (kept.length > 16_384 && '\n' in kept) {
-                kept = kept.substringAfter('\n')
+            val trimmed = value.trim()
+            // Ek hi kataav: pehle line-dar-line substring
+            // badi value par chaukor (O(n^2)) copy karta tha.
+            // Aakhri hissa rakho, aadhi line shuru me ho
+            // toh woh chhodo (taaza linein poori bachein).
+            val kept = if (trimmed.length <= 16_384) {
+                trimmed
+            } else {
+                val tail = trimmed.takeLast(16_384)
+                if (trimmed[trimmed.length - 16_385] == '\n') {
+                    tail
+                } else {
+                    tail.substringAfter('\n', tail)
+                }
             }
-            // Bina line-break wali badi value me bhi taaza
-            // (aakhri) hissa bache, purana nahi.
             prefs.edit()
-                .putString(KEY_WHATSAPP_LAST, kept.takeLast(16_384))
+                .putString(KEY_WHATSAPP_LAST, kept)
                 .apply()
         }
 
@@ -1749,9 +1790,12 @@ class SettingsStore(context: Context) {
             ) {
                 return@synchronized false
             }
-            val currentModel = model.trim()
-                .removePrefix("models/")
-                .substringBefore(':').trim()
+            // Saaf roop wahi jo snapshot pehchan me leta
+            // hai: "google/gemini-…" par pehle yaha naam
+            // Gemini pehchana hi nahi jata tha aur login
+            // par user ka chuna model taiyaar model se
+            // badal jata tha.
+            val currentModel = cleanGeminiModelName(model)
             val editor = prefs.edit()
                 .putString(KEY_PROVIDER_URL, baseUrl)
                 .putString(
@@ -1832,7 +1876,13 @@ class SettingsStore(context: Context) {
                 // mitao — likhai fail ho toh key kho nahi jayegi,
                 // agli baar migration phir koshish karega.
                 if (vault.get() == plain) {
-                    prefs.edit().remove(KEY_API_KEY_PLAIN_OLD).apply()
+                    // Commit: apply kho jaye aur beech me
+                    // nayi key lag jaye toh purani saadi
+                    // key prefs me hamesha padi rehti thi
+                    // (migration use phir chhuta bhi nahi,
+                    // tijori wali alag hai).
+                    prefs.edit().remove(KEY_API_KEY_PLAIN_OLD)
+                        .commit()
                 }
             }
         } catch (ignored: Throwable) {

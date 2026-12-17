@@ -293,6 +293,12 @@ object ProactiveMessages {
             app.sessions.saveMessage(
                 sessionId, "assistant", message
             )
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            // Kataav nigla toh worker "ho gaya" bolta tha
+            // aur nishan bina lage message chat me reh
+            // sakta tha — kataav aage jayega, heal wala
+            // raasta dohra rokega.
+            throw error
         } catch (ignored: Throwable) {
             false
         }

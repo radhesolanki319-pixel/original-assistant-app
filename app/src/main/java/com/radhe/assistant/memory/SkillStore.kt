@@ -113,7 +113,11 @@ class SkillStore(context: Context) {
         // hamesha ke liye roki ja sakti thi. Seed aage
         // badhega; aakhir me AtomicWrite ka rename link ko
         // andar ki asal marker file se badal dega.
-        if (marker.exists() && !isSymlink(marker)) return true
+        // Marker ki jagah folder pada ho toh woh seeded
+        // hone ka saboot nahi — pehle exists() use bhi
+        // saboot maan leta tha aur buniyadi skills
+        // hamesha ke liye ruk jati thi.
+        if (marker.isFile && !isSymlink(marker)) return true
         var allReady = true
         for ((name, body) in skills) {
             val folder = File(dir, name)
@@ -275,11 +279,13 @@ class SkillStore(context: Context) {
         // Symlink wali jagah par "pehle se hai" ki jaanch
         // bahar dekh kar hoti thi — saveLocked ka symlink
         // jaal hi asal jawab dega.
-        if (clean.matches(Regex("[a-z0-9][a-z0-9_-]*")) &&
+        if (clean.length <= 100 &&
+            clean.matches(Regex("[a-z0-9][a-z0-9_-]*")) &&
             symlinkBlock(clean) != null
         ) {
             saveLocked(name, body)
-        } else if (clean.matches(Regex("[a-z0-9][a-z0-9_-]*")) &&
+        } else if (clean.length <= 100 &&
+            clean.matches(Regex("[a-z0-9][a-z0-9_-]*")) &&
             File(File(dir, clean), "SKILL.md").exists()
         ) {
             "Skill pehle se hai: $clean — bahar wali se upar " +
@@ -292,7 +298,12 @@ class SkillStore(context: Context) {
 
     private fun saveLocked(name: String, body: String): String {
         val clean = name.trim().lowercase()
-        if (!clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))) {
+        // Naam seema-band (read wala hi 100): hadd-bada
+        // naam har jawab me poora wapas jata tha aur
+        // folder bhi kabhi banta nahi tha.
+        if (clean.length > 100 ||
+            !clean.matches(Regex("[a-z0-9][a-z0-9_-]*"))
+        ) {
             return "Skill ka naam theek nahi hai. Sirf chhote " +
                 "Angrezi akshar, ank, - aur _ chalenge, jaise web-khoj."
         }

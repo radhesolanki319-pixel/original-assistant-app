@@ -31,10 +31,24 @@ class SessionStore(context: Context) {
      * kabhi chuna hi na ho toh aakhri session, na ho toh naya.
      * Galti par null — jawab phir bhi aayega.
      */
+    // Chunav padhna/likhna aur mitana ek hi taale me:
+    // pehle switchTo ki "session hai" jaanch aur chunav
+    // likhai ke beech deleteSession chal jaye toh chunav
+    // miti baatcheet par lag jata tha, aur do saath wale
+    // currentSessionId khaali haalat me do session bana
+    // kar ek anath chhod sakte the. Taala wahi WRITE_LOCK
+    // hai jo save/delete lete hain; taala pakde hue
+    // bulane wale (clearCurrentChat) andar wala roop
+    // istemal karte hain, warna Mutex dobara pakadne par
+    // atak jata.
     suspend fun currentSessionId(): Long? = quietly {
+        WRITE_LOCK.withLock { currentSessionIdLocked() }
+    }
+
+    private suspend fun currentSessionIdLocked(): Long? {
         val chosen = prefs.getLong(KEY_ACTIVE_SESSION, 0L)
         val existing = if (chosen > 0L) dao.sessionById(chosen) else null
-        if (existing != null) {
+        return if (existing != null) {
             existing.id
         } else {
             // Chuna hua session mit gaya ho ya kabhi
@@ -64,7 +78,8 @@ class SessionStore(context: Context) {
      * khaali session ka dher nahi lagta.
      */
     suspend fun newSession(): Long? = quietly {
-        val current = currentSessionId()
+        WRITE_LOCK.withLock {
+        val current = currentSessionIdLocked()
         val reusable = current != null &&
             dao.messageCount(current) == 0 &&
             dao.sessionById(current)?.title.isNullOrBlank()
@@ -75,6 +90,7 @@ class SessionStore(context: Context) {
         // wapas chali jati thi.
         prefs.edit().putLong(KEY_ACTIVE_SESSION, id).commit()
         id
+        }
     }
 
     /** Purani baatcheetein, taaza pehle (seema ke andar). */
@@ -87,12 +103,14 @@ class SessionStore(context: Context) {
     /** Is baatcheet ko chalu banao. Na mile toh jhooth. */
     suspend fun switchTo(sessionId: Long): Boolean =
         quietly {
+            WRITE_LOCK.withLock {
             if (dao.sessionById(sessionId) == null) {
                 false
             } else {
                 prefs.edit()
                     .putLong(KEY_ACTIVE_SESSION, sessionId).commit()
                 true
+            }
             }
         } ?: false
 
@@ -194,8 +212,13 @@ class SessionStore(context: Context) {
 
     /** Chalu baatcheet ka naam user ke shabdon me rakho. */
     suspend fun renameCurrentSession(title: String): Boolean {
+        // Naam me rahasya-aakar kabhi nahi (auto-naam
+        // wala hi niyam; pehle user ke rakhe naam se
+        // key naam bankar suchi/export me ja sakti thi).
         val clean = BoundedRead.takeSafe(
-            title.replace(Regex("\\s+"), " ").trim(), 60
+            SecretGuard.scrub(
+                title.replace(Regex("\\s+"), " ").trim()
+            ), 60
         )
         if (clean.isBlank()) return false
         val id = currentSessionId() ?: return false
@@ -222,7 +245,7 @@ class SessionStore(context: Context) {
      */
     suspend fun clearCurrentChat(): Boolean = quietly {
         WRITE_LOCK.withLock {
-            val id = currentSessionId()
+            val id = currentSessionIdLocked()
                 ?: return@withLock false
             dao.deleteMessages(id)
             dao.touchSession(id, System.currentTimeMillis())
@@ -247,7 +270,8 @@ class SessionStore(context: Context) {
         val session = dao.sessionById(id) ?: return@quietly null
         val messages = dao.recentMessages(id, 2_000).reversed()
         if (messages.isEmpty()) return@quietly null
-        val base = session.title.ifBlank { "Chat" }
+        val base = SecretGuard.scrub(session.title)
+            .ifBlank { "Chat" }
         val title = BoundedRead.takeSafe(
             BoundedRead.takeSafe(base, 53) + " (copy)", 60
         )
@@ -272,8 +296,19 @@ class SessionStore(context: Context) {
             }
             throw error
         }
-        prefs.edit().putLong(KEY_ACTIVE_SESSION, newId).commit()
-        newId
+        // Copy bante-bante nayi baatcheet mit gayi ho toh
+        // chunav miti pehchan par nahi lagega (switchTo
+        // wala hi jaal).
+        val stillThere = WRITE_LOCK.withLock {
+            if (dao.sessionById(newId) != null) {
+                prefs.edit()
+                    .putLong(KEY_ACTIVE_SESSION, newId).commit()
+                true
+            } else {
+                false
+            }
+        }
+        if (stillThere) newId else null
     }
 
     /**
@@ -430,7 +465,12 @@ class SessionStore(context: Context) {
             val messageArray = JSONArray()
             for (message in kept) {
                 val item = JSONObject()
-                    .put("role", message.role)
+                    .put(
+                        "role",
+                        BoundedRead.takeSafe(
+                            SecretGuard.scrub(message.role), 32
+                        )
+                    )
                     .put(
                         "content",
                         BoundedRead.takeSafe(

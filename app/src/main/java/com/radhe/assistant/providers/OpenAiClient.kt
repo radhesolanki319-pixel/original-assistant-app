@@ -636,6 +636,16 @@ class OpenAiClient : ModelClient {
                 val note = "\n\n[Jawab bahut lamba ho gaya tha, isliye yahi rok diya gaya.]"
                 text.append(note)
                 onDelta(note)
+            } else if (reasoning.isNotBlank()) {
+                // Seema par ruki sirf-soch neeche jawab
+                // banti hai — kata-note uske saath bhi,
+                // warna aadhi soch pura jawab bankar
+                // chat/history me jati thi (kata
+                // stream par yeh note pehle se tha).
+                reasoning.append(
+                    "\n\n[Jawab beech me kat gaya tha — " +
+                        "yeh pura jawab nahi hai.]"
+                )
             } else if (reasoning.isBlank()) {
                 throw ModelCallException(
                     "Server ka jawab seema se bada tha, rok diya gaya"
@@ -739,6 +749,17 @@ class OpenAiClient : ModelClient {
             throw ModelCallException(
                 "abnormal-finish: jawab beech me ruk gaya"
             )
+        }
+        if (finishReason == "error" && hasVisibleText(text) &&
+            toolCalls.isEmpty()
+        ) {
+            // Galti par ruka aadha text pura jawab
+            // bankar chat/history me nahi jayega
+            // (content_filter wala hi jaal).
+            val note = "\n\n[Jawab yahi rok diya gaya tha — " +
+                "yeh pura jawab nahi hai.]"
+            text.append(note)
+            onDelta(note)
         }
         // Kata stream par kuch bhi na aaya ho (sirf ping/
         // usage/kachra tukde) toh khaali "safal" jawab nahi:
