@@ -13,6 +13,8 @@ object SecretGuard {
         val lower = line.lowercase()
         val banned = listOf(
             "password", "api key", "api_key",
+            "secret_key", "aws_secret_access_key",
+            "credentials",
             "card number", "pin code", "पासवर्ड"
         )
         if (banned.any { it in lower }) return true
@@ -99,7 +101,7 @@ object SecretGuard {
         // pehle shabd par ruk kar baaki chhod deta tha.
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
                     "access[_-]?token|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key)" +
@@ -108,7 +110,7 @@ object SecretGuard {
         )
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
                     "access[_-]?token|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key)" +
@@ -136,7 +138,7 @@ object SecretGuard {
         // deta tha aur aam-aakar wala rahasya bach jata tha.
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|access[_-]?token|" +
+                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|access[_-]?token|" +
                     "token|secret|password|passwd|passcode|otp|pin|" +
                     "authorization|x-api-key|x-goog-api-key)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
@@ -145,7 +147,7 @@ object SecretGuard {
         s = s.replace(
             Regex(
                 "(?i)([#?&;](?:key|api[_-]?key|access[_-]?token|" +
-                    "refresh[_-]?token|id[_-]?token|auth[_-]?token|" +
+                    "refresh[_-]?token|id[_-]?token|auth[_-]?token|secret[_-]?key|" +
                     "token|client[_-]?secret|secret|password|passwd|" +
                     "private[_-]?key|signature|sig|auth|" +
                     "session[_-]?id|session|cookie|code|otp|pin|pwd|pass|" +

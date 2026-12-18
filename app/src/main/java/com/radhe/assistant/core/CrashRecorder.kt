@@ -82,7 +82,7 @@ object CrashRecorder {
         )
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
                     "access[_-]?token|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key)" +
@@ -91,7 +91,7 @@ object CrashRecorder {
         )
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|" +
+                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
                     "access[_-]?token|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key)" +
@@ -115,7 +115,7 @@ object CrashRecorder {
         // rahasya jaisa tha waisa reh jata tha.
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|access[_-]?token|" +
+                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|access[_-]?token|" +
                     "token|secret|password|passwd|passcode|otp|pin|" +
                     "authorization|x-api-key|x-goog-api-key)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"

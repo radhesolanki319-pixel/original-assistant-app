@@ -901,6 +901,8 @@ object SmartMemoryBackup {
             val badContent = HashSet<String>()
             var hasSecretEntry = false
             var hasDuplicateEntry = false
+            // §386: chhodi entry ka inflate bhi ginati me.
+            val scanBudget = longArrayOf(0L)
             ZipInputStream(zipFile.inputStream().buffered())
                 .use { zip ->
                     val scanBuf = ByteArray(256 * 1024)
@@ -912,8 +914,24 @@ object SmartMemoryBackup {
                         ) {
                             hasSecretEntry = true
                             secretRemoved++
+                            if (!drainZipEntry(
+                                    zip, scanBudget
+                                )
+                            ) {
+                                throw IllegalStateException(
+                                    "backup bahut bada hai"
+                                )
+                            }
                         } else if (!existing.add(norm)) {
                             hasDuplicateEntry = true
+                            if (!drainZipEntry(
+                                    zip, scanBudget
+                                )
+                            ) {
+                                throw IllegalStateException(
+                                    "backup bahut bada hai"
+                                )
+                            }
                         } else {
                             var tail = ""
                             var total = 0L
@@ -922,6 +940,14 @@ object SmartMemoryBackup {
                                 val read = zip.read(scanBuf)
                                 if (read <= 0) break
                                 total += read
+                                scanBudget[0] += read
+                                if (scanBudget[0] >
+                                    MAX_RESTORE_TOTAL_BYTES
+                                ) {
+                                    throw IllegalStateException(
+                                        "backup bahut bada hai"
+                                    )
+                                }
                                 if (total >
                                     64L * 1024 * 1024
                                 ) {
@@ -951,6 +977,16 @@ object SmartMemoryBackup {
                                 existing.remove(norm)
                                 hasSecretEntry = true
                                 secretRemoved++
+                                // Bacha hissa ginati se
+                                // khaali karo (§386).
+                                if (!drainZipEntry(
+                                        zip, scanBudget
+                                    )
+                                ) {
+                                    throw IllegalStateException(
+                                        "backup bahut bada hai"
+                                    )
+                                }
                             }
                         }
                         entry = zip.nextEntry
@@ -1145,6 +1181,18 @@ object SmartMemoryBackup {
                                     norm in badContent ||
                                     !written.add(norm)
                                 ) {
+                                    // §386: chhodi entry
+                                    // ka inflate ginati me.
+                                    val drainBudget =
+                                        longArrayOf(copiedTotal)
+                                    if (!drainZipEntry(
+                                            zip, drainBudget
+                                        )
+                                    ) {
+                                        overLimit = true
+                                        break
+                                    }
+                                    copiedTotal = drainBudget[0]
                                     entry = zip.nextEntry
                                     continue
                                 }
@@ -1582,12 +1630,17 @@ object SmartMemoryBackup {
             // Andar rahasya-aakar (§371): masoom naam
             // wali file ke andar likhi key auto-snapshot
             // se Download/Drive nahi jayegi.
-            if (hasSecretContent(canonical)) {
-                stats.secretSkipped++
-                return
-            }
+            // Aakar pehle (§386): 16MB se badi file
+            // skipped (adhura) hai. Pehle secret-scan
+            // pehle tha aur 64MB+ file ko woh hamesha
+            // "secret" keh deta tha — file chup-chaap
+            // gayab, status phir bhi poora lagta tha.
             if (file.length() > MAX_TREE_FILE_BYTES) {
                 stats.skipped++
+                return
+            }
+            if (hasSecretContent(canonical)) {
+                stats.secretSkipped++
                 return
             }
             if (!seen.add(rel)) return
@@ -2679,6 +2732,7 @@ object SmartMemoryBackup {
             var restorable = 0
             val seen = HashSet<String>()
             var entries = 0
+            val describeBudget = longArrayOf(0L)
             ZipInputStream(
                 zipFile.inputStream().buffered()
             ).use { zip ->
@@ -2711,11 +2765,9 @@ object SmartMemoryBackup {
                             rel == "cron/jobs.json" -> {
                                 val bytes = readZipEntryBytes(
                                     zip, 262_144L
-                                )
-                                cronText = if (bytes == null) {
-                                    "(samay wale kaam bahut " +
-                                        "bade hain, padh nahi " +
-                                        "paye)"
+                                ) ?: return ""
+                                cronText = if (false) {
+                                    ""
                                 } else {
                                     describeCronJobs(
                                         String(
@@ -2728,10 +2780,9 @@ object SmartMemoryBackup {
                             rel == "mcp/servers.json" -> {
                                 val bytes = readZipEntryBytes(
                                     zip, 262_144L
-                                )
-                                mcpText = if (bytes == null) {
-                                    "(MCP suchi bahut badi " +
-                                        "hai, padh nahi payi)"
+                                ) ?: return ""
+                                mcpText = if (false) {
+                                    ""
                                 } else {
                                     describeMcpServers(
                                         String(
@@ -2752,7 +2803,32 @@ object SmartMemoryBackup {
                                 parts[0] == "skills" &&
                                 parts[2] == "SKILL.md" ->
                                 skills.add(parts[1].take(60))
+                            else -> {
+                                // Na padhi entry ginati
+                                // se khaali (§386).
+                                if (!drainZipEntry(
+                                        zip, describeBudget
+                                    )
+                                ) {
+                                    return ""
+                                }
+                            }
                         }
+                        // Jo entry upar padhi nahi gayi
+                        // (chat/plugin/skill) uska hissa
+                        // bhi ginati se khaali (§386);
+                        // padhi hui par drain khaali hai.
+                        if (!drainZipEntry(
+                                zip, describeBudget
+                            )
+                        ) {
+                            return ""
+                        }
+                    } else if (!drainZipEntry(
+                            zip, describeBudget
+                        )
+                    ) {
+                        return ""
                     }
                     entry = zip.nextEntry
                 }
@@ -3200,6 +3276,20 @@ object SmartMemoryBackup {
                                 }
                             }
                             restorable++
+                        } else {
+                            // §386: chhodi entry ka
+                            // inflate kul ginati me.
+                            val drainBudget =
+                                longArrayOf(totalBytes)
+                            if (!drainZipEntry(
+                                    zip, drainBudget
+                                )
+                            ) {
+                                throw IllegalStateException(
+                                    "backup bahut bada hai"
+                                )
+                            }
+                            totalBytes = drainBudget[0]
                         }
                         entry = zip.nextEntry
                     }
@@ -3338,6 +3428,18 @@ object SmartMemoryBackup {
                                     "backup bahut bada hai"
                                 )
                             }
+                            // §386: andar rahasya-aakar
+                            // wali file nahi lagegi (chat
+                            // chhod kar — woh scrub hokar
+                            // aati hai aur DB merge hai).
+                            if (rel !=
+                                "workspace/exports/" +
+                                "sessions_full_backup.json" &&
+                                hasSecretBytes(bytes)
+                            ) {
+                                entry = zip.nextEntry
+                                continue
+                            }
                             // Dohri entry doosri baar nahi
                             // lagegi: pehli ke baad taala
                             // khulta hai, beech me hua
@@ -3412,6 +3514,18 @@ object SmartMemoryBackup {
                                 written.add(rel)
                                 filesRestored++
                             }
+                        } else {
+                            val drainBudget =
+                                longArrayOf(applyBytes)
+                            if (!drainZipEntry(
+                                    zip, drainBudget
+                                )
+                            ) {
+                                throw IllegalStateException(
+                                    "backup bahut bada hai"
+                                )
+                            }
+                            applyBytes = drainBudget[0]
                         }
                         entry = zip.nextEntry
                     }
@@ -3901,10 +4015,67 @@ object SmartMemoryBackup {
         ) {
             return false
         }
+        // Aakhri hissa bhi (§386): "workspace/backups"
+        // naam ki FILE ban jaye toh aage ke saare
+        // backup band ho jate the (mkdirs fail) aur
+        // FileTools se woh mit bhi nahi sakti thi.
         val parts = rel.split('/')
-        return parts.dropLast(1).any {
+        return parts.any {
             it == "backups" || it == "exports"
         }
+    }
+
+    /**
+     * Chhodi entry ka bacha hissa ginati ke saath
+     * khaali padho (§386). Bina padhe nextEntry par
+     * jane se ZipInputStream use bina seema inflate
+     * karta tha — ek chhodi entry (10GB zeros) CPU
+     * ghanto kha sakti thi. Kul seema paar ho toh
+     * false, bulane wala turant rukega.
+     */
+    private fun drainZipEntry(
+        zip: ZipInputStream,
+        budget: LongArray
+    ): Boolean {
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val read = zip.read(buffer)
+            if (read < 0) return true
+            budget[0] += read
+            if (budget[0] > MAX_RESTORE_TOTAL_BYTES) {
+                return false
+            }
+        }
+    }
+
+    /**
+     * Entry ke andar rahasya-aakar (§386) — enrich
+     * wala hi scan, bytes par. Naam masoom ho par
+     * andar key ho toh restore use nahi lagayega
+     * aur mirror use Downloads nahi bhejega.
+     */
+    private fun hasSecretBytes(bytes: ByteArray): Boolean {
+        var tail = ""
+        var offset = 0
+        while (offset < bytes.size) {
+            val end = minOf(
+                bytes.size, offset + 256 * 1024
+            )
+            val chunk = tail + String(
+                bytes, offset, end - offset,
+                Charsets.ISO_8859_1
+            )
+            val noNul = chunk.replace("\u0000", "")
+            if (SecretGuard.scrub(chunk) != chunk ||
+                (noNul.length != chunk.length &&
+                    SecretGuard.scrub(noNul) != noNul)
+            ) {
+                return true
+            }
+            tail = chunk.takeLast(8192)
+            offset = end
+        }
+        return false
     }
 
     private fun readZipEntryBytes(
@@ -3945,7 +4116,13 @@ object SmartMemoryBackup {
         zipFile: File
     ): Boolean {
         return try {
+            // §386: naam ke saath andar ka aakar bhi —
+            // masoom naam wali file ke andar key ho toh
+            // kachchi copy Downloads nahi jayegi. Har
+            // entry ginati se padhi jati hai (zip-bomb).
             var hasSecret = false
+            val badNames = HashSet<String>()
+            val scanBudget = longArrayOf(0L)
             ZipInputStream(
                 zipFile.inputStream().buffered()
             ).use { zip ->
@@ -3953,7 +4130,45 @@ object SmartMemoryBackup {
                 while (entry != null) {
                     if (isSecretRelPath(entry.name)) {
                         hasSecret = true
-                        break
+                        badNames.add(entry.name)
+                        if (!drainZipEntry(zip, scanBudget)) {
+                            return false
+                        }
+                    } else {
+                        val bytes = readZipEntryBytes(
+                            zip,
+                            if (entry.name ==
+                                "workspace/exports/" +
+                                "sessions_full_backup.json"
+                            ) {
+                                MAX_CHAT_RESTORE_BYTES
+                            } else {
+                                MAX_RESTORE_ENTRY_BYTES
+                            }
+                        )
+                        if (bytes == null) {
+                            // Seema se badi entry: saaf
+                            // copy me bhi nahi jayegi.
+                            hasSecret = true
+                            badNames.add(entry.name)
+                            if (!drainZipEntry(
+                                    zip, scanBudget
+                                )
+                            ) {
+                                return false
+                            }
+                        } else {
+                            scanBudget[0] += bytes.size
+                            if (scanBudget[0] >
+                                MAX_RESTORE_TOTAL_BYTES
+                            ) {
+                                return false
+                            }
+                            if (hasSecretBytes(bytes)) {
+                                hasSecret = true
+                                badNames.add(entry.name)
+                            }
+                        }
                     }
                     entry = zip.nextEntry
                 }
@@ -3993,7 +4208,7 @@ object SmartMemoryBackup {
                             }
                             if (!isSecretRelPath(
                                     entry.name
-                                )
+                                ) && entry.name !in badNames
                             ) {
                                 out.putNextEntry(
                                     ZipEntry(entry.name)
@@ -4015,6 +4230,18 @@ object SmartMemoryBackup {
                                     )
                                 }
                                 out.closeEntry()
+                            } else {
+                                val drainBudget =
+                                    longArrayOf(total)
+                                if (!drainZipEntry(
+                                        zip, drainBudget
+                                    )
+                                ) {
+                                    throw IllegalStateException(
+                                        "backup bahut bada"
+                                    )
+                                }
+                                total = drainBudget[0]
                             }
                             entry = zip.nextEntry
                         }

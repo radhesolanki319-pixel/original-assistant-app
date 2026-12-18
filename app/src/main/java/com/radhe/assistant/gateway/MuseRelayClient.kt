@@ -2,6 +2,7 @@ package com.radhe.assistant.gateway
 
 import android.content.Context
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.BoundedRead
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -343,7 +344,7 @@ object MuseRelayClient {
                             conn.inputStream
                         } else {
                             conn.errorStream
-                        })?.use { it.readBytes() }
+                        })?.use { BoundedRead.drain(it, 65_536) }
                     } catch (ignored: Throwable) {
                     }
                     conn.disconnect()
@@ -770,7 +771,7 @@ object MuseRelayClient {
                                 conn.inputStream
                             } else {
                                 conn.errorStream
-                            })?.use { it.readBytes() }
+                            })?.use { BoundedRead.drain(it, 65_536) }
                         } catch (ignored: Throwable) {
                         }
                         conn.disconnect()

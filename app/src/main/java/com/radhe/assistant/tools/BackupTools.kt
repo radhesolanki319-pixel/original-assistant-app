@@ -440,7 +440,18 @@ private fun deleteTreeNoFollow(file: File) {
  */
 private fun swapRestoreDir(fresh: File, live: File, old: File): Boolean =
     try {
-        deleteTreeNoFollow(old)
+        // §386: pichli restore beech me mari ho toh
+        // live gayab aur asal data old me atka hota
+        // hai — use pehle wapas rakho, mitao mat.
+        // Pehle swap shuru me hi old mit jata tha.
+        if (!live.exists() &&
+            !StoreGuard.isSymlink(live) && old.exists()
+        ) {
+            old.renameTo(live)
+        }
+        if (live.exists() || StoreGuard.isSymlink(live)) {
+            deleteTreeNoFollow(old)
+        }
         when {
             StoreGuard.isSymlink(live) -> {
                 deleteTreeNoFollow(live)
@@ -1798,7 +1809,15 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         // copy pehli ko chup-chaap nahi badlegi.
                         val allowed = !entry.isDirectory &&
                             top in BACKUP_ITEMS && shapeOk &&
-                            !clean.startsWith("workspace/backups/") &&
+                            // §386: backups/exports kisi
+                            // bhi hisse me (aakhri samet)
+                            // mana — "workspace/backups"
+                            // naam ki file aage ke saare
+                            // backup band kar deti thi.
+                            clean.split('/').none {
+                                it == "backups" ||
+                                    it == "exports"
+                            } &&
                             !secretLikePath(clean) &&
                             seenPaths.add(clean)
                         if (!allowed || entries >= MAX_ENTRIES) {

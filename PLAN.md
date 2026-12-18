@@ -19532,3 +19532,81 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §386 Backup zip-bomb/secret-content, MCP slot takraav, toggle commit (2026-12-19 raat, 01:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Zip-bomb ginati:** Smart restore/describe/apply,
+  enrich scan/copy aur mirror me chhodi entry bina
+  padhe nextEntry par jati thi — ZipInputStream use
+  bina seema inflate karta tha (ek chhodi entry CPU
+  ghanto kha sakti thi). Ab har chhodi/bachi entry
+  `drainZipEntry` se kul 512MB budget me ginati hai,
+  paar par turant rok. Describe me badi cron/mcp
+  entry par bhi abort (bacha hissa uncounted nahi).
+- **Secret-content restore/mirror:** masoom naam wali
+  file ke andar key ho toh Smart restore use laga
+  deta tha aur kachchi zip Downloads mirror ho jati
+  thi. Ab apply par andar-rahasya wali file nahi
+  lagti (chat chhod kar), mirror pehle andar scan
+  karta hai aur bad entry hata kar hi copy bhejta
+  hai. Keemat: cron/jobs.json jaisi file me key-aakar
+  ho toh woh hissa restore me chhutega.
+- **64MB+ file chup-chaap gayab:** size-jaanch
+  secret-scan se pehle — badi file ab skipped
+  (adhura) ginati me dikhegi, "secret" bankar nahi.
+- **backups/exports naam ki file:** restore me kisi
+  bhi hisse (aakhri samet) me backups/exports mana,
+  dono raaston par — warna woh file aage ke saare
+  backup band kar deti thi.
+- **Swap recovery:** BackupTools swap shuru me
+  `.old-restore` mita deta tha; live gayab + old
+  maujood ho (beech-restore maut) toh pehle old
+  wapas live banta hai.
+- **MCP slot takraav (HIGH):** bahari server ka naam
+  "token" ho toh uska token slot gateway MCP token
+  wale `mcp_token` se takra jata tha — gateway token
+  bahari server ko Bearer me ja sakta tha, ya uska
+  token gateway wala kuchal deta. Naya slot
+  `mcp_server_<naam>`, purana migration se saaf
+  ("token" naam par purana slot kabhi nahi chhuta).
+  Agar "token" naam ka server pehle se juda ho toh
+  gateway MCP token rotate karna chahiye (leak
+  mumkin tha) — user ke Jobs dabbe se.
+- **Toggle commit:** mcpEnabled/museDoorEnabled/
+  museRelayUrl ab commit() — apply kho jane par band
+  kiya darwaza restart par phir chalu nahi milega.
+- **Token mint/rotate pakka:** vault likhai fail ho
+  toh fresh token/code cache me nahi jata; pair code
+  ka timestamp taaza nahi hota (leak code ko poori
+  umar phir nahi milti), imaandar khaali fail.
+- **Anthropic continuation budget:** raw partial
+  content kul 8M akshar seema — kharab proxy heap
+  nahi phulayega, kata jawab note ke saath.
+- **SecretGuard naam:** secretKey/aws_secret_access_key/
+  credentials/auth ab scrub + looksSecret dono me
+  (CrashRecorder copy samet); author/authentic
+  achhute (regex test pass).
+- **Relay drain seema:** pair cancel/register jawab
+  BoundedRead.drain 64KB — readBytes bina seema tha.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 0 error, sirf purani
+warnings. SecretGuard regex alag test pass.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§386 agle ek-saath build me jayenge,
+v188 phone proof pehle.
+Bache jaal: BackupTools restore poora atomic/
+rollback journal (aadha restore cancel par),
+diagnostic cron-read kataar (user faisla), Muse
+door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

@@ -321,7 +321,43 @@ object McpStore {
         }
     }
 
-    fun tokenSlot(serverName: String): String = "mcp_$serverName"
+    // §386: purana slot "mcp_<naam>" tha — server ka
+    // naam "token" ho toh slot gateway MCP token wale
+    // "mcp_token" se takra jata tha: bahari server ko
+    // gateway token Bearer me chala jata, ya uska
+    // token gateway wala kuchal deta. Naya namespace
+    // alag hai; purana slot migration me saaf hota hai
+    // ("token" naam par kabhi nahi — woh gateway ka hai).
+    fun tokenSlot(serverName: String): String =
+        "mcp_server_$serverName"
+
+    fun tokenFor(
+        context: android.content.Context,
+        serverName: String
+    ): String {
+        val vault = KeyVault(context)
+        val current = vault.get(tokenSlot(serverName))
+        if (current.isNotBlank() || serverName == "token") {
+            return current
+        }
+        val old = vault.get("mcp_$serverName")
+        if (old.isNotBlank() &&
+            vault.put(old, tokenSlot(serverName))
+        ) {
+            vault.clear("mcp_$serverName")
+        }
+        return old
+    }
+
+    fun clearToken(
+        context: android.content.Context,
+        serverName: String
+    ): Boolean {
+        val vault = KeyVault(context)
+        val cleared = vault.clear(tokenSlot(serverName))
+        if (serverName == "token") return cleared
+        return cleared && vault.clear("mcp_$serverName")
+    }
 
     /**
      * Backup restore ka folder-badlav isi monitor me
@@ -986,8 +1022,8 @@ class McpRemoteTool(
                         null
                     } else {
                         try {
-                            KeyVault(appContext).get(
-                                McpStore.tokenSlot(server.name)
+                            McpStore.tokenFor(
+                                appContext, server.name
                             )
                         } catch (ignored: Throwable) {
                             ""
@@ -1201,10 +1237,8 @@ class McpAddTool(context: Context) : Tool {
                                     token
                                 } else {
                                     try {
-                                        KeyVault(appContext).get(
-                                            McpStore.tokenSlot(
-                                                serverName
-                                            )
+                                        McpStore.tokenFor(
+                                            appContext, serverName
                                         )
                                     } catch (ignored: Throwable) {
                                         ""
@@ -1278,10 +1312,8 @@ class McpAddTool(context: Context) : Tool {
                                                 previous.url, url
                                             ))) &&
                                     !try {
-                                        KeyVault(appContext).clear(
-                                            McpStore.tokenSlot(
-                                                serverName
-                                            )
+                                        McpStore.clearToken(
+                                            appContext, serverName
                                         )
                                     } catch (ignored: Throwable) {
                                         false
@@ -1563,8 +1595,8 @@ class McpRemoveTool(context: Context) : Tool {
                         // niyam se token mitata hi nahi tha
                         // — dabbe ka vaada jhootha tha.
                         val tokenCleared = try {
-                            KeyVault(appContext).clear(
-                                McpStore.tokenSlot(serverName)
+                            McpStore.clearToken(
+                                appContext, serverName
                             )
                         } catch (ignored: Throwable) {
                             false
@@ -1682,8 +1714,8 @@ class McpRefreshTool(context: Context) : Tool {
                     else -> Triple<McpServer?, String, String?>(
                         server,
                         try {
-                            KeyVault(appContext).get(
-                                McpStore.tokenSlot(serverName)
+                            McpStore.tokenFor(
+                                appContext, serverName
                             )
                         } catch (ignored: Throwable) {
                             ""

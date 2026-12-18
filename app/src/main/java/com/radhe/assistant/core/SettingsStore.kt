@@ -123,7 +123,11 @@ class SettingsStore(context: Context) {
         }
         val fresh = make()
         vault.put(fresh, slot)
-        return fresh
+        // §386: likhai pakki na ho toh fresh mat
+        // lautaao — cache use pakad lega aur restart
+        // par token chup-chaap badal jayega. Khaali
+        // milega, bulane wala phir koshish karega.
+        return if (vault.get(slot) == fresh) fresh else ""
     }
 
     private fun rotateVaultToken(slot: String, plainKey: String, make: () -> String): String {
@@ -132,7 +136,11 @@ class SettingsStore(context: Context) {
         // Commit: apply kho jaye toh purana saadi token
         // prefs me hamesha bacha rehta tha.
         prefs.edit().remove(plainKey).commit()
-        return fresh
+        // §386: likhai fail ho toh purana hi lautaao —
+        // fresh cache me chala jata aur restart par
+        // purana (leak/istamal-shuda) wapas zinda hota.
+        val stored = vault.get(slot)
+        return if (stored == fresh) fresh else stored
     }
 
     /** Pairing code surakshit andaz se (SecureRandom), aam random nahi. */
@@ -162,15 +170,28 @@ class SettingsStore(context: Context) {
                     slot, plainKey
                 )
             }
-            cachedPairCodes[slot]?.let { return@synchronized it }
+            cachedPairCodes[slot]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return@synchronized it }
             val code = vaultToken(slot, plainKey) { newPairCode() }
-            cachedPairCodes[slot] = code
+            if (code.isNotBlank()) {
+                cachedPairCodes[slot] = code
+            }
             code
         }
 
     private fun rotatePairCode(slot: String, plainKey: String): String =
         synchronized(SHARED_LOCK) {
+            val oldCode = cachedPairCodes[slot]
+                ?: vault.get(slot)
             val code = rotateVaultToken(slot, plainKey) { newPairCode() }
+            // §386: badlav pakka na ho (wahi purana
+            // code) toh timestamp taaza mat karo —
+            // leak hue code ko poori umar phir mil
+            // jati thi. Khaali = imaandar fail.
+            if (code.isBlank() || code == oldCode) {
+                return@synchronized ""
+            }
             cachedPairCodes[slot] = code
             try {
                 prefs.edit()
@@ -706,9 +727,12 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_MCP_ENABLED, false)
         set(value) {
             synchronized(SHARED_LOCK) {
+                // §386: commit — apply kho jaye toh
+                // band kiya darwaza restart par phir
+                // chalu milta tha.
                 prefs.edit()
                     .putBoolean(KEY_MCP_ENABLED, value)
-                    .apply()
+                    .commit()
                 // Band/chalu dono par peedhi badle:
                 // intezaar me atki call purani haalat
                 // ke bharose aage na badhe.
@@ -797,7 +821,7 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_MUSE_DOOR, false)
         set(value) {
             synchronized(SHARED_LOCK) {
-                prefs.edit().putBoolean(KEY_MUSE_DOOR, value).apply()
+                prefs.edit().putBoolean(KEY_MUSE_DOOR, value).commit()
             }
         }
 
@@ -834,7 +858,7 @@ class SettingsStore(context: Context) {
             synchronized(SHARED_LOCK) {
                 prefs.edit()
                     .putString(KEY_MUSE_RELAY_URL, value.trim())
-                    .apply()
+                    .commit()
             }
         }
 

@@ -119,6 +119,7 @@ class AnthropicClient : ModelClient {
         // hai, peeche wala dohrata nahi), tool maangein
         // judti hain, usage saari calls ka judta hai.
         val continuationContents = mutableListOf<JsonArray>()
+        var continuationChars = 0L
         val mergedText = StringBuilder()
         val mergedToolCalls = mutableListOf<ToolCall>()
         var continuations = 0
@@ -232,6 +233,24 @@ class AnthropicClient : ModelClient {
                 ?: return mergedResult(
                     segment.result.finishReason
                 )
+            // §386: raw partial ka kul budget — kharab
+            // proxy har segment me ~8M akshar ke block
+            // bhej kar heap phula sakta tha. Paar ho toh
+            // continuation chhodo, kata jawab imaandari se.
+            continuationChars +=
+                partial.toString().length
+            if (continuationChars >
+                BoundedRead.MAX_STREAM_TOTAL_CHARS
+            ) {
+                if (hasVisibleText(mergedText)) {
+                    val note = "\n\n[Jawab beech me " +
+                        "ruk gaya tha — yeh pura " +
+                        "jawab nahi hai.]"
+                    mergedText.append(note)
+                    onDelta(note)
+                }
+                return mergedResult("pause_turn")
+            }
             continuationContents.add(partial)
             continuations++
         }
