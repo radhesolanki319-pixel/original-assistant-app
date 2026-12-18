@@ -9891,7 +9891,28 @@
       if (__pendingRow) __pendingRow.remove();
       __pendingRow = prow; scrollChat();
       if (alreadySent) return;
-      try { JennaBridge.send(text); }
+      try {
+        var rc = JennaBridge.send(text);
+        /* -3 = message hadd se lamba, -4 = held kataar
+           bhari: message gaya hi nahi, wajah wala note
+           app bhejega. Typing kataar hatao aur likha
+           text composer me wapas rakho — khoye nahi,
+           chhota karke phir bheja ja sake. */
+        if (rc === -3 || rc === -4) {
+          if (__pendingRow === prow) __pendingRow = null;
+          prow.remove();
+          /* Bhejne wala handler iske turant baad composer
+             khaali karta hai, isliye wapas rakhna ek pal
+             baad — beech me naya likha ho toh use nahi
+             mitana. */
+          setTimeout(function () {
+            if (msgInput && !msgInput.value) {
+              msgInput.value = text;
+              if (sendBtn) sendBtn.innerHTML = sendArrow;
+            }
+          }, 0);
+        }
+      }
       catch (e) { __pendingRow = null; prow.remove(); addJenna('arre, message gaya nahi \u{1F648} ek baar phir bhejo na'); }
     }
     function sendMessage(text) {

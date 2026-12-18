@@ -1604,23 +1604,52 @@ class JennaActivity : Activity() {
     private fun deliverHeldSend() {
         if (AppLock.isLocked(this)) return
         while (true) {
+            // Kataar pehle hi apne naam karo (nishan -2),
+            // turn baad me chalao: pehle pehchan send ke
+            // lautne ke baad lagti thi — tez turn ka
+            // finally usse pehle -1 dekh kar agli held
+            // chhod deta, phir purani pehchan kataar ko
+            // hamesha ke liye band kar deti thi.
             val send = synchronized(this) {
                 if (heldChainGeneration != -1L) return
                 if (pendingHeldSends.isEmpty()) return
+                heldChainGeneration = -2L
                 pendingHeldSends.removeAt(0)
             }
-            val generation = synchronized(this) {
-                sendLockedInternal(
-                    send.text, send.imageBase64,
-                    send.attachmentName, send.attachmentText
-                )
+            val generation = try {
+                synchronized(this) {
+                    sendLockedInternal(
+                        send.text, send.imageBase64,
+                        send.attachmentName, send.attachmentText
+                    )
+                }
+            } catch (error: Throwable) {
+                synchronized(this) {
+                    if (heldChainGeneration == -2L) {
+                        heldChainGeneration = -1L
+                    }
+                }
+                throw error
+            }
+            // Nishan ab bhi apna hai tabhi asal pehchan
+            // lagao: turn pehle hi khatm hokar finally
+            // agli held chala chuka ho toh uski pehchan
+            // upar purani nahi likhni.
+            val claimed = synchronized(this) {
+                if (heldChainGeneration == -2L) {
+                    heldChainGeneration =
+                        if (generation > 0L) generation else -1L
+                    true
+                } else {
+                    false
+                }
             }
             when {
-                // Turn chal pada: khatm hone par agli.
-                generation > 0L -> {
-                    heldChainGeneration = generation
-                    return
-                }
+                // Turn chal pada (ya finally agli chala
+                // chuka): khatm hone par agli.
+                generation > 0L -> return
+                // Finally kataar aage badha chuka hai.
+                !claimed -> return
                 // Phir held ho gaya (tala/clear): ruk jao,
                 // khulne par phir bulaya jayega.
                 generation == -1L -> return
@@ -2316,6 +2345,31 @@ class JennaActivity : Activity() {
         } catch (ignored: Throwable) {
         }
         try { web?.onResume() } catch (ignored: Throwable) {}
+        // Page load fail hokar galti wali saadi page par
+        // atka ho toh wapas aane par asal page phir
+        // kholo — pehle woh page hamesha ke liye atki
+        // rehti thi, app band karke kholna hi ilaaj tha.
+        // Asset page load ho raha ho (url wahi hai) toh
+        // haath nahi lagana. Nishan renderer-marne wale
+        // raaste jaise peeche, taaki history taaza page
+        // par phir paint ho.
+        try {
+            val view = web
+            val url = view?.url
+            if (!pageReady && view != null &&
+                !isFinishing && !isDestroyed &&
+                (url == null ||
+                    !url.startsWith("file:///android_asset/"))
+            ) {
+                pageGeneration.incrementAndGet()
+                historyDelivered = false
+                historySettled = false
+                view.loadUrl(
+                    "file:///android_asset/jenna/index.html"
+                )
+            }
+        } catch (ignored: Throwable) {
+        }
         if (AppLock.isLocked(this)) {
             // Tala pehle: wake/draft/mic/anumati kuch nahi
             // chalega jab tak PIN na khule. Pehle yeh sab
@@ -2828,15 +2882,20 @@ class JennaActivity : Activity() {
             }
         }
 
-        /** HTML se aam chat message — asal dimag ko. */
+        /**
+         * HTML se aam chat message — asal dimag ko.
+         * Natija page ko wapas: -3 (lamba) / -4 (held
+         * kataar bhari) par page composer ka text wapas
+         * rakhta hai, likha khoye nahi.
+         */
         @JavascriptInterface
-        fun send(text: String?) {
-            if (AppLock.isLocked(this@JennaActivity)) return
+        fun send(text: String?): Long {
+            if (AppLock.isLocked(this@JennaActivity)) return -1L
             // Bridge binder thread par chalta hai: do message
             // ek saath aayein toh pehchan/cancel/launch ek hi
             // taale me — warna purana turn naye ko kaat sakta
             // tha ya do turn ek saath khade ho sakte the.
-            synchronized(this@JennaActivity) {
+            return synchronized(this@JennaActivity) {
                 sendLockedInternal(text, null)
             }
         }
@@ -2971,8 +3030,25 @@ class JennaActivity : Activity() {
             var snapDraftSelStart = 0
             var snapDraftSelEnd = 0
             var snapDraftFocused = false
-            fun restoreWipedState() {
+            // Clear se pehle ki turn-pehchan + clear wali
+            // pehchan: clear fail ho toh pehchan wapas
+            // rakhni hai, warna chalte/roken gaye turn ka
+            // stream/__jennaDone pehchan-jaal me dab jata
+            // aur typing kataar hamesha atki rehti thi.
+            var snapTurnGeneration = -1L
+            var clearTurnGeneration = -1L
+            fun restoreWipedState(): Boolean {
                 synchronized(this@JennaActivity) {
+                    // Beech me naya send/clear/destroy
+                    // pehchan badal chuka ho toh purana
+                    // snapshot nayi haalat par nahi
+                    // likhna.
+                    if (turnGeneration.get() !=
+                        clearTurnGeneration
+                    ) {
+                        return false
+                    }
+                    turnGeneration.set(snapTurnGeneration)
                     rendererDiedTurnGeneration =
                         snapRendererDiedGeneration
                     pendingTurnFinalGeneration =
@@ -2991,6 +3067,46 @@ class JennaActivity : Activity() {
                     composerDraftSelEnd = snapDraftSelEnd
                     composerDraftFocused = snapDraftFocused
                 }
+                return true
+            }
+            // Clear fail: chat miti nahi, toh atki typing
+            // kataar saaf karke aakhri haalat paint karo.
+            // Turn ab bhi chal raha ho (join seema par
+            // chhoda) toh pehchan wapas milne se uska
+            // stream/done khud paint hoga. Turn khatm ho
+            // chuka ho toh pending aakhri jawab, warna
+            // wahi "(roka gaya)" jo aam cancel par
+            // paint hota hai — aadha jawab DB me hai,
+            // history par wahi dikhega.
+            fun redriveAfterFailedClear(
+                restored: Boolean, job: Job?
+            ) {
+                if (!restored) return
+                try {
+                    if (job?.isActive == true) {
+                        deliverStreamRestore()
+                        deliverPendingTurnFinal()
+                    } else if (job != null) {
+                        val finalText =
+                            if (snapPendingFinalGeneration ==
+                                snapTurnGeneration
+                            ) {
+                                snapPendingFinalText
+                            } else {
+                                null
+                            }
+                        jsCall(
+                            "__jennaDone",
+                            finalText ?: "(roka gaya)",
+                            snapTurnGeneration
+                        )
+                        syncChatFromDb()
+                    } else {
+                        deliverPendingTurnFinal()
+                        syncChatFromDb()
+                    }
+                } catch (ignored: Throwable) {
+                }
             }
             // Taala sirf pehchan/job pakadne tak: join taale
             // ke andar hota toh turn ka finally wahi taala
@@ -3005,7 +3121,9 @@ class JennaActivity : Activity() {
                 }
                 clearChatInFlight = true
                 clearGeneration.incrementAndGet()
-                turnGeneration.incrementAndGet()
+                snapTurnGeneration = turnGeneration.get()
+                clearTurnGeneration =
+                    turnGeneration.incrementAndGet()
                 snapRendererDiedGeneration =
                     rendererDiedTurnGeneration
                 snapPendingFinalGeneration =
@@ -3097,6 +3215,7 @@ class JennaActivity : Activity() {
             } finally {
                 val pending = work
                 var deliverNow = false
+                var restoredNow = false
                 synchronized(this@JennaActivity) {
                     if (pending == null || pending.isCompleted ||
                         !deleteStarted.get()
@@ -3133,12 +3252,13 @@ class JennaActivity : Activity() {
                         if (cleared != true) {
                             // Chat miti nahi — mitaya hua
                             // pending/draft snapshot wapas.
-                            restoreWipedState()
+                            restoredNow = restoreWipedState()
                         }
                         deliverNow = true
                     }
                 }
                 if (deliverNow) {
+                    redriveAfterFailedClear(restoredNow, job)
                     // Clear ke beech held hua send ab
                     // jayega; tala laga ho toh
                     // deliverHeldSend use waisa hi held
@@ -3154,14 +3274,21 @@ class JennaActivity : Activity() {
                     cleared = null
                     pending.invokeOnCompletion { cause ->
                         val ok = cause == null && workOk.get()
+                        var restoredLate = false
                         synchronized(this@JennaActivity) {
                             clearChatInFlight = false
                             if (ok && turnJob === job) {
                                 turnJob = null
                             }
                             if (!ok) {
-                                restoreWipedState()
+                                restoredLate =
+                                    restoreWipedState()
                             }
+                        }
+                        if (!ok) {
+                            redriveAfterFailedClear(
+                                restoredLate, job
+                            )
                         }
                         try { deliverHeldSend() }
                         catch (ignored: Throwable) {}
@@ -4911,7 +5038,20 @@ class JennaActivity : Activity() {
             !historySettled
         ) {
             synchronized(this) {
-                pendingAttachPaints.add(fn to text)
+                // Seema-band kataar: tala/page ke peeche
+                // bina-seema bulbule memory phula sakte
+                // the. Bhari ho toh naya paint chhodo —
+                // asal message DB/held raaste par hai.
+                var approx = text.length
+                for (paint in pendingAttachPaints) {
+                    approx += paint.second.length
+                }
+                if (pendingAttachPaints.size <
+                    MAX_HELD_SENDS &&
+                    approx <= MAX_HELD_CHARS
+                ) {
+                    pendingAttachPaints.add(fn to text)
+                }
             }
             return
         }
@@ -5415,7 +5555,9 @@ class JennaActivity : Activity() {
     /**
      * Natija: turn ki pehchan (>0) jab turn chal pada,
      * -1 jab send held ho gaya, -2 jab send gaya hi
-     * nahi (khaali/lamba/destroyed screen).
+     * nahi (khaali/destroyed screen), -3 jab message
+     * hadd se lamba hai, -4 jab held kataar bhari hai.
+     * -3/-4 par page composer ka text wapas rakhta hai.
      */
     private fun sendLockedInternal(
         text: String?,
@@ -5430,6 +5572,20 @@ class JennaActivity : Activity() {
             if (isDestroyed) return -2L
             val clean = text?.trim().orEmpty()
             if (clean.isEmpty()) return -2L
+            // Lambai jaanch sabse pehle: pehle woh held
+            // kataar, pehchan-badlav aur chalte turn ke
+            // cancel ke baad hoti thi — lamba message
+            // chalta jawab kaat deta, held kataar me
+            // phans sakta tha, aur composer khaali ho
+            // jane se likha text kho jata tha.
+            if (clean.length > MAX_MESSAGE_CHARS) {
+                paintAttach(
+                    "__jennaNote",
+                    "Message bahut lamba hai — chhota karke bhejo, " +
+                        "phir pura jawab dungi."
+                )
+                return -3L
+            }
             // Bheja gaya text hi composer draft tha toh
             // snapshot saaf — bheja draft reload par
             // wapas nahi aayega. Wake/chip wala send
@@ -5453,13 +5609,43 @@ class JennaActivity : Activity() {
             if (AppLock.isLocked(this@JennaActivity) ||
                 clearChatInFlight
             ) {
-                synchronized(this@JennaActivity) {
-                    pendingHeldSends.add(
-                        HeldSend(
-                            clean, imageBase64,
-                            attachmentName, attachmentText
+                // Kataar seema-band: tala/clear ke peeche
+                // bina-seema send (photo samet) memory
+                // phula sakte the. Bhari kataar par
+                // imaandar note, message gaya nahi.
+                val queued = synchronized(this@JennaActivity) {
+                    var approx = clean.length +
+                        (imageBase64?.length ?: 0) +
+                        (attachmentText?.length ?: 0)
+                    for (held in pendingHeldSends) {
+                        approx += held.text.length +
+                            (held.imageBase64?.length ?: 0) +
+                            (held.attachmentText?.length ?: 0)
+                    }
+                    if (pendingHeldSends.size >=
+                        MAX_HELD_SENDS ||
+                        approx > MAX_HELD_CHARS
+                    ) {
+                        false
+                    } else {
+                        pendingHeldSends.add(
+                            HeldSend(
+                                clean, imageBase64,
+                                attachmentName, attachmentText
+                            )
                         )
+                        true
+                    }
+                }
+                if (!queued) {
+                    paintAttach(
+                        "__jennaNote",
+                        "arre, bahut saare message atke hue " +
+                            "hain \uD83D\uDE48 yeh wala abhi " +
+                            "nahi gaya — thodi der baad phir " +
+                            "bhejna na"
                     )
+                    return -4L
                 }
                 return -1L
             }
@@ -5489,15 +5675,6 @@ class JennaActivity : Activity() {
             turnJob?.cancel()
             // Naya message = purani awaaz band, baat kat-ti nahi.
             try { VoiceEngine.stop() } catch (ignored: Throwable) {}
-            if (clean.length > MAX_MESSAGE_CHARS) {
-                jsCall(
-                    "__jennaDone",
-                    "Message bahut lamba hai — chhota karke bhejo, " +
-                        "phir pura jawab dungi.",
-                    generation
-                )
-                return -2L
-            }
             turnJob = scope.launch {
                 var ownReply: String? = null
                 try {
@@ -5896,15 +6073,26 @@ class JennaActivity : Activity() {
                     // tha) — ab agli held bhejo, warna woh
                     // hamesha atki reh jati.
                     try {
-                        val chain = heldChainGeneration
-                        if (chain != -1L &&
-                            (chain == generation ||
-                                generation ==
-                                turnGeneration.get())
+                        // -2 = held turn abhi chal raha hai,
+                        // uski asal pehchan lagni baaki hai;
+                        // yahi sabse taaza turn hai toh
+                        // kataar yahi se aage badhegi.
+                        val chainNext = synchronized(
+                            this@JennaActivity
                         ) {
-                            heldChainGeneration = -1L
-                            deliverHeldSend()
+                            val chain = heldChainGeneration
+                            if (chain != -1L &&
+                                (chain == generation ||
+                                    generation ==
+                                    turnGeneration.get())
+                            ) {
+                                heldChainGeneration = -1L
+                                true
+                            } else {
+                                false
+                            }
                         }
+                        if (chainNext) deliverHeldSend()
                     } catch (ignored: Throwable) {
                     }
                 }
@@ -5917,6 +6105,9 @@ class JennaActivity : Activity() {
         // Ek message ki seema: isse lamba paste model kharcha aur
         // yaad dono phula deta hai; imaandar wajah ke saath mana.
         private const val MAX_MESSAGE_CHARS = 20_000
+        // Held kataar ki seema: 10 send, kul ~8 MB.
+        private const val MAX_HELD_SENDS = 10
+        private const val MAX_HELD_CHARS = 8 * 1024 * 1024
         private const val MAX_PAINT_CHARS = 100_000
         private const val ASYNC_CHUNK_CHARS = 262144
         // Page ke async-callback token ka aakar.

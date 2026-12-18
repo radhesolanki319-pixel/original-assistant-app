@@ -1098,6 +1098,13 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
             return@withContext "query hadd se lambi hai (${query.length} " +
                 "akshar, seema 200) — chhota shabd do."
         }
+        // Workspace root khud link ho toh khoj link ke
+        // paar (app ke bahar) ki file padh leti thi —
+        // resolve() wala hi niyam, khoj bhi mana.
+        if (StoreGuard.isSymlink(workspace.root)) {
+            return@withContext "Workspace folder link " +
+                "(symlink) hai — suraksha ke liye khoj mana hai."
+        }
         val hits = mutableListOf<String>()
         try {
             val base = workspace.root.canonicalFile
@@ -1116,11 +1123,33 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                     } catch (ignored: Throwable) {
                         null
                     }
-                    !(parent != null &&
-                        parent.path == rootCanonical.path &&
-                        dir.name in setOf(
-                            "checkpoints", "backups", "images"
-                        ))
+                    // backups kisi bhi gehraai par band
+                    // (resolve wala niyam): asal
+                    // (canonical) hisse jaancho, isliye
+                    // link ghum kar backups me jane wala
+                    // folder bhi andar nahi ghusega.
+                    // Rahasya-jaisa folder naam bhi wahi.
+                    val canonicalRel = try {
+                        dir.canonicalFile
+                            .relativeTo(rootCanonical).path
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    val blocked = canonicalRel == null ||
+                        (canonicalRel.isNotEmpty() &&
+                        (canonicalRel.split(File.separator)
+                            .any {
+                                it.equals(
+                                    "backups",
+                                    ignoreCase = true
+                                )
+                            } || secretLikePath(canonicalRel)))
+                    !blocked &&
+                        !(parent != null &&
+                            parent.path == rootCanonical.path &&
+                            dir.name in setOf(
+                                "checkpoints", "backups", "images"
+                            ))
                 }) {
                 // Kataav asal me ruke: 2000 file tak ki
                 // padhai bina jaanch ke turn ruke par bhi
@@ -1135,6 +1164,24 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                 // Symlink se workspace ke bahar ki file nahi padhenge.
                 val canonical = try { file.canonicalFile } catch (ignored: Throwable) { continue }
                 if (!canonical.path.startsWith(base.path + File.separator)) continue
+                // backups hissa (link ghum kar bhi) aur
+                // rahasya-jaisi file (.env/*key*/*token*/
+                // *secret*/credentials — backup wala hi
+                // naam-jaal) khoj me kabhi nahi: asal
+                // raasta aur dikhne wala raasta dono
+                // jaanche hain.
+                val canonicalRel = try {
+                    canonical.relativeTo(base).path
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                if (canonicalRel.split(File.separator).any {
+                        it.equals("backups", ignoreCase = true)
+                    } || secretLikePath(canonicalRel) ||
+                    secretLikePath(workspace.relative(file))
+                ) {
+                    continue
+                }
                 scanned++
                 try {
                     val text = BoundedRead.fileText(canonical, 500_000)
@@ -1166,7 +1213,8 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
         if (hits.isEmpty()) {
             "\"${PromptFence.strip(query)}\" khoji gayi files me " +
                 "nahi mila (workspace ke checkpoints/backups/" +
-                "images folder khoje nahi jate)."
+                "images folder aur rahasya-jaisi file " +
+                "khoji nahi jati)."
         } else {
             hits.joinToString("\n")
         }

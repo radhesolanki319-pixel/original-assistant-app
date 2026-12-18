@@ -924,10 +924,19 @@ object SmartMemoryBackup {
             // use badal kar manual/auto sync ke
             // status me galat "adhura" ghusa deta
             // tha. Kataav EnrichResult me jata hai.
-            wanted["CHAT_TIMELINE_READABLE.txt"] =
-                chat.timeline.toByteArray(Charsets.UTF_8)
-            wanted["workspace/exports/sessions_full_backup.json"] =
-                chat.json.toByteArray(Charsets.UTF_8)
+            // Chat padhai giri ho (par zip me purani
+            // chat pehle se hai) toh giri hui chat ke
+            // hisse kahin nahi judenge aur chats
+            // mirror bhi nahi hoga — pehle adhura
+            // chat.json achhe Jenna-Chats-Latest.json
+            // mirror ko kuchal deta tha.
+            if (!chat.failed) {
+                wanted["CHAT_TIMELINE_READABLE.txt"] =
+                    chat.timeline.toByteArray(Charsets.UTF_8)
+                wanted["workspace/exports/" +
+                    "sessions_full_backup.json"] =
+                    chat.json.toByteArray(Charsets.UTF_8)
+            }
             val missing = wanted.filterKeys { it !in existing }
             // Rahasya entry ho toh kuch missing na ho
             // tab bhi zip dobara bane — pehle aisi zip
@@ -1037,11 +1046,15 @@ object SmartMemoryBackup {
                     input.copyTo(out)
                 }
             }
-            mirrorToDownloads(
-                context, "Jenna-Chats-Latest.json",
-                "application/json"
-            ) { out ->
-                out.write(chat.json.toByteArray(Charsets.UTF_8))
+            if (!chat.failed) {
+                mirrorToDownloads(
+                    context, "Jenna-Chats-Latest.json",
+                    "application/json"
+                ) { out ->
+                    out.write(
+                        chat.json.toByteArray(Charsets.UTF_8)
+                    )
+                }
             }
             // Drive juda ho toh wahi zip wahan bhi
             // chadhe (account/message/restore-check
@@ -3249,12 +3262,27 @@ object SmartMemoryBackup {
         }
     }
 
+    /**
+     * Downloads mirror bina achhi copy kaate: pehle
+     * IS_PENDING asthayi entry me likho, lambai
+     * jaancho, phir publish karke purani copy hatao
+     * aur asal naam do. Pehle maujooda entry par
+     * "wt" khulta tha — likhai beech me gire toh
+     * achhi copy aadhi/khaali reh jati thi.
+     * Bachi seema: publish ke baad purani hata kar
+     * naam badalne ke beech crash ho toh data
+     * asthayi naam wali file me Downloads me hi
+     * milega (agli mirror use saaf kar degi),
+     * asal naam wali copy us pal nahi hogi.
+     */
     private fun mirrorToDownloads(
         context: Context,
         name: String,
         mimeType: String,
         write: (OutputStream) -> Unit
     ): Boolean {
+        var tempUri: Uri? = null
+        var published = false
         return try {
             if (Build.VERSION.SDK_INT < 29) return false
             val resolver = context.contentResolver
@@ -3264,29 +3292,158 @@ object SmartMemoryBackup {
             val existing = findExistingDownload(
                 context, name, relativePath
             )
-            val uri: Uri = existing ?: run {
-                val values = ContentValues()
-                values.put(
-                    MediaStore.Downloads.DISPLAY_NAME, name
-                )
-                values.put(
-                    MediaStore.Downloads.MIME_TYPE, mimeType
-                )
-                values.put(
-                    MediaStore.Downloads.RELATIVE_PATH,
-                    relativePath
-                )
-                resolver.insert(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    values
-                ) ?: return false
-            }
+            // Pichhli crash ki asthayi copy saaf karo.
+            deleteStaleMirrorTemps(context, name, relativePath)
+            val tempName = name + ".tmp-" +
+                System.nanoTime().toString()
+            val values = ContentValues()
+            values.put(
+                MediaStore.Downloads.DISPLAY_NAME, tempName
+            )
+            values.put(
+                MediaStore.Downloads.MIME_TYPE, mimeType
+            )
+            values.put(
+                MediaStore.Downloads.RELATIVE_PATH,
+                relativePath
+            )
+            values.put(MediaStore.Downloads.IS_PENDING, 1)
+            val uri = resolver.insert(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                values
+            ) ?: return false
+            tempUri = uri
+            var written = 0L
             val stream = resolver
                 .openOutputStream(uri, "wt") ?: return false
-            stream.use { out -> write(out) }
-            true
+            stream.use { raw ->
+                val counting = object : OutputStream() {
+                    override fun write(b: Int) {
+                        raw.write(b)
+                        written++
+                    }
+
+                    override fun write(
+                        b: ByteArray,
+                        off: Int,
+                        len: Int
+                    ) {
+                        raw.write(b, off, len)
+                        written += len
+                    }
+
+                    override fun flush() = raw.flush()
+                    override fun close() = raw.close()
+                }
+                write(counting)
+                counting.flush()
+            }
+            // Lambai jaanch: jitna likha, entry me utna
+            // hi hona chahiye, warna publish nahi.
+            val stored = try {
+                resolver.openFileDescriptor(uri, "r")
+                    ?.use { it.statSize } ?: -1L
+            } catch (ignored: Throwable) {
+                -1L
+            }
+            if (stored != written) return false
+            // Publish (abhi asthayi naam se), phir
+            // purani copy hata kar asal naam do —
+            // achhi copy likhai ke dauraan kabhi
+            // nahi katti.
+            val publish = ContentValues()
+            publish.put(MediaStore.Downloads.IS_PENDING, 0)
+            if (resolver.update(uri, publish, null, null) <= 0) {
+                return false
+            }
+            published = true
+            if (existing != null &&
+                resolver.delete(existing, null, null) <= 0
+            ) {
+                return false
+            }
+            val rename = ContentValues()
+            rename.put(
+                MediaStore.Downloads.DISPLAY_NAME, name
+            )
+            if (resolver.update(uri, rename, null, null) <= 0) {
+                return false
+            }
+            // Naam takraav par MediaStore chup-chaap
+            // "name (1)" bana sakta hai — asal naam
+            // mila tabhi safal bolo.
+            downloadDisplayName(context, uri) == name
         } catch (ignored: Throwable) {
             false
+        } finally {
+            // Nakami par asthayi entry peeche nahi
+            // chhootegi; publish ho chuki ho aur
+            // naam wala kadam gira ho toh data wahi
+            // file me hai, use mat mitao.
+            val uri = tempUri
+            if (uri != null && !published) {
+                try {
+                    context.contentResolver
+                        .delete(uri, null, null)
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun downloadDisplayName(
+        context: Context,
+        uri: Uri
+    ): String? = try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+            null, null, null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                cursor.getString(0)
+            } else {
+                null
+            }
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /** Isi mirror ki purani asthayi copy saaf karo. */
+    private fun deleteStaleMirrorTemps(
+        context: Context,
+        name: String,
+        relativePath: String
+    ) {
+        try {
+            val ids = ArrayList<Long>()
+            context.contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID),
+                "_display_name LIKE ? AND " +
+                    "relative_path LIKE ?",
+                arrayOf(name + ".tmp-%", "$relativePath%"),
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    ids.add(cursor.getLong(0))
+                }
+            }
+            for (id in ids) {
+                try {
+                    context.contentResolver.delete(
+                        Uri.withAppendedPath(
+                            MediaStore.Downloads
+                                .EXTERNAL_CONTENT_URI,
+                            id.toString()
+                        ),
+                        null, null
+                    )
+                } catch (ignored: Throwable) {
+                }
+            }
+        } catch (ignored: Throwable) {
         }
     }
 

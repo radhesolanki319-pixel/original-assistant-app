@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.agent.JennaPersona
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.service.AssistantService
@@ -655,6 +656,17 @@ class ChatActivity : Activity() {
     private fun handleWakeIntent(intent: Intent?) {
         try {
             if (intent == null) return
+            // Tala laga ho toh wake/mic/prefill kuch nahi
+            // chalega (JennaActivity wala hi niyam) —
+            // extra saaf karke chhod do, PIN khulne par
+            // purana kaam apne aap nahi chalega.
+            if (AppLock.isLocked(this)) {
+                intent.removeExtra(EXTRA_WAKE_COMMAND)
+                intent.removeExtra(EXTRA_WAKE_LISTEN)
+                intent.removeExtra(EXTRA_PREFILL)
+                intent.removeExtra(EXTRA_INTERNAL_TOKEN)
+                return
+            }
             // Recents se wapas khulne par purana wake
             // intent dobara aata hai — purana kaam/mic
             // dobara nahi chalega.
@@ -974,6 +986,12 @@ class ChatActivity : Activity() {
 
     /** Purani baatcheet dikhao — peeche se, jaal ke saath. */
     private fun loadHistory() {
+        // Tala laga ho toh purani baatcheet paint nahi
+        // hogi (JennaActivity wala hi niyam).
+        if (AppLock.isLocked(this)) {
+            historyLoading = false
+            return
+        }
         scope.launch { loadHistoryNow() }
     }
 
@@ -993,7 +1011,10 @@ class ChatActivity : Activity() {
             }
             // Beech me naya message/chat ho gaya toh yeh
             // purani paint chhod do — kram nahi bigdega.
+            // Padhte-padhte tala lag gaya ho toh bhi paint
+            // nahi hogi.
             if (generation != historyGeneration) return
+            if (AppLock.isLocked(this@ChatActivity)) return
             // Shuru wali "Today" pill hatao — asal din-pill
             // har din ke pehle message ke upar lagegi.
             firstPillView?.let { messagesBox.removeView(it) }
@@ -1024,7 +1045,8 @@ class ChatActivity : Activity() {
             // Itihaas na mile toh khaali chat se shuru karo.
         } finally {
             historyLoading = false
-            if (sendAfterHistory && !isFinishing && !isDestroyed) {
+            if (sendAfterHistory && !isFinishing && !isDestroyed &&
+                !AppLock.isLocked(this@ChatActivity)) {
                 sendAfterHistory = false
                 sendCurrentMessage()
             }
@@ -1648,6 +1670,19 @@ class ChatActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         try {
+            // Tala laga ho toh picker/mic natija chhod do
+            // (JennaActivity mic wala hi niyam) — PIN
+            // khulne par purana natija apne aap nahi
+            // chalega.
+            if (AppLock.isLocked(this)) {
+                if (requestCode == REQUEST_SPEECH) {
+                    micInFlight = false
+                    WakeWordEngine.resume(
+                        WakeWordEngine.PauseReason.MIC, 700L
+                    )
+                }
+                return
+            }
             if (requestCode == REQUEST_PHOTO) {
                 if (resultCode == RESULT_OK) {
                     data?.data?.let { uri -> preparePhoto(uri) }

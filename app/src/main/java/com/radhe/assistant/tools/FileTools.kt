@@ -45,12 +45,27 @@ class Workspace(private val context: Context) {
         return try {
             val base = root.canonicalFile
             val target = File(base, clean).canonicalFile
-            if (target.path == base.path ||
-                target.path.startsWith(base.path + File.separator)
+            if (target.path != base.path &&
+                !target.path.startsWith(base.path + File.separator)
             ) {
-                target
-            } else {
                 null
+            } else if (target.path != base.path &&
+                target.relativeTo(base).path
+                    .split(File.separator)
+                    .any { it.equals("backups", ignoreCase = true) }
+            ) {
+                // backups hissa kisi bhi gehraai par band:
+                // usme poora backup (yaad/chat samet) hota
+                // hai — padhai/suchi/khoj/likhai/mitana
+                // seedha ya link ghum kar wahan nahi
+                // jayega. Backup auzaar apna checked-
+                // BackupDir darwaza istemal karte hain,
+                // is raaste se nahi aate. Canonical hisse
+                // jaanche hain, isliye alias link bhi
+                // pakda jata hai.
+                null
+            } else {
+                target
             }
         } catch (ignored: Throwable) {
             null
@@ -253,10 +268,32 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
         } catch (error: Throwable) {
             return@withContext "Suchi nahi mili: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
         }
-        if (entries.isEmpty()) return@withContext "Folder khaali hai: ${PromptFence.strip(path.ifBlank { "." })}"
+        // backups hissa suchi me bhi nahi (resolve wala
+        // hi niyam): naam ka hissa ya link ghum kar asal
+        // raasta backups me jaye, dono chhupe rahenge.
+        val visible = entries.filter { entry ->
+            try {
+                val rel = entry.canonicalFile
+                    .relativeTo(workspace.root.canonicalFile).path
+                rel.split(File.separator).none {
+                    it.equals("backups", ignoreCase = true)
+                }
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+        if (visible.isEmpty()) {
+            return@withContext if (entries.isEmpty()) {
+                "Folder khaali hai: ${PromptFence.strip(path.ifBlank { "." })}"
+            } else {
+                "Folder me sirf band hissa (backups) hai, " +
+                    "woh suchi me nahi dikhta: " +
+                    PromptFence.strip(path.ifBlank { "." })
+            }
+        }
         buildString {
             append("Folder: ").append(PromptFence.strip(path.ifBlank { "." })).append('\n')
-            for (entry in entries.take(MAX_LIST_ENTRIES)) {
+            for (entry in visible.take(MAX_LIST_ENTRIES)) {
                 if (entry.isDirectory) {
                     append("[folder] ").append(PromptFence.strip(entry.name)).append("/\n")
                 } else {
@@ -265,8 +302,8 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
             }
             if (capped) {
                 append("... aur bahut saari cheezein (5000 se zyada, ginati yahi roki)\n")
-            } else if (entries.size > MAX_LIST_ENTRIES) {
-                append("... aur ").append(entries.size - MAX_LIST_ENTRIES).append(" cheezein\n")
+            } else if (visible.size > MAX_LIST_ENTRIES) {
+                append("... aur ").append(visible.size - MAX_LIST_ENTRIES).append(" cheezein\n")
             }
         }.trimEnd()
     }
@@ -305,6 +342,21 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
         // (likhne wala na aaye toh padhai kabhi khatam
         // nahi hoti) — sirf aam file hi padhenge.
         if (!file.isFile) return@withContext "Yeh aam file nahi hai, padh nahi sakta: ${PromptFence.strip(path)}"
+        // Rahasya-jaisi file (.env, *key*, *token*,
+        // *secret*, credentials* — backup exclusion
+        // wala hi naam-jaal) padhai me mana: asal
+        // (canonical) raaste ke hisse jaanche hain,
+        // isliye link ghum kar aisi file par jana bhi
+        // pakda jata hai. Chune hue raaste ka naam bhi
+        // jaancha hai (link ka naam hi rahasya-jaisa ho
+        // toh bhi mana).
+        if (secretLikePath(workspace.relative(file)) ||
+            secretLikePath(path.trim().trimStart('/'))
+        ) {
+            return@withContext "Yeh rahasya-jaisi file hai, " +
+                "suraksha ke liye iski padhai mana hai: " +
+                PromptFence.strip(path)
+        }
         try {
             // Seema padhte samay: 40k akshar ke liye 256 KB
             // kaafi hai (sabse bhaari akshar 4 byte).
@@ -564,6 +616,15 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
             if (parentPath != rootPath &&
                 !parentPath.startsWith(rootPath + File.separator)
             ) {
+                null
+            } else if (parentPath != rootPath &&
+                parent.canonicalFile
+                    .relativeTo(workspace.root.canonicalFile).path
+                    .split(File.separator)
+                    .any { it.equals("backups", ignoreCase = true) }
+            ) {
+                // backups ke andar ka link bhi resolve
+                // wala hi band hissa hai — mitana mana.
                 null
             } else if (java.nio.file.Files.isSymbolicLink(
                     raw.toPath()

@@ -108,7 +108,9 @@ private const val MAX_VISITED = 20_000
 // seema — laakhon chhoti entry wala zip bhi CPU nahi khayega.
 private const val MAX_SEEN_ENTRIES = 10_000
 
-private fun secretLike(name: String): Boolean {
+// internal: read_file/search_files bhi yahi naam-jaal
+// istemal karte hain (backup exclusion wala hi niyam).
+internal fun secretLike(name: String): Boolean {
     // CamelCase seema todo: accessToken/clientSecret
     // shabd-jaal se nikal jate the.
     val lower = name
@@ -327,7 +329,7 @@ internal object AutoBackupState {
 /** Raaste ke kisi bhi hisse ka naam rahasya-jaisa ho toh
  *  roko — sirf file naam dekhne se "credentials/config.txt"
  *  ya ".env/notes.txt" backup me chala jata tha. */
-private fun secretLikePath(relPath: String): Boolean =
+internal fun secretLikePath(relPath: String): Boolean =
     relPath.split('/', '\\').any { secretLike(it) }
 
 /**
@@ -1221,7 +1223,12 @@ class BackupRestoreTool(private val context: Context) : Tool {
             // restore se wapas nahi aayenge, dabbe me
             // pehle se saaf rahe.
             "\n(Chat/settings wale hisse is restore se " +
-            "wapas nahi aate.)"
+            "wapas nahi aate.)" +
+            // Workspace restore badlav (merge) hai,
+            // poora badalna (replace) nahi: backup ke
+            // baad bani nayi file mit ti nahi.
+            "\n(Workspace me nayi file nahi mitegi, " +
+            "sirf backup wali file badlegi.)"
         // Restore ek hi haan me woh sab le aata hai jinke
         // liye alag-alag anumati lagti hai — samay wale
         // kaam (khud chalenge), plugin/MCP (bahar ke
@@ -1869,6 +1876,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 val failed = mutableListOf<String>()
                 var cronRestoreAttempted = false
                 var cronAlarmsOk = true
+                var workspaceMerged = false
                 for (item in BACKUP_ITEMS) {
                     // Kataav hisse ke beech me ruke — agla
                     // hissa purani haan par nahi badlega.
@@ -1890,6 +1898,12 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     val live = File(context.filesDir, item)
                     try {
                         if (item == "workspace" && fresh.isDirectory) {
+                            // File-dar-file badlav hai:
+                            // backup me na hone wali nayi
+                            // workspace file nahi mit ti —
+                            // natije me yahi imaandar baat
+                            // jayegi.
+                            workspaceMerged = true
                             var bad = 0
                             val workspaceRoot =
                                 filesRoot + File.separator + "workspace"
@@ -2036,8 +2050,18 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         "($entries file"
                 }
                 head +
-                    if (skipped > 0) ", $skipped chhodi gayi" else "" +
+                    (if (skipped > 0) {
+                        ", $skipped chhodi gayi"
+                    } else {
+                        ""
+                    }) +
                     "). " +
+                    (if (workspaceMerged) {
+                        "Workspace me nayi file nahi miti, " +
+                            "sirf backup wali file badli. "
+                    } else {
+                        ""
+                    }) +
                     // Alarm restore par hi phir lag gaye —
                     // purani "app band karke kholo" hidayat
                     // ab jhoothi hoti. Kuch alarm na lage

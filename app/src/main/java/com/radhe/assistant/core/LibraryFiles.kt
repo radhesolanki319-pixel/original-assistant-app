@@ -155,12 +155,33 @@ object LibraryFiles {
 
     private fun previewOf(file: File): String {
         val ext = file.name.substringAfterLast('.', "").lowercase()
-        if (ext !in TEXT_EXT || file.length() > MAX_TEXT_BYTES) return ""
+        if (ext !in TEXT_EXT) return ""
+        // Badi file par khaali preview nahi (systemText
+        // wala hi jaal): padhai pehle se 4KB seema-band
+        // hai, isliye 512KB se badi document ka preview
+        // bhi asal shuruaat dikhayega — pehle suchi me
+        // woh file bina preview ke "khaali" jaisi lagti
+        // thi jabki text tha.
         return try {
             val raw = file.inputStream().use { input ->
                 val buf = ByteArray(4_096)
-                val read = input.read(buf)
-                if (read <= 0) "" else String(buf, 0, read, Charsets.UTF_8)
+                // Ek read() chhota tukda de sakta hai
+                // (file beech me badli/stream) — buffer
+                // bhare ya EOF tak padho, warna preview
+                // bina wajah aadha reh jata tha.
+                var total = 0
+                while (total < buf.size) {
+                    val read = input.read(
+                        buf, total, buf.size - total
+                    )
+                    if (read <= 0) break
+                    total += read
+                }
+                if (total <= 0) {
+                    ""
+                } else {
+                    String(buf, 0, total, Charsets.UTF_8)
+                }
             }
             BoundedRead.takeSafe(
                 SecretGuard.scrub(cleanLines(raw))
@@ -361,25 +382,67 @@ object LibraryFiles {
         val ext = file.name.substringAfterLast('.', "").lowercase()
         if (ext !in TEXT_EXT) return ""
         return try {
-            val raw = file.inputStream().use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(8_192)
-                var total = 0L
-                while (total < MAX_TEXT_BYTES) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    out.write(buf, 0, read)
-                    total += read
-                }
-                String(out.toByteArray(), Charsets.UTF_8)
-            }
-            BoundedRead.takeSafe(
-                SecretGuard.scrub(cleanLines(raw)),
-                MAX_TEXT_CHARS
-            )
+            boundedText(file)
         } catch (ignored: Throwable) {
             ""
         }
+    }
+
+    /**
+     * Seema-band text, imaandar nishan ke saath: file
+     * padhai/akshar seema se badi ho ya rahasya jaisi
+     * line hati ho toh ant me saaf line judti hai —
+     * pehle kata/hata hua text poora asal lagta tha.
+     * Scrub wala bartav waisa hi hai.
+     */
+    private fun boundedText(file: File): String {
+        var moreBytes = false
+        val raw = file.inputStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8_192)
+            var total = 0L
+            while (total < MAX_TEXT_BYTES) {
+                val read = input.read(
+                    buf, 0,
+                    minOf(
+                        buf.size.toLong(),
+                        MAX_TEXT_BYTES - total
+                    ).toInt()
+                )
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                total += read
+            }
+            // Seema par ruke aur aage bhi hai kya —
+            // ek byte jhaank kar pakka karo.
+            if (total >= MAX_TEXT_BYTES) {
+                moreBytes = input.read() >= 0
+            }
+            String(out.toByteArray(), Charsets.UTF_8)
+        }
+        val cleaned = cleanLines(raw)
+        val removedLines =
+            raw.lineSequence().count() -
+                cleaned.lineSequence().count()
+        val scrubbed = SecretGuard.scrub(cleaned)
+        val notes = ArrayList<String>()
+        if (moreBytes || scrubbed.length > MAX_TEXT_CHARS) {
+            notes.add(
+                "file lambi hai, sirf pehla hissa dikhaya gaya hai"
+            )
+        }
+        if (removedLines > 0 || scrubbed != cleaned) {
+            notes.add("rahasya jaisi kuch line hata di gayi hain")
+        }
+        if (notes.isEmpty()) {
+            return BoundedRead.takeSafe(scrubbed, MAX_TEXT_CHARS)
+        }
+        val marker = "\n\n[Note: " +
+            notes.joinToString("; ") + ".]"
+        return BoundedRead.takeSafe(
+            scrubbed,
+            (MAX_TEXT_CHARS - marker.length).coerceAtLeast(0)
+        ) + marker
     }
 
     /**
@@ -877,22 +940,7 @@ object LibraryFiles {
             // ke bahar ki file nahi padhenge.
             val checked = systemFile(context, clean)
                 ?: return ""
-            val raw = checked.inputStream().use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(8_192)
-                var total = 0L
-                while (total < MAX_TEXT_BYTES) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    out.write(buf, 0, read)
-                    total += read
-                }
-                String(out.toByteArray(), Charsets.UTF_8)
-            }
-            BoundedRead.takeSafe(
-                SecretGuard.scrub(cleanLines(raw)),
-                MAX_TEXT_CHARS
-            )
+            boundedText(checked)
         } catch (ignored: Throwable) {
             ""
         }

@@ -18548,3 +18548,77 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi. 'Sab
 chalta hai' proof se pehle nahi.
+
+## §368 Held-send/clear/lock jaal, backups bandish, mirror suraksha (2026-12-18 dopahar, 15:33 run)
+
+Do-agent audit (chat WebView/bridge/lock + Library/
+media/file/backup; design/boli/persona achhuta)
+ke 12 pakke jaal band, saath §367 ka bacha
+Library previewOf:
+
+- **Library preview:** 512KB se badi document ka
+  preview ab asal shuruaat dikhata hai (padhai
+  4KB seema-band thi hi); ek read() ke chhote
+  tukde par buffer bhare/EOF tak padhai.
+  Document/system text kataav ya hati secret
+  line par ant me imaandar marker line.
+- **Held-send wedge band:** chain pehle sentinel
+  se claim hoti hai — tez turn ke finally ke
+  baad stale generation kataar ko hamesha ke
+  liye nahi rokegi. Held kataar seema-band
+  (10 send / ~8MB), zyada par imaandar note +
+  composer text wapas.
+- **Clear fail imaandari:** pehle wali generation
+  snapshot; delete fail/abandon par (beech me
+  naya send na ho toh) generation wapas +
+  stream/final dobara paint — jawab gayab aur
+  typing row atki nahi rahegi.
+- **ChatActivity tala:** history/wake/mic/picker
+  natija tala lage par nahi chalta (JennaActivity
+  wala hi niyam). Page-load galti par onResume
+  asset page dobara load karta hai — process
+  maare bina recovery.
+- **Lamba message:** 20k seema jaanch sabse
+  pehle — chalta turn cancel nahi hota, message
+  kataar me nahi ghusta, composer text bacha
+  rehta hai.
+- **backups/secret bandish file tools par:**
+  Workspace.resolve canonical hisso me backups
+  (alias samet, kisi gehraai) mana; read_file
+  secret-naam file mana; search_files root
+  symlink mana + backups/secret folder prune.
+  Backup tools ka apna raasta achhuta.
+- **Downloads mirror suraksha:** IS_PENDING
+  asthayi entry me likhai, lambai verify, publish,
+  phir purani hata kar rename — achhi copy pehle
+  kat-ti nahi. chat capture fail par chats mirror
+  poori skip. Residual: publish ke baad rename
+  se pehle crash ho toh data asthayi naam me
+  milega; MediaStore bartav phone proof baaki.
+- **Restore imaandari:** workspace merge hai
+  (nayi file nahi mit-ti) — dabba aur natija
+  ab yahi sach bolte hain.
+- **Session import hash seema:** isFile lazmi,
+  5MB+1 par abort — FIFO par anumati dabba
+  atakega nahi.
+- **Tasveer .part:** fsync+rename, nakami par
+  safai — aadhi paid tasveer Library me asal
+  bankar nahi padegi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 1274 class, sirf
+purani deprecation warnings. JS node --check pass.
+git diff --check saaf, saaf key grep 0 hits. Local
+commit, push/APK nahi — §337–§368 agle ek-saath
+build me jayenge, v187 proof pehle.
+Bache jaal: web_fetch/web_search saamne bina dabba
+(UX faisla user ka), FLAG_SECURE/recents thumbnail
+(user faisla), Downloads mirror rename residual +
+phone proof, ChatActivity tala khulne par history
+reload nahi (recreate par aayegi).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi. 'Sab
+chalta hai' proof se pehle nahi.

@@ -25,6 +25,54 @@ import kotlinx.coroutines.withContext
  */
 private const val MAX_IMPORT_FILE_BYTES = 5_000_000L
 
+/**
+ * Seema-band SHA-256 nishan: sirf aam file, aur
+ * padhai seema+1 byte par rukti hai. Pehle dono
+ * hash jagah bina seema padhti thi — jaanch ke baad
+ * file badh jaye (ya FIFO jaisi khaas file ho, jiska
+ * length 0 dikhta hai) toh hash padhai atak/phul
+ * sakti thi. Seema paar ya galti par null.
+ */
+private fun cappedSha256(file: File): String? = try {
+    if (!file.isFile) {
+        null
+    } else {
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+        var total = 0L
+        var over = false
+        file.inputStream().use { input ->
+            val buffer = ByteArray(32 * 1024)
+            while (!over) {
+                val room = MAX_IMPORT_FILE_BYTES + 1 - total
+                if (room <= 0) {
+                    over = true
+                    break
+                }
+                val read = input.read(
+                    buffer, 0,
+                    minOf(buffer.size.toLong(), room).toInt()
+                )
+                if (read < 0) break
+                total += read
+                if (total > MAX_IMPORT_FILE_BYTES) {
+                    over = true
+                } else {
+                    digest.update(buffer, 0, read)
+                }
+            }
+        }
+        if (over) {
+            null
+        } else {
+            digest.digest()
+                .joinToString("") { "%02x".format(it) }
+        }
+    }
+} catch (ignored: Throwable) {
+    null
+}
+
 class SessionExportTool(
     private val sessions: SessionStore,
     private val workspace: Workspace
@@ -286,23 +334,8 @@ class SessionImportTool(
         // sirf aakar+samay tha, utne hi aakar ki dusri
         // file samay mila kar badli ja sakti thi
         // (cron/todo pin wala hi niyam).
-        val token = try {
-            val digest = java.security.MessageDigest
-                .getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val buffer = ByteArray(32 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    digest.update(buffer, 0, read)
-                }
-            }
-            digest.digest()
-                .joinToString("") { "%02x".format(it) } +
-                "\n" + file.path
-        } catch (ignored: Throwable) {
-            ""
-        }
+        val token = cappedSha256(file)
+            ?.let { it + "\n" + file.path } ?: ""
         // Asal ginati dabbe me: header ke number par
         // bharosa nahi, file padh kar gino (seema-band).
         val preview = try {
@@ -443,30 +476,7 @@ class SessionImportTool(
             val pinnedHash = pinToken.substringBefore("\n")
             val pinnedFile = pinToken.substringAfter("\n", "")
             val nowHash = withContext(Dispatchers.IO) {
-                try {
-                    if (!file.isFile ||
-                        file.length() > MAX_IMPORT_FILE_BYTES
-                    ) {
-                        ""
-                    } else {
-                        val digest = java.security
-                            .MessageDigest
-                            .getInstance("SHA-256")
-                        file.inputStream().use { input ->
-                            val buffer = ByteArray(32 * 1024)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                digest.update(buffer, 0, read)
-                            }
-                        }
-                        digest.digest().joinToString("") {
-                            "%02x".format(it)
-                        }
-                    }
-                } catch (ignored: Throwable) {
-                    ""
-                }
+                cappedSha256(file) ?: ""
             }
             if (pinnedFile != file.path ||
                 pinnedHash.isEmpty() || pinnedHash != nowHash

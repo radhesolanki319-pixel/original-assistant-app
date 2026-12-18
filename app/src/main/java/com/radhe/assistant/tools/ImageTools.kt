@@ -14,6 +14,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
@@ -331,14 +332,37 @@ class ImageGenerateTool(
                     .format(Date())
                 // Ek hi second me dusri tasveer pehli (kharcha
                 // lagi hui) ko chup-chaap nahi mitayegi.
-                var file = File(dir, "img-$stamp.$ext")
-                var suffix = 2
-                while (!file.createNewFile()) {
-                    if (suffix > 99) {
-                        return@withContext "Tasveer ke liye " +
-                            "khaali naam nahi mila, nahi rakhi."
+                // Manzil aur .part dono khaali naam pakka
+                // karke (video wala pattern): pehle seedha
+                // manzil par likha jata tha, beech me crash/
+                // cancel par aadhi tasveer asal naam se
+                // padi reh jati thi.
+                var file: File? = null
+                var part: File? = null
+                for (n in 0 until 100) {
+                    val nameSuffix =
+                        if (n == 0) "" else "-${n + 1}"
+                    val candidate =
+                        File(dir, "img-$stamp$nameSuffix.$ext")
+                    val candidatePart = File(
+                        dir, "img-$stamp$nameSuffix.$ext.part"
+                    )
+                    try {
+                        if (candidate.createNewFile()) {
+                            if (candidatePart.createNewFile()) {
+                                file = candidate
+                                part = candidatePart
+                                break
+                            }
+                            candidate.delete()
+                        }
+                    } catch (ignored: Throwable) {
+                        break
                     }
-                    file = File(dir, "img-$stamp-${suffix++}.$ext")
+                }
+                if (file == null || part == null) {
+                    return@withContext "Tasveer ke liye " +
+                        "khaali naam nahi mila, nahi rakhi."
                 }
                 // Ruka turn kharcha lagi tasveer bhi file
                 // bankar nahi chhodega. ensureActive bhi
@@ -347,8 +371,40 @@ class ImageGenerateTool(
                 // jati thi.
                 try {
                     currentCoroutineContext().ensureActive()
-                    file.writeBytes(bytes)
+                    // Naam pakka karne ke baad part link
+                    // se badal gaya ho toh likhai link ke
+                    // paar nahi jayegi.
+                    if (StoreGuard.isSymlink(part)
+                    ) {
+                        throw IllegalStateException(
+                            "tasveer rakhne ki jagah badal gayi"
+                        )
+                    }
+                    java.io.FileOutputStream(part).use { out ->
+                        out.write(bytes)
+                        out.flush()
+                        out.fd.sync()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!part.renameTo(file)) {
+                        // Copy wala raasta link ke paar ja
+                        // sakta hai — dono asal khaali/
+                        // apni file hon tabhi (video wala
+                        // hi jaal).
+                        if (StoreGuard.isSymlink(part) ||
+                            StoreGuard.isSymlink(file) ||
+                            file.length() != 0L
+                        ) {
+                            throw IllegalStateException(
+                                "tasveer rakhne ki jagah " +
+                                    "badal gayi"
+                            )
+                        }
+                        part.copyTo(file, overwrite = true)
+                        part.delete()
+                    }
                 } catch (error: Throwable) {
+                    try { part.delete() } catch (ignored: Throwable) { }
                     try { file.delete() } catch (ignored: Throwable) { }
                     throw error
                 }
