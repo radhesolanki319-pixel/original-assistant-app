@@ -47,6 +47,15 @@ const POLL_HOLD_MS = envMs("POLL_HOLD_MS", 25_000, 100, 60_000);
 const WAIT_MS = envMs("WAIT_MS", 280_000, 100, 290_000);
 // Ek kamre me ek saath itni hi maang (kataar + intezaar).
 const MAX_WAITING = 16;
+// Kul + per-IP seema (§380): 256 kamre x 16 = 4096
+// latke socket + 200KB body har ek — ek IP nakli
+// chaabiyon se poora relay bhar sakta tha. Asal
+// istemal: ek kamra, kuch hi maang.
+const MAX_WAITING_TOTAL = 64;
+const MAX_WAITING_PER_IP = 16;
+// Nakli poller: ek IP se itne hi kamre poll honge
+// (asal Jenna ek hai).
+const MAX_POLLERS_PER_IP = 4;
 // Kamro ki kul seema — ajnabi chaabiyon se yaad na bhare.
 const MAX_ROOMS = Math.floor(
   envMs("MAX_ROOMS", 256, 2, 4096)
@@ -109,6 +118,14 @@ function evictRoom() {
           room.lastTouch > cutoff) {
         continue;
       }
+      // Ack mili maang par kaam phone par chal raha
+      // hai — aisa kamra hataya toh jhootha 503 aur
+      // retry par dohra kaam.
+      let acked = false;
+      for (const w of room.waiting.values()) {
+        if (w.acked) { acked = true; break; }
+      }
+      if (acked) continue;
       if (!victim || room.lastTouch < victim.lastTouch) {
         victim = room;
       }
@@ -146,7 +163,7 @@ function roomFor(auth) {
     }
     room = {
       hash, poller: null, pollerTimer: null,
-      pollerInstance: null,
+      pollerInstance: null, pollerIp: null,
       queue: [], waiting: new Map(),
       pending: 0, lastTouch: Date.now(),
       ackCapable: false,
@@ -165,7 +182,8 @@ function roomFor(auth) {
 // atki rahegi, jabki Jenna naye kamre me poll karegi.
 function cleanupRoom(room) {
   if (!room.poller && room.queue.length === 0 &&
-      room.waiting.size === 0 && room.pending === 0) {
+      room.waiting.size === 0 && room.pending === 0 &&
+      rooms.get(room.hash) === room) {
     rooms.delete(room.hash);
   }
 }
@@ -230,6 +248,7 @@ function pump(room) {
   const res = room.poller;
   room.poller = null;
   room.pollerInstance = null;
+  room.pollerIp = null;
   if (room.pollerTimer) {
     clearTimeout(room.pollerTimer);
     room.pollerTimer = null;
@@ -278,17 +297,54 @@ function pump(room) {
   });
 }
 
+function waitingCounts(ip) {
+  let total = 0;
+  let mine = 0;
+  for (const room of rooms.values()) {
+    for (const w of room.waiting.values()) {
+      total++;
+      if (w.ip === ip) mine++;
+    }
+  }
+  return { total, mine };
+}
+function pollerCountForIp(ip, exceptRoom) {
+  let n = 0;
+  for (const room of rooms.values()) {
+    if (room !== exceptRoom && room.poller &&
+        room.pollerIp === ip) {
+      n++;
+    }
+  }
+  return n;
+}
+
 async function handlePoll(req, res) {
   const found = roomFor(req.headers.authorization);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  const ip = clientIp(req);
+  // Nakli poller cap body padhne se pehle bhi aur
+  // baad me bhi (race) — apna kamra ginati me nahi.
+  if (pollerCountForIp(ip, room) >= MAX_POLLERS_PER_IP) {
+    cleanupRoom(room);
+    return sendJson(res, 429, {
+      ok: false, error: "Bahut zyada poller hain.",
+    });
+  }
   room.pending++;
   try {
     await readBody(req).catch(() => "");
   } finally {
     room.pending--;
+  }
+  if (pollerCountForIp(ip, room) >= MAX_POLLERS_PER_IP) {
+    cleanupRoom(room);
+    return sendJson(res, 429, {
+      ok: false, error: "Bahut zyada poller hain.",
+    });
   }
   // Ek kamre me ek Jenna: dusri Jenna (alag
   // instance) pehli ko hata kar ghusegi nahi —
@@ -322,10 +378,12 @@ async function handlePoll(req, res) {
   if (room.pollerTimer) clearTimeout(room.pollerTimer);
   room.poller = res;
   room.pollerInstance = instance;
+  room.pollerIp = ip;
   room.pollerTimer = setTimeout(() => {
     if (room.poller === res) {
       room.poller = null;
       room.pollerInstance = null;
+      room.pollerIp = null;
       room.pollerTimer = null;
       sendEmpty(res);
       cleanupRoom(room);
@@ -335,6 +393,7 @@ async function handlePoll(req, res) {
     if (room.poller === res) {
       room.poller = null;
       room.pollerInstance = null;
+      room.pollerIp = null;
       if (room.pollerTimer) {
         clearTimeout(room.pollerTimer);
         room.pollerTimer = null;
@@ -453,6 +512,15 @@ async function handleDoor(req, res, url) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  const ip = clientIp(req);
+  // Kul/per-IP cap body se pehle: 200KB body yaad
+  // me aane se pehle hi mana.
+  const pre = waitingCounts(ip);
+  if (pre.total >= MAX_WAITING_TOTAL ||
+      pre.mine >= MAX_WAITING_PER_IP) {
+    cleanupRoom(room);
+    return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
+  }
   let body = "";
   room.pending++;
   try {
@@ -465,7 +533,10 @@ async function handleDoor(req, res, url) {
   room.pending--;
   // Kataar hi nahi, kul intezaar ginna hai — Jenna ko
   // ja chuki maang bhi jagah gher ti hai.
-  if (room.waiting.size >= MAX_WAITING) {
+  const post = waitingCounts(ip);
+  if (room.waiting.size >= MAX_WAITING ||
+      post.total >= MAX_WAITING_TOTAL ||
+      post.mine >= MAX_WAITING_PER_IP) {
     cleanupRoom(room);
     return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
   }
@@ -494,7 +565,7 @@ async function handleDoor(req, res, url) {
   }, WAIT_MS);
   room.waiting.set(id, {
     res, timer, acked: false, ackTimer: null,
-    replyTimer: null, redeliveries: 0,
+    replyTimer: null, redeliveries: 0, ip,
   });
   room.queue.push(item);
   // Muse beech me kat jaye toh maang kataar se hatao —
@@ -547,7 +618,9 @@ function clientIp(req) {
     req.headers["cf-connecting-ip"] ||
     req.headers["true-client-ip"] || ""
   ).trim();
-  if (cf) return cf;
+  // Header me lambi/nakli string ghus kar per-IP
+  // ginati ke nakli bucket nahi banayegi.
+  if (cf && /^[0-9a-fA-F:.]{2,45}$/.test(cf)) return cf;
   return String(req.socket.remoteAddress || "?");
 }
 function pairCodeHash(code) {

@@ -678,7 +678,8 @@ class SettingsStore(context: Context) {
 
     /**
      * Gateway server ka token — pehli baar banta hai, phir wahi
-     * rehta hai (Jobs screen me dikhta hai). Sirf phone ke andar
+     * rehta hai (Jobs screen par dikhta nahi, sirf copy hota
+     * hai — screenshot leak band). Sirf phone ke andar
      * (127.0.0.1) kaam aata hai.
      */
     fun gatewayToken(): String = synchronized(SHARED_LOCK) {
@@ -1865,6 +1866,7 @@ class SettingsStore(context: Context) {
                 ""
             } else {
                 cachedGatewayToken = fresh
+                gatewayTokenEpoch++
                 fresh
             }
         }
@@ -2278,6 +2280,12 @@ class SettingsStore(context: Context) {
         // code darwaze wale se alag ho jata.
         private val SHARED_LOCK = Any()
         @Volatile private var cachedGatewayToken = ""
+        // Token peedhi: rotate par badhti hai. Gateway
+        // request shuru me peedhi pakadti hai; beech me
+        // rotate ho toh chalta turn/tool/jawab purane
+        // token par pura nahi hoga (revoke asal me lage).
+        @Volatile var gatewayTokenEpoch = 0L
+            private set
         @Volatile private var cachedMuseToken = ""
         private const val KEY_MUSE_DOOR = "muse_door_enabled"
         private const val KEY_MUSE_RELAY_URL = "muse_relay_url"

@@ -19257,3 +19257,48 @@ chat/design/boli achhuta. Push ke saath relay deploy
 (pairing raaste live). Phone proof install ke baad:
 band haalat gaana, pairing code, teen dimag, Drive,
 sticker/screen. 'Sab chalta hai' proof se pehle nahi.
+
+## §381 Token revoke asal me + channel jaanch + relay cap (2026-12-18 raat, 23:03 run)
+
+§379 ke bache jaal band (design/boli/persona achhuta;
+adhoora kaam is run me pura + jaancha gaya):
+
+- **Gateway token epoch-revoke:** rotate par peedhi
+  badhti hai; chat/ACP/MCP request jaanch se pehle
+  peedhi pakadti hai — turn chalte rotate ho toh
+  jawab/stream purane token ko nahi jata, MCP tool
+  anumati intezaar ke baad bhi nahi chalta. Jobs
+  screen par token ab dikhta nahi (screenshot leak
+  band), COPY GATEWAY TOKEN button se clipboard me
+  (sensitive flag API 33+).
+- **Discord/Slack channel-type jaanch:** ghante me
+  ek baar; pakka public channel par pairing band
+  (dikh gaya code turant rotate) + Jobs/Engine
+  status me chetaavni. Jaanch fail = maloom nahi,
+  darwaza band nahi hota; jaanch ki galti asal
+  polling haalat nahi bigadti.
+- **Relay cap:** door waiting kul 64 + per-IP 16
+  (body se pehle bhi), nakli poller per-IP 4,
+  cf-connecting-ip ka aakar jaanch (nakli bucket
+  band), ack mili maang wala kamra evict nahi
+  hota (dohra kaam band), cleanupRoom sirf apna
+  kamra hatata hai.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+sirf purani warnings. node --check relay pass;
+local relay test: ek IP se 4 poller ruke, 5th
+par 429. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381 agle ek-saath build me jayega, v188
+phone proof pehle. Relay deploy push ke saath.
+Bache jaal: MCP alag scope/token (default band),
+cron ko read-only tool (origin enum ke baad),
+Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

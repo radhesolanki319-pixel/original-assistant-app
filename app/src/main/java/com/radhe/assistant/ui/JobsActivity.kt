@@ -166,6 +166,50 @@ class JobsActivity : Activity() {
 
         engineView = engineBox()
         root.addView(engineView)
+        root.addView(Button(this).apply {
+            text = "COPY GATEWAY TOKEN"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(28, 20, 28, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 10 }
+            setOnClickListener {
+                try {
+                    val token = AssistantApp.from(
+                        this@JobsActivity
+                    ).settings.gatewayToken()
+                    if (token.isBlank()) throw IllegalStateException()
+                    val clip = android.content.ClipData
+                        .newPlainText("gateway token", token)
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        clip.description.extras =
+                            android.os.PersistableBundle().apply {
+                                putBoolean(
+                                    android.content.ClipDescription
+                                        .EXTRA_IS_SENSITIVE, true
+                                )
+                            }
+                    }
+                    val cm = getSystemService(
+                        android.content.ClipboardManager::class.java
+                    )
+                    cm.setPrimaryClip(clip)
+                    Toast.makeText(
+                        this@JobsActivity,
+                        "Gateway token copy ho gaya",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } catch (ignored: Throwable) {
+                    Toast.makeText(
+                        this@JobsActivity,
+                        "Token copy nahi hua",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        })
         // Gateway token leak ho jaye toh naya banane ka
         // raasta — pehle rotate/delete kuch nahi tha.
         root.addView(Button(this).apply {
@@ -286,8 +330,13 @@ class JobsActivity : Activity() {
 
     private fun engineText(): String {
         val app = AssistantApp.from(this)
-        val token = try {
-            app.settings.gatewayToken()
+        // Token screen par kabhi nahi (screenshot leak,
+        // chaabi wala hi sabak §374) — COPY button se
+        // clipboard me jata hai, dikhai nahi deta.
+        val tokenHaal = try {
+            if (app.settings.gatewayToken().isNotBlank()) {
+                "hai (COPY GATEWAY TOKEN se copy karo)"
+            } else "(token nahi bana)"
         } catch (ignored: Throwable) {
             "(token nahi bana)"
         }
@@ -296,7 +345,7 @@ class JobsActivity : Activity() {
         val haal = GatewayServer.statusWord()
         return "Engine jaanch\n" +
                 "Gateway server: $haal — http://127.0.0.1:${GatewayServer.PORT}\n" +
-                "Token: $token\n" +
+                "Token: $tokenHaal\n" +
                 TelegramGateway.statusLine(this@JobsActivity) + "\n" +
                 DiscordGateway.statusLine(this@JobsActivity) + "\n" +
                 SlackGateway.statusLine(this@JobsActivity) + "\n" +

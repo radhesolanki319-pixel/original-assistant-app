@@ -87,6 +87,7 @@ object McpServerEndpoint {
     fun handle(
         context: Context,
         body: String,
+        stillValid: (() -> Boolean)? = null,
         onCallJob: ((Job?) -> Unit)? = null
     ): String {
         val request = try {
@@ -119,7 +120,7 @@ object McpServerEndpoint {
                 "tools/call" -> result(
                     id, toolsCall(
                         context, request.optJSONObject("params"),
-                        onCallJob
+                        stillValid, onCallJob
                     )
                 )
                 else -> error(
@@ -181,6 +182,7 @@ object McpServerEndpoint {
     private fun toolsCall(
         context: Context,
         params: JSONObject?,
+        stillValid: (() -> Boolean)? = null,
         onCallJob: ((Job?) -> Unit)? = null
     ): JSONObject {
         val name = params?.optString("name").orEmpty()
@@ -290,6 +292,18 @@ object McpServerEndpoint {
                             discardQuietly()
                             return@runBlocking prep.denialDetail to true
                         }
+                    }
+                    // Anumati intezaar ke beech token rotate
+                    // hua ho toh tool chalega hi nahi —
+                    // revoke sirf jawab par nahi, kaam par bhi.
+                    if (stillValid != null &&
+                        !try { stillValid() } catch (
+                            ignored: Throwable
+                        ) { false }
+                    ) {
+                        discardQuietly()
+                        return@runBlocking ("Token badal gaya " +
+                            "hai, kaam nahi hua.") to true
                     }
                     val out = withTimeoutOrNull(CALL_TIMEOUT_MS) {
                         if (prepared != null) {

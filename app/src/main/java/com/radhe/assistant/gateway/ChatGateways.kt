@@ -317,6 +317,12 @@ object DiscordGateway {
     @Volatile private var lastError: String = ""
     @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     @Volatile private var botUserId: String = ""
+    // Channel public hai ya nahi: true/false, null =
+    // maloom nahi (jaanch fail par pairing roki nahi
+    // jati, par pakka public par pairing band hai —
+    // code aur jawab sabko dikhte).
+    @Volatile private var channelPublic: Boolean? = null
+    @Volatile private var channelCheckedAt = 0L
     private val failWatch = GatewayFailWatch("Discord")
     @Volatile private var lastSendFailKind: FailKind =
         FailKind.TRANSIENT
@@ -327,7 +333,7 @@ object DiscordGateway {
         // niyam): permit purane turn ke paas ho toh
         // polling ruki hai, status "chalu" nahi bolega.
         val state = gate.state()
-        when {
+        val base = when {
             settings.discordBotToken.isBlank() ||
                 !settings.discordChannelId
                     .matches(Regex("[0-9]{5,25}")) ->
@@ -366,6 +372,12 @@ object DiscordGateway {
                     "service phir uthayegi"
             else ->
                 "Discord: band hai — service uthne par chalu hoga"
+        }
+        base + if (channelPublic == true) {
+            " ⚠ channel public hai — jawab sabko dikhenge," +
+                " private channel ya DM use karo"
+        } else {
+            ""
         }
     } catch (ignored: Throwable) {
         "Discord: haal maloom nahi"
@@ -445,11 +457,14 @@ object DiscordGateway {
                 if (failWatch.onConfig(token + "|" + channel)) {
                     backoffMs = 2_000L
                     botUserId = ""
+                    channelPublic = null
+                    channelCheckedAt = 0L
                 }
                 if (botUserId.isBlank()) {
                     val me = get(http, token, "users/@me", gen)
                     botUserId = me?.optString("id", "") ?: ""
                 }
+                checkChannelPublic(http, token, channel, gen)
                 flushOutbox(context, http, token, channel, gen)
                 if (!gate.isCurrent(gen)) return
                 lastFailKind = FailKind.TRANSIENT
@@ -702,6 +717,18 @@ object DiscordGateway {
         }
         val owner = settings.discordOwnerId
         if (owner.isBlank()) {
+            if (channelPublic == true &&
+                text.startsWith("/pair")
+            ) {
+                // Public channel me dikha code mar do aur
+                // pairing yahi roko — warna koi bhi dekh
+                // kar malik ban sakta tha.
+                // Jawab yaha bheja nahi jata: owner-jaal
+                // use rokega aur outbox me atka dega.
+                // Chetaavni Jobs/Engine status me dikhti hai.
+                settings.rotateDiscordPairCode()
+                return true
+            }
             // Rok per-sender hai (PairingGuard, Telegram
             // wala hi niyam): ajnabi ki galat koshishon se
             // malik ka darwaza band nahi hoga.
@@ -916,6 +943,55 @@ object DiscordGateway {
         }
     }
 
+    /** Channel public/private jaanch (ghante me ek baar).
+     *  DM/group-DM private; guild channel tab private jab
+     *  @everyone ko VIEW_CHANNEL (1024) deny ho. Jaanch
+     *  fail = maloom nahi, darwaza band nahi hota. */
+    private fun checkChannelPublic(
+        http: OkHttpClient, token: String,
+        channel: String, gen: Long
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - channelCheckedAt < 3_600_000L) return
+        channelCheckedAt = now
+        val savedError = lastError
+        val savedKind = lastFailKind
+        val info = get(http, token, "channels/$channel", gen)
+        // Yeh jaanch optional hai — iski galti asal
+        // polling ki haalat nahi bigadegi.
+        lastError = savedError
+        lastFailKind = savedKind
+        if (info == null) return
+        channelPublic = try {
+            val type = info.optInt("type", -1)
+            when {
+                type == 1 || type == 3 -> false
+                type < 0 -> null
+                else -> {
+                    val guildId = info.optString("guild_id", "")
+                    val overwrites =
+                        info.optJSONArray("permission_overwrites")
+                    var everyoneDenied = false
+                    if (overwrites != null && guildId.isNotBlank()) {
+                        for (i in 0 until overwrites.length()) {
+                            val ow = overwrites.optJSONObject(i)
+                                ?: continue
+                            if (ow.optString("id", "") == guildId) {
+                                val deny = ow.optString("deny", "0")
+                                    .toLongOrNull() ?: 0L
+                                everyoneDenied =
+                                    deny and 1024L != 0L
+                            }
+                        }
+                    }
+                    !everyoneDenied
+                }
+            }
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+
     private fun get(
         http: OkHttpClient, token: String, path: String, gen: Long
     ): JSONObject? {
@@ -983,6 +1059,8 @@ object SlackGateway {
     @Volatile private var lastError: String = ""
     @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     @Volatile private var botUserId: String = ""
+    @Volatile private var channelPublic: Boolean? = null
+    @Volatile private var channelCheckedAt = 0L
     private val failWatch = GatewayFailWatch("Slack")
     @Volatile private var lastSendFailKind: FailKind =
         FailKind.TRANSIENT
@@ -993,7 +1071,7 @@ object SlackGateway {
         // niyam): permit purane turn ke paas ho toh
         // polling ruki hai, status "chalu" nahi bolega.
         val state = gate.state()
-        when {
+        val base = when {
             settings.slackBotToken.isBlank() ||
                 settings.slackChannelId.isBlank() ->
                 "Slack: band (Settings me token + channel id dalo)"
@@ -1031,6 +1109,12 @@ object SlackGateway {
                     "service phir uthayegi"
             else ->
                 "Slack: band hai — service uthne par chalu hoga"
+        }
+        base + if (channelPublic == true) {
+            " ⚠ channel public hai — jawab sabko dikhenge," +
+                " private channel ya DM use karo"
+        } else {
+            ""
         }
     } catch (ignored: Throwable) {
         "Slack: haal maloom nahi"
@@ -1103,11 +1187,14 @@ object SlackGateway {
                 if (failWatch.onConfig(token + "|" + channel)) {
                     backoffMs = 2_000L
                     botUserId = ""
+                    channelPublic = null
+                    channelCheckedAt = 0L
                 }
                 if (botUserId.isBlank()) {
                     val me = call(http, token, "auth.test", JSONObject(), gen)
                     botUserId = me?.optString("user_id", "") ?: ""
                 }
+                checkChannelPublic(http, token, channel, gen)
                 flushOutbox(context, http, token, channel, gen)
                 if (!gate.isCurrent(gen)) return
                 lastFailKind = FailKind.TRANSIENT
@@ -1303,6 +1390,12 @@ object SlackGateway {
         }
         val owner = settings.slackOwnerId
         if (owner.isBlank()) {
+            if (channelPublic == true &&
+                text.startsWith("/pair")
+            ) {
+                settings.rotateSlackPairCode()
+                return true
+            }
             // Rok per-sender hai (PairingGuard, Telegram
             // wala hi niyam): ajnabi ki galat koshishon se
             // malik ka darwaza band nahi hoga.
@@ -1490,6 +1583,33 @@ object SlackGateway {
             }
         } catch (ignored: Throwable) {
         }
+    }
+
+    /** Channel public/private jaanch (ghante me ek baar).
+     *  conversations.info: is_private/is_im/is_mpim me se
+     *  koi bhi true = private. Scope na ho toh jaanch
+     *  fail = maloom nahi, darwaza band nahi hota. */
+    private fun checkChannelPublic(
+        http: OkHttpClient, token: String,
+        channel: String, gen: Long
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - channelCheckedAt < 3_600_000L) return
+        channelCheckedAt = now
+        val savedError = lastError
+        val savedKind = lastFailKind
+        val info = call(
+            http, token, "conversations.info",
+            JSONObject().put("channel", channel), gen
+        )
+        lastError = savedError
+        lastFailKind = savedKind
+        val ch = info?.optJSONObject("channel") ?: return
+        channelPublic = !(
+            ch.optBoolean("is_private", false) ||
+                ch.optBoolean("is_im", false) ||
+                ch.optBoolean("is_mpim", false)
+            )
     }
 
     /** Slack Web API — token sirf header me, URL me kabhi nahi. */

@@ -604,6 +604,11 @@ object GatewayServer {
         body: String
     ) {
         val app = AssistantApp.from(context)
+        // Peedhi token jaanch se PEHLE pakdo: jaanch ke
+        // beech rotate ho toh purana token nayi peedhi
+        // ke saath aage nahi badhega.
+        val epoch = com.radhe.assistant.core.SettingsStore
+            .gatewayTokenEpoch
         if (!tokenMatches(authorization, app.settings.gatewayToken())) {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
             return
@@ -637,7 +642,7 @@ object GatewayServer {
             return
         }
         if (stream) {
-            chatStreaming(context, client, input, userText)
+            chatStreaming(context, client, input, userText, epoch)
             return
         }
         // Client beech me kat jaye toh turn rok do: pehle
@@ -681,6 +686,14 @@ object GatewayServer {
             respond(client, 504, errorJson("Jawab samay par nahi aaya."))
             return
         }
+        // Turn chalte token rotate hua ho toh jawab purane
+        // token wale ko nahi jayega.
+        if (com.radhe.assistant.core.SettingsStore
+                .gatewayTokenEpoch != epoch
+        ) {
+            respond(client, 401, errorJson("Token badal gaya hai."))
+            return
+        }
         val payload = JSONObject()
             .put("id", "chatcmpl-local")
             .put("object", "chat.completion")
@@ -714,7 +727,8 @@ object GatewayServer {
         context: Context,
         client: Socket,
         input: BufferedInputStream,
-        userText: String
+        userText: String,
+        epoch: Long
     ) {
         val app = AssistantApp.from(context)
         val out = try {
@@ -728,6 +742,16 @@ object GatewayServer {
         fun send(payload: String) {
             synchronized(lock) {
                 if (broken) return
+                // Token rotate = stream yahi band, turn bhi
+                // rukega (clientGone) — purana token jawab
+                // ke tukde leta nahi rahega.
+                if (com.radhe.assistant.core.SettingsStore
+                        .gatewayTokenEpoch != epoch
+                ) {
+                    broken = true
+                    watch.clientGone()
+                    return
+                }
                 try {
                     out.write(payload.toByteArray(StandardCharsets.UTF_8))
                     out.flush()
@@ -875,6 +899,8 @@ object GatewayServer {
         authorization: String,
         body: String
     ) {
+        val epoch = com.radhe.assistant.core.SettingsStore
+            .gatewayTokenEpoch
         if (!tokenMatches(
                 authorization,
                 AssistantApp.from(context).settings.gatewayToken()
@@ -896,6 +922,12 @@ object GatewayServer {
         } finally {
             watch.stop()
         }
+        if (com.radhe.assistant.core.SettingsStore
+                .gatewayTokenEpoch != epoch
+        ) {
+            respond(client, 401, errorJson("Token badal gaya hai."))
+            return
+        }
         respond(client, 200, reply)
     }
 
@@ -907,6 +939,8 @@ object GatewayServer {
         authorization: String,
         body: String
     ) {
+        val epoch = com.radhe.assistant.core.SettingsStore
+            .gatewayTokenEpoch
         if (!tokenMatches(
                 authorization,
                 AssistantApp.from(context).settings.gatewayToken()
@@ -927,11 +961,23 @@ object GatewayServer {
         watch.start()
         val reply = try {
             com.radhe.assistant.mcp.McpServerEndpoint
-                .handle(context, body) { job ->
+                .handle(
+                    context, body,
+                    stillValid = {
+                        com.radhe.assistant.core.SettingsStore
+                            .gatewayTokenEpoch == epoch
+                    }
+                ) { job ->
                     if (job == null) watch.unbind() else watch.bind(job)
                 }
         } finally {
             watch.stop()
+        }
+        if (com.radhe.assistant.core.SettingsStore
+                .gatewayTokenEpoch != epoch
+        ) {
+            respond(client, 401, errorJson("Token badal gaya hai."))
+            return
         }
         // Notification par khaali jawab (202 jaisa vyavhaar).
         respond(client, if (reply.isEmpty()) 202 else 200, reply)
