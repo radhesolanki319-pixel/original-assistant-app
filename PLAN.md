@@ -18379,3 +18379,63 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi. 'Sab
 chalta hai' proof se pehle nahi.
+
+## §365 Clear-chat/cron imaandari, relay seema, kataav nishan (2026-12-18 dopahar, 13:03 run)
+
+§364 ke bache jaal band (design/boli/persona achhuta,
+do-agent audit se pakke kiye):
+
+- **Clear-chat timeout UI/DB alag band:** delete shuru
+  ho jaye toh 5s seema par jhootha "nahi ho payi"
+  nahi jata — asal natija usi token par der se
+  pahunchta hai, JS par is call ki koi seema nahi.
+  Pehle screen purani chat + fail note dikhati thi
+  aur DB peeche khaali ho jata tha. Wipe se pehle
+  ka haal (pending-final/stream/draft) snapshot me
+  rehta hai; clear fail ho toh wapas, safal ho toh
+  nahi. Join-only abandoned raasta waisa hi.
+- **touchSession alag jaal me:** delete/insert safal
+  hone ke baad touch gire toh natija jhootha false
+  nahi banta (clearCurrentChat + saveMessage dono).
+- **Cron bulbula imaandari:** agent asal save-haal
+  lautata hai (replyWithSaveState; public reply()
+  waisa hi) — bina-key wala peeche ka hint ab
+  "save ho gaya" nahi mana jata. Cron session pehle
+  pakadta hai, fallback save usi chat me, natija
+  jaancha jata hai; bulbula save na ho toh lastResult
+  + notification me imaandar line judti hai. Safal
+  raasta ek akshar nahi badla.
+- **Relay thread + seen seema:** jawab thread
+  Semaphore(8) ke peeche — slot na mile toh na ack
+  na thread, relay dobara bhejega. Seen me adhura
+  (null) entry finally me cached 500
+  outcome_unknown se bharta hai, delete kabhi nahi
+  (side-effect chal chuka ho sakta hai). Eviction
+  par ~300s umar-floor; hard cap (256 / 16MB) par
+  hi umar-jaanch tutti hai — bheed me suchi kuch
+  der soft cap se upar reh sakti hai, yahi keemat.
+- **Door kataav imaandari:** tap_text >200 / type
+  >4000 ab chup-chaap kat kar nahi chalta — ok:false
+  imaandar wajah (galat cheez tap / aadha text
+  bhejne wala jaal). Notifications me count=kul,
+  shown, truncated aur per-item text_truncated.
+  Screen read me node/line/depth/label/char kataav
+  par aakhir me kata-nishan line; kuch na kata ho
+  toh nishan nahi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1271 class, sirf purani warnings. git diff --check
+saaf, saaf key grep 0 hits. Local commit, push/APK
+nahi — §337–§365 agle ek-saath build me jayenge,
+v187 proof pehle.
+Bache jaal: web_fetch/web_search saamne bina dabba
+(UX faisla user ka), FLAG_SECURE/recents thumbnail
+(user faisla), tala lagne par clear ka late natija
+dropped token par ignore (purana raasta).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi. 'Sab
+chalta hai' proof se pehle nahi.

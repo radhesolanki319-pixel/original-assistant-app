@@ -74,23 +74,27 @@ object MuseRelayClient {
         java.util.UUID.randomUUID().toString()
     private var thread: Thread? = null
 
-    // Maang id -> taiyaar jawab payload (null = kaam
-    // chal raha hai). Relay poll-jawab kho jane par
-    // maang dobara bhej sakta hai (ack na mile toh);
-    // yahi suchi dohra kaam rok ti hai — chal raha ho
-    // toh sirf ack dobara, jawab taiyaar ho toh wahi
-    // jawab dobara. Seema 64, purana apne aap hatta.
-    private val seen =
-        object : LinkedHashMap<String, ByteArray?>() {
-            // Chal raha kaam (null) kabhi suchi se na
-            // hate — hata toh redelivery par wahi kaam
-            // dobara chalega. Sirf taiyaar jawab wali
-            // purani entry hategi; saari chal rahi hon
-            // toh suchi thodi badi ho jaye, koi baat nahi.
-            override fun removeEldestEntry(
-                eldest: Map.Entry<String, ByteArray?>
-            ): Boolean = false
-        }
+    // Maang id -> entry (payload null = kaam chal
+    // raha hai; completedAtMs = jawab taiyaar hone
+    // ka samay, purani entry hatane ki umar-jaanch
+    // ke liye). Relay poll-jawab kho jane par maang
+    // dobara bhej sakta hai (ack na mile toh); yahi
+    // suchi dohra kaam rok ti hai — chal raha ho toh
+    // sirf ack dobara, jawab taiyaar ho toh wahi
+    // jawab dobara.
+    private class SeenEntry(
+        var payload: ByteArray?,
+        var completedAtMs: Long
+    )
+
+    private val seen = LinkedHashMap<String, SeenEntry>()
+
+    // Ek saath jawab-thread ki seema: pehle har maang
+    // bina seema naya thread banati thi. Slot na mile
+    // toh na ack, na thread — relay maang dobara
+    // bhejega, kaam khoyega nahi.
+    private val answerSlots =
+        java.util.concurrent.Semaphore(8)
 
     /**
      * Suchi seema me rakho: sabse purane taiyaar jawab
@@ -105,20 +109,39 @@ object MuseRelayClient {
             // 64 jawab x 900 KB ~57 MB heap me hamesha
             // pada rehta tha (notification/file wale
             // jawab samet) — kam-RAM phone par OOM.
+            // Par taaza taiyaar jawab turant hatana
+            // khatarnak hai: relay ki redelivery usi
+            // beech aaye toh entry gayab dekh kar wahi
+            // kaam dobara chalega. Isliye ~300s se
+            // purana taiyaar jawab hi aam seema (64 /
+            // 8 MB) par hatega. Keemat: bheed me suchi
+            // kuch der seema se upar reh sakti hai.
+            // Sirf sakht seema (256 entry / 16 MB)
+            // umar-jaanch todti hai — wahan OOM ka
+            // khatra dohre kaam se bada hai; woh bachi
+            // hui keemat jaan-bujh kar hai, kyunki
+            // itni bheed me redelivery ka woh pal
+            // pakadna mushkil hai par mumkin hai.
+            val now = System.currentTimeMillis()
             var totalBytes = seen.values.sumOf {
-                it?.size?.toLong() ?: 0L
+                it.payload?.size?.toLong() ?: 0L
             }
             val iterator = seen.entries.iterator()
             while ((seen.size > 64 ||
                     totalBytes > 8L * 1024 * 1024) &&
                 iterator.hasNext()
             ) {
-                val entry = iterator.next()
-                val value = entry.value
-                if (value != null) {
-                    totalBytes -= value.size
-                    iterator.remove()
+                val entry = iterator.next().value
+                val value = entry.payload ?: continue
+                val hardCap = seen.size > 256 ||
+                    totalBytes > 16L * 1024 * 1024
+                if (!hardCap &&
+                    now - entry.completedAtMs <= 300_000L
+                ) {
+                    continue
                 }
+                totalBytes -= value.size
+                iterator.remove()
             }
         }
     }
@@ -169,16 +192,30 @@ object MuseRelayClient {
                         lastPollOkMs = System.currentTimeMillis()
                         lastErrorWord = ""
                         backoffMs = 2_000L
-                        if (request != null && gen == generation) {
+                        if (request != null && gen == generation &&
+                            answerSlots.tryAcquire()
+                        ) {
                             // Maang ka kaam alag thread par —
                             // lamba message poll ko na roke,
-                            // agli maang bhi aa sake.
-                            Thread {
-                                try {
-                                    answer(appContext, base, token, request, gen)
-                                } catch (ignored: Throwable) {
-                                }
-                            }.apply { isDaemon = true; start() }
+                            // agli maang bhi aa sake. Slot
+                            // na mile toh upar hi ruk gaya:
+                            // na ack gaya, na thread bana —
+                            // relay maang dobara bhejega.
+                            try {
+                                Thread {
+                                    try {
+                                        answer(appContext, base, token, request, gen)
+                                    } catch (ignored: Throwable) {
+                                    } finally {
+                                        answerSlots.release()
+                                    }
+                                }.apply { isDaemon = true; start() }
+                            } catch (ignored: Throwable) {
+                                // Thread bana hi nahi —
+                                // slot wapas, ack bhi nahi
+                                // gaya, relay dobara bhejega.
+                                answerSlots.release()
+                            }
                         }
                     } catch (error: Throwable) {
                         // Purani peedhi ka thread nayi
@@ -233,7 +270,7 @@ object MuseRelayClient {
         synchronized(seen) {
             val iterator = seen.entries.iterator()
             while (iterator.hasNext()) {
-                if (iterator.next().value != null) {
+                if (iterator.next().value.payload != null) {
                     iterator.remove()
                 }
             }
@@ -306,13 +343,31 @@ object MuseRelayClient {
         if (gen != generation) return
         val id = request.optString("id")
         if (id.isBlank()) return
+        // Galti par cache hone wala jawab pehle se
+        // taiyaar: entry ghusne ke baad kuch bhi gire
+        // toh entry null (chal raha) hamesha ke liye
+        // atki na rahe — redelivery par sirf ack milta
+        // rehta aur jawab kabhi nahi aata tha.
+        val unknownPayload = JSONObject()
+            .put("id", id)
+            .put("status", 500)
+            .put(
+                "body",
+                "{\"ok\":false,\"outcome_unknown\":true," +
+                    "\"error\":\"Darwaze ke andar galti " +
+                    "hui — kaam hua ya nahi pakka nahi, " +
+                    "blind retry mat karo, pehle haalat " +
+                    "jaancho.\"}"
+            )
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
         // Dohra aayi maang: kaam dobara kabhi nahi.
         val duplicate: Boolean
         val cached: ByteArray?
         synchronized(seen) {
             duplicate = seen.containsKey(id)
-            cached = seen[id]
-            if (!duplicate) seen[id] = null
+            cached = seen[id]?.payload
+            if (!duplicate) seen[id] = SeenEntry(null, 0L)
         }
         if (duplicate) {
             if (gen != generation) return
@@ -322,82 +377,110 @@ object MuseRelayClient {
             }
             return
         }
-        // Kaam shuru karne se pehle ack — relay ko pata
-        // chale maang mil gayi, dobara na bheje. Ack
-        // kho bhi jaye toh upar wali suchi dohra kaam
-        // rok ti hai.
-        ack(base, token, id)
-        // Muse ka intezaar khatam ho chuka ho toh kaam
-        // shuru hi mat karo — warna Muse ko "fail"
-        // milne ke baad bhi side-effect ho jata tha aur
-        // retry par kaam do baar hota tha.
-        // Relay serverNow bhejta hai: bacha TTL phone
-        // ki ghadi par lagao — phone/server ghadi ka
-        // farak seedhi ko expiry ke paar nahi le
-        // jayega. Purana relay ho toh expiresAt seedha.
-        val rawExpiresAt = request.optLong("expiresAt", 0L)
-        val serverNow = request.optLong("serverNow", 0L)
-        val expiresAt = if (rawExpiresAt > 0L &&
-            serverNow > 0L
-        ) {
-            System.currentTimeMillis() +
-                (rawExpiresAt - serverNow)
-        } else {
-            rawExpiresAt
-        }
-        val (code, json) = if (
-            expiresAt > 0 &&
-            System.currentTimeMillis() > expiresAt
-        ) {
-            503 to """{"ok":false,"error":"Maang der se pahunchi, kaam shuru nahi kiya. Phir bhejo."}"""
-        } else {
-            try {
-                MuseDoorServer.dispatch(
-                    context,
-                    request.optString("method", "GET"),
-                    request.optString("path", "/"),
-                    request.optString("query", ""),
-                    request.optString("body", ""),
-                    request.optString("authorization", ""),
-                    "relay",
-                    expiresAt
-                )
-            } catch (ignored: Throwable) {
-                500 to """{"ok":false,"error":"Darwaze ke andar galti hui, phir try karo."}"""
-            }
-        }
-        // Bada jawab relay par atak/toot jata tha aur
-        // Muse 280s latki rehti thi — seema paar ho toh
-        // saaf galti bhejo. Seema BYTES me hai: relay
-        // 1 MB byte leta hai, Hindi akshar 3 byte ka
-        // hota hai — akshar ginne par 400k akshar wala
-        // jawab yaha pass hokar relay par 400 khata tha
-        // aur jawab kho jata tha.
-        fun payloadOf(body: String): ByteArray = JSONObject()
-            .put("id", id)
-            .put("status", code)
-            .put("body", body)
-            .toString()
-            .toByteArray(StandardCharsets.UTF_8)
-        var payload = payloadOf(json)
-        if (payload.size > 900_000) {
-            payload = payloadOf(
-                """{"ok":false,"error":"Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango."}"""
-            )
-        }
-        // Peedhi badal gayi ho (band/chaabi-badlav)
-        // toh jawab cache me mat rakho — nayi peedhi
-        // purani chaabi ka jawab kabhi na de. Chal
-        // raha nishan hatao, kaam pura ho chuka hai.
-        synchronized(seen) {
-            if (gen == generation) {
-                seen[id] = payload
+        var completed = false
+        try {
+            // Kaam shuru karne se pehle ack — relay ko pata
+            // chale maang mil gayi, dobara na bheje. Ack
+            // kho bhi jaye toh upar wali suchi dohra kaam
+            // rok ti hai.
+            ack(base, token, id)
+            // Muse ka intezaar khatam ho chuka ho toh kaam
+            // shuru hi mat karo — warna Muse ko "fail"
+            // milne ke baad bhi side-effect ho jata tha aur
+            // retry par kaam do baar hota tha.
+            // Relay serverNow bhejta hai: bacha TTL phone
+            // ki ghadi par lagao — phone/server ghadi ka
+            // farak seedhi ko expiry ke paar nahi le
+            // jayega. Purana relay ho toh expiresAt seedha.
+            val rawExpiresAt = request.optLong("expiresAt", 0L)
+            val serverNow = request.optLong("serverNow", 0L)
+            val expiresAt = if (rawExpiresAt > 0L &&
+                serverNow > 0L
+            ) {
+                System.currentTimeMillis() +
+                    (rawExpiresAt - serverNow)
             } else {
-                seen.remove(id)
+                rawExpiresAt
+            }
+            val (code, json) = if (
+                expiresAt > 0 &&
+                System.currentTimeMillis() > expiresAt
+            ) {
+                503 to """{"ok":false,"error":"Maang der se pahunchi, kaam shuru nahi kiya. Phir bhejo."}"""
+            } else {
+                try {
+                    MuseDoorServer.dispatch(
+                        context,
+                        request.optString("method", "GET"),
+                        request.optString("path", "/"),
+                        request.optString("query", ""),
+                        request.optString("body", ""),
+                        request.optString("authorization", ""),
+                        "relay",
+                        expiresAt
+                    )
+                } catch (ignored: Throwable) {
+                    500 to """{"ok":false,"error":"Darwaze ke andar galti hui, phir try karo."}"""
+                }
+            }
+            // Bada jawab relay par atak/toot jata tha aur
+            // Muse 280s latki rehti thi — seema paar ho toh
+            // saaf galti bhejo. Seema BYTES me hai: relay
+            // 1 MB byte leta hai, Hindi akshar 3 byte ka
+            // hota hai — akshar ginne par 400k akshar wala
+            // jawab yaha pass hokar relay par 400 khata tha
+            // aur jawab kho jata tha.
+            fun payloadOf(body: String): ByteArray = JSONObject()
+                .put("id", id)
+                .put("status", code)
+                .put("body", body)
+                .toString()
+                .toByteArray(StandardCharsets.UTF_8)
+            var payload = payloadOf(json)
+            if (payload.size > 900_000) {
+                payload = payloadOf(
+                    """{"ok":false,"error":"Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango."}"""
+                )
+            }
+            // Peedhi badal gayi ho (band/chaabi-badlav)
+            // toh jawab cache me mat rakho — nayi peedhi
+            // purani chaabi ka jawab kabhi na de. Chal
+            // raha nishan hatao, kaam pura ho chuka hai.
+            synchronized(seen) {
+                if (gen == generation) {
+                    seen[id] = SeenEntry(
+                        payload, System.currentTimeMillis()
+                    )
+                } else {
+                    seen.remove(id)
+                }
+            }
+            trimSeen()
+            if (gen == generation) {
+                sendReply(base, token, payload, gen)
+            }
+            completed = true
+        } finally {
+            if (!completed) {
+                // Entry ab bhi null hai toh use cached
+                // 500 outcome_unknown se badlo — hatao
+                // kabhi nahi, warna redelivery par wahi
+                // kaam dobara chalega jiska asar pakka
+                // nahi hai. Entry pehle hi taiyaar jawab
+                // wali ho (sendReply gira ho) toh wahi
+                // rehne do; peedhi badlav par hati ho
+                // toh wapas mat ghusao.
+                synchronized(seen) {
+                    val entry = seen[id]
+                    if (entry != null && entry.payload == null) {
+                        entry.payload = unknownPayload
+                        entry.completedAtMs =
+                            System.currentTimeMillis()
+                    }
+                }
+                trimSeen()
             }
         }
-        trimSeen()
-        if (gen == generation) sendReply(base, token, payload, gen)
     }
 
     /** Maang mil gayi — relay dobara na bheje. Best-effort. */

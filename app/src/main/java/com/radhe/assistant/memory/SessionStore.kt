@@ -272,7 +272,15 @@ class SessionStore(context: Context) {
             val id = currentSessionIdLocked()
                 ?: return@withLock false
             dao.deleteMessages(id)
-            dao.touchSession(id, System.currentTimeMillis())
+            // Message mit chuke hain — touch fail ho
+            // jaye toh bhi saaf hona sach hai, false
+            // bolna UI/DB ko alag kar deta tha.
+            try {
+                dao.touchSession(id, System.currentTimeMillis())
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+            }
             true
         }
     } ?: false
@@ -367,7 +375,18 @@ class SessionStore(context: Context) {
                         sessionId = sessionId, role = role, content = stored
                     )
                 )
-                dao.touchSession(sessionId, System.currentTimeMillis())
+                // Bulbula DB me jud chuka hai — touch
+                // fail par false bolne se bulane wala
+                // dobara save karke dohra bulbula bana
+                // sakta tha. Insert safal = true.
+                try {
+                    dao.touchSession(
+                        sessionId, System.currentTimeMillis()
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                }
                 true
             } else {
                 false

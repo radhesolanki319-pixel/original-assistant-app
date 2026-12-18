@@ -20,6 +20,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.radhe.assistant.AssistantApp
+import com.radhe.assistant.agent.AssistantAgent
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.ui.JennaActivity
@@ -1248,6 +1249,10 @@ class CronWorker(
 
         var resultText: String
         var agentSavedAnswer = false
+        // Session reply se pehle pakdo: fallback bulbula
+        // usi baatcheet me jayega jisme turn chala tha,
+        // beech me badli hui baatcheet me nahi.
+        var cronSessionId: Long? = null
         try {
             val app = AssistantApp.from(applicationContext)
             // Der ki khabar (§346): phone band/doze ke
@@ -1280,20 +1285,36 @@ class CronWorker(
             } else {
                 ""
             }
+            cronSessionId = app.sessions.currentSessionId()
             val answer = withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                app.agent.reply(
+                // Jawab ke saath bulbula-save ka sach bhi:
+                // key na ho toh hint save hota hi nahi
+                // tha, phir bhi "save ho gaya" maan kar
+                // natija chat me kabhi aata hi nahi tha.
+                val prompt =
                     "[Samay wala kaam: ${job.title}] ${job.prompt}\n" +
                         lateNote +
                         "(Yeh kaam peeche chal raha hai; anumati wala " +
                         "khatarnak tool nahi chalega. Natija saaf, " +
-                        "chhota rakho.)",
-                    background = true,
-                    storedLabel = "⏰ Samay wala kaam: " +
-                        job.title
-                ) { }
+                        "chhota rakho.)"
+                val label = "⏰ Samay wala kaam: " + job.title
+                val assistant = app.agent as? AssistantAgent
+                if (assistant != null) {
+                    assistant.replyWithSaveState(
+                        prompt,
+                        background = true,
+                        storedLabel = label
+                    ) { }
+                } else {
+                    (app.agent.reply(
+                        prompt,
+                        background = true,
+                        storedLabel = label
+                    ) { }) to false
+                }
             }
-            agentSavedAnswer = answer != null
-            resultText = answer ?: "Kaam samay par pura nahi hua (10 minute seema)."
+            agentSavedAnswer = answer?.second == true
+            resultText = answer?.first ?: "Kaam samay par pura nahi hua (10 minute seema)."
         } catch (error: CancellationException) {
             // Worker khud roka gaya ho (system) toh wahi
             // aage jaye. Par chat turn ne peeche wala kaam
@@ -1338,13 +1359,21 @@ class CronWorker(
         // Aadha jawab save hua ho toh yeh fail-line uske
         // baad alag bulbule me imaandari se judti hai.
         if (!agentSavedAnswer) {
-            try {
+            val fallbackSaved = try {
                 val app = AssistantApp.from(applicationContext)
                 app.sessions.saveMessage(
-                    app.sessions.currentSessionId(),
+                    cronSessionId,
                     "assistant", resultText
                 )
             } catch (ignored: Throwable) {
+                false
+            }
+            if (!fallbackSaved) {
+                // Bulbula chat me gaya hi nahi — natija
+                // aur khabar dono me imaandar line, taaki
+                // "chat me milega" wala jhooth na bane.
+                resultText += "\n(Chat me yeh bulbula save " +
+                    "nahi ho paya — natija yahi hai.)"
             }
         }
         val now = System.currentTimeMillis()

@@ -54,10 +54,25 @@ class MusicListenerService : NotificationListenerService() {
          *  suchi aur judi-na-hona alag baatein hain. */
         fun isConnected(): Boolean = instance != null
 
-        fun activeNotifications(): List<Triple<String, String, String>> {
-            val service = instance ?: return emptyList()
+        /** Ek notification — text kata ho toh nishan saath. */
+        data class NotificationItem(
+            val app: String,
+            val title: String,
+            val text: String,
+            val textTruncated: Boolean
+        )
+
+        /** Kul ginati + bheji gayi suchi (seema 30). */
+        data class NotificationList(
+            val total: Int,
+            val items: List<NotificationItem>
+        )
+
+        fun activeNotifications(): NotificationList {
+            val service = instance
+                ?: return NotificationList(0, emptyList())
             return try {
-                service.activeNotifications.orEmpty()
+                val all = service.activeNotifications.orEmpty()
                     .filter { sbn ->
                         // Group-summary asal message ka
                         // dohra hai; apni notification
@@ -121,12 +136,23 @@ class MusicListenerService : NotificationListenerService() {
                         } catch (ignored: Throwable) {
                             sbn.packageName
                         }
-                        Triple(app, title.take(200), text.take(500))
+                        NotificationItem(
+                            app,
+                            title.take(200),
+                            text.take(500),
+                            // Kata nishan kaatne se pehle
+                            // ki lambai se — baad me pata
+                            // hi nahi chalta tha.
+                            text.length > 500
+                        )
                     }
-                    .filter { it.second.isNotBlank() || it.third.isNotBlank() }
-                    .take(30)
+                    .filter {
+                        it.title.isNotBlank() ||
+                            it.text.isNotBlank()
+                    }
+                NotificationList(all.size, all.take(30))
             } catch (ignored: Throwable) {
-                emptyList()
+                NotificationList(0, emptyList())
             }
         }
 

@@ -876,9 +876,23 @@ object MuseDoorServer {
         val x = if (json.has("x")) json.optInt("x", -1) else -1
         val y = if (json.has("y")) json.optInt("y", -1) else -1
         when (action) {
-            "tap_text" -> if (text.isBlank()) {
-                return JSONObject().put("ok", false)
-                    .put("error", "Tap ke liye text khaali hai.")
+            "tap_text" -> {
+                if (text.isBlank()) {
+                    return JSONObject().put("ok", false)
+                        .put("error", "Tap ke liye text khaali hai.")
+                }
+                if (text.length > 200) {
+                    // Chup-chaap kaat kar aadha text
+                    // khojna galat cheez daba sakta tha
+                    // — saaf mana, kaata nahi gaya.
+                    return JSONObject().put("ok", false).put(
+                        "error",
+                        "Tap ka text bahut lamba hai " +
+                            "(200 akshar se zyada) — " +
+                            "chhota karke bhejo, kaata " +
+                            "hua text chalaya nahi gaya."
+                    )
+                }
             }
             "tap_xy" -> if (x !in 0..10_000 || y !in 0..10_000) {
                 return JSONObject().put("ok", false).put(
@@ -887,9 +901,23 @@ object MuseDoorServer {
                         "0 se 10000 ke beech do)."
                 )
             }
-            "type" -> if (text.isEmpty()) {
-                return JSONObject().put("ok", false)
-                    .put("error", "Type ke liye text khaali hai.")
+            "type" -> {
+                if (text.isEmpty()) {
+                    return JSONObject().put("ok", false)
+                        .put("error", "Type ke liye text khaali hai.")
+                }
+                if (text.length > 4_000) {
+                    // Aadha text likh kar ok bolna
+                    // jhoothi haan hai — saaf mana,
+                    // kuch likha nahi gaya.
+                    return JSONObject().put("ok", false).put(
+                        "error",
+                        "Type ka text bahut lamba hai " +
+                            "(4,000 akshar se zyada) — " +
+                            "tukdo me bhejo, kaata hua " +
+                            "text likha nahi gaya."
+                    )
+                }
             }
             "global" -> if (name !in SCREEN_GLOBAL_ACTIONS) {
                 return JSONObject().put("ok", false).put(
@@ -929,7 +957,7 @@ object MuseDoorServer {
                         )
                         "tap_text" -> screenResult(
                             action,
-                            service.tapByText(text.take(200), expectedPackage)
+                            service.tapByText(text, expectedPackage)
                         )
                         "tap_xy" -> {
                             val (tapped, tapReason) =
@@ -957,7 +985,7 @@ object MuseDoorServer {
                         "type" -> screenResult(
                             action,
                             service.typeText(
-                                text.take(4_000), append,
+                                text, append,
                                 expectedPackage
                             )
                         )
@@ -1078,18 +1106,24 @@ object MuseDoorServer {
                     "der baad phir dekho."
             )
         }
-        val list = MusicListenerService.activeNotifications()
+        val result = MusicListenerService.activeNotifications()
         val array = JSONArray()
-        for (item in list.take(30)) {
+        for (item in result.items) {
             array.put(
                 JSONObject()
-                    .put("app", item.first)
-                    .put("title", item.second)
-                    .put("text", item.third)
+                    .put("app", item.app)
+                    .put("title", item.title)
+                    .put("text", item.text)
+                    .put("text_truncated", item.textTruncated)
             )
         }
+        // count kul hai, shown bheji gayi — pehle
+        // count sirf bheji gayi ginati thi, 30 se
+        // zyada hon toh baaki chhup jate the.
         return JSONObject().put("ok", true)
-            .put("count", array.length())
+            .put("count", result.total)
+            .put("shown", array.length())
+            .put("truncated", result.total > array.length())
             .put("notifications", array)
     }
 

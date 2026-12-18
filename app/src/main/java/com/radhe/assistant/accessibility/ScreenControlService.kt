@@ -442,10 +442,22 @@ class ScreenControlService : AccessibilityService() {
             // baad me ek saath mask hogi.
             val digitOnlyLine = mutableListOf<Boolean>()
             var seen = 0
+            // Kuch kata hai kya — kata ho toh jawab ke
+            // ant me nishan lagega, warna aadhi screen
+            // poori lagti thi aur model usi par faisla
+            // kar leta tha. Nishan sirf tab jab asal me
+            // kuch chhoota ho: seema theek ant par puri
+            // ho aur aage kuch bacha hi na ho toh nahi.
+            var kata = false
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 if (seen >= MAX_NODES || lines.size >= MAX_LINES ||
                     depth > MAX_DEPTH
-                ) return
+                ) {
+                    // Yeh node bina padhe chhoota —
+                    // screen ka hissa kata hai.
+                    kata = true
+                    return
+                }
                 seen++
                 // Dikhna 160 akshar hai; jaanch ke liye
                 // 512 kaafi — lakhon-akshar text regex/
@@ -476,6 +488,7 @@ class ScreenControlService : AccessibilityService() {
                     else -> ""
                 }
                 if (label.isNotEmpty()) {
+                    if (label.length > 160) kata = true
                     val marks = buildString {
                         if (node.isClickable) append(" [click]")
                         if (node.isEditable) append(" [type]")
@@ -504,7 +517,12 @@ class ScreenControlService : AccessibilityService() {
                     // thread phasa, seema bekaar).
                     if (seen >= MAX_NODES ||
                         lines.size >= MAX_LINES
-                    ) break
+                    ) {
+                        // Bache hue bhai-behen bina padhe
+                        // chhoote — kata nishan lagega.
+                        kata = true
+                        break
+                    }
                     val child = try {
                         node.getChild(i)
                     } catch (ignored: Throwable) {
@@ -548,8 +566,20 @@ class ScreenControlService : AccessibilityService() {
             if (lines.isEmpty()) {
                 "Screen par padhne layak text nahi mila (app: $app)."
             } else {
-                ("Screen (app: $app):\n" + lines.joinToString("\n"))
-                    .take(MAX_CHARS)
+                val full =
+                    "Screen (app: $app):\n" + lines.joinToString("\n")
+                if (full.length > MAX_CHARS) kata = true
+                if (kata) {
+                    // Nishan seema ke andar hi rahe —
+                    // nishan khud kat jaye toh baat wahi
+                    // chhup jayegi jo batani thi.
+                    val marker = "\n… (screen lambi thi, " +
+                        "aage ka hissa kata hai — scroll " +
+                        "karke phir read karo)"
+                    full.take(MAX_CHARS - marker.length) + marker
+                } else {
+                    full
+                }
             }
         } catch (error: Throwable) {
             "Screen padhne me galti: ${PromptFence.strip(

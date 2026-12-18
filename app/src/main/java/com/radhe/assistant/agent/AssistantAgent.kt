@@ -234,7 +234,42 @@ class AssistantAgent(
         background: Boolean,
         storedLabel: String?,
         onDelta: (String) -> Unit
-    ): String {
+    ): String = replyInternal(
+        userText, onStatus, imageBase64, attachmentName,
+        attachmentText, background, storedLabel, onDelta
+    ).first
+
+    /**
+     * Cron ke liye wahi turn, saath me sach ki assistant
+     * bulbula chat me save hua ya nahi. Pehle cron
+     * "jawab aaya = bulbula save" maan leta tha — key
+     * hi na ho toh hint save hota hi nahi tha aur
+     * natija chat me kabhi dikhta hi nahi tha.
+     */
+    suspend fun replyWithSaveState(
+        userText: String,
+        onStatus: (String) -> Unit = {},
+        imageBase64: String? = null,
+        attachmentName: String? = null,
+        attachmentText: String? = null,
+        background: Boolean = false,
+        storedLabel: String? = null,
+        onDelta: (String) -> Unit
+    ): Pair<String, Boolean> = replyInternal(
+        userText, onStatus, imageBase64, attachmentName,
+        attachmentText, background, storedLabel, onDelta
+    )
+
+    private suspend fun replyInternal(
+        userText: String,
+        onStatus: (String) -> Unit,
+        imageBase64: String?,
+        attachmentName: String?,
+        attachmentText: String?,
+        background: Boolean,
+        storedLabel: String?,
+        onDelta: (String) -> Unit
+    ): Pair<String, Boolean> {
         // Saamne wala chat turn peeche wale (cron/gateway)
         // turn ko rok deta hai — warna ek hi mutex par chat
         // 10 minute tak "soch rahi hai" par atki rehti thi,
@@ -482,7 +517,9 @@ class AssistantAgent(
         attachmentText: String? = null,
         background: Boolean = false,
         storedLabel: String? = null
-    ): String {
+    ): Pair<String, Boolean> {
+        // Dusra hissa: assistant bulbula asal me save
+        // hua ya nahi (cron imaandari ke liye).
         // Provider ki ek-saath tasveer: turn chalte samay
         // Settings badle toh bhi yeh turn ek hi provider/
         // key-jodi par chalega — backup key galat host par
@@ -576,7 +613,9 @@ class AssistantAgent(
         }
         if (earlyHint != null && background) {
             onDelta(earlyHint)
-            return earlyHint
+            // Bulbula save nahi hua — cron ko sach
+            // milega, woh fallback save aazmayega.
+            return earlyHint to false
         }
 
         // Database fail ho toh bhi turn chalega (upar ka
@@ -656,14 +695,15 @@ class AssistantAgent(
         // dikhenge, welcome screen purani baat nahi
         // khayegi aur khoj me bhi baat milegi.
         if (earlyHint != null) {
-            try {
+            val hintSaved = try {
                 sessions.saveMessage(
                     sessionId, ROLE_ASSISTANT, earlyHint
                 )
             } catch (ignored: Throwable) {
+                false
             }
             onDelta(earlyHint)
-            return earlyHint
+            return earlyHint to hintSaved
         }
 
         val messages = mutableListOf<ChatMessage>()
@@ -1132,17 +1172,21 @@ class AssistantAgent(
                 // nahi jayegi — model use apni boli samajh
                 // kar dohrata tha (errorLine wala bulbula
                 // pehle se save nahi hota tha).
+                var bubbleSaved = false
                 if (answer.isNotEmpty() || hitToolLimit) {
                     // Save fail ho toh bhi bana jawab user
                     // ko jayega — pehle save ki galti poore
                     // jawab ko galti wali line se badal
                     // deti thi (stream me jawab dikh chuka
-                    // hota tha).
-                    try {
+                    // hota tha). Save ka sach saath
+                    // lautega taaki cron dohra bulbula
+                    // na banaye aur jhootha "save" na bole.
+                    bubbleSaved = try {
                         sessions.saveMessage(
                             sessionId, ROLE_ASSISTANT, finalText
                         )
                     } catch (ignored: Throwable) {
+                        false
                     }
                 }
                 // Peeche wale turn par naam/review nahi:
@@ -1171,7 +1215,7 @@ class AssistantAgent(
                     // Backup ki galti jawab kabhi nahi
                     // khayegi.
                 }
-                return finalText
+                return finalText to bubbleSaved
             }
 
             // Tool round: model ki maang aur har tool ka natija

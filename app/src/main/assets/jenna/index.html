@@ -11700,11 +11700,16 @@
         if (window.JennaBridge && JennaBridge.clearChatAsync &&
             window.__jennaAsyncCall) {
           clearPending = true;
+          /* Timeout 0 = koi JS seema nahi: delete shuru
+             ho chuka ho toh asal natija der se bhi isi
+             token par aayega; pehle seema par screen
+             "nahi hua" bolti thi aur DB peeche saaf ho
+             jata tha — dono alag pad jate the. */
           window.__jennaAsyncCall(function (token) {
             return JennaBridge.clearChatAsync(token);
           }, function (payload) {
             paintCleared(payload === '1');
-          }, 30000, function () {
+          }, 0, function () {
             /* Tala beech me lag gaya: screen paint nahi
                hogi, par pending haalat saaf rahe taaki
                khulne ke baad phir koshish ho sake. */

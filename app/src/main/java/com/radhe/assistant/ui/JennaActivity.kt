@@ -2881,11 +2881,25 @@ class JennaActivity : Activity() {
             return try {
                 Thread {
                     val ok = try {
-                        clearChatWork()
+                        // Delete shuru hokar seema se aage
+                        // gaya toh ok null aayega aur asal
+                        // natija der se isi token par
+                        // onLateResult se jayega — screen
+                        // aur DB alag nahi padenge.
+                        clearChatWork { lateOk ->
+                            deliverAsync(
+                                safeToken,
+                                if (lateOk) "1" else "0"
+                            )
+                        }
                     } catch (ignored: Throwable) {
                         false
                     }
-                    deliverAsync(safeToken, if (ok) "1" else "0")
+                    if (ok != null) {
+                        deliverAsync(
+                            safeToken, if (ok) "1" else "0"
+                        )
+                    }
                 }.also {
                     it.isDaemon = true
                     it.start()
@@ -2896,7 +2910,54 @@ class JennaActivity : Activity() {
             }
         }
 
-        private fun clearChatWork(): Boolean {
+        /**
+         * Natija: true/false = tay ho gaya; null =
+         * delete shuru ho chuka hai par 5-second seema
+         * me pura nahi hua — asal natija pura hone par
+         * [onLateResult] se jayega. Join par hi seema
+         * lage (delete shuru hi nahi) toh imaandar
+         * false waisa hi, der wala natija nahi aayega.
+         */
+        private fun clearChatWork(
+            onLateResult: (Boolean) -> Unit
+        ): Boolean? {
+            // Mitaane se pehle ka snapshot: clear aakhir
+            // me fail/chhoda jaye toh pending jawab,
+            // aadha bulbula aur composer draft wapas
+            // rakhe jayenge — chat miti hi nahi, toh
+            // unka mitna bhi jhooth hota.
+            var snapRendererDiedGeneration = -1L
+            var snapPendingFinalGeneration = -1L
+            var snapPendingFinalText: String? = null
+            var snapPendingFinalDecided = -1L
+            var snapRendererGoneNote = false
+            var snapStreamGeneration = -1L
+            var snapStreamText = ""
+            var snapDraftText: String? = null
+            var snapDraftSelStart = 0
+            var snapDraftSelEnd = 0
+            var snapDraftFocused = false
+            fun restoreWipedState() {
+                synchronized(this@JennaActivity) {
+                    rendererDiedTurnGeneration =
+                        snapRendererDiedGeneration
+                    pendingTurnFinalGeneration =
+                        snapPendingFinalGeneration
+                    pendingTurnFinalText =
+                        snapPendingFinalText
+                    pendingTurnFinalDecidedGeneration =
+                        snapPendingFinalDecided
+                    rendererGoneNote = snapRendererGoneNote
+                    streamSnapshotGeneration =
+                        snapStreamGeneration
+                    streamSnapshotText.setLength(0)
+                    streamSnapshotText.append(snapStreamText)
+                    composerDraftText = snapDraftText
+                    composerDraftSelStart = snapDraftSelStart
+                    composerDraftSelEnd = snapDraftSelEnd
+                    composerDraftFocused = snapDraftFocused
+                }
+            }
             // Taala sirf pehchan/job pakadne tak: join taale
             // ke andar hota toh turn ka finally wahi taala
             // maangta aur join kabhi pura nahi hota. Beech
@@ -2910,6 +2971,21 @@ class JennaActivity : Activity() {
                 }
                 clearChatInFlight = true
                 turnGeneration.incrementAndGet()
+                snapRendererDiedGeneration =
+                    rendererDiedTurnGeneration
+                snapPendingFinalGeneration =
+                    pendingTurnFinalGeneration
+                snapPendingFinalText = pendingTurnFinalText
+                snapPendingFinalDecided =
+                    pendingTurnFinalDecidedGeneration
+                snapRendererGoneNote = rendererGoneNote
+                snapStreamGeneration =
+                    streamSnapshotGeneration
+                snapStreamText = streamSnapshotText.toString()
+                snapDraftText = composerDraftText
+                snapDraftSelStart = composerDraftSelStart
+                snapDraftSelEnd = composerDraftSelEnd
+                snapDraftFocused = composerDraftFocused
                 // Mita chat ka atka jawab/note clear ke
                 // baad wapas paint nahi hoga.
                 rendererDiedTurnGeneration = -1L
@@ -2928,7 +3004,7 @@ class JennaActivity : Activity() {
                 composerDraftFocused = false
                 turnJob
             }
-            var cleared = false
+            var cleared: Boolean? = false
             // Kaam alag scope me: 5-second seema sirf
             // jawab ka intezaar rokti hai, peeche chalta
             // blocking delete nahi. Pehle seema par flag
@@ -2974,9 +3050,13 @@ class JennaActivity : Activity() {
                     }
                 }
                 work = started
+                // Seema par null: tay nahi hua. Delete
+                // shuru ho chuka ho toh finally use late
+                // natije me badlega; shuru hi na hua ho
+                // toh wahi imaandar false banega.
                 cleared = runBlocking {
                     withTimeoutOrNull(5_000) { started.await() }
-                } ?: false
+                }
             } catch (ignored: Throwable) {
                 cleared = false
             } finally {
@@ -2992,13 +3072,33 @@ class JennaActivity : Activity() {
                         // mitayega.
                         abandoned.set(true)
                         clearChatInFlight = false
+                        if (cleared == null) {
+                            // Seema ke turant baad delete
+                            // pura ho gaya ho toh asal
+                            // natija workOk me hai; delete
+                            // shuru hi na hua ho toh false.
+                            cleared = if (
+                                pending != null &&
+                                pending.isCompleted &&
+                                deleteStarted.get()
+                            ) {
+                                workOk.get()
+                            } else {
+                                false
+                            }
+                        }
                         // Join pura hua ho tabhi purana job
                         // chhodo: seema par atka job agli
                         // clear koshish me phir join hoga,
                         // warna uska aadha jawab delete ke
                         // baad jud sakta tha.
-                        if (cleared && turnJob === job) {
+                        if (cleared == true && turnJob === job) {
                             turnJob = null
+                        }
+                        if (cleared != true) {
+                            // Chat miti nahi — mitaya hua
+                            // pending/draft snapshot wapas.
+                            restoreWipedState()
                         }
                         deliverNow = true
                     }
@@ -3011,18 +3111,26 @@ class JennaActivity : Activity() {
                     try { deliverHeldSend() }
                     catch (ignored: Throwable) {}
                 } else if (pending != null) {
-                    // Delete chal raha hai: flag aur held
-                    // send uske pura hone par hi chhutenge.
-                    pending.invokeOnCompletion {
+                    // Delete shuru ho chuka, seema nikal
+                    // gayi: abhi koi natija nahi (null),
+                    // asal natija pura hone par isi
+                    // token par der se jayega. Flag aur
+                    // held send bhi tabhi chhutenge.
+                    cleared = null
+                    pending.invokeOnCompletion { cause ->
+                        val ok = cause == null && workOk.get()
                         synchronized(this@JennaActivity) {
                             clearChatInFlight = false
-                            if (workOk.get() &&
-                                turnJob === job
-                            ) {
+                            if (ok && turnJob === job) {
                                 turnJob = null
+                            }
+                            if (!ok) {
+                                restoreWipedState()
                             }
                         }
                         try { deliverHeldSend() }
+                        catch (ignored: Throwable) {}
+                        try { onLateResult(ok) }
                         catch (ignored: Throwable) {}
                     }
                 }
