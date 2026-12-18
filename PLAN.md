@@ -18787,3 +18787,64 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi. 'Sab
 chalta hai' proof se pehle nahi.
+
+## §372 Drive restore asal anumati + door/relay chhote jaal (2026-12-18 shaam, 18:03 run)
+
+Do-agent audit (Muse door/relay + Drive/backup;
+design/boli/persona achhuta) ke pakke jaal band:
+
+- **Drive restore do-kadam anumati:** pehla dabba
+  ab poori suchi bolta hai (chat/yaad/workspace/
+  goals/board/samay-kaam/MCP/plugin/skills/settings),
+  aur download ke baad dusra dabba zip ke andar ka
+  asal haal dikhata hai — samay-kaam ke asal prompt
+  (400 akshar tak), MCP naam+pata, plugin/skill naam,
+  provider/model/cloud/bridge/persona/wake jaisi
+  settings ki asal value, aur saaf chetaavni ki
+  maujooda key/token naye pate par jayegi. Peek par
+  wahi jaal jo restore lagata hai (allowlist,
+  rahasya-naam, pehli entry, safe-setting jaanch) —
+  dabbe me wahi dikhta hai jo lagega. Mana/dabba
+  band/screen band/5-minute timeout par kuch nahi
+  badalta, restore-check aur cloud backup waise hi.
+  Andar padh na paye toh restore rukta hai. Drive
+  panel/backup-kuchalne wala dabba bhi ab poori
+  suchi bolta hai.
+- **Safe-setting setter niyam:** khaali provider_url/
+  provider_kind/model restore se purana nahi mitayega;
+  lambai seema setter wali (provider/cloud 2048,
+  bridge 256, persona 2000, wake 64).
+- **Door epoch jaal:** chaabi-jaanch ke beech chaabi
+  badle toh purani chaabi wali maang nayi epoch pakad
+  kar paar ho jati thi — epoch ab jaanch se pehle.
+- **Relay khud-409 band:** instanceId process bhar
+  ek hi — band/chalu par purana atka poll aur naya
+  poll takra kar 409 nahi denge.
+- **Termux tunnel head byte:** upgrade ke saath aaye
+  pipelined byte (SSH banner) ab phenke nahi jate;
+  waiting kataar seema 8.
+
+Jaanch (2026-12-18 18:33 run me puri): saari 106
+Kotlin file standalone kotlinc (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 0 error, sirf purani warnings;
+node --check relay/server.js pass; saaf key grep
+0 hits (sirf SecretGuard/CrashRecorder ke aakar).
+Local commit. Push/APK nahi — §337–§372 agle
+ek-saath build me jayenge, v187 proof pehle.
+Bache jaal: Muse door LAN HTTP chaabi (faisla user
+ka: seedha Wi-Fi LAN chahiye ya relay+Tailscale
+kaafi — sniff hui chaabi relay se bhi chalti hai),
+auto-sync shrinkage guard (khaali haalat cloud
+kuchal sakti hai), account-switch beech-restore
+nahi rokta, critical-store har-element jaanch,
+duplicate trash freshness, enrich dohra-entry,
+symlink alias restore/backup, secret-scan 4MB/NUL
+bypass, web_fetch peeche exfil (UX faisla),
+FLAG_SECURE (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, sticker/
+
+screen proof, Jenna brain key/Google login, nayi
+chaabi, LAN door faisla. 'Sab chalta hai' proof se
+pehle nahi.

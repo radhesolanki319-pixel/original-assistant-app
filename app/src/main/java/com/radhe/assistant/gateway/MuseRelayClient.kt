@@ -162,8 +162,11 @@ object MuseRelayClient {
             if (claimed) return
             claimed = true
             gen = ++generation
-            instanceId = java.util.UUID.randomUUID()
-                .toString()
+            // instanceId process bhar ek hi: har start
+            // par nayi pehchan banne se band/chalu ke
+            // beech purana poll (40s tak relay par atka)
+            // aur naya poll takrate the — relay khud ko
+            // dusri Jenna samajh kar 409 deta tha.
         }
         val appContext = context.applicationContext
         val t = Thread {

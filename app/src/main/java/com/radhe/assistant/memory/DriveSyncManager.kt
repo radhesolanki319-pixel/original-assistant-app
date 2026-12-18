@@ -28,6 +28,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -169,6 +170,11 @@ object DriveSyncManager {
 
     private class AccountChangedException :
         Exception("Drive account badal gaya")
+
+    // Download ke baad andar ka haal dekh kar user ne
+    // haan nahi di (mana / dabba band / samay paar).
+    private class RestoreDeclinedException :
+        Exception("Restore par haan nahi mili")
 
     private fun accountCurrent(
         context: Context, email: String, generation: Long
@@ -370,9 +376,11 @@ object DriveSyncManager {
         }
         panel.addView(TextView(activity).apply {
             text = "Scope: sirf drive.file (ek hi file " +
-                "'jenna-drive-backup.zip'). Chat, yaad aur " +
-                "safe settings backup hoti hain; API keys, " +
-                "tokens aur passwords kabhi nahi jate."
+                "'jenna-drive-backup.zip'). Chat, yaad, " +
+                "workspace, samay-kaam, MCP/plugin, " +
+                "skills aur safe settings backup hoti " +
+                "hain; API keys, tokens aur passwords " +
+                "kabhi nahi jate."
             textSize = 13f
             setTextColor(Color.parseColor("#9B9B9B"))
             setPadding(0, dp(6f), 0, dp(6f))
@@ -970,9 +978,12 @@ object DriveSyncManager {
                         "Drive par pehle se backup hai " +
                             "jo is phone par Restore nahi " +
                             "hui. Backup Now karne se woh " +
-                            "is phone ki chat/yaad se " +
-                            "badal jayegi. Pehle Restore " +
-                            "karna hai toh Raho dabao."
+                            "is phone ki poori backup " +
+                            "(chat, yaad, workspace, " +
+                            "samay-kaam, MCP/plugin, " +
+                            "skills, settings) se badal " +
+                            "jayegi. Pehle Restore karna " +
+                            "hai toh Raho dabao."
                     )
                     .setPositiveButton(
                         "Haan, backup karo"
@@ -1017,8 +1028,9 @@ object DriveSyncManager {
         }
         setStatus(
             activity,
-            "Chat, yaad aur settings Drive par upload " +
-                "ho rahi hai..."
+            "Poori backup (chat, yaad, workspace, " +
+                "settings aadi) Drive par upload ho " +
+                "rahi hai..."
         )
         val started = runInThread {
             try {
@@ -1085,6 +1097,72 @@ object DriveSyncManager {
         }
     }
 
+    /**
+     * Download hui zip ka asal haal dikha kar haan
+     * lo (peeche wale thread se bulaya jata hai).
+     * Mana, dabba band, screen band, ya 5 minute
+     * me jawab na mile — sab par false, restore
+     * nahi hoga. Lambi suchi scroll hogi.
+     */
+    private fun confirmRestoreDetail(
+        activity: Activity,
+        detail: String
+    ): Boolean {
+        val latch = CountDownLatch(1)
+        val approved = AtomicBoolean(false)
+        try {
+            activity.runOnUiThread {
+                try {
+                    if (activity.isFinishing ||
+                        activity.isDestroyed
+                    ) {
+                        latch.countDown()
+                        return@runOnUiThread
+                    }
+                    val density =
+                        activity.resources.displayMetrics
+                            .density
+                    val text = TextView(activity).apply {
+                        this.text = detail +
+                            "\n\nAPI keys/tokens change " +
+                            "nahi hongi. Restore karun?"
+                        textSize = 14f
+                        val pad = (16 * density).toInt()
+                        setPadding(pad, pad, pad, pad)
+                    }
+                    val scroll = ScrollView(activity)
+                    scroll.addView(text)
+                    AlertDialog.Builder(activity)
+                        .setTitle("Drive backup ke andar yeh hai")
+                        .setView(scroll)
+                        .setPositiveButton(
+                            "Haan, Restore Karo"
+                        ) { _, _ ->
+                            approved.set(true)
+                            latch.countDown()
+                        }
+                        .setNegativeButton("Nahi") { _, _ ->
+                            latch.countDown()
+                        }
+                        .setOnCancelListener {
+                            latch.countDown()
+                        }
+                        .show()
+                } catch (ignored: Throwable) {
+                    latch.countDown()
+                }
+            }
+        } catch (ignored: Throwable) {
+            return false
+        }
+        return try {
+            latch.await(5, TimeUnit.MINUTES) &&
+                approved.get()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     private fun confirmAndRestore(activity: Activity) {
         val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
         if (email.isBlank()) {
@@ -1096,9 +1174,15 @@ object DriveSyncManager {
                 .setTitle("Google Drive se Restore")
                 .setMessage(
                     "Drive par rakhi " +
-                        "'jenna-drive-backup.zip' se purani " +
-                        "chat, yaad (MEMORY/USER) aur safe " +
-                        "settings wapas layein? API " +
+                        "'jenna-drive-backup.zip' download " +
+                        "karke wapas layein? Usme chat, " +
+                        "yaad, workspace, goals/board, " +
+                        "samay-kaam, MCP/plugin, skills " +
+                        "aur safe settings ho sakti hain. " +
+                        "Download ke baad andar ka asal " +
+                        "haal dikha kar ek baar phir " +
+                        "poochha jayega — bina us haan ke " +
+                        "kuch nahi badlega. API " +
                         "keys/tokens change nahi hongi."
                 )
                 .setPositiveButton("Restore Karo") { _, _ ->
@@ -1164,6 +1248,36 @@ object DriveSyncManager {
                 requireAccountCurrent(
                     activity, email, generation
                 )
+                // Dusri, asal anumati: download hui zip
+                // ke andar ka haal (samay-kaam ke asal
+                // prompt, MCP/plugin/skill, provider/
+                // persona jaisi settings) dikha kar
+                // haan lo. Pehla dabba download se pehle
+                // tha — woh andhi anumati thi, kyunki
+                // zip me kya hai woh tab pata hi nahi
+                // tha. Mana/timeout par kuch nahi
+                // badlega, restore-check bhi waisa hi
+                // rahega (cloud backup kuchli nahi
+                // jayegi). Dabbe wali zip hi lagegi:
+                // tmp file cache me hai, darwaza band
+                // hai, beech me koi aur use badal nahi
+                // sakta.
+                val detail = SmartMemoryBackup
+                    .describeRestoreZip(tmp)
+                if (detail.isBlank()) {
+                    throw IllegalStateException(
+                        "backup ke andar kya hai, woh " +
+                            "padh nahi paya — restore " +
+                            "roka gaya, phone ka data " +
+                            "achhuta hai"
+                    )
+                }
+                if (!confirmRestoreDetail(activity, detail)) {
+                    throw RestoreDeclinedException()
+                }
+                requireAccountCurrent(
+                    activity, email, generation
+                )
                 // Restore fail ho toh yeh throw karega —
                 // neeche wala "sync ho gaya / restore-
                 // check khatam" tab nahi chalega, warna
@@ -1212,6 +1326,14 @@ object DriveSyncManager {
                 setStatus(activity, result)
                 toast(activity, result)
             } catch (changed: AccountChangedException) {
+            } catch (declined: RestoreDeclinedException) {
+                setStatus(
+                    activity,
+                    "Restore nahi hua — andar ka haal " +
+                        "dekh kar haan nahi mili. Phone " +
+                        "ka data aur cloud backup dono " +
+                        "waise hi hain."
+                )
             } catch (consent: ConsentNeededException) {
                 launchConsent(
                     activity, email,

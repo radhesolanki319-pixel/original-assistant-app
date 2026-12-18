@@ -1413,6 +1413,27 @@ object SmartMemoryBackup {
         }
         if (!typeOk) return false
         if (value is String) {
+            // Restore SettingsStore setters ko bypass
+            // karta hai — unke niyam yahi lagao: khaali
+            // provider/model purana kabhi nahi mitayega
+            // ("khaali save" wala pakka niyam), aur
+            // lambai seema wahi jo setter rakhta hai.
+            // (aux/image jaisi khaali = band wali key
+            // khaali reh sakti hain.)
+            if (key in setOf(
+                    "provider_url", "provider_kind", "model"
+                ) && value.isBlank()
+            ) {
+                return false
+            }
+            val cap = when (key) {
+                "provider_url", "cloud_worker_url" -> 2048
+                "bridge_repo" -> 256
+                "persona_instruction" -> 2000
+                "wake_phrase" -> 64
+                else -> 32768
+            }
+            if (value.length > cap) return false
             // Sirf URL wali key nahi: persona/feed
             // jaisi khuli likhai me chipki key bhi
             // backup (Drive + Downloads) me seedhi
@@ -2305,6 +2326,392 @@ object SmartMemoryBackup {
     // --------------------------------------------------
     // Restore
     // --------------------------------------------------
+
+    /**
+     * Restore se pehle dabbe ke liye andar ka asal
+     * haal — bina kuch badle. Drive restore pehle
+     * sirf "chat, yaad aur safe settings" bolta tha,
+     * jabki wahi zip samay-kaam (khud chalenge),
+     * MCP/plugin (bahar ke auzaar), skills (vyavhaar)
+     * aur provider_url/persona jaisi settings bhi
+     * laga deti hai — andhi anumati thi. Yaha wahi
+     * jaal lagta hai jo restore lagata hai (allowlist,
+     * rahasya-naam, blocked raasta, pehli entry jeetti
+     * hai, safe-setting jaanch), taaki dabbe me wahi
+     * dikhe jo asal me lagega. Padhai fail ho toh
+     * khaali string — bulane wala restore rokega.
+     */
+    fun describeRestoreZip(zipFile: File): String {
+        return try {
+            val tops = sortedSetOf<String>()
+            val plugins = sortedSetOf<String>()
+            val skills = sortedSetOf<String>()
+            var cronText: String? = null
+            var mcpText: String? = null
+            var settingsText: String? = null
+            var chatPresent = false
+            var restorable = 0
+            val seen = HashSet<String>()
+            var entries = 0
+            ZipInputStream(
+                zipFile.inputStream().buffered()
+            ).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    entries++
+                    if (entries > MAX_RESTORE_ENTRIES) {
+                        return ""
+                    }
+                    val rel = normalizeRelPath(entry.name)
+                    if (rel != null && !entry.isDirectory &&
+                        isAllowedTopItem(rel) &&
+                        !isSecretRelPath(rel) &&
+                        !isBlockedRestoreRel(rel) &&
+                        rel != "CHAT_TIMELINE_READABLE.txt" &&
+                        seen.add(rel)
+                    ) {
+                        restorable++
+                        tops.add(rel.substringBefore('/'))
+                        val parts = rel.split('/')
+                        when {
+                            rel == "settings_safe.json" -> {
+                                val bytes = readZipEntryBytes(
+                                    zip, 256L * 1024L
+                                ) ?: return ""
+                                settingsText = String(
+                                    bytes, Charsets.UTF_8
+                                )
+                            }
+                            rel == "cron/jobs.json" -> {
+                                val bytes = readZipEntryBytes(
+                                    zip, 262_144L
+                                )
+                                cronText = if (bytes == null) {
+                                    "(samay wale kaam bahut " +
+                                        "bade hain, padh nahi " +
+                                        "paye)"
+                                } else {
+                                    describeCronJobs(
+                                        String(
+                                            bytes,
+                                            Charsets.UTF_8
+                                        )
+                                    )
+                                }
+                            }
+                            rel == "mcp/servers.json" -> {
+                                val bytes = readZipEntryBytes(
+                                    zip, 262_144L
+                                )
+                                mcpText = if (bytes == null) {
+                                    "(MCP suchi bahut badi " +
+                                        "hai, padh nahi payi)"
+                                } else {
+                                    describeMcpServers(
+                                        String(
+                                            bytes,
+                                            Charsets.UTF_8
+                                        )
+                                    )
+                                }
+                            }
+                            rel == "workspace/exports/" +
+                                "sessions_full_backup.json" ->
+                                chatPresent = true
+                            parts.size >= 3 &&
+                                parts[0] == "plugins" &&
+                                parts[2] == "plugin.json" ->
+                                plugins.add(parts[1].take(60))
+                            parts.size >= 3 &&
+                                parts[0] == "skills" &&
+                                parts[2] == "SKILL.md" ->
+                                skills.add(parts[1].take(60))
+                        }
+                    }
+                    entry = zip.nextEntry
+                }
+            }
+            if (restorable == 0) return ""
+            val lines = mutableListOf<String>()
+            val hisse = mutableListOf<String>()
+            if (chatPresent) hisse.add("chat")
+            if ("memory" in tops) hisse.add("yaad")
+            if ("workspace" in tops) hisse.add("workspace filein")
+            if ("goals.json" in tops) hisse.add("goals")
+            if ("kanban.json" in tops) hisse.add("board")
+            if ("learnings.json" in tops) hisse.add("seekh")
+            if ("jenna-todo.json" in tops) hisse.add("todo")
+            if ("checkpoints" in tops) hisse.add("checkpoints")
+            if (hisse.isNotEmpty()) {
+                lines.add(
+                    "Data: " + hisse.joinToString(", ") +
+                        " wapas aayega (maujooda wahi " +
+                        "hissa badal jayega)."
+                )
+            }
+            cronText?.let { if (it.isNotBlank()) lines.add(it) }
+            if ("cron" in tops && cronText == null) {
+                lines.add(
+                    "Savdhaan: backup me samay-kaam ka " +
+                        "folder hai par asal suchi nahi — " +
+                        "abhi wale kaam mit sakte hain."
+                )
+            }
+            mcpText?.let { if (it.isNotBlank()) lines.add(it) }
+            if ("mcp" in tops && mcpText == null) {
+                lines.add(
+                    "Savdhaan: backup me MCP ka folder " +
+                        "hai par asal suchi nahi — abhi " +
+                        "wale MCP server mit sakte hain."
+                )
+            }
+            if (plugins.isNotEmpty()) {
+                lines.add(
+                    "Plugin: ${plugins.size} (" +
+                        plugins.take(5).joinToString(", ") +
+                        (if (plugins.size > 5) ", …" else "") +
+                        ") — inke auzaar bahar data bhej " +
+                        "sakte hain."
+                )
+            } else if ("plugins" in tops) {
+                lines.add(
+                    "Savdhaan: backup me plugin folder " +
+                        "hai par asal plugin nahi — abhi " +
+                        "wale plugin mit sakte hain."
+                )
+            }
+            if (skills.isNotEmpty()) {
+                lines.add(
+                    "Skills: ${skills.size} (" +
+                        skills.take(5).joinToString(", ") +
+                        (if (skills.size > 5) ", …" else "") +
+                        ") — yeh agent ka vyavhaar " +
+                        "badalti hain."
+                )
+            } else if ("skills" in tops) {
+                lines.add(
+                    "Savdhaan: backup me skills folder " +
+                        "hai par asal skill nahi — abhi " +
+                        "wali skills mit sakti hain."
+                )
+            }
+            settingsText?.let { text ->
+                val described = describeSafeSettings(text)
+                if (described.isNotBlank()) {
+                    lines.add(described)
+                }
+            }
+            lines.joinToString("\n\n")
+        } catch (ignored: Throwable) {
+            ""
+        }
+    }
+
+    private fun describeCronJobs(text: String): String =
+        try {
+            val array = JSONArray(text)
+            val jobs = (0 until minOf(array.length(), 50))
+                .mapNotNull { i ->
+                    val job = array.optJSONObject(i)
+                        ?: return@mapNotNull null
+                    val title = job.optString("title").trim()
+                    val prompt = job.optString("prompt").trim()
+                    val state = if (
+                        job.optBoolean("enabled", true)
+                    ) {
+                        "chalu"
+                    } else {
+                        "band"
+                    }
+                    "- " + title.ifBlank { "(bina naam)" } +
+                        " [$state]" +
+                        if (prompt.isNotBlank()) {
+                            "\n  kaam: " + prompt.take(400) +
+                                if (prompt.length > 400) {
+                                    "… (kul ${prompt.length} " +
+                                        "akshar)"
+                                } else {
+                                    ""
+                                }
+                        } else {
+                            ""
+                        }
+                }
+            if (jobs.isEmpty()) {
+                ""
+            } else {
+                "Samay wale kaam: ${array.length()} — " +
+                    "chalu wale khud samay par chalenge:\n" +
+                    jobs.joinToString("\n") +
+                    if (array.length() > jobs.size) {
+                        "\n- …aur ${array.length() - jobs.size} " +
+                            "(upar wale hi dikhaye hain)"
+                    } else {
+                        ""
+                    }
+            }
+        } catch (ignored: Throwable) {
+            "(samay wale kaam padh nahi paye)"
+        }
+
+    private fun describeMcpServers(text: String): String =
+        try {
+            val array = JSONArray(text)
+            val servers = (0 until minOf(array.length(), 50))
+                .mapNotNull { i ->
+                    val server = array.optJSONObject(i)
+                        ?: return@mapNotNull null
+                    val name = server.optString("name").trim()
+                    val url = server.optString("url").trim()
+                    "- " + (name.ifBlank { "(bina naam)" } +
+                        if (url.isNotBlank()) {
+                            " — $url"
+                        } else {
+                            ""
+                        }).take(160)
+                }
+            if (servers.isEmpty()) {
+                ""
+            } else {
+                "MCP server: ${array.length()} — inke " +
+                    "auzaar agent ko milenge, aur usi " +
+                    "naam ka rakha token ab upar wale " +
+                    "pate par jayega:\n" +
+                    servers.take(5).joinToString("\n") +
+                    if (servers.size > 5) {
+                        "\n- …aur ${servers.size - 5}"
+                    } else {
+                        ""
+                    }
+            }
+        } catch (ignored: Throwable) {
+            "(MCP suchi padh nahi payi)"
+        }
+
+    /**
+     * Safe settings me woh key jo asal bartav badalti
+     * hain — dabbe me unki asal value (wahi jaanch
+     * paar karke jo lagane wala hissa karta hai;
+     * rahasya wali value lagti hi nahi, dikhegi bhi
+     * nahi). Baaki sajawat wali key ginati me.
+     */
+    private fun describeSafeSettings(text: String): String =
+        try {
+            val prefJson = JSONObject(text)
+                .optJSONObject("prefs") ?: return ""
+            val labels = linkedMapOf(
+                "provider_url" to "Provider pata",
+                "provider_kind" to "Provider prakar",
+                "model" to "Model",
+                "aux_model" to "Chhota model",
+                "image_model" to "Tasveer model",
+                "video_model" to "Video model",
+                "transcription_model" to "Awaaz-likhai model",
+                "moa_models" to "MoA model",
+                "cloud_worker_url" to "Cloud worker pata",
+                "bridge_repo" to "Bridge repo",
+                "persona_instruction" to "Persona hidayat",
+                "wake_phrase" to "Wake shabd"
+            )
+            val lines = mutableListOf<String>()
+            var other = 0
+            val keys = prefJson.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val allowed = key in SAFE_PREF_KEYS ||
+                    key.startsWith("power_on_")
+                if (!allowed || isSecretKeyName(key)) continue
+                val value = prefJson.opt(key)
+                if (!isSafePrefValue(key, value)) continue
+                when {
+                    key in labels -> {
+                        val shown = value.toString()
+                        lines.add(
+                            "- " + labels[key] + ": " +
+                                shown.take(400) +
+                                if (shown.length > 400) {
+                                    "… (kul ${shown.length} " +
+                                        "akshar)"
+                                } else {
+                                    ""
+                                }
+                        )
+                    }
+                    key == "wake_word_enabled" ->
+                        lines.add(
+                            "- Wake word: " +
+                                if (value == true) {
+                                    "chalu ho jayega " +
+                                        "(mic sunta rahega)"
+                                } else {
+                                    "band"
+                                }
+                        )
+                    key == "approval_once_per_session" ->
+                        lines.add(
+                            "- Anumati yaad rakhna: " +
+                                if (value == true) {
+                                    "chalu"
+                                } else {
+                                    "band"
+                                }
+                        )
+                    key == "proactive_messages_enabled" ->
+                        lines.add(
+                            "- Khud message bhejna: " +
+                                if (value == true) {
+                                    "chalu"
+                                } else {
+                                    "band"
+                                }
+                        )
+                    key.startsWith("power_on_") ->
+                        lines.add(
+                            "- Power switch " +
+                                key.removePrefix("power_on_")
+                                    .take(60) + ": " +
+                                if (value == true) {
+                                    "chalu"
+                                } else {
+                                    "band"
+                                }
+                        )
+                    else -> other++
+                }
+            }
+            if (lines.isEmpty() && other == 0) {
+                ""
+            } else {
+                // Pata badle toh phone me pehle se rakhi
+                // key/token ab usi naye pate par jayegi
+                // — dabbe me yeh parinaam saaf likho,
+                // sirf value dikhana kaafi nahi tha.
+                val endpointWarning = if (lines.any {
+                        it.startsWith("- Provider pata:") ||
+                            it.startsWith("- Cloud worker") ||
+                            it.startsWith("- Bridge repo:")
+                    }
+                ) {
+                    "\nSavdhaan: pata badalne par tumhari " +
+                        "maujooda key/token ab upar wale " +
+                        "naye pate par jayegi. Pata apna " +
+                        "na ho toh Restore mat karo."
+                } else {
+                    ""
+                }
+                "Settings jo badal jayengi:\n" +
+                    lines.joinToString("\n") +
+                    (if (other > 0) {
+                        (if (lines.isEmpty()) "" else "\n") +
+                            "- …aur $other aam setting " +
+                            "(theme/awaaz jaisi)"
+                    } else {
+                        ""
+                    }) + endpointWarning
+            }
+        } catch (ignored: Throwable) {
+            "(settings padh nahi payi)"
+        }
 
     /**
      * Restore do hisso me hota hai:

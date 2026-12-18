@@ -566,9 +566,13 @@ object MuseDoorServer {
         // karta hai; safal jaanch do baar hona harmless
         // hai, galat koshish ek hi baar gin ti hai kyunki
         // pehli jaanch par hi maang ruk jati hai.
+        // Epoch chaabi-jaanch se PEHLE pakdo: jaanch ke
+        // beech chaabi badal jaye toh purani chaabi wali
+        // maang nayi epoch pakad kar dono jaanch paar
+        // kar jati thi — radd hui chaabi par kaam pura.
+        val epoch = doorEpoch
         val authFail = authGate(context, authorization, remoteKey)
         if (authFail != null) return authFail
-        val epoch = doorEpoch
         // Ek saath kaam ki seema: relay raasta socket
         // wale 8 slots ko bypass karta tha, har maang
         // naya thread banati thi. Message ek hi chale
