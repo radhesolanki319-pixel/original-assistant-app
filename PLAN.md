@@ -19064,3 +19064,69 @@ haalat se asal awaaz/gaane ka naam proof, sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi/pairing, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §377 Pairing/relay DoS, jaanch-pehle rotation, WhatsApp label (2026-12-18 shaam, 20:03 run)
+
+Do-agent audit (§374 pairing + cron-vs-gateway
+pehchan; design/boli/persona achhuta) ke pakke jaal
+band:
+
+- **Relay pairing DoS band:** register per-IP seema
+  (3 chalu, kul 32), claim per-IP 10/min + kul
+  120/min — ajnabi nakli register/claim bhar kar
+  asal pairing band nahi karega. Maujooda code par
+  dusri chaabi overwrite mana (409, nakli Jenna
+  band). Expiry sweeper: mari entry ki chaabi relay
+  yaad me nahi padi rahegi. Claim expiry body ke
+  baad ke samay se (dheere body wali dheel band).
+- **Termux status read-only:** status kamra banata
+  nahi; khaali kamre saaf karke hi cap lagti hai —
+  64 nakli token se tunnel hamesha band nahi hoga.
+  Kamre bhare hon toh 2 minute purana waiting-only
+  (poller kabhi na aaya) kamra evict hoga, poller
+  wala kabhi nahi.
+- **App pairing jaanch-pehle:** door band/https na ho
+  toh rotation hi nahi — fail par purani chaabi
+  mar kar Kiwi kat-ti thi. Double-tap rok
+  (AtomicBoolean). Register fail ho toh wahi
+  code+chaabi agle tap par dobara register, har
+  koshish par nayi chaabi nahi; safal code agle tap
+  par phir nahi milega.
+- **jenna-pair.py (Muse taraf):** pehle status
+  jaanch, fir atomic save (temp 600 + rename);
+  401/403 par purani chaabi achhuti, Jenna so rahi
+  ho (503) toh nayi save + purani .bak me + sach
+  khabar. Redirect follow band (Authorization dusre
+  host ko nahi), https lazmi (localhost chhod kar),
+  code stdin se bhi.
+- **WhatsApp label:** Telegram wala hi prefix+label
+  — pehle poora text bina nishan user-bulbula bankar
+  save hota tha. Label save ek jagah saaf (ek line,
+  PromptFence nishan bina) — gateway/ACP/Muse label
+  ke newline se nakli dialogue band. Peeche wale
+  jawab ka mood asal chat ka mood nahi badlega.
+  browser_scroll par backgroundAllowed=false flag.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1281 class,
+sirf purani warnings. Relay local test pass:
+register 200, overwrite 409, claim 200, dobara
+claim 404, per-IP register cap 429, dusra IP chalu,
+70 nakli termux status ke baad bhi kamra nahi bhara,
+claim per-IP cap 429. git diff --check saaf, saaf
+key grep 0 hits. Local commit sirf is kaam ki
+fileon ka, push/APK nahi — §337–§377 agle ek-saath
+build me jayenge, v187 proof pehle. Relay deploy
+push ke saath hoga, tab tak purana relay chalega.
+Bache jaal: origin pehchan (cron-vs-gateway policy:
+API gateway par prompt/history ghataav, cron ko
+read_file/memory_search kholna — design faisla),
+Discord/Slack private-channel chetaavni, Muse door
+LAN HTTP chaabi (user faisla), web_fetch peeche
+exfil (UX faisla), FLAG_SECURE (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, sticker/
+screen proof, Jenna brain key/Google login, nayi
+chaabi/pairing, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

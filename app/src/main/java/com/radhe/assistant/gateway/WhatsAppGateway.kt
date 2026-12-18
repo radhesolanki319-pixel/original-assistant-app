@@ -487,7 +487,24 @@ object WhatsAppGateway {
         val answer = try {
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    app.agent.reply(text, background = true) { }
+                    // §377: Telegram wala hi nishan —
+                    // pehle WhatsApp text bina label ke
+                    // poora user-bulbula bankar save hota
+                    // tha, in-app message se alag pehchana
+                    // hi nahi jata tha.
+                    app.agent.reply(
+                        "[WhatsApp se] $text\n" +
+                            "(Jawab saaf, chhota rakho. " +
+                            "Khatarnak tool peeche nahi " +
+                            "chalega.)",
+                        background = true,
+                        storedLabel = "📩 WhatsApp se: " +
+                            BoundedRead.takeSafe(
+                                text.replace(
+                                    Regex("\\s+"), " "
+                                ).trim(), 80
+                            )
+                    ) { }
                 }
             }
         } catch (error: CancellationException) {

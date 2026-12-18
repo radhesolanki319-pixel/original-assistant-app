@@ -95,6 +95,25 @@ function evictRoom() {
       victim = room;
     }
   }
+  if (!victim) {
+    // Dusra daur (§377): ajnabi nakli chaabiyon se
+    // waiting-only kamre bhar kar asal Jenna/Muse ko
+    // 429 de sakta tha. Poller kabhi na aaya ho aur
+    // kamra 2 minute se purana ho toh sabse purana
+    // aisa kamra hatao — intezaar wale ko imaandar
+    // 503 milega (retry chalegi), asal poller wala
+    // kamra kabhi nahi hat-ta.
+    const cutoff = Date.now() - 120_000;
+    for (const room of rooms.values()) {
+      if (room.poller || room.pending > 0 ||
+          room.lastTouch > cutoff) {
+        continue;
+      }
+      if (!victim || room.lastTouch < victim.lastTouch) {
+        victim = room;
+      }
+    }
+  }
   if (!victim) return false;
   for (const waiter of victim.waiting.values()) {
     clearTimeout(waiter.timer);
@@ -506,8 +525,27 @@ async function handleDoor(req, res, url) {
 // khatam, naya code banao). Claim par rate-limit hai
 // taaki code andaaze se na toda ja sake (code 12
 // akshar, ~60-bit).
-const pairings = new Map(); // hash(code) -> {chaabi, expiresAt}
-const claimTimes = [];
+const pairings = new Map(); // hash(code) -> {chaabi, expiresAt, ip}
+const claimTimes = []; // {t, ip}
+// §377: expiry ke baad chaabi relay ki yaad me padi
+// nahi rahegi — sweeper mari entry mita deta hai.
+const pairSweeper = setInterval(() => {
+  const now = Date.now();
+  for (const [h, p] of pairings) {
+    if (p.expiresAt <= now) pairings.delete(h);
+  }
+}, 30_000);
+if (pairSweeper.unref) pairSweeper.unref();
+// Render proxy ke peeche asal IP x-forwarded-for ki
+// aakhri entry hai (proxy wahi jodta hai, client use
+// ghada nahi sakta); seedha chale toh socket wala.
+function clientIp(req) {
+  const xff = String(req.headers["x-forwarded-for"] || "");
+  const parts = xff.split(",").map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length ? parts[parts.length - 1]
+    : String(req.socket.remoteAddress || "?");
+}
 function pairCodeHash(code) {
   const norm = String(code || "").toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
@@ -529,33 +567,58 @@ async function handlePairRegister(req, res) {
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
   const now = Date.now();
+  const chaabi = m[1].trim();
+  const ip = clientIp(req);
   for (const [h, p] of pairings) {
-    if (p.expiresAt <= now || p.chaabi === m[1].trim()) {
+    if (p.expiresAt <= now || p.chaabi === chaabi) {
       pairings.delete(h);
     }
   }
-  if (pairings.size >= 8) {
+  // §377: maujooda code par dusri chaabi overwrite
+  // nahi hogi — code jaanne wala claim se pehle apni
+  // chaabi ghusa kar nakli Jenna nahi banega.
+  const existing = pairings.get(hash);
+  if (existing && existing.chaabi !== chaabi) {
+    return sendJson(res, 409, { ok: false, error: "Yeh code pehle se chalu hai, naya code banao." });
+  }
+  // §377: ek IP se seema-band pairing — ajnabi nakli
+  // register bhar kar asal pairing band nahi karega.
+  let mine = 0;
+  for (const p of pairings.values()) {
+    if (p.ip === ip) mine++;
+  }
+  if (mine >= 3 || pairings.size >= 32) {
     return sendJson(res, 429, { ok: false, error: "Bahut pairing chal rahi hai, thodi der ruko." });
   }
   pairings.set(hash, {
-    chaabi: m[1].trim(), expiresAt: now + 10 * 60_000,
+    chaabi, expiresAt: now + 10 * 60_000, ip,
   });
   return sendJson(res, 200, { ok: true, expiresInSec: 600 });
 }
 async function handlePairClaim(req, res) {
-  const now = Date.now();
-  while (claimTimes.length && claimTimes[0] < now - 60_000) {
+  // §377: seema per-IP bhi hai — ajnabi nakli claim
+  // bhej-bhej kar asal claim ko 429 nahi dega; kul
+  // seema bhi badi hai taaki ek hamlaawar sab band
+  // na kar sake.
+  const ip = clientIp(req);
+  const start = Date.now();
+  while (claimTimes.length &&
+      claimTimes[0].t < start - 60_000) {
     claimTimes.shift();
   }
-  if (claimTimes.length >= 30) {
+  const mine = claimTimes.filter((c) => c.ip === ip).length;
+  if (mine >= 10 || claimTimes.length >= 120) {
     return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
   }
-  claimTimes.push(now);
+  claimTimes.push({ t: start, ip });
   let data;
   try { data = JSON.parse(await readBody(req)); }
   catch (e) {
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
+  // Expiry jaanch body ke baad ke samay se — dheere
+  // body bhej kar mari code zinda nahi hogi.
+  const now = Date.now();
   const hash = data && pairCodeHash(data.code);
   const entry = hash ? pairings.get(hash) : null;
   if (!entry || entry.expiresAt <= now) {
@@ -579,7 +642,10 @@ const server = http.createServer(async (req, res) => {
       const auth = String(req.headers.authorization || "");
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       if (token.length < 32) return sendJson(res, 401, { ok: false });
-      const room = termuxRoom(token);
+      // §377: status sirf padhta hai, kamra banata
+      // nahi — nakli tokenon se kamre bhar kar asal
+      // tunnel hamesha ke liye band nahi hoga.
+      const room = termuxRoomPeek(token);
       return sendJson(res, 200, { ok: true,
         idle: room ? room.idle.length : 0,
         waiting: room ? room.waiting.length : 0 });
@@ -615,10 +681,21 @@ const server = http.createServer(async (req, res) => {
 // hai, relay dono ke beech SSH bytes bhejta hai. Token ka
 // sirf hash kamra chunta hai, token log nahi hota.
 const termuxRooms = new Map();
+function termuxRoomPeek(token) {
+  const h = crypto.createHash("sha256").update(token).digest("hex");
+  return termuxRooms.get(h) || null;
+}
 function termuxRoom(token) {
   const h = crypto.createHash("sha256").update(token).digest("hex");
   let r = termuxRooms.get(h);
   if (!r) {
+    // Khaali kamre pehle saaf — bhara hona asal
+    // judai se ho, mari khaali entryon se nahi.
+    for (const [k, v] of termuxRooms) {
+      if (!v.idle.length && !v.waiting.length) {
+        termuxRooms.delete(k);
+      }
+    }
     if (termuxRooms.size >= 64) return null;
     r = { idle: [], waiting: [], hash: h };
     termuxRooms.set(h, r);

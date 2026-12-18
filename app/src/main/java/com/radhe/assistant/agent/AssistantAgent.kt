@@ -679,8 +679,20 @@ class AssistantAgent(
                     // hissa hota hai — chipki key DB/
                     // history/export me nahi bachegi,
                     // rakhe user message wala hi jaal.
+                    // §377: label ek line me, bandhi-nishan
+                    // bina — gateway/ACP/Muse label me
+                    // newline kachcha aata tha, 80 akshar
+                    // me nakli dialogue ban sakta tha aur
+                    // note history me user-role bankar
+                    // wapas aata hai.
                     BoundedRead.takeSafe(
-                        SecretGuard.scrub(storedLabel.trim()), 160
+                        SecretGuard.scrub(
+                            PromptFence.strip(
+                                storedLabel.replace(
+                                    Regex("\\s+"), " "
+                                ).trim()
+                            )
+                        ), 160
                     )
                 )
             }
@@ -951,7 +963,9 @@ class AssistantAgent(
             moodResolved = true
             moodPending = StringBuilder()
             val mood = JennaPersona.extractMood(buffered)
-            if (mood != null) {
+            if (mood != null && !background) {
+                // §377: peeche wale (cron/gateway) jawab
+                // ka mood asal chat ka mood nahi badlega.
                 try {
                     settings.jennaMood = mood
                 } catch (ignored: Throwable) {
@@ -1090,7 +1104,7 @@ class AssistantAgent(
                 val buffered = moodPending.toString()
                 moodPending = StringBuilder()
                 val mood = JennaPersona.extractMood(buffered)
-                if (mood != null) {
+                if (mood != null && !background) {
                     try {
                         settings.jennaMood = mood
                     } catch (ignored: Throwable) {

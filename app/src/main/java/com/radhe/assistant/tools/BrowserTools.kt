@@ -1778,6 +1778,10 @@ private val JS_TYPE_FINDER = """
 """.trimIndent()
 
 class BrowserScrollTool : Tool {
+    // §377: flag bhi lagao (andar wali jaanch bachi
+    // hai) — bina flag ke MCP/subagent suchi se hi
+    // bacha tha, asangati thi.
+    override val backgroundAllowed = false
     override val name = "browser_scroll"
     override val description =
         "Khula page upar/neeche ghumao taaki neeche ka hissa load/padh sako."

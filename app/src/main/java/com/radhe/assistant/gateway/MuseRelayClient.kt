@@ -575,10 +575,33 @@ object MuseRelayClient {
      * jati. Code 10 minute chalega, ek claim par mar
      * jayega. Natija callback par: code ya null.
      */
+    // Ek samay ek hi pairing (§377): double-tap par do
+    // thread rotation/register ka kram ulta kar dete
+    // the aur screen wala code mari chaabi deta tha.
+    private val pairingBusy =
+        java.util.concurrent.atomic.AtomicBoolean(false)
+
+    // Register fail ho jaye toh wahi code+chaabi yaad
+    // rehte hain (§377): agla tap rotation dobara kiye
+    // bina wahi code phir register karega — har koshish
+    // par chaabi badal-badal kar Kiwi aur door nahi hogi.
+    @Volatile
+    private var pendingPairCode: String? = null
+
+    @Volatile
+    private var pendingPairToken: String? = null
+
     fun requestPairingCode(
         context: Context,
         onResult: (String?) -> Unit
     ) {
+        if (!pairingBusy.compareAndSet(false, true)) {
+            try {
+                onResult(null)
+            } catch (ignored: Throwable) {
+            }
+            return
+        }
         val appContext = context.applicationContext
         Thread {
             var code: String? = null
@@ -586,61 +609,100 @@ object MuseRelayClient {
                 val settings =
                     AssistantApp.from(appContext).settings
                 val base = settings.museRelayUrl
-                // Pairing par chaabi nayi banti hai —
-                // purani (screenshot/chat me gayi ho toh
-                // woh bhi) turant bekaar, Kiwi ko sirf
-                // nayi milti hai.
-                val token = settings.rotateMuseToken()
-                if (token.isNotBlank()) {
-                    try {
-                        MuseDoorServer.revokeInFlight()
-                    } catch (ignored: Throwable) {
-                    }
-                    stop()
-                    refresh(appContext)
-                }
-                if (base.isNotBlank() && token.isNotBlank() &&
+                // Jaanch pehle, rotation baad me (§377):
+                // door band ya pata https na ho toh purani
+                // chaabi marne ka koi matlab nahi — pehle
+                // rotation ho jata tha, fail par Kiwi kat
+                // jati thi aur nayi chaabi kisi ke paas
+                // nahi hoti thi. Chaabi+code saade http
+                // par kabhi nahi jayenge.
+                if (base.startsWith("https://") &&
                     settings.museDoorEnabled
                 ) {
-                    val alphabet =
-                        "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-                    val random = java.security.SecureRandom()
-                    val raw = buildString {
-                        repeat(12) {
-                            append(
-                                alphabet[random.nextInt(
-                                    alphabet.length
-                                )]
+                    val pendingCode = pendingPairCode
+                    val pendingToken = pendingPairToken
+                    val reuse = pendingCode != null &&
+                        pendingToken != null &&
+                        pendingToken == settings.museToken()
+                    val token = if (reuse) {
+                        pendingToken!!
+                    } else {
+                        // Pairing par chaabi nayi banti
+                        // hai — purani (screenshot/chat me
+                        // gayi ho toh woh bhi) turant
+                        // bekaar, Kiwi ko sirf nayi milti
+                        // hai.
+                        settings.rotateMuseToken()
+                    }
+                    if (token.isNotBlank()) {
+                        if (!reuse) {
+                            try {
+                                MuseDoorServer.revokeInFlight()
+                            } catch (ignored: Throwable) {
+                            }
+                            stop()
+                            refresh(appContext)
+                        }
+                        val raw = if (reuse) {
+                            pendingCode!!
+                        } else {
+                            val alphabet =
+                                "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+                            val random =
+                                java.security.SecureRandom()
+                            buildString {
+                                repeat(12) {
+                                    append(
+                                        alphabet[random.nextInt(
+                                            alphabet.length
+                                        )]
+                                    )
+                                }
+                            }
+                        }
+                        // Register se pehle yaad rakho —
+                        // network mare toh agla tap wahi
+                        // code dobara bhejega.
+                        pendingPairCode = raw
+                        pendingPairToken = token
+                        val conn = open("$base/pair/register", token)
+                        conn.readTimeout = 30_000
+                        val body = JSONObject()
+                            .put("code", raw).toString()
+                        conn.outputStream.use {
+                            it.write(
+                                body.toByteArray(
+                                    StandardCharsets.UTF_8
+                                )
                             )
                         }
-                    }
-                    val conn = open("$base/pair/register", token)
-                    conn.readTimeout = 30_000
-                    val body = JSONObject()
-                        .put("code", raw).toString()
-                    conn.outputStream.use {
-                        it.write(
-                            body.toByteArray(
-                                StandardCharsets.UTF_8
-                            )
-                        )
-                    }
-                    val status = conn.responseCode
-                    try {
-                        (if (status in 200..299) {
-                            conn.inputStream
-                        } else {
-                            conn.errorStream
-                        })?.use { it.readBytes() }
-                    } catch (ignored: Throwable) {
-                    }
-                    conn.disconnect()
-                    if (status in 200..299) {
-                        code = raw.chunked(4).joinToString("-")
+                        val status = conn.responseCode
+                        try {
+                            (if (status in 200..299) {
+                                conn.inputStream
+                            } else {
+                                conn.errorStream
+                            })?.use { it.readBytes() }
+                        } catch (ignored: Throwable) {
+                        }
+                        conn.disconnect()
+                        if (status in 200..299) {
+                            // Safal code dobara tap par
+                            // phir nahi milega — agla tap
+                            // nayi chaabi + naya code
+                            // banayega (leak hue code ka
+                            // ilaaj yahi hai).
+                            pendingPairCode = null
+                            pendingPairToken = null
+                            code = raw.chunked(4)
+                                .joinToString("-")
+                        }
                     }
                 }
             } catch (ignored: Throwable) {
                 code = null
+            } finally {
+                pairingBusy.set(false)
             }
             try {
                 onResult(code)
