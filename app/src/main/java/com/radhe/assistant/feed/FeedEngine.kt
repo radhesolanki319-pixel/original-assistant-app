@@ -1,6 +1,7 @@
 package com.radhe.assistant.feed
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -398,6 +399,12 @@ object FeedEngine {
                                 NetworkType.CONNECTED
                             )
                             .build()
+                    )
+                    // Baaki worker wala hi backoff: retry
+                    // bina intezaar ke ghumta nahi rahega.
+                    .setBackoffCriteria(
+                        BackoffPolicy.EXPONENTIAL, 30,
+                        TimeUnit.MINUTES
                     )
                     .build()
             WorkManager.getInstance(context.applicationContext)
@@ -799,14 +806,31 @@ object FeedEngine {
                 shown.isEmpty() && lastRefreshFailed
             )
             .put("items", JSONArray(shown))
-            .put("ideas", JSONArray(ideas(context, shown)))
-            .put("brief", brief(context, shown))
+            .put(
+                "ideas",
+                JSONArray(ideas(context, shown, updatedAt))
+            )
+            .put("brief", brief(context, shown, updatedAt))
         return root.toString()
+    }
+
+    /**
+     * Cache ki khabar aaj ki hai ya purani — MorningWorker
+     * wali hi 24-ghante seema (bhavishya ka stamp bhi
+     * purana mana jayega). Purani khabar brief/Ideas me
+     * "aaj ki" bankar nahi jayegi.
+     */
+    private fun isOldNews(updatedAt: Long): Boolean {
+        val now = System.currentTimeMillis()
+        return updatedAt <= 0L ||
+            updatedAt > now + 60_000L ||
+            now - updatedAt > 24 * 60 * 60_000L
     }
 
     private fun brief(
         context: Context,
-        items: List<JSONObject>
+        items: List<JSONObject>,
+        updatedAt: Long
     ): JSONObject {
         val brief = JSONObject()
         try {
@@ -849,6 +873,16 @@ object FeedEngine {
             "news",
             items.firstOrNull()?.optString("title")
                 ?.takeIf { it.isNotBlank() }
+                ?.let { headline ->
+                    // 24 ghante se purani cache aaj ki
+                    // khabar nahi hai — saaf bolo.
+                    if (isOldNews(updatedAt)) {
+                        "Purani khabar hai, taaza abhi " +
+                            "nahi aayi: $headline"
+                    } else {
+                        headline
+                    }
+                }
                 ?: if (lastRefreshFailed) {
                     "Khabar abhi nahi aa payi \uD83D\uDE48 " +
                         "net check karke Feed me Try " +
@@ -880,7 +914,8 @@ object FeedEngine {
 
     private fun ideas(
         context: Context,
-        items: List<JSONObject>
+        items: List<JSONObject>,
+        updatedAt: Long
     ): List<JSONObject> {
         val out = mutableListOf<Idea>()
         // User ke chalu goal se asal sujhav sabse upar.
@@ -903,14 +938,21 @@ object FeedEngine {
                 }
         } catch (ignored: Throwable) {
         }
-        // Taaza khabar se sujhav.
+        // Taaza khabar se sujhav. Purani cache ho toh
+        // "today's" nahi bolenge — purani saaf likhega.
         items.firstOrNull()?.let { top ->
             val title = top.optString("title")
             if (title.isNotBlank()) {
+                val old = isOldNews(updatedAt)
                 out += Idea(
                     "From your feed", "📰",
-                    "Understand today's top news",
-                    BoundedRead.takeSafe(title, 110),
+                    if (old) {
+                        "Understand this older news"
+                    } else {
+                        "Understand today's top news"
+                    },
+                    (if (old) "Purani khabar: " else "") +
+                        BoundedRead.takeSafe(title, 110),
                     "Is khabar ko aasan shabdon me " +
                         "samjhao, aur batao mere kaam ki " +
                         "baat kya hai: " +
@@ -1057,7 +1099,13 @@ class FeedWorker(
             FeedEngine.refresh(applicationContext, force = true)
             // Cache save fail ho toh retry: pehle safal
             // maan kar 6 ghante purani khabar rehti thi.
-            if (FeedEngine.lastRefreshFailed) {
+            // Retry seema-band (baaki worker wala niyam):
+            // pakki gadbad par bina-seema retry agla
+            // 6-ghante chakkar hi rok deta tha. 3 koshish
+            // ke baad agla chakkar phir layega.
+            if (FeedEngine.lastRefreshFailed &&
+                runAttemptCount < 3
+            ) {
                 Result.retry()
             } else {
                 Result.success()

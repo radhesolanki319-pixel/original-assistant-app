@@ -417,17 +417,53 @@ class MaintenanceWorker(
         // hogi (BackupTools ka saajha guard).
         val dirIsLink = StoreGuard.isSymlink(workspace) ||
             StoreGuard.isSymlink(dir)
-        val backups = if (dirIsLink) {
-            emptyList()
-        } else {
-            dir.listFiles()
-                ?.filter {
-                    it.isFile && it.name.startsWith("backup-") &&
-                        it.name.endsWith(".zip") &&
-                        !StoreGuard.isSymlink(it)
-                }
-                ?.sortedByDescending { it.lastModified() }
-                ?: emptyList()
+        // listFiles() saari file ek saath memory me lata
+        // tha aur sort bhi hota tha, jabki yaha sirf do
+        // baatein chahiye: koi backup hai kya, aur sabse
+        // taaza asal-samay wala kab ka hai. DirectoryStream
+        // ek-ek karke deta hai, kuch jama nahi hota.
+        var hasBackup = false
+        var newestSeen = 0L
+        // Cutoff ke thik paar wala sabse chhota samay bhi
+        // rakho: scan ke beech ghadi aage badhe toh woh
+        // asal-samay me aa sakta hai (purana bartav).
+        var smallestFuture = Long.MAX_VALUE
+        if (!dirIsLink) {
+            val cutoff = System.currentTimeMillis() +
+                5 * 60_000L
+            try {
+                java.nio.file.Files
+                    .newDirectoryStream(dir.toPath())
+                    .use { entries ->
+                        for (entryPath in entries) {
+                            val file = entryPath.toFile()
+                            if (file.isFile &&
+                                file.name.startsWith("backup-") &&
+                                file.name.endsWith(".zip") &&
+                                !StoreGuard.isSymlink(file)
+                            ) {
+                                hasBackup = true
+                                val modified =
+                                    file.lastModified()
+                                if (modified <= cutoff) {
+                                    if (modified > newestSeen) {
+                                        newestSeen = modified
+                                    }
+                                } else if (modified <
+                                    smallestFuture
+                                ) {
+                                    smallestFuture = modified
+                                }
+                            }
+                        }
+                    }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (ignored: Throwable) {
+                // Folder na khule toh backup nahi mana
+                // jayega (listFiles null wala hi bartav);
+                // beech me atke toh jo dekha wahi sach hai.
+            }
         }
         // Bhavishya-samay wala backup due-jaanch ka aadhar
         // nahi: pehle wahi sabse upar rehta tha, isliye har
@@ -435,10 +471,16 @@ class MaintenanceWorker(
         // wala niyam toot-ta tha) aur prune asal backup ko
         // saat ke bahar dhakel kar mita sakta tha. Due
         // jaanch sabse taaza asal-samay wale backup se hogi.
-        val newest = backups.firstOrNull {
-            it.lastModified() <= System.currentTimeMillis() +
-                5 * 60_000L
-        }?.lastModified() ?: 0L
+        val newest = maxOf(
+            newestSeen,
+            if (smallestFuture <=
+                System.currentTimeMillis() + 5 * 60_000L
+            ) {
+                smallestFuture
+            } else {
+                0L
+            }
+        )
         var made = false
         val nowMs = System.currentTimeMillis()
         // Mana/fail ki wajah pehle stored state me
@@ -510,21 +552,12 @@ class MaintenanceWorker(
         // darwaza na mile toh prune agle chakkar par.
         // Folder symlink ho toh bahar ki backup-*.zip
         // kabhi nahi mitegi.
-        if ((made || backups.isNotEmpty()) &&
+        if ((made || hasBackup) &&
             !StoreGuard.isSymlink(workspace) &&
             !StoreGuard.isSymlink(dir) &&
             ShellBackupGate.tryBeginBackupOrRestore() == null
         ) {
             try {
-                val after = dir.listFiles()
-                    ?.filter {
-                        it.isFile &&
-                            it.name.startsWith("backup-") &&
-                            it.name.endsWith(".zip") &&
-                            !StoreGuard.isSymlink(it)
-                    }
-                    ?.sortedByDescending { it.lastModified() }
-                    ?: emptyList()
                 // Bhavishya-samay wale backup (ghadi aage
                 // karke bane) suchi me sabse upar rehte
                 // hain — saat aise hon toh abhi-bana asal
@@ -542,16 +575,60 @@ class MaintenanceWorker(
                 // kram me aa jayegi.
                 val pruneNow = System.currentTimeMillis()
                 val pruneBefore = pruneNow - 60 * 60_000L
-                after.filter {
-                    it.lastModified() <= pruneNow + 5 * 60_000L
-                }.drop(7)
-                    .filter { it.lastModified() < pruneBefore }
-                    .forEach { old ->
-                        try {
-                            old.delete()
-                        } catch (ignored: Throwable) {
+                // Streaming prune: listFiles()+sort ki
+                // jagah sirf sabse naye 7 rakho. Aathva
+                // aate hi sabse purana bahar — woh saat
+                // se peeche pakka hai (aage aur taaza
+                // aayein toh aur peeche), isliye wahi
+                // mit sakta hai; ginti wahi rehti hai jo
+                // drop(7) ki thi. Haal ki file bahar
+                // aaye toh bhi nahi mitegi (pruneBefore
+                // jaanch), par ginti me woh phir bhi
+                // aati hai — purana niyam waisa hi.
+                val keep = mutableListOf<File>()
+                try {
+                    java.nio.file.Files
+                        .newDirectoryStream(dir.toPath())
+                        .use { entries ->
+                            for (entryPath in entries) {
+                                val file = entryPath.toFile()
+                                if (!file.isFile ||
+                                    !file.name
+                                        .startsWith("backup-") ||
+                                    !file.name.endsWith(".zip") ||
+                                    StoreGuard.isSymlink(file) ||
+                                    file.lastModified() >
+                                    pruneNow + 5 * 60_000L
+                                ) {
+                                    continue
+                                }
+                                keep.add(file)
+                                if (keep.size > 7) {
+                                    val old = keep.minByOrNull {
+                                        it.lastModified()
+                                    }
+                                    if (old != null) {
+                                        keep.remove(old)
+                                        if (old.lastModified() <
+                                            pruneBefore
+                                        ) {
+                                            try {
+                                                old.delete()
+                                            } catch (
+                                                ignored: Throwable
+                                            ) {
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                    // Folder na khule toh prune nahi hoga
+                    // (listFiles null wala hi bartav).
+                }
             } finally {
                 ShellBackupGate.endBackupOrRestore()
             }
@@ -724,20 +801,33 @@ class MaintenanceWorker(
         if (isSymlink(backupsDir) || isSymlink(workspace)) {
             return
         }
-        backupsDir.listFiles()
-            ?.filter {
-                it.isFile && !isSymlink(it) &&
-                    contained(backupsDir, it) &&
-                    it.name.startsWith("backup-") &&
-                    it.name.endsWith(".zip.tmp") &&
-                    now - it.lastModified() > 24 * 60 * 60_000L
-            }
-            ?.forEach { old ->
-                try {
-                    old.delete()
-                } catch (ignored: Throwable) {
+        // Streaming: listFiles() saari file memory me
+        // lata tha; yaha ek-ek karke jaancho aur purani
+        // .tmp wahi mita do, kuch jama nahi hota.
+        try {
+            java.nio.file.Files
+                .newDirectoryStream(backupsDir.toPath())
+                .use { entries ->
+                    for (entryPath in entries) {
+                        val old = entryPath.toFile()
+                        if (old.isFile && !isSymlink(old) &&
+                            contained(backupsDir, old) &&
+                            old.name.startsWith("backup-") &&
+                            old.name.endsWith(".zip.tmp") &&
+                            now - old.lastModified() >
+                            24 * 60 * 60_000L
+                        ) {
+                            try {
+                                old.delete()
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    }
                 }
-            }
+        } catch (ignored: Throwable) {
+            // Folder na khule toh safai nahi hogi
+            // (listFiles null wala hi bartav).
+        }
     }
 }
 

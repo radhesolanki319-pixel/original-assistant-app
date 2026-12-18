@@ -857,10 +857,21 @@ class ScreenVisionService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        // CLEAR_TOP|SINGLE_TOP: peeche dabi Jenna wahi
+        // saamne aaye, upar dusri Jenna na chadhe
+        // (JennaActivity singleTop hai). Request code
+        // AssistantService wale (0) se alag, taaki dono
+        // notification ke tap ek dusre ko na kuchlein.
         val openIntent = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, JennaActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            this, 4712,
+            Intent(this, JennaActivity::class.java)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                ),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
         )
         val stopIntent = PendingIntent.getService(
             this, 1,

@@ -53,31 +53,80 @@ object Diagnostics {
         }
         check("Model") {
             // Model khane me galti se key chipki ho toh woh
-            // report (tool natija) me nahi jayegi.
-            PromptFence.strip(
-                SecretGuard.scrub(
-                    app.settings.model.ifBlank { "(set nahi)" }
-                )
-            ) +
+            // report (tool natija) me nahi jayegi. scrub
+            // sirf pakke rahasya-aakar kaat-ta hai; aam
+            // (bina-naam wali) key-aakar shrinkhala bhi
+            // looksSecret se pehle hi chhup jayegi.
+            fun safeModel(name: String, blank: String): String =
+                when {
+                    name.isBlank() -> blank
+                    SecretGuard.looksSecret(name) ->
+                        "(chhupa hua)"
+                    else -> PromptFence.strip(
+                        SecretGuard.scrub(name)
+                    )
+                }
+            safeModel(app.settings.model, "(set nahi)") +
                 ", chhota: " +
-                PromptFence.strip(
-                    SecretGuard.scrub(app.settings.auxModelOrMain())
-                )
+                safeModel(app.settings.auxModelOrMain(), "")
         }
         check("API key") {
-            if (app.settings.providerKind() ==
-                com.radhe.assistant.providers.ProviderKind
-                    .GOOGLE_LOGIN
-            ) {
-                if (app.settings.isGoogleLoggedIn()) {
-                    "Google login laga hai (key nahi chahiye)"
-                } else {
+            // Haalat wahi jo isConfigured()/teen-dimag
+            // kataar maanti hai: login wale raaste par key
+            // nahi chahiye, asal key khaali ho par backup
+            // key ho toh wahi chalti hai, aur asal raasta
+            // khaali ho par kataar ka dusra dimag (login/
+            // key) taiyaar ho toh agent taiyaar hai —
+            // "nahi hai" bolna jhooth tha. Mulya kabhi
+            // nahi, sirf hai/nahi.
+            val s = app.settings
+            val kind = s.providerKind()
+            val google = com.radhe.assistant.providers
+                .ProviderKind.GOOGLE_LOGIN
+            val chatGpt = com.radhe.assistant.providers
+                .ProviderKind.CHATGPT_LOGIN
+            val gemini = com.radhe.assistant.providers
+                .ProviderKind.GEMINI
+            val hasKey = s.apiKey.isNotBlank()
+            val hasBackup = s.backupApiKeys().isNotEmpty()
+            val backupNote =
+                if (hasBackup) ", backup bhi hai" else ""
+            // Kataar ka dusra taiyaar dimag (asal ke alawa).
+            val fallback = when {
+                kind != google && s.isGoogleLoggedIn() ->
+                    "Google login wala dusra raasta taiyaar hai"
+                kind != chatGpt && s.isChatGptLoggedIn() ->
+                    "ChatGPT login wala dusra raasta taiyaar hai"
+                hasKey -> "key wala dusra raasta taiyaar hai"
+                hasBackup ->
+                    "backup key hai, wahi chalegi"
+                else -> ""
+            }
+            val threeBrains = kind == google ||
+                kind == chatGpt || kind == gemini
+            when {
+                kind == google && s.isGoogleLoggedIn() ->
+                    "Google login laga hai (key nahi chahiye)" +
+                        backupNote
+                kind == chatGpt && s.isChatGptLoggedIn() ->
+                    "ChatGPT login laga hai (key nahi chahiye)" +
+                        backupNote
+                kind == google && fallback.isNotBlank() ->
+                    "Google login nahi hai, par $fallback"
+                kind == chatGpt && fallback.isNotBlank() ->
+                    "ChatGPT login nahi hai, par $fallback"
+                kind == google ->
                     "Google login nahi hai — Settings me login karo"
-                }
-            } else if (app.settings.apiKey.isBlank()) "nahi hai — Settings me dalo"
-            else "hai (tijori me)" +
-                if (app.settings.backupApiKey.isBlank()) ""
-                else ", backup bhi hai"
+                kind == chatGpt ->
+                    "ChatGPT login nahi hai — Settings me login karo"
+                hasKey -> "hai (tijori me)" + backupNote
+                hasBackup ->
+                    "asal key nahi hai, par backup key hai — " +
+                        "wahi chalegi"
+                threeBrains && fallback.isNotBlank() ->
+                    "key nahi hai, par $fallback"
+                else -> "nahi hai — Settings me dalo"
+            }
         }
         // Session DB suspend hai — alag se, wahi jaal.
         lines.add(
@@ -103,10 +152,29 @@ object Diagnostics {
         }
         check("Skills") {
             // Kharab/symlink suchi "0 skills" nahi hai.
-            if (SkillStore(context).unreadableNames() == null) {
-                throw IllegalStateException("skills suchi kharab hai")
-            }
-            "${SkillStore(context).list().size} skills"
+            val store = SkillStore(context)
+            val unreadable = store.unreadableNames()
+                ?: throw IllegalStateException(
+                    "skills suchi kharab hai"
+                )
+            // Symlink wali skill ginati se chup-chaap
+            // gayab nahi hogi — skill_list wali hi
+            // imaandar line yaha bhi.
+            "${store.list().size} skills" +
+                if (unreadable.isEmpty()) {
+                    ""
+                } else {
+                    ". Na padhi jaane wali skill (raasta " +
+                        "symlink hai): " +
+                        PromptFence.strip(
+                            unreadable.take(20)
+                                .joinToString(", ") {
+                                    it.take(60)
+                                }
+                        ) + ". skill_delete se link hata " +
+                        "kar dobara banao, ya backup se " +
+                        "wapas lao"
+                }
         }
         check("Auzaar") { "${app.tools.all().size} tools taiyaar" }
         check("Goals") {
@@ -159,8 +227,23 @@ object Diagnostics {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return "(set nahi)"
         // Raaste me chipka token (host/path/<key>) bhi
-        // report me nahi jayega — scrub aakhri jaal hai.
-        return SecretGuard.scrub(safeUrlInner(trimmed))
+        // report me nahi jayega: har hissa looksSecret
+        // se jaancho (scrub sirf pakke aakar kaat-ta
+        // hai, aam key-aakar hissa bach jata tha),
+        // scrub aakhri jaal hai. Aam raasta (v1,
+        // chat/completions) waisa hi dikhega.
+        val gated = safeUrlInner(trimmed)
+            .split('/')
+            .joinToString("/") { segment ->
+                if (segment.isNotBlank() &&
+                    SecretGuard.looksSecret(segment)
+                ) {
+                    "(chhupa hua)"
+                } else {
+                    segment
+                }
+            }
+        return SecretGuard.scrub(gated)
     }
 
     private fun safeUrlInner(trimmed: String): String {

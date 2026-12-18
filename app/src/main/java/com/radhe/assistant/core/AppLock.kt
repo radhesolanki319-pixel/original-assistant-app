@@ -152,6 +152,19 @@ object AppLock {
         ) {
             false
         } else {
+            // Commit fail ho toh yaad (memory) me naya PIN
+            // reh jata par disk par nahi — dono haalat
+            // alag ho jati thi. Purani fail haalat pehle
+            // pakad lo, fail par wahi wapas rakho.
+            val before = prefs(context)
+            val priorFails = before.getInt("fail_count", 0)
+            val hadFails = before.contains("fail_count")
+            val priorWait = before.getLong("wait_until", 0L)
+            val hadWait = before.contains("wait_until")
+            val priorWaitElapsed =
+                before.getLong("wait_until_elapsed", 0L)
+            val hadWaitElapsed =
+                before.contains("wait_until_elapsed")
             val salt = newSaltHex()
             val saved = prefs(context).edit()
                 .putString("pin_salt", salt)
@@ -161,6 +174,29 @@ object AppLock {
                 .remove("wait_until")
                 .remove("wait_until_elapsed")
                 .commit()
+            if (!saved) {
+                // Disk par PIN gaya hi nahi, toh yaad se
+                // bhi hatao — aadha set tala nahi rahega.
+                try {
+                    val restore = prefs(context).edit()
+                        .remove("pin_salt")
+                        .remove("pin_hash")
+                        .remove("pin_algo")
+                    if (hadFails) {
+                        restore.putInt("fail_count", priorFails)
+                    }
+                    if (hadWait) {
+                        restore.putLong("wait_until", priorWait)
+                    }
+                    if (hadWaitElapsed) {
+                        restore.putLong(
+                            "wait_until_elapsed", priorWaitElapsed
+                        )
+                    }
+                    restore.apply()
+                } catch (ignored: Throwable) {
+                }
+            }
             if (saved) {
                 unlockedInProcess = true
                 // Purana peeche-samay bacha ho toh naya
@@ -234,7 +270,24 @@ object AppLock {
                     } catch (ignored: Throwable) {
                     }
                 }
-                edit.commit()
+                if (!edit.commit()) {
+                    // Disk par purani fail/intezaar haalat
+                    // (aur purana hash) bachi reh sakti hai
+                    // — restart par wahi lagegi, jo band
+                    // taraf hi hai (fail-closed), tala
+                    // kamzor nahi hota. Yaad wali saaf
+                    // haalat khule taale se mel khati hai,
+                    // isliye use peeche nahi ghumaya gaya;
+                    // ek baar phir likhne ki koshish bas.
+                    try {
+                        prefs.edit()
+                            .remove("fail_count")
+                            .remove("wait_until")
+                            .remove("wait_until_elapsed")
+                            .commit()
+                    } catch (ignored: Throwable) {
+                    }
+                }
                 unlockedInProcess = true
                 backgroundAtElapsed = 0L
                 true
@@ -263,7 +316,31 @@ object AppLock {
                         SystemClock.elapsedRealtime() + waitMs
                     )
                 }
-                edit.commit()
+                if (!edit.commit()) {
+                    // Galat koshish disk par na gayi toh
+                    // restart par intezaar gayab ho sakta
+                    // hai — yaad wali badhi ginati/intezaar
+                    // kabhi peeche nahi ghumaya jayega
+                    // (lockout kamzor nahi hoga), bas ek
+                    // baar phir likhne ki koshish hogi.
+                    try {
+                        val retry = prefs.edit()
+                            .putInt("fail_count", fails)
+                        if (fails >= MAX_FAILS_BEFORE_WAIT) {
+                            retry.putLong(
+                                "wait_until",
+                                prefs.getLong("wait_until", 0L)
+                            ).putLong(
+                                "wait_until_elapsed",
+                                prefs.getLong(
+                                    "wait_until_elapsed", 0L
+                                )
+                            )
+                        }
+                        retry.commit()
+                    } catch (ignored: Throwable) {
+                    }
+                }
                 false
             }
         }
@@ -327,7 +404,42 @@ object AppLock {
         if (!verify(context, pin)) {
             false
         } else {
+            // Mitaane se pehle purani haalat pakad lo:
+            // clear ka commit fail ho toh yaad khaali ho
+            // jati par disk par tala bacha rehta — is
+            // process me bina PIN sab khul jata, restart
+            // par tala wapas. Fail par purani haalat
+            // yaad me wapas rakho, dono ek rahein.
+            val prior = try {
+                HashMap(prefs(context).all)
+            } catch (ignored: Throwable) {
+                null
+            }
             val cleared = prefs(context).edit().clear().commit()
+            if (!cleared && prior != null) {
+                try {
+                    val restore = prefs(context).edit()
+                    for ((key, value) in prior) {
+                        when (value) {
+                            is String ->
+                                restore.putString(key, value)
+                            is Int -> restore.putInt(key, value)
+                            is Long -> restore.putLong(key, value)
+                            is Boolean ->
+                                restore.putBoolean(key, value)
+                            is Float ->
+                                restore.putFloat(key, value)
+                            is Set<*> -> restore.putStringSet(
+                                key,
+                                value.filterIsInstance<String>()
+                                    .toSet()
+                            )
+                        }
+                    }
+                    restore.apply()
+                } catch (ignored: Throwable) {
+                }
+            }
             // Mitaana fail ho toh bhi process khula nahi
             // rahega: prefs me tala bacha hai, haalat bhi
             // band wali hi sach hai (fail-closed).

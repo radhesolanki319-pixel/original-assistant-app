@@ -1107,6 +1107,16 @@ object MuseDoorServer {
             )
         }
         val result = MusicListenerService.activeNotifications()
+        if (result.failed) {
+            // Padhna fail hua: khaali suchi ko "koi
+            // notification nahi" kehna jhooth hoga.
+            return JSONObject().put("ok", false).put(
+                "error",
+                "Notification padhne me galti ho gayi — " +
+                    "yeh khaali suchi nahi hai, asal haalat " +
+                    "pata nahi chali. Thodi der baad phir dekho."
+            )
+        }
         val array = JSONArray()
         for (item in result.items) {
             array.put(

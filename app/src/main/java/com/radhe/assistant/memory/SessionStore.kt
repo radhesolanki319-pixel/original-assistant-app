@@ -478,6 +478,80 @@ class SessionStore(context: Context) {
     }
 
     /**
+     * Kai tukdon me se koi bhi mile — EK hi query me.
+     * Pehle har tukde ke liye alag search() chalti thi
+     * (proactive saboot me 15 baar), aur bina createdAt
+     * index ke har LIKE poori messages table scan
+     * karti thi — ghante-ghante 15 scan. Ab ek scan:
+     * createdAt >= [sinceMs] + role + (tukda1 OR
+     * tukda2 …), seema-band LIMIT. Schema/index nahi
+     * badla (migration ka jokhim nahi lena).
+     *
+     * Kram purane-se-naye (id ASC) hai, search() ke
+     * DESC se alag: saboot ko har tarah ka SABSE
+     * PEHLA message chahiye, aur LIMIT lage toh
+     * pehle wale hi bachein — taaza bheed pehle
+     * saboot ko bahar nahi dhakelegi. JOIN sessions
+     * search() wala hi: anath message nahi aayega.
+     * Content search() ki tarah scrub hokar jata hai.
+     */
+    suspend fun searchAnyPhrase(
+        phrases: List<String>,
+        sinceMs: Long,
+        role: String,
+        limit: Int
+    ): List<MessageEntity> {
+        val terms = phrases.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(32)
+        if (terms.isEmpty()) return emptyList()
+        val safeLimit = limit.coerceIn(0, 3_000)
+        if (safeLimit == 0) return emptyList()
+        val patterns = terms.map { term ->
+            "%" + term
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_") + "%"
+        }
+        val rows = quietly {
+            val likeClause = patterns.joinToString(" OR ") {
+                "m.content LIKE ? ESCAPE '\\'"
+            }
+            val sql = "SELECT m.id, m.sessionId, m.role, " +
+                "m.content, m.createdAt FROM messages m " +
+                "JOIN sessions s ON s.id = m.sessionId " +
+                "WHERE m.createdAt >= ? AND m.role = ? " +
+                "AND ($likeClause) " +
+                "ORDER BY m.id ASC LIMIT ?"
+            val args = mutableListOf<Any?>(sinceMs, role)
+            args.addAll(patterns)
+            args.add(safeLimit)
+            val out = mutableListOf<MessageEntity>()
+            db.openHelper.readableDatabase.query(
+                sql, Array<Any?>(args.size) { args[it] }
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    out.add(
+                        MessageEntity(
+                            id = cursor.getLong(0),
+                            sessionId = cursor.getLong(1),
+                            role = cursor.getString(2) ?: "",
+                            content = cursor.getString(3)
+                                ?: "",
+                            createdAt = cursor.getLong(4)
+                        )
+                    )
+                }
+            }
+            out
+        } ?: return emptyList()
+        return rows.map { row ->
+            row.copy(content = SecretGuard.scrub(row.content))
+        }
+    }
+
+    /**
      * Baatcheet ka export — saaf JSON text. Sirf session naam +
      * message; koi key/setting kabhi nahi jati. Galti par null.
      * Seema import wali hi hai (100 session, har session taaza

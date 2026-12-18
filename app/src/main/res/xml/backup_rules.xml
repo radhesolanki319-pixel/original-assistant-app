@@ -8,5 +8,13 @@
     <exclude domain="sharedpref" path="ui_flags.xml" />
     <exclude domain="sharedpref" path="app_lock.xml" />
     <exclude domain="sharedpref" path="internal_token.xml" />
+    <exclude domain="sharedpref" path="attach.xml" />
     <exclude domain="file" path="news.json" />
+    <!-- Badi media/backup file cloud ke 25MB kota me nahi:
+         kota bharne par pura backup hi ruk jata tha,
+         chat/yaad bhi nahi bachti thi. -->
+    <exclude domain="file" path="workspace/videos/" />
+    <exclude domain="file" path="workspace/images/" />
+    <exclude domain="file" path="workspace/backups/" />
+    <exclude domain="file" path="checkpoints/" />
 </full-backup-content>

@@ -635,10 +635,17 @@ class AssistantService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        // CLEAR_TOP|SINGLE_TOP: peeche dabi Jenna wahi
+        // saamne aaye, upar dusri Jenna na chadhe
+        // (JennaActivity singleTop hai).
         val tap = PendingIntent.getActivity(
             this, 0,
             Intent(this, JennaActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                ),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return builder

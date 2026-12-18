@@ -864,8 +864,13 @@ object LibraryFiles {
         val allowed = SYSTEM_FIXED.any { it.path == clean } ||
             Regex("skills/[^/]+/SKILL\\.md").matches(clean)
         if (!allowed) return ""
-        val file = systemFile(context, clean) ?: return ""
-        if (file.length() > MAX_TEXT_BYTES) return ""
+        systemFile(context, clean) ?: return ""
+        // Badi file par khaali nahi: neeche wala padhai
+        // chakkar khud seema-band hai (~512KB padhai,
+        // 60k akshar natija) — pehle 512KB se badi
+        // system file par page "khaali hai" bolta tha,
+        // jabki asal text tha. Allowlist/symlink jaanch
+        // waisi hi hai.
         return try {
             // Padhne se thik pehle dobara jaanch — beech me
             // raasta symlink ban gaya ho toh bahar/allowlist

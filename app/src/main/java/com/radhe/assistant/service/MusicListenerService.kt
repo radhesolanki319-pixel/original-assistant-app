@@ -62,15 +62,24 @@ class MusicListenerService : NotificationListenerService() {
             val textTruncated: Boolean
         )
 
-        /** Kul ginati + bheji gayi suchi (seema 30). */
+        /**
+         * Kul ginati + bheji gayi suchi (seema 30).
+         * [failed] sach ho toh padhna hi nahi ho paya —
+         * khaali suchi ka matlab "koi notification nahi"
+         * bilkul nahi hai, bulane wala imaandari se
+         * galti batayega.
+         */
         data class NotificationList(
             val total: Int,
-            val items: List<NotificationItem>
+            val items: List<NotificationItem>,
+            val failed: Boolean = false
         )
 
         fun activeNotifications(): NotificationList {
             val service = instance
-                ?: return NotificationList(0, emptyList())
+                ?: return NotificationList(
+                    0, emptyList(), failed = true
+                )
             return try {
                 val all = service.activeNotifications.orEmpty()
                     .filter { sbn ->
@@ -152,7 +161,9 @@ class MusicListenerService : NotificationListenerService() {
                     }
                 NotificationList(all.size, all.take(30))
             } catch (ignored: Throwable) {
-                NotificationList(0, emptyList())
+                NotificationList(
+                    0, emptyList(), failed = true
+                )
             }
         }
 

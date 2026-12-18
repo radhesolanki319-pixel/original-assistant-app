@@ -18487,3 +18487,64 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen
 proof, Jenna brain key/Google login, nayi
 chaabi. 'Sab chalta hai' proof se pehle nahi.
+
+## §367 Diagnostics/feed/proactive imaandari, backup quota, AppLock commit (2026-12-18 dopahar, 15:03 run)
+
+Do-agent audit (automation/feed/proactive/library +
+AppLock/widget/sticker/Shizuku/manifest; design/boli/
+persona achhuta) ke 13 pakke jaal band:
+
+- **Diagnostics imaandar:** API-key haalat ab
+  isConfigured/teen-dimag kataar se — ChatGPT login
+  par "key nahi hai" wala jhooth band, backup-only
+  aur fallback-taiyaar haalat sach bolti hai. Model/
+  auxModel aur URL ke har raasta-hisse par
+  looksSecret gate — generic token report se model/
+  history tak nahi jayega. Na-padhi (symlink) skills
+  ginati ke saath imaandar line me.
+- **Feed:** FeedWorker retry 3 koshish seema +
+  backoff (bina-seema network chakkar band). 24
+  ghante se purani cache brief/ideas me "today"
+  nahi bolti — purani khabar imaandari se.
+- **Proactive scan band:** aaj ke saboot ki 15 alag
+  poori-history LIKE khoj ek hi din-band query bani
+  (searchAnyPhrase; schema/version/index achhuta,
+  Room migration nahi). Saboot ke niyam waise hi.
+- **Library:** 512KB se badi system file ab "khaali
+  hai" nahi — seema-band kata hissa dikhta hai.
+  (previewOf listing-preview me wahi pattern bacha
+  hai, agla chhota kaam.)
+- **Automation backups:** teenon listFiles streaming
+  DirectoryStream se — lakhon file memory nahi
+  phulayengi, keep-7/prune ginti waisi hi.
+- **Cloud backup quota:** videos/images/backups/
+  checkpoints cloud Auto Backup se bahar (25MB cap
+  chat backup ko chup-chaap band kar deta tha);
+  device-transfer me media rehta hai. Attach draft
+  sawaal (attach.xml) dono backup raaston se bahar.
+- **Notification imaandari:** padhna fail ho toh
+  ok:false — "koi notification nahi" wala jhootha
+  ok band. Vision/FGS notification tap buried Jenna
+  ko reuse karta hai (CLEAR_TOP, alag requestCode)
+  — dusri Jenna screen stack nahi hogi.
+- **AppLock commit:** commit() fail par memory disk
+  wali haalat par wapas (setPin/disable), verify me
+  commit jaancha jata hai, galat-PIN lockout kabhi
+  rollback nahi hota — tala kamzor nahi hua.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 794 class is invocation
+me, sirf purani deprecation warnings. git diff
+--check saaf, saaf key grep 0 hits. Local commit,
+push/APK nahi — §337–§367 agle ek-saath build me
+jayenge, v187 proof pehle.
+Bache jaal: LibraryFiles previewOf badi-file preview,
+web_fetch/web_search saamne bina dabba (UX faisla
+user ka), FLAG_SECURE/recents thumbnail (user
+faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi. 'Sab
+chalta hai' proof se pehle nahi.

@@ -430,21 +430,20 @@ object ProactiveMessages {
                     kindByLine[line] = kind
                 }
             }
-            val rowsById = LinkedHashMap<
-                Long,
-                com.radhe.assistant.memory.MessageEntity
-                >()
-            for ((_, lines) in proactiveLines) {
-                for ((_, phrase) in lines) {
-                    for (row in app.sessions.search(
-                        phrase, 200, startOfDayNumber(day),
-                        role = "assistant"
-                    )) {
-                        rowsById[row.id] = row
-                    }
-                }
-            }
-            val today = rowsById.values.filter { row ->
+            // Ek hi query saare tukdon ke liye (subah-haal
+            // wala "Subah ho gayi" tukda bhi inhi me hai):
+            // pehle har line par alag search() poori
+            // table scan karti thi, ghante-ghante 15 baar.
+            // Seema wahi kul (15 x 200), kram purane-se-
+            // naye taaki har tarah ka pehla saboot bache.
+            val phrases = proactiveLines.values
+                .flatMap { lines -> lines.map { it.second } }
+            val found = app.sessions.searchAnyPhrase(
+                phrases, startOfDayNumber(day),
+                role = "assistant",
+                limit = phrases.size * 200
+            )
+            val today = found.filter { row ->
                 row.role == "assistant" &&
                     dayNumber(
                         Calendar.getInstance().apply {
@@ -689,10 +688,17 @@ object ProactiveMessages {
                 // hai; khoj IO par jati hai, taala kisi aur
                 // ko nahi chahiye — atakne ka raasta nahi.
                 runBlocking {
-                    app.sessions.search(
-                        "Subah ho gayi", 200,
+                    // Wahi ek-query wala raasta; kram
+                    // purane-se-naye hai, isliye seema
+                    // lage toh bhi sabse pehla haal
+                    // bachega (pehle taaza-200 aate the
+                    // aur pehla haal bahar dhakel
+                    // sakta tha).
+                    app.sessions.searchAnyPhrase(
+                        listOf("Subah ho gayi"),
                         startOfDayNumber(day),
-                        role = "assistant"
+                        role = "assistant",
+                        limit = 200
                     )
                 }.filter { row ->
                     row.role == "assistant" &&
