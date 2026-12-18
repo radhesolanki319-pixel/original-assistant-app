@@ -2154,6 +2154,32 @@ object SmartMemoryBackup {
             val root = JSONObject(text)
             val sessions = root.optJSONArray("sessions")
                 ?: return intArrayOf(0, 0)
+            // Kul ginati seema (§384): per-message
+            // cap tha, kul nahi — lakhon chhote
+            // message wala export/restore poora
+            // WRITE_LOCK pakde parse+insert karta
+            // tha, kam-RAM phone par OOM/process
+            // girne ka raasta. Seema paar = imaandar
+            // fail, aadha import nahi (transaction
+            // shuru hi nahi hua).
+            var totalMessages = 0L
+            for (i in 0 until sessions.length()) {
+                totalMessages += sessions
+                    .optJSONObject(i)
+                    ?.optJSONArray("messages")
+                    ?.length() ?: 0
+                if (totalMessages > 200_000L) break
+            }
+            if (sessions.length() > 2_000 ||
+                totalMessages > 200_000L
+            ) {
+                throw IllegalStateException(
+                    "backup me chat hadd se zyada hai " +
+                        "(2000 baatcheet / 200000 " +
+                        "message seema) — restore roka " +
+                        "gaya, phone ka data achhuta hai"
+                )
+            }
             val dbFile = context.getDatabasePath(
                 "assistant_sessions.db"
             )

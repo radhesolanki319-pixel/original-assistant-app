@@ -19412,3 +19412,70 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §384 Relay Termux cap/CPU, Drive mara-token, ChatGPT ghumav, screen dikhna (2026-12-19 raat, 00:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Relay Termux per-IP cap:** upgrade par token ki
+  asal jaanch nahi hoti (kamra hash se banta hai) —
+  ek hamlaawar 64 nakli token se saare kamre bhar
+  kar asal phone ka tunnel band kar sakta tha.
+  Ab per-IP 8 idle + 8 waiting (asal phone 4 idle),
+  cap kamra banne se pehle. Test me pakda: upgrade
+  socket half-open rehta hai, client band kare toh
+  'close' 45s pong-timeout tak nahi aata tha — mari
+  entry cap me gin-ti aur asal reconnect 429 khata.
+  Idle/waiting dono par 'end' par turant drop.
+  Imaandar seema: clientIp cf-connecting-ip pehle
+  leta hai (§381 wala hi bharosa) — seedha origin
+  par header nakli ho sakta hai, cap waha kamzor.
+- **wsDecode quadratic band:** har data event par
+  poora buffer concat — chhote tukdo me bada
+  adhoora frame CPU khata tha (bina chaabi bhi).
+  Ab chunks suchi, frame pura hone par ek concat;
+  frame seema 4MB → 256KB (asal SSH frame 64KB tak).
+- **Drive restore mara token:** upload par 401 →
+  invalidate + taaza token + retry tha, restore par
+  nahi — consent dabba wahi cached mara token laata
+  tha, restore har baar 401 par atakta tha. Ab
+  restore/download par bhi wahi pattern.
+- **ChatGPT refresh ghumav:** jawab aane se pehle
+  turn cancel ho toh OkHttp band, server ka ghumaya
+  naya refresh token kabhi milta hi nahi, login
+  hamesha ke liye mar jata tha. Refresh tokenPost
+  ab NonCancellable (60s callTimeout bandha hai).
+- **Screen sirf dikhna:** screen_read na-dikhne wale
+  node (off-screen list, band drawer) ka text bhi
+  model ko deta tha — anumati dikh rahi screen ki
+  thi. Ab na-dikhne wale ka label nahi jata (bache
+  phir bhi padhe jate hain); scroll sirf dikh raha
+  chalu container chunta hai.
+- **Drive chat import kul seema:** 2000 baatcheet /
+  200000 message — lakhon chhote message wala
+  restore WRITE_LOCK pakde OOM/process gira sakta
+  tha. Seema paar imaandar fail, aadha import nahi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1292 class,
+sirf purani warnings. node --check relay pass;
+local relay test: 8 nakli idle ke baad 9th 429,
+band ke baad reconnect turant 101, pair + 1KB
+tukdo me 50KB frame + do frame ek saath sahi mile.
+git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§384 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: service watchdog lifecycle race
+(door/relay band ke baad phir zinda), revoke ke
+baad music/screen/open-app seedhi pura chalna,
+diagnostic cron-read kataar (user faisla), Muse
+door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

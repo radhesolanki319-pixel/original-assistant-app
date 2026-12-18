@@ -487,7 +487,19 @@ class ScreenControlService : AccessibilityService() {
                     desc.isNotEmpty() -> desc
                     else -> ""
                 }
-                if (label.isNotEmpty()) {
+                // Sirf dikh rahi screen (§384): anumati
+                // dikh rahi screen ki hai, par tree me
+                // off-screen list item / band drawer /
+                // chhupa fragment bhi aata hai — unka
+                // text model tak jata tha. Na-dikhne
+                // wale node ka label nahi jayega; bache
+                // phir bhi padhe jayenge (kuch container
+                // khud na-dikhne wale hote hain, bache
+                // dikhte hain). Tap raaste par yahi
+                // jaanch pehle se thi.
+                val visible = depth == 0 ||
+                    node.isVisibleToUser
+                if (label.isNotEmpty() && visible) {
                     if (label.length > 160) kata = true
                     val marks = buildString {
                         if (node.isClickable) append(" [click]")
@@ -963,7 +975,15 @@ class ScreenControlService : AccessibilityService() {
                     depth > MAX_DEPTH
                 ) return
                 seen++
-                if (node.isScrollable) {
+                // Chhupa/band container scroll nahi
+                // hoga (§384) — sirf dikh raha, chalu
+                // scrollable hi chuna jayega; na mile
+                // toh neeche swipe wala raasta hai.
+                if (node.isScrollable &&
+                    (depth == 0 ||
+                        (node.isVisibleToUser &&
+                            node.isEnabled))
+                ) {
                     scrollable = node
                     return
                 }

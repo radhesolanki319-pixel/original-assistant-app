@@ -30,7 +30,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -1270,12 +1272,24 @@ object ChatGptLogin {
             // khaali/opaque 400 par dusra dimag aazmaya
             // hi nahi jata tha.
             val root = try {
-                tokenPost(
-                    "grant_type" to "refresh_token",
-                    "client_id" to client,
-                    "refresh_token" to current,
-                    "resource" to BASE_URL
-                )
+                // NonCancellable (§384): server refresh
+                // par token ghuma deta hai. Jawab aane
+                // se pehle turn cancel ho (naya
+                // message) toh OkHttp call band ho
+                // jati thi, naya token kabhi milta hi
+                // nahi, tijori wala purana mara token
+                // login hamesha ke liye maar deta tha.
+                // Call chhoti hai (60s callTimeout
+                // bandha hai) — jawab aakar ghumav
+                // pakka ho, cancel uske baad lage.
+                withContext(NonCancellable) {
+                    tokenPost(
+                        "grant_type" to "refresh_token",
+                        "client_id" to client,
+                        "refresh_token" to current,
+                        "resource" to BASE_URL
+                    )
+                }
             } catch (error: ModelCallException) {
                 val message = (error.message ?: "").lowercase()
                 if ("invalid_grant" in message ||

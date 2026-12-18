@@ -1246,21 +1246,52 @@ object DriveSyncManager {
                 activity.cacheDir, "drive-restore-tmp.zip"
             )
             try {
-                val token = blockingGetAuthToken(activity, email)
+                var token = blockingGetAuthToken(activity, email)
                     ?: throw IllegalStateException(
                         "Drive token nahi mila."
                     )
-                val existing = findExistingDriveFile(token)
-                    ?: throw IllegalStateException(
-                        "Drive par 'jenna-drive-backup.zip' " +
-                            "abhi nahi mili."
-                    )
-                if (existing.sizeBytes > MAX_DOWNLOAD_BYTES) {
-                    throw IllegalStateException(
-                        "Drive backup file bahut badi hai."
-                    )
+                // Mara token (§384): upload raaste par
+                // 401 par invalidate + taaza token +
+                // ek retry tha, restore par nahi —
+                // consent dabba wahi cached mara token
+                // wapas laata tha aur restore har baar
+                // 401 par atak jata tha. Ab yahan bhi
+                // wahi pattern, phir hi consent.
+                fun fetchBackup(tok: String): DriveFileMeta {
+                    val found = findExistingDriveFile(tok)
+                        ?: throw IllegalStateException(
+                            "Drive par " +
+                                "'jenna-drive-backup.zip' " +
+                                "abhi nahi mili."
+                        )
+                    if (found.sizeBytes >
+                        MAX_DOWNLOAD_BYTES
+                    ) {
+                        throw IllegalStateException(
+                            "Drive backup file bahut " +
+                                "badi hai."
+                        )
+                    }
+                    downloadDriveFile(tok, found.id, tmp)
+                    return found
                 }
-                downloadDriveFile(token, existing.id, tmp)
+                val existing = try {
+                    fetchBackup(token)
+                } catch (auth: HttpAuthException) {
+                    try {
+                        AccountManager.get(activity)
+                            .invalidateAuthToken(
+                                "com.google", token
+                            )
+                    } catch (ignored: Throwable) {
+                    }
+                    token = blockingGetAuthToken(
+                        activity, email
+                    ) ?: throw IllegalStateException(
+                        "Fresh Drive token nahi mila"
+                    )
+                    fetchBackup(token)
+                }
                 // Account beech me badal/disconnect ho
                 // gaya toh purane backup se phone ki
                 // chat/yaad mat badlo.

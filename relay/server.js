@@ -807,29 +807,75 @@ function termuxCleanup(room) {
   if (!room.idle.length && !room.waiting.length)
     termuxRooms.delete(room.hash);
 }
+// Per-IP seema (§384): upgrade par token ki asal
+// jaanch nahi hoti (kamra hash se banta hai), isliye
+// bina per-IP cap ek hamlaawar 64 nakli token se
+// saare kamre bhar kar asal phone ka tunnel band
+// kar sakta tha. Asal phone 4 idle rakhta hai;
+// 8 idle + 8 waiting per IP kaafi margin hai.
+function termuxIpCount(ip, kind) {
+  let n = 0;
+  for (const r of termuxRooms.values()) {
+    if (kind === "idle") {
+      for (const s of r.idle) if (s._termuxIp === ip) n++;
+    } else {
+      for (const w of r.waiting)
+        if (w.socket._termuxIp === ip) n++;
+    }
+  }
+  return n;
+}
 // WebSocket frame padho -> saaf bytes; bytes -> frame.
+// Chunks ki suchi rakho (§384): har data event par
+// poora buffer concat karne se chhote tukdo me aaya
+// bada adhoora frame quadratic CPU khata tha —
+// bina chaabi wala bhi. Frame pura hone par hi ek
+// baar concat. Asal SSH frame 64KB tak ke hain;
+// seema 256KB.
 function wsDecode(socket, onData, onClose) {
-  let buf = Buffer.alloc(0);
+  let chunks = [], total = 0;
   socket.on("data", (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
-    while (buf.length >= 2) {
-      const op = buf[0] & 0x0f;
-      const masked = (buf[1] & 0x80) !== 0;
-      let len = buf[1] & 0x7f, off = 2;
-      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
-      else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
-      if (len > 4_000_000) return socket.destroy();
+    chunks.push(chunk); total += chunk.length;
+    while (total >= 2) {
+      // Header ke pehle 10 byte bina poora jode.
+      const head = Buffer.alloc(Math.min(total, 10));
+      let filled = 0;
+      for (const c of chunks) {
+        const take = Math.min(c.length, head.length - filled);
+        c.copy(head, filled, 0, take); filled += take;
+        if (filled >= head.length) break;
+      }
+      const op = head[0] & 0x0f;
+      const masked = (head[1] & 0x80) !== 0;
+      let len = head[1] & 0x7f, off = 2;
+      if (len === 126) {
+        if (total < 4) return;
+        len = head.readUInt16BE(2); off = 4;
+      } else if (len === 127) {
+        if (total < 10) return;
+        len = Number(head.readBigUInt64BE(2)); off = 10;
+      }
+      if (len > 262_144) return socket.destroy();
       const maskOff = off; if (masked) off += 4;
-      if (buf.length < off + len) return;
+      if (total < off + len) return;
+      const buf = chunks.length === 1
+        ? chunks[0] : Buffer.concat(chunks, total);
       let payload = buf.subarray(off, off + len);
       if (masked) {
         const m = buf.subarray(maskOff, maskOff + 4);
         payload = Buffer.from(payload);
-        for (let i = 0; i < payload.length; i++) payload[i] ^= m[i % 4];
+        for (let i = 0; i < payload.length; i++)
+          payload[i] ^= m[i % 4];
       }
-      buf = buf.subarray(off + len);
-      if (op === 8) { socket.destroy(); return onClose && onClose(); }
-      if (op === 9) { socket.write(wsFrame(payload, 10)); continue; }
+      const rest = buf.subarray(off + len);
+      chunks = rest.length ? [Buffer.from(rest)] : [];
+      total = rest.length;
+      if (op === 8) {
+        socket.destroy(); return onClose && onClose();
+      }
+      if (op === 9) {
+        socket.write(wsFrame(payload, 10)); continue;
+      }
       if (op === 1 || op === 2 || op === 0) onData(payload);
     }
   });
@@ -854,6 +900,18 @@ server.on("upgrade", (req, socket, head) => {
         (url.pathname !== "/termux/connect" &&
          url.pathname !== "/termux/ssh")) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return socket.destroy();
+    }
+    const ip = clientIp(req);
+    socket._termuxIp = ip;
+    // Per-IP cap kamra banne se pehle (§384) — warna
+    // nakli token ke khaali kamre bhi jagah gherte.
+    // Pair hone wala socket idle/waiting me nahi
+    // rukta, isliye cap sirf latke socket gin-ta hai.
+    const kind = url.pathname === "/termux/connect"
+      ? "idle" : "waiting";
+    if (termuxIpCount(ip, kind) >= 8) {
+      socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
     }
     const room = termuxRoom(token);
@@ -904,9 +962,17 @@ server.on("upgrade", (req, socket, head) => {
         const drop = () => {
           const i = room.idle.indexOf(socket);
           if (i >= 0) room.idle.splice(i, 1);
+          if (socket._clearIdle) socket._clearIdle();
           termuxCleanup(room);
         };
+        // 'end' bhi (§384 test me pakda): upgrade
+        // socket half-open reh sakta hai — client
+        // band kare toh 'close' 45s pong-timeout
+        // tak nahi aata tha, mari idle entry per-IP
+        // cap me gin-ti rehti thi aur asal phone
+        // ka reconnect 429 khata tha.
         socket.on("close", drop); socket.on("error", drop);
+        socket.on("end", () => { drop(); socket.destroy(); });
       }
     } else {
       let idle = null;
@@ -934,10 +1000,20 @@ server.on("upgrade", (req, socket, head) => {
           socket.destroy(); termuxCleanup(room);
         }, 25000);
         room.waiting.push(entry);
-        socket.on("close", () => {
+        const dropWaiting = () => {
           const i = room.waiting.indexOf(entry);
-          if (i >= 0) { room.waiting.splice(i, 1); clearTimeout(entry.timer); }
+          if (i >= 0) {
+            room.waiting.splice(i, 1);
+            clearTimeout(entry.timer);
+          }
           termuxCleanup(room);
+        };
+        socket.on("close", dropWaiting);
+        socket.on("error", dropWaiting);
+        // Half-open mari entry 25s timer tak cap
+        // me na gine (§384, idle wala hi jaal).
+        socket.on("end", () => {
+          dropWaiting(); socket.destroy();
         });
       }
     }
