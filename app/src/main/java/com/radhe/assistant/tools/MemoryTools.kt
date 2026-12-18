@@ -82,6 +82,26 @@ class MemorySearchTool(
         "{\"type\":\"object\",\"properties\":{\"query\":" +
             "{\"type\":\"string\",\"description\":\"Khojne wale shabd\"}}," +
             "\"required\":[\"query\"]}"
+    // Yaad/chat-history rahasya-bhari hai: peeche wala
+    // turn (cron/gateway) bina dekhe tukde utha kar
+    // web_fetch ke pate me bhej sakta tha, aur MCP
+    // client bina dabbe padh sakta tha. Saamne waisa
+    // hi bina dabba; peeche band, MCP par dabba.
+    override val backgroundAllowed = false
+
+    override fun approvalSummary(argsJson: String): String {
+        val query = ToolArgs.string(
+            ToolArgs.parse(argsJson), "query"
+        ).trim()
+        return "Yaad aur purani baatcheet me khoju: \"" +
+            query.take(500) + "\"" +
+            if (query.length > 500) {
+                " (kul ${query.length} akshar — " +
+                    "seema se lamba, chalega nahi)"
+            } else {
+                ""
+            }
+    }
 
     override suspend fun run(argsJson: String): String {
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")

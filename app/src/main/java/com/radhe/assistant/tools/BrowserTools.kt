@@ -426,7 +426,12 @@ object BrowserBridge {
                     currentTitle.take(200).ifBlank { "(bina naam)" }
                 )
             ) + " — " +
-            PromptFence.strip(SecretGuard.scrub(safeUrl))
+            // Raaste me magic/reset token ho sakta
+            // hai — naam-scrub use nahi pakadta,
+            // UrlShown wala roop hi model tak jayega.
+            PromptFence.strip(
+                SecretGuard.scrub(UrlShown.shown(safeUrl))
+            )
     }
 
     /**
@@ -972,7 +977,44 @@ class BrowserReadTool : Tool {
                     // Ghusai likhai ("WEB-WEB-DATADATA")
                     // ek saaf me dusra nishan bana sakti
                     // hai — web_fetch wala hi chakkar.
-                    var cleaned = SecretGuard.scrub(raw)
+                    // PATA/dest line ke raaste me token
+                    // ho sakta hai (/reset/<token>) —
+                    // scrub naam-pattern hai, raasta
+                    // nahi pakadta. Woh linein UrlShown
+                    // se guzrein; page text me nakli
+                    // aisi line bhi saaf ho jaye toh
+                    // koi nuksaan nahi.
+                    val pathClean = raw.lineSequence()
+                        .joinToString("\n") { line ->
+                            when {
+                                line.startsWith("PATA: ") ->
+                                    "PATA: " + UrlShown.shown(
+                                        line.removePrefix(
+                                            "PATA: "
+                                        ).trim()
+                                    )
+                                " -> " in line -> {
+                                    val at =
+                                        line.lastIndexOf(" -> ")
+                                    val dest = line
+                                        .substring(at + 4)
+                                        .trim()
+                                    if (dest.startsWith("(")) {
+                                        line
+                                    } else {
+                                        line.substring(0, at) +
+                                            " -> " +
+                                            UrlShown.shown(
+                                                "https://" + dest
+                                            ).removePrefix(
+                                                "https://"
+                                            )
+                                    }
+                                }
+                                else -> line
+                            }
+                        }
+                    var cleaned = SecretGuard.scrub(pathClean)
                     while (true) {
                         val next = Regex("(?i)WEB-DATA")
                             .replace(

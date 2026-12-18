@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.SecretGuard
@@ -2200,17 +2201,28 @@ object SmartMemoryBackup {
             return prim.contentOrNull ?: ""
         }
         when (rel) {
+            // Seema se badi suchi loader chup-chaap
+            // kaat deta tha aur agla badlav kataav
+            // pakka kar deta tha (goals me naye, aakhir
+            // wale, pehle girte the) — cron wala hi
+            // niyam: hadd se badi file restore me
+            // lagegi hi nahi, purana data achhuta.
             "goals.json", "kanban.json" -> {
                 val array = strictArray()
-                array != null && (array.isEmpty() ||
-                    array.any {
+                val cap = if (rel == "goals.json") {
+                    30
+                } else {
+                    500
+                }
+                array != null && array.size <= cap &&
+                    (array.isEmpty() || array.any {
                         field(it, "title").isNotBlank()
                     })
             }
             "learnings.json" -> {
                 val array = strictArray()
-                array != null && (array.isEmpty() ||
-                    array.any {
+                array != null && array.size <= 200 &&
+                    (array.isEmpty() || array.any {
                         field(it, "topic").isNotBlank() &&
                             field(it, "lesson").isNotBlank()
                     })
@@ -2237,7 +2249,8 @@ object SmartMemoryBackup {
             }
             "cron/jobs.json" -> {
                 val array = orgArray()
-                array != null && (array.length() == 0 ||
+                array != null && array.length() <= 200 &&
+                    (array.length() == 0 ||
                     (0 until array.length()).any { i ->
                         val id = array.optJSONObject(i)
                             ?.opt("id")
@@ -2246,7 +2259,8 @@ object SmartMemoryBackup {
             }
             "mcp/servers.json" -> {
                 val array = strictArray()
-                array != null && (array.isEmpty() ||
+                array != null && array.size <= 8 &&
+                    (array.isEmpty() ||
                     array.any { element ->
                         val url = field(element, "url").trim()
                         field(element, "name")
@@ -2433,10 +2447,37 @@ object SmartMemoryBackup {
             )
         }
         // ---- 2) Lagana, rollback ke saath ----
+        // Rollback dabba filesDir me, cacheDir me nahi:
+        // jagah ki tangi par Android cache beech-restore
+        // saaf kar sakta tha, phir rollback chup-chaap
+        // aadha rehta aur sandesh jhooth bolta tha.
+        // Naam dot se shuru — backup snapshot/suchi me
+        // kabhi nahi aata. Beech me mare purane dabbe
+        // (ek ghante se purane) yahi saaf hote hain.
+        try {
+            val staleBefore =
+                System.currentTimeMillis() - 3_600_000L
+            filesDir.listFiles()?.forEach { child ->
+                try {
+                    if (child.isDirectory &&
+                        child.name.startsWith(
+                            ".restore-rollback-"
+                        ) &&
+                        child.lastModified() in
+                            1 until staleBefore
+                    ) {
+                        child.deleteRecursively()
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
         val rollbackDir = File(
-            context.cacheDir,
-            "restore-rollback-" +
-                System.currentTimeMillis()
+            filesDir,
+            ".restore-rollback-" +
+                System.currentTimeMillis() + "-" +
+                System.nanoTime()
         )
         // rel -> pehle file thi ya nahi
         val backedUp = LinkedHashMap<String, Boolean>()
@@ -2633,7 +2674,7 @@ object SmartMemoryBackup {
                 // alarm bhi katna chahiye.
                 cronAlarmIds.addAll(cronJobIds(context))
             }
-            rollbackRestore(
+            val rollbackOk = rollbackRestore(
                 context, filesDir, rollbackDir,
                 backedUp, settingsSnapshot
             )
@@ -2646,8 +2687,16 @@ object SmartMemoryBackup {
                 // apni galti jaal me rakhta hai).
                 reconcileCronAlarms(context, cronAlarmIds)
             }
+            // Rollback aadha raha ho toh wahi sach:
+            // pehle copy gayab/likhai fail par bhi
+            // "wapas rakh di" ka jhootha bharosa milta tha.
             throw IllegalStateException(
-                "purani haalat wapas rakh di (" +
+                (if (rollbackOk) {
+                    "purani haalat wapas rakh di ("
+                } else {
+                    "restore fail hua aur purani " +
+                        "haalat poori wapas nahi aayi ("
+                }) +
                     (error.message ?: "wajah nahi mili") +
                     ")"
             )
@@ -2782,16 +2831,17 @@ object SmartMemoryBackup {
                 false
             } else if (canonical.isFile) {
                 val copy = File(rollbackDir, rel)
-                copy.parentFile?.mkdirs()
-                canonical.inputStream().buffered()
-                    .use { input ->
-                        copy.outputStream().buffered()
-                            .use { out ->
-                                input.copyTo(out)
-                            }
-                    }
-                backedUp[rel] = true
-                true
+                // Atomic+fsync: aadhi copy rollback ke
+                // samay asal file ko kuchal deti thi.
+                if (!AtomicWrite.copyFrom(
+                        canonical, copy
+                    )
+                ) {
+                    false
+                } else {
+                    backedUp[rel] = true
+                    true
+                }
             } else {
                 backedUp[rel] = false
                 true
@@ -2801,7 +2851,11 @@ object SmartMemoryBackup {
         false
     }
 
-    /** Fail hue restore ki purani haalat wapas lao. */
+    /**
+     * Fail hue restore ki purani haalat wapas lao.
+     * Natija: sab file+settings wapas aaye ya nahi —
+     * bulane wala sandesh isi par imaandar rakhta hai.
+     */
     private fun rollbackRestore(
         context: Context,
         filesDir: File,
@@ -2809,7 +2863,8 @@ object SmartMemoryBackup {
         backedUp: Map<String, Boolean>,
         settingsSnapshot:
             Pair<Map<String, Any?>, Set<String>>?
-    ) {
+    ): Boolean {
+        var allOk = true
         for ((rel, existed) in
             backedUp.entries.reversed()) {
             try {
@@ -2818,35 +2873,35 @@ object SmartMemoryBackup {
                 // likhne se beech me chalta badlav
                 // restored suchi padh kar rollback ke
                 // baad use phir kuchal deta tha.
-                withStoreLock(context, rel) {
+                val oneOk = withStoreLock(context, rel) {
                     val canonical =
                         File(filesDir, rel).canonicalFile
-                    if (canonical.path.startsWith(
+                    if (!canonical.path.startsWith(
                             filesDir.path + File.separator
                         )
                     ) {
-                        if (existed) {
-                            val copy = File(rollbackDir, rel)
-                            if (copy.isFile) {
-                                canonical.parentFile?.mkdirs()
-                                copy.inputStream().buffered()
-                                    .use { input ->
-                                        canonical.outputStream()
-                                            .buffered()
-                                            .use { out ->
-                                                input.copyTo(out)
-                                            }
-                                    }
-                            }
-                        } else {
+                        false
+                    } else if (existed) {
+                        // Atomic+fsync copy: seedha upar
+                        // likhne se rollback ke beech
+                        // mare toh asal bhi gaya, restored
+                        // bhi kata. Copy gayab = nakami,
+                        // chup-chaap chhodna nahi.
+                        AtomicWrite.copyFrom(
+                            File(rollbackDir, rel),
+                            canonical
+                        )
+                    } else {
+                        !canonical.exists() ||
                             canonical.delete()
-                        }
                     }
                 }
+                if (!oneOk) allOk = false
             } catch (ignored: Throwable) {
+                allOk = false
             }
         }
-        val snapshot = settingsSnapshot ?: return
+        val snapshot = settingsSnapshot ?: return allOk
         try {
             val prefs = context.applicationContext
                 .getSharedPreferences(
@@ -2871,9 +2926,11 @@ object SmartMemoryBackup {
                     }
                 }
             }
-            editor.commit()
+            if (!editor.commit()) allOk = false
         } catch (ignored: Throwable) {
+            allOk = false
         }
+        return allOk
     }
 
     /**
@@ -2928,43 +2985,21 @@ object SmartMemoryBackup {
         rel: String,
         bytes: ByteArray
     ): Boolean = try {
-        val target = File(filesDir, rel)
-        val canonical = target.canonicalFile
+        val canonical =
+            File(filesDir, rel).canonicalFile
         if (!canonical.path.startsWith(
                 filesDir.path + File.separator
             )
         ) {
             false
         } else {
-            canonical.parentFile?.mkdirs()
-            // Seedha upar likhne se beech me band ho
-            // toh file kati reh jati thi — pehle
-            // bagal wali tmp, phir rename. Tmp ka
-            // naam har baar alag: pakka naam ho toh
-            // pehle se pada symlink writeBytes ko
-            // bahar ki file par le jata tha, aur do
-            // saath wale restore ek hi tmp kaat-te the.
-            val tmp = File(
-                canonical.parentFile,
-                canonical.name + "." +
-                    System.nanoTime() + ".restore.tmp"
-            )
-            if (tmp.exists()) {
-                false
-            } else {
-                tmp.writeBytes(bytes)
-                if (tmp.renameTo(canonical)) {
-                    true
-                } else {
-                    canonical.delete()
-                    if (tmp.renameTo(canonical)) {
-                        true
-                    } else {
-                        tmp.delete()
-                        false
-                    }
-                }
-            }
+            // AtomicWrite: tmp+fsync+rename. Pehle tmp
+            // bina fsync tha (bijli jaye toh renamed
+            // khaali file) aur rename fail par asal
+            // delete karke dobara koshish — us beech
+            // mare toh asal gaya, sirf rollback copy
+            // bachi. Ab rename fail = asal waisi hi.
+            AtomicWrite.bytes(canonical, bytes)
         }
     } catch (ignored: Throwable) {
         false

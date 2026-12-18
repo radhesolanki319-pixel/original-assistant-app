@@ -18242,3 +18242,79 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §363 Restore rollback pakka, wake atomic, yaad/speak/browser jaal (2026-12-18 dopahar, 12:03 run)
+
+Do-agent audit (persistence/lifecycle + tools/
+providers/gateway; design/boli/persona achhuta)
+ke pakke jaal band:
+
+- **Restore rollback asal me pakka:** rollback
+  dabba cacheDir se filesDir me (dot-naam, ghante
+  se purane mare dabbe saaf) — jagah ki tangi par
+  Android cache beech-restore saaf karke rollback
+  aadha chhod deta tha aur sandesh "purani haalat
+  wapas rakh di" jhooth bolta tha. Snapshot,
+  rollback aur restored-file likhai ab
+  AtomicWrite (tmp+fsync+rename; bytes/copyFrom
+  naye) se — seedha upar likhna, bina-fsync tmp,
+  aur rename-fail par asal delete wala raasta
+  band. Rollback ab har file/settings ka natija
+  gin-ta hai; aadha rahe toh sandesh wahi sach
+  bolta hai. BackupTools atomicCopy me bhi
+  rename se pehle fsync.
+- **Oversize store restore rok:** goals (30),
+  kanban (500), learnings (200), cron (200),
+  MCP server (8) se badi suchi dono restore
+  raaston (SmartMemoryBackup + BackupTools) me
+  lagegi hi nahi — pehle loader chup-chaap kaat
+  deta tha aur agla badlav kataav pakka kar
+  deta tha (goals me naye pehle girte the).
+  Purana data achhuta, hissa fail imaandari se.
+- **Wake generation atomic:** generation aur
+  sessionSeq AtomicInteger — watchdog thread ka
+  refresh aur main ka stop takra kar ek hi peedhi
+  de sakte the, kataar wala refresh band ke baad
+  mic chalu kar deta tha.
+- **memory_search peeche band:** yaad/chat
+  tukde peeche wala turn utha kar web_fetch pate
+  me bhej sakta tha, MCP client bina dabbe padh
+  sakta tha. Saamne bina dabba waisa hi; peeche
+  band, MCP dabbe me poora query.
+- **Speak dabba imaandar:** poora bolne wala
+  text (1500 seema + kul ginati) dabbe me, haan
+  yaad nahi — pehle 300 dikhta, 1500 bolta tha,
+  aur pehli haan ke baad chhupa text bina dabbe
+  bol jata tha.
+- **Browser raasta-token scrub:** describe()
+  aur browser_read ki PATA/dest linein UrlShown
+  se — /reset/<token> wala raasta naam-scrub se
+  bach kar model/history tak jata tha.
+- **Relay redirect band:** MuseRelayClient
+  instanceFollowRedirects=false — 307/308 par
+  jawab body dusre host ko ja sakta tha.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+791 class is invocation me, sirf purani warnings.
+git diff --check saaf, saaf key grep 0.
+Local commit, push/APK nahi — §337–§363 agle
+ek-saath build me jayenge, v187 proof pehle
+(user ne 2026-12-18 subah kaha v187 abhi phone
+par nahi lagaya, baad me lagayega).
+Bache jaal (audit se): web_fetch/web_search
+saamne bina dabba (har khoj par dabba UX faisla
+user ka — peeche wali chain memory_search band
+se kati), duplicate terminal tool call
+(ChatGPT/Gemini dedup), terminal stream event
+ke baad padhai jaari, clear-chat timeout par
+UI/DB alag, cron bubble save natija, relay
+thread seema, MCP/plugin cancel handle,
+browser_read pin origin, door kataav imaandari,
+FLAG_SECURE/recents thumbnail (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen
+proof, Jenna brain key/Google login, nayi
+chaabi. 'Sab chalta hai' proof se pehle nahi.

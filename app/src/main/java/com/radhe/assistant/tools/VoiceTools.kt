@@ -20,19 +20,30 @@ class SpeakTool(context: Context) : Tool {
         """{"type":"object","properties":{"text":{"type":"string","description":"Text to speak aloud"}},"required":["text"]}"""
     // Awaaz bahar jati hai — saamne wale turn me
     // bhi ghusi hidayat (web/screen/file) bina
-    // dabbe ke kuch bulwa sakti thi. Ek baar haan
-    // yaad rahegi (music wala hi bartav), peeche
-    // bilkul band.
+    // dabbe ke kuch bulwa sakti thi. Har baar ka
+    // text alag hai, isliye haan yaad nahi rahegi —
+    // pehli haan ke baad chhupa text bina dabbe
+    // bol jata tha. Peeche bilkul band.
     override val needsApproval = true
-    override val rememberApproval = true
+    override val rememberApproval = false
     override val backgroundAllowed = false
 
     override fun approvalSummary(argsJson: String): String {
         val text = ToolArgs.string(
             ToolArgs.parse(argsJson), "text"
-        ).trim().replace(Regex("\\s+"), " ")
+        ).trim()
+        // Poora bolne wala text dabbe me: pehle 300
+        // akshar dikhte the, bolta 1500 tha — masoom
+        // shuruaat ke peeche chhupa hissa bina dekhe
+        // haan pa jata tha.
         return "Phone se awaaz me bolu: \"" +
-            text.take(300) + "\""
+            text.take(MAX_SPEAK_CHARS) + "\"" +
+            if (text.length > MAX_SPEAK_CHARS) {
+                "\n(Kul ${text.length} akshar hain; " +
+                    "pehle $MAX_SPEAK_CHARS hi bolenge.)"
+            } else {
+                ""
+            }
     }
 
     override suspend fun run(argsJson: String): String {

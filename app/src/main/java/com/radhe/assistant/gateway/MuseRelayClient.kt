@@ -487,6 +487,11 @@ object MuseRelayClient {
     ): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
+        // Redirect kabhi follow nahi: 307/308 par jawab
+        // body (notification/screen text) dusre host
+        // ko ja sakta tha, same-host par bearer token
+        // bacha rehta tha. 3xx = imaandar fail.
+        conn.instanceFollowRedirects = false
         conn.doOutput = true
         conn.connectTimeout = 20_000
         conn.setRequestProperty("Authorization", "Bearer $token")

@@ -16,6 +16,7 @@ import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.core.NewsStore
 import com.radhe.assistant.ui.JennaActivity
 import com.radhe.assistant.ui.ChatActivity
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Wake word (Phase 9 bacha hissa) — naam lekar jagao.
@@ -66,16 +67,18 @@ object WakeWordEngine {
     @Volatile
     private var deadReason: String? = null
 
-    @Volatile
-    private var generation = 0
+    // Atomic: refresh watchdog thread se aur stop main
+    // se ek saath aaye toh ++ ka read-modify-write takra
+    // kar ek hi peedhi de sakta tha — kataar wala refresh
+    // band ke baad mic chalu kar deta tha.
+    private val generation = AtomicInteger(0)
 
     // Har listening session ki generation. Naya session
     // shuru hone par, aur beech me cancel/viram/band/
     // jagna hone par badhti hai. Har session ka apna
     // RecognitionListener yahi generation pakad kar
     // banta hai — callback ki pehchan yahi hai.
-    @Volatile
-    private var sessionSeq = 0
+    private val sessionSeq = AtomicInteger(0)
     private var readySeq = 0
 
     // Chalu session ka jhanda: cancel/viram/band par turant
@@ -238,10 +241,10 @@ object WakeWordEngine {
             // kataar wala refresh band ke baad mic chalu
             // nahi karega (service marne ke baad sunna
             // chalu reh jata tha).
-            val gen = ++generation
+            val gen = generation.incrementAndGet()
             main.post {
                 try {
-                    if (gen != generation) return@post
+                    if (gen != generation.get()) return@post
                     val settings = AssistantApp.from(ctx).settings
                     if (settings.wakeWordEnabled &&
                         hasMicPermission(ctx)
@@ -265,7 +268,7 @@ object WakeWordEngine {
             // refresh nayi peedhi ka hai — woh chalega
             // (service phir uthi ho toh naya engine
             // nahi marega, kataar kram se chalti hai).
-            generation++
+            generation.incrementAndGet()
             main.post {
                 try {
                     stopLocked()
@@ -304,7 +307,7 @@ object WakeWordEngine {
             }
             deadline = deadlineOf(reason)
             sessionActive = false
-            sessionSeq++
+            sessionSeq.incrementAndGet()
             recognizerTainted = true
         }
         try {
@@ -335,7 +338,7 @@ object WakeWordEngine {
                         // jata tha aur wake shabd kho sakta
                         // tha.
                         sessionActive = false
-                        sessionSeq++
+                        sessionSeq.incrementAndGet()
                         recognizerTainted = true
                         try {
                             recognizer?.cancel()
@@ -517,7 +520,7 @@ object WakeWordEngine {
         ttsPauseUntilMs = 0L
         wakePauseUntilMs = 0L
         recomputePause()
-        sessionSeq++
+        sessionSeq.incrementAndGet()
         sessionActive = false
         main.removeCallbacksAndMessages(RESTART_TOKEN)
         main.removeCallbacksAndMessages(WATCHDOG_TOKEN)
@@ -544,7 +547,7 @@ object WakeWordEngine {
     private fun markAlive() {
         val wasFailing = failStreak > 0 || deadReason != null
         lastReadyAtMs = System.currentTimeMillis()
-        readySeq = sessionSeq
+        readySeq = sessionSeq.get()
         failStreak = 0
         firstFailAtMs = 0L
         errorStreak = 0
@@ -714,7 +717,7 @@ object WakeWordEngine {
             }
             lastAttemptAtMs = System.currentTimeMillis()
             sessionStartedAtMs = lastAttemptAtMs
-            val seq = ++sessionSeq
+            val seq = sessionSeq.incrementAndGet()
             sessionActive = true
             // Is session ka apna listener, generation
             // pakde hue. Baad me yeh session cancel ho
@@ -744,7 +747,7 @@ object WakeWordEngine {
                     {
                         try {
                             if (!listening ||
-                                seq != sessionSeq
+                                seq != sessionSeq.get()
                             ) {
                                 return@postAtTime
                             }
@@ -885,7 +888,7 @@ object WakeWordEngine {
         capturedGeneration: Int
     ): Boolean = isCurrentSessionCallback(
         capturedGeneration,
-        sessionSeq,
+        sessionSeq.get(),
         sessionActive,
         listening
     )
@@ -1054,7 +1057,7 @@ object WakeWordEngine {
         if (until > wakePauseUntilMs) {
             setDeadline(PauseReason.WAKE, until)
         }
-        sessionSeq++
+        sessionSeq.incrementAndGet()
         sessionActive = false
         // Cancel hone wala recognizer tainted: agla
         // session naye recognizer par shuru hoga, iska

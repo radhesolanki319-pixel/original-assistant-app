@@ -469,17 +469,26 @@ private fun strictField(
 private fun stagedItemUsable(item: String, fresh: File): Boolean =
     try {
         when (item) {
+            // Seema se badi suchi loader chup-chaap
+            // kaat deta tha, agla badlav kataav pakka
+            // kar deta tha — hadd se badi file swap
+            // hi nahi hogi, purana data achhuta.
             "goals.json", "kanban.json" -> {
                 val array = stagedStrictArray(fresh)
-                array != null && (array.isEmpty() ||
-                    array.any {
+                val cap = if (item == "goals.json") {
+                    30
+                } else {
+                    500
+                }
+                array != null && array.size <= cap &&
+                    (array.isEmpty() || array.any {
                         strictField(it, "title").isNotBlank()
                     })
             }
             "learnings.json" -> {
                 val array = stagedStrictArray(fresh)
-                array != null && (array.isEmpty() ||
-                    array.any {
+                array != null && array.size <= 200 &&
+                    (array.isEmpty() || array.any {
                         strictField(it, "topic").isNotBlank() &&
                             strictField(it, "lesson").isNotBlank()
                     })
@@ -516,7 +525,9 @@ private fun stagedItemUsable(item: String, fresh: File): Boolean =
                     true
                 } else {
                     val array = stagedOrgArray(jobsFile)
-                    array != null && (array.length() == 0 ||
+                    array != null &&
+                        array.length() <= 200 &&
+                        (array.length() == 0 ||
                         (0 until array.length()).any { i ->
                             // Store getString("id") leta hai —
                             // ank wala id element gir jata hai.
@@ -532,7 +543,8 @@ private fun stagedItemUsable(item: String, fresh: File): Boolean =
                     true
                 } else {
                     val array = stagedStrictArray(serversFile)
-                    array != null && (array.isEmpty() ||
+                    array != null && array.size <= 8 &&
+                        (array.isEmpty() ||
                         array.any { element ->
                             val url = strictField(element, "url")
                                 .trim()
@@ -1828,6 +1840,15 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         ) ?: return false
                         tmpFile = tmp
                         from.copyTo(tmp, overwrite = true)
+                        // Rename se pehle fsync: bijli
+                        // jaye toh renamed khaali/kati
+                        // file asal ki jagah na le le.
+                        try {
+                            java.io.FileOutputStream(
+                                tmp, true
+                            ).use { it.fd.sync() }
+                        } catch (ignored: Throwable) {
+                        }
                         if (tmp.renameTo(File(realParent, to.name))) {
                             tmpFile = null
                             true

@@ -22,7 +22,40 @@ import java.io.RandomAccessFile
  */
 object AtomicWrite {
 
-    fun text(target: File, content: String): Boolean {
+    fun text(target: File, content: String): Boolean =
+        write(target) { stream ->
+            stream.write(content.toByteArray(Charsets.UTF_8))
+        }
+
+    /** Kachche byte bhi wahi tmp+fsync+rename raasta. */
+    fun bytes(target: File, content: ByteArray): Boolean =
+        write(target) { stream -> stream.write(content) }
+
+    /**
+     * [source] ki copy [target] par atomic: beech me
+     * mare/jagah khatam ho toh purana target waisa hi,
+     * aadha kata kabhi nahi. Restore/rollback ke liye.
+     */
+    fun copyFrom(source: File, target: File): Boolean =
+        try {
+            if (!source.isFile ||
+                source.canonicalFile == target.canonicalFile
+            ) {
+                false
+            } else {
+                write(target) { stream ->
+                    source.inputStream().buffered()
+                        .use { input -> input.copyTo(stream) }
+                }
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+    private fun write(
+        target: File,
+        block: (FileOutputStream) -> Unit
+    ): Boolean {
         val parent = target.parentFile ?: return false
         var tmp: File? = null
         return try {
@@ -69,7 +102,7 @@ object AtomicWrite {
             }
             val ready = tmp ?: return false
             FileOutputStream(ready).use { stream ->
-                stream.write(content.toByteArray(Charsets.UTF_8))
+                block(stream)
                 stream.flush()
                 try {
                     stream.fd.sync()
