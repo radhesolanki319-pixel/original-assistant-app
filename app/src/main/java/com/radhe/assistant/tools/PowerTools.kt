@@ -170,6 +170,17 @@ fun <T> todoLocked(context: Context, block: () -> T): T =
 
 class TodoAddTool(context: Context) : Tool {
     private val store = TodoStore(context.applicationContext)
+    // Jodna peeche se nahi (todo_done wala hi niyam,
+    // §345): cron/Telegram turn bina dekhe suchi bhar
+    // sakta tha aur bahari MCP bulave par dabba hi
+    // nahi khulta tha.
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String {
+        val text = ToolArgs.string(
+            ToolArgs.parse(argsJson), "text"
+        ).trim().take(300)
+        return "Kaam ki suchi me jodu?\n$text"
+    }
     override val name = "todo_add"
     override val description =
         "Kaam ki suchi me naya kaam jodo. Bade kaam ko chhote hisso me todkar " +
@@ -229,6 +240,12 @@ class TodoAddTool(context: Context) : Tool {
 
 class TodoListTool(context: Context) : Tool {
     private val store = TodoStore(context.applicationContext)
+    // Suchi peeche se nahi padhi jayegi (todo_done
+    // wala hi niyam): cron prompt har baari poori
+    // suchi utha kar notification me la sakta tha.
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String =
+        "Kaam ki suchi dikhau?"
     override val name = "todo_list"
     override val description = "Kaam ki suchi dikhao — kya baaki hai, kya ho gaya."
 
@@ -713,20 +730,37 @@ class CheckpointRollbackTool(
         if (hash.isEmpty()) {
             return "Yeh checkpoint nahi mila — checkpoint_list dekho."
         }
-        return rollbackPinned(argsJson, hash)
+        return rollbackPinned(
+            argsJson, hash,
+            token.substringBeforeLast("\n", "")
+        )
     }
 
     override suspend fun run(argsJson: String): String =
-        rollbackPinned(argsJson, null)
+        rollbackPinned(argsJson, null, null)
 
     private suspend fun rollbackPinned(
         argsJson: String,
-        expectedHash: String?
+        expectedHash: String?,
+        expectedPath: String?
     ): String = withContext(Dispatchers.IO) {
         val args = ToolArgs.parse(argsJson)
-        val target = workspace.resolve(ToolArgs.string(args, "path"))
+        val path = ToolArgs.string(args, "path")
+        val target = workspace.resolve(path)
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai."
         synchronized(WorkspaceFileLock.lock) {
+            // Taale ke andar manzil phir jaancho (patch
+            // wala hi jaal, rollback par bacha tha):
+            // pin jaanch taale ke bahar thi, beech me
+            // link dusri file par ghum jaye toh purani
+            // haan wahan chal jati thi.
+            val recheck = workspace.resolve(path)
+            if (recheck == null || recheck.path != target.path ||
+                (expectedPath != null &&
+                    recheck.path != expectedPath)
+            ) {
+                return@withContext PINNED_FILE_CHANGED_MSG
+            }
             // Copy padhna checkpoints taale ke andar:
             // pehle restore swap/prune beech me ghus
             // sakta tha — copy ka raasta restored dusri
@@ -963,15 +997,22 @@ class PatchFileTool(
             // me 1 gin-ta tha jabki "aa" do jagah (overlap)
             // hai — ek-jagah wala niyam chup-chaap toot-ta
             // tha aur patch pehli jagah lag jata tha.
+            // Ginati 2 par ruke: ek-jagah niyam ke liye
+            // exact ginati zaroori nahi, aur dohraaye
+            // akshar wali badi file par poori ginati
+            // taala pakde hue karodo tulna kar sakti thi
+            // (kataav jaanch bhi chakkar me nahi thi).
             var count = 0
             var at = content.indexOf(oldText)
-            while (at >= 0) {
+            while (at >= 0 && count < 2) {
                 count++
-                at = content.indexOf(oldText, at + 1)
+                if (count < 2) {
+                    at = content.indexOf(oldText, at + 1)
+                }
             }
             when {
                 count == 0 -> "old_text file me mila hi nahi — pehle read_file se asal text dekho."
-                count > 1 -> "old_text $count jagah mila — zyada bada hissa do taaki ek hi jagah mile."
+                count > 1 -> "old_text ek se zyada jagah mila — zyada bada hissa do taaki ek hi jagah mile."
                 else -> {
                     val updated = content.replace(oldText, newText)
                     if (updated.toByteArray(Charsets.UTF_8).size > 2_000_000) {
@@ -1062,8 +1103,25 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
             val base = workspace.root.canonicalFile
             var scanned = 0
             var visited = 0
+            // Sirf workspace-root ke apne folder chhodo:
+            // pehle har gehraai par yahi naam chhut-te
+            // the — user ka apna notes/images/ bhi khoj
+            // se bahar tha aur natija jhootha "nahi
+            // mila" bolta tha.
+            val rootCanonical = workspace.root.canonicalFile
             for (file in workspace.root.walkTopDown()
-                .onEnter { dir -> dir.name !in setOf("checkpoints", "backups", "images") }) {
+                .onEnter { dir ->
+                    val parent = try {
+                        dir.parentFile?.canonicalFile
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    !(parent != null &&
+                        parent.path == rootCanonical.path &&
+                        dir.name in setOf(
+                            "checkpoints", "backups", "images"
+                        ))
+                }) {
                 // Kataav asal me ruke: 2000 file tak ki
                 // padhai bina jaanch ke turn ruke par bhi
                 // chalti rehti thi.
@@ -1106,7 +1164,9 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
         } catch (ignored: Throwable) {
         }
         if (hits.isEmpty()) {
-            "\"${PromptFence.strip(query)}\" kisi file me nahi mila."
+            "\"${PromptFence.strip(query)}\" khoji gayi files me " +
+                "nahi mila (workspace ke checkpoints/backups/" +
+                "images folder khoje nahi jate)."
         } else {
             hits.joinToString("\n")
         }

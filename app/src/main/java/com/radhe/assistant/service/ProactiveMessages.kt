@@ -322,6 +322,29 @@ object ProactiveMessages {
             else -> return null
         }
 
+        // Bhejne se thik pehle taaza jaanch: upar ki
+        // jaanch proof-khoj (15 phrase LIKE scan) se
+        // pehle ki hai — beech me user band kar de,
+        // chuppi shuru ho jaye ya khud chat shuru kar
+        // de toh bhi pehle-message chala jata tha.
+        val freshNow = System.currentTimeMillis()
+        val freshCal = Calendar.getInstance().apply {
+            timeInMillis = freshNow
+        }
+        val freshMinute =
+            freshCal.get(Calendar.HOUR_OF_DAY) * 60 +
+                freshCal.get(Calendar.MINUTE)
+        val freshSilent = freshMinute >= 21 * 60 + 30 ||
+            freshMinute < 6 * 60 + 30
+        val freshLastChat = settings.lastUserChatAt
+            .takeIf { it <= freshNow + RECENT_CHAT_MS } ?: 0L
+        if (!settings.proactiveMessagesEnabled || freshSilent ||
+            (freshLastChat > 0L &&
+                freshNow - freshLastChat < RECENT_CHAT_MS)
+        ) {
+            return null
+        }
+
         val message = pickLine(kind, day, settings.jennaMood)
         // Pehle chat me pakka save, phir nishan. Pehle
         // nishan pehle lagta tha aur save fail chup jata

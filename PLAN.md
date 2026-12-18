@@ -17481,3 +17481,82 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §352 Todo peeche-band, dabba bidi-safai, cron pin/fail-safe, proactive taaza jaanch (2026-12-18 subah, 06:33 run)
+
+Do-agent audit (automation/cron/proactive +
+terminal/power/Shizuku; design/boli/persona achhuta)
+ke pakke jaal band:
+
+- **Todo peeche-band:** todo_add/todo_list par na
+  backgroundAllowed=false tha na dabba summary —
+  cron/Telegram bina dekhe suchi bhar/padh sakta tha
+  aur bahari MCP bulave par dabba hi nahi khulta tha
+  (todo_done par §345 se band tha, asangat). Ab dono
+  peeche band, dabbe me asal kaam-text.
+- **Dabba bidi-safai:** anumati/sawaal dabbe ka text
+  kachcha jata tha — command/URL/code me U+202E ya
+  isolate akshar daal kar dikhne wala kram asal se
+  alag ban sakta tha (user kuch aur dekh kar haan,
+  chalta kuch aur). ApprovalGate + AskUserGate me
+  ek jagah dialogSafe: bidi/zero-width/control saaf,
+  newline/tab bache.
+- **Rollback pin taale ke andar:** pin jaanch taale
+  ke bahar thi; haan ke baad link dusri file par
+  ghum jaye toh purani haan wahan chalti thi. Ab
+  patch wala hi recheck WorkspaceFileLock ke andar.
+- **Patch ginati seema:** overlap ginati poori file
+  par taala pakde hue karodo tulna kar sakti thi
+  (dohraaye akshar wali 2MB file), kataav jaanch
+  bhi nahi. Ginati 2 par rukti hai, natija "ek se
+  zyada jagah".
+- **Khoj imaandari:** search_files har gehraai par
+  checkpoints/backups/images naam ke folder chhodta
+  tha (user ka notes/images/ bhi) aur jhootha "nahi
+  mila" bolta tha. Ab sirf workspace-root ke apne
+  folder chhut-te hain, natije me saaf note.
+- **Cron REPLACE fail-safe:** workRunning jaanch fail
+  (500ms timeout) par false maan kar REPLACE chalta
+  turn kaat deta tha, wahi kaam dobara chalta tha.
+  Ab jaanch fail = null = APPEND_OR_REPLACE;
+  REPLACE sirf pakke "nahi chal raha" par.
+- **Cron aakhri likhai pin:** periodic kaam chalte
+  hue BAND→CHALU wali due baari grid-advance se
+  chup-chaap skip ho jati thi; restore wale kaam ka
+  claim bhi kuchal jata tha. Ab nextRunAt/claimAt
+  daave se badla ho toh taaza haalat jeetegi.
+- **Cron suchi seema:** crafted restore se 200+ kaam
+  ya kata prompt chup-chaap kat/gir jata tha aur
+  pehla badlav kata hissa pakka kar deta tha. Ab
+  hadd se badi suchi/field = kharab file
+  (quarantine + bell), kata kaam nahi chalega.
+- **Bhavishya claimAt stale:** ghadi peeche/restore
+  se claimAt aage ho toh dead-turn bell kabhi nahi
+  bajti thi aur band ek-baar wala kaam bina khabar
+  mara rehta tha. Ab dono disha me 12 minute se
+  zyada = stale, wahi bell.
+- **Proactive taaza jaanch:** enabled/chuppi/recent-
+  chat jaanch proof-khoj se pehle ki thi — beech me
+  band/chuppi/chat shuru ho jaye toh bhi pehle-
+  message chala jata tha. Bhejne se thik pehle
+  taaza jaanch.
+- **Tala bridge:** phoneStatus aur
+  screenWatchRunning tala ke peeche khule the, ab
+  band. stopScreenWatch jaan-bujh kar khula —
+  screen dekhna rokna suraksha wala kaam hai.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub jar /tmp me, -Xmx3g) exit 0,
+error 0, 1247 class, sirf purani warnings.
+git diff --check saaf. Local commit, push/APK nahi
+— §337–§352 agle ek-saath build me jayenge, v187
+proof pehle.
+Bache jaal (audit se): terminal releaseWhenDead
+merged-yaad latent, libraryAudio/clearChat
+synchronous bridge (async design-chhuuta, alag se).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

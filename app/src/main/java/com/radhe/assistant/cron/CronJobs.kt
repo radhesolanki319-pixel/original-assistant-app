@@ -132,7 +132,28 @@ class CronStore(context: Context) {
             emptyList()
         } else {
             val array = JSONArray(BoundedRead.fileText(file, 4_000_000))
-            (0 until minOf(array.length(), 200)).mapNotNull { i ->
+            // Seema se zyada kaam ya hadd se lamba
+            // prompt/title/id (crafted restore) chup-
+            // chaap kat-ta/girta tha aur pehla badlav
+            // kata hissa pakka kar deta tha — 200 alarm
+            // MAX_JOBS ke bawjud chal sakte the. Asal
+            // create() yahi seema lagata hai, isliye
+            // aisi file kharab hai: quarantine + bell
+            // wala raasta chalega, kata kaam nahi.
+            if (array.length() > 200) {
+                throw IllegalStateException("cron suchi hadd se badi")
+            }
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i)
+                    ?: throw IllegalStateException("cron entry kharab")
+                if (o.optString("id").length > 64 ||
+                    o.optString("title").length > 120 ||
+                    o.optString("prompt").length > 4_000
+                ) {
+                    throw IllegalStateException("cron field hadd se bada")
+                }
+            }
+            (0 until array.length()).mapNotNull { i ->
                 try {
                     val o = array.getJSONObject(i)
                     // Field seema-band (restore/haath se bani file
@@ -521,10 +542,15 @@ object CronScheduler {
                 // alarm gin kar anath saaf kar sakta hai.
                 .addTag(jobTag(job.id))
                 .build()
+            // Jaanch fail (null) par bhi APPEND: pehle
+            // fail = false maan kar REPLACE chalta turn
+            // kaat deta tha aur wahi kaam dobara chalta
+            // tha. REPLACE sirf pakke "nahi chal raha"
+            // par.
             val effectivePolicy = if (
                 policy == ExistingWorkPolicy.REPLACE &&
                 !replaceRunning &&
-                workRunning(context, job.id)
+                workRunning(context, job.id) != false
             ) {
                 ExistingWorkPolicy.APPEND_OR_REPLACE
             } else {
@@ -824,13 +850,14 @@ object CronScheduler {
      *  Sirf RUNNING — kataar me atka (BLOCKED) alarm
      *  REPLACE se saaf hona hi chahiye, warna purana
      *  samay kataar me bacha reh jata. Jaanch fail
-     *  ho toh false (purana REPLACE bartav); seema-
-     *  band intezaar, bulane wala thread atka nahi
+     *  ho toh null — bulane wala fail-safe APPEND
+     *  lega, chalta turn nahi katega. Seema-band
+     *  intezaar, bulane wala thread atka nahi
      *  rahega. */
     private fun workRunning(
         context: Context,
         id: String
-    ): Boolean = try {
+    ): Boolean? = try {
         WorkManager.getInstance(context.applicationContext)
             .getWorkInfosForUniqueWork(workName(id))
             .get(500L, TimeUnit.MILLISECONDS)
@@ -838,7 +865,7 @@ object CronScheduler {
                 info.state == WorkInfo.State.RUNNING
             }
     } catch (ignored: Throwable) {
-        false
+        null
     }
 
     /** Is id ka worker abhi chal raha hai ya kataar me
@@ -986,9 +1013,17 @@ object CronScheduler {
             // sakta hai, 12 minute seema) chhua nahi.
             val claimNowMs = System.currentTimeMillis()
             for (job in jobs) {
+                // Bhavishya wala claimAt (ghadi peeche,
+                // restore me bada maan) bhi stale hai:
+                // pehle ghataav negative reh kar nishan
+                // kabhi saaf nahi hota tha aur band
+                // ek-baar wala kaam bina khabar mara
+                // rehta tha.
                 if (job.claimAt > 0L &&
-                    claimNowMs - job.claimAt >
-                    12L * 60_000L
+                    (claimNowMs - job.claimAt >
+                        12L * 60_000L ||
+                        job.claimAt - claimNowMs >
+                        12L * 60_000L)
                 ) {
                     val cleared = store.updateIfPresent(
                         job.id
@@ -1314,11 +1349,32 @@ class CronWorker(
             // band kiya gaya kaam purani copy se wapas
             // zinda ya chalu nahi hoga.
             val updated = store.updateIfPresent(jobId) { current ->
+                // Daawa-pin: beech me toggle/restore se
+                // nextRunAt ya claim badal gaya ho toh
+                // taaza haalat jeetegi. Pehle periodic
+                // re-enable wali due baari grid-advance
+                // se chup-chaap skip ho jati thi aur
+                // restore wale kaam ka claim kuchal jata
+                // tha.
+                val claimMine = current.claimAt == job.claimAt
+                val clearClaimedFor =
+                    if (claimMine) 0L else current.claimedFor
+                val clearClaimAt =
+                    if (claimMine) 0L else current.claimAt
                 when {
                     !current.enabled -> current.copy(
                         lastRunAt = now, lastResult = resultText,
-                        claimedFor = 0L, claimAt = 0L
+                        claimedFor = clearClaimedFor,
+                        claimAt = clearClaimAt
                     )
+                    current.intervalMinutes > 0L &&
+                        current.nextRunAt != job.nextRunAt ->
+                        current.copy(
+                            lastRunAt = now,
+                            lastResult = resultText,
+                            claimedFor = clearClaimedFor,
+                            claimAt = clearClaimAt
+                        )
                     current.intervalMinutes > 0L -> {
                         // Agla samay claim ne grid par rakha
                         // hai — yaha now+interval likhne se
@@ -1345,7 +1401,8 @@ class CronWorker(
                             lastRunAt = now,
                             lastResult = resultText,
                             nextRunAt = next,
-                            claimedFor = 0L, claimAt = 0L
+                            claimedFor = clearClaimedFor,
+                            claimAt = clearClaimAt
                         )
                     }
                     // Ek-baar wala: daave ne use band kiya
@@ -1363,7 +1420,8 @@ class CronWorker(
                     else -> current.copy(
                         lastRunAt = now,
                         lastResult = resultText,
-                        claimedFor = 0L, claimAt = 0L
+                        claimedFor = clearClaimedFor,
+                        claimAt = clearClaimAt
                     )
                 }
             }

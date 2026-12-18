@@ -2874,8 +2874,12 @@ class JennaActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun screenWatchRunning(): Boolean = ScreenVision.running
+        fun screenWatchRunning(): Boolean =
+            if (locked()) false else ScreenVision.running
 
+        // Band karna jaan-bujh kar tala ke peeche bhi khula
+        // hai: screen dekhna rokna suraksha wala kaam hai,
+        // tala use kabhi nahi rokega.
         @JavascriptInterface
         fun stopScreenWatch() {
             try { ScreenVision.stop() } catch (ignored: Throwable) {}
@@ -4352,7 +4356,9 @@ class JennaActivity : Activity() {
          * woh andaza nahi lagaya jata.
          */
         @JavascriptInterface
-        fun phoneStatus(): String = try {
+        fun phoneStatus(): String = if (locked()) {
+            "{}"
+        } else try {
             val ctx = this@JennaActivity
             val intent = ctx.registerReceiver(
                 null,

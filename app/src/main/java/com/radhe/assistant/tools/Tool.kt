@@ -137,6 +137,26 @@ class EmptyToolRegistry : ToolRegistry {
  * nahi chadhenge. Jawab 3 minute me na aaye toh na — atka
  * dabba turn ko hamesha ke liye nahi rokega.
  */
+/**
+ * Dabbe ka text saaf: disha-badalne wale (bidi),
+ * zero-width aur control akshar hatao (\n/\t bache).
+ * Command/URL/code me U+202E jaisa akshar daal kar
+ * dabbe me dikhne wala kram asal se alag banaya ja
+ * sakta tha — user kuch aur dekh kar haan deta,
+ * chalta kuch aur. Chat safai yeh karti thi, dabba
+ * nahi; ab ek jagah, saare tool surakshit.
+ */
+internal fun dialogSafe(text: String): String =
+    text.filter { ch ->
+        ch == '\n' || ch == '\t' ||
+            (ch.code >= 0x20 && ch.code != 0x7F &&
+                ch.code !in 0x200B..0x200F &&
+                ch.code != 0xFEFF && ch.code != 0x00AD &&
+                ch.code != 0x2060 &&
+                ch.code !in 0x202A..0x202E &&
+                ch.code !in 0x2066..0x2069)
+    }
+
 object ApprovalGate {
 
     @Volatile
@@ -218,7 +238,10 @@ object ApprovalGate {
                     ) {
                         false
                     } else {
-                        val ok = current(title, detail)
+                        val ok = current(
+                            dialogSafe(title),
+                            dialogSafe(detail)
+                        )
                         // Seema kat chuki ho aur handler kataav
                         // na maane toh der wali haan yaad me
                         // nahi jayegi — jawab na hi rahega.
@@ -280,8 +303,11 @@ object AskUserGate {
                     ) {
                         null
                     } else {
-                        val answer =
-                            current(question, options, multiSelect)
+                        val answer = current(
+                            dialogSafe(question),
+                            options.map { dialogSafe(it) },
+                            multiSelect
+                        )
                         // Seema kat chuki ho aur handler
                         // kataav na maane toh der wala jawab
                         // purane sawaal ka hai — anumati
