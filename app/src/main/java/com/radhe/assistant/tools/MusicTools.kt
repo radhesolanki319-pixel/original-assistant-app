@@ -77,7 +77,13 @@ class MusicControlTool(
     // Monotonic (elapsedRealtime) antim ghadi —
     // darwaza relay expiry se bana kar deta hai.
     // 0 ho toh run() apni 75s seema lagata hai.
-    deadlineElapsedMs: Long = 0L
+    deadlineElapsedMs: Long = 0L,
+    // §385: darwaza band/chaabi badlav ke baad
+    // seedhi ka agla kadam fire na ho — har
+    // side-effect kadam fireAllowed se guzarta
+    // hai, wahi yeh jaanch bhi karega. Chat
+    // wala tool hamesha true deta hai.
+    private val stillValid: () -> Boolean = { true }
 ) : Tool {
 
     // Bulane wale ki di ghadi (relay har baar
@@ -101,6 +107,9 @@ class MusicControlTool(
     @Volatile
     private var deadlineHit: Boolean = false
 
+    @Volatile
+    private var revokedHit: Boolean = false
+
     // Ek hi instance par ek samay par ek run: chat
     // wala tool singleton hai aur MCP wahi registry
     // use karta hai — dusra run pehle ki ghadi/nishan
@@ -119,6 +128,7 @@ class MusicControlTool(
             SystemClock.elapsedRealtime() + 75_000L
         }
         deadlineHit = false
+        revokedHit = false
         firedSideEffect = false
     }
 
@@ -138,6 +148,13 @@ class MusicControlTool(
      * nahi sunte). Na mile toh deadlineHit nishan.
      */
     private fun fireAllowed(windowMs: Long): Boolean {
+        // Revoke pehle: band darwaze/ purani chaabi
+        // par agla kadam kabhi fire nahi hoga,
+        // kataar se nikli maang par bhi nahi.
+        if (!stillValid()) {
+            revokedHit = true
+            return false
+        }
         if (remainingMs() >= windowMs + 500L) {
             return true
         }
@@ -146,9 +163,15 @@ class MusicControlTool(
     }
 
     private fun deadlineMessage(): String =
-        "Samay khatam ho gaya, gaana wala kaam " +
-            "poora nahi hua. Phir bolo toh dobara " +
-            "koshish karungi."
+        if (revokedHit) {
+            "Darwaza band ho gaya ya chaabi badal " +
+                "gayi, gaana wala kaam beech me " +
+                "rok diya."
+        } else {
+            "Samay khatam ho gaya, gaana wala kaam " +
+                "poora nahi hua. Phir bolo toh dobara " +
+                "koshish karungi."
+        }
 
     override val name = "music_control"
     override val description =
@@ -563,6 +586,10 @@ class MusicControlTool(
             if (controller != null && isPlaying(controller)) {
                 return true
             }
+            if (!stillValid()) {
+                revokedHit = true
+                return false
+            }
             val left = deadline -
                 SystemClock.elapsedRealtime()
             if (left <= 0L) return false
@@ -592,6 +619,10 @@ class MusicControlTool(
                     it.packageName == pkg
                 } && isAudibleState(controller))
             if (!playing) return true
+            if (!stillValid()) {
+                revokedHit = true
+                return false
+            }
             val left = deadline -
                 SystemClock.elapsedRealtime()
             if (left <= 0L) return false
@@ -1046,7 +1077,11 @@ class MusicControlTool(
         for (label in listOf("Play", "Tap to play")) {
             if (!fireAllowed(400L)) return false
             val result = try {
-                service.tapByText(label, LARK_PACKAGE, exactOnly = true)
+                service.tapByText(
+                    label, LARK_PACKAGE,
+                    exactOnly = true,
+                    stillValid = stillValid
+                )
             } catch (ignored: Throwable) {
                 ""
             }

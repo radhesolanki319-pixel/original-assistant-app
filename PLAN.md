@@ -19479,3 +19479,56 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §385 Watchdog lifecycle taala, revoke par seedhi rok (2026-12-19 raat, 01:03 run)
+
+§384 ke bache do jaal band (design/boli/persona
+achhuta; do-agent audit par):
+
+- **Service lifecycle taala:** peeche wale thread
+  (onCreate/rakhwala) jaanch karke start bulate the;
+  beech me onDestroy/onTimeout sab band kar de toh
+  start band service ke peeche door/relay/gateway/
+  Telegram/Discord/Slack/wake-mic phir zinda kar
+  deta tha — band karne wala koi nahi, haalat
+  process marne tak. Ab jaanch+start aur band-karna
+  ek hi lifecycle taale me: start ya band se pehle
+  hoga (band use band karega) ya band ke baad
+  jaanch par rukega. Samay-seema (onTimeout) ka
+  maksad bhi ab bekaar nahi hota.
+- **Refresh stale-read:** door/relay refresh padhai
+  + faisla ek hi taale me — purani enabled=true
+  padhai user ke band karne ke baad darwaza phir
+  nahi kholegi. Thread saunpna+start bhi ek taale
+  me (door/gateway/relay): stop beech me aaye toh
+  purana thread bind ki daud me nahi ghusega, naya
+  start mara nahi rahega. Relay band ke baad
+  lauta purana poll connected=true nahi lagayega.
+- **Revoke par seedhi rok:** epoch ab sirf jawab
+  nahi rokta, kaam bhi rokta hai. Music seedhi ka
+  har kadam fireAllowed me stillValid (epoch)
+  jaanchta hai, intezaar bhi turant katta hai;
+  open-app launch se thik pehle, screen
+  tap/type/scroll/global perform se thik pehle
+  jaanch. Kataar me atki maang revoke ke baad
+  shuru hokar fire nahi karegi. Revoke kram bhi
+  ulta tha, ab pehle: darwaza band, nayi chaabi
+  (Settings + pairing) — teeno jagah revoke
+  badlav se pehle.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1309 class, sirf purani warnings. git diff --check
+saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§385 agle ek-saath build me jayenge,
+v188 phone proof pehle.
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

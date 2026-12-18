@@ -605,7 +605,9 @@ class ScreenControlService : AccessibilityService() {
         wanted: String,
         expectedPackage: String? = null,
         exactOnly: Boolean = false,
-        expectedFingerprint: String? = null
+        expectedFingerprint: String? = null,
+        // §385: perform se thik pehle revoke jaanch.
+        stillValid: () -> Boolean = { true }
     ): String {
         val target = wanted.trim()
         if (target.isEmpty()) return "Click ke liye text khaali hai."
@@ -751,6 +753,11 @@ class ScreenControlService : AccessibilityService() {
             var node: AccessibilityNodeInfo? = best
             var hops = 0
             while (node != null && hops++ < MAX_DEPTH) {
+                if (!stillValid()) {
+                    return "Darwaza band ho gaya ya " +
+                        "chaabi badal gayi — click " +
+                        "nahi hua."
+                }
                 if (node.isClickable &&
                     node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 ) {
@@ -777,7 +784,8 @@ class ScreenControlService : AccessibilityService() {
             }
             val (tapped, tapReason) = tapAt(
                 bounds.centerX(), bounds.centerY(),
-                expectedPackage, expectedFingerprint
+                expectedPackage, expectedFingerprint,
+                stillValid
             )
             if (tapped) {
                 "\"${PromptFence.strip(target)}\" par tap ho gaya."
@@ -803,7 +811,8 @@ class ScreenControlService : AccessibilityService() {
         x: Int,
         y: Int,
         expectedPackage: String? = null,
-        expectedFingerprint: String? = null
+        expectedFingerprint: String? = null,
+        stillValid: () -> Boolean = { true }
     ): Pair<Boolean, String> {
         if (x < 0 || y < 0) return false to ""
         return try {
@@ -837,6 +846,11 @@ class ScreenControlService : AccessibilityService() {
                     "(PiP, keyboard ya overlay) — tap " +
                     "nahi hua. Use hatao/band karo, " +
                     "phir screen_read karke dobara karo."
+            }
+            if (!stillValid()) {
+                return false to
+                    "Darwaza band ho gaya ya chaabi " +
+                    "badal gayi — tap nahi hua."
             }
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
@@ -882,7 +896,8 @@ class ScreenControlService : AccessibilityService() {
         append: Boolean,
         expectedPackage: String? = null,
         expectedFingerprint: String? = null,
-        expectedFocused: String? = null
+        expectedFocused: String? = null,
+        stillValid: () -> Boolean = { true }
     ): String {
         if (text.isEmpty()) return "Type karne ke liye text khaali hai."
         if (text.length > MAX_TYPE_CHARS) {
@@ -938,6 +953,11 @@ class ScreenControlService : AccessibilityService() {
                     old + text
                 )
             }
+            if (!stillValid()) {
+                return "Darwaza band ho gaya ya " +
+                    "chaabi badal gayi — type " +
+                    "nahi hua."
+            }
             if (focused.performAction(
                     AccessibilityNodeInfo.ACTION_SET_TEXT, bundle
                 )
@@ -957,7 +977,8 @@ class ScreenControlService : AccessibilityService() {
     suspend fun scrollScreen(
         forward: Boolean,
         expectedPackage: String? = null,
-        expectedFingerprint: String? = null
+        expectedFingerprint: String? = null,
+        stillValid: () -> Boolean = { true }
     ): String {
         return try {
             val root = rootInActiveWindow
@@ -1005,6 +1026,11 @@ class ScreenControlService : AccessibilityService() {
             } else {
                 AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
             }
+            if (!stillValid()) {
+                return "Darwaza band ho gaya ya " +
+                    "chaabi badal gayi — scroll " +
+                    "nahi hua."
+            }
             if (scrollable?.performAction(action) == true) {
                 return if (forward) "Screen neeche ghum gayi."
                 else "Screen upar ghum gayi."
@@ -1039,6 +1065,11 @@ class ScreenControlService : AccessibilityService() {
                     "(PiP, keyboard ya overlay) — scroll " +
                     "nahi hua. Use hatao/band karo, phir " +
                     "screen_read karke dobara karo."
+            }
+            if (!stillValid()) {
+                return "Darwaza band ho gaya ya " +
+                    "chaabi badal gayi — scroll " +
+                    "nahi hua."
             }
             val path = Path().apply {
                 moveTo(cx, fromY)
@@ -1082,7 +1113,8 @@ class ScreenControlService : AccessibilityService() {
     /** Phone ke bade button: back / home / recents / notifications. */
     fun globalAction(
         name: String,
-        expectedPackage: String? = null
+        expectedPackage: String? = null,
+        stillValid: () -> Boolean = { true }
     ): String {
         val action = when (name.trim().lowercase()) {
             "back" -> GLOBAL_ACTION_BACK
@@ -1104,6 +1136,11 @@ class ScreenControlService : AccessibilityService() {
                     return "Saamne wali app badal gayi — " +
                         "button nahi daba, nayi anumati lagegi."
                 }
+            }
+            if (!stillValid()) {
+                return "Darwaza band ho gaya ya " +
+                    "chaabi badal gayi — button " +
+                    "nahi daba."
             }
             if (performGlobalAction(action)) {
                 "$name ho gaya."

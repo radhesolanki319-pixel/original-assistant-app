@@ -141,7 +141,12 @@ class OpenUrlTool(private val context: Context) : Tool {
     }
 }
 
-class OpenAppTool(private val context: Context) : Tool {
+class OpenAppTool(
+    private val context: Context,
+    // §385: darwaza band/chaabi badlav ke baad
+    // launch fire na ho (resolve dheema hai).
+    private val stillValid: () -> Boolean = { true }
+) : Tool {
     override val name = "open_app"
     override val description =
         "Phone par laga koi app naam se kholo, jaise WhatsApp, YouTube, Camera. " +
@@ -435,7 +440,19 @@ class OpenAppTool(private val context: Context) : Tool {
                 " (" + resolved.packageName +
                 ") — pehle se saamne tha."
         }
+        if (!stillValid()) {
+            return "Darwaza band ho gaya ya chaabi " +
+                "badal gayi, app nahi khola."
+        }
         val launchError = withContext(Dispatchers.Main) {
+            // Launch se thik pehle phir jaanch —
+            // resolve/Main kataar ke beech revoke
+            // ho gaya ho toh startActivity nahi.
+            if (!stillValid()) {
+                return@withContext "Darwaza band ho " +
+                    "gaya ya chaabi badal gayi, " +
+                    "app nahi khola."
+            }
             try {
                 val launch = if (resolved.component
                         .isNotBlank()

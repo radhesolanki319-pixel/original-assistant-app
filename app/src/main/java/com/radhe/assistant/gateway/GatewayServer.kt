@@ -190,12 +190,16 @@ object GatewayServer {
         }
         thread.isDaemon = true
         thread.name = "gateway-server"
+        // §385: saunpna + start ek hi taale me —
+        // beech me stop() aaye toh thread shuru hi
+        // nahi hoga (bind ki daud me purana thread
+        // naye ka bind gira deta tha).
         synchronized(this) {
             if (generation == startGeneration) {
                 serverThread = thread
+                thread.start()
             }
         }
-        thread.start()
         } catch (ignored: Throwable) {
             // Thread hi na uthe toh daawa kholo — warna
             // startClaimed hamesha true rehta aur rakhwala

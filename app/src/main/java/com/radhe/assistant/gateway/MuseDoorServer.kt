@@ -112,12 +112,21 @@ object MuseDoorServer {
 
     /** Settings ke hisaab se chalu/band rakho (idempotent). */
     fun refresh(context: Context) {
-        val enabled = try {
-            AssistantApp.from(context).settings.museDoorEnabled
-        } catch (ignored: Throwable) {
-            false
+        // §385: padhai + faisla ek hi taale me —
+        // pehle watchdog purana enabled=true padh
+        // kar atka rehta tha aur user ke band
+        // karne ke BAAD start() bula deta tha,
+        // darwaza Settings Off par bhi khul jata
+        // tha. start/stop ka daawa bhi yahi taala
+        // leta hai (reentrant), isliye kram pakka.
+        synchronized(this) {
+            val enabled = try {
+                AssistantApp.from(context).settings.museDoorEnabled
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (enabled) start(context) else stop()
         }
-        if (enabled) start(context) else stop()
     }
 
     fun start(context: Context) {
@@ -215,10 +224,18 @@ object MuseDoorServer {
             }
             thread.isDaemon = true
             thread.name = "muse-door"
+            // §385: thread saunpna + start ek hi
+            // taale me — beech me stop() aaye toh
+            // thread shuru hi nahi hoga (pehle woh
+            // bind ki daud me ghus kar naye start
+            // ka bind gira deta tha, darwaza agli
+            // rakhwala-cycle tak mara rehta tha).
             synchronized(this) {
-                if (gen == generation) serverThread = thread
+                if (gen == generation) {
+                    serverThread = thread
+                    thread.start()
+                }
             }
-            thread.start()
         } catch (ignored: Throwable) {
             synchronized(this) {
                 if (gen == generation) claimed = false
@@ -656,9 +673,11 @@ object MuseDoorServer {
                 path == "/muse/health") ->
                 200 to status(context).toString()
             method == "POST" && path == "/muse/music" ->
-                200 to music(context, body, deadlineMs).toString()
+                200 to music(
+                    context, body, deadlineMs, epoch
+                ).toString()
             method == "POST" && path == "/muse/open-app" ->
-                200 to openApp(context, body).toString()
+                200 to openApp(context, body, epoch).toString()
             method == "GET" && path == "/muse/notifications" ->
                 200 to notifications(context).toString()
             method == "GET" && path == "/muse/files" ->
@@ -669,7 +688,7 @@ object MuseDoorServer {
                 200 to message(context, body, remoteKey, epoch)
                     .toString()
             method == "POST" && path == "/muse/screen" ->
-                200 to screen(body).toString()
+                200 to screen(body, epoch).toString()
             else -> 404 to errorJson(
                 "Darwaza nahi mila: " +
                     "${PromptFence.strip(method)} " +
@@ -722,7 +741,8 @@ object MuseDoorServer {
     private fun music(
         context: Context,
         body: String,
-        deadlineMs: Long
+        deadlineMs: Long,
+        epoch: Long
     ): JSONObject {
         val action = try {
             JSONObject(body).optString("action").trim().lowercase()
@@ -739,7 +759,10 @@ object MuseDoorServer {
         // ka intezaar bhi usi me gina jayega.
         val tool = MusicControlTool(
             context,
-            SystemClock.elapsedRealtime() + budget
+            SystemClock.elapsedRealtime() + budget,
+            // §385: revoke beech me ho toh seedhi
+            // ka agla kadam fire nahi hoga.
+            stillValid = { epoch == doorEpoch }
         )
         val result = if (budget <= 0L) {
             "Samay khatam ho gaya, gaana wala kaam " +
@@ -786,7 +809,11 @@ object MuseDoorServer {
         return out
     }
 
-    private fun openApp(context: Context, body: String): JSONObject {
+    private fun openApp(
+        context: Context,
+        body: String,
+        epoch: Long
+    ): JSONObject {
         val json = try {
             JSONObject(body)
         } catch (ignored: Throwable) {
@@ -809,7 +836,10 @@ object MuseDoorServer {
         val result = try {
             runBlocking {
                 withTimeoutOrNull(15_000L) {
-                    OpenAppTool(context).run(
+                    OpenAppTool(
+                        context,
+                        stillValid = { epoch == doorEpoch }
+                    ).run(
                         JSONObject()
                             .put("name", name)
                             .put("package", pkg)
@@ -850,7 +880,8 @@ object MuseDoorServer {
      * nahi jata. Seva user ne Accessibility settings se
      * chalu na ki ho toh imaandar mana, jhootha ok nahi.
      */
-    private fun screen(body: String): JSONObject {
+    private fun screen(body: String, epoch: Long): JSONObject {
+        val stillValid = { epoch == doorEpoch }
         val json = try {
             JSONObject(body)
         } catch (ignored: Throwable) {
@@ -961,11 +992,17 @@ object MuseDoorServer {
                         )
                         "tap_text" -> screenResult(
                             action,
-                            service.tapByText(text, expectedPackage)
+                            service.tapByText(
+                                text, expectedPackage,
+                                stillValid = stillValid
+                            )
                         )
                         "tap_xy" -> {
                             val (tapped, tapReason) =
-                                service.tapAt(x, y, expectedPackage)
+                                service.tapAt(
+                                    x, y, expectedPackage,
+                                    stillValid = stillValid
+                                )
                             if (tapped) {
                                 JSONObject().put("ok", true)
                                     .put("action", action)
@@ -990,14 +1027,21 @@ object MuseDoorServer {
                             action,
                             service.typeText(
                                 text, append,
-                                expectedPackage
+                                expectedPackage,
+                                stillValid = stillValid
                             )
                         )
                         "scroll" -> screenResult(
-                            action, service.scrollScreen(forward, expectedPackage)
+                            action, service.scrollScreen(
+                                forward, expectedPackage,
+                                stillValid = stillValid
+                            )
                         )
                         else -> screenResult(
-                            action, service.globalAction(name, expectedPackage)
+                            action, service.globalAction(
+                                name, expectedPackage,
+                                stillValid = stillValid
+                            )
                         )
                     }
                 } ?: JSONObject().put("ok", false)

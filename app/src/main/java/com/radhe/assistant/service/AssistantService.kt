@@ -66,6 +66,13 @@ class AssistantService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** Zinda ho tabhi, lifecycle taale ke andar. */
+    private fun ifAlive(block: () -> Unit) {
+        synchronized(lifecycleLock) {
+            if (serviceAlive && !timedOut) block()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         var foreground = false
@@ -150,27 +157,28 @@ class AssistantService : Service() {
             // serviceAlive rokne ke liye bana tha. Samay
             // wale kaam (cron/feed/proactive) service ke
             // bina bhi sahi hain, woh aage chalte rahenge.
-            if (!serviceAlive) return@Thread
             try {
-                GatewayServer.start(this)
+                ifAlive { GatewayServer.start(this) }
             } catch (ignored: Throwable) {
             }
             // Muse darwaza sirf user ke chalu karne par.
-            if (serviceAlive) try {
-                MuseDoorServer.refresh(this)
-                MuseRelayClient.refresh(this)
+            try {
+                ifAlive {
+                    MuseDoorServer.refresh(this)
+                    MuseRelayClient.refresh(this)
+                }
             } catch (ignored: Throwable) {
             }
-            if (serviceAlive) try {
-                TelegramGateway.start(this)
+            try {
+                ifAlive { TelegramGateway.start(this) }
             } catch (ignored: Throwable) {
             }
-            if (serviceAlive) try {
-                DiscordGateway.start(this)
+            try {
+                ifAlive { DiscordGateway.start(this) }
             } catch (ignored: Throwable) {
             }
-            if (serviceAlive) try {
-                SlackGateway.start(this)
+            try {
+                ifAlive { SlackGateway.start(this) }
             } catch (ignored: Throwable) {
             }
             try {
@@ -191,15 +199,16 @@ class AssistantService : Service() {
                 ProactiveMessages.schedule(this)
             } catch (ignored: Throwable) {
             }
-            if (!serviceAlive) return@Thread
             try {
                 // Wake word default band hai; chalu+anumati ho
                 // tabhi sunna shuru hoga (main thread par).
                 // onCreate me mic-type fail hua ho toh
                 // yaha ek koshish aur — warna engine
                 // bina mic-type ke chalu ho jata tha.
-                ensureForegroundType()
-                WakeWordEngine.refresh(this)
+                ifAlive {
+                    ensureForegroundType()
+                    WakeWordEngine.refresh(this)
+                }
             } catch (ignored: Throwable) {
             }
         }.apply {
@@ -254,10 +263,19 @@ class AssistantService : Service() {
                     break
                 }
                 var allUp = true
+                // §385: har start lifecycle taale ke
+                // andar, peedhi-jaanch samet — band
+                // service ke peeche kuch phir zinda
+                // nahi hoga.
                 try {
-                    if (!GatewayServer.running) {
-                        allUp = false
-                        GatewayServer.start(appContext)
+                    synchronized(lifecycleLock) {
+                        if (watchdogAlive &&
+                            generation == watchdogGeneration &&
+                            !GatewayServer.running
+                        ) {
+                            allUp = false
+                            GatewayServer.start(appContext)
+                        }
                     }
                 } catch (ignored: Throwable) {
                     allUp = false
@@ -266,8 +284,14 @@ class AssistantService : Service() {
                 // chalu ho aur mar gaya ho toh phir uthao,
                 // band kiya ho toh band hi rakho.
                 try {
-                    MuseDoorServer.refresh(appContext)
-                    MuseRelayClient.refresh(appContext)
+                    synchronized(lifecycleLock) {
+                        if (watchdogAlive &&
+                            generation == watchdogGeneration
+                        ) {
+                            MuseDoorServer.refresh(appContext)
+                            MuseRelayClient.refresh(appContext)
+                        }
+                    }
                 } catch (ignored: Throwable) {
                 }
                 // Local darwaza lagatar band rahe (do baar
@@ -306,30 +330,24 @@ class AssistantService : Service() {
                     break
                 }
                 // Chat darwazon ka running haal bahar nahi
-                // dikhta; start() khud daawa jaanchta hai,
-                // isliye bina shart bulana surakshit hai.
+                // dikhta; start() khud daawa jaanchta hai.
+                // §385: sab lifecycle taale ke andar.
                 try {
-                    TelegramGateway.start(appContext)
-                } catch (ignored: Throwable) {
-                }
-                if (watchdogAlive &&
-                    generation == watchdogGeneration
-                ) try {
-                    DiscordGateway.start(appContext)
-                } catch (ignored: Throwable) {
-                }
-                if (watchdogAlive &&
-                    generation == watchdogGeneration
-                ) try {
-                    SlackGateway.start(appContext)
-                } catch (ignored: Throwable) {
-                }
-                // WhatsApp ka polling chakkar nahi hai; outbox
-                // me bacha jawab rakhwala hi phir bhejwayega.
-                if (watchdogAlive &&
-                    generation == watchdogGeneration
-                ) try {
-                    WhatsAppGateway.flushOutboxAsync(appContext)
+                    synchronized(lifecycleLock) {
+                        if (watchdogAlive &&
+                            generation == watchdogGeneration
+                        ) {
+                            TelegramGateway.start(appContext)
+                            DiscordGateway.start(appContext)
+                            SlackGateway.start(appContext)
+                            // WhatsApp ka polling chakkar
+                            // nahi hai; outbox me bacha
+                            // jawab rakhwala hi phir
+                            // bhejwayega.
+                            WhatsAppGateway
+                                .flushOutboxAsync(appContext)
+                        }
+                    }
                 } catch (ignored: Throwable) {
                 }
                 // Wake word bhi rakhwale ke paas: anumati
@@ -338,18 +356,24 @@ class AssistantService : Service() {
                 // use jaga dega. Pehle band-pada wake app
                 // dobara khulne tak mara rehta tha. Band
                 // service ke peeche mic kabhi nahi khulega.
-                if (watchdogAlive &&
-                    generation == watchdogGeneration
-                ) try {
-                    // Mic anumati baad me mili ho toh
-                    // foreground type bhi yahi taaza ho —
-                    // pehle sirf onStartCommand type
-                    // badalta tha, rakhwala engine chalu
-                    // kar deta tha par type dataSync hi
-                    // rehta tha aur peeche mic band rehta
-                    // tha (galat wajah: "anumati nahi").
-                    ensureForegroundType()
-                    WakeWordEngine.refresh(appContext)
+                try {
+                    synchronized(lifecycleLock) {
+                        if (watchdogAlive &&
+                            generation == watchdogGeneration
+                        ) {
+                            // Mic anumati baad me mili ho
+                            // toh foreground type bhi yahi
+                            // taaza ho — pehle sirf
+                            // onStartCommand type badalta
+                            // tha, rakhwala engine chalu
+                            // kar deta tha par type
+                            // dataSync hi rehta tha aur
+                            // peeche mic band rehta tha
+                            // (galat wajah: "anumati nahi").
+                            ensureForegroundType()
+                            WakeWordEngine.refresh(appContext)
+                        }
+                    }
                 } catch (ignored: Throwable) {
                 }
                 waitMs = if (allUp) {
@@ -422,18 +446,25 @@ class AssistantService : Service() {
     }
 
     override fun onDestroy() {
-        serviceAlive = false
-        running = false
-        synchronized(this) {
-            watchdogAlive = false
-            watchdogGeneration++
-        }
-        stopGateways()
-        // Mic foreground seva gayi toh sunna bhi band —
-        // pehle engine bina mic-seva ke chalta rehta tha.
-        try {
-            WakeWordEngine.stop()
-        } catch (ignored: Throwable) {
+        // §385: band-karna lifecycle taale me —
+        // peeche wala start ya toh isse pehle ho
+        // chuka hoga (yeh use band karega) ya
+        // iske baad jaanch par ruk jayega.
+        synchronized(lifecycleLock) {
+            serviceAlive = false
+            running = false
+            synchronized(this) {
+                watchdogAlive = false
+                watchdogGeneration++
+            }
+            stopGateways()
+            // Mic foreground seva gayi toh sunna bhi
+            // band — pehle engine bina mic-seva ke
+            // chalta rehta tha.
+            try {
+                WakeWordEngine.stop()
+            } catch (ignored: Throwable) {
+            }
         }
         super.onDestroy()
     }
@@ -466,27 +497,34 @@ class AssistantService : Service() {
         // banega. running=false isliye bhi zaroori
         // hai ki Jenna khulte hi onResume service
         // taaze instance par phir utha de.
-        timedOut = true
-        serviceAlive = false
-        running = false
-        lastStartFailure = "timeout"
-        synchronized(this) {
-            watchdogAlive = false
-            watchdogGeneration++
-        }
-        // Darwaze asal me band: local gateway ka socket
-        // band, chat darwazon ki poll cancel — band
-        // service ke peeche naya kaam nahi uthega. Chalta
-        // turn nahi katega. Yeh sab seema-band/non-blocking
-        // hai, isliye kuch-second wali seema me atakta nahi.
-        stopGateways()
-        // Mic sunna band — foreground seva ja rahi
-        // hai, peeche mic khula nahi rehna chahiye.
-        // onDestroy me bhi hai; dohra band surakshit
-        // hai aur destroy tak ka intezaar nahi.
-        try {
-            WakeWordEngine.stop()
-        } catch (ignored: Throwable) {
+        // §385: lifecycle taale me (onDestroy wala
+        // hi niyam) — rakhwala band ke baad kuch
+        // phir zinda nahi karega, warna samay-seema
+        // ka maksad hi bekaar tha.
+        synchronized(lifecycleLock) {
+            timedOut = true
+            serviceAlive = false
+            running = false
+            lastStartFailure = "timeout"
+            synchronized(this) {
+                watchdogAlive = false
+                watchdogGeneration++
+            }
+            // Darwaze asal me band: local gateway ka
+            // socket band, chat darwazon ki poll
+            // cancel — band service ke peeche naya
+            // kaam nahi uthega. Chalta turn nahi
+            // katega. Yeh sab seema-band hai, isliye
+            // kuch-second wali seema me atakta nahi.
+            stopGateways()
+            // Mic sunna band — foreground seva ja
+            // rahi hai, peeche mic khula nahi rehna
+            // chahiye. onDestroy me bhi hai; dohra
+            // band surakshit hai.
+            try {
+                WakeWordEngine.stop()
+            } catch (ignored: Throwable) {
+            }
         }
         // Dono alag jaal me — ek gire toh dusra phir
         // bhi chale, service latki na rahe.
@@ -579,11 +617,10 @@ class AssistantService : Service() {
         // chalu hua ho toh Android 14 peeche mic band kar
         // sakta tha) aur wake engine jaga do.
         try {
-            ensureForegroundType()
-        } catch (ignored: Throwable) {
-        }
-        try {
-            WakeWordEngine.refresh(this)
+            ifAlive {
+                ensureForegroundType()
+                WakeWordEngine.refresh(this)
+            }
         } catch (ignored: Throwable) {
         }
         return START_STICKY
@@ -658,6 +695,19 @@ class AssistantService : Service() {
     }
 
     companion object {
+        // §385: service ke jeevan ka ek hi taala.
+        // Peeche wale thread (onCreate/rakhwala)
+        // jaanch karke start bulate the aur beech
+        // me onDestroy/onTimeout sab band kar deta
+        // tha — fir start band service ke peeche
+        // darwaze phir zinda kar deta tha, band
+        // karne wala koi nahi (rakhwala bhi mar
+        // chuka). Ab jaanch+start aur band-karna
+        // ek hi taale me hain: ya start band se
+        // pehle hoga (band use band karega) ya
+        // band ke baad jaanch fail hogi.
+        private val lifecycleLock = Any()
+
         // Service asal me chal rahi hai kya — screen
         // saamne aane par dobara koshish isi se tay hoti
         // hai, jhootha 'chal raha hai' kahin nahi dikhta.

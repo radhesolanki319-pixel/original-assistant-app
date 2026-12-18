@@ -148,12 +148,17 @@ object MuseRelayClient {
 
     /** Settings ke hisaab se chalu/band rakho (idempotent). */
     fun refresh(context: Context) {
-        val enabled = try {
-            AssistantApp.from(context).settings.museDoorEnabled
-        } catch (ignored: Throwable) {
-            false
+        // §385: padhai + faisla ek hi taale me
+        // (MuseDoorServer.refresh wala hi jaal —
+        // purani padhai par band ke baad start).
+        synchronized(this) {
+            val enabled = try {
+                AssistantApp.from(context).settings.museDoorEnabled
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (enabled) start(context) else stop()
         }
-        if (enabled) start(context) else stop()
     }
 
     fun start(context: Context) {
@@ -191,9 +196,16 @@ object MuseRelayClient {
                             )
                         }
                         val request = poll(base, token)
-                        connected = true
-                        lastPollOkMs = System.currentTimeMillis()
-                        lastErrorWord = ""
+                        // §385: band ke baad lauta purana
+                        // poll connected=true na lagaye —
+                        // status jhootha "judi hai" bolta
+                        // tha jabki relay band thi.
+                        if (gen == generation) {
+                            connected = true
+                            lastPollOkMs =
+                                System.currentTimeMillis()
+                            lastErrorWord = ""
+                        }
                         backoffMs = 2_000L
                         if (request != null && gen == generation &&
                             answerSlots.tryAcquire()
@@ -252,10 +264,15 @@ object MuseRelayClient {
         }
         t.isDaemon = true
         t.name = "muse-relay"
+        // §385: saunpna + start ek hi taale me —
+        // beech me stop() aaye toh purana poll
+        // thread shuru hi nahi hoga.
         synchronized(this) {
-            if (gen == generation) thread = t
+            if (gen == generation) {
+                thread = t
+                t.start()
+            }
         }
-        t.start()
     }
 
     fun stop() {
@@ -287,8 +304,10 @@ object MuseRelayClient {
         pendingPairCode = null
         pendingPairToken = null
         pendingPairAtMs = 0L
-        // Poll apne timeout (40s) par khud niklega aur
-        // generation badla dekh kar band ho jayega.
+        // Poll apne timeout (90s readTimeout) par
+        // khud niklega aur generation badla dekh
+        // kar band ho jayega; jawab gen-jaanch se
+        // purani chaabi par kabhi nahi jayega.
     }
 
     /**
@@ -690,6 +709,14 @@ object MuseRelayClient {
                     val token = if (reuse) {
                         pendingToken!!
                     } else {
+                        // §385: revoke rotate se PEHLE —
+                        // chalta kaam purani chaabi par
+                        // nayi chaabi banne ke baad bhi
+                        // pura na ho.
+                        try {
+                            MuseDoorServer.revokeInFlight()
+                        } catch (ignored: Throwable) {
+                        }
                         // Pairing par chaabi nayi banti
                         // hai — purani (screenshot/chat me
                         // gayi ho toh woh bhi) turant
@@ -699,10 +726,6 @@ object MuseRelayClient {
                     }
                     if (token.isNotBlank()) {
                         if (!reuse) {
-                            try {
-                                MuseDoorServer.revokeInFlight()
-                            } catch (ignored: Throwable) {
-                            }
                             stop()
                             refresh(appContext)
                         }

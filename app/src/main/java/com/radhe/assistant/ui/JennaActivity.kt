@@ -3982,6 +3982,15 @@ class JennaActivity : Activity() {
                     else "Darwaza chalu karo"
                 ) { _, _ ->
                     try {
+                        // §385: band karte samay revoke
+                        // setting badalne se PEHLE —
+                        // chalta kaam band darwaze ke
+                        // baad pura na ho.
+                        if (enabled) {
+                            com.radhe.assistant.gateway
+                                .MuseDoorServer
+                                .revokeInFlight()
+                        }
                         settings.museDoorEnabled = !enabled
                         com.radhe.assistant.gateway.MuseDoorServer
                             .refresh(this@JennaActivity)
@@ -4060,6 +4069,13 @@ class JennaActivity : Activity() {
                                         // bhi maro.
                                         val oldToken =
                                             settings.museToken()
+                                        // §385: purani chaabi ka
+                                        // chalta kaam rotate se
+                                        // PEHLE ruke.
+                                        com.radhe.assistant
+                                            .gateway
+                                            .MuseDoorServer
+                                            .revokeInFlight()
                                         val fresh = settings
                                             .rotateMuseToken()
                                         com.radhe.assistant
@@ -4069,12 +4085,6 @@ class JennaActivity : Activity() {
                                                 this@JennaActivity,
                                                 oldToken
                                             )
-                                        // Purani chaabi ka chalta
-                                        // kaam bhi turant ruke.
-                                        com.radhe.assistant
-                                            .gateway
-                                            .MuseDoorServer
-                                            .revokeInFlight()
                                         com.radhe.assistant
                                             .gateway
                                             .MuseRelayClient
