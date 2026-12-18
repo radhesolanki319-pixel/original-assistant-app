@@ -284,17 +284,35 @@ object SmartMemoryBackup {
                             == null
                         ) {
                             try {
+                                // Mirror pehle nahi
+                                // (§373): Drive ruk jaye
+                                // (restore-check/shrinkage)
+                                // toh Downloads ki achhi
+                                // copy khaali haalat se
+                                // kuchal jati thi.
+                                val msgCount =
+                                    countMessagesInDb(app)
                                 val zip =
-                                    buildDriveBackupZip(app)
+                                    buildDriveBackupZip(
+                                        app, mirror = false
+                                    )
                                 if (zip != null) {
+                                    val willUpload =
+                                        DriveSyncManager
+                                            .autoSyncWillUpload(
+                                                app, msgCount
+                                            )
                                     val synced =
                                         DriveSyncManager
                                             .syncBackupIfReady(
                                                 app, zip,
-                                                countMessagesInDb(
-                                                    app
-                                                )
+                                                msgCount
                                             )
+                                    if (synced && willUpload) {
+                                        mirrorLatestBackup(
+                                            app, zip
+                                        )
+                                    }
                                     // Drive nakami par
                                     // nishan aage nahi —
                                     // agli baar phir
@@ -379,13 +397,17 @@ object SmartMemoryBackup {
     // Drive backup zip banana
     // --------------------------------------------------
 
-    fun buildDriveBackupZip(context: Context): File? =
+    fun buildDriveBackupZip(
+        context: Context,
+        mirror: Boolean = true
+    ): File? =
         synchronized(sBuildLock) {
-            buildDriveBackupZipLocked(context)
+            buildDriveBackupZipLocked(context, mirror)
         }
 
     private fun buildDriveBackupZipLocked(
-        context: Context
+        context: Context,
+        mirror: Boolean = true
     ): File? {
         lastDriveBuildProblem = null
         lastDriveBuildWarning = null
@@ -589,14 +611,7 @@ object SmartMemoryBackup {
         } else {
             warnings.joinToString("; ")
         }
-        mirrorToDownloads(
-            context, "Jenna-Latest-Backup.zip",
-            "application/zip"
-        ) { out ->
-            target.inputStream().buffered().use { input ->
-                input.copyTo(out)
-            }
-        }
+        if (mirror) mirrorLatestBackup(context, target)
         target
         } catch (ignored: Throwable) {
             if (lastDriveBuildProblem == null) {
@@ -604,6 +619,22 @@ object SmartMemoryBackup {
                     "local backup zip nahi ban payi"
             }
             null
+        }
+    }
+
+    /** Downloads wali taaza copy — sirf pakki
+     *  haalat par (§373). */
+    internal fun mirrorLatestBackup(
+        context: Context,
+        zipFile: File
+    ) {
+        mirrorToDownloads(
+            context, "Jenna-Latest-Backup.zip",
+            "application/zip"
+        ) { out ->
+            zipFile.inputStream().buffered().use { input ->
+                input.copyTo(out)
+            }
         }
     }
 
@@ -1238,6 +1269,22 @@ object SmartMemoryBackup {
                     filesDirCanonical.path + File.separator
                 )
             ) {
+                stats.secretSkipped++
+                return
+            }
+            // Alias ke paar padhai nahi (§373):
+            // workspace/x.txt -> ../cron/jobs.json
+            // jaisa link filesDir ke ANDAR hi rehta
+            // tha, isliye masoom rel se cron/settings
+            // jaisi file zip me chali jati thi. Asal
+            // raasta wahi hona chahiye jo rel bolta
+            // hai — folder-alias bhi yahi rukta hai.
+            val walkCanonicalRel = canonical.path
+                .removePrefix(
+                    filesDirCanonical.path +
+                        File.separator
+                ).replace(File.separatorChar, '/')
+            if (walkCanonicalRel != rel) {
                 stats.secretSkipped++
                 return
             }
@@ -2257,14 +2304,14 @@ object SmartMemoryBackup {
                     500
                 }
                 array != null && array.size <= cap &&
-                    (array.isEmpty() || array.any {
+                    (array.isEmpty() || array.all {
                         field(it, "title").isNotBlank()
                     })
             }
             "learnings.json" -> {
                 val array = strictArray()
                 array != null && array.size <= 200 &&
-                    (array.isEmpty() || array.any {
+                    (array.isEmpty() || array.all {
                         field(it, "topic").isNotBlank() &&
                             field(it, "lesson").isNotBlank()
                     })
@@ -2272,7 +2319,7 @@ object SmartMemoryBackup {
             "jenna-todo.json" -> {
                 val array = orgArray()
                 array != null && (array.length() == 0 ||
-                    (0 until array.length()).any { i ->
+                    (0 until array.length()).all { i ->
                         array.optJSONObject(i)
                             ?.optString("text")
                             ?.isNotBlank() == true
@@ -2290,20 +2337,37 @@ object SmartMemoryBackup {
                 }
             }
             "cron/jobs.json" -> {
+                // Har element loader wali seema par
+                // (§373): pehle ek sahi id ke saath
+                // hadd-bada prompt bhi paar ho jata
+                // tha, loader poori suchi quarantine
+                // kar deta tha. Dohri id bhi rukegi.
                 val array = orgArray()
-                array != null && array.length() <= 200 &&
-                    (array.length() == 0 ||
-                    (0 until array.length()).any { i ->
-                        val id = array.optJSONObject(i)
-                            ?.opt("id")
-                        id is String && id.isNotBlank()
-                    })
+                if (array == null ||
+                    array.length() > 200
+                ) {
+                    false
+                } else {
+                    val ids = HashSet<String>()
+                    (0 until array.length()).all { i ->
+                        val o = array.optJSONObject(i)
+                        val id = o?.opt("id")
+                        o != null && id is String &&
+                            id.isNotBlank() &&
+                            id.length <= 64 &&
+                            o.optString("title")
+                                .length <= 120 &&
+                            o.optString("prompt")
+                                .length <= 4_000 &&
+                            ids.add(id)
+                    }
+                }
             }
             "mcp/servers.json" -> {
                 val array = strictArray()
                 array != null && array.size <= 8 &&
                     (array.isEmpty() ||
-                    array.any { element ->
+                    array.all { element ->
                         val url = field(element, "url").trim()
                         field(element, "name")
                             .isNotBlank() &&
@@ -3251,11 +3315,8 @@ object SmartMemoryBackup {
             true
         } else {
             val canonical =
-                File(filesDir, rel).canonicalFile
-            if (!canonical.path.startsWith(
-                    filesDir.path + File.separator
-                )
-            ) {
+                restoredTarget(filesDir, rel)
+            if (canonical == null) {
                 false
             } else if (canonical.isFile) {
                 val copy = File(rollbackDir, rel)
@@ -3303,11 +3364,8 @@ object SmartMemoryBackup {
                 // baad use phir kuchal deta tha.
                 val oneOk = withStoreLock(context, rel) {
                     val canonical =
-                        File(filesDir, rel).canonicalFile
-                    if (!canonical.path.startsWith(
-                            filesDir.path + File.separator
-                        )
-                    ) {
+                        restoredTarget(filesDir, rel)
+                    if (canonical == null) {
                         false
                     } else if (existed) {
                         // Atomic+fsync copy: seedha upar
@@ -3408,17 +3466,35 @@ object SmartMemoryBackup {
         return Pair(values, present)
     }
 
+    /** Restore ka asal nishana (§373): canonical
+     *  raasta rel se bilkul milna chahiye. Phone
+     *  par pada symlink (workspace/x.txt ->
+     *  ../cron/jobs.json) masoom entry ko asal
+     *  cron/settings file par likh deta tha —
+     *  anumati dabba, critical jaanch, sab rel
+     *  naam par the, alias teeno paar kar jata
+     *  tha. Na mile toh null, kuch nahi badlega. */
+    private fun restoredTarget(
+        filesDir: File,
+        rel: String
+    ): File? = try {
+        val base = filesDir.canonicalFile
+        val canonical = File(base, rel).canonicalFile
+        val canonicalRel = canonical.path
+            .removePrefix(base.path + File.separator)
+            .replace(File.separatorChar, '/')
+        if (canonicalRel == rel) canonical else null
+    } catch (ignored: Throwable) {
+        null
+    }
+
     private fun writeRestoredFile(
         filesDir: File,
         rel: String,
         bytes: ByteArray
     ): Boolean = try {
-        val canonical =
-            File(filesDir, rel).canonicalFile
-        if (!canonical.path.startsWith(
-                filesDir.path + File.separator
-            )
-        ) {
+        val canonical = restoredTarget(filesDir, rel)
+        if (canonical == null) {
             false
         } else {
             // AtomicWrite: tmp+fsync+rename. Pehle tmp

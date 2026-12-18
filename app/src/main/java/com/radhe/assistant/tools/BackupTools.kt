@@ -348,13 +348,45 @@ internal fun secretLikePath(relPath: String): Boolean =
  */
 internal fun hasSecretContent(file: File): Boolean {
     return try {
-        if (!file.isFile || file.length() > 4L * 1024 * 1024) {
-            return false
+        if (!file.isFile) return true
+        // §373: pehle 4 MB se badi ya ek bhi NUL
+        // wali file bina jaanch "surakshit" mani
+        // jati thi — 5 MB notes.txt ya NUL+key
+        // wali file seedha backup/Drive chali
+        // jati thi. Ab tukdo me jaanch hoti hai
+        // (8 KB overlap, taaki tukde ki seema par
+        // kata aakar bhi pakda jaye), ISO-8859-1
+        // se (byte-waise; NUL ASCII key ko nahi
+        // chhupata) aur NUL-hatayi copy se bhi
+        // (UTF-16 text). 64 MB se badi file jaanch
+        // ke bina surakshit nahi mani jayegi —
+        // chhutegi, ginati me dikhegi.
+        if (file.length() > 64L * 1024 * 1024) {
+            return true
         }
-        val bytes = file.readBytes()
-        if (bytes.any { it == 0.toByte() }) return false
-        val text = String(bytes, Charsets.UTF_8)
-        SecretGuard.scrub(text) != text
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            var tail = ""
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                val chunk = tail + String(
+                    buffer, 0, read,
+                    Charsets.ISO_8859_1
+                )
+                if (SecretGuard.scrub(chunk) != chunk) {
+                    return true
+                }
+                val noNul = chunk.replace("\u0000", "")
+                if (noNul.length != chunk.length &&
+                    SecretGuard.scrub(noNul) != noNul
+                ) {
+                    return true
+                }
+                tail = chunk.takeLast(8192)
+            }
+        }
+        false
     } catch (ignored: Throwable) {
         // Padhai hi fail ho toh file ko surakshit mat
         // maano — chhodna hi sahi hai.
@@ -513,14 +545,14 @@ private fun stagedItemUsable(item: String, fresh: File): Boolean =
                     500
                 }
                 array != null && array.size <= cap &&
-                    (array.isEmpty() || array.any {
+                    (array.isEmpty() || array.all {
                         strictField(it, "title").isNotBlank()
                     })
             }
             "learnings.json" -> {
                 val array = stagedStrictArray(fresh)
                 array != null && array.size <= 200 &&
-                    (array.isEmpty() || array.any {
+                    (array.isEmpty() || array.all {
                         strictField(it, "topic").isNotBlank() &&
                             strictField(it, "lesson").isNotBlank()
                     })
@@ -528,7 +560,7 @@ private fun stagedItemUsable(item: String, fresh: File): Boolean =
             "jenna-todo.json" -> {
                 val array = stagedOrgArray(fresh)
                 array != null && (array.length() == 0 ||
-                    (0 until array.length()).any { i ->
+                    (0 until array.length()).all { i ->
                         array.optJSONObject(i)
                             ?.optString("text")
                             ?.isNotBlank() == true
@@ -557,16 +589,29 @@ private fun stagedItemUsable(item: String, fresh: File): Boolean =
                     true
                 } else {
                     val array = stagedOrgArray(jobsFile)
-                    array != null &&
-                        array.length() <= 200 &&
-                        (array.length() == 0 ||
-                        (0 until array.length()).any { i ->
-                            // Store getString("id") leta hai —
-                            // ank wala id element gir jata hai.
-                            val id = array.optJSONObject(i)
-                                ?.opt("id")
-                            id is String && id.isNotBlank()
-                        })
+                    if (array == null ||
+                        array.length() > 200
+                    ) {
+                        false
+                    } else {
+                        // Har element loader wali seema
+                        // par + dohri id nahi (§373) —
+                        // Drive wali jaanch jaisa hi.
+                        val ids = HashSet<String>()
+                        (0 until array.length()).all { i ->
+                            val o =
+                                array.optJSONObject(i)
+                            val id = o?.opt("id")
+                            o != null && id is String &&
+                                id.isNotBlank() &&
+                                id.length <= 64 &&
+                                o.optString("title")
+                                    .length <= 120 &&
+                                o.optString("prompt")
+                                    .length <= 4_000 &&
+                                ids.add(id)
+                        }
+                    }
                 }
             }
             "mcp" -> {
@@ -577,7 +622,7 @@ private fun stagedItemUsable(item: String, fresh: File): Boolean =
                     val array = stagedStrictArray(serversFile)
                     array != null && array.size <= 8 &&
                         (array.isEmpty() ||
-                        array.any { element ->
+                        array.all { element ->
                             val url = strictField(element, "url")
                                 .trim()
                             strictField(element, "name")

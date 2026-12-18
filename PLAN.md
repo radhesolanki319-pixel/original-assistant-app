@@ -18848,3 +18848,56 @@ haalat se asal awaaz/gaane ka naam proof, sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi, LAN door faisla. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §373 Shrinkage/mirror/secret-scan/symlink/critical jaal (2026-12-18 shaam, 18:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta). §372 ke bina-compile badlav pehle compile
+jaanch (106 file, exit 0) karke commit hue (4cdbdd3).
+
+- **Auto-sync shrinkage:** chat saaf / purana restore /
+  adhura build ki chhoti zip bade cloud backup ko
+  chup-chaap kuchal deti thi. Ab auto raaste par
+  aadhe se chhoti zip (cloud 256KB+ ho toh) rukti
+  hai, restore-check lag jata hai; adhura build
+  (warning wala) auto chadhta hi nahi, status sach
+  bolta hai. Asal badi safai Backup Now ki haan se.
+- **Downloads mirror:** auto-snapshot Drive rukne par
+  bhi Downloads ki achhi copy khaali haalat se kuchal
+  deta tha. Ab mirror sirf tab jab auto-sync asal me
+  upload kare aur safal ho.
+- **Secret-scan bypass:** 4MB se badi ya ek NUL wali
+  file bina jaanch surakshit mani jati thi. Ab tukdo
+  me jaanch (8KB overlap, ISO-8859-1 + NUL-hatayi
+  copy UTF-16 ke liye), 64MB se badi file chhutegi
+  (fail-closed, ginati me dikhegi).
+- **Symlink alias:** workspace/x.txt -> ../cron/jobs.json
+  jaisa link backup me masoom rel se cron/settings
+  le jata tha aur restore me wahi asal file kuchal
+  deta tha (dabba/jaanch sab rel-naam par the). Ab
+  backup walk aur restore/rollback dono me canonical
+  raasta rel se bilkul milna lazmi.
+- **Critical-store har-element:** validator .any tha —
+  ek sahi element ke saath kharab baaki paar ho jate
+  the, loader chup-chaap girata/quarantine karta tha.
+  Ab dono copy (Drive + BackupTools) me .all, cron
+  me loader wali seema (id 64/title 120/prompt 4000)
+  + dohri id rok.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 0 error, sirf purani warnings;
+node --check relay/server.js pass. Local commit,
+push/APK nahi — §337–§373 agle ek-saath build me
+jayenge, v187 proof pehle.
+Bache jaal: account-switch beech-restore apply
+window (busy-guard UI + shouldContinue), duplicate
+trash freshness, enrich dohra-entry + enrich content
+scan/lock, local zip rename-fail copy, Muse door LAN
+HTTP chaabi (user faisla), web_fetch peeche exfil
+(UX faisla), FLAG_SECURE (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, sticker/
+screen proof, Jenna brain key/Google login, nayi
+chaabi, LAN door faisla. 'Sab chalta hai' proof se
+pehle nahi.

@@ -1385,6 +1385,29 @@ object DriveSyncManager {
      * status khada rehta tha aur nishan badh jane se
      * retry 30 minute tal jata tha.
      */
+    /** Auto raasta asal me upload karega ya nahi —
+     *  Downloads mirror isi par band hai (§373):
+     *  restore-check / connect-na-ho haalat me
+     *  khaali local haalat achhi mirror copy ko
+     *  kuchal deti thi, jabki Drive sahi rukta tha. */
+    fun autoSyncWillUpload(
+        context: Context,
+        messageCount: Int
+    ): Boolean {
+        return try {
+            val store = prefs(context)
+            prefString(store, KEY_ACCOUNT_EMAIL)
+                .isNotBlank() &&
+                messageCount > 0 &&
+                !prefRestoreCheck(store) &&
+                SmartMemoryBackup
+                    .lastDriveBuildWarning
+                    .isNullOrBlank()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     fun syncBackupIfReady(
         context: Context,
         zipFile: File,
@@ -1402,6 +1425,29 @@ object DriveSyncManager {
                 // auto-sync use kuchal nahi dega.
                 return true
             }
+            // Adhura build (chat kata / file chhuti)
+            // auto nahi chadhega (§373) — poori cloud
+            // copy adhuri se kuchal jati thi aur auto
+            // raaste par chetaavni dikhti bhi nahi thi.
+            // Manual Backup Now haan ke saath chadhega.
+            // Enrich raaste par warning lagti hi nahi,
+            // waha shrinkage jaal kaam karega.
+            val buildWarning =
+                SmartMemoryBackup.lastDriveBuildWarning
+            if (!buildWarning.isNullOrBlank()) {
+                try {
+                    store.edit().putString(
+                        KEY_LAST_STATUS,
+                        "Auto Drive backup roka: " +
+                            "local backup adhura bana (" +
+                            buildWarning + "). Backup " +
+                            "Now dabakar haan karo toh " +
+                            "chadh jayega."
+                    ).commit()
+                } catch (ignored: Throwable) {
+                }
+                return true
+            }
             val generation = sAccountGeneration.get()
             val syncOp = beginSync()
             if (syncOp == 0L) return true
@@ -1417,7 +1463,8 @@ object DriveSyncManager {
             }
             try {
                 uploadOrUpdateSingleFile(
-                    context, email, zipFile, generation
+                    context, email, zipFile, generation,
+                    shrinkageGuard = true
                 )
                 return true
             } catch (consent: ConsentNeededException) {
@@ -1463,7 +1510,11 @@ object DriveSyncManager {
         email: String,
         zipFile: File,
         generation: Long,
-        forceOverwriteNewer: Boolean = false
+        forceOverwriteNewer: Boolean = false,
+        // Sirf auto-sync par true: chhoti local
+        // haalat bade cloud backup ko bina user
+        // ki haan ke nahi kuchlegi (§373).
+        shrinkageGuard: Boolean = false
     ) {
         checkDeadline()
         requireAccountCurrent(context, email, generation)
@@ -1483,7 +1534,8 @@ object DriveSyncManager {
         try {
             trashFailed = uploadWithToken(
                 context, email, generation, token,
-                zipFile, forceOverwriteNewer
+                zipFile, forceOverwriteNewer,
+                shrinkageGuard
             )
         } catch (auth: HttpAuthException) {
             // Token purana pad gaya — system ko bhoolne
@@ -1500,7 +1552,8 @@ object DriveSyncManager {
             checkDeadline()
             trashFailed = uploadWithToken(
                 context, email, generation, token,
-                zipFile, forceOverwriteNewer
+                zipFile, forceOverwriteNewer,
+                shrinkageGuard
             )
         }
         requireAccountCurrent(context, email, generation)
@@ -1513,7 +1566,8 @@ object DriveSyncManager {
         generation: Long,
         token: String,
         zipFile: File,
-        forceOverwriteNewer: Boolean = false
+        forceOverwriteNewer: Boolean = false,
+        shrinkageGuard: Boolean = false
     ): Int {
         val store = prefs(context)
         // Har upload se pehle usi naam ki saari
@@ -1566,6 +1620,31 @@ object DriveSyncManager {
                     "Restore dabao; sach me is phone " +
                     "ki backup rakhni hai toh Backup " +
                     "Now phir dabakar haan karo."
+            )
+        }
+        // Shrinkage jaal (§373): chat saaf / purana
+        // restore / adhura build — auto-sync ki
+        // chhoti zip bade cloud backup ko chup-chaap
+        // kuchal deti thi (nayi-cloud jaal apni hi
+        // upload par nahi lagta). Aadhe se bhi chhoti
+        // zip auto nahi chadhegi; restore-check lag
+        // jayega taaki user Restore ya Backup Now
+        // par haan karke faisla kare. Asal badi
+        // safai Backup Now ki haan se chalegi.
+        if (shrinkageGuard && chosen != null &&
+            chosen.sizeBytes > 256L * 1024 &&
+            zipFile.length() * 2 < chosen.sizeBytes
+        ) {
+            store.edit()
+                .putBoolean(KEY_NEEDS_RESTORE_CHECK, true)
+                .commit()
+            throw IllegalStateException(
+                "Local backup cloud wale se bahut " +
+                    "chhota hai — auto-sync rok diya, " +
+                    "taaki purani backup na mite. " +
+                    "Restore dabao, ya sach me yahi " +
+                    "chhoti haalat rakhni hai toh " +
+                    "Backup Now par haan karo."
             )
         }
         requireAccountCurrent(context, email, generation)
