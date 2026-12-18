@@ -519,6 +519,108 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// --- Apna Termux tunnel (Pinggy jaisa, khud ka) ---
+// Phone Termux bahar se jud kar idle connection rakhta hai
+// (GET /termux/connect upgrade), Muse /termux/ssh upgrade
+// se aati hai, relay dono ko jod deta hai. Andar SSH chalta
+// hai, chaabi-auth SSH ka apna hai. Token ka sirf hash
+// kamra chunta hai, token log nahi hota.
+const termuxRooms = new Map();
+function termuxRoom(token) {
+  const h = crypto.createHash("sha256").update(token).digest("hex");
+  let r = termuxRooms.get(h);
+  if (!r) {
+    if (termuxRooms.size >= 64) return null;
+    r = { idle: [], waiting: [] };
+    termuxRooms.set(h, r);
+  }
+  r.hash = h;
+  return r;
+}
+function termuxCleanup(room) {
+  if (!room.idle.length && !room.waiting.length)
+    termuxRooms.delete(room.hash);
+}
+server.on("upgrade", (req, socket, head) => {
+  try {
+    const url = new URL(req.url, "http://relay");
+    const auth = String(req.headers.authorization || "");
+    const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+    if (token.length < 32 ||
+        (url.pathname !== "/termux/connect" &&
+         url.pathname !== "/termux/ssh")) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return socket.destroy();
+    }
+    const room = termuxRoom(token);
+    if (!room) return socket.destroy();
+    socket.setKeepAlive(true, 30000);
+    socket.setNoDelay(true);
+    const accept = () => socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\n" +
+      "Upgrade: kiwi-tunnel\r\nConnection: Upgrade\r\n\r\n");
+    const pair = (a, b) => {
+      a.pipe(b); b.pipe(a);
+      const kill = () => { a.destroy(); b.destroy(); };
+      a.on("error", kill); b.on("error", kill);
+      a.on("close", () => b.destroy());
+      b.on("close", () => a.destroy());
+    };
+    if (url.pathname === "/termux/connect") {
+      if (room.idle.length >= 8) return socket.destroy();
+      accept();
+      const w = room.waiting.shift();
+      if (w) { clearTimeout(w.timer); pair(socket, w.socket); }
+      else {
+        room.idle.push(socket);
+        const drop = () => {
+          const i = room.idle.indexOf(socket);
+          if (i >= 0) room.idle.splice(i, 1);
+          termuxCleanup(room);
+        };
+        socket.on("close", drop); socket.on("error", drop);
+      }
+    } else {
+      // Muse side: idle phone connection lo, na ho toh
+      // 25s intezaar (phone dobara judta rehta hai).
+      const idle = room.idle.shift();
+      if (idle) { accept(); pair(socket, idle); }
+      else {
+        const entry = { socket, timer: null };
+        entry.timer = setTimeout(() => {
+          const i = room.waiting.indexOf(entry);
+          if (i >= 0) room.waiting.splice(i, 1);
+          socket.write("HTTP/1.1 503 No Phone\r\n\r\n");
+          socket.destroy(); termuxCleanup(room);
+        }, 25000);
+        room.waiting.push(entry);
+        socket.on("close", () => {
+          const i = room.waiting.indexOf(entry);
+          if (i >= 0) { room.waiting.splice(i, 1); clearTimeout(entry.timer); }
+          termuxCleanup(room);
+        });
+        // accept tabhi jab jodi bane; tab tak Muse
+        // ProxyCommand intezaar karega.
+        const origPair = pair;
+        entry.accept = accept;
+      }
+      // waiting wale ko accept bhejna pair se pehle:
+      // (connect side pair karta hai, isliye yahan
+      // accept ko socket par nishan lagao)
+      if (!idle) {
+        const e = room.waiting[room.waiting.length - 1];
+        const s2 = e.socket;
+        const oldWrite = s2.write.bind(s2);
+        let sent = false;
+        s2.write = (d, ...rest) => {
+          if (!sent) { sent = true; accept(); }
+          return oldWrite(d, ...rest);
+        };
+      }
+    }
+  } catch (e) { socket.destroy(); }
+});
+
 server.listen(PORT, () => {
   console.log("jenna-relay sun raha hai, port " + PORT);
 });
