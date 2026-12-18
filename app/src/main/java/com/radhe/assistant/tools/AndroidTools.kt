@@ -117,6 +117,47 @@ class OpenUrlTool(private val context: Context) : Tool {
         }
     }
 
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval {
+        val detail = approvalSummary(argsJson)
+        val url = ToolArgs.string(
+            ToolArgs.parse(argsJson), "url"
+        ).trim()
+        val parsed = UrlGuard.parseHttp(url)
+        if (url.length > 2048 || parsed == null ||
+            UrlGuard.isObfuscatedNumericHost(
+                parsed.host.orEmpty()
+            )
+        ) {
+            return PreparedApproval(dialogDetail = detail)
+        }
+        val host = parsed.host.orEmpty()
+        // §388: browser_open wala DNS-rebinding jaal
+        // yaha bhi — public-dikhne wala naam ghar ke
+        // pate par resolve ho toh dabbe me LOCAL
+        // chetaavni aati hi nahi thi aur bahari
+        // browser router/local seva ko GET bhej
+        // deta tha. Local chahiye toh seedha local
+        // pata do, dabbe me saaf dikhega.
+        val rebinding =
+            !UrlGuard.isLiteralPrivateHost(host) &&
+                withContext(Dispatchers.IO) {
+                    UrlGuard.resolvesToPrivate(host)
+                }
+        return if (rebinding) {
+            PreparedApproval(
+                dialogDetail = detail,
+                abortResult = "NAHI: yeh naam phone ke " +
+                    "andar/ghar ke network ke pate par " +
+                    "jata hai, isliye nahi khola. Local " +
+                    "page chahiye toh seedha local pata do."
+            )
+        } else {
+            PreparedApproval(dialogDetail = detail)
+        }
+    }
+
     override suspend fun run(argsJson: String): String = withContext(Dispatchers.Main) {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
         // Host lazmi, userinfo wala jaal mana, seema-band —

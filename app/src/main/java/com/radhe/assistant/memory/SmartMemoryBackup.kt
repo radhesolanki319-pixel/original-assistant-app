@@ -3456,6 +3456,16 @@ object SmartMemoryBackup {
                                 "sessions_full_backup.json" &&
                                 hasSecretBytes(bytes)
                             ) {
+                                // §388: skip bhi pehli-
+                                // entry-jeet hai. Warna
+                                // dohri entry (jo describe/
+                                // jaanch me kabhi aayi hi
+                                // nahi) dusri copy se lag
+                                // jati thi — user ne jis
+                                // cron job ko haan bola,
+                                // uski jagah ajnabi job
+                                // chal padta tha.
+                                written.add(rel)
                                 entry = zip.nextEntry
                                 continue
                             }
@@ -3465,6 +3475,23 @@ object SmartMemoryBackup {
                             // asal badlav doosri entry
                             // kuchal deti thi.
                             if (rel !in written) {
+                                // §388 raksha-dusri-parat:
+                                // jo entry asal me lagegi,
+                                // critical store ki jaanch
+                                // apply par bhi — describe
+                                // aur apply ke beech zip
+                                // badal jaye toh bhi kharab/
+                                // hadd-badi file nahi lagegi.
+                                if (rel in
+                                    CRITICAL_STORE_RELS &&
+                                    !storeBytesUsable(rel, bytes)
+                                ) {
+                                    throw IllegalStateException(
+                                        "backup ki " + rel +
+                                            " file kharab hai — " +
+                                            "restore roka gaya"
+                                    )
+                                }
                                 // Snapshot + likhai ek hi
                                 // store-taale me, warna
                                 // beech wala badlav ya toh

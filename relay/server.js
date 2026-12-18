@@ -793,19 +793,37 @@ function termuxRoom(token) {
     // Khaali kamre pehle saaf — bhara hona asal
     // judai se ho, mari khaali entryon se nahi.
     for (const [k, v] of termuxRooms) {
-      if (!v.idle.length && !v.waiting.length) {
+      if (!v.idle.length && !v.waiting.length && !v.paired) {
         termuxRooms.delete(k);
       }
     }
     if (termuxRooms.size >= 64) return null;
-    r = { idle: [], waiting: [], hash: h };
+    r = { idle: [], waiting: [], paired: 0, hash: h };
     termuxRooms.set(h, r);
   }
   return r;
 }
 function termuxCleanup(room) {
-  if (!room.idle.length && !room.waiting.length)
+  // Identity jaanch (§388): purane kamre ka stale
+  // closure naye kamre ko (wahi hash) na mita de —
+  // warna phone orphan idle baitha rehta tha aur
+  // ssh ko "No Phone" milta tha. Paired socket wala
+  // kamra bhi zinda hai, khaali nahi.
+  if (!room.idle.length && !room.waiting.length &&
+      !room.paired && termuxRooms.get(room.hash) === room)
     termuxRooms.delete(room.hash);
+}
+// Paired socket ginati (§388): pair hote hi socket
+// idle/waiting suchi se nikal jata tha, isliye per-IP
+// cap pair loop se bypass ho jata tha — hazaaron
+// latke pair FD khatam kar sakte the. Ab paired bhi
+// gin-te hain: per-IP 16 socket (8 pair), kul 128.
+const termuxPaired = new Set();
+function termuxPairedIpCount(ip) {
+  let n = 0;
+  for (const s of termuxPaired)
+    if (s._termuxIp === ip) n++;
+  return n;
 }
 // Per-IP seema (§384): upgrade par token ki asal
 // jaanch nahi hoti (kamra hash se banta hai), isliye
@@ -833,18 +851,57 @@ function termuxIpCount(ip, kind) {
 // baar concat. Asal SSH frame 64KB tak ke hain;
 // seema 256KB.
 function wsDecode(socket, onData, onClose) {
-  let chunks = [], total = 0;
+  // Offset wala khapat (§388): pehle har frame ke
+  // baad bacha hissa copy hota tha — ek chunk me
+  // 32768 khaali frame quadratic CPU khate the.
+  // Ab sirf frame ke byte niklalte hain, bacha
+  // hissa jagah par rehta hai.
+  let chunks = [], total = 0, firstOff = 0;
+  const peek = (n) => {
+    const head = Buffer.alloc(Math.min(total, n));
+    let filled = 0, skip = firstOff;
+    for (const c of chunks) {
+      const take = Math.min(c.length - skip,
+        head.length - filled);
+      c.copy(head, filled, skip, skip + take);
+      filled += take; skip = 0;
+      if (filled >= head.length) break;
+    }
+    return head;
+  };
+  const takeBytes = (start, len) => {
+    // start = unconsumed stream me jagah.
+    let pos = firstOff + start, left = len, idx = 0;
+    while (idx < chunks.length &&
+           pos >= chunks[idx].length) {
+      pos -= chunks[idx].length; idx++;
+    }
+    if (idx < chunks.length &&
+        pos + len <= chunks[idx].length)
+      return chunks[idx].subarray(pos, pos + len);
+    const out = Buffer.alloc(len);
+    let filled = 0;
+    while (left > 0 && idx < chunks.length) {
+      const take = Math.min(left,
+        chunks[idx].length - pos);
+      chunks[idx].copy(out, filled, pos, pos + take);
+      filled += take; left -= take; pos = 0; idx++;
+    }
+    return out;
+  };
+  const consume = (n) => {
+    total -= n; firstOff += n;
+    while (chunks.length &&
+           firstOff >= chunks[0].length) {
+      firstOff -= chunks[0].length;
+      chunks.shift();
+    }
+    if (!chunks.length) { total = 0; firstOff = 0; }
+  };
   socket.on("data", (chunk) => {
     chunks.push(chunk); total += chunk.length;
     while (total >= 2) {
-      // Header ke pehle 10 byte bina poora jode.
-      const head = Buffer.alloc(Math.min(total, 10));
-      let filled = 0;
-      for (const c of chunks) {
-        const take = Math.min(c.length, head.length - filled);
-        c.copy(head, filled, 0, take); filled += take;
-        if (filled >= head.length) break;
-      }
+      const head = peek(10);
       const op = head[0] & 0x0f;
       const masked = (head[1] & 0x80) !== 0;
       let len = head[1] & 0x7f, off = 2;
@@ -858,18 +915,14 @@ function wsDecode(socket, onData, onClose) {
       if (len > 262_144) return socket.destroy();
       const maskOff = off; if (masked) off += 4;
       if (total < off + len) return;
-      const buf = chunks.length === 1
-        ? chunks[0] : Buffer.concat(chunks, total);
-      let payload = buf.subarray(off, off + len);
+      let payload = takeBytes(off, len);
       if (masked) {
-        const m = buf.subarray(maskOff, maskOff + 4);
+        const m = takeBytes(maskOff, 4);
         payload = Buffer.from(payload);
         for (let i = 0; i < payload.length; i++)
           payload[i] ^= m[i % 4];
       }
-      const rest = buf.subarray(off + len);
-      chunks = rest.length ? [Buffer.from(rest)] : [];
-      total = rest.length;
+      consume(off + len);
       if (op === 8) {
         socket.destroy(); return onClose && onClose();
       }
@@ -910,7 +963,9 @@ server.on("upgrade", (req, socket, head) => {
     // rukta, isliye cap sirf latke socket gin-ta hai.
     const kind = url.pathname === "/termux/connect"
       ? "idle" : "waiting";
-    if (termuxIpCount(ip, kind) >= 8) {
+    if (termuxIpCount(ip, kind) >= 8 ||
+        termuxPairedIpCount(ip) >= 16 ||
+        termuxPaired.size >= 128) {
       socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
     }
@@ -926,14 +981,60 @@ server.on("upgrade", (req, socket, head) => {
       "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
       "Sec-WebSocket-Accept: " + accept + "\r\n\r\n");
     const pair = (a, b) => {
-      wsDecode(a, (d) => { try { b.write(wsFrame(d)); } catch (e) {} },
-               () => b.destroy());
-      wsDecode(b, (d) => { try { a.write(wsFrame(d)); } catch (e) {} },
-               () => a.destroy());
+      // Sakht seema pair ke pal bhi (§388): idle se
+      // aaya socket upgrade-jaanch ke baad pair hota
+      // hai, ginati wahi pakki ho.
+      if (termuxPaired.size >= 126 ||
+          termuxPairedIpCount(a._termuxIp) >= 16 ||
+          termuxPairedIpCount(b._termuxIp) >= 16) {
+        a.destroy(); b.destroy();
+        termuxCleanup(room); return;
+      }
+      // Purane idle/waiting closure hatao — stale
+      // drop naye kamre ko mita sakta tha (§388).
+      for (const s of [a, b]) {
+        if (s._termuxDrop) {
+          s.removeListener("close", s._termuxDrop);
+          s.removeListener("error", s._termuxDrop);
+          if (s._termuxEndDrop)
+            s.removeListener("end", s._termuxEndDrop);
+          s._termuxDrop = null; s._termuxEndDrop = null;
+        }
+        if (s._clearIdle) s._clearIdle();
+      }
+      room.paired++;
+      termuxPaired.add(a); termuxPaired.add(b);
+      let counted = true;
+      const uncount = () => {
+        if (!counted) return; counted = false;
+        termuxPaired.delete(a); termuxPaired.delete(b);
+        room.paired--; termuxCleanup(room);
+      };
+      // Backpressure (§388): write ka natija ignore
+      // karne se na-padhne wale pair ke peeche Node
+      // aseemit buffer karta tha — bina chaabi OOM.
+      // Ab dst bhara ho toh src ruke, drain par chale;
+      // 4MB se zyada latka ho toh pair band.
+      const forward = (src, dst) => (d) => {
+        try {
+          if (dst.writableLength > 4_194_304) {
+            src.destroy(); dst.destroy(); return;
+          }
+          if (!dst.write(wsFrame(d))) {
+            src.pause();
+            dst.once("drain", () => {
+              try { src.resume(); } catch (e) {}
+            });
+          }
+        } catch (e) { src.destroy(); dst.destroy(); }
+      };
+      wsDecode(a, forward(a, b), () => b.destroy());
+      wsDecode(b, forward(b, a), () => a.destroy());
       const kill = () => { a.destroy(); b.destroy(); };
       a.on("error", kill); b.on("error", kill);
-      a.on("close", () => b.destroy());
-      b.on("close", () => a.destroy());
+      a.on("end", kill); b.on("end", kill);
+      a.on("close", () => { uncount(); b.destroy(); });
+      b.on("close", () => { uncount(); a.destroy(); });
     };
     if (url.pathname === "/termux/connect") {
       if (room.idle.length >= 8) return socket.destroy();
@@ -971,8 +1072,12 @@ server.on("upgrade", (req, socket, head) => {
         // tak nahi aata tha, mari idle entry per-IP
         // cap me gin-ti rehti thi aur asal phone
         // ka reconnect 429 khata tha.
+        socket._termuxDrop = drop;
+        socket._termuxEndDrop = () => {
+          drop(); socket.destroy();
+        };
         socket.on("close", drop); socket.on("error", drop);
-        socket.on("end", () => { drop(); socket.destroy(); });
+        socket.on("end", socket._termuxEndDrop);
       }
     } else {
       let idle = null;
@@ -1008,13 +1113,15 @@ server.on("upgrade", (req, socket, head) => {
           }
           termuxCleanup(room);
         };
+        socket._termuxDrop = dropWaiting;
+        socket._termuxEndDrop = () => {
+          dropWaiting(); socket.destroy();
+        };
         socket.on("close", dropWaiting);
         socket.on("error", dropWaiting);
         // Half-open mari entry 25s timer tak cap
         // me na gine (§384, idle wala hi jaal).
-        socket.on("end", () => {
-          dropWaiting(); socket.destroy();
-        });
+        socket.on("end", socket._termuxEndDrop);
       }
     }
   } catch (e) { socket.destroy(); }

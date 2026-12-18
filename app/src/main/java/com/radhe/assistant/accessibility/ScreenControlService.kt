@@ -440,7 +440,7 @@ class ScreenControlService : AccessibilityService() {
             // node par alag jaanch paar kar jata tha
             // aur model ank jod leta tha. Kataar
             // baad me ek saath mask hogi.
-            val digitOnlyLine = mutableListOf<Boolean>()
+            val digitOnlyLine = mutableListOf<Int>()
             var seen = 0
             // Kuch kata hai kya — kata ho toh jawab ke
             // ant me nishan lagega, warna aadhi screen
@@ -516,9 +516,17 @@ class ScreenControlService : AccessibilityService() {
                             label.take(160) + marks +
                             " (${bounds.centerX()},${bounds.centerY()})"
                     )
+                    // §388: 1-3 ank wale dabbe (2+2+2
+                    // aur 3+3 OTP roop bhi) — asal ank
+                    // ginati rakho, dabbe nahi.
                     digitOnlyLine.add(
-                        label.length in 1..2 &&
+                        if (label.length in 1..3 &&
                             label.all { it.isDigit() }
+                        ) {
+                            label.length
+                        } else {
+                            0
+                        }
                     )
                 }
                 for (i in 0 until node.childCount) {
@@ -544,11 +552,11 @@ class ScreenControlService : AccessibilityService() {
                 }
             }
             walk(root, 0)
-            // Lage hue 1-2 ank wale dabbo ki kataar
+            // Lage hue 1-3 ank wale dabbo ki kataar
             // (kul 4+ ank) ek hi OTP hai — poori
             // kataar mask karo, ank alag-alag
-            // model tak nahi jayenge. Akele 1-2 ank
-            // (ginti/badge) waisi hi dikhegi.
+            // model tak nahi jayenge. Akele chhote
+            // ank (ginti/badge) waise hi dikhenge.
             var runStart = -1
             var runDigits = 0
             fun maskRun(endExclusive: Int) {
@@ -562,14 +570,15 @@ class ScreenControlService : AccessibilityService() {
                 runDigits = 0
             }
             for (i in lines.indices) {
-                if (digitOnlyLine.getOrElse(i) { false }) {
+                val digits =
+                    digitOnlyLine.getOrElse(i) { 0 }
+                if (digits > 0) {
                     if (runStart < 0) runStart = i
-                    // Label 1-2 ank ka hai; line se
-                    // ank ginna coordinates bhi gin
-                    // lega, isliye kataar ki lambai
-                    // hi kam-se-kam ank hai (har
-                    // dabba kam se kam 1 ank).
-                    runDigits++
+                    // §388: pehle har dabba 1 gina
+                    // jata tha — 2+2+2 (kul 6 ank)
+                    // kataar 3 gin kar mask se bach
+                    // jati thi. Ab asal ank judte hain.
+                    runDigits += digits
                 } else {
                     maskRun(i)
                 }

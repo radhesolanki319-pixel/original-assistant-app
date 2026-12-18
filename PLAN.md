@@ -19663,3 +19663,70 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §388 Relay backpressure/paired cap/orphan, restore dohri-entry, OTP ank, open_url rebinding (2026-12-19 raat, 02:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Relay tunnel backpressure:** pair forwarding me
+  `write()` ka natija ignore hota tha — na-padhne
+  wale pair ke peeche Node aseemit buffer karta tha;
+  bina asal chaabi (khud ka token) OOM se poora relay
+  (door+pairing+tunnel) gir sakta tha. Ab dst bhara
+  ho toh src pause, drain par resume; 4MB se zyada
+  latka ho toh pair band.
+- **Paired cap:** pair hote hi socket idle/waiting
+  ginati se nikal jata tha, per-IP cap pair-loop se
+  bypass — hazaaron latke pair FD khatam kar sakte
+  the. Ab paired socket bhi gin-te hain: per-IP 16
+  (8 pair), kul 128, pair ke pal sakht jaanch bhi.
+- **Orphan kamra:** purane kamre ka stale drop closure
+  naye kamre (wahi hash) ko mita deta tha — phone
+  idle orphan, ssh ko "No Phone". Identity jaanch,
+  pair par purane listener hatao, paired wala kamra
+  khaali nahi gina jata.
+- **wsDecode chhote frame:** har frame ke baad bacha
+  hissa copy hota tha (32768 khaali frame = quadratic
+  CPU). Ab offset khapat, sirf frame byte niklalte
+  hain.
+- **Smart restore dohri entry:** pehli cron/jobs.json
+  secret-skip ho toh dusri (kabhi describe/jaanch
+  nahi hui) copy lag jati thi — user ne jis job ko
+  haan bola uski jagah ajnabi job chal padta tha.
+  Skip bhi pehli-entry-jeet; jo entry asal me lagegi
+  us par critical-store jaanch apply par bhi.
+- **OTP ank ginati:** split-box mask dabbe ginata
+  tha, ank nahi — 2+2+2 aur 3+3 OTP model tak leak.
+  Ab 1-3 ank wale dabbe, kul asal ank 4+ par mask.
+- **open_url DNS rebinding:** browser_open wala
+  jaal yaha nahi tha — public-dikhne wala naam
+  ghar ke pate par resolve hokar bina LOCAL
+  chetaavni bahari browser me khulta tha. Ab wahi
+  prepareApproval rok.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1321 class, sirf purani warnings. node --check
+relay pass; local relay test: 32768 khaali frame +
+echo sahi, orphan kram me idle bacha + ssh echo,
+8 pair ke baad 9th upgrade 429, flood me bhejne
+wala ~5.3MB par atka (pehle 197MB <1s, RSS
+344MB), RSS ~84MB, healthz ok. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§388 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath
+(backpressure/paired cap tab tak live nahi).
+Bache jaal: ChatGPT forceRefresh thundering herd,
+relay dedup sirf memory me (process maut par
+dohra side-effect), ModelFallback 5xx quota-shabd
+par backup-key dohra POST, diagnostic cron-read
+kataar (user faisla), Muse door LAN HTTP chaabi
+(user faisla), FLAG_SECURE (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.
