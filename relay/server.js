@@ -520,33 +520,69 @@ const server = http.createServer(async (req, res) => {
 });
 
 // --- Apna Termux tunnel (Pinggy jaisa, khud ka) ---
-// Phone Termux bahar se jud kar idle connection rakhta hai
-// (GET /termux/connect upgrade), Muse /termux/ssh upgrade
-// se aati hai, relay dono ko jod deta hai. Andar SSH chalta
-// hai, chaabi-auth SSH ka apna hai. Token ka sirf hash
-// kamra chunta hai, token log nahi hota.
+// Phone Termux bahar se WebSocket jud kar idle connection
+// rakhta hai (/termux/connect), Muse /termux/ssh se aati
+// hai, relay dono ke beech SSH bytes bhejta hai. Token ka
+// sirf hash kamra chunta hai, token log nahi hota.
 const termuxRooms = new Map();
 function termuxRoom(token) {
   const h = crypto.createHash("sha256").update(token).digest("hex");
   let r = termuxRooms.get(h);
   if (!r) {
     if (termuxRooms.size >= 64) return null;
-    r = { idle: [], waiting: [] };
+    r = { idle: [], waiting: [], hash: h };
     termuxRooms.set(h, r);
   }
-  r.hash = h;
   return r;
 }
 function termuxCleanup(room) {
   if (!room.idle.length && !room.waiting.length)
     termuxRooms.delete(room.hash);
 }
+// WebSocket frame padho -> saaf bytes; bytes -> frame.
+function wsDecode(socket, onData, onClose) {
+  let buf = Buffer.alloc(0);
+  socket.on("data", (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 2) {
+      const op = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f, off = 2;
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+      else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+      if (len > 4_000_000) return socket.destroy();
+      const maskOff = off; if (masked) off += 4;
+      if (buf.length < off + len) return;
+      let payload = buf.subarray(off, off + len);
+      if (masked) {
+        const m = buf.subarray(maskOff, maskOff + 4);
+        payload = Buffer.from(payload);
+        for (let i = 0; i < payload.length; i++) payload[i] ^= m[i % 4];
+      }
+      buf = buf.subarray(off + len);
+      if (op === 8) { socket.destroy(); return onClose && onClose(); }
+      if (op === 9) { socket.write(wsFrame(payload, 10)); continue; }
+      if (op === 1 || op === 2 || op === 0) onData(payload);
+    }
+  });
+}
+function wsFrame(payload, op) {
+  if (!Buffer.isBuffer(payload)) payload = Buffer.from(payload);
+  const len = payload.length;
+  let head;
+  if (len < 126) { head = Buffer.alloc(2); head[1] = len; }
+  else if (len < 65536) { head = Buffer.alloc(4); head[1] = 126; head.writeUInt16BE(len, 2); }
+  else { head = Buffer.alloc(10); head[1] = 127; head.writeBigUInt64BE(BigInt(len), 2); }
+  head[0] = 0x80 | (op === undefined ? 2 : op);
+  return Buffer.concat([head, payload]);
+}
 server.on("upgrade", (req, socket, head) => {
   try {
     const url = new URL(req.url, "http://relay");
     const auth = String(req.headers.authorization || "");
     const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (token.length < 32 ||
+    const key = req.headers["sec-websocket-key"];
+    if (token.length < 32 || !key ||
         (url.pathname !== "/termux/connect" &&
          url.pathname !== "/termux/ssh")) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
@@ -556,11 +592,18 @@ server.on("upgrade", (req, socket, head) => {
     if (!room) return socket.destroy();
     socket.setKeepAlive(true, 30000);
     socket.setNoDelay(true);
-    const accept = () => socket.write(
+    const accept = crypto.createHash("sha1")
+      .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    const send101 = () => socket.write(
       "HTTP/1.1 101 Switching Protocols\r\n" +
-      "Upgrade: kiwi-tunnel\r\nConnection: Upgrade\r\n\r\n");
+      "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
+      "Sec-WebSocket-Accept: " + accept + "\r\n\r\n");
     const pair = (a, b) => {
-      a.pipe(b); b.pipe(a);
+      wsDecode(a, (d) => { try { b.write(wsFrame(d)); } catch (e) {} },
+               () => b.destroy());
+      wsDecode(b, (d) => { try { a.write(wsFrame(d)); } catch (e) {} },
+               () => a.destroy());
       const kill = () => { a.destroy(); b.destroy(); };
       a.on("error", kill); b.on("error", kill);
       a.on("close", () => b.destroy());
@@ -568,9 +611,9 @@ server.on("upgrade", (req, socket, head) => {
     };
     if (url.pathname === "/termux/connect") {
       if (room.idle.length >= 8) return socket.destroy();
-      accept();
+      send101();
       const w = room.waiting.shift();
-      if (w) { clearTimeout(w.timer); pair(socket, w.socket); }
+      if (w) { clearTimeout(w.timer); w.send101(); pair(socket, w.socket); }
       else {
         room.idle.push(socket);
         const drop = () => {
@@ -581,12 +624,10 @@ server.on("upgrade", (req, socket, head) => {
         socket.on("close", drop); socket.on("error", drop);
       }
     } else {
-      // Muse side: idle phone connection lo, na ho toh
-      // 25s intezaar (phone dobara judta rehta hai).
       const idle = room.idle.shift();
-      if (idle) { accept(); pair(socket, idle); }
+      if (idle) { send101(); pair(socket, idle); }
       else {
-        const entry = { socket, timer: null };
+        const entry = { socket, send101, timer: null };
         entry.timer = setTimeout(() => {
           const i = room.waiting.indexOf(entry);
           if (i >= 0) room.waiting.splice(i, 1);
@@ -599,23 +640,6 @@ server.on("upgrade", (req, socket, head) => {
           if (i >= 0) { room.waiting.splice(i, 1); clearTimeout(entry.timer); }
           termuxCleanup(room);
         });
-        // accept tabhi jab jodi bane; tab tak Muse
-        // ProxyCommand intezaar karega.
-        const origPair = pair;
-        entry.accept = accept;
-      }
-      // waiting wale ko accept bhejna pair se pehle:
-      // (connect side pair karta hai, isliye yahan
-      // accept ko socket par nishan lagao)
-      if (!idle) {
-        const e = room.waiting[room.waiting.length - 1];
-        const s2 = e.socket;
-        const oldWrite = s2.write.bind(s2);
-        let sent = false;
-        s2.write = (d, ...rest) => {
-          if (!sent) { sent = true; accept(); }
-          return oldWrite(d, ...rest);
-        };
       }
     }
   } catch (e) { socket.destroy(); }
