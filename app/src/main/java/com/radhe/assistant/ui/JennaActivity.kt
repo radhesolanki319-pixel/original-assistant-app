@@ -287,7 +287,9 @@ class JennaActivity : Activity() {
     private fun createWebView(): WebView = WebView(this).apply {
         setBackgroundColor(Color.BLACK)
         settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
+        // Page localStorage istemal hi nahi karta —
+        // band rakho, bridge ke saath dusri parat.
+        settings.domStorageEnabled = false
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = false
         settings.allowContentAccess = false

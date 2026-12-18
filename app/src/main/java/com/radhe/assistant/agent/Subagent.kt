@@ -326,6 +326,18 @@ class DelegateTaskTool(
             }
         }
         return try {
+            // Peeche wale turn (cron/gateway) se delegate
+            // hua subagent bhi background-band tool nahi
+            // chalayega — main loop wala hi jaal, warna
+            // search_files/checkpoint_list jaise band
+            // tool peeche se khul jate the.
+            if (!tool.backgroundAllowed &&
+                ApprovalGate.backgroundTurns.get() > 0
+            ) {
+                return "Yeh kaam peeche wale turn me nahi " +
+                    "chalta — saamne chat me bolo toh kar " +
+                    "dungi."
+            }
             if (tool.needsApproval) {
                 if (!ApprovalGate.canRequest()) {
                     return "User ne anumati nahi di, isliye " +

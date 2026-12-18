@@ -395,6 +395,9 @@ object MuseDoorServer {
             val query = parts[1].substringAfter("?", "")
 
             var contentLength = 0L
+            var seenContentLength = false
+            var seenAuthorization = false
+            var chunked = false
             var authorization = ""
             var expectContinue = false
             var headerLines = 0
@@ -411,15 +414,39 @@ object MuseDoorServer {
                 }
                 val lower = line.lowercase()
                 when {
-                    lower.startsWith("content-length:") ->
+                    lower.startsWith("content-length:") -> {
+                        // Dohra header = framing jaal,
+                        // GatewayServer wala hi niyam.
+                        if (seenContentLength) {
+                            respond(client, 400, errorJson("Maang ki framing galat hai."))
+                            return
+                        }
+                        seenContentLength = true
                         contentLength = line.substringAfter(":").trim()
                             .toLongOrNull() ?: -1L
-                    lower.startsWith("authorization:") ->
+                    }
+                    lower.startsWith("authorization:") -> {
+                        if (seenAuthorization) {
+                            respond(client, 400, errorJson("Maang ki framing galat hai."))
+                            return
+                        }
+                        seenAuthorization = true
                         authorization = line.substringAfter(":").trim()
+                    }
+                    lower.startsWith("transfer-encoding:") &&
+                        lower.contains("chunked") ->
+                        chunked = true
                     lower.startsWith("expect:") &&
                         lower.contains("100-continue") ->
                         expectContinue = true
                 }
+            }
+            if (chunked) {
+                // Chunked body yaha padhi nahi jati —
+                // chup-chaap khaali body par kaam chalane
+                // se saaf mana behtar hai.
+                respond(client, 400, errorJson("Chunked maang yaha nahi chalti — Content-Length ke saath bhejo."))
+                return
             }
             // Chaabi body padhne se PEHLE: galat chaabi
             // wali slow body slot nahi rokegi. Galti
@@ -1105,6 +1132,20 @@ object MuseDoorServer {
         ) {
             return null
         }
+        // Link (symlink) ke paar wala asal naam bhi
+        // wahi jaanch: notes.txt -> .env jaisa alias
+        // chhupi/chaabi file nahi kholega.
+        if (targetPath != rootPath) {
+            val asalRel = targetPath
+                .removePrefix(rootPath + File.separator)
+            if (asalRel.split(File.separator).any {
+                    it.startsWith(".") ||
+                        SECRET_NAME.containsMatchIn(it)
+                }
+            ) {
+                return null
+            }
+        }
         return target
     }
 
@@ -1357,6 +1398,24 @@ object MuseDoorServer {
         JSONObject().put("ok", false).put("error", message).toString()
 
     private fun respond(client: Socket, code: Int, json: String) {
+        // Likhai ki seema: jawab padhna band kar dene
+        // wala client slot hamesha nahi rokega
+        // (soTimeout likhai par nahi lagta). 60s me
+        // likhai na khatm ho toh socket band.
+        val likhaiKhatm =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+        try {
+            Thread {
+                try {
+                    Thread.sleep(60_000L)
+                    if (!likhaiKhatm.get()) {
+                        try { client.close() } catch (ignored: Throwable) {}
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }.apply { isDaemon = true; start() }
+        } catch (ignored: Throwable) {
+        }
         try {
             val bytes = json.toByteArray(StandardCharsets.UTF_8)
             val reason = when (code) {
@@ -1380,6 +1439,8 @@ object MuseDoorServer {
             out.write(bytes)
             out.flush()
         } catch (ignored: Throwable) {
+        } finally {
+            likhaiKhatm.set(true)
         }
     }
 

@@ -25,6 +25,14 @@ class MusicListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
+        // Khud wapas judne ki koshish: update/OEM kill
+        // ke baad anumati chalu hote hue bhi seva kati
+        // reh jati thi, aur notification padhne wala
+        // raasta rebind maangta hi nahi tha.
+        try {
+            requestRebind(component(this))
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun onDestroy() {
@@ -50,19 +58,61 @@ class MusicListenerService : NotificationListenerService() {
             val service = instance ?: return emptyList()
             return try {
                 service.activeNotifications.orEmpty()
-                    .sortedByDescending { it.postTime }
+                    .filter { sbn ->
+                        // Group-summary asal message ka
+                        // dohra hai; apni notification
+                        // khabar nahi hai.
+                        sbn.packageName != service.packageName &&
+                            (sbn.notification.flags and
+                                android.app.Notification
+                                    .FLAG_GROUP_SUMMARY) == 0
+                    }
+                    // Ongoing (media/download) peeche —
+                    // asal message suchi se bahar na dhakele.
+                    .sortedWith(
+                        compareBy<android.service.notification
+                            .StatusBarNotification> { it.isOngoing }
+                            .thenByDescending { it.postTime }
+                    )
                     .map { sbn ->
                         val extras = sbn.notification.extras
                         val title = extras
                             .getCharSequence("android.title")
                             ?.toString()?.trim().orEmpty()
-                        val text = extras
+                        var text = extras
                             .getCharSequence("android.text")
                             ?.toString()?.trim().orEmpty()
                             .ifBlank {
                                 extras.getCharSequence("android.bigText")
                                     ?.toString()?.trim().orEmpty()
                             }
+                        // MessagingStyle (WhatsApp/Telegram)
+                        // ka asal message android.messages
+                        // me hota hai; InboxStyle ka
+                        // textLines me. Sirf summary line
+                        // ("5 messages") khabar nahi hai.
+                        try {
+                            val msgs = extras
+                                .getParcelableArray("android.messages")
+                            val last = msgs?.lastOrNull()
+                                as? android.os.Bundle
+                            val asal = last
+                                ?.getCharSequence("text")
+                                ?.toString()?.trim().orEmpty()
+                            if (asal.isNotBlank()) text = asal
+                        } catch (ignored: Throwable) {
+                        }
+                        if (text.isBlank()) {
+                            try {
+                                val lines = extras
+                                    .getCharSequenceArray(
+                                        "android.textLines"
+                                    )
+                                text = lines?.lastOrNull()
+                                    ?.toString()?.trim().orEmpty()
+                            } catch (ignored: Throwable) {
+                            }
+                        }
                         val app = try {
                             val info = service.packageManager
                                 .getApplicationInfo(sbn.packageName, 0)

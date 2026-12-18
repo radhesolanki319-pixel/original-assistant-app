@@ -658,7 +658,11 @@ object GatewayServer {
                                 "Gateway client kat gaya."
                             )
                         }
-                        app.agent.reply(userText, background = true) { }
+                        app.agent.reply(
+                            userText, background = true,
+                            storedLabel = "🔌 Gateway se: " +
+                                userText.take(80)
+                        ) { }
                     } finally {
                         watch.unbind()
                     }
@@ -785,7 +789,9 @@ object GatewayServer {
                             )
                         }
                         app.agent.reply(
-                            userText, onStatus = {}, background = true
+                            userText, onStatus = {}, background = true,
+                            storedLabel = "🔌 Gateway se: " +
+                                userText.take(80)
                         ) { piece ->
                             if (piece.isNotEmpty()) {
                                 synchronized(lock) {

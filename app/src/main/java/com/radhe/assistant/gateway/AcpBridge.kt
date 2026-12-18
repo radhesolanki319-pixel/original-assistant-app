@@ -226,7 +226,11 @@ object AcpBridge {
                                 "ACP turn pehle hi kata hai."
                             )
                         }
-                        app.agent.reply(text, background = true) { }
+                        app.agent.reply(
+                            text, background = true,
+                            storedLabel = "🔌 ACP se: " +
+                                text.take(80)
+                        ) { }
                     } finally {
                         try {
                             onTurnJob?.invoke(null)

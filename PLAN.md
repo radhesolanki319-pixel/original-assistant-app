@@ -17426,3 +17426,58 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §351 Subagent peeche-jaal, gateway note, darwaza likhai/framing, notification asal text, CSP (2026-12-18 subah, 06:03 run)
+
+Do-agent audit (chat UI bridge + notification; gateway/
+MCP/plugin approval; design/boli/persona achhuta) ke
+pakke jaal band:
+
+- **Subagent peeche-jaal:** delegate hue subagent me
+  backgroundAllowed jaanch gayab thi — cron/gateway
+  turn delegate karke search_files/checkpoint_list
+  jaise peeche-band tool chala sakta tha. Main loop
+  wala jaal ab subagent me bhi.
+- **Gateway/ACP note:** dono ke prompt storedLabel
+  bina user-bulbula bankar save hote the (bahar ki
+  hidayat baad ke context me user ki baat bankar
+  wapas). Ab MuseDoor/cron wala chhota note.
+- **Darwaza safeFile link-alias:** notes.txt -> .env
+  jaisa symlink chhupi/chaabi jaanch paar kar jata
+  tha; canonical asal naam par bhi wahi jaanch.
+- **Darwaza likhai seema + framing:** jawab na padhne
+  wala client 8 slot hamesha rok sakta tha (60s
+  likhai watchdog); dohra Content-Length/
+  Authorization mana, chunked par saaf 400 (pehle
+  body chup-chaap khaali).
+- **MCP/plugin dabba seema:** 8000 se bade args
+  dabbe me poore (500KB tak) dikhte the jabki run
+  mana karta tha; ab kata hua + saaf note.
+- **Notification seva:** disconnect par khud
+  requestRebind; MessagingStyle (android.messages)
+  aur InboxStyle (textLines) ka asal text padhta
+  hai, group-summary/apni notification chhodi,
+  ongoing peeche — asal message suchi se bahar
+  nahi dhakelta.
+- **Jenna page dusri parat:** domStorage band (page
+  istemal hi nahi karta) + CSP meta (connect/frame/
+  form band, img/media data/blob/self). Browser tap
+  se bahar sirf jaani-pehchani scheme (tel/sms/
+  mailto/market/whatsapp/geo/UPI) — file/content/
+  intent band.
+
+Jaanch: saari 105 Kotlin file standalone compiler
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, error 0. git diff
+--check saaf. Local commit, push/APK nahi — §337–§351
+agle ek-saath build me jayenge, v187 proof pehle.
+Bache jaal (audit se): libraryAudio/clearChat
+synchronous bridge (badi file par screen jam sakti
+hai — async karna design-chhuuta kaam, alag se),
+kuch bridge getter app-lock ke peeche khule
+(phoneStatus aadi, khatra chhota).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

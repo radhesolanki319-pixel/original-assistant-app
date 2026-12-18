@@ -465,7 +465,14 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
         "Plugin '${spec.plugin}' ka '${spec.tool}' chalau? " +
             "(${spec.url})\nPlugin ke anusaar yeh tool: " +
             spec.description.take(500) +
-            "\n\nArgs bahar jayenge:\n\n" + argsJson
+            "\n\nArgs bahar jayenge:\n\n" +
+            if (argsJson.length > 8_000) {
+                argsJson.take(8_000) +
+                    "\n…(args seema se bade hain — haan " +
+                    "par bhi tool nahi chalega)"
+            } else {
+                argsJson
+            }
 
     override suspend fun run(argsJson: String): String {
         if (argsJson.length > 8_000) {

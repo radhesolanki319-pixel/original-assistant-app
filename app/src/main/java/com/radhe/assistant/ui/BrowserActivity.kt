@@ -385,7 +385,18 @@ class BrowserActivity : Activity() {
                             }
                             return false
                         }
-                        if (request.hasGesture()) {
+                        // Sirf jaani-pehchani scheme bahar
+                        // jayegi — file/content/intent
+                        // jaisi scheme page ke tap se
+                        // dusri app ko nahi milegi.
+                        if (request.hasGesture() &&
+                            scheme in setOf(
+                                "tel", "sms", "smsto", "mailto",
+                                "market", "whatsapp", "geo",
+                                "upi", "paytmmp", "phonepe",
+                                "gpay", "tez"
+                            )
+                        ) {
                             try {
                                 startActivity(Intent(Intent.ACTION_VIEW, uri))
                             } catch (ignored: Throwable) {
