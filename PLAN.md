@@ -19365,3 +19365,50 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §383 MCP allowlist (2026-12-19 raat, 00:03 run)
+
+§382 ka bacha bada jaal band (design/boli/persona
+achhuta; do-agent audit par):
+
+- **Denylist → allowlist:** pehle 98 me se 48 tool MCP
+  par khule the — 27 mutating (write/delete/patch,
+  screen tap/type, browser click/type, clipboard,
+  session export/import, cron banana, checkpoint
+  rollback, skill_save...) sirf ek anumati dabbe ke
+  peeche, aur naya tool bante hi apne aap bahar khul
+  jata tha. Ab sirf 17 read-only: web_search/web_fetch
+  bina dabbe (public web, personal data nahi), baaki
+  15 (device_info, shizuku_status, list/read/search
+  file, memory/learning padhna, todo/cron/backup/
+  checkpoint suchi, usage, skill padhna) har call par
+  dabbe ke saath. Naya/naam-badla tool apne aap band.
+- **device_info ab dabbe se:** pehle token se bina
+  dabbe phone fingerprint milta tha.
+- **tool_search/mcp_list/plugin_list/list_models band:**
+  band suchi ginana aur server/provider topology leak.
+  Bahari mcp__/plugin__ pehle ki tarah kabhi nahi.
+- **Naam-only dabba theek:** jis read tool ka summary
+  sirf naam tha, dabbe me ab seema-band asal args
+  (raasta/query) dikhte hain — bina dekhe haan nahi.
+- **Migration imaandari:** bahari MCP client ko ab
+  likhne/screen wale tool nahi milenge; woh kaam chat
+  ke andar hi hoga. MCP pehle se default band + alag
+  token hai (§382), isliye chalu istemal par asar
+  sirf tab jab user ne khud chalu kiya ho.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+0 error, 1291 class, sirf purani warnings.
+git diff --check saaf. Local commit sirf is kaam ki
+fileon ka, push/APK nahi — §381–§383 agle ek-saath
+build me jayenge, v188 phone proof pehle.
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

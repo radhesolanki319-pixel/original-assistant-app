@@ -28,49 +28,43 @@ import org.json.JSONObject
  * - Khatarnak tool par wahi anumati gate: chat screen khuli ho
  *   toh dabba, warna seedha mana — bina dekhe khatarnak kaam
  *   bahar se kabhi nahi.
- * - Model-kharcha wale tool (delegate/plan/ask_models), server/
- *   plugin jodna-hatana, bolna, aur bahari mcp__/plugin__ tool
- *   yaha nahi diye jate (ghumav/kharcha rokne ke liye).
+ * - §383 allowlist: sirf read-only auzaar (web bina dabbe,
+ *   baaki har call par dabba). Likhaai/screen/phone/model-
+ *   kharcha/bahari mcp__/plugin__ tool yaha kabhi nahi.
  * - Natija seema-band; galti isError ke saath, app kabhi nahi girti.
  */
 object McpServerEndpoint {
 
-    private val hidden = setOf(
-        "delegate_task", "make_plan", "ask_models",
-        "mcp_add", "mcp_remove", "mcp_refresh",
-        "plugin_install", "plugin_remove", "skill_install",
-        "speak", "stop_speaking", "self_test",
-        "set_alarm", "set_timer", "calendar_event", "share_text",
-        "dial_number", "sms_compose", "image_generate", "show_image",
-        "backup_create", "backup_restore", "ask_user", "terminal_run",
-    "process_list", "process_output", "process_kill", "transcribe_file",
-        "video_generate", "play_video", "javascript_run",
-    "record_audio", "download_file",
-        // Baad me bane bina-anumati wale hisse: bahar bhejna
-        // (bridge/cloud), yaad me pakki baat ghusana, aur
-        // khule browser ko hilana/band karna — bahar wale
-        // ke liye nahi.
-        "bridge_send", "bridge_check", "cloud_run",
-        "memory_save", "browser_scroll", "browser_back",
-        "browser_close",
-        // memory_save ki tarah seekh/goal/board/todo bhi
-        // pakki, prompt me jaane wali likhai hai — bahar
-        // wale ke liye band, warna token wala chup-chaap
-        // yaad me zeher bhar sakta tha.
-        "learning_add", "goal_add", "goal_progress",
-        "goal_complete", "kanban_add", "kanban_move",
-        "todo_add", "todo_done",
-        // Personal suchi padhna bhi bahar wale ke liye
-        // nahi — bina anumati dabbe ke goals/board
-        // token wale ko mil jate the.
-        "goal_list", "kanban_list"
+    // §383 ALLOWLIST (pehle denylist thi): naya tool bante
+    // hi bahar khul jata tha — likhne/screen/phone/session/
+    // cron-banane wale 27 mutating tool sirf ek anumati
+    // dabbe ke peeche the, aur goal_list jaisi personal
+    // suchi baad me haath se band karni padi thi. Ab sirf
+    // neeche wale read-only auzaar bahar milte hain; naya/
+    // naam-badla tool apne aap band (galti surakshit taraf).
+    // Likhaai, mitana, screen, browser, clipboard, session
+    // export/import, cron banana, model-kharcha, server/
+    // plugin jodna, tool_search (band suchi ginata tha),
+    // mcp_list/plugin_list/list_models (topology/provider
+    // leak) — sab chat ke andar hi rahenge. Bahari
+    // mcp__/plugin__ tool bhi kabhi nahi (ghumav rok).
+    private val allowed = setOf(
+        // Bina dabbe: sirf public web, personal data nahi.
+        "web_search", "web_fetch",
+        // Dabbe ke saath read-only: personal padhai par
+        // har baar user ki haan, args dabbe me dikhte hain.
+        "device_info", "shizuku_status",
+        "list_files", "read_file", "search_files",
+        "memory_search", "learning_search", "learning_list",
+        "todo_list", "cron_list", "backup_list",
+        "checkpoint_list", "usage_report",
+        "skill_list", "skill_read"
     )
+    private val ungated = setOf("web_search", "web_fetch")
 
     private fun exposed(context: Context): List<Tool> = try {
         AssistantApp.from(context).tools.all().filter { tool ->
-            tool.name !in hidden &&
-                !tool.name.startsWith("mcp__") &&
-                !tool.name.startsWith("plugin__")
+            tool.name in allowed
         }
     } catch (ignored: Throwable) {
         emptyList()
@@ -253,9 +247,11 @@ object McpServerEndpoint {
                     // §382 cron-read dheel yaha leak nahi
                     // hoti: woh auzaar backgroundAllowed=
                     // false hi hain, isliye dabba lazmi.
-                    if (tool.needsApproval ||
-                        !tool.backgroundAllowed
-                    ) {
+                    // §383: allowlist me hona bina-dabba
+                    // nahi hai — web ke alawa har bahari
+                    // call par dabba (device_info pehle
+                    // bina dabbe fingerprint deta tha).
+                    if (tool.name !in ungated) {
                         if (!ApprovalGate.canRequest()) {
                             return@runBlocking "User ne anumati " +
                                 "nahi di, kaam nahi hua." to true
@@ -287,9 +283,20 @@ object McpServerEndpoint {
                         // tha, aur yaha ki haan chat ke liye
                         // yaad bhi ho jati thi. Bahar ke har
                         // khatarnak kaam par dabba lazmi hai.
+                        // Kuch read tool ka summary sirf
+                        // naam hai — dabbe me asal args
+                        // (raasta/query) bina haan jhoothi
+                        // anumati hai. Naam-only ho toh
+                        // seema-band args jodo.
+                        val detail =
+                            if (prep.dialogDetail == tool.name) {
+                                tool.name + " " +
+                                    PromptFence.strip(argsJson)
+                                        .take(300)
+                            } else prep.dialogDetail
                         val allowed = ApprovalGate.request(
                             "Bahar se anumati chahiye",
-                            prep.dialogDetail,
+                            detail,
                             toolKey = null
                         )
                         if (!allowed) {
