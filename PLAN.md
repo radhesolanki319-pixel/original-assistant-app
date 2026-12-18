@@ -17826,3 +17826,60 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §357 Badi awaaz tukdo me, tala par aadha data saaf, snippet dabba-seema, bajta nishan (2026-12-18 subah, 09:03 run)
+
+§353/§356 ke bache jaal band (design/boli/persona
+achhuta, page ka dikhawa waisa hi):
+
+- **Bada async payload tukdo me:** 12 MB awaaz ka
+  ~16 MB base64 ek hi evaluateJavascript me jata
+  tha — UI jhatka + chup-chaap fail ka khatra. Ab
+  256k akshar ke tukde, page jodkar callback deta
+  hai (duplicate/galat tukda mana, kul seema 256).
+  Chhota payload (clearChat) waisa hi ek baar me.
+- **Tala beech me lage toh aadha data saaf:** awaaz
+  wale raaste par har tukde se pehle tala jaanch;
+  rukne par page ko chhodne ka ishara (ek hi baar),
+  aadhe tukde closure se saaf, callback parda ke
+  peeche paint/baja nahi sakta — sirf onDrop se
+  loading/pending haalat saaf hoti hai taaki khulne
+  ke baad phir koshish ho sake. Lock-scrub saare
+  intezaar wale async callback bhi wahi tareeke se
+  chhodta hai; library scrub me libAudioLoading
+  bhi saaf (pehle atka reh sakta tha).
+- **Snippet dabba-seema:** §356 me snippet agle
+  link tak bandha tha, par beech ke vigyapan-dabbe
+  ka varnan pichhle natije par chipak sakta tha.
+  Ab DDG me agla result-dabba aur Bing me agla
+  b_algo/b_ad/b_ans dabba bhi seema hai; link/
+  snippet ginati seema 2x se 4x (vigyapan bheed
+  me asal natije cap se bahar na rahein).
+- **Bajta nishan refresh ke baad:** library refresh
+  par naya play button sada dikhta tha jabki awaaz
+  baj rahi hoti thi; ab bajti file ka button pause
+  nishan ke saath banta hai, onended jo button ab
+  dikh raha hai use saaf karta hai, aur play()
+  fail ho toh jhootha pause nishan nahi — imaandar
+  note (tala laga ho toh note bhi nahi).
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1250 class, sirf purani warnings. Page
+script node --check pass; tukda-jod/abort/scrub/
+chhota-payload ka alag node test pass. git diff
+--check saaf, saaf key grep 0. Antigravity (agy)
+dusri rai headless permission par ruki, kaam khud
+ke audit par hua. Local commit, push/APK nahi —
+§337–§357 agle ek-saath build me jayenge, v187
+proof pehle.
+Bache jaal: FLAG_SECURE/recents thumbnail (API
+26-32, user faisla), awaaz ka poora data URI
+page me ek saath rehta hai (blob raasta phone
+proof par jhatka dikhe toh).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

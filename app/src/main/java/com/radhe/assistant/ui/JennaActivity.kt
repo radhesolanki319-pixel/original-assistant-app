@@ -2520,19 +2520,92 @@ class JennaActivity : Activity() {
          * page ka banaya hua hai — aakar jaanch kar hi
          * script me jata hai, payload hamesha quote hokar.
          */
-        private fun deliverAsync(token: String, payload: String) {
+        private fun deliverAsync(
+            token: String,
+            payload: String,
+            stopIfLocked: Boolean = false
+        ) {
             if (!ASYNC_TOKEN.matches(token)) return
-            val script = "window.__jennaAsyncResolve && " +
-                "window.__jennaAsyncResolve(" +
-                JSONObject.quote(token) + "," +
-                JSONObject.quote(payload) + ")"
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                try {
-                    web?.evaluateJavascript(script, null)
-                } catch (ignored: Throwable) {
+            // Bada payload (12 MB awaaz = ~16 MB base64) ek
+            // hi evaluateJavascript me jane se UI jhatka
+            // khata tha aur chup-chaap fail bhi ho sakta
+            // tha. Ab 256k tukdo me jata hai, page jodta
+            // hai. Beech me tala lag jaye toh (awaaz
+            // wala raasta) bache tukde rukte hain aur
+            // page ko chhodne ka ishara jata hai — aadha
+            // data page ke paas nahi bachta.
+            if (payload.length <= ASYNC_CHUNK_CHARS) {
+                val script = "window.__jennaAsyncResolve && " +
+                    "window.__jennaAsyncResolve(" +
+                    JSONObject.quote(token) + "," +
+                    JSONObject.quote(payload) + ")"
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        return@runOnUiThread
+                    }
+                    try {
+                        web?.evaluateJavascript(script, null)
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                return
+            }
+            val total =
+                (payload.length + ASYNC_CHUNK_CHARS - 1) /
+                    ASYNC_CHUNK_CHARS
+            for (index in 0 until total) {
+                val from = index * ASYNC_CHUNK_CHARS
+                val chunk = payload.substring(
+                    from,
+                    minOf(payload.length, from + ASYNC_CHUNK_CHARS)
+                )
+                val script = "window.__jennaAsyncChunk && " +
+                    "window.__jennaAsyncChunk(" +
+                    JSONObject.quote(token) + "," + index +
+                    "," + total + "," +
+                    JSONObject.quote(chunk) + ")"
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        return@runOnUiThread
+                    }
+                    if (stopIfLocked && locked()) {
+                        // Sirf pehla ruka tukda ishara bheje;
+                        // baaki kataar wale chup rahein.
+                        if (index == 0 || !asyncAbortSent(token)) {
+                            markAsyncAbortSent(token)
+                            try {
+                                web?.evaluateJavascript(
+                                    "window.__jennaAsyncChunk && " +
+                                        "window.__jennaAsyncChunk(" +
+                                        JSONObject.quote(token) +
+                                        ",-1,0,\"\")",
+                                    null
+                                )
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                        return@runOnUiThread
+                    }
+                    try {
+                        web?.evaluateJavascript(script, null)
+                    } catch (ignored: Throwable) {
+                    }
                 }
             }
+        }
+
+        // Tala par ruke tukdo ka ishara ek hi baar jaye.
+        private val asyncAborted =
+            java.util.Collections.synchronizedSet(
+                mutableSetOf<String>()
+            )
+
+        private fun asyncAbortSent(token: String): Boolean =
+            asyncAborted.contains(token)
+
+        private fun markAsyncAbortSent(token: String) {
+            asyncAborted.add(token)
+            if (asyncAborted.size > 64) asyncAborted.clear()
         }
 
         private fun locked(): Boolean = try {
@@ -4155,7 +4228,9 @@ class JennaActivity : Activity() {
                         ""
                     }
                     deliverAsync(
-                        safeToken, if (locked()) "" else data
+                        safeToken,
+                        if (locked()) "" else data,
+                        stopIfLocked = true
                     )
                 }.also {
                     it.isDaemon = true
@@ -5638,6 +5713,7 @@ class JennaActivity : Activity() {
         // yaad dono phula deta hai; imaandar wajah ke saath mana.
         private const val MAX_MESSAGE_CHARS = 20_000
         private const val MAX_PAINT_CHARS = 100_000
+        private const val ASYNC_CHUNK_CHARS = 262144
         // Page ke async-callback token ka aakar.
         private val ASYNC_TOKEN =
             Regex("[A-Za-z0-9_-]{1,64}")

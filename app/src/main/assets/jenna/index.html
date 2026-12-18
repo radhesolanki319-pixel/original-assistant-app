@@ -5021,6 +5021,7 @@
           try { libAudioEl.load(); } catch (e) {}
         }
         libAudioPath = '';
+        libAudioLoading = '';
         libThumbGen++;
         libThumbQueue = [];
         if (libThumbObserver) {
@@ -5109,29 +5110,91 @@
         var __jennaAsyncSeq = 0;
         var __jennaAsyncPending = {};
         window.__jennaAsyncResolve = function (token, payload) {
-          var cb = __jennaAsyncPending[token];
-          if (!cb) return;
+          var entry = __jennaAsyncPending[token];
+          if (!entry) return;
           delete __jennaAsyncPending[token];
-          try { cb(payload); } catch (err) {}
+          entry.finish(payload);
         };
-        window.__jennaAsyncCall = function (start, cb, timeoutMs) {
+        /* Bada payload tukdo me aata hai (badi awaaz
+           file): tukde yaha judte hain, poora hone par
+           hi callback. index -1 = beech me tala laga,
+           aadha data chhod do, callback nahi chalega
+           (sirf onDrop se haalat saaf hogi). */
+        window.__jennaAsyncChunk = function (token, index,
+                                            total, chunk) {
+          var entry = __jennaAsyncPending[token];
+          if (!entry) return;
+          if (index < 0) {
+            delete __jennaAsyncPending[token];
+            entry.drop();
+            return;
+          }
+          if (!(total >= 1 && total <= 256) ||
+              !(index >= 0 && index < total) ||
+              typeof chunk !== 'string') {
+            delete __jennaAsyncPending[token];
+            entry.finish(null);
+            return;
+          }
+          if (!entry.parts) {
+            entry.parts = new Array(total);
+            entry.total = total;
+            entry.got = 0;
+          }
+          if (entry.total !== total ||
+              entry.parts[index] !== undefined) return;
+          entry.parts[index] = chunk;
+          entry.got++;
+          if (entry.got >= entry.total) {
+            var joined = entry.parts.join('');
+            delete __jennaAsyncPending[token];
+            entry.finish(joined);
+          }
+        };
+        window.__jennaAsyncCall = function (start, cb,
+                                            timeoutMs, onDrop) {
           var token = 'a' + (++__jennaAsyncSeq) + '_' +
             Date.now().toString(36);
           var done = false;
-          function finish(payload) {
-            if (done) return;
-            done = true;
-            delete __jennaAsyncPending[token];
-            try { cb(payload); } catch (err) {}
-          }
-          __jennaAsyncPending[token] = finish;
+          var entry = {
+            parts: null, total: 0, got: 0,
+            finish: function (payload) {
+              if (done) return;
+              done = true;
+              delete __jennaAsyncPending[token];
+              try { cb(payload); } catch (err) {}
+            },
+            drop: function () {
+              if (done) return;
+              done = true;
+              delete __jennaAsyncPending[token];
+              if (onDrop) {
+                try { onDrop(); } catch (err) {}
+              }
+            }
+          };
+          __jennaAsyncPending[token] = entry;
           var started = false;
           try { started = !!start(token); } catch (err) {}
-          if (!started) { finish(null); return; }
+          if (!started) { entry.finish(null); return; }
           if (timeoutMs) {
-            setTimeout(function () { finish(null); }, timeoutMs);
+            setTimeout(function () {
+              entry.finish(null);
+            }, timeoutMs);
           }
         };
+        /* Tala lagte hi aadhe aaye tukde aur intezaar
+           wale callback saaf — niji data closure me
+           nahi bachta, aur callback parda ke peeche
+           paint/baja nahi sakta. */
+        onLockScrub(function () {
+          var tokens = Object.keys(__jennaAsyncPending);
+          tokens.forEach(function (token) {
+            var entry = __jennaAsyncPending[token];
+            delete __jennaAsyncPending[token];
+            if (entry) entry.drop();
+          });
+        });
       }
       function libBridge() {
         return (window.JennaBridge && JennaBridge.libraryFiles)
@@ -5419,6 +5482,14 @@
               libDateText(item.modified);
             var btn = row.querySelector('.libpodplay');
             btn.setAttribute('aria-label', 'Play ' + item.name);
+            /* Refresh ke baad bhi bajti awaaz ka nishan
+               sahi button par: pehle naya button sada
+               dikhta tha jabki awaaz baj rahi hoti thi. */
+            if (libAudioEl && libAudioPath === item.path &&
+                !libAudioEl.paused) {
+              btn.classList.add('playing');
+              btn.innerHTML = '&#10074;&#10074;';
+            }
             btn.addEventListener('click', function (e) {
               e.stopPropagation();
               if (libAudioEl && libAudioPath === item.path &&
@@ -5438,6 +5509,7 @@
                   bridge.libraryAudioAsync(item.path, token);
               }, function (data) {
                 libAudioLoading = '';
+                if (__jennaNativeLocked()) return;
                 if (!data) {
                   openLibDoc(item.name, libSubText(item),
                     'Yeh awaaz yaha baj nahi sakti. Chat me bolo, ' +
@@ -5453,13 +5525,47 @@
                 libAudioEl.src = data;
                 libAudioPath = item.path;
                 libAudioEl.onended = function () {
-                  btn.classList.remove('playing');
-                  btn.innerHTML = '&#9654;';
+                  /* Button refresh me badal chuka ho
+                     sakta hai — jo ab dikh raha hai
+                     wahi saaf karo. */
+                  podView.querySelectorAll(
+                    '.libpodplay.playing').forEach(
+                    function (other) {
+                      other.classList.remove('playing');
+                      other.innerHTML = '&#9654;';
+                    });
+                  libAudioPath = '';
                 };
-                libAudioEl.play();
                 btn.classList.add('playing');
                 btn.innerHTML = '&#10074;&#10074;';
-              }, 30000);
+                var playPromise = null;
+                try {
+                  playPromise = libAudioEl.play();
+                } catch (err) { playPromise = null; }
+                if (playPromise && playPromise.catch) {
+                  playPromise.catch(function () {
+                    /* Bajna shuru hi nahi hua toh pause
+                       nishan jhooth hoga — wapas sada
+                       karo aur imaandar note do. */
+                    if (libAudioPath !== item.path ||
+                        !btn.classList.contains('playing')) {
+                      return;
+                    }
+                    libAudioPath = '';
+                    btn.classList.remove('playing');
+                    btn.innerHTML = '&#9654;';
+                    if (!__jennaNativeLocked()) {
+                      openLibDoc(item.name,
+                        libSubText(item),
+                        'Yeh awaaz yaha baj nahi sakti. ' +
+                        'Chat me bolo, main suna dungi.||' +
+                        item.path, { noPdf: true });
+                    }
+                  });
+                }
+              }, 30000, function () {
+                libAudioLoading = '';
+              });
             });
             podView.appendChild(row);
           });
@@ -11517,7 +11623,12 @@
             return JennaBridge.clearChatAsync(token);
           }, function (payload) {
             paintCleared(payload === '1');
-          }, 30000);
+          }, 30000, function () {
+            /* Tala beech me lag gaya: screen paint nahi
+               hogi, par pending haalat saaf rahe taaki
+               khulne ke baad phir koshish ho sake. */
+            clearPending = false;
+          });
         } else {
           paintCleared(true);
         }

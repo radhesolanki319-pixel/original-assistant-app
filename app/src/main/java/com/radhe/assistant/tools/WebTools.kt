@@ -312,18 +312,33 @@ class WebTools {
         // natije par snippet na ho toh ginati wala jod
         // baaki sab ke varnan ek-ek khiska deta tha.
         // Snippet wahi jo is link ke baad aur agle link
-        // se pehle aaye.
+        // se pehle aaye — aur agle natije/vigyapan ke
+        // dabbe (container) se bhi pehle: beech me
+        // vigyapan aa jaye toh uska varnan pichhle
+        // natije par nahi chipkega.
+        val containerPattern = Regex(
+            "<div[^>]{0,1000}class=\"[^\"]*\\bresult\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val containers = containerPattern.findAll(html)
+            .take(MAX_RESULTS * 4)
+            .map { it.range.first }.toList()
         val snippets = snippetPattern.findAll(html)
-            .take(MAX_RESULTS * 2).toList()
+            .take(MAX_RESULTS * 4).toList()
         val links = linkPattern.findAll(html)
-            .take(MAX_RESULTS * 2).toList()
+            .take(MAX_RESULTS * 4).toList()
         for ((index, match) in links.withIndex()) {
             val rawUrl = decodeEntities(match.groupValues[1])
             val url = unwrapDuckUrl(rawUrl)
             val title = cleanInline(match.groupValues[2])
             if (title.isBlank() || url.isBlank()) continue
-            val until = links.getOrNull(index + 1)
-                ?.range?.first ?: Int.MAX_VALUE
+            val until = minOf(
+                links.getOrNull(index + 1)?.range?.first
+                    ?: Int.MAX_VALUE,
+                containers.firstOrNull {
+                    it > match.range.last
+                } ?: Int.MAX_VALUE
+            )
             val snippet = snippets.firstOrNull {
                 it.range.first > match.range.last &&
                     it.range.first < until
@@ -349,17 +364,32 @@ class WebTools {
         // Wahi jagah wala jod (DDG wala niyam): chhoda
         // gaya bing-link bhi seema hai, par uska (na
         // hone wala) snippet ginati nahi bigaadta.
+        // Agla b_algo/b_ad/b_ans dabba bhi seema hai —
+        // vigyapan ka varnan pichhle natije par nahi.
+        val containerPattern = Regex(
+            "<li[^>]{0,1000}class=\"[^\"]*" +
+                "\\bb_(?:algo|ad|ans)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val containers = containerPattern.findAll(html)
+            .take(MAX_RESULTS * 4)
+            .map { it.range.first }.toList()
         val snippets = snippetPattern.findAll(html)
-            .take(MAX_RESULTS * 2).toList()
+            .take(MAX_RESULTS * 4).toList()
         val links = linkPattern.findAll(html)
-            .take(MAX_RESULTS * 2).toList()
+            .take(MAX_RESULTS * 4).toList()
         val results = mutableListOf<SearchResult>()
         for ((index, match) in links.withIndex()) {
             val title = cleanInline(match.groupValues[2])
             val url = decodeEntities(match.groupValues[1])
             if (title.isBlank() || url.contains("bing.com")) continue
-            val until = links.getOrNull(index + 1)
-                ?.range?.first ?: Int.MAX_VALUE
+            val until = minOf(
+                links.getOrNull(index + 1)?.range?.first
+                    ?: Int.MAX_VALUE,
+                containers.firstOrNull {
+                    it > match.range.last
+                } ?: Int.MAX_VALUE
+            )
             val snippet = snippets.firstOrNull {
                 it.range.first > match.range.last &&
                     it.range.first < until
