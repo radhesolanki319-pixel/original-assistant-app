@@ -18318,3 +18318,64 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen
 proof, Jenna brain key/Google login, nayi
 chaabi. 'Sab chalta hai' proof se pehle nahi.
+
+## §364 MCP/plugin cancel, terminal break, dohra tool, origin pin (2026-12-18 dopahar, 12:33 run)
+
+§363 ke bache jaal band (design/boli/persona achhuta,
+do-agent audit se pakke kiye):
+
+- **MCP/plugin cancel asal:** McpClient ko turn ka Job
+  milta hai; har post par invokeOnCompletion
+  (onCancelling=true) se blocking call katti hai,
+  rpc/post/initialize ke baad checkActive — cancel
+  ke baad tools/call shuru hi nahi hoga (pehle
+  initialize ke baad cancel par bhi asal tool chal
+  sakta tha, taala 3x120s phansa rehta tha).
+  Notification ki galti chup rehti hai, cancel nahi.
+  Plugin run/install dono execute par wahi handle;
+  install me likhne se pehle ensureActive. Cancel
+  se aayi IOException CancellationException banti
+  hai, network galti nahi.
+- **Terminal stream break:** Gemini finishReason
+  wale chunk ke parts ke baad rukta hai (parts na
+  hon tab bhi) — pehle EOF tak padhai jaari thi:
+  dohra chunk/text judta, finishReason badal sakta,
+  error chunk poore jawab ko kata bana deta, khula
+  connection turn ko 300s phansa deta tha. ChatGPT
+  me [DONE] par break (completed na aaya ho toh
+  streamCut pehle se banta hai) aur
+  response.cancelled failed wali shakha me.
+- **Dohra terminal tool dedup:** withUniqueIds ab
+  server-id wala ek hi call (id+naam+args) dohra
+  aaye toh ek hi rakhta hai — pehle dusri ki id
+  badal kar dohra kaam pakka chal jata tha
+  (ChatGPT terminal output + Gemini dono raaste).
+  Bina server-id wale ek-jaise call asal parallel
+  ho sakte hain, achhute hain.
+- **Browser pin origin:** browser_read/back/close
+  ka anumati pin sirf host tha — wahi host dusra
+  port/scheme (localhost khaas) alag seva hai,
+  purani haan wahan lag sakti thi. Ab pin origin
+  (scheme+host+port, default port bina, JS
+  location.origin wala roop) hai; dabbe me origin
+  dikhta hai, browser_read ki JS jaanch bhi
+  location.origin milati hai.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1265 class, sirf purani warnings. git diff --check
+saaf. Local commit, push/APK nahi — §337–§364 agle
+ek-saath build me jayenge, v187 proof pehle.
+Bache jaal (audit se): clear-chat timeout par
+UI/DB alag, cron bubble save natija, relay thread
+seema + seen suchi, door kataav imaandari
+(tap/type kata text, notifications ginati, screen
+read marker), web_fetch/web_search saamne bina
+dabba (UX faisla user ka), FLAG_SECURE/recents
+thumbnail (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi. 'Sab
+chalta hai' proof se pehle nahi.

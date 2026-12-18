@@ -1,3 +1,7 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.plugins
 
 import android.content.Context
@@ -11,6 +15,9 @@ import com.radhe.assistant.tools.PreparedApproval
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -590,7 +597,19 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
                 .url(spec.url)
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
-            http.newCall(request).execute().use { response ->
+            // Cancel par blocking call bhi kategi —
+            // pehle rok dabane par bhi 90s taala phansa
+            // rehta tha (MCP wala hi jaal).
+            currentCoroutineContext().ensureActive()
+            val job = currentCoroutineContext()[Job]
+            val call = http.newCall(request)
+            val cancelHandle = job?.invokeOnCompletion(
+                onCancelling = true
+            ) {
+                if (job.isCancelled) call.cancel()
+            }
+            try {
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     "Plugin ne mana kiya (HTTP ${response.code})."
                 } else {
@@ -599,6 +618,16 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
                             "nahi liya."
                     raw.take(8_000).ifBlank { "(plugin ka khaali jawab)" }
                 }
+            }
+            } catch (error: java.io.IOException) {
+                if (job?.isCancelled == true) {
+                    throw CancellationException(
+                        "Plugin call rok di gayi"
+                    )
+                }
+                throw error
+            } finally {
+                cancelHandle?.dispose()
             }
         } catch (error: CancellationException) {
             throw error
@@ -705,13 +734,32 @@ class PluginInstallTool(context: Context) : Tool {
                 .dns(UrlGuard.pluginDns)
                 .build()
             val request = Request.Builder().url(url).get().build()
-            http.newCall(request).execute().use { response ->
+            currentCoroutineContext().ensureActive()
+            val job = currentCoroutineContext()[Job]
+            val call = http.newCall(request)
+            val cancelHandle = job?.invokeOnCompletion(
+                onCancelling = true
+            ) {
+                if (job.isCancelled) call.cancel()
+            }
+            try {
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     return "Plugin nahi mila (HTTP ${response.code})."
                 }
                 readBounded(response.body, 256_000)
                     ?: return "Plugin ki ghoshna bahut badi hai, " +
                         "nahi joda."
+            }
+            } catch (error: java.io.IOException) {
+                if (job?.isCancelled == true) {
+                    throw CancellationException(
+                        "Plugin laana rok diya gaya"
+                    )
+                }
+                throw error
+            } finally {
+                cancelHandle?.dispose()
             }
         } catch (error: CancellationException) {
             throw error
@@ -722,6 +770,8 @@ class PluginInstallTool(context: Context) : Tool {
                         .ifBlank { error.javaClass.simpleName }
                 )
         }
+        // Kata turn plugin nahi jodega.
+        currentCoroutineContext().ensureActive()
         val spec = PluginStore.parse(raw)
             ?: return "Yeh sahi plugin.json nahi hai, nahi joda."
         // Plugins folder hi symlink ho toh likhai bahar

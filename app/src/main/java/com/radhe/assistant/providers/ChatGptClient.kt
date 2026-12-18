@@ -404,7 +404,12 @@ class ChatGptClient(
             val trimmed = line.trim()
             if (!trimmed.startsWith("data:")) continue
             val data = trimmed.removePrefix("data:").trim()
-            if (data.isEmpty() || data == "[DONE]") continue
+            if (data.isEmpty()) continue
+            // [DONE] terminal hai: completed na aaya ho
+            // toh neeche streamCut banta hi hai; padhai
+            // jaari rakhne se khula connection turn ko
+            // stall seema tak phansa deta tha.
+            if (data == "[DONE]") break
 
             val root = try {
                 json.parseToJsonElement(data) as? JsonObject
@@ -761,7 +766,7 @@ class ChatGptClient(
                     break
                 }
                 "response.failed", "response.incomplete",
-                "error" -> {
+                "response.cancelled", "error" -> {
                     val response = root["response"]
                         as? JsonObject
                     // Fail hue jawab ka usage bhi asal

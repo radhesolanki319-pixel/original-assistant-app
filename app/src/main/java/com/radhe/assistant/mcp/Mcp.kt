@@ -1,3 +1,7 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.mcp
 
 import android.content.Context
@@ -12,6 +16,8 @@ import com.radhe.assistant.tools.PreparedApproval
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -448,8 +454,19 @@ object McpStore {
 /** Ek MCP server se JSON-RPC baat — initialize, tools/list, tools/call. */
 class McpClient(
     private val url: String,
-    private val token: String
+    private val token: String,
+    // Turn ka Job: cancel par blocking HTTP call bhi
+    // kategi aur agla post (khaas tools/call) shuru
+    // hi nahi hoga — pehle cancel ke baad bhi asal
+    // tool chal sakta tha, taala 3x120s phansa rehta.
+    private val job: Job? = null
 ) {
+    private fun checkActive() {
+        if (job?.isCancelled == true) {
+            throw CancellationException("MCP call rok di gayi")
+        }
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
     private val ids = AtomicInteger(0)
 
@@ -662,16 +679,21 @@ class McpClient(
             negotiatedVersion = agreed
         }
         // Notification — jawab ki umeed nahi; fail ho toh bhi aage badho.
+        // Par cancel chup nahi hoga: warna agla post chalega.
         try {
             post(buildJsonObject {
                 put("jsonrpc", "2.0")
                 put("method", "notifications/initialized")
             }.toString())
+        } catch (error: CancellationException) {
+            throw error
         } catch (ignored: Throwable) {
         }
+        checkActive()
     }
 
     private fun rpc(method: String, params: JsonObject): JsonObject {
+        checkActive()
         val id = ids.incrementAndGet()
         val body = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -766,6 +788,7 @@ class McpClient(
     }
 
     private fun post(body: String): String {
+        checkActive()
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/event-stream")
@@ -786,7 +809,14 @@ class McpClient(
             builder.header("Authorization", "Bearer $token")
         }
         sessionId?.let { builder.header("Mcp-Session-Id", it) }
-        http.newCall(builder.build()).execute().use { response ->
+        val call = http.newCall(builder.build())
+        val cancelHandle = job?.invokeOnCompletion(
+            onCancelling = true
+        ) {
+            if (job.isCancelled) call.cancel()
+        }
+        try {
+        return call.execute().use { response ->
             response.header("Mcp-Session-Id")?.trim()
                 ?.takeIf { it.isNotEmpty() && it.length <= 256 }
                 ?.let { sessionId = it }
@@ -796,7 +826,16 @@ class McpClient(
                     "MCP server ne HTTP ${response.code} diya."
                 )
             }
-            return text
+            text
+        }
+        } catch (error: java.io.IOException) {
+            // Cancel se kati call network galti nahi hai.
+            if (job?.isCancelled == true) {
+                throw CancellationException("MCP call rok di gayi")
+            }
+            throw error
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 
@@ -946,8 +985,10 @@ class McpRemoteTool(
                     "anumati ke baad badal gayi hai, isliye tool " +
                     "nahi chalaya. Dobara try karo — taaza dabba " +
                     "banege."
-                McpClient(server.url, token)
-                    .callTool(spec.originalName, argsJson)
+                McpClient(
+                        server.url, token,
+                        currentCoroutineContext()[Job]
+                    ).callTool(spec.originalName, argsJson)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -1168,8 +1209,10 @@ class McpAddTool(context: Context) : Tool {
                     val previous = start.previous
                     // Pehle jaancho, phir rakho — toota server
                     // suchi me nahi ghusega.
-                    val tools = McpClient(url, start.discoveryToken)
-                        .discoverTools()
+                    val tools = McpClient(
+                        url, start.discoveryToken,
+                        currentCoroutineContext()[Job]
+                    ).discoverTools()
                     // Jaanch lambi network call hai; beech
                     // me turn kata ho toh server/token
                     // phir bhi jud jata tha (blocking call
@@ -1638,8 +1681,10 @@ class McpRefreshTool(context: Context) : Tool {
                 ?: return@withContext "'$serverName' naam ka " +
                     "MCP server nahi hai."
             try {
-                val tools = McpClient(server.url, start.second)
-                    .discoverTools()
+                val tools = McpClient(
+                    server.url, start.second,
+                    currentCoroutineContext()[Job]
+                ).discoverTools()
                 // McpAdd wala hi niyam: kata turn suchi
                 // nahi badlega.
                 ensureActive()

@@ -585,8 +585,12 @@ class GeminiClient(
             candidate["finishReason"].primitiveContent()?.let {
                 finishReason = it
             }
+            // finishReason ke saath parts na bhi hon toh
+            // yahi terminal hai — continue karne se
+            // padhai EOF tak jaari rehti thi.
             val parts = ((candidate["content"] as? JsonObject)
-                ?.get("parts") as? JsonArray) ?: continue
+                ?.get("parts") as? JsonArray)
+                ?: JsonArray(emptyList())
             for (element in parts) {
                 val part = element as? JsonObject ?: continue
                 // Soch wala hissa chat me nahi dikhana, par
@@ -643,6 +647,13 @@ class GeminiClient(
                     }
                 }
             }
+            // Terminal chunk ke parts ho gaye — ab rukho.
+            // Aage padhne se dohra chunk/text judta tha,
+            // finishReason badal sakta tha, error chunk
+            // poore jawab ko kata bana deta tha, aur
+            // connection khula rahe toh turn 300s
+            // phansa rehta tha.
+            if (finishReason != null) break
         }
 
         if (!sawAnyData && plainJson.isNotBlank()) {

@@ -1191,8 +1191,24 @@ fun kotlinx.serialization.json.JsonElement?.primitiveInt(): Int? =
  * di hui nahi rehti (Gemini echo wala jaal).
  */
 fun List<ToolCall>.withUniqueIds(): List<ToolCall> {
+    // Server-id wala ek hi call dohra aaye (proxy
+    // replay / terminal ke baad dohra chunk) toh woh
+    // ek hi maang hai — pehle dusri ki id badal kar
+    // dohra kaam pakka chal jata tha (bina-anumati
+    // tool chup-chaap do baar). Bina server-id wale
+    // ek-jaise call asal parallel ho sakte hain,
+    // woh achhute rahenge.
+    val seenCalls = mutableSetOf<List<Any>>()
+    val deduped = filter { call ->
+        !call.idFromServer || seenCalls.add(
+            listOf(
+                call.id, call.name, call.argumentsJson,
+                call.argumentsValid
+            )
+        )
+    }
     val seen = mutableSetOf<String>()
-    return mapIndexed { index, call ->
+    return deduped.mapIndexed { index, call ->
         if (seen.add(call.id)) {
             call
         } else {

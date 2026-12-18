@@ -615,9 +615,36 @@ object BrowserBridge {
 /** JS string me surakshit daalne ke liye. */
 private fun jsQuote(value: String): String = JSONObject.quote(value)
 
-/** Anumati dabbe ke liye sirf host — pate ki query me rahasya ho sakta hai. */
-private fun currentPageHost(): String =
-    UrlGuard.parseHttp(BrowserBridge.currentUrl)?.host ?: "khula page"
+/**
+ * Anumati dabbe ke liye sirf origin (scheme+host+port)
+ * — pate ki query me rahasya ho sakta hai, par sirf
+ * host kaafi nahi: wahi host dusra port/scheme alag
+ * seva hai (localhost par khaas), purani haan wahan
+ * nahi chalegi. Roop JS location.origin jaisa hai
+ * (default port nahi dikhta) taaki dono jaanch milein.
+ */
+private fun currentPageOrigin(): String {
+    val uri = UrlGuard.parseHttp(BrowserBridge.currentUrl)
+        ?: return "khula page"
+    val scheme = uri.scheme.lowercase()
+    val host = uri.host.lowercase().trimEnd('.')
+    val shownHost = if (host.contains(':') &&
+        !host.startsWith("[")
+    ) {
+        "[$host]"
+    } else {
+        host
+    }
+    val defaultPort = if (scheme == "https") 443 else 80
+    val portPart = if (uri.port == -1 ||
+        uri.port == defaultPort
+    ) {
+        ""
+    } else {
+        ":${uri.port}"
+    }
+    return "$scheme://$shownHost$portPart"
+}
 
 /**
  * Anumati usi host ke liye hai jo dabbe me dikha tha.
@@ -643,12 +670,12 @@ private fun currentPageHost(): String =
  * line hoti hi nahi, isliye pehli nayi line hi alag
  * karne ka nishan hai.
  */
-private fun hostApprovalToken(
+private fun originApprovalToken(
     argsJson: String,
     host: String
 ): String = host + "\n" + argsJson.hashCode()
 
-private fun hostTokenMatchesCurrent(
+private fun originTokenMatchesCurrent(
     token: String?,
     argsJson: String
 ): Boolean {
@@ -656,7 +683,7 @@ private fun hostTokenMatchesCurrent(
     val host = token.substringBefore("\n")
     val argsHash = token.substringAfter("\n", "")
         .toIntOrNull() ?: return false
-    return host == currentPageHost() &&
+    return host == currentPageOrigin() &&
         argsHash == argsJson.hashCode()
 }
 
@@ -871,17 +898,17 @@ class BrowserReadTool : Tool {
     // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Khule browser page ka text padhu?\n\nPage: " +
-            currentPageHost()
+            currentPageOrigin()
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
-        val host = currentPageHost()
+        val host = currentPageOrigin()
         PreparedApproval(
             dialogDetail =
                 "Khule browser page ka text padhu?\n\nPage: " +
                     host,
-            token = hostApprovalToken(argsJson, host)
+            token = originApprovalToken(argsJson, host)
         )
     } catch (error: CancellationException) {
         throw error
@@ -916,18 +943,14 @@ class BrowserReadTool : Tool {
         // tha). Read JS navigation nahi karta, isliye
         // kataar ke andar eval se deadlock nahi.
         return BrowserBridge.navLocked {
-            if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
+            if (!originTokenMatchesCurrent(prepared.token, argsJson)) {
                 return@navLocked HOST_CHANGED_MSG
             }
-            val wantHost = prepared.token.orEmpty()
-                .substringBefore("\n").lowercase().trimEnd('.')
-                .removePrefix("[").removeSuffix("]")
+            val wantOrigin = prepared.token.orEmpty()
+                .substringBefore("\n")
             val js = """
             (function(){
-              var hereHost = (location.hostname || '')
-                .toLowerCase().replace(/\.$/, '')
-                .replace(/^\[|\]$/g, '');
-              if (hereHost !== ${jsQuote(wantHost)})
+              if ((location.origin || '') !== ${jsQuote(wantOrigin)})
                 return 'NAHI_HOST_BADAL_GAYA';
               var text = (document.body ? document.body.innerText : '') || '';
               text = text.replace(/\n{3,}/g,'\n\n').slice(0,9000);
@@ -1800,7 +1823,7 @@ class BrowserBackTool : Tool {
     // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Browser me pichle page par jau?\n\nPage: " +
-            currentPageHost()
+            currentPageOrigin()
 
     override suspend fun prepareApproval(
         argsJson: String
@@ -1813,12 +1836,12 @@ class BrowserBackTool : Tool {
                 abortResult = BrowserBridge.CLOSED_MSG
             )
         } else {
-            val host = currentPageHost()
+            val host = currentPageOrigin()
             PreparedApproval(
                 dialogDetail =
                     "Browser me pichle page par jau?\n\nPage: " +
                         host,
-                token = hostApprovalToken(argsJson, host)
+                token = originApprovalToken(argsJson, host)
             )
         }
     } catch (error: CancellationException) {
@@ -1841,7 +1864,7 @@ class BrowserBackTool : Tool {
         prepared: PreparedApproval
     ): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
+        if (!originTokenMatchesCurrent(prepared.token, argsJson)) {
             return HOST_CHANGED_MSG
         }
         return BrowserBridge.goBack()
@@ -1861,7 +1884,7 @@ class BrowserCloseTool(private val context: Context) : Tool {
     // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Browser band karu?\n\nKhula page: " +
-            currentPageHost()
+            currentPageOrigin()
 
     override suspend fun prepareApproval(
         argsJson: String
@@ -1872,11 +1895,11 @@ class BrowserCloseTool(private val context: Context) : Tool {
                 abortResult = BrowserBridge.CLOSED_MSG
             )
         } else {
-            val host = currentPageHost()
+            val host = currentPageOrigin()
             PreparedApproval(
                 dialogDetail =
                     "Browser band karu?\n\nKhula page: " + host,
-                token = hostApprovalToken(argsJson, host)
+                token = originApprovalToken(argsJson, host)
             )
         }
     } catch (error: CancellationException) {
@@ -1899,7 +1922,7 @@ class BrowserCloseTool(private val context: Context) : Tool {
         prepared: PreparedApproval
     ): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!hostTokenMatchesCurrent(prepared.token, argsJson)) {
+        if (!originTokenMatchesCurrent(prepared.token, argsJson)) {
             return HOST_CHANGED_MSG
         }
         return BrowserBridge.close(context)
