@@ -825,16 +825,69 @@ object SmartMemoryBackup {
             // taala sirf asal ghayab hisse par lagega aur
             // zip dobara banana (compression) hamesha
             // taalo ke bahar rahega.
+            // §375: naam normalize karke ginno (./memory/
+            // MEMORY.md wali purani entry taazi canonical
+            // ko rok deti thi aur restore pehli purani
+            // lagata tha), dohri entry pehchano, aur har
+            // maujooda entry ka ANDAR bhi scan karo —
+            // pehle sirf naam-jaanch thi, isliye staging
+            // se hati rahasya-wali MEMORY.md enrich
+            // wapas jod kar mirror/Drive bhej deta tha.
             val existing = HashSet<String>()
+            val badContent = HashSet<String>()
             var hasSecretEntry = false
+            var hasDuplicateEntry = false
             ZipInputStream(zipFile.inputStream().buffered())
                 .use { zip ->
+                    val scanBuf = ByteArray(256 * 1024)
                     var entry = zip.nextEntry
                     while (entry != null) {
-                        existing.add(entry.name)
-                        if (isSecretRelPath(entry.name)) {
+                        val norm = normalizeRelPath(entry.name)
+                        if (norm == null ||
+                            isSecretRelPath(norm)
+                        ) {
                             hasSecretEntry = true
                             secretRemoved++
+                        } else if (!existing.add(norm)) {
+                            hasDuplicateEntry = true
+                        } else {
+                            var tail = ""
+                            var total = 0L
+                            var bad = false
+                            while (true) {
+                                val read = zip.read(scanBuf)
+                                if (read <= 0) break
+                                total += read
+                                if (total >
+                                    64L * 1024 * 1024
+                                ) {
+                                    bad = true
+                                    break
+                                }
+                                val chunk = tail + String(
+                                    scanBuf, 0, read,
+                                    Charsets.ISO_8859_1
+                                )
+                                val noNul =
+                                    chunk.replace("\u0000", "")
+                                if (SecretGuard.scrub(chunk) !=
+                                        chunk ||
+                                    (noNul.length !=
+                                        chunk.length &&
+                                        SecretGuard.scrub(noNul) !=
+                                            noNul)
+                                ) {
+                                    bad = true
+                                    break
+                                }
+                                tail = chunk.takeLast(8192)
+                            }
+                            if (bad) {
+                                badContent.add(norm)
+                                existing.remove(norm)
+                                hasSecretEntry = true
+                                secretRemoved++
+                            }
                         }
                         entry = zip.nextEntry
                     }
@@ -969,12 +1022,35 @@ object SmartMemoryBackup {
                     "sessions_full_backup.json"] =
                     chat.json.toByteArray(Charsets.UTF_8)
             }
-            val missing = wanted.filterKeys { it !in existing }
+            // §375: judne wale bytes bhi scan — staging
+            // se hati rahasya-wali yaad yahi se wapas
+            // ghus jati thi. Mile toh entry chhodo,
+            // ginati me dikhao, baaki backup jaye.
+            val wantedClean = wanted.filter { (name, bytes) ->
+                val text = String(bytes, Charsets.ISO_8859_1)
+                val noNul = text.replace("\u0000", "")
+                val bad = bytes.size > 64 * 1024 * 1024 ||
+                    SecretGuard.scrub(text) != text ||
+                    (noNul.length != text.length &&
+                        SecretGuard.scrub(noNul) != noNul)
+                if (bad) {
+                    hasSecretEntry = true
+                    secretRemoved++
+                    if (name.startsWith("memory/")) {
+                        skippedMemory++
+                    }
+                }
+                !bad
+            }
+            val missing =
+                wantedClean.filterKeys { it !in existing }
             // Rahasya entry ho toh kuch missing na ho
             // tab bhi zip dobara bane — pehle aisi zip
             // bina saaf hue mirror/Drive par chali
             // jati thi, .env samet.
-            if (missing.isNotEmpty() || hasSecretEntry) {
+            if (missing.isNotEmpty() || hasSecretEntry ||
+                hasDuplicateEntry
+            ) {
                 val tmp = File(
                     zipFile.parentFile,
                     zipFile.name + ".enrich.tmp"
@@ -987,21 +1063,24 @@ object SmartMemoryBackup {
                         ZipInputStream(
                             zipFile.inputStream().buffered()
                         ).use { zip ->
+                            val written = HashSet<String>()
                             var entry = zip.nextEntry
                             while (entry != null && !overLimit) {
-                                // Rahasya-jaisi entry purane
-                                // zip me ho toh woh bhi
-                                // hat jayegi (v174 niyam).
-                                if (isSecretRelPath(
-                                        entry.name
-                                    )
+                                // Rahasya-jaisi, andar-rahasya
+                                // wali aur dohri entry hat
+                                // jayegi; naam normalize
+                                // hokar likha jayega (§375).
+                                val norm =
+                                    normalizeRelPath(entry.name)
+                                if (norm == null ||
+                                    isSecretRelPath(norm) ||
+                                    norm in badContent ||
+                                    !written.add(norm)
                                 ) {
                                     entry = zip.nextEntry
                                     continue
                                 }
-                                out.putNextEntry(
-                                    ZipEntry(entry.name)
-                                )
+                                out.putNextEntry(ZipEntry(norm))
                                 while (true) {
                                     val read = zip.read(buffer)
                                     if (read < 0) break
@@ -1047,15 +1126,34 @@ object SmartMemoryBackup {
                 )
                 if (bak.exists()) bak.delete()
                 if (zipFile.renameTo(bak) &&
-                    tmp.renameTo(zipFile)
+                    (tmp.renameTo(zipFile) ||
+                        // §375: rename fail ho toh copy
+                        // fallback — pehle asal zip gayab
+                        // aur sirf orphan .bak bachta tha.
+                        try {
+                            tmp.inputStream().buffered()
+                                .use { input ->
+                                    zipFile.outputStream()
+                                        .buffered().use { out ->
+                                            input.copyTo(out)
+                                        }
+                                }
+                            zipFile.length() == tmp.length()
+                        } catch (ignored: Throwable) {
+                            false
+                        })
                 ) {
                     bak.delete()
+                    tmp.delete()
                 } else {
                     // Kuch atke toh asal zip waisa hi
                     // rakho — aur mirror/Drive par
                     // NAHI bhejo: rahasya entry usi
                     // purani zip me ho sakti hai.
-                    if (!zipFile.exists() && bak.exists()) {
+                    if (bak.exists()) {
+                        // Aadhi copy wali zip hata kar
+                        // asal wapas (§375).
+                        zipFile.delete()
                         bak.renameTo(zipFile)
                     }
                     tmp.delete()
@@ -2662,7 +2760,7 @@ object SmartMemoryBackup {
     private fun describeSafeSettings(text: String): String =
         try {
             val prefJson = JSONObject(text)
-                .optJSONObject("prefs") ?: return ""
+                .optJSONObject("prefs") ?: JSONObject()
             val labels = linkedMapOf(
                 "provider_url" to "Provider pata",
                 "provider_kind" to "Provider prakar",

@@ -414,6 +414,9 @@ private fun describe(goal: Goal): String =
             "\n  Pragati: " + goal.notes.takeLast(5).joinToString(" | "))
 
 class GoalAddTool(private val context: Context) : Tool {
+    // Peeche (cron/gateway) se pakki haalat nahi badlegi —
+    // ajnabi text ghuma kar jhootha goal nahi rakhega (§375).
+    override val backgroundAllowed = false
     override val name = "goal_add"
     override val description =
         "User ka lambe samay ka lakshya (goal) rakho. Sirf tab jab user " +
@@ -538,6 +541,7 @@ class GoalListTool(private val context: Context) : Tool {
 }
 
 class GoalProgressTool(private val context: Context) : Tool {
+    override val backgroundAllowed = false
     override val name = "goal_progress"
     override val description =
         "Kisi goal par pragati ki chhoti tippani likho (kya hua, agla kadam)."
@@ -563,6 +567,7 @@ class GoalProgressTool(private val context: Context) : Tool {
 }
 
 class GoalCompleteTool(private val context: Context) : Tool {
+    override val backgroundAllowed = false
     override val name = "goal_complete"
     override val description = "Goal pura ho gaya — use ho gaya mark karo."
     override val parametersJson =

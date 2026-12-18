@@ -1944,7 +1944,9 @@ class AssistantAgent(
                             "MEMORY: <kaam ki pakki baat>\n" +
                             "LESSON <vishay> :: <seekh>\n" +
                             "Kuch pakka na ho toh sirf NONE likho.\n\n" +
-                            "User: " + userText.take(REVIEW_INPUT_CHARS) +
+                            "User: " +
+                            SecretGuard.scrub(userText)
+                                .take(REVIEW_INPUT_CHARS) +
                             "\nAssistant: " +
                             SecretGuard.scrub(answerText)
                                 .take(REVIEW_INPUT_CHARS),

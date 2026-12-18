@@ -293,6 +293,7 @@ private fun kanbanFenceStrip(text: String): String {
 
 class KanbanAddTool(context: Context) : Tool {
     private val appContext = context.applicationContext
+    override val backgroundAllowed = false
     override val name = "kanban_add"
     override val description =
         "Board par naya kaam card lagao. column: todo, doing ya done " +
@@ -449,6 +450,7 @@ class KanbanListTool(context: Context) : Tool {
 
 class KanbanMoveTool(context: Context) : Tool {
     private val appContext = context.applicationContext
+    override val backgroundAllowed = false
     override val name = "kanban_move"
     override val description =
         "Card dusre khane me bhejo (todo/doing/done)."

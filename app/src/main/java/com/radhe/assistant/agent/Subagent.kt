@@ -78,6 +78,8 @@ class DelegateTaskTool(
     private val toolsProvider: () -> List<Tool>
 ) : Tool {
 
+    // Peeche se meta-tool nahi: quota + bina-dekhe kaam (§375).
+    override val backgroundAllowed = false
     override val name = "delegate_task"
     override val description =
         "Ek bada, alag-thalag kaam chhote agent (subagent) ko do — jaise " +
@@ -472,6 +474,7 @@ class MakePlanTool(
     private val settings: SettingsStore
 ) : Tool {
 
+    override val backgroundAllowed = false
     override val name = "make_plan"
     override val description =
         "Bade kaam se pehle kadam-dar-kadam yojana banao aur rakho. " +

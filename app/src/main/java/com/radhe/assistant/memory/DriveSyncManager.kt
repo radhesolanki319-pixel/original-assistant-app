@@ -911,6 +911,17 @@ object DriveSyncManager {
         activity: Activity,
         email: String
     ) {
+        // §375: backup/restore chalte beech account
+        // badalna/disconnect purane account ka data
+        // laga kar chup ho jata tha — busy ho toh roko.
+        if (sSyncBusy.get()) {
+            toast(
+                activity,
+                "Backup/restore chal raha hai — " +
+                    "khatam hone ke baad account badlo"
+            )
+            return
+        }
         try {
             AlertDialog.Builder(activity)
                 .setTitle("Google Drive Connected")
@@ -930,6 +941,14 @@ object DriveSyncManager {
     }
 
     private fun disconnect(activity: Activity) {
+        if (sSyncBusy.get()) {
+            toast(
+                activity,
+                "Backup/restore chal raha hai — " +
+                    "khatam hone ke baad disconnect karo"
+            )
+            return
+        }
         sAccountGeneration.incrementAndGet()
         sPendingConsentAction = null
         sConsentAttempts.set(0)
@@ -1724,7 +1743,39 @@ object DriveSyncManager {
         keepId: String
     ): Int {
         var failed = 0
-        val targets = all.filter { it.id != keepId }
+        // §375: trash se thik pehle taazi suchi — upload
+        // ke dauraan dusre phone ki bani/badli taaza
+        // copy purani suchi par trash ho jati thi.
+        // Jo copy suchi ke baad aayi ya badli, woh
+        // chhodo aur ginati me batao.
+        val fresh = try {
+            findAllDriveFiles(token)
+        } catch (ignored: Throwable) {
+            null
+        }
+        val targets = if (fresh == null) {
+            // Taazi suchi na mile toh andhe trash nahi.
+            return all.count { it.id != keepId }
+        } else {
+            val known = all.associateBy { it.id }
+            val keepMs = fresh.firstOrNull {
+                it.id == keepId
+            }?.modifiedAtMs ?: 0L
+            fresh.filter { meta ->
+                if (meta.id == keepId) {
+                    false
+                } else {
+                    val before = known[meta.id]
+                    val stale = before != null &&
+                        meta.modifiedAtMs <=
+                            before.modifiedAtMs + 2_000L &&
+                        (keepMs <= 0L ||
+                            meta.modifiedAtMs <= keepMs)
+                    if (!stale) failed++
+                    stale
+                }
+            }
+        }
         for ((index, meta) in targets.withIndex()) {
             // Kul ghadi paar ho toh bachi copy ginati
             // me fail dikhao — upload safal ho chuka

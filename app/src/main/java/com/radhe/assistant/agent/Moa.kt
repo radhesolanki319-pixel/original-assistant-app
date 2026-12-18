@@ -38,6 +38,7 @@ private fun moaClientFor(snap: ProviderSnapshot): ModelClient =
 
 class AskModelsTool(private val settings: SettingsStore) : Tool {
 
+    override val backgroundAllowed = false
     override val name = "ask_models"
     override val description =
         "Mushkil ya bade faisle wala sawaal kai modelon se ek saath " +

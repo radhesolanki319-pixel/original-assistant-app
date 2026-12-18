@@ -18940,3 +18940,64 @@ v187 proof pehle. Relay deploy push ke saath hoga
 chalegi nahi — imaandar seema.
 WAITING_USER: v187 proof, fir ek-saath build ke
 baad ek baar pairing code Kiwi ko dena.
+
+## §375 Enrich secret-scan, peeche-likhai band, trash taazgi (2026-12-18 shaam, 19:03 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta). §374 dusre chal rahe kaam ka tha, isliye
+yeh §375 hai; usme dikha purana compile error
+(describeSafeSettings expression-body return) bhi
+theek kiya.
+
+- **Enrich andar-scan:** maujooda zip entry ka andar
+  bhi tukdo me SecretGuard scan (64MB se badi entry
+  chhutegi), aur judne wale bytes (yaad/settings/
+  chat) bhi scan — staging se hati rahasya-wali
+  MEMORY.md enrich wapas jod kar Downloads mirror/
+  Drive bhej deta tha, woh raasta band. Naam
+  normalize + dohri entry dedupe: ./memory/MEMORY.md
+  wali purani entry taazi canonical ko rok kar
+  restore me jeet jati thi. Rename fail par copy
+  fallback + lambai jaanch; aadhi copy par asal
+  .bak wapas.
+- **Peeche pakki-likhai band:** goal_add/progress/
+  complete, kanban_add/move ab backgroundAllowed=
+  false (memory_save/learning_add wala hi niyam) —
+  cron/gateway turn ajnabi text se goal/board nahi
+  badlega. Meta tool (delegate_task/make_plan/
+  ask_models) bhi peeche band — quota + bina-dekhe
+  file-likhai band. Saamne waisa hi.
+- **Review scrub kram:** background review me user
+  text pehle scrub, phir kataav — 2000-akshar seema
+  par kati aadhi key pehchan se bach kar chhote
+  model ko jati thi.
+- **Account-switch busy jaal:** backup/restore
+  chalte beech disconnect/account-badlo roka jata
+  hai (toast ke saath) — pehle purane account ka
+  data lag kar chup ho jata tha.
+- **Duplicate trash taazgi:** trash se thik pehle
+  taazi suchi; jo copy suchi ke baad aayi/badli ya
+  rakhi copy se nayi hai, woh trash nahi hogi,
+  ginati me dikhegi. Taazi suchi na mile toh
+  andha trash nahi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+0 error, 1277 class. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §337–§375 agle ek-saath build me jayenge,
+v187 proof pehle.
+Bache jaal: enrich tri-state Drive natija (skip par
+"chadh gaya" jhooth), enrich lock/bak recovery,
+restore apply ke andar shouldContinue (busy jaal
+UI raasta band karta hai), peeche personal-read
+tools (goal/kanban/learning/skill/cron/mcp/plugin
+suchi), Muse door LAN HTTP chaabi (user faisla),
+web_fetch peeche exfil (UX faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, sticker/
+screen proof, Jenna brain key/Google login, nayi
+chaabi/pairing, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.
