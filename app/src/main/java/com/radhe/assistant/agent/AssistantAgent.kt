@@ -18,6 +18,7 @@ import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.providers.clearToolsOnSafetyStop
+import com.radhe.assistant.providers.hasDeterministic4xx
 import com.radhe.assistant.providers.hasErrorTag
 import com.radhe.assistant.providers.hasVisibleText
 import com.radhe.assistant.providers.isPureModelNotFound
@@ -1039,6 +1040,19 @@ class AssistantAgent(
         // Har nayi koshish se pehle: mood jaal taaza aur
         // adrishya tukda kata — pichli koshish ka adhura
         // tag/soch agli koshish ke jawab me nahi ghusega.
+        // Is round me dikha text: poore turn ka text
+        // dekhne se pichle round ki preamble (tool se
+        // pehle ki baat) dobara-koshish ke darwaze
+        // band kar deti thi, chahe is round me ek
+        // akshar na aaya ho. Kasauti round ke hisse
+        // par hai; kataav attemptBaseLength tak hi
+        // hota hai, preamble bachi rehti hai.
+        fun roundHasVisibleText(): Boolean =
+            hasVisibleText(
+                fullText.substring(
+                    minOf(attemptBaseLength, fullText.length)
+                )
+            )
         fun resetForAttempt() {
             moodPending = StringBuilder()
             moodResolved = false
@@ -1112,7 +1126,7 @@ class AssistantAgent(
                     "not found for api version", "not_found"
                 ).any { it in lowerMessage }
                 val toolRejected = roundToolSpecs.isNotEmpty() &&
-                    !hasVisibleText(fullText) && badRequest &&
+                    !roundHasVisibleText() && badRequest &&
                     !notToolCause
                 if (!toolRejected) {
                     // Tasveer par 400/422: model shayad tasveer
@@ -1121,7 +1135,7 @@ class AssistantAgent(
                     // wajah key/quota ho toh tasveer ko dosh
                     // dena bhi jhooth hai — asal wajah jayegi.
                     if (imageBase64 != null && badRequest &&
-                        !hasVisibleText(fullText) && !notToolCause
+                        !roundHasVisibleText() && !notToolCause
                     ) {
                         throw ModelCallException(
                             "arre, yeh tasveer mujhse khul nahi rahi 🥺 " +
@@ -1147,7 +1161,7 @@ class AssistantAgent(
                         "quota", "billing", "too large",
                         "context_length", "safety-block"
                     ).any { it in retryLower }
-                    if (imageBase64 != null && !hasVisibleText(fullText) &&
+                    if (imageBase64 != null && !roundHasVisibleText() &&
                         !retryNotImageCause &&
                         ("HTTP 400" in retryMessage ||
                             "HTTP 422" in retryMessage)
@@ -1196,23 +1210,32 @@ class AssistantAgent(
             // (fullText.isBlank()) dobara koshish rok deti
             // thi aur wahi ghisi fallback history me save
             // hokar dohrati thi. Saaf text hi asal kasauti
-            // hai — pehle ke round ka asal text ho toh
-            // dobara koshish nahi (dohra jawab nahi).
-            val cleanFullBlank = JennaPersona.cleanForChat(
+            // hai — par kasauti is round ke hisse par:
+            // pehle round ki preamble ho toh bhi is
+            // round ka khaali jawab dobara koshish
+            // payega, preamble kataav me bachi rahegi
+            // (dohra jawab nahi, preamble gayab bhi nahi).
+            val cleanRoundBlank = JennaPersona.cleanForChat(
                 JennaPersona.stripAllMoodTags(
-                    fullText.toString()
+                    fullText.substring(
+                        minOf(
+                            attemptBaseLength, fullText.length
+                        )
+                    )
                 )
             ).isBlank()
             if (result.toolCalls.isEmpty() &&
-                cleanResultBlank && cleanFullBlank &&
+                cleanResultBlank && cleanRoundBlank &&
                 !emptyRetryDone && roundToolSpecs.isNotEmpty()
             ) {
                 emptyRetryDone = true
                 roundToolSpecs = emptyList()
                 // Kachcha soch/tag wala hissa saaf karke
-                // dobara koshish taaza shuru karo.
-                fullText.setLength(0)
-                lastCleanSent = ""
+                // dobara koshish taaza shuru karo — kataav
+                // sirf round ke hisse ka, pehle round ki
+                // preamble aur uska dikha roop bacha rahe.
+                fullText.setLength(attemptBaseLength)
+                lastCleanSent = attemptBaseClean
                 pendingSinceClean = 0
                 lastCleanAtMs = System.currentTimeMillis()
                 onStatus("hmm, ruk ek second…")
@@ -1405,14 +1428,18 @@ class AssistantAgent(
                         metaToolCounts[toolCall.name] =
                             metaCount + 1
                     }
-                    // Naam sirf asal chalane par: offer-na-
-                    // hua/seema-roka/user-mana wala kaam
-                    // "shuru hua" bankar history me jata tha
-                    // aur model use dohrane se hichakta tha.
-                    attemptedTools.add(toolCall.name)
+                    // Naam sirf asal chalane par (anumati
+                    // ke baad, runToolQuietly ke andar):
+                    // offer-na-hua/seema-roka/user-mana/
+                    // taiyaari-fail wala kaam "shuru hua"
+                    // bankar history me jata tha aur model
+                    // use dohrane se hichakta tha.
                     runToolQuietly(
                         toolCall.name, toolCall.argumentsJson,
-                        onStatus, perResultCap
+                        onStatus, perResultCap,
+                        onStarted = {
+                            attemptedTools.add(toolCall.name)
+                        }
                     )
                 }
                 messages.add(
@@ -2608,10 +2635,20 @@ class AssistantAgent(
                         // DEADLINE_EXCEEDED/INTERNAL) bhi wahi.
                         listOf("HTTP 408", "HTTP 500", "HTTP 502",
                             "HTTP 503", "HTTP 504", "HTTP 529",
-                            "overloaded_error", "overloaded",
-                            "unavailable", "deadline_exceeded",
-                            "internal_error", "internal error")
+                            "overloaded_error",
+                            "deadline_exceeded",
+                            "internal_error")
                             .any { it in message || it in lowerRetry } ||
+                        // Aam shabd ("unavailable" aadi)
+                        // pakke mana wale 4xx (400/401/403/
+                        // 404/422) par retry nahi
+                        // banayenge — body ke shabd par
+                        // wahi mari call ghumti thi.
+                        (!hasDeterministic4xx(lowerRetry) &&
+                            listOf(
+                                "overloaded", "unavailable",
+                                "internal error"
+                            ).any { it in lowerRetry }) ||
                         // Beech-stream 5xx me code sirf tag
                         // bankar aata hai ("[503]") — [429]
                         // wala hi jaal, warna shabd na ho
@@ -2652,7 +2689,12 @@ class AssistantAgent(
         onStatus: (String) -> Unit,
         // Is round ke budget se mila hissa; akele round
         // me purani poori seema hi aati hai.
-        resultCap: Int = MAX_TOOL_RESULT_CHARS
+        resultCap: Int = MAX_TOOL_RESULT_CHARS,
+        // Asal run shuru hone par (anumati milne ke
+        // baad) ek baar — "shuru hua kaam" ka nishan
+        // yahi lagta hai, mana/abort/taiyaari-fail par
+        // kabhi nahi.
+        onStarted: () -> Unit = {}
     ): String {
         val tool = try {
             tools.find(name)
@@ -2767,6 +2809,7 @@ class AssistantAgent(
                 }
             }
             onStatus(statusLine(name))
+            onStarted()
             val result = if (prepared != null) {
                 tool.runPrepared(argsJson, prepared)
             } else {

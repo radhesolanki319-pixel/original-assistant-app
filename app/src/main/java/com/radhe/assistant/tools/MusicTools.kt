@@ -767,7 +767,15 @@ class MusicControlTool(
                 if (awaitPlaying(controller)) {
                     describe(freshOf(controller))
                 } else {
-                    null
+                    // Naam na aaya par session bajne ki
+                    // haalat me hai: seedhi dobara
+                    // dabav na mare, imaandar jawab do
+                    // (describe naam-pakka-nahi bolta
+                    // hai, darwaze ka ok bhi nakli naam
+                    // par sach nahi hoga).
+                    freshOf(controller).takeIf {
+                        isAudibleState(it)
+                    }?.let { describe(it) }
                 }
             }
             "pause" -> {
@@ -814,7 +822,13 @@ class MusicControlTool(
                 if (awaitPlaying(fresh)) {
                     describe(freshOf(fresh))
                 } else {
-                    null
+                    // Skip ho chuka, naam na aaya par
+                    // session bajne ki haalat me hai:
+                    // seedhi dobara skip/dabav na mare,
+                    // imaandar naam-pakka-nahi jawab do.
+                    freshOf(fresh).takeIf {
+                        isAudibleState(it)
+                    }?.let { describe(it) }
                 }
             }
             else -> null

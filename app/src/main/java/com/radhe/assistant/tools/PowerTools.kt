@@ -1083,9 +1083,17 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
     // apni chat/notification me); gateway/MCP nahi.
     override val cronReadAllowed = true
     override fun approvalSummary(argsJson: String): String {
-        val query = ToolArgs.string(
+        val raw = ToolArgs.string(
             ToolArgs.parse(argsJson), "query"
-        ).trim().take(80)
+        ).trim()
+        // Kata shabd kul ginati ke saath — dabbe me
+        // dikha hissa hi poori khoj lagti thi
+        // (write_file wala hi niyam).
+        val query = if (raw.length > 80) {
+            raw.take(80) + "… (kul ${raw.length} akshar)"
+        } else {
+            raw
+        }
         return "Workspace files me \"$query\" khoju?"
     }
     override val name = "search_files"

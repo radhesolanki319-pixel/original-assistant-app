@@ -794,7 +794,14 @@ class AnthropicClient : ModelClient {
                     streamCut = true
                 }
             }
-            if (streamCut) break
+            // message_stop antim nishan hai — uske
+            // baad aaya text/tool/error is jawab ka
+            // hissa nahi. Pehle loop EOF/[DONE] tak
+            // chalta rehta tha: server connection
+            // khula rakhe toh jawab pura hone par bhi
+            // stream atki rehti thi, aur baad wala
+            // tukda jawab me ghus sakta tha.
+            if (streamCut || sawStop) break
         }
 
         if (!sawAnyData && plainJson.isNotBlank()) {

@@ -650,7 +650,10 @@ object MuseRelayClient {
             return
         }
         var completed = false
-        var expiredNotStarted = false
+        // Kaam shuru hi nahi hua (expiry / darwaze ki
+        // pre-work mana): jawab cache/dedup me nahi
+        // rakhenge, wahi chaabi se asal retry chalegi.
+        var notStarted = false
         try {
             // Kaam shuru hone se PEHLE disk nishan pakka:
             // beech me process mare toh dohra aane par
@@ -663,15 +666,15 @@ object MuseRelayClient {
                 !request.optString("method", "GET")
                     .equals("GET", ignoreCase = true)
             ) {
+                // Kaam shuru hi nahi hua — nishan dono
+                // jagah se hatao, warna wahi chaabi ki
+                // retry cached unknown par atki rehti
+                // aur asal kaam kabhi chalta hi nahi.
                 synchronized(seen) {
-                    val entry = seen[id]
-                    if (entry != null && entry.payload == null) {
-                        entry.payload = unknownPayload
-                        entry.completedAtMs =
-                            System.currentTimeMillis()
-                    }
+                    seen.remove(id)
                     persistedSeen.remove(id)
                 }
+                persistSeen(context)
                 if (gen == generation) {
                     ack(base, token, id)
                     sendReply(base, token, unknownPayload, gen)
@@ -706,11 +709,11 @@ object MuseRelayClient {
                 expiresAt > 0 &&
                 System.currentTimeMillis() > expiresAt
             ) {
-                expiredNotStarted = true
+                notStarted = true
                 503 to """{"ok":false,"error":"Maang der se pahunchi, kaam shuru nahi kiya. Phir bhejo."}"""
             } else {
                 try {
-                    MuseDoorServer.dispatch(
+                    val dispatched = MuseDoorServer.dispatch(
                         context,
                         request.optString("method", "GET"),
                         request.optString("path", "/"),
@@ -720,6 +723,12 @@ object MuseRelayClient {
                         "relay",
                         expiresAt
                     )
+                    // Darwaze ki pre-work mana (chaabi/
+                    // epoch/busy/deadline): kaam shuru
+                    // hi nahi hua, cache/dedup me nahi
+                    // rakhenge.
+                    notStarted = dispatched.notStarted
+                    dispatched.code to dispatched.json
                 } catch (ignored: Throwable) {
                     500 to """{"ok":false,"error":"Darwaze ke andar galti hui, phir try karo."}"""
                 }
@@ -748,7 +757,7 @@ object MuseRelayClient {
             // purani chaabi ka jawab kabhi na de. Chal
             // raha nishan hatao, kaam pura ho chuka hai.
             synchronized(seen) {
-                if (gen == generation) {
+                if (gen == generation && !notStarted) {
                     seen[id] = SeenEntry(
                         payload, System.currentTimeMillis()
                     )
@@ -757,10 +766,13 @@ object MuseRelayClient {
                 }
                 // Disk nishan: kaam pura = done (peedhi
                 // badli ho tab bhi, kaam ho chuka hai).
-                // Expiry par kaam shuru hi nahi hua tha —
-                // nishan hatao taaki wahi chaabi se
-                // asal retry chal sake.
-                if (expiredNotStarted) {
+                // Kaam shuru hi nahi hua ho (expiry /
+                // darwaze ki pre-work mana) toh nishan
+                // hatao taaki wahi chaabi se asal
+                // retry chal sake — pehle jawab cache
+                // me atka rehta tha aur retry kabhi
+                // asal kaam tak pahunchti hi nahi thi.
+                if (notStarted) {
                     persistedSeen.remove(id)
                 } else {
                     persistedSeen[id]?.let {

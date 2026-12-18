@@ -66,6 +66,21 @@ object MuseDoorServer {
 
     const val PORT = 8644
 
+    /**
+     * Dispatch ka natija. [notStarted] sach matlab
+     * kaam shuru hi nahi hua (chaabi/epoch/busy/
+     * deadline mana) — relay aisi maang ko
+     * idempotency cache/dedup me nahi rakhega,
+     * wahi chaabi se asal retry chal sakegi. Kaam
+     * shuru hone ke baad ka natija (outcome_unknown
+     * samet) hamesha cache wala hai.
+     */
+    data class DispatchResult(
+        val code: Int,
+        val json: String,
+        val notStarted: Boolean = false
+    )
+
     @Volatile
     var running: Boolean = false
         private set
@@ -577,7 +592,7 @@ object MuseDoorServer {
         authorization: String,
         remoteKey: String,
         deadlineMs: Long = 0L
-    ): Pair<Int, String> {
+    ): DispatchResult {
         // Chaabi har maang par — bina chaabi kuch nahi.
         // Seedha darwaza body se pehle bhi yahi jaanch
         // karta hai; safal jaanch do baar hona harmless
@@ -589,7 +604,12 @@ object MuseDoorServer {
         // kar jati thi — radd hui chaabi par kaam pura.
         val epoch = doorEpoch
         val authFail = authGate(context, authorization, remoteKey)
-        if (authFail != null) return authFail
+        if (authFail != null) {
+            return DispatchResult(
+                authFail.first, authFail.second,
+                notStarted = true
+            )
+        }
         // Ek saath kaam ki seema: relay raasta socket
         // wale 8 slots ko bypass karta tha, har maang
         // naya thread banati thi. Message ek hi chale
@@ -600,33 +620,57 @@ object MuseDoorServer {
             workGate
         }
         if (!gate.tryAcquire()) {
-            return 429 to errorJson(
-                "Darwaza abhi busy hai — thodi der baad phir bhejo."
+            return DispatchResult(
+                429,
+                errorJson(
+                    "Darwaza abhi busy hai — thodi der baad phir bhejo."
+                ),
+                notStarted = true
             )
         }
         try {
             // Auth aur kaam ke beech darwaza band/chaabi
             // badal gayi ho toh kaam shuru hi na ho.
             if (epoch != doorEpoch) {
-                return 403 to errorJson(
-                    "Darwaza band ho gaya ya chaabi badal gayi."
+                return DispatchResult(
+                    403,
+                    errorJson(
+                        "Darwaza band ho gaya ya chaabi badal gayi."
+                    ),
+                    notStarted = true
                 )
             }
             // Side-effect wale kaam expiry ke paas
             // shuru hi na hon — Muse ko fail milne ke
             // baad asar + retry par dohra asar hota tha.
+            // Har raaste ki apni kam-se-kam kaam-waqt
+            // seema (jawab bhejne ke 5s alag): message
+            // turn ko 10s, screen/open-app ko 3s —
+            // usse kam bacha ho toh shuru hi mat karo,
+            // warna kaam beech me kat kar
+            // outcome_unknown banta tha. Music ki
+            // purani 5s wali seema waisi hi.
             val sideEffect = method == "POST" && path in
                 setOf(
                     "/muse/music", "/muse/open-app",
                     "/muse/message", "/muse/screen"
                 )
+            val floorMs = when (path) {
+                "/muse/message" -> 15_000L
+                "/muse/screen", "/muse/open-app" -> 8_000L
+                else -> 5_000L
+            }
             if (sideEffect && deadlineMs > 0L &&
                 deadlineMs - System.currentTimeMillis() <=
-                5_000L
+                floorMs
             ) {
-                return 503 to errorJson(
-                    "Maang der se pahunchi, kaam shuru " +
-                        "nahi kiya. Phir bhejo."
+                return DispatchResult(
+                    503,
+                    errorJson(
+                        "Maang der se pahunchi, kaam shuru " +
+                            "nahi kiya. Phir bhejo."
+                    ),
+                    notStarted = true
                 )
             }
             val result = dispatchAuthed(
@@ -638,16 +682,21 @@ object MuseDoorServer {
             // jayega; asar ho chuka ho sakta hai, isliye
             // outcome_unknown saaf — blind retry nahi.
             if (epoch != doorEpoch) {
-                return 403 to JSONObject()
-                    .put("ok", false)
-                    .put("outcome_unknown", sideEffect)
-                    .put(
-                        "error",
-                        "Darwaza band ho gaya ya chaabi " +
-                            "badal gayi."
-                    ).toString()
+                // Kaam shuru ho chuka tha — notStarted
+                // nahi, cache wala outcome_unknown hi.
+                return DispatchResult(
+                    403,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("outcome_unknown", sideEffect)
+                        .put(
+                            "error",
+                            "Darwaza band ho gaya ya chaabi " +
+                                "badal gayi."
+                        ).toString()
+                )
             }
-            return result
+            return DispatchResult(result.first, result.second)
         } finally {
             gate.release()
         }
@@ -677,7 +726,9 @@ object MuseDoorServer {
                     context, body, deadlineMs, epoch
                 ).toString()
             method == "POST" && path == "/muse/open-app" ->
-                200 to openApp(context, body, epoch).toString()
+                200 to openApp(
+                    context, body, epoch, deadlineMs
+                ).toString()
             method == "GET" && path == "/muse/notifications" ->
                 200 to notifications(context).toString()
             method == "GET" && path == "/muse/files" ->
@@ -685,10 +736,13 @@ object MuseDoorServer {
             method == "GET" && path == "/muse/file" ->
                 200 to fileRead(query).toString()
             method == "POST" && path == "/muse/message" ->
-                200 to message(context, body, remoteKey, epoch)
-                    .toString()
+                200 to message(
+                    context, body, remoteKey, epoch,
+                    deadlineMs
+                ).toString()
             method == "POST" && path == "/muse/screen" ->
-                200 to screen(body, epoch).toString()
+                200 to screen(body, epoch, deadlineMs)
+                    .toString()
             else -> 404 to errorJson(
                 "Darwaza nahi mila: " +
                     "${PromptFence.strip(method)} " +
@@ -812,7 +866,8 @@ object MuseDoorServer {
     private fun openApp(
         context: Context,
         body: String,
-        epoch: Long
+        epoch: Long,
+        deadlineMs: Long
     ): JSONObject {
         val json = try {
             JSONObject(body)
@@ -835,7 +890,9 @@ object MuseDoorServer {
         }
         val result = try {
             runBlocking {
-                withTimeoutOrNull(15_000L) {
+                withTimeoutOrNull(
+                    cappedBudgetMs(deadlineMs, 15_000L)
+                ) {
                     OpenAppTool(
                         context,
                         stillValid = { epoch == doorEpoch }
@@ -880,7 +937,11 @@ object MuseDoorServer {
      * nahi jata. Seva user ne Accessibility settings se
      * chalu na ki ho toh imaandar mana, jhootha ok nahi.
      */
-    private fun screen(body: String, epoch: Long): JSONObject {
+    private fun screen(
+        body: String,
+        epoch: Long,
+        deadlineMs: Long
+    ): JSONObject {
         val stillValid = { epoch == doorEpoch }
         val json = try {
             JSONObject(body)
@@ -985,7 +1046,9 @@ object MuseDoorServer {
         }
         return try {
             runBlocking {
-                withTimeoutOrNull(15_000L) {
+                withTimeoutOrNull(
+                    cappedBudgetMs(deadlineMs, 15_000L)
+                ) {
                     when (action) {
                         "read" -> screenResult(
                             action, service.readScreen(expectedPackage)
@@ -1070,6 +1133,24 @@ object MuseDoorServer {
      * retry par ulta asar hota tha. Seedha darwaza
      * (deadline 0) poori 75s seedhi pata hai.
      */
+    /**
+     * Relay deadline se bandha kaam-budget: bacha
+     * samay minus jawab bhejne ke 5s, purani seema
+     * se zyada kabhi nahi. Seedha darwaza
+     * (deadline 0) purani seema hi pata hai.
+     * Shuru ki floor jaanch dispatch me hai, isliye
+     * yaha budget sakaratmak hi aayega.
+     */
+    private fun cappedBudgetMs(
+        deadlineMs: Long,
+        capMs: Long
+    ): Long {
+        if (deadlineMs <= 0L) return capMs
+        val remaining = deadlineMs -
+            System.currentTimeMillis() - 5_000L
+        return remaining.coerceIn(1L, capMs)
+    }
+
     private fun musicBudgetMs(deadlineMs: Long): Long {
         if (deadlineMs <= 0L) return 75_000L
         val remaining = deadlineMs - System.currentTimeMillis()
@@ -1333,7 +1414,8 @@ object MuseDoorServer {
         context: Context,
         body: String,
         remoteKey: String,
-        epoch: Long
+        epoch: Long,
+        deadlineMs: Long
     ): JSONObject {
         val text = try {
             JSONObject(body).optString("text").trim()
@@ -1362,11 +1444,14 @@ object MuseDoorServer {
             // usse lamba turn jawab kho deta tha aur
             // retry par dohra kaam hota tha. Relay
             // raaste par seema 240s, seedha darwaza 600s.
-            val seemaMs = if (remoteKey == "relay") {
-                240_000L
-            } else {
-                10 * 60_000L
-            }
+            val seemaMs = cappedBudgetMs(
+                deadlineMs,
+                if (remoteKey == "relay") {
+                    240_000L
+                } else {
+                    10 * 60_000L
+                }
+            )
             runBlocking {
                 withTimeoutOrNull(seemaMs) {
                     coroutineScope {

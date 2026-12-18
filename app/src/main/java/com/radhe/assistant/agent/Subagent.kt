@@ -321,10 +321,16 @@ class DelegateTaskTool(
                                 invalid
                             }
                         } else {
-                            attemptedTools.add(call.name)
+                            // Naam asal run par (anumati ke
+                            // baad, runTool ke andar) — mana/
+                            // abort/taiyaari-fail wala kaam
+                            // "shuru hua" nahi ginna jayega.
                             runTool(
                                 tools, call.name,
-                                call.argumentsJson, perResultCap
+                                call.argumentsJson, perResultCap,
+                                onStarted = {
+                                    attemptedTools.add(call.name)
+                                }
                             )
                             }
                         ),
@@ -341,7 +347,10 @@ class DelegateTaskTool(
         argsJson: String,
         // Is round ke budget se mila hissa; akele round
         // me purani poori seema hi aati hai.
-        resultCap: Int = MAX_TOOL_RESULT_CHARS
+        resultCap: Int = MAX_TOOL_RESULT_CHARS,
+        // Asal run shuru hone par (anumati ke baad)
+        // ek baar — main loop wala hi niyam.
+        onStarted: () -> Unit = {}
     ): String {
         val tool = tools.firstOrNull { it.name == name }
             ?: return "Tool '${BoundedRead.takeSafe(PromptFence.strip(name), 80)}' subagent ke liye uplabdh nahi hai."
@@ -418,6 +427,7 @@ class DelegateTaskTool(
                     return prep.denialDetail
                 }
             }
+            onStarted()
             val out = if (prepared != null) {
                 tool.runPrepared(argsJson, prepared)
             } else {

@@ -309,10 +309,15 @@ private suspend fun streamWithKeyPoolOnce(
                     "jawab nahi de raha",
                     "http 408", "http 500", "http 502",
                     "http 503", "http 504", "http 529",
-                    "overloaded", "unavailable",
-                    "deadline_exceeded", "internal_error",
-                    "internal error"
-                ).any { it in message } || listOf(
+                    "deadline_exceeded", "internal_error"
+                ).any { it in message } ||
+                    // Aam shabd pakke 4xx par retry nahi
+                    // banayenge (hasDeterministic4xx).
+                    (!hasDeterministic4xx(message) &&
+                        listOf(
+                            "overloaded", "unavailable",
+                            "internal error"
+                        ).any { it in message }) || listOf(
                     "408", "500", "502", "503", "504", "529"
                 ).any { hasErrorTag(message, it) })
                 if (!retryable) throw error
@@ -456,6 +461,29 @@ fun isRouteProblem(lowerMessage: String): Boolean =
     ).any { it in lowerMessage }
 
 /**
+ * Asal HTTP code pakka mana wala 4xx hai kya
+ * (400/401/403/404/422 — 408/429 bheed wale hain,
+ * woh nahi). Pehla "http NNN" hi pakka code hai
+ * (isServerSideError wala hi aakar); woh na ho toh
+ * beech-stream wala tag. Aisi galti par body ke
+ * aam shabd ("unavailable"/"overloaded"/"internal
+ * error") use asthaayi nahi banayenge — wahi mari
+ * call dobara ghumti thi / dusra dimag bekaar
+ * aazmaya jata tha.
+ */
+fun hasDeterministic4xx(lowerMessage: String): Boolean {
+    val primary = Regex("""http (\d{3})""")
+        .find(lowerMessage.take(64))?.groupValues?.get(1)
+        ?.toIntOrNull()
+    if (primary != null) {
+        return primary in setOf(400, 401, 403, 404, 422)
+    }
+    return listOf("400", "401", "403", "404", "422").any {
+        hasErrorTag(lowerMessage, it)
+    }
+}
+
+/**
  * Asthaayi server/network gadbad: isi raaste par retry
  * khatm hone ke baad dusra dimag aazmane layak hai
  * (§345). Pehle retry waisa hi chalta hai — bheed par
@@ -476,10 +504,16 @@ fun isTransientRouteProblem(lowerMessage: String): Boolean =
         "jawab nahi de raha",
         "http 408", "http 500", "http 502",
         "http 503", "http 504", "http 529",
-        "overloaded_error", "overloaded",
-        "unavailable", "deadline_exceeded",
-        "internal_error", "internal error"
+        "overloaded_error", "deadline_exceeded",
+        "internal_error"
     ).any { it in lowerMessage } ||
+        // Aam shabd sirf tab, jab asal code pakka
+        // mana wala 4xx na ho (hasDeterministic4xx).
+        (!hasDeterministic4xx(lowerMessage) &&
+            listOf(
+                "overloaded", "unavailable",
+                "internal error"
+            ).any { it in lowerMessage }) ||
         listOf("408", "500", "502", "503", "504", "529")
             .any { hasErrorTag(lowerMessage, it) }
 

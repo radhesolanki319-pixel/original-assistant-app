@@ -227,9 +227,18 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
     // apni chat/notification me); gateway/MCP nahi.
     override val cronReadAllowed = true
     override fun approvalSummary(argsJson: String): String {
-        val path = ToolArgs.string(
+        val raw = ToolArgs.string(
             ToolArgs.parse(argsJson), "path"
-        ).trim().replace("\n"," ").take(120)
+        ).trim().replace("\n", " ")
+        // Kata raasta kul ginati ke saath — warna
+        // dabbe me dikha hissa hi poora raasta lagta
+        // tha aur haan kisi aur folder par lagti thi
+        // (write_file wala hi niyam).
+        val path = if (raw.length > 120) {
+            raw.take(120) + "… (kul ${raw.length} akshar)"
+        } else {
+            raw
+        }
         return "Workspace folder ki suchi dekhu: " +
             path.ifBlank { "(sabse upar wala folder)" }
     }
@@ -323,9 +332,16 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
     // apni chat/notification me); gateway/MCP nahi.
     override val cronReadAllowed = true
     override fun approvalSummary(argsJson: String): String {
-        val path = ToolArgs.string(
+        val raw = ToolArgs.string(
             ToolArgs.parse(argsJson), "path"
-        ).trim().replace("\n"," ").take(160)
+        ).trim().replace("\n", " ")
+        // Kata raasta kul ginati ke saath (list_files
+        // wala hi niyam).
+        val path = if (raw.length > 160) {
+            raw.take(160) + "… (kul ${raw.length} akshar)"
+        } else {
+            raw
+        }
         return "Workspace file padhu: " +
             path.ifBlank { "(raasta khaali hai)" }
     }

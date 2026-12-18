@@ -894,6 +894,77 @@ internal fun rollbackRestoreJournal(context: Context): Boolean {
                             }
                         }
                     }
+                    // Aakar ulta ho (folder-hissa asal me
+                    // file tha, ya file-hissa folder):
+                    // snapshot asal aakar ki copy hai,
+                    // rollback bhi usi aakar se hoga.
+                    // Pehle hissa-naam ke aakar se jaanch
+                    // hoti thi (cron/folder par
+                    // snapshot.isDirectory, file par
+                    // isFile) — ulta aakar har baar fail,
+                    // journal hamesha atka, agla restore
+                    // bhi band. Snapshot copy se kharch
+                    // nahi hota, retry wahi se chalegi.
+                    snapshot.isFile &&
+                        item !in BACKUP_FILE_ITEMS -> {
+                        if (item == "cron") {
+                            // File copy swap se wapas:
+                            // alarm reconcile kharab-suchi
+                            // raaste se purane (restored)
+                            // alarm band karega; uska
+                            // false yaha nakami nahi hai —
+                            // purani haalat kharab file hi
+                            // thi, wahi wapas aayi hai.
+                            val freshCopy = File(
+                                context.filesDir,
+                                "cron.rollback-tmp"
+                            )
+                            deleteTreeNoFollow(freshCopy)
+                            if (!copyTreeNoFollow(
+                                    snapshot, freshCopy
+                                )
+                            ) {
+                                false
+                            } else {
+                                val swap = CronStore(context)
+                                    .restoreSwap(
+                                        freshCopy,
+                                        File(
+                                            context.filesDir,
+                                            "cron.old-restore"
+                                        )
+                                    ) {
+                                        deleteTreeNoFollow(it)
+                                    }
+                                swap.swapped &&
+                                    (CronScheduler
+                                        .reconcileAfterRestore(
+                                            context
+                                                .applicationContext,
+                                            swap.previousIds,
+                                            swap.restoredIds,
+                                            swap.restoredCorrupt
+                                        ) ||
+                                        swap.restoredCorrupt)
+                            }
+                        } else {
+                            withItemLock(context, item) {
+                                deleteTreeNoFollow(live)
+                                copyTreeNoFollow(
+                                    snapshot, live
+                                ) && live.isFile
+                            }
+                        }
+                    }
+                    snapshot.isDirectory &&
+                        item in BACKUP_FILE_ITEMS -> {
+                        withItemLock(context, item) {
+                            deleteTreeNoFollow(live)
+                            copyTreeNoFollow(
+                                snapshot, live
+                            ) && live.isDirectory
+                        }
+                    }
                     item == "cron" -> {
                         // Snapshot rename se kharch nahi
                         // hoga: pehle copy, phir swap —

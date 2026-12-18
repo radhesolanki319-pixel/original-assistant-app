@@ -19810,3 +19810,61 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §390 Stream terminal, per-round retry, not-started dedup, door deadline (2026-12-19 raat, 03:33 run)
+
+Do-agent audit ke 10 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Stream terminal:** Anthropic message_stop par break;
+  OpenAI finish_reason ke baad sirf ek usage chunk, baaki
+  text/tool/error ignore — khula connection 300s atka nahi
+  rakhega, late error pura jawab nahi bigadega.
+- **Per-round retry:** khaali-jawab aur tool-less 400/422
+  retry ab round ke text par (poore turn par nahi) —
+  preamble ke baad tool round khaali aaye toh tool natija
+  gayab nahi hoga; kataav round base tak, preamble bacha.
+- **Approval kataav:** list/read/search summary kata ho
+  toh "… (kul N akshar)" — MCP caller lamba raasta chhupa
+  kar anumati nahi le sakta.
+- **attemptedTools:** ab approval ke baad asal run se thik
+  pehle record — mana kiya kaam history me "shuru hua"
+  bankar nahi jayega (agent + subagent dono).
+- **Bare-word classification:** pakke 4xx (400/401/403/
+  404/422) par overloaded/unavailable/internal-error shabd
+  retry/fallback nahi karwayenge — quota burn + asal wajah
+  chhupna band (aux retry samet).
+- **Backup rollback type-aware:** folder-hissa file ho ya
+  file-hissa folder, rollback asal aakar se wapas lagata
+  hai — journal atak kar saare backup/restore hamesha ke
+  liye band nahi honge; repair raasta bhi bacha.
+- **Drive consent loop:** ginati sirf asal consent intent
+  launch par; 403 par null-intent hop ginati kha kar
+  dialog dikhaye bina "nahi mili" nahi bolega.
+- **Not-started dedup:** gate-busy/deadline/auth/epoch
+  pre-work mana ab seen cache + persisted dedup dono se
+  hat-ta hai — "phir bhejo" par same idempotency key se
+  asal retry chalegi. Post-work outcome_unknown waisa hi.
+- **Door deadline sab raaston par:** message/screen/
+  open-app bhi bacha samay −5s margin me band; floor se
+  neeche kaam shuru hi nahi (message 15s, screen/open 8s).
+- **Music untitled-playing:** naam-na-mila par bajta gaana
+  play ladder nahi chalwayega (gaana badalna/foreground
+  band); jawab imaandar "bajta lag raha, naam pakka nahi",
+  door ok:false hi rahega.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 0 error, 1331 class, sirf
+purani warnings. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§390 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

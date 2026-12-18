@@ -884,22 +884,34 @@ object DriveSyncManager {
             )
             return
         }
-        sConsentAttempts.incrementAndGet()
         sPendingConsentAction = pendingAction
         setStatus(
             activity, "Drive permission phir chahiye..."
         )
         if (consentIntent == null) {
+            // Dabba abhi khula hi nahi — ginati yaha
+            // badhayi toh authorize wala raasta asal
+            // intent laakar bhi "ek baar maang li"
+            // par ruk jata tha, dabba kabhi khulta
+            // hi nahi tha. Ginati sirf asal launch par.
             authorizeAccountAndCheckDrive(activity, email)
             return
         }
+        sConsentAttempts.incrementAndGet()
         activity.runOnUiThread {
             try {
                 activity.startActivityForResult(
                     consentIntent, REQ_CONSENT
                 )
             } catch (ignored: Throwable) {
-                sPendingConsentAction = null
+                // Launch gira = dabba dikha hi nahi:
+                // ginati wapas, pending kaam bacha
+                // rakho — authorize wala raasta asal
+                // intent laaye toh wahi kaam aage
+                // badhega, ginati wahi badhegi.
+                sConsentAttempts.updateAndGet {
+                    maxOf(0, it - 1)
+                }
                 authorizeAccountAndCheckDrive(
                     activity, email
                 )

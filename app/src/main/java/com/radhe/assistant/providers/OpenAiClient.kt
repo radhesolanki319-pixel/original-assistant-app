@@ -337,6 +337,13 @@ class OpenAiClient : ModelClient {
         // pehle woh pura maan liya jata tha, aadhi tool
         // maang bhi chal sakti thi.
         var sawDone = false
+        // finish_reason aa chuka: uske baad sirf ek
+        // usage-only chunk (asal OpenAI ka antim
+        // khaali-choices wala) padh kar rukenge —
+        // baad wala text/tool/error is jawab ka
+        // hissa nahi, aur server connection khula
+        // rakhe toh pura jawab atka nahi rahega.
+        var finishSeen = false
         // Slow-drip jaal: keepalive aata rahe par jawab na
         // badhe toh stream kata maana jayega (tool nahi chalega).
         val stallGuard = StreamStallGuard()
@@ -382,6 +389,19 @@ class OpenAiClient : ModelClient {
                 break
             }
             val trimmed = line.trim()
+            // finish ke baad keepalive/garbage line
+            // aati rahe toh bhi ruk — usage chunk
+            // data: wala hi hota hai, woh ek padh
+            // kar neeche rukte hain. Warna pura
+            // jawab stall-seema (300s) tak atka rehta.
+            // Khaali line SSE event ki seema hai —
+            // usage chunk uske baad aata hai, woh
+            // chhod kar aage badho.
+            if (finishSeen && trimmed.isNotEmpty() &&
+                !trimmed.startsWith("data:")
+            ) {
+                break
+            }
             if (!trimmed.startsWith("data:")) {
                 if (trimmed.startsWith("{") || plainJson.isNotEmpty()) {
                     plainJson.append(line).append('\n')
@@ -389,13 +409,19 @@ class OpenAiClient : ModelClient {
                 continue
             }
             val data = trimmed.removePrefix("data:").trim()
-            if (data.isEmpty()) continue
+            if (data.isEmpty()) {
+                if (finishSeen) break
+                continue
+            }
             if (data == "[DONE]") { sawDone = true; break }
             sawAnyData = true
 
             val root = try {
                 json.parseToJsonElement(data).jsonObject
             } catch (ignored: Throwable) {
+                // finish ke baad wala ek chunk yahi
+                // tha, parse na ho toh bhi ruk.
+                if (finishSeen) break
                 continue
             }
 
@@ -410,6 +436,10 @@ class OpenAiClient : ModelClient {
             // har chunk me badhti kul ginati bhejte
             // hain, dohra ginati kabhi nahi hoti.
             readUsage(root["usage"] as? JsonObject, usage)
+            // finish_reason ke baad wala ek chunk:
+            // usage upar padh liya, baaki (text/tool/
+            // error) is jawab ka hissa nahi — yahi ruk.
+            if (finishSeen) break
 
             // Kuch server stream ke beech me error object bhejte hain.
             // "error":null asal galti nahi hai — kuch proxy har
@@ -544,6 +574,18 @@ class OpenAiClient : ModelClient {
                         }
                     }
                 }
+                // finish_reason isi chunk me aaya ho
+                // aur usage bhi mil chuka ho toh yahi
+                // ruk; usage bacha ho toh ek chunk aur.
+                if (finishReason != null) {
+                    if (usage.promptTokens != null ||
+                        usage.completionTokens != null ||
+                        usage.totalTokens != null
+                    ) {
+                        break
+                    }
+                    finishSeen = true
+                }
                 continue
             }
             contentText(delta["refusal"])?.let {
@@ -646,6 +688,20 @@ class OpenAiClient : ModelClient {
                 )?.let {
                     if (it.isNotEmpty()) stallGuard.progressed()
                 }
+            }
+            // finish_reason isi chunk me aaya: chunk
+            // ka text/tool upar padh liya. Usage bhi
+            // mil chuka ho toh yahi ruk, warna ek
+            // usage-only chunk aur padh kar rukenge
+            // (finishSeen wala jaal upar hai).
+            if (finishReason != null) {
+                if (usage.promptTokens != null ||
+                    usage.completionTokens != null ||
+                    usage.totalTokens != null
+                ) {
+                    break
+                }
+                finishSeen = true
             }
         }
 
