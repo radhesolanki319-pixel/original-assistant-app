@@ -19248,3 +19248,12 @@ haalat se asal awaaz/gaane ka naam proof, sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi/pairing, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §380 v188 ek-saath build (2026-12-18)
+User faisla: v187 skip, seedha v188. §337–§379
+sab sudhaar ek build me, versionCode 188,
+versionName 0.188.0, mohar v180–v187 wali hi debug,
+chat/design/boli achhuta. Push ke saath relay deploy
+(pairing raaste live). Phone proof install ke baad:
+band haalat gaana, pairing code, teen dimag, Drive,
+sticker/screen. 'Sab chalta hai' proof se pehle nahi.
