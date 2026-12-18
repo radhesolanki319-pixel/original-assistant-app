@@ -17883,3 +17883,73 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §358 Pairing edit-race, door watchdog, dabba nakli-args, meta-tool budget (2026-12-18 subah, 09:33 run)
+
+Do-agent audit (cron/gateway/mcp/plugins +
+providers/agent/tools; design/boli/persona achhuta)
+ke pakke jaal band:
+
+- **Discord/Slack pairing edit-race:** pairing sirf
+  message text dekhta tha. Shared channel me
+  hamlaawar purana placeholder edit karke malik ke
+  `/pair CODE` se pehle (purani id/ts pehle aati
+  hai) malik ban sakta tha, code rotate, asal malik
+  ajnabi. Ab edit kiya message pairing nahi karega
+  (Discord edited_timestamp, Slack edited); malik
+  ke aam turn par edit chal sakta hai. Telegram par
+  edited update aata hi nahi (allowed_updates sirf
+  message).
+- **MuseDoor watchdog thread jama:** har jawab par
+  60s sone wala thread chhut-ta tha, interrupt kabhi
+  nahi — tez bina-chaabi maangon par thread jama
+  hokar OOM ho sakta tha. Ab reference rakha hai,
+  jawab khatm hote hi interrupt (GatewayServer
+  wala niyam).
+- **MCP dabbe me nakli args-hissa:** server ke
+  varnan/naam me newline ghusa kar nakli benign
+  "Args bahar jayenge: {}" ban sakta tha; asal args
+  neeche hote. Ab bahari naam/pata/varnan dabbe me
+  ek-line roop me (mcp_add me saaf naam, kachcha
+  model-naam nahi); asal args hi alag hisse me.
+- **Plugin schema chhupi hidayat + kul bojh:**
+  schema ke description/title/examples/default
+  dabbe me poore nahi dikhte par model har turn
+  dekhta tha — chhupi hidayat ghus sakti thi; kul
+  10x10x8k=800k akshar har request par ja sakta
+  tha. Ab text-field parse par hi hat-te hain
+  (aakar waisa hi), kul schema budget 32k — paar
+  wale tool khaali schema se chalenge, gayab nahi.
+- **Cron 200 schedule:** load data bachane ko 200
+  leta tha aur saare enabled schedule ho jate the
+  (crafted restore, bina anumati dabbe ke). Ab
+  schedule adhiktam MAX_JOBS (50); bache suchi me
+  dikhenge, chalenge nahi.
+- **Anthropic pause-continuation kul seema:** har
+  segment ki 32 tool/8M seema thi, merged par nahi
+  — 4 segment 128 maang/32M de sakte the. Ab merged
+  tool 32 par rukte hain, merged text kul 8M budget
+  me kata-note ke saath.
+- **Meta-tool turn budget:** delegate_task/
+  ask_models/make_plan bina anumati, har bulava kai
+  model call — ek round ki 32 maang quota jala
+  sakti thi. Ab har ek turn me adhiktam 2 baar;
+  aage imaandar seema-natija, tool chalta hi nahi.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1250 class, sirf purani warnings.
+git diff --check saaf, saaf key grep 0. Local
+commit, push/APK nahi — §337–§358 agle ek-saath
+build me jayenge, v187 proof pehle.
+Bache jaal (audit se): video poll fail/timeout par
+bana job resume ka raasta nahi (dohra kharcha),
+URL path/query-naam ka token tool-natije me ja
+sakta hai, streaming safai O(n²) lambe jawab par,
+FLAG_SECURE/recents thumbnail (user faisla).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

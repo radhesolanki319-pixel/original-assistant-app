@@ -706,7 +706,13 @@ object DiscordGateway {
             // wala hi niyam): ajnabi ki galat koshishon se
             // malik ka darwaza band nahi hoga.
             val code = text.removePrefix("/pair").trim()
-            if (text.startsWith("/pair") && code.isNotBlank() &&
+            // Edit kiya message pairing nahi karega:
+            // shared channel me hamlaawar purana
+            // placeholder edit karke malik ke /pair se
+            // pehle (purani id) malik ban sakta tha.
+            val edited = !message.isNull("edited_timestamp")
+            if (!edited && text.startsWith("/pair") &&
+                code.isNotBlank() &&
                 PairingGuard.tryPair(
                     context, "discord", authorId,
                     code, settings.discordPairCode()
@@ -1279,7 +1285,12 @@ object SlackGateway {
             // wala hi niyam): ajnabi ki galat koshishon se
             // malik ka darwaza band nahi hoga.
             val code = text.removePrefix("/pair").trim()
-            if (text.startsWith("/pair") && code.isNotBlank() &&
+            // Discord wala hi jaal: edit kiya message
+            // pairing nahi karega (purani ts pehle aati
+            // hai, code channel me dikh hi jata hai).
+            val edited = message.has("edited")
+            if (!edited && text.startsWith("/pair") &&
+                code.isNotBlank() &&
                 PairingGuard.tryPair(
                     context, "slack", userId,
                     code, settings.slackPairCode()

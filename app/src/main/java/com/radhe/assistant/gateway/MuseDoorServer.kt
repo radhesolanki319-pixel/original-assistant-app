@@ -1404,8 +1404,14 @@ object MuseDoorServer {
         // likhai na khatm ho toh socket band.
         val likhaiKhatm =
             java.util.concurrent.atomic.AtomicBoolean(false)
+        // Watchdog ka reference rakho: jawab khatm
+        // hote hi interrupt, warna har jawab ke peeche
+        // 60s sone wala thread latka rehta tha aur tez
+        // bina-chaabi maangon par thread jama hokar
+        // OOM kar sakte the (GatewayServer wala niyam).
+        var watchdog: Thread? = null
         try {
-            Thread {
+            watchdog = Thread {
                 try {
                     Thread.sleep(60_000L)
                     if (!likhaiKhatm.get()) {
@@ -1441,6 +1447,7 @@ object MuseDoorServer {
         } catch (ignored: Throwable) {
         } finally {
             likhaiKhatm.set(true)
+            try { watchdog?.interrupt() } catch (ignored: Throwable) {}
         }
     }
 

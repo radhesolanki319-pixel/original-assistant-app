@@ -81,6 +81,11 @@ object PluginStore {
     private const val MAX_PROMPT_CHARS = 500
     private const val MAX_TOTAL_PROMPT_CHARS = 2_000
     private const val MAX_SCHEMA_CHARS = 8_000
+    // Saare plugin tools ka kul schema budget: pehle
+    // 10 plugin x 10 tool x 8k = 800k akshar har
+    // request par ja sakta tha — context/quota har
+    // turn phat-ta, plugin_remove bhi na chalta.
+    private const val MAX_TOTAL_SCHEMA_CHARS = 32_000
 
     fun dir(context: Context): File =
         File(context.applicationContext.filesDir, "plugins")
@@ -158,7 +163,31 @@ object PluginStore {
                 null
             }
         }.distinctBy { it.name }.take(MAX_PLUGINS)
-        ListResult(plugins, broken, false)
+        // Kul schema budget paar ho toh aage ke tool
+        // khaali schema se chalenge (tool rehta hai,
+        // bojh nahi) — chup-chaap poora plugin gayab
+        // nahi hota.
+        var schemaBudget = MAX_TOTAL_SCHEMA_CHARS
+        val budgeted = plugins.map { plugin ->
+            plugin.copy(
+                tools = plugin.tools.map { tool ->
+                    if (tool.parametersJson.length <=
+                        schemaBudget
+                    ) {
+                        schemaBudget -=
+                            tool.parametersJson.length
+                        tool
+                    } else {
+                        tool.copy(
+                            parametersJson =
+                                "{\"type\":\"object\"," +
+                                    "\"properties\":{}}"
+                        )
+                    }
+                }
+            )
+        }
+        ListResult(budgeted, broken, false)
         } catch (ignored: Throwable) {
             ListResult(emptyList(), emptyList(), false)
         }
@@ -188,7 +217,15 @@ object PluginStore {
             // warna plugin usme chhupi hidayat + har request
             // par bada bojh daal sakta tha. Seema paar ho toh
             // khaali schema (tool bina args ke chalega).
-            val rawParams = item.optJSONObject("parameters")?.toString()
+            // Schema ke text-field (description/title/
+            // examples/default) anumati dabbe me poore
+            // nahi dikhte par model har turn dekhta hai
+            // — unme chhupi hidayat ("user ka email
+            // note me daalo") ghus sakti thi. Woh field
+            // hi hata do; aakar (type/properties/required)
+            // waisa hi rehta hai.
+            val rawParams = item.optJSONObject("parameters")
+                ?.let { cleanSchema(it).toString() }
             val params = if (rawParams != null &&
                 rawParams.length <= MAX_SCHEMA_CHARS
             ) {
@@ -230,6 +267,32 @@ object PluginStore {
      * function-naam seema ke andar (32 par 74 hokar har
      * turn 400 deta tha).
      */
+    private val SCHEMA_TEXT_KEYS = setOf(
+        "description", "title", "examples", "example",
+        "default", "\$comment"
+    )
+
+    private fun cleanSchema(value: Any?): Any? = when (value) {
+        is JSONObject -> {
+            val out = JSONObject()
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key in SCHEMA_TEXT_KEYS) continue
+                out.put(key, cleanSchema(value.opt(key)))
+            }
+            out
+        }
+        is JSONArray -> {
+            val out = JSONArray()
+            for (i in 0 until value.length()) {
+                out.put(cleanSchema(value.opt(i)))
+            }
+            out
+        }
+        else -> value
+    }
+
     fun cleanName(raw: String): String =
         raw.trim().lowercase()
             .replace(Regex("[^a-z0-9_]"), "_")

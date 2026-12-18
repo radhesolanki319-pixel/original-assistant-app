@@ -929,6 +929,14 @@ class AssistantAgent(
         // hota ki kaam ho chuka hai aur wohi kaam (file
         // likhna, message bhejna) dohra chal sakta tha.
         val attemptedTools = mutableListOf<String>()
+        // Mehnge meta-tool (delegate/ask_models/
+        // make_plan) bina anumati chalte hain aur har
+        // bulava kai model call khata hai — ek round
+        // ki 32 maangon me yeh 32 baar chal kar quota
+        // jala sakte the. Turn me har ek adhiktam
+        // MAX_META_TOOL_PER_TURN baar; aage imaandar
+        // seema-natija, tool chalta hi nahi.
+        val metaToolCounts = mutableMapOf<String, Int>()
         try {
         while (true) {
             round++
@@ -1198,7 +1206,19 @@ class AssistantAgent(
                 if (toolCall.argumentsValid) {
                     attemptedTools.add(toolCall.name)
                 }
-                val toolResult = if (!toolCall.argumentsValid) {
+                val metaCount = metaToolCounts[toolCall.name] ?: 0
+                val toolResult = if (toolCall.argumentsValid &&
+                    toolCall.name in META_TOOLS &&
+                    metaCount >= MAX_META_TOOL_PER_TURN
+                ) {
+                    onStatus("ruk, dekh rahi hu…")
+                    "Is turn me yeh bada kaam pehle hi " +
+                        "$MAX_META_TOOL_PER_TURN baar ho chuka " +
+                        "hai — seema aa gayi, dobara nahi " +
+                        "chalaya. Jo natija mila hai usi se " +
+                        "jawab do, ya user se bolo ki agle " +
+                        "message me phir kahe."
+                } else if (!toolCall.argumentsValid) {
                     onStatus("ruk, dekh rahi hu…")
                     // Yeh chhoti wajah bhi budget ke andar —
                     // lamba tool naam use phula sakta tha.
@@ -1215,6 +1235,10 @@ class AssistantAgent(
                         invalid
                     }
                 } else {
+                    if (toolCall.name in META_TOOLS) {
+                        metaToolCounts[toolCall.name] =
+                            metaCount + 1
+                    }
                     runToolQuietly(
                         toolCall.name, toolCall.argumentsJson,
                         onStatus, perResultCap
@@ -2653,6 +2677,10 @@ class AssistantAgent(
             HISTORY_LIMIT * 2
         private const val MAX_USER_TEXT_CHARS = 100_000
         private const val MAX_TOOL_ROUNDS = 8
+        private val META_TOOLS = setOf(
+            "delegate_task", "ask_models", "make_plan"
+        )
+        private const val MAX_META_TOOL_PER_TURN = 2
         /** Poore turn ki kul samay-seema (reply dekho). */
         private const val TURN_TIMEOUT_MS = 30 * 60_000L
         /** Streaming safai ka batch: itne naye akshar

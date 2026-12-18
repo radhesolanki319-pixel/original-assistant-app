@@ -1064,8 +1064,18 @@ object CronScheduler {
                     }
                 }
             }
+            // Load 200 tak leta hai (data bachane ko),
+            // par schedule MAX_JOBS se zyada kabhi nahi:
+            // crafted/restore file ke 200 enabled kaam
+            // 200 background turn + notification chala
+            // sakte the, bina kabhi anumati dabbe se
+            // guzre. Bache hue suchi me dikhenge, chalenge
+            // nahi; pehle 50 hatane/band karne par hi
+            // aage wale jagah payenge.
+            var scheduledCount = 0
             for (job in jobs) {
                 if (!job.enabled) continue
+                if (scheduledCount >= MAX_JOBS) continue
                 // Samay nikal gaya ho (phone band tha) toh jald
                 // chalao (schedule() overdue par 1 second deta
                 // hai), par asal nextRunAt file me MAT badlo:
@@ -1077,6 +1087,7 @@ object CronScheduler {
                 // me band/hata kaam wapas na aaye.
                 val effective = store.find(job.id)
                 if (effective == null || !effective.enabled) continue
+                scheduledCount++
                 enabled++
                 // KEEP: REPLACE chalte hue worker ko bhi cancel
                 // kar deta tha — service dobara uthne par beech-

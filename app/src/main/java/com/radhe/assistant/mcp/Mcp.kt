@@ -737,6 +737,17 @@ class McpClient(
  */
 private val MCP_MARKER = Regex("(?i)MCP-DATA")
 
+/**
+ * Dabbe ke liye ek-line roop: server/model ke diye
+ * naam/varnan/pate me newline ghusa kar nakli
+ * "Args bahar jayenge: {}" hissa ban sakta tha —
+ * user nakli benign hissa padh kar haan deta, asal
+ * args neeche hote. Bahari text dabbe me hamesha
+ * ek line me, asal args hi alag hisse me.
+ */
+private fun mcpDialogLine(text: String): String =
+    text.replace(Regex("\\s+"), " ").trim()
+
 private fun mcpFenceStrip(text: String): String {
     var out = text
     while (true) {
@@ -789,10 +800,12 @@ class McpRemoteTool(
         // Tool ka apna varnan bhi dabbe me — user sirf naam
         // dekh kar haan na kare; varnan server ka daawa hai,
         // pakki baat nahi, isliye shabdon me saaf hai.
-        "Bahari server '${server.name}' (${server.url}) ka tool " +
-            "'${spec.originalName}' chalau?\n" +
+        "Bahari server '${mcpDialogLine(server.name)}' " +
+            "(${mcpDialogLine(server.url)}) ka tool " +
+            "'${mcpDialogLine(spec.originalName)}' chalau?\n" +
             "Server ke anusaar yeh tool: " +
-            spec.description.take(500).ifBlank { "(varnan nahi diya)" } +
+            mcpDialogLine(spec.description.take(500))
+                .ifBlank { "(varnan nahi diya)" } +
             "\n\nArgs bahar jayenge:\n\n" +
             if (argsJson.length > 8_000) {
                 argsJson.take(8_000) +
@@ -917,7 +930,8 @@ class McpAddTool(context: Context) : Tool {
             sameOrigin(existing.url, url) ->
                 " Pata wahi hai, isliye purana rakha token hi chalega."
             else ->
-                " Pata badal raha hai (${existing.url} se) — purana " +
+                " Pata badal raha hai " +
+                    "(${mcpDialogLine(existing.url)} se) — purana " +
                     "token saaf kar diya jayega, naye pate par nahi jayega."
         }
         val corruptNote = if (servers == null) {
@@ -928,8 +942,8 @@ class McpAddTool(context: Context) : Tool {
             ""
         }
         return corruptNote +
-            "MCP server '${ToolArgs.string(args, "name")}' " +
-            "($url) jodu? Uske tools " +
+            "MCP server '${mcpDialogLine(name)}' " +
+            "(${mcpDialogLine(url)}) jodu? Uske tools " +
             "agent chala sakega (har call par anumati lagegi)." +
             tokenNote
     }

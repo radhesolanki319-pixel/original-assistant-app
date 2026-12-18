@@ -184,8 +184,30 @@ class AnthropicClient : ModelClient {
             }
             // Segment ka usage executeOnce khate me
             // jod chuka hai (safal ho ya gira ho).
-            mergedText.append(segment.result.text)
+            // Kul seema merged par bhi: har segment ki
+            // apni 32 tool / 8M seema thi, par 4 segment
+            // milkar 128 maang / 32M akshar ek round me
+            // de sakte the — MAX_TOOL_CALLS ka vaada
+            // "ek turn me adhiktam" hai.
+            val textBudget = (BoundedRead.MAX_STREAM_TOTAL_CHARS -
+                mergedText.length).coerceAtLeast(0L)
+            if (segment.result.text.length <= textBudget) {
+                mergedText.append(segment.result.text)
+            } else {
+                mergedText.append(
+                    segment.result.text.take(textBudget.toInt())
+                )
+                mergedText.append(
+                    "\n\n[Jawab seema se lamba tha — " +
+                        "aage ka hissa kata gaya.]"
+                )
+            }
             for (call in segment.result.toolCalls) {
+                if (mergedToolCalls.size >=
+                    BoundedRead.MAX_TOOL_CALLS
+                ) {
+                    break
+                }
                 // Continuation wahi tool_use block
                 // dohra de (ek hi id, naam aur args)
                 // toh woh ek hi maang hai — do baar
