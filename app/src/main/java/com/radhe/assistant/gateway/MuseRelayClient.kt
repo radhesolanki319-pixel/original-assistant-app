@@ -566,6 +566,93 @@ object MuseRelayClient {
         }
     }
 
+    /**
+     * Ek-baar pairing code: user Settings me "Kiwi ko
+     * jodo" dabaye toh 12-akshar code banta hai, relay
+     * par chaabi ke saath register hota hai, code
+     * screen par dikhta hai. User sirf code Kiwi ko
+     * deta hai — chaabi chat/screenshot me kabhi nahi
+     * jati. Code 10 minute chalega, ek claim par mar
+     * jayega. Natija callback par: code ya null.
+     */
+    fun requestPairingCode(
+        context: Context,
+        onResult: (String?) -> Unit
+    ) {
+        val appContext = context.applicationContext
+        Thread {
+            var code: String? = null
+            try {
+                val settings =
+                    AssistantApp.from(appContext).settings
+                val base = settings.museRelayUrl
+                // Pairing par chaabi nayi banti hai —
+                // purani (screenshot/chat me gayi ho toh
+                // woh bhi) turant bekaar, Kiwi ko sirf
+                // nayi milti hai.
+                val token = settings.rotateMuseToken()
+                if (token.isNotBlank()) {
+                    try {
+                        MuseDoorServer.revokeInFlight()
+                    } catch (ignored: Throwable) {
+                    }
+                    stop()
+                    refresh(appContext)
+                }
+                if (base.isNotBlank() && token.isNotBlank() &&
+                    settings.museDoorEnabled
+                ) {
+                    val alphabet =
+                        "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+                    val random = java.security.SecureRandom()
+                    val raw = buildString {
+                        repeat(12) {
+                            append(
+                                alphabet[random.nextInt(
+                                    alphabet.length
+                                )]
+                            )
+                        }
+                    }
+                    val conn = open("$base/pair/register", token)
+                    conn.readTimeout = 30_000
+                    val body = JSONObject()
+                        .put("code", raw).toString()
+                    conn.outputStream.use {
+                        it.write(
+                            body.toByteArray(
+                                StandardCharsets.UTF_8
+                            )
+                        )
+                    }
+                    val status = conn.responseCode
+                    try {
+                        (if (status in 200..299) {
+                            conn.inputStream
+                        } else {
+                            conn.errorStream
+                        })?.use { it.readBytes() }
+                    } catch (ignored: Throwable) {
+                    }
+                    conn.disconnect()
+                    if (status in 200..299) {
+                        code = raw.chunked(4).joinToString("-")
+                    }
+                }
+            } catch (ignored: Throwable) {
+                code = null
+            }
+            try {
+                onResult(code)
+            } catch (ignored: Throwable) {
+            }
+        }.apply {
+            isDaemon = true
+            name = "jenna-pairing"
+            start()
+        }
+    }
+
     private fun open(
         url: String,
         token: String,

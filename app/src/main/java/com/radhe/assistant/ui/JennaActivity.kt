@@ -3963,8 +3963,15 @@ class JennaActivity : Activity() {
                     "). Thodi der me phir kholo, na khule " +
                     "toh Jenna band karke kholo.\n\n"
             }
+            // Chaabi screen par kabhi nahi dikhti —
+            // screenshot se leak ho jati thi. Kiwi ko
+            // jodne ke liye ek-baar pairing code hai
+            // (Chaabi dabba -> Kiwi ko jodo).
             val message = stateText + addressText +
-                "\n\nChaabi (Muse ko do):\n" + token
+                "\n\nKiwi ko jodna ho toh Chaabi dabao, " +
+                "fir \"Kiwi ko jodo\" — ek chhota code " +
+                "milega, wahi Kiwi ko do. Chaabi kabhi " +
+                "chat me mat bhejo."
             val builder = android.app.AlertDialog.Builder(
                 this@JennaActivity
             )
@@ -3995,26 +4002,48 @@ class JennaActivity : Activity() {
                             .setTitle("Chaabi")
                             .setItems(
                                 arrayOf(
-                                    "Chaabi copy karo",
+                                    "Kiwi ko jodo (ek baar code)",
                                     "Nayi chaabi banao"
                                 )
                             ) { _, which ->
                                 try {
                                     if (which == 0) {
-                                        val clipboard =
-                                            getSystemService(
-                                                android.content
-                                                    .Context
-                                                    .CLIPBOARD_SERVICE
-                                            ) as? android.content
-                                                .ClipboardManager
-                                        clipboard?.setPrimaryClip(
-                                            android.content.ClipData
-                                                .newPlainText(
-                                                    "Muse chaabi",
-                                                    token
-                                                )
-                                        )
+                                        com.radhe.assistant
+                                            .gateway
+                                            .MuseRelayClient
+                                            .requestPairingCode(
+                                                this@JennaActivity
+                                            ) { code ->
+                                                runOnUiThread {
+                                                    try {
+                                                        android.app
+                                                            .AlertDialog
+                                                            .Builder(
+                                                                this@JennaActivity
+                                                            )
+                                                            .setTitle(
+                                                                "Kiwi ko jodo"
+                                                            )
+                                                            .setMessage(
+                                                                if (code == null) {
+                                                                    "Code nahi bana. Darwaza chalu hai na jaancho, fir try karo."
+                                                                } else {
+                                                                    "Yeh code Kiwi ko chat me do:\n\n" +
+                                                                        code +
+                                                                        "\n\nCode 10 minute chalega, ek baar hi. Uske baad Kiwi apne aap jud jayegi — baar-baar nahi karna padega."
+                                                                }
+                                                            )
+                                                            .setPositiveButton(
+                                                                "Band karo",
+                                                                null
+                                                            )
+                                                            .show()
+                                                    } catch (
+                                                        ignored: Throwable
+                                                    ) {
+                                                    }
+                                                }
+                                            }
                                     } else {
                                         val fresh = settings
                                             .rotateMuseToken()
@@ -4047,10 +4076,11 @@ class JennaActivity : Activity() {
                                                 } else {
                                                     "Purani chaabi " +
                                                         "bekaar ho " +
-                                                        "gayi. Nayi " +
-                                                        "chaabi Muse " +
-                                                        "ko do:\n\n" +
-                                                        fresh
+                                                        "gayi. Kiwi ko " +
+                                                        "phir jodne ke " +
+                                                        "liye \"Kiwi ko " +
+                                                        "jodo\" se naya " +
+                                                        "code banao."
                                                 }
                                             )
                                             .setPositiveButton(

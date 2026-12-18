@@ -494,6 +494,81 @@ async function handleDoor(req, res, url) {
   pump(room);
 }
 
+// --- Ek-baar pairing (chaabi chat me kabhi nahi) ---
+// Jenna Settings me "Kiwi ko jodo" dabane par Jenna
+// ek chhota one-time code banati hai aur chaabi ke
+// saath yahan register karti hai. User sirf code
+// Kiwi ko deta hai; Kiwi /pair/claim se chaabi ek
+// baar le kar apni band file me rakh leti hai.
+// Code 10 minute me mar jata hai, claim par turant
+// mit jata hai. Relay code ka sirf hash rakhta hai;
+// chaabi yaad me rehti hai (relay restart = pairing
+// khatam, naya code banao). Claim par rate-limit hai
+// taaki code andaaze se na toda ja sake (code 12
+// akshar, ~60-bit).
+const pairings = new Map(); // hash(code) -> {chaabi, expiresAt}
+const claimTimes = [];
+function pairCodeHash(code) {
+  const norm = String(code || "").toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+  if (norm.length < 12 || norm.length > 16) return null;
+  return crypto.createHash("sha256").update(norm).digest("hex");
+}
+async function handlePairRegister(req, res) {
+  const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
+  if (!m || m[1].trim().length < 16) {
+    return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
+  }
+  let data;
+  try { data = JSON.parse(await readBody(req)); }
+  catch (e) {
+    return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
+  }
+  const hash = data && pairCodeHash(data.code);
+  if (!hash) {
+    return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
+  }
+  const now = Date.now();
+  for (const [h, p] of pairings) {
+    if (p.expiresAt <= now || p.chaabi === m[1].trim()) {
+      pairings.delete(h);
+    }
+  }
+  if (pairings.size >= 8) {
+    return sendJson(res, 429, { ok: false, error: "Bahut pairing chal rahi hai, thodi der ruko." });
+  }
+  pairings.set(hash, {
+    chaabi: m[1].trim(), expiresAt: now + 10 * 60_000,
+  });
+  return sendJson(res, 200, { ok: true, expiresInSec: 600 });
+}
+async function handlePairClaim(req, res) {
+  const now = Date.now();
+  while (claimTimes.length && claimTimes[0] < now - 60_000) {
+    claimTimes.shift();
+  }
+  if (claimTimes.length >= 30) {
+    return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
+  }
+  claimTimes.push(now);
+  let data;
+  try { data = JSON.parse(await readBody(req)); }
+  catch (e) {
+    return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
+  }
+  const hash = data && pairCodeHash(data.code);
+  const entry = hash ? pairings.get(hash) : null;
+  if (!entry || entry.expiresAt <= now) {
+    if (hash) pairings.delete(hash);
+    return sendJson(res, 404, {
+      ok: false,
+      error: "Code nahi mila ya samay khatam. Jenna me naya code banao.",
+    });
+  }
+  pairings.delete(hash); // ek baar hi
+  return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://relay");
@@ -508,6 +583,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true,
         idle: room ? room.idle.length : 0,
         waiting: room ? room.waiting.length : 0 });
+    }
+    if (req.method === "POST" && url.pathname === "/pair/register") {
+      return await handlePairRegister(req, res);
+    }
+    if (req.method === "POST" && url.pathname === "/pair/claim") {
+      return await handlePairClaim(req, res);
     }
     if (req.method === "POST" && url.pathname === "/door/poll") {
       return await handlePoll(req, res);

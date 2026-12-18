@@ -18901,3 +18901,42 @@ haalat se asal awaaz/gaane ka naam proof, sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi, LAN door faisla. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §374 Jenna ek-baar pairing — chaabi chat me kabhi nahi (2026-12-18 shaam, user order: dusra raasta Jenna ke andar)
+
+User: do raaste — Termux wala hai hi, dusra Jenna ke
+andar; baar-baar chaabi nahi deni. Pairing bana:
+Settings -> Muse Connection -> Chaabi -> "Kiwi ko
+jodo (ek baar code)" dabane par Jenna chaabi nayi
+banati hai (purani, screenshot/chat me gayi wali
+samet, turant bekaar), 12-akshar one-time code
+relay par register karti hai (POST /pair/register,
+chaabi Bearer), code screen par dikhta hai. User
+sirf code Kiwi ko deta hai; Kiwi
+~/workspace/tools/jenna-pair.py claim <code> se
+POST /pair/claim karke chaabi ek baar le kar band
+file ~/workspace/tools/.jenna-chaabi (600) me rakhti
+hai, kabhi print/chat/memory me nahi. Code 10
+minute, ek claim par mit jata hai, claim rate-limit
+30/min, code ka sirf hash relay par; chaabi relay
+yaad me sirf pairing khidki bhar (relay pehle se har
+poll par chaabi dekhta hai, naya bharosa nahi).
+Settings dabbe me chaabi dikhana/copy band — wahi
+screenshot leak ki jad thi; nayi chaabi dabba bhi
+chaabi nahi dikhata, pairing se jodne ko kehta hai.
+Rotation waisa hi hai (nayi chaabi + pairing dobara).
+
+Jaanch: relay local test — register ok, claim par
+chaabi mili, dusra claim 404 (ek baar hi); claim
+script ne chaabi 600 file me rakhi (test chaabi
+mita di); node --check pass. Kotlinc 106 file:
+sirf ek purana error SmartMemoryBackup.kt:2665
+(HEAD §373 me pehle se, is badlav se alag; scheduled
+run use theek kar raha hai), badli fileon me koi
+error nahi. Local commit sirf is kaam ki fileon ka,
+push/APK nahi — agle ek-saath build me jayega,
+v187 proof pehle. Relay deploy push ke saath hoga
+(Render repo se leta hai), tab tak pairing phone par
+chalegi nahi — imaandar seema.
+WAITING_USER: v187 proof, fir ek-saath build ke
+baad ek baar pairing code Kiwi ko dena.
