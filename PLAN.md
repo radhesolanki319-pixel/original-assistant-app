@@ -19610,3 +19610,56 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §387 BackupTools restore rollback journal (2026-12-19 raat, 02:03 run)
+
+§386 ka bacha jaal band (design/boli/persona achhuta):
+
+- **Snapshot + journal:** apply se pehle badalne wale
+  har hisse ki purani copy restore-rollback/data me
+  (saare store taalo ke andar, ek hi pal ki) aur
+  journal.txt me haal (present/absent/symlink;
+  workspace me sirf badalne wali file copy, nayi
+  bane wali absent ginati, link wali link-roop me;
+  raaste Base64 me). Copy/journal na bane toh restore
+  shuru hi nahi — bina wapas-raaste ke badlav nahi.
+- **Begin nishan:** har hisse ko chhune se thik pehle
+  journal me "begin" fsync ke saath; nishan na lage
+  toh woh hissa nahi badlega. Cancel/galti par begin
+  hue hisse ulta kram me purane wapas (cron alarm
+  reconcile samet), jawab me imaandar line.
+- **Process maut:** journal bacha rehta hai; agli
+  maintenance, agla backup, agla restore aur Smart
+  restore/auto-snapshot pehle rollback karke hi aage
+  badhte hain — mix haalat ka backup Drive nahi
+  jayega. Har hisse ke baad "done" nishan aur
+  snapshot copy-se-swap (rename se kharch nahi),
+  isliye rollback retry idempotent hai. Safal/
+  aadha-fail (jawab me saaf) restore par pehle
+  "complete" nishan, phir journal saaf — complete
+  wala journal kabhi ulta nahi karega.
+- **Seema:** workspace khud symlink ho toh apply
+  link ke paar likhta hai (purana bartav), rollback
+  link wapas banata hai par paar wali likhai wapas
+  nahi hoti. Snapshot jagah lega (badalne wale data
+  jitni) — jagah na ho toh restore imaandar mana.
+- SmartMemoryBackup ke 3 `LongArray[0] += Int` ko
+  `= [0] +` kiya — kotlinc 1.9.20 par woh compile
+  hi nahi hota tha.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+0 error, 1319 class, sirf purani warnings.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§387 agle ek-saath build me jayenge,
+v188 phone proof pehle.
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

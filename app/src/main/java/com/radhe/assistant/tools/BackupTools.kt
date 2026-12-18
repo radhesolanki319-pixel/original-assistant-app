@@ -416,6 +416,108 @@ private fun deleteTreeNoFollow(file: File) {
     }
 }
 
+private fun atomicCopyRestore(
+    from: File,
+    to: File,
+    rootPath: String,
+    protectedRoot: String? = null
+): Boolean {
+    var tmpFile: File? = null
+    return try {
+        val parent = to.parentFile ?: return false
+        // mkdirs se pehle: jo hissa pehle se
+        // hai uska asal raasta seema ke andar
+        // ho, ya seema ka upar wala hissa ho
+        // (seema abhi bani hi nahi). Symlink
+        // bahar le jaye toh yahi ruk jao —
+        // bahar folder bhi nahi banega.
+        var existing: File? = parent
+        while (existing != null &&
+            !existing.exists()
+        ) {
+            existing = existing.parentFile
+        }
+        val existingPath =
+            existing?.canonicalPath ?: return false
+        if (existingPath != rootPath &&
+            !existingPath.startsWith(
+                rootPath + File.separator
+            ) &&
+            !rootPath.startsWith(
+                existingPath + File.separator
+            )
+        ) {
+            return false
+        }
+        // Bacha hua hissa (workspace/backups)
+        // symlink alias se bhi nahi chhuega:
+        // entry "workspace/link/x.zip" staging
+        // ki backups-rok se bach jata tha, par
+        // link backups ki taraf ho toh restore
+        // asal backup file kuchal deta tha.
+        // Asal (canonical) raasta hi jaancho,
+        // mkdirs se pehle bhi — warna alias ke
+        // paar backups me folder ban jata.
+        if (protectedRoot != null &&
+            (existingPath == protectedRoot ||
+                existingPath.startsWith(
+                    protectedRoot + File.separator
+                ))
+        ) {
+            return false
+        }
+        parent.mkdirs()
+        val realParent = parent.canonicalFile
+        if (realParent.path != rootPath &&
+            !realParent.path.startsWith(
+                rootPath + File.separator
+            )
+        ) {
+            return false
+        }
+        if (protectedRoot != null &&
+            (realParent.path == protectedRoot ||
+                realParent.path.startsWith(
+                    protectedRoot + File.separator
+                ))
+        ) {
+            return false
+        }
+        // Tmp aur asal dono asal folder me —
+        // symlink wale raaste se likhai nahi.
+        // Asal naam symlink ho toh rename use
+        // hi badalta hai, uske paar nahi jata.
+        val tmp = WorkspaceFileLock.uniqueTmp(
+            realParent, to.name + ".restore"
+        ) ?: return false
+        tmpFile = tmp
+        from.copyTo(tmp, overwrite = true)
+        // Rename se pehle fsync: bijli
+        // jaye toh renamed khaali/kati
+        // file asal ki jagah na le le.
+        try {
+            java.io.FileOutputStream(
+                tmp, true
+            ).use { it.fd.sync() }
+        } catch (ignored: Throwable) {
+        }
+        if (tmp.renameTo(File(realParent, to.name))) {
+            tmpFile = null
+            true
+        } else {
+            false
+        }
+    } catch (ignored: Throwable) {
+        false
+    } finally {
+        // Sirf apna banaya tmp saaf karo.
+        try {
+            tmpFile?.delete()
+        } catch (ignored: Throwable) {
+        }
+    }
+}
+
 /**
  * Zip entry ka raasta ek hi aakar me: khaali aur "." hisse
  * hatao, ".." wala poora entry mana. Bina iske
@@ -475,6 +577,411 @@ private fun swapRestoreDir(fresh: File, live: File, old: File): Boolean =
     } catch (ignored: Throwable) {
         false
     }
+
+/**
+ * §387 Restore rollback journal: hisse ek-ek karke
+ * badalte hain, isliye beech me cancel ya process ki
+ * maut aadha restore chhod deti thi — kuch hisse naye,
+ * kuch purane, aur jawab sirf "ruk gaya". Ab apply se
+ * pehle badalne wale har hisse ki purani copy
+ * restore-rollback/data me aur journal file me uska
+ * haal (present/absent/symlink) likha jata hai; har
+ * hisse ko chhune se thik pehle "begin" line fsync
+ * ke saath judti hai. Cancel/galti par begin hue hisse
+ * ulta kram me purane wapas hote hain; process mar
+ * jaye toh journal bacha rehta hai aur agli
+ * maintenance / agla backup-restore use pehle wapas
+ * karke hi aage badhta hai. Safal (aadha-fail samet,
+ * jo jawab me saaf bola jata hai) restore par
+ * "complete" line ke baad journal mit jata hai —
+ * complete wala journal kabhi rollback nahi karega.
+ * Raaste journal me Base64 me hain (file naam me tab/
+ * newline ho sakta hai). Snapshot copy saare store
+ * taalo ke andar banti hai (backup tasveer wala hi
+ * kram), isliye purani copy ek hi pal ki hai.
+ */
+private fun restoreRollbackDir(context: Context): File =
+    File(context.filesDir, "restore-rollback")
+
+private fun journalEncode(value: String): String =
+    java.util.Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(value.toByteArray(Charsets.UTF_8))
+
+private fun journalDecode(value: String): String? = try {
+    String(
+        java.util.Base64.getUrlDecoder().decode(value),
+        Charsets.UTF_8
+    )
+} catch (ignored: Throwable) {
+    null
+}
+
+private fun journalAppend(dir: File, line: String): Boolean =
+    try {
+        java.io.FileOutputStream(
+            File(dir, "journal.txt"), true
+        ).use { out ->
+            out.write((line + "\n").toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        true
+    } catch (ignored: Throwable) {
+        false
+    }
+
+private fun journalWrite(dir: File, lines: List<String>): Boolean =
+    try {
+        val tmp = File(dir, "journal.txt.tmp")
+        java.io.FileOutputStream(tmp).use { out ->
+            out.write(
+                (lines.joinToString("\n") + "\n")
+                    .toByteArray(Charsets.UTF_8)
+            )
+            out.fd.sync()
+        }
+        tmp.renameTo(File(dir, "journal.txt"))
+    } catch (ignored: Throwable) {
+        false
+    }
+
+/** Ped ki copy, symlink ke paar kabhi nahi: link
+ *  waisa ka waisa dobara banta hai, target ki copy
+ *  nahi aati. Koi file fail ho toh poora false —
+ *  aadhi purani copy rollback ke kaam ki nahi. */
+private fun copyTreeNoFollow(from: File, to: File): Boolean =
+    try {
+        when {
+            StoreGuard.isSymlink(from) -> {
+                to.parentFile?.mkdirs()
+                val target = java.nio.file.Files
+                    .readSymbolicLink(from.toPath())
+                java.nio.file.Files.createSymbolicLink(
+                    to.toPath(), target
+                )
+                true
+            }
+            from.isDirectory -> {
+                to.mkdirs()
+                to.isDirectory &&
+                    (from.listFiles()?.all { child ->
+                        copyTreeNoFollow(
+                            child, File(to, child.name)
+                        )
+                    } ?: false)
+            }
+            from.isFile -> {
+                to.parentFile?.mkdirs()
+                from.copyTo(to, overwrite = true)
+                java.io.FileOutputStream(to, true).use {
+                    it.fd.sync()
+                }
+                to.length() == from.length()
+            }
+            else -> false
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+/** Hissa apne store ke taale me — apply aur rollback
+ *  dono yahi darwaza lete hain, taaki taala kabhi
+ *  idhar-udhar na ho. Cron ka apna restoreSwap hai
+ *  (alarm samet), woh yaha nahi aata. */
+private fun <T> withItemLock(
+    context: Context,
+    item: String,
+    block: () -> T
+): T = when (item) {
+    "memory" -> MemoryFiles(context).locked(block)
+    "skills" -> SkillStore(context).locked(block)
+    "plugins" -> synchronized(PluginStore.LOCK, block)
+    "mcp" -> McpStore.locked(block)
+    "checkpoints" -> Checkpoints.locked(block)
+    "goals.json" -> GoalStore.locked(block)
+    "kanban.json" -> KanbanStore.locked(block)
+    "learnings.json" -> LearningStore.locked(block)
+    "usage.json" -> UsageStore.locked(block)
+    "jenna-todo.json" -> todoLocked(context, block)
+    "workspace" -> synchronized(WorkspaceFileLock.lock, block)
+    else -> block()
+}
+
+/**
+ * Journal me begin hue hisse purane wapas karo.
+ * Bulane wala ShellBackupGate pakde hoga. Har hisse
+ * ke baad "done" line judti hai, isliye beech me
+ * rukne par dobara koshish wahi se aage badhti hai
+ * (snapshot rename se kharch ho chuka hissa dobara
+ * nahi chhuega). Sab ho jaye toh journal saaf;
+ * kuch na ho paye toh journal bacha rehta hai aur
+ * false jata hai — chup-chaap aadha rollback nahi.
+ */
+internal fun rollbackRestoreJournal(context: Context): Boolean {
+    val dir = restoreRollbackDir(context)
+    val journal = File(dir, "journal.txt")
+    if (!journal.isFile || StoreGuard.isSymlink(dir) ||
+        StoreGuard.isSymlink(journal)
+    ) {
+        // Journal hi nahi: snapshot bante-bante maut
+        // hui hogi, asal data chhua hi nahi gaya tha.
+        if (dir.exists() && !journal.exists()) {
+            deleteTreeNoFollow(dir)
+        }
+        return true
+    }
+    return try {
+        val lines = journal.readLines(Charsets.UTF_8)
+        if ("complete" in lines) {
+            deleteTreeNoFollow(dir)
+            return true
+        }
+        val itemState = mutableMapOf<String, String>()
+        val wsAbsent = mutableListOf<String>()
+        val wsSymlink = mutableListOf<Pair<String, String>>()
+        val begun = mutableListOf<String>()
+        val done = mutableSetOf<String>()
+        for (line in lines) {
+            val parts = line.split('\t')
+            when (parts.getOrNull(0)) {
+                "item" -> if (parts.size == 3) {
+                    itemState[parts[1]] = parts[2]
+                }
+                "ws-absent" -> if (parts.size == 2) {
+                    journalDecode(parts[1])
+                        ?.let { wsAbsent.add(it) }
+                }
+                "ws-symlink" -> if (parts.size == 3) {
+                    val rel = journalDecode(parts[1])
+                    val target = journalDecode(parts[2])
+                    if (rel != null && target != null) {
+                        wsSymlink.add(rel to target)
+                    }
+                }
+                "begin" -> if (parts.size == 2 &&
+                    parts[1] !in begun
+                ) {
+                    begun.add(parts[1])
+                }
+                "done" -> if (parts.size == 2) {
+                    done.add(parts[1])
+                }
+            }
+        }
+        val data = File(dir, "data")
+        val filesRoot = context.filesDir.canonicalPath
+        var allOk = true
+        for (item in begun.asReversed()) {
+            if (item in done) continue
+            val state = itemState[item]
+            val live = File(context.filesDir, item)
+            val snapshot = File(data, item)
+            val ok = try {
+                when {
+                    item == "workspace" -> {
+                        var wsOk = true
+                        val workspaceRoot = filesRoot +
+                            File.separator + "workspace"
+                        val backupsRoot = File(
+                            workspaceRoot, "backups"
+                        ).canonicalPath
+                        if (snapshot.isDirectory) {
+                            snapshot.walkTopDown()
+                                .filter { it.isFile }
+                                .forEach { file ->
+                                    val rel = file
+                                        .relativeTo(snapshot).path
+                                    val copied = synchronized(
+                                        WorkspaceFileLock.lock
+                                    ) {
+                                        atomicCopyRestore(
+                                            file,
+                                            File(live, rel),
+                                            workspaceRoot,
+                                            protectedRoot =
+                                                backupsRoot
+                                        )
+                                    }
+                                    if (!copied) wsOk = false
+                                }
+                        }
+                        synchronized(WorkspaceFileLock.lock) {
+                            for (rel in wsAbsent) {
+                                val target = File(live, rel)
+                                // Sirf wahi file mitegi jo
+                                // restore ne banayi thi;
+                                // folder ban gaya ho toh
+                                // haath nahi lagega.
+                                if (target.isFile ||
+                                    StoreGuard.isSymlink(target)
+                                ) {
+                                    if (!target.delete() &&
+                                        target.exists()
+                                    ) {
+                                        wsOk = false
+                                    }
+                                }
+                            }
+                            for ((rel, target) in wsSymlink) {
+                                val link = File(live, rel)
+                                deleteTreeNoFollow(link)
+                                link.parentFile?.mkdirs()
+                                try {
+                                    java.nio.file.Files
+                                        .createSymbolicLink(
+                                            link.toPath(),
+                                            java.nio.file.Paths
+                                                .get(target)
+                                        )
+                                } catch (ignored: Throwable) {
+                                    wsOk = false
+                                }
+                            }
+                        }
+                        wsOk
+                    }
+                    state == null -> false
+                    state == "absent" -> {
+                        if (item == "cron") {
+                            // Khaali folder swap karke
+                            // alarm bhi purane (koi nahi)
+                            // par reconcile ho jayenge.
+                            val empty = File(data, "cron-empty")
+                            empty.mkdirs()
+                            val swap = CronStore(context)
+                                .restoreSwap(
+                                    empty,
+                                    File(
+                                        context.filesDir,
+                                        "cron.old-restore"
+                                    )
+                                ) { deleteTreeNoFollow(it) }
+                            swap.swapped &&
+                                CronScheduler
+                                    .reconcileAfterRestore(
+                                        context.applicationContext,
+                                        swap.previousIds,
+                                        swap.restoredIds,
+                                        swap.restoredCorrupt
+                                    )
+                        } else {
+                            withItemLock(context, item) {
+                                deleteTreeNoFollow(live)
+                                !live.exists() &&
+                                    !StoreGuard.isSymlink(live)
+                            }
+                        }
+                    }
+                    state.startsWith("symlink:") -> {
+                        val target = journalDecode(
+                            state.removePrefix("symlink:")
+                        )
+                        if (target == null) {
+                            false
+                        } else {
+                            withItemLock(context, item) {
+                                deleteTreeNoFollow(live)
+                                try {
+                                    java.nio.file.Files
+                                        .createSymbolicLink(
+                                            live.toPath(),
+                                            java.nio.file.Paths
+                                                .get(target)
+                                        )
+                                    true
+                                } catch (ignored: Throwable) {
+                                    false
+                                }
+                            }
+                        }
+                    }
+                    item == "cron" -> {
+                        // Snapshot rename se kharch nahi
+                        // hoga: pehle copy, phir swap —
+                        // beech me maut par retry wahi
+                        // snapshot se phir chalegi.
+                        val freshCopy = File(
+                            context.filesDir,
+                            "cron.rollback-tmp"
+                        )
+                        deleteTreeNoFollow(freshCopy)
+                        if (!snapshot.isDirectory ||
+                            !copyTreeNoFollow(
+                                snapshot, freshCopy
+                            )
+                        ) {
+                            false
+                        } else {
+                            val swap = CronStore(context)
+                                .restoreSwap(
+                                    freshCopy,
+                                    File(
+                                        context.filesDir,
+                                        "cron.old-restore"
+                                    )
+                                ) { deleteTreeNoFollow(it) }
+                            swap.swapped &&
+                                CronScheduler
+                                    .reconcileAfterRestore(
+                                        context.applicationContext,
+                                        swap.previousIds,
+                                        swap.restoredIds,
+                                        swap.restoredCorrupt
+                                    )
+                        }
+                    }
+                    item in BACKUP_FILE_ITEMS -> {
+                        if (!snapshot.isFile) {
+                            false
+                        } else {
+                            withItemLock(context, item) {
+                                atomicCopyRestore(
+                                    snapshot, live, filesRoot
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        val freshCopy = File(
+                            context.filesDir,
+                            "$item.rollback-tmp"
+                        )
+                        deleteTreeNoFollow(freshCopy)
+                        if (!snapshot.isDirectory ||
+                            !copyTreeNoFollow(
+                                snapshot, freshCopy
+                            )
+                        ) {
+                            false
+                        } else {
+                            withItemLock(context, item) {
+                                swapRestoreDir(
+                                    freshCopy, live,
+                                    File(
+                                        context.filesDir,
+                                        "$item.old-restore"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (ok) {
+                journalAppend(dir, "done\t$item")
+            } else {
+                allOk = false
+            }
+        }
+        if (allOk) {
+            deleteTreeNoFollow(dir)
+        }
+        allOk
+    } catch (ignored: Throwable) {
+        false
+    }
+}
 
 private fun normalizeZipPath(name: String): String? {
     val parts = name.replace('\\', '/').split('/')
@@ -665,6 +1172,11 @@ internal fun cleanupStaleStaging(context: Context) {
             return
         }
         try {
+            // §387: beech-restore process mari ho toh
+            // journal wala aadha restore pehle purana
+            // wapas hoga — umar ki shart nahi, darwaza
+            // band hai matlab koi restore chal nahi raha.
+            rollbackRestoreJournal(context)
             val cutoff = System.currentTimeMillis() -
                 24 * 60 * 60_000L
             for (name in listOf(
@@ -788,6 +1300,15 @@ class BackupCreateTool(private val context: Context) : Tool {
                 return@withContext "Backup nahi bana: $gateRefusal"
             }
             try {
+                // §387: aadha restore atka ho toh pehle
+                // purana wapas — mix haalat ka backup
+                // "poora" bankar nahi jayega.
+                if (!rollbackRestoreJournal(context)) {
+                    return@withContext "Backup nahi bana: " +
+                        "pichla restore beech me ruka tha aur " +
+                        "purana data poora wapas nahi ho paya " +
+                        "— pehle woh theek hona chahiye."
+                }
                 // Darwaze ke andar hi jagah jaancho: shell
                 // beech me folder ko link se badal nahi
                 // sakta, aur link ho toh zip bahar likhne
@@ -1704,7 +2225,17 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 return@withContext "Restore nahi hua: $gateRefusal"
             }
             val staging = File(context.filesDir, "restore-staging")
+            // §387: journal taiyaar hone ke baad cancel/
+            // galti par begin hue hisse purane wapas.
+            var journalReady = false
             try {
+                // §387: pichla aadha restore atka ho toh
+                // pehle purana wapas, tabhi naya shuru.
+                if (!rollbackRestoreJournal(context)) {
+                    return@withContext "Restore nahi hua: " +
+                        "pichla restore beech me ruka tha aur " +
+                        "purana data poora wapas nahi ho paya."
+                }
                 // Jagah + zip file ki jaanch darwaze ke
                 // andar: shell beech me folder/file ko
                 // link se badal kar restore ko bahar ki
@@ -1914,6 +2445,240 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         "restore nahi hua, phir se bolo toh " +
                         "nayi file dikha kar poochhungi."
                 }
+                // §387 Rollback taiyaari: badalne wale
+                // hisso ki purani copy + journal, apply
+                // se pehle. Copy na bane toh restore
+                // shuru hi nahi hoga — bina wapas-raaste
+                // ke aadha badlav nahi.
+                val eligible = BACKUP_ITEMS.filter { item ->
+                    val fresh = File(staging, item)
+                    fresh.exists() &&
+                        item !in secretItems &&
+                        item !in incompleteItems &&
+                        stagedItemUsable(item, fresh)
+                }
+                val rollbackDir = restoreRollbackDir(context)
+                val journalLines = mutableListOf("v1")
+                var snapshotOk = true
+                try {
+                    deleteTreeNoFollow(rollbackDir)
+                    val dataDir = File(rollbackDir, "data")
+                    dataDir.mkdirs()
+                    if (StoreGuard.isSymlink(rollbackDir) ||
+                        !dataDir.isDirectory
+                    ) {
+                        snapshotOk = false
+                    } else {
+                        withAllStoreLocks(context) {
+                            for (item in eligible) {
+                                if (!snapshotOk) break
+                                val live =
+                                    File(context.filesDir, item)
+                                when {
+                                    StoreGuard.isSymlink(live) -> {
+                                        val target = try {
+                                            java.nio.file.Files
+                                                .readSymbolicLink(
+                                                    live.toPath()
+                                                ).toString()
+                                        } catch (
+                                            ignored: Throwable
+                                        ) {
+                                            null
+                                        }
+                                        if (target == null) {
+                                            snapshotOk = false
+                                        } else {
+                                            journalLines.add(
+                                                "item\t$item\t" +
+                                                    "symlink:" +
+                                                    journalEncode(
+                                                        target
+                                                    )
+                                            )
+                                        }
+                                    }
+                                    !live.exists() -> {
+                                        journalLines.add(
+                                            "item\t$item\tabsent"
+                                        )
+                                        if (item == "workspace") {
+                                            File(staging, item)
+                                                .walkTopDown()
+                                                .filter {
+                                                    it.isFile
+                                                }
+                                                .forEach { file ->
+                                                    val rel = file
+                                                        .relativeTo(
+                                                            File(
+                                                                staging,
+                                                                item
+                                                            )
+                                                        ).path
+                                                        .replace(
+                                                            File
+                                                                .separatorChar,
+                                                            '/'
+                                                        )
+                                                    journalLines.add(
+                                                        "ws-absent\t" +
+                                                            journalEncode(
+                                                                rel
+                                                            )
+                                                    )
+                                                }
+                                        }
+                                    }
+                                    item == "workspace" -> {
+                                        journalLines.add(
+                                            "item\t$item\tpresent"
+                                        )
+                                        // Sirf wahi file
+                                        // copy hogi jo
+                                        // badlegi; nayi
+                                        // bane wali absent
+                                        // ginati me, link
+                                        // wali link ke roop
+                                        // me wapas ayegi.
+                                        File(staging, item)
+                                            .walkTopDown()
+                                            .filter { it.isFile }
+                                            .forEach { file ->
+                                                if (!snapshotOk) {
+                                                    return@forEach
+                                                }
+                                                val rel = file
+                                                    .relativeTo(
+                                                        File(
+                                                            staging,
+                                                            item
+                                                        )
+                                                    ).path
+                                                val relSlash = rel
+                                                    .replace(
+                                                        File
+                                                            .separatorChar,
+                                                        '/'
+                                                    )
+                                                val liveFile =
+                                                    File(live, rel)
+                                                when {
+                                                    StoreGuard
+                                                        .isSymlink(
+                                                            liveFile
+                                                        ) -> {
+                                                        val target =
+                                                            try {
+                                                                java.nio
+                                                                    .file
+                                                                    .Files
+                                                                    .readSymbolicLink(
+                                                                        liveFile
+                                                                            .toPath()
+                                                                    )
+                                                                    .toString()
+                                                            } catch (
+                                                                ignored:
+                                                                    Throwable
+                                                            ) {
+                                                                null
+                                                            }
+                                                        if (target ==
+                                                            null
+                                                        ) {
+                                                            snapshotOk =
+                                                                false
+                                                        } else {
+                                                            journalLines
+                                                                .add(
+                                                                    "ws-symlink\t" +
+                                                                        journalEncode(
+                                                                            relSlash
+                                                                        ) +
+                                                                        "\t" +
+                                                                        journalEncode(
+                                                                            target
+                                                                        )
+                                                                )
+                                                        }
+                                                    }
+                                                    liveFile.isFile -> {
+                                                        if (!copyTreeNoFollow(
+                                                                liveFile,
+                                                                File(
+                                                                    dataDir,
+                                                                    "workspace/" +
+                                                                        rel
+                                                                )
+                                                            )
+                                                        ) {
+                                                            snapshotOk =
+                                                                false
+                                                        }
+                                                    }
+                                                    !liveFile
+                                                        .exists() -> {
+                                                        journalLines
+                                                            .add(
+                                                                "ws-absent\t" +
+                                                                    journalEncode(
+                                                                        relSlash
+                                                                    )
+                                                            )
+                                                    }
+                                                    else -> {
+                                                        // Folder
+                                                        // hai jaha
+                                                        // file
+                                                        // jayegi:
+                                                        // copy wahi
+                                                        // fail
+                                                        // hogi,
+                                                        // rollback
+                                                        // ko kuch
+                                                        // nahi
+                                                        // karna.
+                                                    }
+                                                }
+                                            }
+                                    }
+                                    else -> {
+                                        journalLines.add(
+                                            "item\t$item\tpresent"
+                                        )
+                                        if (!copyTreeNoFollow(
+                                                live,
+                                                File(dataDir, item)
+                                            )
+                                        ) {
+                                            snapshotOk = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (snapshotOk &&
+                        !journalWrite(rollbackDir, journalLines)
+                    ) {
+                        snapshotOk = false
+                    }
+                } catch (error: CancellationException) {
+                    deleteTreeNoFollow(rollbackDir)
+                    throw error
+                } catch (ignored: Throwable) {
+                    snapshotOk = false
+                }
+                if (!snapshotOk) {
+                    deleteTreeNoFollow(rollbackDir)
+                    deleteTreeNoFollow(staging)
+                    return@withContext "Restore nahi hua: " +
+                        "purane data ki surakshit copy nahi " +
+                        "ban payi (jagah jaancho) — purana " +
+                        "data achhuta hai."
+                }
+                journalReady = true
                 // Hisso-hisso me badlo: pehle purana side, phir naya,
                 // safal ho toh purana saaf. Workspace me backups
                 // folder bacha rehta hai (staging me woh hai hi nahi,
@@ -1932,107 +2697,6 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 // Tmp naam bhi pakka khaali (uniqueTmp) —
                 // pehle pakka ".restore-tmp" naam user ki
                 // usi naam wali file ko kuchal/mita sakta tha.
-                fun atomicCopy(
-                    from: File,
-                    to: File,
-                    rootPath: String,
-                    protectedRoot: String? = null
-                ): Boolean {
-                    var tmpFile: File? = null
-                    return try {
-                        val parent = to.parentFile ?: return false
-                        // mkdirs se pehle: jo hissa pehle se
-                        // hai uska asal raasta seema ke andar
-                        // ho, ya seema ka upar wala hissa ho
-                        // (seema abhi bani hi nahi). Symlink
-                        // bahar le jaye toh yahi ruk jao —
-                        // bahar folder bhi nahi banega.
-                        var existing: File? = parent
-                        while (existing != null &&
-                            !existing.exists()
-                        ) {
-                            existing = existing.parentFile
-                        }
-                        val existingPath =
-                            existing?.canonicalPath ?: return false
-                        if (existingPath != rootPath &&
-                            !existingPath.startsWith(
-                                rootPath + File.separator
-                            ) &&
-                            !rootPath.startsWith(
-                                existingPath + File.separator
-                            )
-                        ) {
-                            return false
-                        }
-                        // Bacha hua hissa (workspace/backups)
-                        // symlink alias se bhi nahi chhuega:
-                        // entry "workspace/link/x.zip" staging
-                        // ki backups-rok se bach jata tha, par
-                        // link backups ki taraf ho toh restore
-                        // asal backup file kuchal deta tha.
-                        // Asal (canonical) raasta hi jaancho,
-                        // mkdirs se pehle bhi — warna alias ke
-                        // paar backups me folder ban jata.
-                        if (protectedRoot != null &&
-                            (existingPath == protectedRoot ||
-                                existingPath.startsWith(
-                                    protectedRoot + File.separator
-                                ))
-                        ) {
-                            return false
-                        }
-                        parent.mkdirs()
-                        val realParent = parent.canonicalFile
-                        if (realParent.path != rootPath &&
-                            !realParent.path.startsWith(
-                                rootPath + File.separator
-                            )
-                        ) {
-                            return false
-                        }
-                        if (protectedRoot != null &&
-                            (realParent.path == protectedRoot ||
-                                realParent.path.startsWith(
-                                    protectedRoot + File.separator
-                                ))
-                        ) {
-                            return false
-                        }
-                        // Tmp aur asal dono asal folder me —
-                        // symlink wale raaste se likhai nahi.
-                        // Asal naam symlink ho toh rename use
-                        // hi badalta hai, uske paar nahi jata.
-                        val tmp = WorkspaceFileLock.uniqueTmp(
-                            realParent, to.name + ".restore"
-                        ) ?: return false
-                        tmpFile = tmp
-                        from.copyTo(tmp, overwrite = true)
-                        // Rename se pehle fsync: bijli
-                        // jaye toh renamed khaali/kati
-                        // file asal ki jagah na le le.
-                        try {
-                            java.io.FileOutputStream(
-                                tmp, true
-                            ).use { it.fd.sync() }
-                        } catch (ignored: Throwable) {
-                        }
-                        if (tmp.renameTo(File(realParent, to.name))) {
-                            tmpFile = null
-                            true
-                        } else {
-                            false
-                        }
-                    } catch (ignored: Throwable) {
-                        false
-                    } finally {
-                        // Sirf apna banaya tmp saaf karo.
-                        try {
-                            tmpFile?.delete()
-                        } catch (ignored: Throwable) {
-                        }
-                    }
-                }
                 val filesRoot = context.filesDir.canonicalPath
                 val failed = mutableListOf<String>()
                 var cronRestoreAttempted = false
@@ -2061,6 +2725,20 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     // stagedItemUsable par hai).
                     if (!stagedItemUsable(item, fresh)) {
                         failed.add("$item (file kharab)")
+                        continue
+                    }
+                    // §387: hisse ko chhune se thik pehle
+                    // journal me nishan (fsync samet).
+                    // Nishan na lage toh hissa nahi
+                    // badlega — bina wapas-raaste ke nahi.
+                    if (!journalAppend(
+                            restoreRollbackDir(context),
+                            "begin\t$item"
+                        )
+                    ) {
+                        failed.add(
+                            "$item (suraksha journal nahi likha)"
+                        )
                         continue
                     }
                     val live = File(context.filesDir, item)
@@ -2101,7 +2779,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                                     val copied = synchronized(
                                         WorkspaceFileLock.lock
                                     ) {
-                                        atomicCopy(
+                                        atomicCopyRestore(
                                             file, File(live, rel),
                                             workspaceRoot,
                                             protectedRoot = backupsRoot
@@ -2185,21 +2863,21 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             // deta tha.
                             val copied = when (item) {
                                 "goals.json" -> GoalStore.locked {
-                                    atomicCopy(fresh, live, filesRoot)
+                                    atomicCopyRestore(fresh, live, filesRoot)
                                 }
                                 "kanban.json" -> KanbanStore.locked {
-                                    atomicCopy(fresh, live, filesRoot)
+                                    atomicCopyRestore(fresh, live, filesRoot)
                                 }
                                 "learnings.json" -> LearningStore.locked {
-                                    atomicCopy(fresh, live, filesRoot)
+                                    atomicCopyRestore(fresh, live, filesRoot)
                                 }
                                 "usage.json" -> UsageStore.locked {
-                                    atomicCopy(fresh, live, filesRoot)
+                                    atomicCopyRestore(fresh, live, filesRoot)
                                 }
                                 "jenna-todo.json" -> todoLocked(context) {
-                                    atomicCopy(fresh, live, filesRoot)
+                                    atomicCopyRestore(fresh, live, filesRoot)
                                 }
-                                else -> atomicCopy(fresh, live, filesRoot)
+                                else -> atomicCopyRestore(fresh, live, filesRoot)
                             }
                             if (!copied) failed.add(item)
                         }
@@ -2209,6 +2887,16 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         failed.add(item)
                     }
                 }
+                // §387: restore apne natije tak pahuncha
+                // (aadha-fail jawab me saaf hai) — pehle
+                // complete nishan, phir journal saaf,
+                // taaki bacha journal kabhi safal
+                // restore ko ulta na kare.
+                journalAppend(
+                    restoreRollbackDir(context), "complete"
+                )
+                deleteTreeNoFollow(restoreRollbackDir(context))
+                journalReady = false
                 deleteTreeNoFollow(staging)
                 val head = if (failed.isEmpty()) {
                     "Backup wapas aa gaya ($entries file"
@@ -2253,12 +2941,32 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     "MCP server ke token backup me nahi " +
                     "hote — zaroorat ho toh dobara dalne padenge."
             } catch (error: CancellationException) {
+                // §387: rukna matlab aadha nahi — begin
+                // hue hisse purane wapas. Rollback
+                // blocking hai, cancel se nahi rukta;
+                // na ho paye toh journal bacha rahega
+                // aur agli maintenance phir koshish
+                // karegi.
+                if (journalReady) {
+                    try {
+                        rollbackRestoreJournal(context)
+                    } catch (ignored: Throwable) {
+                    }
+                }
                 try {
                     deleteTreeNoFollow(staging)
                 } catch (ignored: Throwable) {
                 }
                 throw error
             } catch (error: Throwable) {
+                var rolledBack = true
+                if (journalReady) {
+                    rolledBack = try {
+                        rollbackRestoreJournal(context)
+                    } catch (ignored: Throwable) {
+                        false
+                    }
+                }
                 try {
                     deleteTreeNoFollow(staging)
                 } catch (ignored: Throwable) {
@@ -2266,7 +2974,15 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 "Restore nahi hua: " +
                     PromptFence.strip(
                         CrashRecorder.cleanMessage(error.message)
-                    ).ifBlank { error.javaClass.simpleName }
+                    ).ifBlank { error.javaClass.simpleName } +
+                    if (journalReady && rolledBack) {
+                        " — purana data wapas rakh diya hai."
+                    } else if (journalReady) {
+                        " — purana data poora wapas nahi ho " +
+                            "paya, agli koshish apne aap hogi."
+                    } else {
+                        ""
+                    }
             } finally {
                 ShellBackupGate.endBackupOrRestore()
             }

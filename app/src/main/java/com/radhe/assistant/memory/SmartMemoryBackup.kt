@@ -23,6 +23,7 @@ import com.radhe.assistant.plugins.PluginStore
 import com.radhe.assistant.tools.Checkpoints
 import com.radhe.assistant.tools.hasSecretContent
 import com.radhe.assistant.tools.ShellBackupGate
+import com.radhe.assistant.tools.rollbackRestoreJournal
 import com.radhe.assistant.tools.WorkspaceFileLock
 import com.radhe.assistant.tools.todoLocked
 import java.io.File
@@ -290,6 +291,14 @@ object SmartMemoryBackup {
                             == null
                         ) {
                             try {
+                                // §387: aadha BackupTools
+                                // restore atka ho toh pehle
+                                // purana wapas; na ho paye
+                                // toh mix haalat ka snapshot
+                                // Drive nahi jayega.
+                                if (!rollbackRestoreJournal(app)) {
+                                    return@Thread
+                                }
                                 // Mirror pehle nahi
                                 // (§373): Drive ruk jaye
                                 // (restore-check/shrinkage)
@@ -940,7 +949,7 @@ object SmartMemoryBackup {
                                 val read = zip.read(scanBuf)
                                 if (read <= 0) break
                                 total += read
-                                scanBudget[0] += read
+                                scanBudget[0] = scanBudget[0] + read
                                 if (scanBudget[0] >
                                     MAX_RESTORE_TOTAL_BYTES
                                 ) {
@@ -3150,6 +3159,16 @@ object SmartMemoryBackup {
                 )
             }
         }
+        // §387: pichla BackupTools restore beech me
+        // ruka ho toh pehle purana wapas (bulane wala
+        // ShellBackupGate pakde hai); na ho paye toh
+        // mix haalat par naya restore nahi lagega.
+        if (!rollbackRestoreJournal(context)) {
+            throw IllegalStateException(
+                "pichla restore beech me ruka tha aur " +
+                    "purana data poora wapas nahi ho paya"
+            )
+        }
         val filesDir = context.filesDir.canonicalFile
         // ---- 1) Jaanch, bina kuch badle ----
         var settingsText: String? = null
@@ -4041,7 +4060,7 @@ object SmartMemoryBackup {
         while (true) {
             val read = zip.read(buffer)
             if (read < 0) return true
-            budget[0] += read
+            budget[0] = budget[0] + read
             if (budget[0] > MAX_RESTORE_TOTAL_BYTES) {
                 return false
             }
@@ -4158,7 +4177,7 @@ object SmartMemoryBackup {
                                 return false
                             }
                         } else {
-                            scanBudget[0] += bytes.size
+                            scanBudget[0] = scanBudget[0] + bytes.size
                             if (scanBudget[0] >
                                 MAX_RESTORE_TOTAL_BYTES
                             ) {
