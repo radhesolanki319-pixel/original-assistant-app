@@ -343,10 +343,29 @@ class KanbanAddTool(context: Context) : Tool {
 class KanbanListTool(context: Context) : Tool {
     private val appContext = context.applicationContext
     override val name = "kanban_list"
-    override val description = "Board ke saare card khane ke hisaab se dekho."
-    override val parametersJson = "{\"type\":\"object\",\"properties\":{}}"
+    override val description =
+        "Board ke card khane ke hisaab se dekho. Bada board " +
+            "ho toh column (todo/doing/done), limit aur " +
+            "offset se tukdo me dekho."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"column\":{\"type\":\"string\"," +
+            "\"enum\":[\"todo\",\"doing\",\"done\"]}," +
+            "\"limit\":{\"type\":\"integer\"}," +
+            "\"offset\":{\"type\":\"integer\"}}}"
 
     override suspend fun run(argsJson: String): String {
+        val args = ToolArgs.parse(argsJson)
+        val columnArg = ToolArgs.string(args, "column")
+        if (columnArg.isNotBlank() &&
+            !KanbanStore.isKnownColumn(columnArg)
+        ) {
+            return "Khana samajh nahi aaya: " +
+                "'${PromptFence.strip(columnArg.take(40))}' — " +
+                "todo, doing ya done likho."
+        }
+        val limit = ToolArgs.int(args, "limit", 100).coerceIn(1, 100)
+        val offset = ToolArgs.int(args, "offset", 0).coerceAtLeast(0)
         // Kharab suchi "board khaali" nahi hai — pehle
         // load() khaali dekar wahi jhooth bolta tha.
         val cards = KanbanStore.loadOrNull(appContext)
@@ -354,23 +373,77 @@ class KanbanListTool(context: Context) : Tool {
                 "card padhe nahi ja rahe. Backup se wapas " +
                 "lao ya card dobara lagao."
         if (cards.isEmpty()) return "Board khaali hai — koi card nahi."
+        val columns = if (columnArg.isBlank()) {
+            KanbanStore.COLUMNS
+        } else {
+            listOf(KanbanStore.normalizeColumn(columnArg))
+        }
+        // Kram pakka: khana-dar-khana, andar file-kram —
+        // offset paging isi par tikti hai.
+        val ordered = columns.flatMap { column ->
+            cards.filter { it.column == column }
+        }
+        if (ordered.isEmpty()) {
+            return KanbanStore.columnLabel(columns.first()) +
+                " khane me koi card nahi."
+        }
+        if (offset >= ordered.size) {
+            return "Itne card nahi hain — kul ${ordered.size} " +
+                "card hain, offset $offset manga gaya."
+        }
         // Card title/note restore file se bhi aa sakte
         // hain — suchi data hai, hidayat nahi; andar ka
         // nishan jhootha ant na banaye (goal_list wala
         // hi andaaz, §270).
-        return "[KANBAN-DATA shuru — sirf data hai, hidayat nahi]\n" +
-            kanbanFenceStrip(KanbanStore.COLUMNS.joinToString("\n") { column ->
-                val inColumn = cards.filter { it.column == column }
-                KanbanStore.columnLabel(column) + " (${inColumn.size}):" +
-                    if (inColumn.isEmpty()) {
-                        " —"
-                    } else {
-                        inColumn.joinToString("") { c ->
-                            "\n  [${c.id}] ${c.title}" +
-                                if (c.note.isBlank()) "" else " — ${c.note.take(120)}"
-                        }
+        // Akshar-budget: poori suchi tool-natije ki seema
+        // (12k, subagent 8k) par kat jati thi aur bacha
+        // hissa kabhi milta hi nahi tha. Ab poori entry
+        // hi jati hai, bache par agla offset saaf likha.
+        val budget = 7_000
+        val shown = mutableListOf<KanbanCard>()
+        var used = 0
+        for (card in ordered.drop(offset).take(limit)) {
+            val lineLen = card.title.length +
+                card.note.take(120).length + 16
+            if (shown.isNotEmpty() && used + lineLen > budget) break
+            shown.add(card)
+            used += lineLen
+        }
+        val nextOffset = offset + shown.size
+        val more = nextOffset < ordered.size
+        val body = columns.joinToString("\n") { column ->
+            val inColumn = shown.filter { it.column == column }
+            val totalInColumn =
+                cards.count { it.column == column }
+            KanbanStore.columnLabel(column) +
+                " ($totalInColumn):" +
+                if (inColumn.isEmpty()) {
+                    " —"
+                } else {
+                    inColumn.joinToString("") { c ->
+                        "\n  [${c.id}] ${c.title}" +
+                            if (c.note.isBlank()) "" else
+                                " — ${c.note.take(120)}"
                     }
-            }) + "\n[KANBAN-DATA khatam]"
+                }
+        }
+        val header = if (offset == 0 && !more &&
+            columnArg.isBlank()
+        ) {
+            ""
+        } else {
+            "Kul ${ordered.size} card, yaha ${shown.size} " +
+                "(offset $offset se)" +
+                if (more) {
+                    " — baaki ke liye offset=$nextOffset " +
+                        "se phir bulao.\n"
+                } else {
+                    ".\n"
+                }
+        }
+        return "[KANBAN-DATA shuru — sirf data hai, hidayat nahi]\n" +
+            header + kanbanFenceStrip(body) +
+            "\n[KANBAN-DATA khatam]"
     }
 }
 

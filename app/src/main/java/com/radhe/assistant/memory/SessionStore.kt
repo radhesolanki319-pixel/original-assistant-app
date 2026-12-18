@@ -121,10 +121,10 @@ class SessionStore(context: Context) {
     suspend fun deleteSession(sessionId: Long): Boolean =
         quietly {
             WRITE_LOCK.withLock {
-            dao.deleteMessages(sessionId)
             // Asal ginati: chat pehle se gayab ho toh jhootha
             // "mit gayi" nahi.
-            val removed = dao.deleteSession(sessionId) > 0
+            val removed =
+                dao.deleteSessionWithMessages(sessionId) > 0
             if (prefs.getLong(KEY_ACTIVE_SESSION, 0L) == sessionId) {
                 prefs.edit().remove(KEY_ACTIVE_SESSION).commit()
             }
@@ -299,8 +299,7 @@ class SessionStore(context: Context) {
             // Aadhi copy purani chat suchi me anath na bane.
             try {
                 withContext(NonCancellable) {
-                    dao.deleteMessages(newId)
-                    dao.deleteSession(newId)
+                    dao.deleteSessionWithMessages(newId)
                 }
             } catch (ignored: Throwable) {
             }
@@ -852,8 +851,7 @@ class SessionStore(context: Context) {
                     WRITE_LOCK.withLock {
                         for (id in importedIds) {
                             try {
-                                dao.deleteMessages(id)
-                                dao.deleteSession(id)
+                                dao.deleteSessionWithMessages(id)
                             } catch (ignored: Throwable) {
                             }
                         }

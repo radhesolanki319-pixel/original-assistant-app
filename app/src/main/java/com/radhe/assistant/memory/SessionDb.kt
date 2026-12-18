@@ -9,6 +9,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Ek baatcheet (session). */
@@ -58,6 +59,15 @@ interface SessionDao {
 
     @Query("DELETE FROM sessions WHERE id = :sessionId")
     suspend fun deleteSession(sessionId: Long): Int
+
+    /** Message + session ek hi transaction me: beech me
+     *  crash/cancel ho toh aadhi miti baatcheet (khaali
+     *  session ya anath message) nahi bachegi. */
+    @Transaction
+    suspend fun deleteSessionWithMessages(sessionId: Long): Int {
+        deleteMessages(sessionId)
+        return deleteSession(sessionId)
+    }
 
     /** Ek message mitao (FTS trigger khoj se bhi hata deta hai). */
     @Query("DELETE FROM messages WHERE id = :messageId")

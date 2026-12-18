@@ -17770,3 +17770,59 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §356 Wake on-device pakka, tala early-check, delete transaction, list paging, snippet jagah-jod (2026-12-18 subah, 08:33 run)
+
+§355 ke bache jaal band (design/boli/persona achhuta):
+
+- **Wake sirf on-device:** aam SpeechRecognizer awaaz
+  server tak bhej sakta tha, comment ka "koi bahari
+  seva nahi" daawa code se sabit nahi tha. Ab sirf
+  on-device recognizer (API 31+,
+  isOnDeviceRecognitionAvailable) + EXTRA_PREFER_OFFLINE;
+  na mile toh wake imaandari se band, wajah status me,
+  backoff-toofan nahi. Seema: kuch phone par wake band
+  ho sakta hai — privacy ke liye jaan-bujh kar.
+  hi-IN pack na ho toh language galti wahi purani.
+- **Image/Video tala early-check:** central guard resume
+  par tha, par naam/decode/video-taiyaari usse pehle ban
+  jati thi. Ab onCreate me hi tala ho toh Jenna (PIN)
+  par bhej kar band; bitmap lagane/video chalane par
+  bhi dobara jaanch. FLAG_SECURE nahi lagaya (screenshot
+  bhi rukta — vyavhaar badlav, user ke pakke bina nahi);
+  API 26-32 recents thumbnail wala jaal bacha hai.
+- **deleteSession transaction:** message+session ab ek
+  @Transaction DAO kadam me (copy/import safai bhi wahi)
+  — beech me crash/cancel par aadhi miti baatcheet nahi.
+  Prefs hissa bahar, self-heal pehle se hai.
+- **kanban_list/goal_list paging:** dono poori suchi
+  dete the, tool-natija seema (12k, subagent 8k) par
+  poochh kat jati thi aur bacha hissa kabhi milta hi
+  nahi tha (done khana/ baad ke goal gayab). Ab
+  column/status + limit + offset (purani {} bulahat
+  waisi hi), 7k akshar-budget me poori entry hi jati
+  hai, bache par agla offset saaf likha; galat
+  column/status par imaandar mana, chup fallback nahi.
+- **Web snippet jagah-jod:** DDG/Bing dono me snippet
+  ginati se judta tha — ek natije par snippet na ho toh
+  baaki sab ke varnan khisk jate the. Ab snippet wahi
+  jo link ke baad aur agle link se pehle aaye; chhoda
+  bing-link bhi seema hai. Beech ke vigyapan-block ka
+  snippet pichhle natije par lag sakta hai (container
+  todna bacha jaal).
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1248 class, sirf purani warnings.
+git diff --check saaf, saaf key grep 0. Local
+commit, push/APK nahi — §337–§356 agle ek-saath
+build me jayenge, v187 proof pehle.
+Bache jaal: FLAG_SECURE/recents thumbnail (API
+26-32, user faisla), web container-block snippet,
+badi awaaz payload tukde (§353 wala).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

@@ -308,15 +308,27 @@ class WebTools {
                 "(.{0,1000}?)</a>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
+        // Snippet ginati se nahi, jagah se judta hai: ek
+        // natije par snippet na ho toh ginati wala jod
+        // baaki sab ke varnan ek-ek khiska deta tha.
+        // Snippet wahi jo is link ke baad aur agle link
+        // se pehle aaye.
         val snippets = snippetPattern.findAll(html)
-            .take(MAX_RESULTS * 2)
-            .map { cleanInline(it.groupValues[1]) }.toList()
-        for ((index, match) in linkPattern.findAll(html).withIndex()) {
+            .take(MAX_RESULTS * 2).toList()
+        val links = linkPattern.findAll(html)
+            .take(MAX_RESULTS * 2).toList()
+        for ((index, match) in links.withIndex()) {
             val rawUrl = decodeEntities(match.groupValues[1])
             val url = unwrapDuckUrl(rawUrl)
             val title = cleanInline(match.groupValues[2])
             if (title.isBlank() || url.isBlank()) continue
-            results.add(SearchResult(title, url, snippets.getOrElse(index) { "" }))
+            val until = links.getOrNull(index + 1)
+                ?.range?.first ?: Int.MAX_VALUE
+            val snippet = snippets.firstOrNull {
+                it.range.first > match.range.last &&
+                    it.range.first < until
+            }?.let { cleanInline(it.groupValues[1]) } ?: ""
+            results.add(SearchResult(title, url, snippet))
             if (results.size >= MAX_RESULTS) break
         }
         return results
@@ -334,20 +346,25 @@ class WebTools {
             "class=\"b_lineclamp\\d\"[^>]{0,1000}>(.{0,1000}?)</p>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
+        // Wahi jagah wala jod (DDG wala niyam): chhoda
+        // gaya bing-link bhi seema hai, par uska (na
+        // hone wala) snippet ginati nahi bigaadta.
         val snippets = snippetPattern.findAll(html)
-            .take(MAX_RESULTS * 2)
-            .map { cleanInline(it.groupValues[1]) }.toList()
+            .take(MAX_RESULTS * 2).toList()
+        val links = linkPattern.findAll(html)
+            .take(MAX_RESULTS * 2).toList()
         val results = mutableListOf<SearchResult>()
-        for ((index, match) in linkPattern.findAll(html).withIndex()) {
+        for ((index, match) in links.withIndex()) {
             val title = cleanInline(match.groupValues[2])
             val url = decodeEntities(match.groupValues[1])
             if (title.isBlank() || url.contains("bing.com")) continue
-            // Snippet ka number match wala hi hai — chhoda
-            // gaya bing-link ginati bigaad kar dusre natije
-            // ka varnan ispar chipka deta tha.
-            results.add(
-                SearchResult(title, url, snippets.getOrElse(index) { "" })
-            )
+            val until = links.getOrNull(index + 1)
+                ?.range?.first ?: Int.MAX_VALUE
+            val snippet = snippets.firstOrNull {
+                it.range.first > match.range.last &&
+                    it.range.first < until
+            }?.let { cleanInline(it.groupValues[1]) } ?: ""
+            results.add(SearchResult(title, url, snippet))
             if (results.size >= MAX_RESULTS) break
         }
         return results

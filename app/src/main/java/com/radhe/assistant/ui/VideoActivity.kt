@@ -1,12 +1,14 @@
 package com.radhe.assistant.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.MediaController
 import android.widget.TextView
 import android.widget.VideoView
+import com.radhe.assistant.core.AppLock
 import java.io.File
 
 /**
@@ -86,6 +88,23 @@ class VideoActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Tala laga ho toh naam/decode se pehle hi Jenna
+        // (PIN) par — central guard resume par hai, par
+        // decode/title usse pehle ban jata tha.
+        if (AppLock.isLocked(this)) {
+            try {
+                startActivity(
+                    Intent(this, JennaActivity::class.java)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+                )
+            } catch (ignored: Throwable) {
+            }
+            finish()
+            return
+        }
         pendingSeekMs = savedInstanceState?.getInt("video_pos") ?: 0
         resumeWhenReady =
             savedInstanceState?.getBoolean("video_resume", true) ?: true
@@ -160,7 +179,8 @@ class VideoActivity : Activity() {
                     pendingSeekMs = 0
                 } catch (ignored: Throwable) { }
                 if (resumed && resumeWhenReady &&
-                    !isFinishing && !isDestroyed
+                    !isFinishing && !isDestroyed &&
+                    !AppLock.isLocked(this@VideoActivity)
                 ) {
                     try { player.start() } catch (ignored: Throwable) { }
                 }

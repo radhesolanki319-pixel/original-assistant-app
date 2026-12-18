@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -22,8 +23,11 @@ import com.radhe.assistant.ui.ChatActivity
  * Pakke niyam:
  * - Default BAND. Sirf user Settings se chalu karega, mic anumati
  *   ke saath. Anumati na ho toh chup-chaap band, koi zor nahi.
- * - Phone ki apni SpeechRecognizer baar-baar sunti hai (koi
- *   bahari seva nahi, koi recording rakhi nahi jati). Yeh asal
+ * - Sirf phone ke andar wali (on-device) SpeechRecognizer
+ *   baar-baar sunti hai — aam recognizer awaaz server tak
+ *   bhej sakta hai, isliye woh raasta band hai; on-device
+ *   seva na mile toh wake imaandari se band rahega, koi
+ *   recording rakhi nahi jati. Yeh asal
  *   hamesha-sunne wala engine nahi hai — beech me chhote viram
  *   aate hain, battery bhi lagegi; Settings me saaf likha hai.
  * - Galti par backoff (restart toofan nahi), har raasta
@@ -420,22 +424,18 @@ object WakeWordEngine {
             return
         }
         lastAttemptAtMs = System.currentTimeMillis()
-        val available = try {
-            SpeechRecognizer.isRecognitionAvailable(ctx)
-        } catch (ignored: Throwable) {
-            false
-        }
-        if (!available) {
-            // Pehle yeh jaanch jaal ke bahar thi: girne par
-            // na wajah, na bell, haal bhi jhootha rehta tha.
-            deadReason = "phone par sunne wali seva nahi hai"
+        if (!onDeviceAvailable(ctx)) {
+            // Aam recognizer par girna nahi hai: lagatar
+            // sunne wali awaaz server tak ja sakti thi.
+            deadReason = "phone par bina-internet (on-device) " +
+                "sunne wali seva nahi hai"
             bellDead(ctx)
             return
         }
         var rec: SpeechRecognizer? = null
         try {
-            rec = recognizer
-                ?: SpeechRecognizer.createSpeechRecognizer(ctx)
+            rec = recognizer ?: createOnDeviceRecognizer(ctx)
+                ?: throw IllegalStateException("on-device nahi")
             recognizer = rec
             // Listener yaha nahi lagta: woh beginListen
             // me us session ki generation ke saath
@@ -459,6 +459,22 @@ object WakeWordEngine {
         beginListen()
     }
 
+    private fun onDeviceAvailable(ctx: Context): Boolean = try {
+        Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    private fun createOnDeviceRecognizer(
+        ctx: Context
+    ): SpeechRecognizer? =
+        if (onDeviceAvailable(ctx)) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        } else {
+            null
+        }
+
     private fun recreateLocked(ctx: Context) {
         sessionActive = false
         // Purana recognizer destroy: uska der wala
@@ -478,7 +494,7 @@ object WakeWordEngine {
         recognizerTainted = false
         var fresh: SpeechRecognizer? = null
         recognizer = try {
-            fresh = SpeechRecognizer.createSpeechRecognizer(ctx)
+            fresh = createOnDeviceRecognizer(ctx)
             fresh
         } catch (ignored: Throwable) {
             // Bana hua recognizer band kiye bina kho
@@ -670,6 +686,16 @@ object WakeWordEngine {
             appContext?.let { recreateLocked(it) }
             if (recognizer == null) {
                 sessionActive = false
+                // On-device seva hi na ho toh backoff par
+                // ghumte rehna bekaar hai — band, wajah
+                // ke saath; refresh phir jaanchega.
+                if (ctxNow != null && !onDeviceAvailable(ctxNow)) {
+                    deadReason = "phone par bina-internet " +
+                        "(on-device) sunne wali seva nahi hai"
+                    bellDead(ctxNow)
+                    stopLocked(keepReason = true)
+                    return
+                }
                 noteFail("sunne wali seva shuru nahi hui")
                 scheduleRestart(backoffMs())
                 return
@@ -684,6 +710,7 @@ object WakeWordEngine {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             lastAttemptAtMs = System.currentTimeMillis()
             sessionStartedAtMs = lastAttemptAtMs

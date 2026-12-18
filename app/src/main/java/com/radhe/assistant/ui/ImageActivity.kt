@@ -1,12 +1,14 @@
 package com.radhe.assistant.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.radhe.assistant.core.AppLock
 import java.io.File
 
 /**
@@ -32,6 +34,23 @@ class ImageActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Tala laga ho toh naam/decode se pehle hi Jenna
+        // (PIN) par — central guard resume par hai, par
+        // decode/title usse pehle ban jata tha.
+        if (AppLock.isLocked(this)) {
+            try {
+                startActivity(
+                    Intent(this, JennaActivity::class.java)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+                )
+            } catch (ignored: Throwable) {
+            }
+            finish()
+            return
+        }
         val name = intent?.getStringExtra(EXTRA_FILE_NAME).orEmpty()
             .substringAfterLast('/').substringAfterLast('\\')
         val root = LinearLayout(this).apply {
@@ -111,7 +130,9 @@ class ImageActivity : Activity() {
             try {
                 runOnUiThread {
                     try {
-                        if (isFinishing || isDestroyed) {
+                        if (isFinishing || isDestroyed ||
+                            AppLock.isLocked(this@ImageActivity)
+                        ) {
                             bitmap?.recycle()
                             return@runOnUiThread
                         }
