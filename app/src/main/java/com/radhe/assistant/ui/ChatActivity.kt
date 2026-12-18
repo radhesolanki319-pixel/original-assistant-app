@@ -1120,6 +1120,7 @@ class ChatActivity : Activity() {
         val streamed = StringBuilder()
         var firstPieceSeen = false
         var lastPaintAt = 0L
+        var lastPaintedLen = -1
 
         turnJob = scope.launch {
             // Apni pehchan: naya message is turn ko rok de toh
@@ -1149,20 +1150,47 @@ class ChatActivity : Activity() {
                             }
                         }
                         synchronized(streamed) { streamed.append(piece) }
+                        // Agent saaf tukde hi bhejta hai —
+                        // paint par poora text Main thread
+                        // par dobara saaf karna (darjanon
+                        // regex, har 80ms) lamba jawab
+                        // atka deta tha. Copy seema-band,
+                        // lambai na badle toh paint nahi,
+                        // antar lambai ke saath badhta hai.
+                        val totalLen = synchronized(streamed) {
+                            streamed.length
+                        }
                         val now = System.currentTimeMillis()
-                        if (now - lastPaintAt >= 80) {
+                        val paintGap = maxOf(
+                            80L, minOf(600L, totalLen / 200L)
+                        )
+                        if (totalLen != lastPaintedLen &&
+                            now - lastPaintAt >= paintGap
+                        ) {
                             lastPaintAt = now
-                            val snapshot = synchronized(streamed) { streamed.toString() }
+                            lastPaintedLen = totalLen
+                            val snapshot = synchronized(streamed) {
+                                if (streamed.length > 100_000) {
+                                    streamed.substring(0, 100_000) +
+                                        "\n\n(Jawab bahut lamba tha, " +
+                                        "yaha kata hua dikh raha hai.)"
+                                } else {
+                                    streamed.toString()
+                                }
+                            }
                             runOnUiThread {
                                 if (turnJob === ownJob) {
-                                    paintBubble(replyBubble, snapshot)
+                                    paintBubble(
+                                        replyBubble, snapshot,
+                                        alreadyClean = true
+                                    )
                                 }
                             }
                         }
                     }
                 }
                 paintStatus("")
-                paintBubble(replyBubble, reply)
+                paintBubble(replyBubble, reply, alreadyClean = true)
                 attachReplyActions(replyBubble)
                 try {
                     if (app.settings.voiceReply) {
@@ -1175,7 +1203,9 @@ class ChatActivity : Activity() {
                 val partial = synchronized(streamed) { streamed.toString() }
                 paintBubble(
                     replyBubble,
-                    if (partial.isBlank()) "(roka gaya)" else partial + "\n(roka gaya)"
+                    if (partial.isBlank()) "(roka gaya)"
+                    else partial + "\n(roka gaya)",
+                    alreadyClean = true
                 )
                 if (partial.isNotBlank()) attachReplyActions(replyBubble)
             } catch (error: Throwable) {
@@ -2535,10 +2565,21 @@ class ChatActivity : Activity() {
         }
     }
 
-    private fun paintBubble(bubble: TextView?, text: String) {
+    private fun paintBubble(
+        bubble: TextView?,
+        text: String,
+        alreadyClean: Boolean = false
+    ) {
         try {
-            // Mood tag kabhi dikhega nahi — streaming/history dono par jaal.
-            bubble?.text = JennaPersona.cleanForChat(text)
+            // Mood tag kabhi dikhega nahi — streaming/history
+            // dono par jaal. Streaming/antim jawab agent se
+            // saaf hokar hi aata hai, waha dobara safai
+            // sirf Main thread ka bojh thi.
+            bubble?.text = if (alreadyClean) {
+                text
+            } else {
+                JennaPersona.cleanForChat(text)
+            }
             scrollDown(force = false)
         } catch (ignored: Throwable) {
         }

@@ -184,12 +184,6 @@ object SmartMemoryBackup {
         "approval_once_per_session"
     )
 
-    // In URL wali key me userinfo/query ke andar key
-    // chhupi ho sakti hai — woh backup me nahi jayegi.
-    private val URL_PREF_KEYS = setOf(
-        "provider_url", "cloud_worker_url", "bridge_repo"
-    )
-
     private class ChatExport(
         val json: String,
         val timeline: String,
@@ -239,7 +233,13 @@ object SmartMemoryBackup {
                 0L
             }
             val now = System.currentTimeMillis()
-            if (now - last < AUTO_SNAPSHOT_INTERVAL_MS) {
+            // Nishan bhavishya me ho (ghadi aage wale
+            // phone ka restore / banaya zip) toh
+            // now-last negative hokar auto-backup us
+            // tareekh tak band reh jata tha. Aage wala
+            // nishan = nishan hi nahi.
+            val lastSane = if (last > now) 0L else last
+            if (now - lastSane < AUTO_SNAPSHOT_INTERVAL_MS) {
                 return
             }
             if (!sSnapshotRunning.compareAndSet(false, true)) {
@@ -1249,15 +1249,30 @@ object SmartMemoryBackup {
         ) {
             return true
         }
+        // Auto-backup nishan backup me jayega hi nahi:
+        // restore par woh dusre phone ki ghadi ka
+        // samay laakar auto-backup band kar deta tha.
+        if (name == ".last_auto_backup_ms") return true
         return listOf(
             "secret", "token", "password", "passwd",
-            "credential", "api_key", "apikey",
-            "private_key", "id_rsa", "id_ed25519",
-            "id_ecdsa", "id_dsa", "keystore",
-            "service-account", "service_account",
-            "serviceaccount", "oauth",
-            "auth.", "cookie", "session."
-        ).any { it in lower }
+            "credential", "api_key", "apikey", "api-key",
+            "private_key", "private-key", "id_rsa",
+            "id_ed25519", "id_ecdsa", "id_dsa",
+            "keystore", "service-account",
+            "service_account", "serviceaccount", "oauth",
+            "auth.", "cookie", "session.", ".netrc",
+            "passphrase", "bearer", "authorization",
+            "mnemonic", ".gnupg", "wallet", "signing",
+            "refresh_token", "refresh-token"
+        ).any { it in lower } ||
+            // Chhote naam shabd-seema par: "jwt.txt"/
+            // "otp.txt"/"private.txt" rukein, par
+            // "private-notes" jaisi aam file na ruke —
+            // isliye pura naam (extension hata kar).
+            name.substringBeforeLast('.') in setOf(
+                "jwt", "otp", "private", "auth", "session",
+                "pass", "pwd", "pin", "cvv"
+            )
     }
 
     private fun isSecretKeyName(key: String): Boolean {
@@ -1287,10 +1302,20 @@ object SmartMemoryBackup {
             else -> value is String
         }
         if (!typeOk) return false
-        if (key in URL_PREF_KEYS && value is String &&
-            urlHasSecret(value)
-        ) {
-            return false
+        if (value is String) {
+            // Sirf URL wali key nahi: persona/feed
+            // jaisi khuli likhai me chipki key bhi
+            // backup (Drive + Downloads) me seedhi
+            // chali jati thi. Scrub kuch badle toh
+            // value me rahasya hai — poori value
+            // rukegi, aadhi saaf karke nahi jayegi.
+            // URL jaal har string par (bridge_repo
+            // jaisi jagah token wala pata ho sakta hai).
+            if (SecretGuard.scrub(value) != value ||
+                urlHasSecret(value)
+            ) {
+                return false
+            }
         }
         return true
     }
@@ -1304,12 +1329,51 @@ object SmartMemoryBackup {
                 .substringBefore('#')
             if ('@' in authority) return true
         }
-        val lower = value.lowercase()
-        return listOf(
-            "api_key=", "apikey=", "api-key=",
-            "access_token=", "token=", "secret=",
-            "password=", "passwd=", "auth="
-        ).any { it in lower }
+        // Query/fragment ke param NAAM jaancho, kachcha
+        // substring nahi: pehle "?key=" (Gemini roop),
+        // sig/signature/code/session/pwd/pass chhoot
+        // jate the, aur "monkey=" jaisa naam galti se
+        // ruk sakta tha. Naam percent-decode karke
+        // chhota roop me milao.
+        val secretParams = setOf(
+            "api_key", "apikey", "api-key", "key",
+            "access_token", "token", "secret",
+            "password", "passwd", "pwd", "pass",
+            "auth", "sig", "signature", "code",
+            "session", "sid", "jwt", "csrf",
+            "credential", "credentials", "otp", "pin",
+            "x-amz-signature", "x-goog-signature",
+            "awsaccesskeyid", "hmac", "private_key"
+        )
+        val tail = value.substringAfter('?', "")
+            .ifEmpty { value.substringAfter('#', "") }
+        if (tail.isEmpty()) return false
+        val params = tail.substringBefore('#')
+            .split('&', ';')
+        for (param in params) {
+            val rawName = param.substringBefore('=')
+                .trim().lowercase()
+            if (rawName.isEmpty()) continue
+            val name = try {
+                java.net.URLDecoder.decode(
+                    rawName, "UTF-8"
+                )
+            } catch (ignored: Throwable) {
+                rawName
+            }
+            if (name in secretParams) return true
+        }
+        // Fragment me seedha "#access_token=..." roop
+        // query ke baad bhi aa sakta hai.
+        val fragment = value.substringAfter('#', "")
+        if (fragment.isNotEmpty() && fragment != tail) {
+            for (param in fragment.split('&', ';')) {
+                val name = param.substringBefore('=')
+                    .trim().lowercase()
+                if (name in secretParams) return true
+            }
+        }
+        return false
     }
 
     // --------------------------------------------------

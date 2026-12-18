@@ -765,7 +765,6 @@ class JennaActivity : Activity() {
                     pageAtStart == pageGeneration.get() && pageReady &&
                     !AppLock.isLocked(this@JennaActivity)
                 ) {
-                    val array = JSONArray()
                     val ownIds = if (skipOwnPainted && !freshPaint) {
                         synchronized(this@JennaActivity) {
                             ownPaintedRowIds.toSet()
@@ -773,6 +772,15 @@ class JennaActivity : Activity() {
                     } else {
                         emptySet()
                     }
+                    // Safai (cleanForChat ke darjanon regex)
+                    // peeche thread par: pehle 30 kataar ki
+                    // safai Main par hoti thi — lambi kataar
+                    // (200k seema) page khulte hi screen
+                    // atka sakti thi. Paint/ack jaanch waisi
+                    // hi baad me hoti hai, natija ek akshar
+                    // nahi badla.
+                    val array = withContext(Dispatchers.IO) {
+                    val array = JSONArray()
                     for (row in rows) {
                         // Apne turn ka bulbula screen par
                         // pehle se hai — dohra paint nahi.
@@ -838,6 +846,8 @@ class JennaActivity : Activity() {
                                 .put("id", row.id)
                                 .put("text", text.take(6_000))
                         )
+                    }
+                    array
                     }
                     val maxRowId = rows.maxOf { it.id }
                     if (array.length() == 0) {
@@ -1999,6 +2009,9 @@ class JennaActivity : Activity() {
                 val ownIds = synchronized(this@JennaActivity) {
                     ownPaintedRowIds.toSet()
                 }
+                // History wala hi jaal: 50 kataar ki safai
+                // Main par nahi, peeche thread par.
+                val array = withContext(Dispatchers.IO) {
                 val array = JSONArray()
                 for (row in rows) {
                     // Apne turn ka bulbula screen par pehle se
@@ -2028,6 +2041,16 @@ class JennaActivity : Activity() {
                             .put("id", row.id)
                             .put("text", text.take(6_000))
                     )
+                }
+                array
+                }
+                // Safai ke dauraan apna turn shuru ho gaya
+                // ho toh paint nahi — nishan bhi nahi
+                // badhega, turn ke finally wala sync
+                // wahi kataar laayega.
+                if (turnJob?.isActive == true) {
+                    retryAfterTurn = true
+                    return@launch
                 }
                 // Nishan sirf un kataaron ke aage jo paint
                 // ho gayin (ya apne turn ki pehle se paint
@@ -2541,6 +2564,14 @@ class JennaActivity : Activity() {
                     JSONObject.quote(payload) + ")"
                 runOnUiThread {
                     if (isFinishing || isDestroyed) {
+                        return@runOnUiThread
+                    }
+                    // Chhota payload bhi tala jaanch se
+                    // guzre — tukdo wala raasta pehle se
+                    // jaanchta tha, yeh nahi. Page wala
+                    // scrub entry gira deta hai, yeh dusri
+                    // parat hai.
+                    if (stopIfLocked && locked()) {
                         return@runOnUiThread
                     }
                     try {
@@ -5330,6 +5361,7 @@ class JennaActivity : Activity() {
                     val app = AssistantApp.from(this@JennaActivity)
                     val streamed = StringBuilder()
                     var lastPaintAt = 0L
+                    var lastPaintedLen = -1
                     // Baaki sab darwazon (cron/Telegram/gateway)
                     // par turn ki samay-seema hai, chat par nahi
                     // thi — atka server "Soch rahi hu" hamesha
@@ -5374,11 +5406,41 @@ class JennaActivity : Activity() {
                                         }
                                     }
                                 }
+                                // Paint ka kharcha lambai ke
+                                // saath: pehle har 90ms poora
+                                // jawab copy + quote + DOM
+                                // paint hota tha (lamba jawab =
+                                // chaukor kharcha, 8M seema par
+                                // MB copy sirf 100k dikhane ko).
+                                // Ab copy seema-band, lambai na
+                                // badli ho toh paint hi nahi,
+                                // aur antar lambai ke saath
+                                // badhta hai (90-600ms). Dikhne
+                                // wala text ek akshar nahi
+                                // badla — seema se ek zyada
+                                // akshar isliye taaki jsCall ka
+                                // kata-note waisa hi lage.
+                                val totalLen = synchronized(streamed) {
+                                    streamed.length
+                                }
                                 val now = System.currentTimeMillis()
-                                if (now - lastPaintAt >= 90) {
+                                val paintGap = maxOf(
+                                    90L,
+                                    minOf(600L, totalLen / 200L)
+                                )
+                                if (totalLen != lastPaintedLen &&
+                                    now - lastPaintAt >= paintGap
+                                ) {
                                     lastPaintAt = now
+                                    lastPaintedLen = totalLen
                                     val snapshot = synchronized(streamed) {
-                                        streamed.toString()
+                                        streamed.substring(
+                                            0,
+                                            minOf(
+                                                streamed.length,
+                                                MAX_PAINT_CHARS + 1
+                                            )
+                                        )
                                     }
                                     if (snapshot.isNotBlank()) {
                                         jsCall("__jennaDelta", snapshot, generation)

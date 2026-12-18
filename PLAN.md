@@ -18016,3 +18016,76 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §360 Paint chaukor band, awaaz Blob, backup rahasya jaal (2026-12-18 subah, 10:33 run)
+
+Do-agent audit (UI streaming/audio + memory/Drive/
+backup; design/boli/persona achhuta) ke pakke jaal
+band:
+
+- **Streaming paint chaukor band:** agent saaf tukde
+  hi bhejta hai, par JennaActivity har 90ms poora
+  jawab copy+quote+DOM paint karta tha aur
+  ChatActivity poora text Main thread par dobara
+  saaf (darjanon regex) karta tha — lamba jawab
+  O(n²) kharcha, 8M seema par MB copy sirf 100k
+  dikhane ko. Ab copy seema-band (100k+1, kata-note
+  waisa hi), lambai na badle toh paint nahi, antar
+  lambai ke saath 80/90→600ms, ChatActivity saaf
+  jawab dobara saaf nahi karta. Dikhne wala text
+  ek akshar nahi badla.
+- **History/sync safai peeche:** 30/50 kataar ki
+  cleanForChat safai Main thread par hoti thi
+  (200k kataar page khulte hi screen atka sakti
+  thi). Ab array peeche (IO) banta hai, paint/ack/
+  tala jaanch waisi hi; sync me safai ke dauraan
+  turn shuru ho toh paint rukta hai, nishan nahi
+  badhta.
+- **Library awaaz Blob + resume:** poori base64
+  data URI element ke src me bajne ke baad bhi
+  padi rehti thi, aur pause ke baad tap poori file
+  dobara padhkar shuru se bajata tha. Ab tukdo me
+  decode karke Blob object URL (CSP me blob pehle
+  se), string chhoot jati hai; khatm/tala/nayi
+  file/play-fail par revoke+src saaf; ruki awaaz
+  wahi se jaari, bina dobara load. Blob na bane
+  toh purana data-URI raasta. Chhota async payload
+  bhi ab tala jaanch se guzarta hai.
+- **Backup rahasya jaal:** safe-settings me sirf
+  URL wali key jaanchi jati thi aur param suchi
+  me "?key="/"sig="/"code="/"session=" jaise roop
+  chhoot-te the — persona/feed jaisi khuli likhai
+  me chipki key Drive/Downloads backup me seedhi
+  ja sakti thi. Ab har string par SecretGuard
+  scrub + param-naam jaanch (percent-decode,
+  "monkey=" jaisa naam galti se nahi rukta);
+  rahasya mile toh poori value rukti hai, aadhi
+  saaf karke nahi jati. File-naam jaal me
+  api-key/.netrc/passphrase/bearer/authorization/
+  mnemonic/.gnupg/wallet/signing + pura-naam
+  jwt/otp/private/auth/session/pass/pwd/pin/cvv
+  jude. Auto-backup nishan (.last_auto_backup_ms)
+  backup me jata hi nahi, aur bhavishya wala
+  nishan auto-backup band nahi karega.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub jar /tmp me, -Xmx3g) exit 0,
+error 0, 1254 class, sirf purani warnings. Page
+script node --check pass; Blob decode ka alag
+node test pass (700001 byte, mime+data barabar,
+galat roop par khaali). git diff --check saaf.
+Local commit, push/APK nahi — §337–§360 agle
+ek-saath build me jayenge, v187 proof pehle.
+Bache jaal (audit se): backup me adhura chat
+capture achhe cloud backup ko kuchal sakta hai,
+chat kataav purana rakhta hai naya chhodta hai,
+restore WRITE_LOCK ke bahar, seedha-zip fallback
+bina kul seema, FLAG_SECURE/recents thumbnail
+(user faisla), append-delta/intercept-streaming
+(phone proof par jhatka dikhe toh).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

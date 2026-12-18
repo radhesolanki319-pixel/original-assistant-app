@@ -4989,6 +4989,50 @@
       var libAudioEl = null;
       var libAudioPath = '';
       var libAudioLoading = '';
+      var libAudioObjectUrl = '';
+      /* Awaaz data URI ki jagah Blob roop me: pehle
+         poori 16M-akshar base64 string element ke src
+         me bajne ke baad bhi padi rehti thi. Ab tukdo
+         me decode karke Blob banta hai, string chhoot
+         jati hai; khatm/tala/nayi file par object URL
+         revoke + src saaf. Dikhawa bilkul waisa hi. */
+      function libAudioRelease() {
+        if (libAudioEl) {
+          try { libAudioEl.pause(); } catch (e) {}
+          libAudioEl.onended = null;
+          libAudioEl.removeAttribute('src');
+          try { libAudioEl.load(); } catch (e) {}
+        }
+        if (libAudioObjectUrl) {
+          try { URL.revokeObjectURL(libAudioObjectUrl); }
+          catch (e) {}
+          libAudioObjectUrl = '';
+        }
+        libAudioPath = '';
+      }
+      function libAudioBlobUrl(data) {
+        try {
+          var comma = data.indexOf(',');
+          if (comma < 0) return '';
+          var head = data.slice(0, comma);
+          if (!/;base64$/i.test(head)) return '';
+          var mime = head.slice(5, head.length - 7) ||
+            'audio/mpeg';
+          var b64 = data.slice(comma + 1);
+          var parts = [];
+          var step = 262144;
+          for (var i = 0; i < b64.length; i += step) {
+            var bin = atob(b64.slice(i, i + step));
+            var bytes = new Uint8Array(bin.length);
+            for (var j = 0; j < bin.length; j++) {
+              bytes[j] = bin.charCodeAt(j);
+            }
+            parts.push(bytes);
+          }
+          return URL.createObjectURL(
+            new Blob(parts, { type: mime }));
+        } catch (e) { return ''; }
+      }
       var libLastRefresh = 0;
       /* Thumbnail lazy + seema-band: pehle Library suchi
          bante hi (page load par bhi) har photo/video ka
@@ -5014,13 +5058,7 @@
          refreshLibrary taaza suchi + thumbnail banata
          hai, isliye kuch wapas laana nahi padta. */
       onLockScrub(function () {
-        if (libAudioEl) {
-          try { libAudioEl.pause(); } catch (e) {}
-          libAudioEl.onended = null;
-          libAudioEl.removeAttribute('src');
-          try { libAudioEl.load(); } catch (e) {}
-        }
-        libAudioPath = '';
+        libAudioRelease();
         libAudioLoading = '';
         libThumbGen++;
         libThumbQueue = [];
@@ -5499,6 +5537,38 @@
                 btn.innerHTML = '&#9654;';
                 return;
               }
+              /* Ruki hui wahi awaaz wahi se jaari: pehle
+                 pause ke baad tap poori file dobara
+                 padhkar shuru se bajata tha. */
+              if (libAudioEl && libAudioPath === item.path &&
+                  libAudioEl.getAttribute('src')) {
+                if (libAudioEl.ended) {
+                  try { libAudioEl.currentTime = 0; }
+                  catch (e) {}
+                }
+                btn.classList.add('playing');
+                btn.innerHTML = '&#10074;&#10074;';
+                var resumePromise = null;
+                try {
+                  resumePromise = libAudioEl.play();
+                } catch (err) { resumePromise = null; }
+                if (resumePromise && resumePromise.catch) {
+                  resumePromise.catch(function () {
+                    if (libAudioPath !== item.path) return;
+                    libAudioRelease();
+                    btn.classList.remove('playing');
+                    btn.innerHTML = '&#9654;';
+                    if (!__jennaNativeLocked()) {
+                      openLibDoc(item.name,
+                        libSubText(item),
+                        'Yeh awaaz yaha baj nahi sakti. ' +
+                        'Chat me bolo, main suna dungi.||' +
+                        item.path, { noPdf: true });
+                    }
+                  });
+                }
+                return;
+              }
               /* File peeche padhti hai — screen jam nahi
                  hogi. Load chalte waqt dobara tap kuch
                  nahi karega; natija aane par hi bajega. */
@@ -5522,19 +5592,30 @@
                     other.innerHTML = '&#9654;';
                   });
                 if (!libAudioEl) libAudioEl = new Audio();
-                libAudioEl.src = data;
+                libAudioRelease();
+                var blobUrl = libAudioBlobUrl(data);
+                if (blobUrl) {
+                  libAudioObjectUrl = blobUrl;
+                  libAudioEl.src = blobUrl;
+                } else {
+                  /* Blob na bane toh purana raasta —
+                     awaaz rukegi nahi. */
+                  libAudioEl.src = data;
+                }
                 libAudioPath = item.path;
                 libAudioEl.onended = function () {
                   /* Button refresh me badal chuka ho
                      sakta hai — jo ab dikh raha hai
-                     wahi saaf karo. */
+                     wahi saaf karo. Data bhi chhodo:
+                     pehle src me poori file padi rehti
+                     thi. */
                   podView.querySelectorAll(
                     '.libpodplay.playing').forEach(
                     function (other) {
                       other.classList.remove('playing');
                       other.innerHTML = '&#9654;';
                     });
-                  libAudioPath = '';
+                  libAudioRelease();
                 };
                 btn.classList.add('playing');
                 btn.innerHTML = '&#10074;&#10074;';
@@ -5551,7 +5632,7 @@
                         !btn.classList.contains('playing')) {
                       return;
                     }
-                    libAudioPath = '';
+                    libAudioRelease();
                     btn.classList.remove('playing');
                     btn.innerHTML = '&#9654;';
                     if (!__jennaNativeLocked()) {
