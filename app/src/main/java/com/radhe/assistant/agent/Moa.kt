@@ -10,6 +10,7 @@ import com.radhe.assistant.providers.ChatMessage
 import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.isRouteProblem
+import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.Tool
@@ -213,12 +214,23 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
-                    routeProblem = isRouteProblem(
+                    // §345 wala niyam yaha bhi: retry
+                    // ke baad 5xx/network atke toh dusra
+                    // dimag aazmayega — pehle MoA wahi
+                    // ruk kar model-naam ka dosh deta tha.
+                    val lower =
                         (error.message ?: "").lowercase()
-                    )
+                    routeProblem = isRouteProblem(lower) ||
+                        isTransientRouteProblem(lower)
                     ""
                 }
-                Triple(model, text, routeProblem)
+                // Khaali jawab (timeout/khaali stream)
+                // bhi dusre dimag layak hai —
+                // §345 me chat/aux par yahi niyam hai.
+                Triple(
+                    model, text,
+                    routeProblem || text.isBlank()
+                )
             }
         }.map { it.await() }
         CollectResult(
@@ -254,16 +266,17 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 if (text.isNotBlank()) {
                     return single.model to text
                 }
-                // Khaali jawab raaste ki galti nahi
-                // hai — agla dimag bhi wahi de sakta
-                // hai, kharcha bekaar hoga.
-                return null
+                // Khaali jawab par agla dimag (§345) —
+                // pehle yahi ruk jata tha, kataar ke
+                // bache dimag aazmaye hi nahi jate the.
+                continue
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ModelCallException) {
-                if (!isRouteProblem(
-                        (error.message ?: "").lowercase()
-                    )
+                val lower =
+                    (error.message ?: "").lowercase()
+                if (!isRouteProblem(lower) &&
+                    !isTransientRouteProblem(lower)
                 ) {
                     return null
                 }

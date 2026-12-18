@@ -155,7 +155,11 @@ object CrashRecorder {
         // Gemini (AIza…) aur WhatsApp (EAA…) key ka aakar —
         // asal provider yahi hai, pehle yahi chhuta tha.
         s = s.replace(
-            Regex("\\b(?:AIza[A-Za-z0-9_-]{20,}|EAA[A-Za-z0-9]{20,})\\b"),
+            Regex(
+                "\\b(?:AIza[A-Za-z0-9_-]{20,}|" +
+                    "AQ\\.[A-Za-z0-9_-]{20,}|" +
+                    "EAA[A-Za-z0-9]{20,})\\b"
+            ),
             "***"
         )
         // Google login (ya29./1//) aur JWT aakar —

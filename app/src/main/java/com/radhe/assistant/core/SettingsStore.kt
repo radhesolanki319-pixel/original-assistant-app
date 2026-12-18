@@ -443,9 +443,24 @@ class SettingsStore(context: Context) {
             // backup rakhi ho toh dusra raasta banta hi
             // nahi tha. Sirf is tasveer ka hai, stored
             // asal/backup key ko haath nahi lagta.
+            // Pehla dimag login wala ho toh stored key
+            // kisi aur provider ki ho sakti hai (pehle
+            // Anthropic/OpenAI chala ho, fir Google/
+            // ChatGPT login) — woh key Google ko bhejna
+            // galat pate par rahasya bhejna hai aur
+            // teesra dimag waise bhi fail hoga. Isliye
+            // login-pehle haalat me sirf Gemini-aakar
+            // (AIza…/AQ.…) wali key hi is raaste par
+            // jayegi. Pehla dimag khud Gemini ho toh
+            // key-khana usi ka hai, aakar jo bhi ho.
             val keyRouteKeys = (listOf(storedKey) +
                 storedBackupKeys)
                 .filter { it.isNotBlank() }
+                .filter {
+                    kind == ProviderKind.GEMINI ||
+                        it.startsWith("AIza") ||
+                        it.startsWith("AQ.")
+                }
                 .distinct()
             if (keyRouteKeys.isEmpty()) return null
             return ProviderSnapshot(

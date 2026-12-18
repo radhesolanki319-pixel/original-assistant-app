@@ -273,7 +273,14 @@ class MusicControlTool(
                     ?: lark
                     ?: bestOf(list)
             "pause", "toggle" ->
-                list.firstOrNull { isAudibleState(it) }
+                // Lark khud baj raha ho toh wahi ruke —
+                // pehla audible dusra app ho toh galat
+                // app rukta tha aur jawab "ruka" bolta
+                // tha jabki Lark baj raha hota tha.
+                lark?.takeIf { isAudibleState(it) }
+                    ?: list.firstOrNull {
+                        isAudibleState(it)
+                    }
                     ?: lark
                     ?: bestOf(list)
             else ->
@@ -890,13 +897,27 @@ class MusicControlTool(
                     }
                 },
                 {
-                    // App ka apna play-jaisa custom action.
+                    // App ka apna play-jaisa custom
+                    // action — sirf pakka play/resume
+                    // aakar. Pehle substring "play" tha:
+                    // "play_next", "playback_speed",
+                    // hatta ki "toggle_display"
+                    // (disPLAY) bhi match hokar bina
+                    // maange chal sakta tha.
                     val custom = try {
                         session.playbackState?.customActions
                             ?.firstOrNull {
-                                it.action.contains(
-                                    "play", ignoreCase = true
-                                )
+                                val a = it.action
+                                    .lowercase()
+                                a == "play" ||
+                                    a == "resume" ||
+                                    a == "toggle_play_pause" ||
+                                    a == "play_pause" ||
+                                    a.endsWith(".play") ||
+                                    a.endsWith("/play") ||
+                                    a.endsWith(":play") ||
+                                    a.endsWith(".resume") ||
+                                    a.endsWith("/resume")
                             }
                     } catch (ignored: Throwable) {
                         null

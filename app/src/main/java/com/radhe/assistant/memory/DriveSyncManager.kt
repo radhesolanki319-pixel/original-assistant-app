@@ -72,6 +72,12 @@ object DriveSyncManager {
         "drive_account_email"
     private const val KEY_FILE_ID = "drive_file_id"
     private const val KEY_LAST_SYNC_AT = "last_sync_at"
+    // Cloud file ka woh modifiedTime jo hamne aakhri
+    // baar dekha/rakha tha (server ghadi). Isse naya
+    // modifiedTime = kisi aur ne (dusra phone) wahi
+    // file badli hai — upload se pehle rokna hai.
+    private const val KEY_CLOUD_MODIFIED_AT =
+        "cloud_modified_at"
     private const val KEY_LAST_STATUS = "last_sync_status"
     private const val KEY_NEEDS_RESTORE_CHECK =
         "needs_restore_check"
@@ -581,6 +587,7 @@ object DriveSyncManager {
                         .putString(KEY_ACCOUNT_EMAIL, email)
                         .remove(KEY_FILE_ID)
                         .remove(KEY_LAST_SYNC_AT)
+                        .remove(KEY_CLOUD_MODIFIED_AT)
                         .putBoolean(
                             KEY_NEEDS_RESTORE_CHECK, true
                         )
@@ -922,6 +929,7 @@ object DriveSyncManager {
             prefs(activity).edit()
                 .remove(KEY_ACCOUNT_EMAIL)
                 .remove(KEY_FILE_ID)
+                .remove(KEY_CLOUD_MODIFIED_AT)
                 .remove(KEY_NEEDS_RESTORE_CHECK)
                 .putString(KEY_LAST_STATUS, "Disconnected")
                 .commit()
@@ -937,12 +945,53 @@ object DriveSyncManager {
 
     private fun manualBackupNow(
         activity: Activity,
-        userInitiated: Boolean = true
+        userInitiated: Boolean = true,
+        forceOverwriteNewer: Boolean = false
     ) {
         if (userInitiated) sConsentAttempts.set(0)
         val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
         if (email.isBlank()) {
             launchAccountPicker(activity)
+            return
+        }
+        // Restore-check khada hai matlab cloud par
+        // backup hai jo is phone ne abhi tak dekhi/
+        // li nahi (naya phone, dusre phone ki nayi
+        // backup). Bina pakki haan ke Backup Now use
+        // kuchal deta tha — khaali nayi chat wala
+        // phone asal backup uda sakta tha.
+        if (userInitiated && !forceOverwriteNewer &&
+            prefRestoreCheck(prefs(activity))
+        ) {
+            try {
+                AlertDialog.Builder(activity)
+                    .setTitle("Cloud backup kuchal jayegi?")
+                    .setMessage(
+                        "Drive par pehle se backup hai " +
+                            "jo is phone par Restore nahi " +
+                            "hui. Backup Now karne se woh " +
+                            "is phone ki chat/yaad se " +
+                            "badal jayegi. Pehle Restore " +
+                            "karna hai toh Raho dabao."
+                    )
+                    .setPositiveButton(
+                        "Haan, backup karo"
+                    ) { _, _ ->
+                        manualBackupNow(
+                            activity,
+                            userInitiated = true,
+                            forceOverwriteNewer = true
+                        )
+                    }
+                    .setNegativeButton("Raho", null)
+                    .show()
+            } catch (ignored: Throwable) {
+                setStatus(
+                    activity,
+                    "Drive backup roka — pehle Restore " +
+                        "dabao, ya Backup Now phir dabao."
+                )
+            }
             return
         }
         val syncOp = beginSync()
@@ -983,7 +1032,8 @@ object DriveSyncManager {
                     )
                 checkDeadline()
                 uploadOrUpdateSingleFile(
-                    activity, email, zip, generation
+                    activity, email, zip, generation,
+                    forceOverwriteNewer
                 )
                 requireAccountCurrent(
                     activity, email, generation
@@ -1137,14 +1187,28 @@ object DriveSyncManager {
                 requireAccountCurrent(
                     activity, email, generation
                 )
-                prefs(activity).edit()
-                    .putString(KEY_FILE_ID, existing.id)
-                    .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
-                    .putLong(
+                prefs(activity).edit().apply {
+                    putString(KEY_FILE_ID, existing.id)
+                    putBoolean(
+                        KEY_NEEDS_RESTORE_CHECK, false
+                    )
+                    putLong(
                         KEY_LAST_SYNC_AT,
                         System.currentTimeMillis()
                     )
-                    .commit()
+                    // Restore ki gayi copy hi ab jaani-
+                    // pehchani cloud haalat hai — iske
+                    // baad koi aur badle toh upload
+                    // rukega.
+                    if (existing.modifiedAtMs > 0L) {
+                        putLong(
+                            KEY_CLOUD_MODIFIED_AT,
+                            existing.modifiedAtMs
+                        )
+                    } else {
+                        remove(KEY_CLOUD_MODIFIED_AT)
+                    }
+                }.commit()
                 setStatus(activity, result)
                 toast(activity, result)
             } catch (changed: AccountChangedException) {
@@ -1276,7 +1340,8 @@ object DriveSyncManager {
         context: Context,
         email: String,
         zipFile: File,
-        generation: Long
+        generation: Long,
+        forceOverwriteNewer: Boolean = false
     ) {
         checkDeadline()
         requireAccountCurrent(context, email, generation)
@@ -1295,7 +1360,8 @@ object DriveSyncManager {
         var trashFailed = 0
         try {
             trashFailed = uploadWithToken(
-                context, email, generation, token, zipFile
+                context, email, generation, token,
+                zipFile, forceOverwriteNewer
             )
         } catch (auth: HttpAuthException) {
             // Token purana pad gaya — system ko bhoolne
@@ -1311,7 +1377,8 @@ object DriveSyncManager {
                 )
             checkDeadline()
             trashFailed = uploadWithToken(
-                context, email, generation, token, zipFile
+                context, email, generation, token,
+                zipFile, forceOverwriteNewer
             )
         }
         requireAccountCurrent(context, email, generation)
@@ -1323,7 +1390,8 @@ object DriveSyncManager {
         email: String,
         generation: Long,
         token: String,
-        zipFile: File
+        zipFile: File,
+        forceOverwriteNewer: Boolean = false
     ): Int {
         val store = prefs(context)
         // Har upload se pehle usi naam ki saari
@@ -1338,29 +1406,44 @@ object DriveSyncManager {
             prefString(store, KEY_FILE_ID)
         val chosen = all.firstOrNull { it.id == storedId }
             ?: all.firstOrNull()
-        // Dusre phone ki nayi copy: stored (purani)
-        // copy PATCH karke nayi copy trash kar dena
-        // taaza backup ka chup nuksan tha. Suchi
-        // modifiedTime desc hai — pehli copy stored
-        // se alag aur hamare aakhri sync se nayi ho
-        // toh upload roko, restore-check lagao;
-        // user Restore karke wahi nayi copy lega.
+        // Dusre phone ki nayi backup: pehle jaal sirf
+        // tab lagta tha jab nayi copy ki id stored se
+        // alag ho — par ek-file design me dusra phone
+        // WAHI id PATCH karta hai, isliye taaza backup
+        // purani local chat se chup-chaap kuchal jati
+        // thi. Ab tulna jaani-pehchani cloud haalat
+        // se hai: hamare aakhri dekhe/rakhe
+        // modifiedTime (server ghadi) se nayi file =
+        // kisi aur ne badli. Woh nishan na ho (purana
+        // install) toh aakhri sync samay + 60s.
+        // User ki pakki haan (forceOverwriteNewer,
+        // Backup Now wale dabbe se) hi isse paar hai.
         val newest = all.firstOrNull()
-        if (chosen != null && newest != null &&
-            newest.id != chosen.id &&
+        val knownCloudMs =
+            prefLong(store, KEY_CLOUD_MODIFIED_AT)
+        val baselineMs = if (knownCloudMs > 0L) {
+            knownCloudMs + 2_000L
+        } else {
+            prefLong(store, KEY_LAST_SYNC_AT) + 60_000L
+        }
+        if (!forceOverwriteNewer &&
+            chosen != null && newest != null &&
             newest.modifiedAtMs > 0L &&
-            newest.modifiedAtMs >
-                prefLong(store, KEY_LAST_SYNC_AT) + 60_000L &&
-            newest.modifiedAtMs > chosen.modifiedAtMs
+            newest.modifiedAtMs > baselineMs &&
+            (newest.id == chosen.id ||
+                newest.modifiedAtMs >
+                    chosen.modifiedAtMs)
         ) {
             store.edit()
                 .putBoolean(KEY_NEEDS_RESTORE_CHECK, true)
                 .commit()
             throw IllegalStateException(
-                "Drive par dusri nayi backup copy mili " +
-                    "hai (dusra phone?). Use kuchalne " +
-                    "se rok diya — pehle Restore dabao, " +
-                    "phir backup hoga."
+                "Drive par is phone se nayi backup " +
+                    "mili hai (dusra phone?). Use " +
+                    "kuchalne se rok diya — pehle " +
+                    "Restore dabao; sach me is phone " +
+                    "ki backup rakhni hai toh Backup " +
+                    "Now phir dabakar haan karo."
             )
         }
         requireAccountCurrent(context, email, generation)
@@ -1371,9 +1454,22 @@ object DriveSyncManager {
                 requireAccountCurrent(
                     context, email, generation
                 )
-                store.edit()
-                    .putString(KEY_FILE_ID, chosen.id)
-                    .commit()
+                store.edit().apply {
+                    putString(KEY_FILE_ID, chosen.id)
+                    val cloudMs = parseModifiedMs(body)
+                    if (cloudMs > 0L) {
+                        putLong(
+                            KEY_CLOUD_MODIFIED_AT, cloudMs
+                        )
+                    } else {
+                        // Samay na mila toh purana nishan
+                        // hatao — warna agli baar apni
+                        // hi upload "dusre ki nayi"
+                        // lagkar ruk jayegi; tab aakhri
+                        // sync samay wala raasta chalega.
+                        remove(KEY_CLOUD_MODIFIED_AT)
+                    }
+                }.commit()
                 // Nayi copy sabit — dohri copy trash
                 // me (permanent delete kabhi nahi).
                 return deleteDuplicates(
@@ -1387,15 +1483,30 @@ object DriveSyncManager {
             // baaki purani copy bhi saaf karo.
             requireAccountCurrent(context, email, generation)
             store.edit().remove(KEY_FILE_ID).commit()
-            val newId = createMultipartFile(token, zipFile)
+            val (newId, cloudMs) =
+                createMultipartFile(token, zipFile)
             requireAccountCurrent(context, email, generation)
-            store.edit().putString(KEY_FILE_ID, newId)
-                .commit()
+            store.edit().apply {
+                putString(KEY_FILE_ID, newId)
+                if (cloudMs > 0L) {
+                    putLong(KEY_CLOUD_MODIFIED_AT, cloudMs)
+                } else {
+                    remove(KEY_CLOUD_MODIFIED_AT)
+                }
+            }.commit()
             return deleteDuplicates(token, all, newId)
         }
-        val newId = createMultipartFile(token, zipFile)
+        val (newId, cloudMs) =
+            createMultipartFile(token, zipFile)
         requireAccountCurrent(context, email, generation)
-        store.edit().putString(KEY_FILE_ID, newId).commit()
+        store.edit().apply {
+            putString(KEY_FILE_ID, newId)
+            if (cloudMs > 0L) {
+                putLong(KEY_CLOUD_MODIFIED_AT, cloudMs)
+            } else {
+                remove(KEY_CLOUD_MODIFIED_AT)
+            }
+        }.commit()
         return 0
     }
 
@@ -1681,13 +1792,26 @@ object DriveSyncManager {
         }
     }
 
+    /** Drive jawab se modifiedTime (server ghadi), na mile toh 0. */
+    private fun parseModifiedMs(body: String): Long =
+        try {
+            java.time.Instant.parse(
+                JSONObject(body)
+                    .optString("modifiedTime", "")
+            ).toEpochMilli()
+        } catch (ignored: Throwable) {
+            0L
+        }
+
+    /** Natija: [file id, cloud modifiedTime]. */
     private fun createMultipartFile(
         token: String,
         zipFile: File
-    ): String {
+    ): Pair<String, Long> {
         val boundary = "----JennaDriveBoundary"
         val url = "https://www.googleapis.com/upload/" +
-            "drive/v3/files?uploadType=multipart&fields=id"
+            "drive/v3/files?uploadType=multipart" +
+            "&fields=id,modifiedTime"
         val connection = openConnection(url, token, "POST")
         connection.doOutput = true
         connection.setRequestProperty(
@@ -1729,7 +1853,7 @@ object DriveSyncManager {
                 "Drive file id khaali mila"
             )
         }
-        return id
+        return Pair(id, parseModifiedMs(body))
     }
 
     /** Natija: [HTTP code, jawab ki body]. */
@@ -1739,7 +1863,8 @@ object DriveSyncManager {
         zipFile: File
     ): Pair<Int, String> {
         val url = "https://www.googleapis.com/upload/" +
-            "drive/v3/files/$fileId?uploadType=media"
+            "drive/v3/files/$fileId?uploadType=media" +
+            "&fields=id,modifiedTime"
         val connection = openConnection(url, token, "PATCH")
         connection.doOutput = true
         connection.setRequestProperty(

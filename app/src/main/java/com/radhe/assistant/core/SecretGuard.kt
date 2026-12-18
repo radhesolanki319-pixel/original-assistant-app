@@ -51,6 +51,7 @@ object SecretGuard {
                 "(?i)(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|" +
                     "github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|" +
                     "xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|" +
+                    "AQ\\.[A-Za-z0-9_-]{20,}|" +
                     "gsk_[A-Za-z0-9]{20,}|" +
                     "gh[pousr]_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{20,}|" +
                     "ya29\\.[A-Za-z0-9_-]{10,}|1//[A-Za-z0-9_-]{20,}|" +
@@ -166,7 +167,8 @@ object SecretGuard {
                     "github_pat_[A-Za-z0-9_]{20,}|" +
                     "xox[baprs]-[A-Za-z0-9-]{10,}|" +
                     "gsk_[A-Za-z0-9]{20,}|" +
-                    "AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|" +
+                    "AIza[A-Za-z0-9_-]{20,}|AQ\\.[A-Za-z0-9_-]{20,}|" +
+                    "AKIA[0-9A-Z]{16}|" +
                     "EAA[A-Za-z0-9]{20,}|" +
                     "ya29\\.[A-Za-z0-9_-]{10,}|" +
                     "1//[A-Za-z0-9_-]{20,})\\b"

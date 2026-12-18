@@ -660,6 +660,7 @@ object JennaPersona {
                     """github_pat_[A-Za-z0-9_]{20,}|""" +
                     """xox[baprs]-[A-Za-z0-9\-]{10,}|""" +
                     """AIza[A-Za-z0-9_\-]{20,}|""" +
+                    """AQ\.[A-Za-z0-9_\-]{20,}|""" +
                     """AKIA[0-9A-Z]{16})\b"""
             ), ""
         )
@@ -3492,6 +3493,15 @@ object JennaPersona {
                 "arre, udhar ka kharcha/quota ruk gaya hai 🥺 " +
                     "Settings me Google Gemini wali key ek " +
                     "baar dekh lo na"
+            // Quota wali 403 (RESOURCE_EXHAUSTED) key
+            // wali shakha se pehle — warna sahi key par
+            // "phir paste karo" wala galat ilaaj milta tha.
+            "resource_exhausted" in wajah ||
+                "quota" in wajah ||
+                "rate_limit" in wajah ||
+                "rate limit" in wajah ->
+                "abhi thodi bheed hai 🥺 ek minute ruk kar " +
+                    "phir bolo na"
             "api key expired" in wajah ||
                 "api_key_expired" in wajah ||
                 "permission_denied" in wajah ||

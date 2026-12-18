@@ -258,7 +258,6 @@ async function handlePoll(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
-  room.ackCapable = req.headers["x-door-ack"] === "1";
   room.pending++;
   try {
     await readBody(req).catch(() => "");
@@ -285,6 +284,11 @@ async function handlePoll(req, res) {
       error: "Dusri Jenna pehle se judi hai.",
     });
   }
+  // Ack-kshemta sirf swikrit poller ki — dusri
+  // (purani) Jenna ka 409 wala poll asal Jenna ki
+  // ack/redelivery band kar deta tha, jawab khoya
+  // toh maang dobara jaati hi nahi thi.
+  room.ackCapable = req.headers["x-door-ack"] === "1";
   if (room.poller && room.poller !== res &&
       !room.poller.writableEnded) {
     sendEmpty(room.poller);

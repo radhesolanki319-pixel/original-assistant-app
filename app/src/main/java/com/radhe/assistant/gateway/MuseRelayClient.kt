@@ -101,10 +101,24 @@ object MuseRelayClient {
      */
     private fun trimSeen() {
         synchronized(seen) {
+            // Ginati ke saath kul-bytes seema bhi:
+            // 64 jawab x 900 KB ~57 MB heap me hamesha
+            // pada rehta tha (notification/file wale
+            // jawab samet) — kam-RAM phone par OOM.
+            var totalBytes = seen.values.sumOf {
+                it?.size?.toLong() ?: 0L
+            }
             val iterator = seen.entries.iterator()
-            while (seen.size > 64 && iterator.hasNext()) {
+            while ((seen.size > 64 ||
+                    totalBytes > 8L * 1024 * 1024) &&
+                iterator.hasNext()
+            ) {
                 val entry = iterator.next()
-                if (entry.value != null) iterator.remove()
+                val value = entry.value
+                if (value != null) {
+                    totalBytes -= value.size
+                    iterator.remove()
+                }
             }
         }
     }
@@ -210,6 +224,19 @@ object MuseRelayClient {
             claimed = false
             connected = false
             thread = null
+        }
+        // Band/chaabi-badlav par taiyaar jawab cache
+        // saaf — purani chaabi ke jawab (notification/
+        // file content) nayi peedhi me pade na rahein.
+        // Chal raha kaam (null) rehta hai taaki wahi
+        // kaam dohra na chale.
+        synchronized(seen) {
+            val iterator = seen.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().value != null) {
+                    iterator.remove()
+                }
+            }
         }
         // Poll apne timeout (40s) par khud niklega aur
         // generation badla dekh kar band ho jayega.
@@ -358,7 +385,17 @@ object MuseRelayClient {
                 """{"ok":false,"error":"Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango."}"""
             )
         }
-        synchronized(seen) { seen[id] = payload }
+        // Peedhi badal gayi ho (band/chaabi-badlav)
+        // toh jawab cache me mat rakho — nayi peedhi
+        // purani chaabi ka jawab kabhi na de. Chal
+        // raha nishan hatao, kaam pura ho chuka hai.
+        synchronized(seen) {
+            if (gen == generation) {
+                seen[id] = payload
+            } else {
+                seen.remove(id)
+            }
+        }
         trimSeen()
         if (gen == generation) sendReply(base, token, payload, gen)
     }

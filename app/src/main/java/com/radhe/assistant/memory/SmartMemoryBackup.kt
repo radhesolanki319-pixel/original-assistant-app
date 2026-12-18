@@ -2483,14 +2483,12 @@ object SmartMemoryBackup {
                 context, cronAlarmIds
             )
         }
-        mirrorToDownloads(
-            context, "Jenna-Latest-Backup.zip",
-            "application/zip"
-        ) { out ->
-            zipFile.inputStream().buffered().use { input ->
-                input.copyTo(out)
-            }
-        }
+        // Restore ke baad Downloads copy: purane zip
+        // me rahasya entry (.env/key) ho sakti hai —
+        // restore use lagata nahi, par kachcha zip
+        // mirror karne se woh shared Downloads me
+        // pad jati thi. Saaf karke hi mirror hoga.
+        val mirrorOk = mirrorRestoreZip(context, zipFile)
         return "Restore poora! ${chatResult[0]} nayi chat " +
             "(${chatResult[1]} messages), $filesRestored " +
             "memory/workspace files" +
@@ -2498,6 +2496,12 @@ object SmartMemoryBackup {
                 ", safe settings bhi lag gayi."
             } else {
                 "."
+            } +
+            if (!mirrorOk) {
+                " Downloads me copy nahi bani, asal " +
+                    "restore ho gaya hai."
+            } else {
+                ""
             } +
             when (cronAlarmsOk) {
                 true -> " Samay wale kaam ke alarm phir " +
@@ -2912,6 +2916,112 @@ object SmartMemoryBackup {
     // --------------------------------------------------
     // Download/JennaBackups mirror
     // --------------------------------------------------
+
+    /**
+     * Restore wale zip ki Downloads copy, rahasya
+     * entry saaf karke. Rahasya na ho toh kachchi
+     * copy waisi hi; ho toh cache me saaf zip bana
+     * kar wahi mirror — asal zip ko haath nahi.
+     * Dohri entry/seema par mirror chhod diya jata
+     * hai (restore pehle hi ho chuka hota hai).
+     */
+    private fun mirrorRestoreZip(
+        context: Context,
+        zipFile: File
+    ): Boolean {
+        return try {
+            var hasSecret = false
+            ZipInputStream(
+                zipFile.inputStream().buffered()
+            ).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (isSecretRelPath(entry.name)) {
+                        hasSecret = true
+                        break
+                    }
+                    entry = zip.nextEntry
+                }
+            }
+            if (!hasSecret) {
+                return mirrorToDownloads(
+                    context, "Jenna-Latest-Backup.zip",
+                    "application/zip"
+                ) { out ->
+                    zipFile.inputStream().buffered()
+                        .use { input -> input.copyTo(out) }
+                }
+            }
+            val tmp = File(
+                context.cacheDir,
+                "jenna-restore-mirror.zip"
+            )
+            try {
+                var entries = 0
+                var total = 0L
+                ZipOutputStream(
+                    tmp.outputStream().buffered()
+                ).use { out ->
+                    val buffer = ByteArray(16 * 1024)
+                    ZipInputStream(
+                        zipFile.inputStream().buffered()
+                    ).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            entries++
+                            if (entries >
+                                MAX_RESTORE_ENTRIES
+                            ) {
+                                throw IllegalStateException(
+                                    "bahut zyada filein"
+                                )
+                            }
+                            if (!isSecretRelPath(
+                                    entry.name
+                                )
+                            ) {
+                                out.putNextEntry(
+                                    ZipEntry(entry.name)
+                                )
+                                while (true) {
+                                    val read =
+                                        zip.read(buffer)
+                                    if (read < 0) break
+                                    total += read
+                                    if (total >
+                                        MAX_RESTORE_TOTAL_BYTES
+                                    ) {
+                                        throw IllegalStateException(
+                                            "backup bahut bada"
+                                        )
+                                    }
+                                    out.write(
+                                        buffer, 0, read
+                                    )
+                                }
+                                out.closeEntry()
+                            }
+                            entry = zip.nextEntry
+                        }
+                    }
+                }
+                mirrorToDownloads(
+                    context, "Jenna-Latest-Backup.zip",
+                    "application/zip"
+                ) { out ->
+                    tmp.inputStream().buffered()
+                        .use { input -> input.copyTo(out) }
+                }
+            } finally {
+                try {
+                    tmp.delete()
+                } catch (ignored: Throwable) {
+                }
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
 
     private fun mirrorToDownloads(
         context: Context,

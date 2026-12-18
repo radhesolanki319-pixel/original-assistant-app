@@ -17620,3 +17620,86 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §354 Drive nayi-backup rok, AQ key safai, MoA dusra dimag, relay/music jaal (2026-12-18 subah, 07:33 run)
+
+Do-agent audit (Drive/relay/music + teen-dimag/
+login; design/boli/persona achhuta) ke pakke jaal
+band:
+
+- **Drive dusre phone ki backup kuchalna band:**
+  §348 wala jaal sirf alag-id nayi copy par lagta
+  tha, par ek-file design me dusra phone wahi id
+  PATCH karta hai — taaza cloud backup purani
+  local chat se chup-chaap kuchal jati thi. Ab
+  cloud modifiedTime (server ghadi) yaad rehta
+  hai (upload/restore par), usse nayi file mile
+  toh upload rukta hai + restore-check lagta
+  hai. Nishan na ho toh aakhri sync + 60s wala
+  purana raasta. Backup Now par restore-check
+  khada ho toh pakki haan wala dabba ("cloud
+  backup kuchal jayegi?") — khaali nayi chat
+  wala phone bina haan asal backup nahi udayega.
+- **Restore mirror saaf:** restore ke baad
+  Downloads copy kachcha zip jaata tha; purane
+  zip ki rahasya entry (.env/key) shared
+  Downloads me pad sakti thi. Ab rahasya entry
+  hata kar saaf zip mirror hota hai, na bane
+  toh jawab me imaandar note.
+- **Nayi Gemini key (AQ.…) safai me:** saare
+  key-aakar jaal sirf purana AIza… jaante the —
+  chat me chipki nayi AQ. key DB/history/export
+  aur model tak ja sakti thi. SecretGuard
+  (looksSecret + scrub), CrashRecorder aur
+  JennaPersona cleanForChat — chaaro jagah
+  AQ. aakar jud gaya.
+- **Dusre provider ki key Google ko nahi:**
+  pehla dimag Google/ChatGPT login ho aur stored
+  key purane Anthropic/OpenAI ki ho toh woh
+  teesre dimag bankar Google ko chali jati thi.
+  Ab login-pehle haalat me sirf Gemini-aakar
+  (AIza…/AQ.…) key hi Gemini raaste par jati
+  hai; pehla dimag khud Gemini ho toh purana
+  bartav waisa hi.
+- **MoA dusra dimag:** ask_models pehle sirf
+  quota/key par dusre dimag se ek jawab laata
+  tha; 503/network/khaali jawab par "model naam
+  jaancho" bolkar ruk jata tha. Ab §345 wala
+  niyam yaha bhi — transient/khaali par kataar
+  ke agle dimag aazmaye jate hain.
+- **errorLine quota pehchan:** 403 +
+  RESOURCE_EXHAUSTED par "key phir paste karo"
+  wala galat ilaaj milta tha; quota nishan ab
+  key wali shakha se pehle, jawab "bheed hai".
+- **Relay ack dusri Jenna se band nahi:** purani
+  Jenna ka 409-rejected poll ackCapable=false
+  kar deta tha, asal Jenna ki maang par
+  redelivery timer lagta hi nahi tha. Ab
+  ackCapable sirf swikrit poller se set hota
+  hai. Jawab cache par kul 8 MB seema (pehle
+  ~57 MB tak), band/chaabi-badlav par taiyaar
+  jawab cache saaf, purani peedhi ka jawab
+  cache me rakha hi nahi jata.
+- **Music custom action pakka aakar:** substring
+  "play" se "play_next"/"playback_speed"/
+  "toggle_display" bhi chal sakta tha; ab sirf
+  play/resume/toggle_play_pause jaise pakke
+  aakar. Pause/toggle me Lark khud baj raha ho
+  toh wahi rukega, pehla audible dusra app nahi.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1248 class, sirf purani warnings.
+relay/server.js node --check pass. git diff
+--check saaf. Local commit, push/APK nahi —
+§337–§354 agle ek-saath build me jayenge, v187
+proof pehle.
+Bache jaal (audit se): Google logout par refresh
+token server-side revoke nahi hota (ChatGPT
+wala revokeAsync hai, Google wala agle run me).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.
