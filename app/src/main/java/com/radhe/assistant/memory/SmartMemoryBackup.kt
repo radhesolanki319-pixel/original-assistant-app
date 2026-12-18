@@ -196,6 +196,19 @@ object SmartMemoryBackup {
         val problem: String?
     )
 
+    /** Restore ka asal natija: sandesh ke saath
+     *  rahasya-aakar ki wajah se chhodi gayi
+     *  fileon ki ginati. Ginati > 0 ho toh restore
+     *  adhura hai — bulane wala (Drive) use poora
+     *  maan kar restore-check band nahi karega,
+     *  warna baad wala auto-sync usi cloud copy
+     *  ko kuchal deta jisme woh filein ab bhi
+     *  hain. */
+    class RestoreResult(
+        val message: String,
+        val secretSkipped: Int
+    )
+
     // SettingsStore in key ko Boolean padhta hai —
     // restore se galat type ghus jaye toh getBoolean
     // ClassCastException deta hai (power_on_ wala
@@ -3148,7 +3161,7 @@ object SmartMemoryBackup {
         // rakhega. Chat-import ke baad jaanch nahi
         // (transaction lag chuka hota hai).
         shouldContinue: () -> Boolean = { true }
-    ): String {
+    ): RestoreResult {
         fun requireContinue() {
             if (!shouldContinue()) {
                 throw IllegalStateException(
@@ -3367,6 +3380,10 @@ object SmartMemoryBackup {
         var settingsSnapshot:
             Pair<Map<String, Any?>, Set<String>>? = null
         var filesRestored = 0
+        // Rahasya-aakar ki wajah se chhodi filein:
+        // pehle yeh chup-chaap girti thi aur natija
+        // "Restore poora" bolta tha.
+        var secretSkipped = 0
         var settingsApplied = false
         var chatResult = intArrayOf(0, 0)
         // Cron alarm reconcile ki taiyaari: zip me
@@ -3464,8 +3481,13 @@ object SmartMemoryBackup {
                                 // jati thi — user ne jis
                                 // cron job ko haan bola,
                                 // uski jagah ajnabi job
-                                // chal padta tha.
-                                written.add(rel)
+                                // chal padta tha. Ginati
+                                // sirf pehli entry par —
+                                // dohri wahi file do baar
+                                // adhuri nahi ginni jayegi.
+                                if (written.add(rel)) {
+                                    secretSkipped++
+                                }
                                 entry = zip.nextEntry
                                 continue
                             }
@@ -3666,7 +3688,13 @@ object SmartMemoryBackup {
         // mirror karne se woh shared Downloads me
         // pad jati thi. Saaf karke hi mirror hoga.
         val mirrorOk = mirrorRestoreZip(context, zipFile)
-        return "Restore poora! ${chatResult[0]} nayi chat " +
+        return RestoreResult(
+            (if (secretSkipped > 0) {
+                "Restore adhura raha! "
+            } else {
+                "Restore poora! "
+            }) +
+            "${chatResult[0]} nayi chat " +
             "(${chatResult[1]} messages), $filesRestored " +
             "memory/workspace files" +
             if (settingsApplied) {
@@ -3687,8 +3715,19 @@ object SmartMemoryBackup {
                     "nahi lag paye — Jobs me dekho."
                 null -> ""
             } +
+            if (secretSkipped > 0) {
+                " $secretSkipped file rahasya-jaisi " +
+                    "lagne par nahi lagi — woh cloud " +
+                    "copy me hi rahengi, isliye Drive " +
+                    "restore-check chalu rakha gaya hai " +
+                    "taaki auto-sync unhe kuchle nahi."
+            } else {
+                ""
+            } +
             " App dobara kholne par saari purani chat " +
-            "dikhengi."
+            "dikhengi.",
+            secretSkipped
+        )
     }
 
     /** Abhi ki cron suchi ke id; suchi kharab ho

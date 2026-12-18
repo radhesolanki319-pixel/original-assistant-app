@@ -1345,7 +1345,7 @@ object DriveSyncManager {
                 // check khatam" tab nahi chalega, warna
                 // auto-sync achhe cloud backup ko
                 // kuchal sakta tha.
-                var result = SmartMemoryBackup
+                val restoreResult = SmartMemoryBackup
                     .restoreFromZip(activity, tmp) {
                         // Apply ke beech account badle
                         // (picker raasta busy-jaal se
@@ -1366,15 +1366,24 @@ object DriveSyncManager {
                 requireAccountCurrent(
                     activity, email, generation
                 )
-                // Restore sabit ho gaya — dohri copy
-                // trash me jayengi (permanent delete
-                // kabhi auto nahi, 30-din grace).
-                val trashFailed = deleteDuplicateCopies(
-                    token, existing.id
-                )
-                if (trashFailed > 0) {
-                    result += " Dohri copy trash nahi " +
-                        "hui (" + trashFailed + ")."
+                var result = restoreResult.message
+                // Rahasya-aakar par filein chhuti hon
+                // toh restore adhura hai: dohri copy
+                // trash nahi hogi aur restore-check
+                // band nahi hoga — warna baad wala
+                // auto-sync cloud copy ko kuchal deta
+                // jisme woh filein ab bhi hain.
+                if (restoreResult.secretSkipped == 0) {
+                    // Restore sabit ho gaya — dohri copy
+                    // trash me jayengi (permanent delete
+                    // kabhi auto nahi, 30-din grace).
+                    val trashFailed = deleteDuplicateCopies(
+                        token, existing.id
+                    )
+                    if (trashFailed > 0) {
+                        result += " Dohri copy trash nahi " +
+                            "hui (" + trashFailed + ")."
+                    }
                 }
                 requireAccountCurrent(
                     activity, email, generation
@@ -1382,7 +1391,8 @@ object DriveSyncManager {
                 prefs(activity).edit().apply {
                     putString(KEY_FILE_ID, existing.id)
                     putBoolean(
-                        KEY_NEEDS_RESTORE_CHECK, false
+                        KEY_NEEDS_RESTORE_CHECK,
+                        restoreResult.secretSkipped > 0
                     )
                     putLong(
                         KEY_LAST_SYNC_AT,

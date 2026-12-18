@@ -275,7 +275,27 @@ class DelegateTaskTool(
                         ),
                         MAX_RESULT_CHARS
                     ),
-                    toolCalls = result.toolCalls
+                    // Bahut bade arguments history me
+                    // hu-ba-hu nahi (main loop wala hi
+                    // jaal): chalana neeche asal maang
+                    // se hota hai, kata roop sirf rakhi
+                    // history ke liye, sahi JSON me.
+                    toolCalls = result.toolCalls.map {
+                        if (it.argumentsJson.length >
+                            32_768
+                        ) {
+                            it.copy(
+                                argumentsJson =
+                                    "{\"_kata_gaya\":true," +
+                                        "\"wajah\":\"arguments " +
+                                        "bahut bade the, " +
+                                        "history me nahi " +
+                                        "rakhe\"}"
+                            )
+                        } else {
+                            it
+                        }
+                    }
                 )
             )
             // Poore round ka kul budget (main loop wala hi

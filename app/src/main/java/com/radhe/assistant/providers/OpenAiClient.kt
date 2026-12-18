@@ -312,7 +312,14 @@ class OpenAiClient : ModelClient {
         val refusal = StringBuilder()
         // Kuch proxy stream chunk me delta ki jagah poora
         // message (har baar bada hota hua) bhejte hain.
-        var lastMessageText = ""
+        // null matlab aakhri haalat jama text hi hai
+        // (delta se bani) — har tukde par poora text
+        // copy karne se lamba jawab quadratic banta
+        // tha. Asal string sirf tab rakhi jati hai
+        // jab poora-message wala chunk aaye, aur woh
+        // bhi wahi jo JSON se aayi thi, nayi copy
+        // nahi. Dedup ke pal hi milan hota hai.
+        var lastMessageText: String? = null
         // Kuch server stream maangne par bhi saada JSON bhej
         // dete hain — woh linein yaha jama hoti hain.
         val plainJson = StringBuilder()
@@ -489,10 +496,14 @@ class OpenAiClient : ModelClient {
                     ?.let { refusal.append(it) }
                 contentText(message?.get("content"))?.let { full ->
                     // Poora message har chunk me dohra aata
-                    // hai; sirf naya hissa jodo.
-                    val piece = if (full.startsWith(lastMessageText)) {
-                        full.removePrefix(lastMessageText)
-                    } else if (lastMessageText.isEmpty()) {
+                    // hai; sirf naya hissa jodo. Milan
+                    // jama text se seedha hai, uski copy
+                    // bana kar nahi.
+                    val last: CharSequence =
+                        lastMessageText ?: text
+                    val piece = if (full.startsWith(last)) {
+                        full.substring(last.length)
+                    } else if (last.isEmpty()) {
                         full
                     } else {
                         ""
@@ -569,7 +580,7 @@ class OpenAiClient : ModelClient {
                         if (piece.isNotEmpty()) {
                             stallGuard.progressed()
                             text.append(piece)
-                            lastMessageText = text.toString()
+                            lastMessageText = null
                             onDelta(piece)
                         }
                     }
@@ -599,9 +610,11 @@ class OpenAiClient : ModelClient {
                     text.append(piece)
                     // Kuch server tukdo ke baad aakhri chunk
                     // me poora message bhej dete hain — jama
-                    // text yaad na ho toh poora jawab dohra
-                    // jud jata tha ("HelloHello").
-                    lastMessageText = text.toString()
+                    // text se milan na ho toh poora jawab
+                    // dohra jud jata tha ("HelloHello").
+                    // null nishan matlab milan jama text
+                    // se hi hoga, copy bana kar nahi.
+                    lastMessageText = null
                     onDelta(piece)
                 }
             }
@@ -611,7 +624,7 @@ class OpenAiClient : ModelClient {
                     if (piece.isNotEmpty()) {
                         stallGuard.progressed()
                         text.append(piece)
-                        lastMessageText = text.toString()
+                        lastMessageText = null
                         onDelta(piece)
                     }
                 }

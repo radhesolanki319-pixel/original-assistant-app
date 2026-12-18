@@ -174,6 +174,28 @@ function roomFor(auth) {
   return { room };
 }
 
+// Ack/reply sirf maujood kamra padhte hain, naya
+// kabhi nahi banate: nakli chaabi par roomFor kamra
+// bana deta tha aur pending use bandh deta tha —
+// nakli chaabiyon se kamre bhar kar asal Jenna ka
+// darwaza band ho sakta tha. Kamra na ho matlab
+// intezaar bacha hi nahi, imaandar 410 wahi hai
+// jo waiter na milne par milta hai.
+function roomPeek(auth) {
+  const m = /^Bearer\s+(.+)$/i.exec(auth || "");
+  if (!m || m[1].trim().length < 16) {
+    return { code: 401, error: "Chaabi gayab hai." };
+  }
+  const hash = crypto.createHash("sha256")
+    .update(m[1].trim()).digest("hex");
+  const room = rooms.get(hash);
+  if (!room) {
+    return { code: 410, error: "Intezaar khatam ho gaya." };
+  }
+  room.lastTouch = Date.now();
+  return { room };
+}
+
 // Khaali kamra yaad se hatao — warna har ajnabi chaabi
 // ek kamra hamesha ke liye chhod jati thi. pending > 0
 // matlab koi handler body padh raha hai (await ke beech
@@ -414,7 +436,7 @@ async function handlePoll(req, res) {
 }
 
 async function handleAck(req, res) {
-  const found = roomFor(req.headers.authorization);
+  const found = roomPeek(req.headers.authorization);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
@@ -459,7 +481,7 @@ async function handleAck(req, res) {
 }
 
 async function handleReply(req, res) {
-  const found = roomFor(req.headers.authorization);
+  const found = roomPeek(req.headers.authorization);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
@@ -983,6 +1005,15 @@ function wsDecode(socket, onData, onClose) {
         socket.destroy(); return onClose && onClose();
       }
       if (op === 9) {
+        // Pong par bhi wahi backpressure jaal jo
+        // forward par hai: na-padhne wala ping
+        // bhejta rahe toh pong bina seema buffer
+        // hokar OOM kar deta tha. 4MB se zyada
+        // latka ho toh socket band.
+        if (socket.writableLength > 4_194_304) {
+          socket.destroy();
+          return onClose && onClose();
+        }
         socket.write(wsFrame(payload, 10)); continue;
       }
       if (op === 1 || op === 2 || op === 0) onData(payload);

@@ -595,7 +595,24 @@ class ChatGptClient(
                         usage
                     )
                     if (status != null && status != "completed") {
-                        serverError = errorSummary(root)
+                        // Content-filter par ruka jawab
+                        // safety wala ant hai, aam galti
+                        // nahi: finish waisa hi rakho
+                        // taaki saath aayi tool maang
+                        // clearToolsOnSafetyStop se kat
+                        // jaye, chal na pade.
+                        val incompleteReason =
+                            (response?.get(
+                                "incomplete_details"
+                            ) as? JsonObject)?.get("reason")
+                                .primitiveContent()
+                        if (incompleteReason ==
+                            "content_filter"
+                        ) {
+                            finishReason = "content_filter"
+                        } else {
+                            serverError = errorSummary(root)
+                        }
                         streamCut = true
                         break
                     }
@@ -811,6 +828,17 @@ class ChatGptClient(
                             as? JsonObject)?.get("reason")
                             .primitiveContent()
                     if (type == "response.incomplete" &&
+                        incompleteReason == "content_filter"
+                    ) {
+                        // Safety par ruka jawab: finish
+                        // content_filter hi rahega, tool
+                        // maang neeche streamCut se kat
+                        // jayegi aur text na ho toh
+                        // safety-block wajah jayegi —
+                        // aam "Server galti" bankar retry
+                        // wala raasta nahi khulega.
+                        finishReason = "content_filter"
+                    } else if (type == "response.incomplete" &&
                         incompleteReason == "max_output_tokens"
                     ) {
                         // Seema par ruka jawab (length
@@ -867,6 +895,12 @@ class ChatGptClient(
                 serverError?.let {
                     throw ModelCallException("Server galti: $it")
                 }
+                if (finishReason == "content_filter") {
+                    throw ModelCallException(
+                        "safety-block: jawab udhar se " +
+                            "rok diya gaya"
+                    )
+                }
                 if (finishReason == "length") {
                     throw ModelCallException(
                         "abnormal-finish: jawab beech me ruk gaya"
@@ -897,6 +931,17 @@ class ChatGptClient(
             if (finishReason == null) finishReason = "error"
         }
 
+        // Refusal ke saath tool maang bhi aayi ho toh
+        // ant safety wala hi hai: finish
+        // content_filter rakho taaki
+        // clearToolsOnSafetyStop tool suchi kaat de
+        // — pehle "tool_calls" finish par woh maang
+        // chal padti thi, mana kiye jawab ke saath.
+        if (refusal.isNotBlank() &&
+            finalCalls.isNotEmpty()
+        ) {
+            finishReason = "content_filter"
+        }
         // Mana kiya gaya jawab khaali nahi hai — wajah
         // wali safety line jayegi.
         if (refusal.isNotBlank() && !hasVisibleText(text) &&

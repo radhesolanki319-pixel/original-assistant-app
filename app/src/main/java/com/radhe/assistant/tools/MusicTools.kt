@@ -344,14 +344,15 @@ class MusicControlTool(
                     }
                     ?: lark
                     ?: bestOf(list)
-            else ->
-                lark?.takeIf {
-                    isAudibleState(it) ||
-                        realTitle(it) != null
-                }
-                    ?: list.firstOrNull { isPlaying(it) }
-                    ?: lark
-                    ?: bestOf(list)
+            // play/next/previous sirf Lark: Lark
+            // placeholder haalat me ho ya session hi
+            // na ho toh dusra bajta app chun lene se
+            // wahi bajta rehta tha aur roz wali Lark
+            // playlist kabhi shuru hi nahi hoti thi.
+            // Lark na mile toh null — upar wala
+            // jagane wala raasta (startWithoutSession)
+            // Lark ko jaga kar playlist lagayega.
+            else -> lark
         }
     }
 

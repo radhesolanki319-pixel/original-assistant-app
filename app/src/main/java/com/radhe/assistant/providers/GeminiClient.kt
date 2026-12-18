@@ -854,6 +854,22 @@ class GeminiClient(
                 "safety-block: jawab udhar se rok diya gaya"
             )
         }
+        // promptFeedback blockReason safety ho aur
+        // candidate ka finishReason aam (STOP aadi)
+        // ho, saath me functionCall bhi aaya ho —
+        // toh finish SAFETY hi rakho, warna
+        // clearToolsOnSafetyStop use pehchan nahi
+        // pata tha aur roke jawab ki tool maang
+        // chal padti thi.
+        if (safetyStop && toolCalls.isNotEmpty() &&
+            finishReason !in setOf(
+                "SAFETY", "RECITATION", "BLOCKLIST",
+                "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
+                "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION"
+            )
+        ) {
+            finishReason = "SAFETY"
+        }
         if (!cutNoteAdded && safetyStop && hasVisibleText(text)) {
             // Aadha text safety par ruka ho toh note lazmi —
             // warna aadha jawab pura bankar chat/history me

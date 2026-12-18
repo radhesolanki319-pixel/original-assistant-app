@@ -19868,3 +19868,70 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §391 Backup/relay/music/taint/safety jaal (2026-12-19 raat, 04:03 run)
+
+Do-agent audit ke 10 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Backup purani chat:** restore ke baad bachi
+  workspace/exports/sessions_full_backup.json naye backup
+  me ghus kar taaza chat export ko rok deti thi — purani
+  chat Drive par chadh jati thi. Staging me exports bhi
+  skip (backups ki tarah).
+- **Smart restore aadha sach:** secret-aakar wali file
+  chup-chaap chhod kar "Restore poora" bolta tha, fir
+  auto-sync cloud ki ekmatra copy par purana haal chadha
+  deta tha. Ab ginati + "Restore adhura raha" sandesh;
+  skipped ho toh dohri copy trash nahi, restore-check
+  band nahi (true rakha jata hai).
+- **Relay kamra DoS:** /door/ack aur /door/reply nakli
+  chaabi par kamra bana kar pin kar dete the — 256 nakli
+  kamre asal Jenna ko 429 par rok sakte the. Ab peek-only,
+  kamra na ho toh imaandar 410.
+- **Relay pong OOM:** ping→pong likhai par backpressure
+  nahi tha (§388 wala jaal sirf forward par tha) — bina
+  padhe pong jama karke relay giraya ja sakta tha. Wahi
+  4MB guard, paar ho toh socket band.
+- **Music galat app:** Lark placeholder/absent ho aur
+  dusra app baj raha ho toh play/next usi dusre app par
+  lag jata tha, Lark ki roz wali playlist kabhi shuru
+  nahi hoti thi. play/next/previous ab sirf Lark (ya
+  wake ladder); pause/toggle/now_playing achhute.
+- **Taint har background turn par:** personal-read nishan
+  sirf cron par lagta tha — gateway/Muse turn me
+  goal/kanban padh kar web_search se bahar ja sakta tha.
+  Ab har background turn, device_info bhi nishan me.
+- **Bade tool args:** model ke vishaal argumentsJson
+  history me har round dobara jate the (context 400
+  loop). Execution asal se, history me 32k se bade par
+  chhota valid-JSON placeholder (agent + subagent).
+- **Safety par tool band:** ChatGPT refusal/content_filter
+  aur Gemini blockReason SAFETY ke saath function_call
+  chal sakta tha. Ab finish content_filter/SAFETY,
+  clearToolsOnSafetyStop tools kaat-ta hai.
+- **Pakka 4xx retry jaal pura:** body ke "http 503"/
+  internal_error/[503] nishan pakke 4xx ko bhi retry/
+  route-switch karwate the. hasDeterministic4xx guard
+  ab poori transient pehchan par (fallback + chat).
+- **Streaming quadratic copy:** OpenAI client har delta
+  par poora jawab copy karta tha. Ab dedup ke pal hi
+  milan, delta par copy band.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0, 0 error,
+1332 class, sirf purani warnings. node --check relay
+pass; relay live smoke (nakli ack/reply 410, chhoti
+chaabi 401) pass. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§391 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

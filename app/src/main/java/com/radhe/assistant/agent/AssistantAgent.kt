@@ -1345,7 +1345,30 @@ class AssistantAgent(
                         ),
                         MAX_TOOL_RESULT_CHARS
                     ),
-                    toolCalls = result.toolCalls
+                    // Bahut bade arguments history me
+                    // hu-ba-hu nahi: woh har agle round
+                    // ke context me phir-phir jate the.
+                    // Chalana neeche asal maang se hi
+                    // hota hai, kata roop sirf rakhi
+                    // hui history ke liye hai — aur woh
+                    // bhi sahi JSON, warna server agle
+                    // round me 400 deta.
+                    toolCalls = result.toolCalls.map {
+                        if (it.argumentsJson.length >
+                            32_768
+                        ) {
+                            it.copy(
+                                argumentsJson =
+                                    "{\"_kata_gaya\":true," +
+                                        "\"wajah\":\"arguments " +
+                                        "bahut bade the, " +
+                                        "history me nahi " +
+                                        "rakhe\"}"
+                            )
+                        } else {
+                            it
+                        }
+                    }
                 )
             )
             // Poore round ka kul budget: sirf har natije ki
@@ -2601,7 +2624,14 @@ class AssistantAgent(
                     "too many requests"
                 ).any { it in lowerRetry } ||
                     hasErrorTag(lowerRetry, "429")
+                // Pakka mana wala 4xx ho toh body ke
+                // koi bhi nishan ("HTTP 503",
+                // "internal_error", "[503]" aadi)
+                // retry nahi banayenge — jaal poori
+                // pehchan par hai (ModelFallback
+                // wala hi niyam).
                 val retryable = !streamedAny && attempt <= 2 &&
+                    !hasDeterministic4xx(lowerRetry) &&
                     (!keyProblem ||
                         (retryRateLimit && rateLimitProblem)) &&
                     ("Network galti" in message ||
@@ -2639,16 +2669,10 @@ class AssistantAgent(
                             "deadline_exceeded",
                             "internal_error")
                             .any { it in message || it in lowerRetry } ||
-                        // Aam shabd ("unavailable" aadi)
-                        // pakke mana wale 4xx (400/401/403/
-                        // 404/422) par retry nahi
-                        // banayenge — body ke shabd par
-                        // wahi mari call ghumti thi.
-                        (!hasDeterministic4xx(lowerRetry) &&
-                            listOf(
-                                "overloaded", "unavailable",
-                                "internal error"
-                            ).any { it in lowerRetry }) ||
+                        listOf(
+                            "overloaded", "unavailable",
+                            "internal error"
+                        ).any { it in lowerRetry } ||
                         // Beech-stream 5xx me code sirf tag
                         // bankar aata hai ("[503]") — [429]
                         // wala hi jaal, warna shabd na ho
@@ -2747,15 +2771,20 @@ class AssistantAgent(
                     "chalta — saamne chat me bolo toh kar " +
                     "dungi."
             }
-            // §382 taint: cron me personal padhai hote
-            // hi is turn ki web khoj/fetch band — padha
-            // data query/pate me bhar kar bahar na
-            // jaye. Nishan chalane se pehle: aadha
-            // fail hua padhna bhi data dikha sakta hai.
-            if (cronTurn && turnScope != null &&
+            // §382 taint: peeche wale turn me personal
+            // padhai hote hi is turn ki web khoj/fetch
+            // band — padha data query/pate me bhar kar
+            // bahar na jaye. Sirf cron nahi, har
+            // background turn (gateway/Muse/API):
+            // goal/kanban/device_info wahan bhi chalte
+            // hain aur unka data bhi personal hai.
+            // Nishan chalane se pehle: aadha fail hua
+            // padhna bhi data dikha sakta hai.
+            if (turnScope != null && turnScope.background &&
                 (tool.cronReadAllowed ||
                     name == "goal_list" ||
-                    name == "kanban_list")
+                    name == "kanban_list" ||
+                    name == "device_info")
             ) {
                 turnScope.markPersonalRead()
             }

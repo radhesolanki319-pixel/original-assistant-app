@@ -304,20 +304,25 @@ private suspend fun streamWithKeyPoolOnce(
                 // dobara koshish pata tha. Beech-stream
                 // error me HTTP code tag bankar aata hai
                 // ("[503]"), woh bhi wahi pehchan hai.
-                val retryable = attempt <= 2 && (listOf(
+                // Pakka mana wala 4xx ho toh body ke
+                // koi bhi nishan ("http 503",
+                // "internal_error", "[503]" aadi)
+                // retry nahi banayenge — jaal poori
+                // pehchan par hai, sirf aam shabdon
+                // par nahi.
+                val retryable = attempt <= 2 &&
+                    !hasDeterministic4xx(message) &&
+                    (listOf(
                     "network galti", "stream beech me kat",
                     "jawab nahi de raha",
                     "http 408", "http 500", "http 502",
                     "http 503", "http 504", "http 529",
                     "deadline_exceeded", "internal_error"
                 ).any { it in message } ||
-                    // Aam shabd pakke 4xx par retry nahi
-                    // banayenge (hasDeterministic4xx).
-                    (!hasDeterministic4xx(message) &&
-                        listOf(
-                            "overloaded", "unavailable",
-                            "internal error"
-                        ).any { it in message }) || listOf(
+                    listOf(
+                        "overloaded", "unavailable",
+                        "internal error"
+                    ).any { it in message } || listOf(
                     "408", "500", "502", "503", "504", "529"
                 ).any { hasErrorTag(message, it) })
                 if (!retryable) throw error
@@ -490,7 +495,12 @@ fun hasDeterministic4xx(lowerMessage: String): Boolean {
  * turant switch nahi hota, switch retry ke baad hi.
  */
 fun isTransientRouteProblem(lowerMessage: String): Boolean =
-    listOf(
+    // Pakka mana wala 4xx ho toh body ke koi bhi
+    // nishan ("http 503", "internal_error",
+    // "[503]" aadi) raasta nahi badlwayenge — jaal
+    // poori pehchan par hai.
+    !hasDeterministic4xx(lowerMessage) &&
+    (listOf(
         // Khaali jawab exception bankar aaye toh bhi
         // dusra dimag ilaaj hai (§371): pehle khaali
         // result par hi switch hota tha, HTTP 200 par
@@ -507,15 +517,12 @@ fun isTransientRouteProblem(lowerMessage: String): Boolean =
         "overloaded_error", "deadline_exceeded",
         "internal_error"
     ).any { it in lowerMessage } ||
-        // Aam shabd sirf tab, jab asal code pakka
-        // mana wala 4xx na ho (hasDeterministic4xx).
-        (!hasDeterministic4xx(lowerMessage) &&
-            listOf(
-                "overloaded", "unavailable",
-                "internal error"
-            ).any { it in lowerMessage }) ||
+        listOf(
+            "overloaded", "unavailable",
+            "internal error"
+        ).any { it in lowerMessage } ||
         listOf("408", "500", "502", "503", "504", "529")
-            .any { hasErrorTag(lowerMessage, it) }
+            .any { hasErrorTag(lowerMessage, it) })
 
 private val KEY_PROBLEM_MARKERS = listOf(
     "http 401", "http 403", "http 429", "http 402",

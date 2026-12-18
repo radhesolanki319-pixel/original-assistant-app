@@ -1500,7 +1500,16 @@ class BackupCreateTool(private val context: Context) : Tool {
                             // backup me nahi jayegi, warna
                             // restore par aadhi file asal
                             // lagti thi.
+                            // exports bhi staging se bahar:
+                            // wahan padi purani chat-export
+                            // zip me ghus jati thi aur enrich
+                            // use "chat pehle se hai" maan kar
+                            // taazi chat jodta hi nahi tha —
+                            // backup me purani chat reh jati
+                            // thi. Taazi export enrich khud
+                            // jodta hai.
                             if (rel.startsWith("workspace/backups/") ||
+                                rel.startsWith("workspace/exports/") ||
                                 canonical.name.endsWith(".tmp") ||
                                 canonical.name.endsWith(".part")
                             ) {
