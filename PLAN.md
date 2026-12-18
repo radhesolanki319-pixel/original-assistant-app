@@ -18439,3 +18439,51 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi. 'Sab
 chalta hai' proof se pehle nahi.
+
+## §366 Bina-offer tool rok, MCP/plugin jawab bandhi, clear paint jaal (2026-12-18 dopahar, 14:33 run)
+
+Pichle run ka aadha kaam jaanch kar pura kiya
+(design/boli/persona achhuta):
+
+- **Bina-offer tool nahi chalega:** main loop me
+  execution ab sirf usi round me diye gaye tool
+  chalata hai — 128-seema ke paar wala ya
+  bina-tool retry round me naam jaan kar bulaya
+  tool (bina-anumati wala bhi) ab imaandar wajah
+  ke saath rukta hai. Pehle execution poori
+  registry me dhoondhta tha.
+- **Subagent wahi jaal:** 128-seema specs par
+  nahi, tool suchi par hi lagti hai — jo offer
+  nahi hua woh execution me milega bhi nahi.
+- **MCP/plugin asal jawab bandhi me:** suchi/
+  varnan pehle se bandhi me the, par call ka
+  asal natija kachcha model ko jata tha — bahari
+  server nakli bandhi-ant + hidayat ghusa kar
+  agla tool ghuma sakta tha. Ab natija nishan
+  saaf karke MCP-DATA / PLUGIN-DATA bandhi me;
+  galti-prefix bandhi ke bahar rehta hai.
+- **Clear-chat paint jaal:** clear peedhi
+  (generation) jud gayi — history/sync paint
+  padhi kataarein tabhi paint karta hai jab
+  beech me clear shuru na hua ho aur clear
+  chal bhi na raha ho; warna mite row screen
+  par wapas aa jate the (DB khaali, screen
+  bhari) aur nishan bhi galat aage badhta tha.
+  Sync baad me asal haalat laata hai.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+sirf purani deprecation warnings. git diff
+--check saaf, saaf key grep 0 hits. Local
+commit, push/APK nahi — §337–§366 agle
+ek-saath build me jayenge, v187 proof pehle.
+Bache jaal: web_fetch/web_search saamne bina
+dabba (UX faisla user ka), FLAG_SECURE/recents
+thumbnail (user faisla), tala lagne par clear
+ka late natija dropped token par ignore.
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen
+proof, Jenna brain key/Google login, nayi
+chaabi. 'Sab chalta hai' proof se pehle nahi.

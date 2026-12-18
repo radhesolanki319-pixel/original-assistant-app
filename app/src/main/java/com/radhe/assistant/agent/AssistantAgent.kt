@@ -1258,6 +1258,14 @@ class AssistantAgent(
                 MAX_TOOL_ROUND_CHARS /
                     result.toolCalls.size.coerceAtLeast(1)
             )
+            // Jo tool is round me model ko diye hi nahi
+            // gaye (128-seema ke paar wale, ya bina-tool
+            // retry round), woh naam jaan kar bhi nahi
+            // chalenge — pehle execution poori registry
+            // me dhoondhta tha, bina-anumati wala tool
+            // bina offer hue chal sakta tha.
+            val offeredToolNames =
+                roundToolSpecs.map { it.name }.toSet()
             for (toolCall in result.toolCalls) {
                 // Kharab JSON args wali maang chalti nahi aur
                 // anumati bhi nahi maangti — model ko wajah
@@ -1267,6 +1275,16 @@ class AssistantAgent(
                 }
                 val metaCount = metaToolCounts[toolCall.name] ?: 0
                 val toolResult = if (toolCall.argumentsValid &&
+                    toolCall.name !in offeredToolNames
+                ) {
+                    onStatus("ruk, dekh rahi hu…")
+                    "Tool '" + BoundedRead.takeSafe(
+                        PromptFence.strip(toolCall.name), 80
+                    ) + "' is round me uplabdh nahi hai — " +
+                        "nahi chalaya. Jo auzaar diye gaye " +
+                        "hain unhi se kaam karo, ya bina " +
+                        "auzaar ke jawab do."
+                } else if (toolCall.argumentsValid &&
                     toolCall.name in META_TOOLS &&
                     metaCount >= MAX_META_TOOL_PER_TURN
                 ) {

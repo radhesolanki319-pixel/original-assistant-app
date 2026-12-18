@@ -137,12 +137,18 @@ class DelegateTaskTool(
         snap: ProviderSnapshot
     ): String {
         val context = ToolArgs.string(args, "context").trim()
+        // 128-seema yahi lagegi: jo offer nahi hua woh
+        // chalega bhi nahi (main loop wala hi jaal —
+        // pehle specs kate hue the, execution poori
+        // suchi me dhoondhta tha).
         val tools = try {
-            toolsProvider().filter { it.name !in SUBAGENT_BANNED }
+            toolsProvider()
+                .filter { it.name !in SUBAGENT_BANNED }
+                .take(128)
         } catch (ignored: Throwable) {
             emptyList()
         }
-        val toolSpecs = tools.take(128).map {
+        val toolSpecs = tools.map {
             ToolSpec(it.name, it.description, it.parametersJson)
         }
         val messages = mutableListOf(

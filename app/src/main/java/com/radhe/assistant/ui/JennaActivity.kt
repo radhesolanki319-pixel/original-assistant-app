@@ -163,6 +163,11 @@ class JennaActivity : Activity() {
     // Khuli chat me peeche se aaye naye bulbule: is
     // pehchan ke baad wale message hi paint honge.
     @Volatile private var lastPaintedMessageId = 0L
+    // Clear-chat peedhi: history/sync paint padhi hui
+    // kataarein tabhi paint karega jab beech me clear
+    // shuru na hua ho — warna mite row screen par
+    // wapas aa jate the (DB khaali, screen bhari).
+    private val clearGeneration = AtomicLong(0)
     @Volatile private var chatSyncInFlight = false
     @Volatile private var pageReady = false
     // Purani baatcheet + crash note is page par ek hi baar.
@@ -692,6 +697,8 @@ class JennaActivity : Activity() {
             return
         }
         val pageAtStart = pageGeneration.get()
+        val clearGenAtStart = clearGeneration.get()
+        val clearInFlightAtStart = clearChatInFlight
         // Taaza page (renderer mara tha) aur pehchan wahi
         // jo marne par thi: DOM me apna bulbula hai hi
         // nahi, isliye history chalte turn ke beech bhi
@@ -850,7 +857,17 @@ class JennaActivity : Activity() {
                     array
                     }
                     val maxRowId = rows.maxOf { it.id }
-                    if (array.length() == 0) {
+                    // Beech me clear shuru hua ho (ya shuru
+                    // me hi chal raha tha) toh padhi kataar
+                    // mite chat ki ho sakti hai — paint
+                    // bhi nahi, nishan bhi nahi badhega.
+                    // Sync baad me asal haalat layega.
+                    val clearStale = clearInFlightAtStart ||
+                        clearGenAtStart != clearGeneration.get() ||
+                        clearChatInFlight
+                    if (clearStale) {
+                        // kuch paint nahi hoga
+                    } else if (array.length() == 0) {
                         // Paint karne layak kataar hi nahi
                         // thi — nishan aage badh sakta hai.
                         lastPaintedMessageId = maxOf(
@@ -870,6 +887,9 @@ class JennaActivity : Activity() {
                                 // page ki history khud aayegi.
                                 if (pageAtStart ==
                                     pageGeneration.get() &&
+                                    clearGenAtStart ==
+                                    clearGeneration.get() &&
+                                    !clearChatInFlight &&
                                     !AppLock.isLocked(
                                         this@JennaActivity
                                     )
@@ -893,7 +913,10 @@ class JennaActivity : Activity() {
                                     ) { result ->
                                         if (result == "\"1\"" &&
                                             pageAtStart ==
-                                            pageGeneration.get()
+                                            pageGeneration.get() &&
+                                            clearGenAtStart ==
+                                            clearGeneration.get() &&
+                                            !clearChatInFlight
                                         ) {
                                             lastPaintedMessageId =
                                                 maxOf(
@@ -1974,6 +1997,8 @@ class JennaActivity : Activity() {
             chatSyncInFlight = true
         }
         val pageAtStart = pageGeneration.get()
+        val clearGenAtStart = clearGeneration.get()
+        val clearInFlightAtStart = clearChatInFlight
         scope.launch {
             var retryAfterTurn = false
             try {
@@ -1990,6 +2015,9 @@ class JennaActivity : Activity() {
                 }.orEmpty()
                 if (rows.isEmpty() ||
                     pageAtStart != pageGeneration.get() ||
+                    clearInFlightAtStart ||
+                    clearGenAtStart != clearGeneration.get() ||
+                    clearChatInFlight ||
                     !pageReady || AppLock.isLocked(
                         this@JennaActivity
                     )
@@ -2075,6 +2103,9 @@ class JennaActivity : Activity() {
                         // wahi kataarein layegi, aur nishan
                         // ack bina aage nahi badhega.
                         if (pageAtStart != pageGeneration.get() ||
+                            clearGenAtStart !=
+                            clearGeneration.get() ||
+                            clearChatInFlight ||
                             !pageReady ||
                             AppLock.isLocked(
                                 this@JennaActivity
@@ -2095,6 +2126,9 @@ class JennaActivity : Activity() {
                             if (result == "\"1\"" &&
                                 pageAtStart ==
                                 pageGeneration.get() &&
+                                clearGenAtStart ==
+                                clearGeneration.get() &&
+                                !clearChatInFlight &&
                                 !AppLock.isLocked(
                                     this@JennaActivity
                                 )
@@ -2970,6 +3004,7 @@ class JennaActivity : Activity() {
                     return false
                 }
                 clearChatInFlight = true
+                clearGeneration.incrementAndGet()
                 turnGeneration.incrementAndGet()
                 snapRendererDiedGeneration =
                     rendererDiedTurnGeneration
