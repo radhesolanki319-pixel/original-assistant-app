@@ -1421,12 +1421,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 lines.add(
                     "Samay wale kaam: ${jobs.size} — yeh khud " +
                         "samay par chalenge:\n" +
-                        jobs.take(5).joinToString("\n") { "- $it" } +
-                        if (jobs.size > 5) {
-                            "\n- …aur ${jobs.size - 5}"
-                        } else {
-                            ""
-                        }
+                        jobs.joinToString("\n") { "- $it" }
                 )
             }
         }
@@ -1521,14 +1516,27 @@ class BackupRestoreTool(private val context: Context) : Tool {
         (0 until minOf(array.length(), 50)).mapNotNull { i ->
             val job = array.optJSONObject(i) ?: return@mapNotNull null
             val title = job.optString("title").trim()
-                .ifBlank { job.optString("prompt").trim().take(60) }
+            val prompt = job.optString("prompt").trim()
             val state = if (job.optBoolean("enabled", true)) {
                 "chalu"
             } else {
                 "band"
             }
-            (title.ifBlank { "(bina naam)" } + " [$state]")
-                .take(120)
+            // Sirf title dikhana andhi anumati thi: chalu
+            // kaam ka asal prompt dabbe me lazmi hai
+            // (cron_create wala hi niyam), warna restore
+            // ke turant baad bina dekha prompt chal padta.
+            (title.ifBlank { "(bina naam)" } + " [$state]" +
+                if (prompt.isNotBlank()) {
+                    "\n  kaam: " + prompt.take(400) +
+                        if (prompt.length > 400) {
+                            "… (kul ${prompt.length} akshar)"
+                        } else {
+                            ""
+                        }
+                } else {
+                    ""
+                })
         }
     } catch (ignored: Throwable) {
         listOf("(samay wale kaam padh nahi paye)")

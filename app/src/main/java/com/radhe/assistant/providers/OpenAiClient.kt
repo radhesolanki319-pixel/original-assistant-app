@@ -539,6 +539,7 @@ class OpenAiClient : ModelClient {
                         if (piece.isNotEmpty()) {
                             stallGuard.progressed()
                             text.append(piece)
+                            lastMessageText = text.toString()
                             onDelta(piece)
                         }
                     }
@@ -554,6 +555,11 @@ class OpenAiClient : ModelClient {
                 if (piece.isNotEmpty()) {
                     stallGuard.progressed()
                     text.append(piece)
+                    // Kuch server tukdo ke baad aakhri chunk
+                    // me poora message bhej dete hain — jama
+                    // text yaad na ho toh poora jawab dohra
+                    // jud jata tha ("HelloHello").
+                    lastMessageText = text.toString()
                     onDelta(piece)
                 }
             }
@@ -563,6 +569,7 @@ class OpenAiClient : ModelClient {
                     if (piece.isNotEmpty()) {
                         stallGuard.progressed()
                         text.append(piece)
+                        lastMessageText = text.toString()
                         onDelta(piece)
                     }
                 }

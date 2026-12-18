@@ -18679,3 +18679,56 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi. 'Sab
 chalta hai' proof se pehle nahi.
+
+## §370 Yaad-zeher, dohra jawab, restore anumati, relay evict (2026-12-18 shaam, 17:03 run)
+
+Do-agent audit (providers/agent + gateway/tools;
+design/boli/persona achhuta) ke 6 pakke jaal band:
+
+- **Pakki yaad peeche se band:** memory_save aur
+  learning_add ab backgroundAllowed=false — cron/
+  gateway turn me web/file ka ajnabi text model ko
+  ghuma kar jhoothi "pakki baat"/seekh nahi rakhwa
+  sakta (subagent wala hi niyam). Saamne waisa hi.
+- **Dohra jawab band (OpenAI-compat):** tukdo ke
+  baad aakhri chunk me poora message aaye toh
+  jama text se milan hota hai — pehle poora jawab
+  dobara jud kar stream + history dono me jata tha.
+- **Na-chala tool "shuru hua" nahi:** attemptedTools
+  ab sirf asal chalane par judta hai (main +
+  subagent) — offer-na-hua/seema-roka/mana wala
+  kaam history note me nahi jayega.
+- **Door outcome_unknown:** /muse/message ke kata/
+  timeout aur screen timeout par outcome_unknown:
+  true (music/open-app wala niyam); kata wale text
+  se "phir bhejo" hata — retry dohra kaam karega.
+- **Relay evict jaal:** waiting/queue wala kamra
+  evict nahi hota — poll-gap me chalti maang par
+  jhootha 503 + retry par dohra side-effect band.
+  (Relay deploy agle build ke saath; abhi local.)
+- **Restore anumati imaandar:** backup dabbe me
+  har cron kaam ka asal prompt (400 akshar tak,
+  kul ginati ke saath) aur poori suchi — pehle
+  sirf pehle 5 ke title dikhte the, chalu prompt
+  bina dekhe restore ke turant baad chal padta.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1274 class, sirf purani warnings. node --check
+relay/server.js pass, git diff --check saaf, saaf
+key grep 0 hits. Local commit, push/APK nahi —
+§337–§370 agle ek-saath build me jayenge, v187
+proof pehle.
+Bache jaal: backup content-secret scan (naam-
+jaanch hi hai abhi), web_fetch/web_search peeche
+exfil raasta (cron research se takraav — UX
+faisla user ka), pairing code expiry, khaali-
+jawab exception par teen-dimag switch, bina-tool
+round ke baad tool wapas, model-404 par backup
+key ki bekaar koshish, FLAG_SECURE (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi. 'Sab
+chalta hai' proof se pehle nahi.

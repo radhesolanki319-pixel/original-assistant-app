@@ -996,7 +996,12 @@ object MuseDoorServer {
                             action, service.globalAction(name, expectedPackage)
                         )
                     }
-                } ?: JSONObject().put("ok", false).put(
+                } ?: JSONObject().put("ok", false)
+                    // Tap/type dispatch hokar jawab atka ho
+                    // sakta hai — retry par wahi kaam dohra
+                    // hoga, isliye haal anjaan saaf bolo
+                    // (music/open-app wala hi niyam).
+                    .put("outcome_unknown", true).put(
                     "error",
                     "Screen ka jawab samay par nahi aaya."
                 )
@@ -1358,6 +1363,10 @@ object MuseDoorServer {
         }
         return if (answer == null) {
             JSONObject().put("ok", false)
+                // Turn ke andar tool ke side-effect ho
+                // chuke ho sakte hain — retry dohra kaam
+                // karega, haal anjaan saaf bolo.
+                .put("outcome_unknown", true)
                 .put(
                     "error",
                     when {
@@ -1367,8 +1376,10 @@ object MuseDoorServer {
                                 "beech me rok diya."
                         kata ->
                             "Chat chal rahi thi, isliye " +
-                                "yeh kaam kata — thodi der " +
-                                "baad phir bhejo."
+                                "yeh kaam kata. Beech me " +
+                                "kuch kaam ho chuka ho " +
+                                "sakta hai — bina jaanche " +
+                                "phir mat bhejo."
                         else ->
                         "Jenna ka jawab samay par nahi aaya."
                     }

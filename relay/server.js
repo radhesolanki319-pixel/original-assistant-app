@@ -83,7 +83,14 @@ const rooms = new Map();
 function evictRoom() {
   let victim = null;
   for (const room of rooms.values()) {
-    if (room.poller || room.pending > 0) continue;
+    // Waiting/queue wala kamra bhi nahi hat-ta: Jenna
+    // poll-gap me ho aur Muse ki maang chal rahi ho toh
+    // eviction jhootha 503 deta tha jabki kaam phone par
+    // ho chuka tha — retry par wahi kaam dohra.
+    if (room.poller || room.pending > 0 ||
+        room.waiting.size > 0 || room.queue.length > 0) {
+      continue;
+    }
     if (!victim || room.lastTouch < victim.lastTouch) {
       victim = room;
     }

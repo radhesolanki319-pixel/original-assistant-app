@@ -429,6 +429,10 @@ private fun describe(item: Learning): String =
 
 class LearningAddTool(private val context: Context) : Tool {
     override val name = "learning_add"
+    // Seekh bhi pakki likhai hai — peeche wale turn se
+    // ajnabi text zeher nahi bhar sakta (memory_save wala
+    // hi jaal). Saamne waisa hi chalta hai.
+    override val backgroundAllowed = false
     override val description =
         "Ek pakki seekh learning graph me rakho — koi tareeka jo kaam " +
             "aaya, galti jo dobara nahi karni, user ki pasand ka sabak. " +

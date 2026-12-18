@@ -1270,9 +1270,6 @@ class AssistantAgent(
                 // Kharab JSON args wali maang chalti nahi aur
                 // anumati bhi nahi maangti — model ko wajah
                 // milti hai, woh sahi JSON se dobara bulata hai.
-                if (toolCall.argumentsValid) {
-                    attemptedTools.add(toolCall.name)
-                }
                 val metaCount = metaToolCounts[toolCall.name] ?: 0
                 val toolResult = if (toolCall.argumentsValid &&
                     toolCall.name !in offeredToolNames
@@ -1316,6 +1313,11 @@ class AssistantAgent(
                         metaToolCounts[toolCall.name] =
                             metaCount + 1
                     }
+                    // Naam sirf asal chalane par: offer-na-
+                    // hua/seema-roka/user-mana wala kaam
+                    // "shuru hua" bankar history me jata tha
+                    // aur model use dohrane se hichakta tha.
+                    attemptedTools.add(toolCall.name)
                     runToolQuietly(
                         toolCall.name, toolCall.argumentsJson,
                         onStatus, perResultCap

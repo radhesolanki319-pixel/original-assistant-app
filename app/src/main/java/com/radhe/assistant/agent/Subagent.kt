@@ -289,9 +289,6 @@ class DelegateTaskTool(
                     result.toolCalls.size.coerceAtLeast(1)
             )
             for (call in result.toolCalls) {
-                if (call.argumentsValid) {
-                    attemptedTools.add(call.name)
-                }
                 messages.add(
                     ChatMessage(
                         role = "tool",
@@ -322,6 +319,7 @@ class DelegateTaskTool(
                                 invalid
                             }
                         } else {
+                            attemptedTools.add(call.name)
                             runTool(
                                 tools, call.name,
                                 call.argumentsJson, perResultCap
