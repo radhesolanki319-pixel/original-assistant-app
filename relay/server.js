@@ -500,6 +500,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/healthz") {
       return sendJson(res, 200, { ok: true });
     }
+    if (url.pathname === "/termux/status") {
+      const auth = String(req.headers.authorization || "");
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      if (token.length < 32) return sendJson(res, 401, { ok: false });
+      const room = termuxRoom(token);
+      return sendJson(res, 200, { ok: true,
+        idle: room ? room.idle.length : 0,
+        waiting: room ? room.waiting.length : 0 });
+    }
     if (req.method === "POST" && url.pathname === "/door/poll") {
       return await handlePoll(req, res);
     }
@@ -616,6 +625,23 @@ server.on("upgrade", (req, socket, head) => {
       if (w) { clearTimeout(w.timer); w.send101(); pair(socket, w.socket); }
       else {
         room.idle.push(socket);
+        socket._pongAt = Date.now();
+        const onPong = (chunk) => {
+          // pong frame chhota hota hai; koi bhi data = zinda
+          socket._pongAt = Date.now();
+        };
+        socket.on("data", onPong);
+        socket._pingTimer = setInterval(() => {
+          if (Date.now() - socket._pongAt > 45000) {
+            clearInterval(socket._pingTimer); socket.destroy(); return;
+          }
+          try { socket.write(wsFrame(Buffer.alloc(0), 9)); }
+          catch (e) { socket.destroy(); }
+        }, 15000);
+        socket._clearIdle = () => {
+          clearInterval(socket._pingTimer);
+          socket.removeListener("data", onPong);
+        };
         const drop = () => {
           const i = room.idle.indexOf(socket);
           if (i >= 0) room.idle.splice(i, 1);
@@ -624,7 +650,13 @@ server.on("upgrade", (req, socket, head) => {
         socket.on("close", drop); socket.on("error", drop);
       }
     } else {
-      const idle = room.idle.shift();
+      let idle = null;
+      while (room.idle.length) {
+        const c = room.idle.shift();
+        if (c._clearIdle) c._clearIdle();
+        if (!c.destroyed && Date.now() - (c._pongAt || 0) < 45000) { idle = c; break; }
+        c.destroy();
+      }
       if (idle) { send101(); pair(socket, idle); }
       else {
         const entry = { socket, send101, timer: null };
