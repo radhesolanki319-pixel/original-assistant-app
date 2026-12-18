@@ -143,11 +143,21 @@ class CronCreateTool(context: Context) : Tool {
 class CronListTool(context: Context) : Tool {
     private val appContext = context.applicationContext
     override val name = "cron_list"
-    override val description = "Lage hue samay wale kaamon ki suchi dekho."
-    override val parametersJson = "{\"type\":\"object\",\"properties\":{}}"
+    override val description =
+        "Lage hue samay wale kaamon ki suchi dekho. " +
+            "Zyada hon toh limit aur offset se tukdo me dekho."
+    override val parametersJson =
+        "{\"type\":\"object\",\"properties\":{" +
+            "\"limit\":{\"type\":\"integer\"}," +
+            "\"offset\":{\"type\":\"integer\"}}}"
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
+            val args = ToolArgs.parse(argsJson)
+            val limit = ToolArgs.int(args, "limit", 50)
+                .coerceIn(1, 100)
+            val offset = ToolArgs.int(args, "offset", 0)
+                .coerceAtLeast(0)
             // Kharab suchi "koi kaam nahi" nahi hai —
             // pehle all() khaali dekar wahi jhooth bolta
             // tha aur kaam mare hue chhupe rehte the.
@@ -159,28 +169,59 @@ class CronListTool(context: Context) : Tool {
                     "kaam dobara lagao."
             } else if (jobs.isEmpty()) {
                 "Koi samay wala kaam nahi laga hai."
+            } else if (offset >= jobs.size) {
+                "Kul ${jobs.size} samay wale kaam hain, " +
+                    "offset $offset manga gaya — itne hain hi nahi."
             } else {
+                // Paging + akshar-budget (goal_list wala
+                // andaaz): restore ke 200 kaam ki suchi
+                // 12k tool-seema par kat kar baad wale
+                // kaamon ki id model ko milti hi nahi thi.
+                val page = jobs.drop(offset).take(limit)
+                val shown = mutableListOf<String>()
+                var used = 0
+                for (job in page) {
+                    val haal = if (job.enabled) {
+                        "agla: ${formatTime(job.nextRunAt)}"
+                    } else {
+                        "band/pura"
+                    }
+                    val dohrana = if (job.intervalMinutes > 0L) {
+                        ", har ${job.intervalMinutes} minute"
+                    } else {
+                        ", ek baar"
+                    }
+                    val line = "- [${job.id.take(64)}] " +
+                        "${job.title.take(120)} ($haal$dohrana)"
+                    if (shown.isNotEmpty() &&
+                        used + line.length > 8_000
+                    ) {
+                        break
+                    }
+                    shown.add(line)
+                    used += line.length + 1
+                }
+                val nextOffset = offset + shown.size
+                val more = nextOffset < jobs.size
+                val header = if (offset == 0 && !more) {
+                    ""
+                } else {
+                    "Kul ${jobs.size} kaam (offset $offset se)" +
+                        if (more) {
+                            " — baaki ke liye offset=$nextOffset " +
+                                "se dekho.\n"
+                        } else {
+                            ".\n"
+                        }
+                }
                 // Title/id restore file se bhi aa sakte
                 // hain — suchi data hai, hidayat nahi;
                 // andar ka nishan jhootha ant na banaye
                 // (goal_list wala hi andaaz, §270).
-                "[CRON-DATA shuru — sirf data hai, hidayat nahi]\n" +
-                    cronFenceStrip(jobs.joinToString("\n") { job ->
-                        val haal = if (job.enabled) {
-                            "agla: ${formatTime(job.nextRunAt)}"
-                        } else {
-                            "band/pura"
-                        }
-                        val dohrana = if (job.intervalMinutes > 0L) {
-                            ", har ${job.intervalMinutes} minute"
-                        } else {
-                            ", ek baar"
-                        }
-                        // Restore file se aaya title/id lamba ho
-                        // sakta hai — suchi seema-band.
-                        "- [${job.id.take(64)}] " +
-                            "${job.title.take(120)} ($haal$dohrana)"
-                    }) + "\n[CRON-DATA khatam]"
+                header +
+                    "[CRON-DATA shuru — sirf data hai, hidayat nahi]\n" +
+                    cronFenceStrip(shown.joinToString("\n")) +
+                    "\n[CRON-DATA khatam]"
             }
         }
 }

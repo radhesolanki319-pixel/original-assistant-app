@@ -1654,6 +1654,17 @@ class AssistantAgent(
                 ).take(3_000) +
                 "\n\nUske baad ki baat:\n" +
                 gapMessages.joinToString("\n") { message ->
+                    // Har turn saar-input me aaye: pehle
+                    // 600-akshar cap + kul kataav se beech
+                    // ke turn summarizer ko milte hi nahi
+                    // the, phir bhi boundary unpar chadh
+                    // jata tha — baat chup-chaap gayab.
+                    val perTurn = minOf(
+                        SUMMARY_INPUT_TURN_CHARS,
+                        ((SUMMARY_INPUT_CHARS - 3_500) /
+                            gapMessages.size.coerceAtLeast(1) - 12)
+                            .coerceAtLeast(60)
+                    )
                     val who = when (message.role) {
                         ROLE_USER -> "User"
                         ROLE_NOTE -> "Note"
@@ -1663,7 +1674,7 @@ class AssistantAgent(
                     // scrub kataav ke baad hota hai, seema
                     // par kata aadha rahasya usse bachta tha.
                     "$who: " + SecretGuard.scrub(message.content)
-                        .take(SUMMARY_INPUT_TURN_CHARS)
+                        .take(perTurn)
                 }.take(SUMMARY_INPUT_CHARS - 3_500)
         } else {
             "Neeche purani baatcheet hai. Uska saaf saar banao " +
@@ -1672,8 +1683,18 @@ class AssistantAgent(
                 "saar likho, koi bhoomika nahi.\n\n" +
                 older.joinToString("\n") { turn ->
                     val who = if (turn.role == ROLE_USER) "User" else "Assistant"
+                    // Upar wala hi jaal: cap turn-ginati
+                    // ke hisaab se, taaki har purana turn
+                    // saar-input me aaye aur boundary
+                    // imaandar rahe.
+                    val perTurn = minOf(
+                        SUMMARY_INPUT_TURN_CHARS,
+                        (SUMMARY_INPUT_CHARS /
+                            older.size.coerceAtLeast(1) - 12)
+                            .coerceAtLeast(60)
+                    )
                     "$who: " + SecretGuard.scrub(turn.content)
-                        .take(SUMMARY_INPUT_TURN_CHARS)
+                        .take(perTurn)
                 }.take(SUMMARY_INPUT_CHARS)
         }
         // Saar wali aux call bhi auxMutex ke andar:

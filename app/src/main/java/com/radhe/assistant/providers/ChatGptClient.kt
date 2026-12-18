@@ -112,14 +112,26 @@ class ChatGptClient(
         // jawab me wahi saaf naam aayega, use asal
         // naam par wapas lao taaki agent tool pehchane.
         val toolNames = linkedMapOf<String, String>()
+        val cleanNames = linkedMapOf<String, String>()
         for (tool in tools) {
-            val clean = cleanToolName(tool.name)
-            if (clean !in toolNames) {
-                toolNames[clean] = tool.name
+            if (tool.name in cleanNames) continue
+            // Saaf-naam takraav (a.b / a_b, ya 80-akshar
+            // prefix ek jaise) par dusra tool chup-chaap
+            // gayab ho jata tha — suffix jodkar dono
+            // offer karo, naksha usi se banta hai.
+            var clean = cleanToolName(tool.name)
+            var suffix = 2
+            while (clean in toolNames) {
+                val tail = "_$suffix"
+                clean = cleanToolName(tool.name)
+                    .take(80 - tail.length) + tail
+                suffix++
             }
+            toolNames[clean] = tool.name
+            cleanNames[tool.name] = clean
         }
         val body = buildRequestBody(
-            cleanModel, messages, tools, toolNames
+            cleanModel, messages, tools, toolNames, cleanNames
         )
         // Stream par 401 aaye (access token beech me mar
         // gaya ho) toh forceRefresh karke EK baar phir
@@ -994,7 +1006,8 @@ class ChatGptClient(
         model: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
-        toolNames: Map<String, String>
+        toolNames: Map<String, String>,
+        cleanNames: Map<String, String>
     ): String {
         val systemText = messages
             .filter { it.role == "system" }
@@ -1013,7 +1026,7 @@ class ChatGptClient(
             }
             putJsonArray("input") {
                 for (message in messages) {
-                    for (item in serializeMessage(message)) {
+                    for (item in serializeMessage(message, cleanNames)) {
                         add(item)
                     }
                 }
@@ -1031,8 +1044,8 @@ class ChatGptClient(
                         putJsonArray("tools") {
                             val sent = mutableSetOf<String>()
                             for (tool in tools) {
-                                val clean =
-                                    cleanToolName(tool.name)
+                                val clean = cleanNames[tool.name]
+                                    ?: cleanToolName(tool.name)
                                 if (toolNames[clean] !=
                                     tool.name ||
                                     !sent.add(clean)
@@ -1071,7 +1084,8 @@ class ChatGptClient(
      * wahi aakar server wapas maangta hai.
      */
     private fun serializeMessage(
-        message: ChatMessage
+        message: ChatMessage,
+        cleanNames: Map<String, String>
     ): List<JsonObject> = when (message.role) {
         "system" -> emptyList()
         "tool" -> buildList {
@@ -1127,7 +1141,11 @@ class ChatGptClient(
                 add(buildJsonObject {
                     put("type", "function_call")
                     put("call_id", toolCall.id)
-                    put("name", cleanToolName(toolCall.name))
+                    put(
+                        "name",
+                        cleanNames[toolCall.name]
+                            ?: cleanToolName(toolCall.name)
+                    )
                     put(
                         "arguments",
                         toolCall.argumentsJson.ifBlank { "{}" }

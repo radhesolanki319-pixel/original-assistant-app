@@ -18622,3 +18622,60 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi. 'Sab
 chalta hai' proof se pehle nahi.
+
+## §369 Saar/cron/subagent imaandari, ChatGPT tool-naam takraav (2026-12-18 dopahar, 16:33 run)
+
+Pichle run ka aadha kaam jaanch kar pura kiya
+(design/boli/persona achhuta); cron_list ke
+parametersJson me bandish (}) kam thi, woh bhi
+theek ki — warna tool schema hi toota jata:
+
+- **Saar-input me har turn:** Tier-2 saar ka
+  per-turn cap ab turn-ginati ke hisaab se
+  bant-ta hai — pehle 600-akshar cap + kul
+  kataav se beech ke turn summarizer ko milte
+  hi nahi the, phir bhi boundary unpar chadh
+  jata tha aur baat chup-chaap gayab ho jati
+  thi. Bahut zyada turn hon toh 60-akshar
+  floor par aakhir ka hissa ab bhi kat sakta
+  hai (imaandar seema).
+- **Tier-1 saar taaza pehle:** seema ab
+  taaza-older turnon se bharti hai, prastuti
+  kram purana hi — pehle sabse purani linein
+  jagah kha jati thi, kaam ke taaza turn kat
+  jate the.
+- **Cron restore seema:** reconcile ab
+  scheduleAll wali MAX_JOBS (50) seema maanta
+  hai — restore file ke 200 enabled kaam
+  seema bypass karke chal nahi padenge, baaki
+  ke alarm kat jayenge.
+- **cron_list paging:** limit/offset +
+  akshar-budget — 200 kaamon ki suchi 12k
+  tool-seema par kat kar baad wale kaamon ki
+  id model ko milti hi nahi thi.
+- **Subagent timeout imaandari:** timeout/fail
+  par shuru hue toolon ke naam natije me —
+  main model ho chuka kaam dohra nahi chalega.
+- **ChatGPT tool-naam takraav:** saaf-naam
+  takrane (a.b / a_b, 80-akshar prefix) par
+  dusra tool chup-chaap gayab ho jata tha —
+  ab suffix jodkar dono offer hote hain, aur
+  purani baatcheet ke function_call me bhi
+  wahi saaf naam jata hai.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 795 class is
+invocation me, sirf purani deprecation warnings.
+git diff --check saaf, saaf key grep 0 hits. Local
+commit, push/APK nahi — §337–§369 agle ek-saath
+build me jayenge, v187 proof pehle.
+Bache jaal: web_fetch/web_search saamne bina dabba
+(UX faisla user ka), FLAG_SECURE/recents thumbnail
+(user faisla), Downloads mirror rename residual +
+phone proof.
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi. 'Sab
+chalta hai' proof se pehle nahi.

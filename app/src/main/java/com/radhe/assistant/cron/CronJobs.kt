@@ -937,9 +937,25 @@ object CronScheduler {
             }
             val store = CronStore(context)
             var allOk = true
+            // MAX_JOBS seema restore raaste par bhi:
+            // pehle reconcile har enabled kaam schedule
+            // kar deta tha — restore file ke 200 kaam
+            // scheduleAll ki 50-seema bypass karke chal
+            // padte the. scheduleAll wala hi kram:
+            // suchi ke pehle MAX_JOBS enabled hi lagenge,
+            // baaki ke alarm kat jayenge.
+            val allowedIds = store.allOrNull()
+                ?.filter { it.enabled }
+                ?.take(MAX_JOBS)
+                ?.map { it.id }
+                ?.toSet()
             for (id in (previousIds + restoredIds).distinct()) {
                 val current = store.find(id)
-                if (current != null && current.enabled) {
+                if (current != null && current.enabled &&
+                    allowedIds != null && id !in allowedIds
+                ) {
+                    if (!active(id)) cancel(context, id)
+                } else if (current != null && current.enabled) {
                     val policy = if (active(id)) {
                         ExistingWorkPolicy.APPEND_OR_REPLACE
                     } else {

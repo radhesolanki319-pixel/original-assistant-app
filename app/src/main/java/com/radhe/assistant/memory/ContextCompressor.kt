@@ -100,22 +100,25 @@ object ContextCompressor {
                 "nahi; poori baat yaad-db me hai, zaroorat pade " +
                 "toh memory_search se khojo):"
         )
-        for (turn in older) {
-            // Saar bhar gaya ho toh bache turns ki line
-            // banana hi bekaar hai (sabse chhoti entry
-            // bhi 10 akshar ki hai) — pehle har bache
-            // turn par poori safai chalti thi.
-            if (MAX_SUMMARY_CHARS - summary.length < 10) break
+        // Taaza-older turn pehle rakho: pehle seema
+        // sabse purani lineon se bhar jati thi aur
+        // zyada kaam ke taaza-older turn kat jate the.
+        // Bharai peeche se, prastuti kram purana hi.
+        val entries = mutableListOf<String>()
+        var used = summary.length
+        for (turn in older.asReversed()) {
+            if (MAX_SUMMARY_CHARS - used < 10) break
             val who = if (turn.role == "user") "User" else "Assistant"
             val line = PromptFence.strip(turn.content)
                 .replace(Regex("\\s+"), " ")
                 .trim().let { BoundedRead.takeSafe(it, SUMMARY_LINE_CHARS) }
             if (line.isBlank()) continue
-            // Seema asal me bandho — pehle jaanch append se
-            // pehle hoti thi, isliye saar seema se ek line
-            // aage nikal jata tha.
             val entry = "\n- $who: $line"
-            if (summary.length + entry.length > MAX_SUMMARY_CHARS) break
+            if (used + entry.length > MAX_SUMMARY_CHARS) break
+            entries.add(entry)
+            used += entry.length
+        }
+        for (entry in entries.asReversed()) {
             summary.append(entry)
         }
         return summary.toString()

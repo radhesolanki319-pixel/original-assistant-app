@@ -113,19 +113,43 @@ class DelegateTaskTool(
         if (!subagentDepth.compareAndSet(0, 1)) {
             return "Ek subagent pehle se chal raha hai; doosra ek saath nahi chalega."
         }
+        // Timeout/fail par bhi kaun se kaam shuru hue
+        // the, yeh main model ko mile — warna woh
+        // ho chuka kaam (file/message) dohra dega.
+        // Suchi timeout ke bahar rehti hai.
+        val attemptedTools =
+            java.util.Collections.synchronizedList(
+                mutableListOf<String>()
+            )
+        fun attemptedNote(): String {
+            val names = synchronized(attemptedTools) {
+                attemptedTools.distinct()
+            }
+            return if (names.isEmpty()) {
+                ""
+            } else {
+                " Yeh kaam shuru hue the (ho chuke ho " +
+                    "sakte hain, dohra mat chalana): " +
+                    names.joinToString(", ") {
+                        PromptFence.strip(it).take(80)
+                    } + "."
+            }
+        }
         try {
             val result = withTimeoutOrNull(TIMEOUT_MS) {
-                runSubagent(task, args, snap)
+                runSubagent(task, args, snap, attemptedTools)
             }
             return result
                 ?: "Subagent samay seema (5 minute) me pura nahi hua. " +
-                    "Kaam chhota karke phir do, ya khud karo."
+                    "Kaam chhota karke phir do, ya khud karo." +
+                    attemptedNote()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
             return "Subagent fail hua: " +
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                    .ifBlank { error.javaClass.simpleName }
+                    .ifBlank { error.javaClass.simpleName } +
+                    attemptedNote()
         } finally {
             subagentDepth.set(0)
         }
@@ -134,7 +158,8 @@ class DelegateTaskTool(
     private suspend fun runSubagent(
         task: String,
         args: kotlinx.serialization.json.JsonObject,
-        snap: ProviderSnapshot
+        snap: ProviderSnapshot,
+        attemptedTools: MutableList<String>
     ): String {
         val context = ToolArgs.string(args, "context").trim()
         // 128-seema yahi lagegi: jo offer nahi hua woh
@@ -264,6 +289,9 @@ class DelegateTaskTool(
                     result.toolCalls.size.coerceAtLeast(1)
             )
             for (call in result.toolCalls) {
+                if (call.argumentsValid) {
+                    attemptedTools.add(call.name)
+                }
                 messages.add(
                     ChatMessage(
                         role = "tool",
