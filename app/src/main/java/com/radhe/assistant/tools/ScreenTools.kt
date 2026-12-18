@@ -63,7 +63,9 @@ private class AppCapture(
 
 private fun appApprovalCapture(
     argsJson: String,
-    allowOwnApp: Boolean
+    allowOwnApp: Boolean,
+    bindScreen: Boolean = true,
+    bindFocus: Boolean = false
 ): AppCapture {
     val service = serviceOrNull()
         ?: return AppCapture(
@@ -72,7 +74,14 @@ private fun appApprovalCapture(
             "",
             NOT_ON
         )
-    val app = service.foregroundApp()
+    // Ek hi root se app + screen fingerprint + chuna
+    // dabba: pin sirf package par tha, usi app ke
+    // andar screen badal jaye (chat list -> private
+    // chat, product -> checkout) toh purani haan nayi
+    // UI par lag jati thi. Global (back/home) par
+    // screen bandhan nahi — back ka matlab hi hai jo
+    // screen hai wahan se peeche.
+    val app = service.foregroundCapture()
         ?: return AppCapture(
             "\n\nSaamne wali app pehchan nahi paya — " +
                 "haan par bhi kuch nahi hoga.",
@@ -83,18 +92,39 @@ private fun appApprovalCapture(
     // App ka naam dusri app deti hai — dabbe me nakli
     // line/nishan ghusakar asal app chhupa na sake.
     val line = "\n\nApp: " +
-        dialogLine(PromptFence.strip(app.first).take(80)) +
-        " (${app.second})"
-    val token = app.second + "\n" + argsJson.hashCode()
+        dialogLine(PromptFence.strip(app.label).take(80)) +
+        " (${app.packageName})"
+    val token = app.packageName + "\n" +
+        argsJson.hashCode() + "\n" +
+        (if (bindScreen) app.fingerprint else "") +
+        "\n" +
+        (if (bindFocus) {
+            app.focusedDescriptor.orEmpty()
+        } else {
+            ""
+        })
     // Apni-app jaanch bhi isi pehchan par: pehle
     // precheck alag pal me app dekhta tha aur capture
     // alag pal me — beech me Jenna saamne aa jaye toh
     // dabba Jenna ka banta aur purani jaanch use
     // jaane deti thi (apni screen padhna/dabana).
-    val abort = if (!allowOwnApp && app.second == OWN_PACKAGE) {
-        OWN_APP_MSG
-    } else {
-        null
+    val abort = when {
+        !allowOwnApp && app.packageName == OWN_PACKAGE ->
+            OWN_APP_MSG
+        // Type ke liye dabba pehle se chuna hona
+        // chahiye: bina dabbe anumati lekar run par
+        // jo bhi focused mile usme likhna bandhan ke
+        // khilaf tha. Rahasya dabba bhi dabbe se
+        // pehle hi mana — anumati maangna hi galat.
+        bindFocus && app.focusedDescriptor == null ->
+            "NAHI: koi dabba chuna hua nahi hai — " +
+                "pehle dabbe par screen_tap karo, " +
+                "phir type karo."
+        bindFocus && app.focusedSensitive ->
+            "NAHI: password/OTP/card jaise rahasya " +
+                "dabbe me type karna mana hai — " +
+                "yeh user khud karega."
+        else -> null
     }
     return AppCapture(line, token, abort)
 }
@@ -131,27 +161,51 @@ private const val PREPARE_FAIL_MSG =
 private fun expectedPackage(prepared: PreparedApproval): String =
     prepared.token.orEmpty().substringBefore("\n")
 
+/** Token me bandha screen fingerprint (khaali = bandhan nahi). */
+private fun expectedFingerprint(
+    prepared: PreparedApproval
+): String? = prepared.token.orEmpty()
+    .split("\n").getOrNull(2)?.takeIf { it.isNotBlank() }
+
+/** Token me bandha chuna dabba (sirf type). */
+private fun expectedFocused(
+    prepared: PreparedApproval
+): String? = prepared.token.orEmpty()
+    .split("\n").getOrNull(3)?.takeIf { it.isNotBlank() }
+
 /**
- * Token ab bhi wahi app + wahi args bandhta hai ya nahi:
- * anumati ke beech app badli ho, args badle hon, ya token
- * khaali ho toh purani haan nahi chalegi.
+ * Token ab bhi wahi app + wahi screen + wahi args
+ * bandhta hai ya nahi: anumati ke beech app/screen/
+ * chuna dabba badla ho, args badle hon, ya token
+ * khaali ho toh purani haan nahi chalegi. Service
+ * ke andar usi root par dohari jaanch bhi hai —
+ * yeh jaanch aur asal kaam ke beech ka pal bhi
+ * bandha rahe.
  */
 private fun appTokenMatchesCurrent(
     token: String?,
     argsJson: String
 ): Boolean = try {
-    val bound = token.orEmpty()
-    val pkg = bound.substringBefore("\n")
-    val hash = bound.substringAfter("\n", "")
+    val parts = token.orEmpty().split("\n")
+    val pkg = parts.getOrNull(0).orEmpty()
+    val hash = parts.getOrNull(1).orEmpty()
+    val fingerprint = parts.getOrNull(2).orEmpty()
+    val focused = parts.getOrNull(3).orEmpty()
+    val now = serviceOrNull()?.foregroundCapture()
     pkg.isNotBlank() &&
         hash == argsJson.hashCode().toString() &&
-        serviceOrNull()?.foregroundApp()?.second == pkg
+        now != null && now.packageName == pkg &&
+        (fingerprint.isBlank() ||
+            now.fingerprint == fingerprint) &&
+        (focused.isBlank() ||
+            now.focusedDescriptor == focused)
 } catch (ignored: Throwable) {
     false
 }
 
 private const val APP_CHANGED_MSG =
-    "NAHI: anumati ke beech saamne wali app badal gayi (ya " +
+    "NAHI: anumati ke beech saamne wali app/screen badal " +
+        "gayi (ya " +
         "screen control band hai), isliye purani haan yahan " +
         "nahi chalegi. screen_read se nayi screen dekho, " +
         "phir nayi anumati lagegi."
@@ -233,7 +287,10 @@ class ScreenReadTool : Tool {
         // wajah wali linein hamari apni hain, woh
         // bandhi ke bahar waisi hi rehti hain.
         return screenFence(
-            service.readScreen(expectedPackage(prepared))
+            service.readScreen(
+                expectedPackage(prepared),
+                expectedFingerprint(prepared)
+            )
         )
     }
 }
@@ -340,19 +397,22 @@ class ScreenTapTool : Tool {
         }
         if (text.isNotBlank()) {
             return service.tapByText(
-                text, expectedPackage(prepared)
+                text, expectedPackage(prepared),
+                expectedFingerprint =
+                    expectedFingerprint(prepared)
             )
         }
         val x = ToolArgs.int(args, "x", -1)
         val y = ToolArgs.int(args, "y", -1)
         if (x < 0 || y < 0) return "text ya x/y bindu do."
-        return if (service.tapAt(
-                x, y, expectedPackage(prepared)
-            )
-        ) {
-            "Bindu ($x,$y) par tap ho gaya."
-        } else {
-            "Tap nahi ho paya."
+        val (tapped, tapReason) = service.tapAt(
+            x, y, expectedPackage(prepared),
+            expectedFingerprint(prepared)
+        )
+        return when {
+            tapped -> "Bindu ($x,$y) par tap ho gaya."
+            tapReason.isNotBlank() -> tapReason
+            else -> "Tap nahi ho paya."
         }
     }
 }
@@ -378,7 +438,10 @@ class ScreenTypeTool : Tool {
         val args = ToolArgs.parse(argsJson)
         val text = ToolArgs.string(args, "text")
         val append = ToolArgs.bool(args, "append")
-        val capture = appApprovalCapture(argsJson, allowOwnApp = false)
+        val capture = appApprovalCapture(
+            argsJson, allowOwnApp = false,
+            bindFocus = true
+        )
         // Seema (4,000) se bada text seva mana karti hai —
         // dabbe me poora bhar kar screen nahi atkayenge.
         val detail = "Screen ke dabbe me yeh likhu" +
@@ -454,7 +517,9 @@ class ScreenTypeTool : Tool {
         return service.typeText(
             ToolArgs.string(args, "text"),
             ToolArgs.bool(args, "append"),
-            expectedPackage(prepared)
+            expectedPackage(prepared),
+            expectedFingerprint(prepared),
+            expectedFocused(prepared)
         )
     }
 }
@@ -541,7 +606,8 @@ class ScreenScrollTool : Tool {
             ToolArgs.parse(argsJson), "direction"
         ).trim().lowercase()
         return service.scrollScreen(
-            direction != "up", expectedPackage(prepared)
+            direction != "up", expectedPackage(prepared),
+            expectedFingerprint(prepared)
         )
     }
 }
@@ -561,7 +627,10 @@ class ScreenGlobalTool : Tool {
         argsJson: String
     ): Pair<String, AppCapture> {
         val action = ToolArgs.string(ToolArgs.parse(argsJson), "action")
-        val capture = appApprovalCapture(argsJson, allowOwnApp = true)
+        val capture = appApprovalCapture(
+            argsJson, allowOwnApp = true,
+            bindScreen = false
+        )
         return "Phone ka ${action.trim().take(40)} button dabau?" +
             capture.line to capture
     }

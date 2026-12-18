@@ -18174,3 +18174,71 @@ haalat se asal awaaz + gaane ka naam, ya
 imaandar "shuru nahi hua"), sticker/screen
 proof, Jenna brain key/Google login, nayi
 chaabi. 'Sab chalta hai' proof se pehle nahi.
+
+## §362 Screen fingerprint bandhan, overlay rok, SSE scanner, music gate (2026-12-18 subah, 11:33 run)
+
+§361 ke bache jaal band (design/boli/persona achhuta,
+do-agent audit se pakke kiye):
+
+- **Screen pin ab screen par bhi:** anumati token me
+  package + args ke saath screen ka structural
+  fingerprint (sirf interactive node ke class/id/
+  quantized bounds/flags + root bounds; text/varnan
+  bilkul nahi — ghadi/badge/message se nahi todega)
+  ek hi root capture se bandhta hai. Usi app ke
+  andar screen badle (chat list -> private chat,
+  product -> checkout) toh purani haan nayi UI par
+  nahi lagegi; jaanch service ke andar usi root par
+  dohari hai. Type me chuna dabba alag bandha hai:
+  focus dusre dabbe par gaya toh type nahi, aur
+  bina dabbe/rahasya dabbe par dabba aata hi nahi.
+  Global (back/home) par sirf package pin, jaisa tha.
+  Seema imaandari se: ek-jaise layout wali dusri
+  screen (chat A -> B, WebView page) skeleton se
+  nahi pakdi jayegi; keyboard/layout badlav par
+  imaandar false-abort (ek aur dabba) ho sakta hai.
+- **Overlay/PiP/keyboard rok:** coordinate tap aur
+  scroll-swipe se pehle windows jaanch — bindu ke
+  upar dusri window (PiP, keyboard, heads-up,
+  overlay) ho toh gesture nahi jata, wajah milti
+  hai (relay ko bhi). Windows suchi khaali mile
+  (kuch OEM) toh purana vyavhaar. Tap-by-text
+  fallback se pehle node ab bhi dikh raha hai,
+  yeh bhi jaancha jata hai.
+- **SSE reassembly chaukor band:** kata JSON poora
+  hone ki jaanch ab incremental scanner (depth/
+  string/escape, sirf naye akshar, kul O(n)); pakki
+  parse sirf ek baar poora hone par, ulta bandhan
+  ({]}) poisoned — reparse kabhi nahi, bartav waisa
+  hi. Dushman kram ({"x":" ke baad 100k baar })
+  pehle thread 300s phansa sakta tha, ab 376ms.
+  Saath me: sirf-\r flood par raw byte seema, aur
+  stall/fill ghadi monotonic (nanoTime) — phone ki
+  ghadi badalne se seema nahi badlegi.
+- **Music saajhi ghadi band:** ek instance par ek
+  run (instanceGate, kram instance -> CONTROL_GATE);
+  ghadi/nishan reset gate ke andar — chat/MCP dusra
+  run pehli seedhi ki ghadi nahi badlega, kataar
+  wale chat run ki 75s asal shuruaat se chalegi.
+  Relay ki absolute ghadi kataar me jalna aur
+  firedSideEffect wala retry-bartav waisa hi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1258 class, sirf purani warnings. SSE ka alag JVM
+test pass (kata JSON, string-brace/escape, [DONE],
+{]} poison-merge, EOF adhura, 100k hostile tukde
+376ms, \r flood seema). git diff --check saaf.
+Local commit, push/APK nahi — §337–§362 agle
+ek-saath build me jayenge, v187 proof pehle.
+Bache jaal: ek-jaise layout wali screen ka
+fingerprint residual, keyboard par false-abort
+(phone proof se pata chalega), FLAG_SECURE/
+recents thumbnail (user faisla), byte-byte SSE
+padhai ka bhaari constant (linear hai).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

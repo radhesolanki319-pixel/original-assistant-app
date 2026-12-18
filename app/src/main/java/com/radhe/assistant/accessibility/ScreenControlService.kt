@@ -205,14 +205,233 @@ class ScreenControlService : AccessibilityService() {
         null
     }
 
+    /** Ek hi root se app + screen pehchan (anumati bandhan). */
+    class ForegroundCapture(
+        val label: String,
+        val packageName: String,
+        val fingerprint: String,
+        val focusedDescriptor: String?,
+        val focusedSensitive: Boolean
+    )
+
+    /**
+     * Anumati dabbe ke liye ek hi pal ki pehchan: app ka
+     * naam/package, screen ka structural fingerprint aur
+     * (type ke liye) chune hue dabbe ki pehchan — sab ek
+     * hi root se. Alag-alag pal me lene se dabbe me ek
+     * screen aur token me dusri bandh sakti thi.
+     * Fingerprint me text/varnan bilkul nahi: ghadi, badge,
+     * message, vigyapan ka text badalne se woh nahi
+     * badlega; layout/screen badalne se badlega.
+     * Seema imaandari se: ek-jaise layout wali dusri
+     * screen (chat A -> chat B, WebView page) skeleton
+     * se nahi pakdi jayegi.
+     */
+    fun foregroundCapture(): ForegroundCapture? = try {
+        val root = rootInActiveWindow
+        val pkg = root?.packageName?.toString()
+            ?.takeIf { it.isNotBlank() }
+        if (root == null || pkg == null) {
+            null
+        } else {
+            val label = try {
+                val info =
+                    packageManager.getApplicationInfo(pkg, 0)
+                packageManager.getApplicationLabel(info)
+                    .toString().takeIf { it.isNotBlank() }
+            } catch (ignored: Throwable) {
+                null
+            }
+            val focused = try {
+                root.findFocus(
+                    AccessibilityNodeInfo.FOCUS_INPUT
+                )
+            } catch (ignored: Throwable) {
+                null
+            }
+            ForegroundCapture(
+                label ?: pkg,
+                pkg,
+                screenFingerprint(root),
+                focused?.let { nodeDescriptor(it) },
+                focused?.let { isSensitiveField(it) } ?: false
+            )
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /** Node ki structural pehchan — text kabhi nahi. */
+    private fun nodeDescriptor(
+        node: AccessibilityNodeInfo
+    ): String {
+        val bounds = Rect()
+        try {
+            node.getBoundsInScreen(bounds)
+        } catch (ignored: Throwable) {
+        }
+        // 8px quantization: chhoti hil-dul (scroll ki
+        // halki sarak) fingerprint nahi todegi, asal
+        // layout badlav todegi.
+        fun q(value: Int): Int = value shr 3
+        return buildString {
+            append(node.className?.toString().orEmpty())
+            append('|')
+            append(
+                try {
+                    node.viewIdResourceName.orEmpty()
+                } catch (ignored: Throwable) {
+                    ""
+                }
+            )
+            append('|')
+            append(q(bounds.left)).append(',')
+            append(q(bounds.top)).append(',')
+            append(q(bounds.right)).append(',')
+            append(q(bounds.bottom)).append('|')
+            if (node.isClickable) append('c')
+            if (node.isEditable) append('e')
+            if (node.isScrollable) append('s')
+            if (node.isCheckable) append('k')
+            if (node.isEnabled) append('n')
+            if (node.isVisibleToUser) append('v')
+        }
+    }
+
+    /**
+     * Screen ka structural fingerprint: sirf interactive
+     * node (click/type/scroll/check) ke descriptor +
+     * root window bounds, seema-band walk me.
+     */
+    private fun screenFingerprint(
+        root: AccessibilityNodeInfo
+    ): String {
+        val parts = StringBuilder()
+        val rootBounds = Rect()
+        try {
+            root.getBoundsInScreen(rootBounds)
+        } catch (ignored: Throwable) {
+        }
+        parts.append(rootBounds.left).append(',')
+            .append(rootBounds.top).append(',')
+            .append(rootBounds.right).append(',')
+            .append(rootBounds.bottom).append(';')
+        var seen = 0
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (seen >= MAX_SEARCH_NODES ||
+                depth > MAX_DEPTH
+            ) return
+            seen++
+            val interactive = try {
+                node.isClickable || node.isEditable ||
+                    node.isScrollable || node.isCheckable
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (interactive) {
+                parts.append(nodeDescriptor(node))
+                    .append(';')
+            }
+            for (i in 0 until node.childCount) {
+                if (seen >= MAX_SEARCH_NODES) break
+                val child = try {
+                    node.getChild(i)
+                } catch (ignored: Throwable) {
+                    null
+                } ?: continue
+                walk(child, depth + 1)
+            }
+        }
+        try {
+            walk(root, 0)
+        } catch (ignored: Throwable) {
+        }
+        val digest = try {
+            java.security.MessageDigest
+                .getInstance("SHA-256")
+                .digest(
+                    parts.toString()
+                        .toByteArray(Charsets.UTF_8)
+                )
+        } catch (ignored: Throwable) {
+            return parts.toString().hashCode().toString()
+        }
+        return digest.take(8).joinToString("") {
+            "%02x".format(it)
+        }
+    }
+
+    /** Anumati wali screen hi hai kya (usi root par). */
+    private fun screenChanged(
+        root: AccessibilityNodeInfo,
+        expectedFingerprint: String?
+    ): Boolean = !expectedFingerprint.isNullOrBlank() &&
+        screenFingerprint(root) != expectedFingerprint
+
+    /**
+     * Bindu ke upar koi dusri window (PiP, keyboard,
+     * heads-up, overlay) hai kya. Gesture screen ke
+     * bindu par sabse upar wali window ko jata hai —
+     * anumati wali app ke bounds ke andar hona kaafi
+     * nahi tha. Windows suchi khaali mile (kuch OEM)
+     * toh purana vyavhaar: anjaan = rok nahi, warna
+     * coordinate tap us phone par mar jayega. Jaanch
+     * aur dispatch ke beech girti heads-up phir bhi
+     * lag sakti hai — pal chhota hai, pura band nahi.
+     */
+    private fun occluderAt(
+        x: Int,
+        y: Int,
+        activeWindowId: Int
+    ): Boolean = try {
+        val list = windows.orEmpty()
+        if (list.isEmpty()) {
+            false
+        } else {
+            val activeLayer = list.firstOrNull {
+                it.id == activeWindowId
+            }?.layer
+            list.any { window ->
+                if (window.id == activeWindowId) {
+                    false
+                } else {
+                    val bounds = Rect()
+                    try {
+                        window.getBoundsInScreen(bounds)
+                    } catch (ignored: Throwable) {
+                    }
+                    val covers = x >= bounds.left &&
+                        x < bounds.right &&
+                        y >= bounds.top &&
+                        y < bounds.bottom
+                    covers && if (activeLayer == null) {
+                        window.type !=
+                            android.view.accessibility
+                                .AccessibilityWindowInfo
+                                .TYPE_APPLICATION
+                    } else {
+                        window.layer > activeLayer
+                    }
+                }
+            }
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
     /** Abhi dikh rahi screen ka saaf naksha: text + click-layak cheezein. */
-    fun readScreen(expectedPackage: String? = null): String {
+    fun readScreen(
+        expectedPackage: String? = null,
+        expectedFingerprint: String? = null
+    ): String {
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen padh nahi paya — koi khuli window nahi mili."
-            if (appChanged(root, expectedPackage)) {
-                return "Saamne wali app badal gayi — screen " +
-                    "nahi padhi, nayi anumati lagegi."
+            if (appChanged(root, expectedPackage) ||
+                screenChanged(root, expectedFingerprint)
+            ) {
+                return "Saamne wali app/screen badal gayi — " +
+                    "screen nahi padhi, nayi anumati lagegi."
             }
             val app = root.packageName?.toString().orEmpty()
             val lines = mutableListOf<String>()
@@ -343,16 +562,19 @@ class ScreenControlService : AccessibilityService() {
     suspend fun tapByText(
         wanted: String,
         expectedPackage: String? = null,
-        exactOnly: Boolean = false
+        exactOnly: Boolean = false,
+        expectedFingerprint: String? = null
     ): String {
         val target = wanted.trim()
         if (target.isEmpty()) return "Click ke liye text khaali hai."
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — click nahi hua."
-            if (appChanged(root, expectedPackage)) {
-                return "Saamne wali app badal gayi — click " +
-                    "nahi hua, nayi anumati lagegi."
+            if (appChanged(root, expectedPackage) ||
+                screenChanged(root, expectedFingerprint)
+            ) {
+                return "Saamne wali app/screen badal gayi — " +
+                    "click nahi hua, nayi anumati lagegi."
             }
             val found = mutableListOf<Triple<AccessibilityNodeInfo, Boolean, Int>>()
             var seen = 0
@@ -496,12 +718,29 @@ class ScreenControlService : AccessibilityService() {
             }
             val bounds = Rect()
             best.getBoundsInScreen(bounds)
-            if (tapAt(
-                    bounds.centerX(), bounds.centerY(),
-                    expectedPackage
-                )
-            ) {
+            // Khoj ke baad node hil gaya ho (list
+            // auto-scroll) toh purana bindu dusri cheez
+            // par padta tha — fallback se pehle node
+            // ab bhi dikh raha hai kya, yahi jaancho.
+            val stillVisible = try {
+                best.isVisibleToUser && bounds.width() > 0 &&
+                    bounds.height() > 0
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!stillVisible) {
+                return "\"${PromptFence.strip(target)}\" " +
+                    "screen par hil gaya — click nahi hua, " +
+                    "screen_read karke dobara karo."
+            }
+            val (tapped, tapReason) = tapAt(
+                bounds.centerX(), bounds.centerY(),
+                expectedPackage, expectedFingerprint
+            )
+            if (tapped) {
                 "\"${PromptFence.strip(target)}\" par tap ho gaya."
+            } else if (tapReason.isNotBlank()) {
+                tapReason
             } else {
                 "\"${PromptFence.strip(target)}\" mila par click nahi ho paya."
             }
@@ -512,27 +751,50 @@ class ScreenControlService : AccessibilityService() {
         }
     }
 
-    /** Screen ke diye bindu par tap (gesture). */
+    /**
+     * Screen ke diye bindu par tap (gesture).
+     * Natija (hua, wajah): wajah khaali ho toh aam
+     * nakami; upar dusri window ho toh imaandar wajah
+     * taaki bulane wala wahi tap na dohraye.
+     */
     suspend fun tapAt(
         x: Int,
         y: Int,
-        expectedPackage: String? = null
-    ): Boolean {
-        if (x < 0 || y < 0) return false
+        expectedPackage: String? = null,
+        expectedFingerprint: String? = null
+    ): Pair<Boolean, String> {
+        if (x < 0 || y < 0) return false to ""
         return try {
             // Bindu anumati wali window ke andar hi ho:
             // split-screen me dusri app ke hisse par tap
             // us app ki bina-anumati click thi, aur
             // screen se bahar ka bindu "tap ho gaya"
             // jhootha bhi ban sakta tha.
-            val root = rootInActiveWindow ?: return false
-            if (appChanged(root, expectedPackage)) return false
+            val root = rootInActiveWindow
+                ?: return false to ""
+            if (appChanged(root, expectedPackage) ||
+                screenChanged(root, expectedFingerprint)
+            ) {
+                return false to
+                    "Saamne wali app/screen badal gayi — " +
+                    "tap nahi hua, nayi anumati lagegi."
+            }
             val bounds = Rect()
             root.getBoundsInScreen(bounds)
             if (x < bounds.left || x >= bounds.right ||
                 y < bounds.top || y >= bounds.bottom
             ) {
-                return false
+                return false to ""
+            }
+            // Bindu ke upar PiP/keyboard/overlay ho toh
+            // gesture use jayega, anumati wali app ko
+            // nahi — tap rok kar wajah do.
+            if (occluderAt(x, y, root.windowId)) {
+                return false to
+                    "Bindu ke upar dusri window hai " +
+                    "(PiP, keyboard ya overlay) — tap " +
+                    "nahi hua. Use hatao/band karo, " +
+                    "phir screen_read karke dobara karo."
             }
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
@@ -541,7 +803,7 @@ class ScreenControlService : AccessibilityService() {
             // Seva beech me mar jaye toh callback kabhi
             // nahi aata tha aur tool hamesha latka rehta
             // tha — seema ke baad imaandar nakami.
-            withTimeoutOrNull(GESTURE_TIMEOUT_MS) {
+            (withTimeoutOrNull(GESTURE_TIMEOUT_MS) {
                 suspendCancellableCoroutine { cont ->
                     val ok = dispatchGesture(
                         gesture,
@@ -562,9 +824,9 @@ class ScreenControlService : AccessibilityService() {
                     )
                     if (!ok && cont.isActive) cont.resume(false)
                 }
-            } ?: false
+            } ?: false) to ""
         } catch (ignored: Throwable) {
-            false
+            false to ""
         }
     }
 
@@ -576,7 +838,9 @@ class ScreenControlService : AccessibilityService() {
     fun typeText(
         text: String,
         append: Boolean,
-        expectedPackage: String? = null
+        expectedPackage: String? = null,
+        expectedFingerprint: String? = null,
+        expectedFocused: String? = null
     ): String {
         if (text.isEmpty()) return "Type karne ke liye text khaali hai."
         if (text.length > MAX_TYPE_CHARS) {
@@ -586,13 +850,25 @@ class ScreenControlService : AccessibilityService() {
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — type nahi hua."
-            if (appChanged(root, expectedPackage)) {
-                return "Saamne wali app badal gayi — type " +
-                    "nahi hua, nayi anumati lagegi."
+            if (appChanged(root, expectedPackage) ||
+                screenChanged(root, expectedFingerprint)
+            ) {
+                return "Saamne wali app/screen badal gayi — " +
+                    "type nahi hua, nayi anumati lagegi."
             }
             val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: return "Koi dabba chuna hua nahi hai — pehle dabbe par " +
                     "screen_tap karo, phir type karo."
+            // Anumati jis dabbe ke liye thi, likhai usi
+            // me ho: beech me focus dusre dabbe par
+            // chala jaye toh purani haan wahan nahi
+            // lagegi.
+            if (!expectedFocused.isNullOrBlank() &&
+                nodeDescriptor(focused) != expectedFocused
+            ) {
+                return "Chuna hua dabba badal gaya — type " +
+                    "nahi hua, nayi anumati lagegi."
+            }
             if (isSensitiveField(focused)) {
                 return "Password/OTP/card jaise rahasya dabbe me " +
                     "type karna mana hai — yeh user khud karega."
@@ -638,14 +914,17 @@ class ScreenControlService : AccessibilityService() {
     /** Screen ghumao — pehle scrollable node, warna swipe gesture. */
     suspend fun scrollScreen(
         forward: Boolean,
-        expectedPackage: String? = null
+        expectedPackage: String? = null,
+        expectedFingerprint: String? = null
     ): String {
         return try {
             val root = rootInActiveWindow
                 ?: return "Screen nahi mili — scroll nahi hua."
-            if (appChanged(root, expectedPackage)) {
-                return "Saamne wali app badal gayi — scroll " +
-                    "nahi hua, nayi anumati lagegi."
+            if (appChanged(root, expectedPackage) ||
+                screenChanged(root, expectedFingerprint)
+            ) {
+                return "Saamne wali app/screen badal gayi — " +
+                    "scroll nahi hua, nayi anumati lagegi."
             }
             var scrollable: AccessibilityNodeInfo? = null
             var seen = 0
@@ -695,6 +974,22 @@ class ScreenControlService : AccessibilityService() {
                 if (forward) height * 0.75f else height * 0.25f
             val toY = top +
                 if (forward) height * 0.25f else height * 0.75f
+            // Swipe rekha ke upar PiP/keyboard/overlay
+            // ho toh swipe use jayega — rok kar wajah do.
+            val midY = (fromY + toY) / 2f
+            if (occluderAt(
+                    cx.toInt(), fromY.toInt(), root.windowId
+                ) || occluderAt(
+                    cx.toInt(), midY.toInt(), root.windowId
+                ) || occluderAt(
+                    cx.toInt(), toY.toInt(), root.windowId
+                )
+            ) {
+                return "Screen ke upar dusri window hai " +
+                    "(PiP, keyboard ya overlay) — scroll " +
+                    "nahi hua. Use hatao/band karo, phir " +
+                    "screen_read karke dobara karo."
+            }
             val path = Path().apply {
                 moveTo(cx, fromY)
                 lineTo(cx, toY)

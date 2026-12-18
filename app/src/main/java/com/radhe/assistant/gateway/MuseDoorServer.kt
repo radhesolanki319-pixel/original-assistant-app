@@ -932,7 +932,8 @@ object MuseDoorServer {
                             service.tapByText(text.take(200), expectedPackage)
                         )
                         "tap_xy" -> {
-                            val tapped = service.tapAt(x, y, expectedPackage)
+                            val (tapped, tapReason) =
+                                service.tapAt(x, y, expectedPackage)
                             if (tapped) {
                                 JSONObject().put("ok", true)
                                     .put("action", action)
@@ -944,10 +945,12 @@ object MuseDoorServer {
                             } else {
                                 JSONObject().put("ok", false).put(
                                     "error",
-                                    "Tap nahi hua — bindu " +
-                                        "screen ke bahar ho " +
-                                        "sakta hai, pehle " +
-                                        "read karo."
+                                    tapReason.ifBlank {
+                                        "Tap nahi hua — bindu " +
+                                            "screen ke bahar ho " +
+                                            "sakta hai, pehle " +
+                                            "read karo."
+                                    }
                                 )
                             }
                         }

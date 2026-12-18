@@ -101,6 +101,27 @@ class MusicControlTool(
     @Volatile
     private var deadlineHit: Boolean = false
 
+    // Ek hi instance par ek samay par ek run: chat
+    // wala tool singleton hai aur MCP wahi registry
+    // use karta hai — dusra run pehle ki ghadi/nishan
+    // reset kar deta tha (seedhi apni seema ke baad
+    // bhi kadam fire karti thi, kataar wale run ki
+    // 75s kataar me hi jal jati thi). Taala kram
+    // hamesha instance -> CONTROL_GATE; run() ke
+    // andar run() kabhi mat bulana (deadlock).
+    private val instanceGate = Mutex()
+
+    /** Har run taazi haalat se — gate ke andar hi. */
+    private fun resetRunState() {
+        deadlineElapsedMs = if (callerDeadlineMs > 0L) {
+            callerDeadlineMs
+        } else {
+            SystemClock.elapsedRealtime() + 75_000L
+        }
+        deadlineHit = false
+        firedSideEffect = false
+    }
+
     private fun remainingMs(): Long =
         if (deadlineElapsedMs <= 0L) {
             Long.MAX_VALUE / 4
@@ -168,18 +189,17 @@ class MusicControlTool(
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
-            // Har run taazi haalat se: bulane wale
-            // ki ghadi na ho toh is run ki apni
-            // 75s seema, purani ghadi/nishan saaf.
-            deadlineElapsedMs = if (callerDeadlineMs > 0L) {
-                callerDeadlineMs
-            } else {
-                SystemClock.elapsedRealtime() + 75_000L
-            }
-            deadlineHit = false
-            firedSideEffect = false
+            // Ghadi/nishan reset gate ke ANDAR: relay
+            // ki absolute ghadi kataar me jalna iraada
+            // hai (firedSideEffect=false rahe toh blind
+            // retry surakshit), par chat run ki 75s
+            // asal shuruaat se chalegi, kataar se nahi.
+            instanceGate.withLock {
             when (val action = actionOf(argsJson)) {
-                "now_playing" -> nowPlaying()
+                "now_playing" -> {
+                    resetRunState()
+                    nowPlaying()
+                }
                 "play", "pause", "toggle", "next",
                 "previous", "open_lark",
                 "request_permission" ->
@@ -192,6 +212,7 @@ class MusicControlTool(
                     // tap-kadam ke saamne wala app beech
                     // me badal jata tha.
                     CONTROL_GATE.withLock {
+                        resetRunState()
                         when (action) {
                             "open_lark" ->
                                 if (fireAllowed(500L)) {
@@ -210,6 +231,7 @@ class MusicControlTool(
                     }
                 else -> "Music ka yeh kaam samajh nahi aaya: " +
                     PromptFence.strip(action).take(40)
+            }
             }
         }
 

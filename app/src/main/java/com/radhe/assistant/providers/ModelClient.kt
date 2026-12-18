@@ -1229,14 +1229,19 @@ interface ModelClient {
 class StreamStallGuard(
     private val stallLimitMs: Long = STALL_LIMIT_MS
 ) {
-    private var lastProgressMs = System.currentTimeMillis()
+    // Monotonic ghadi: phone ki ghadi peeche/aage set
+    // ho toh wall-clock seema badh/ghat jati thi —
+    // asal lambi soch kat sakti thi ya atki stream
+    // bina seema chal sakti thi.
+    private var lastProgressNs = System.nanoTime()
 
     fun progressed() {
-        lastProgressMs = System.currentTimeMillis()
+        lastProgressNs = System.nanoTime()
     }
 
     fun stalled(): Boolean =
-        System.currentTimeMillis() - lastProgressMs > stallLimitMs
+        (System.nanoTime() - lastProgressNs) /
+            1_000_000L > stallLimitMs
 
     companion object {
         const val STALL_LIMIT_MS = 300_000L
@@ -1263,26 +1268,98 @@ class SseReassemblingInputStream(
     private var firstLine = true
     private var eof = false
 
-    private fun isCompleteData(data: String): Boolean {
-        val trimmed = data.trim()
-        if (trimmed == "[DONE]") return true
-        if (!trimmed.startsWith("{") &&
-            !trimmed.startsWith("[")
-        ) return true
-        // Poora JSON band nishan par hi khatm hoga — aakhri
-        // akshar } ya ] na ho toh parse karke bhi adhura
-        // hi milega. Yeh jaanch pehle karne se har tukde
-        // par poora jama data dobara parse nahi hota
-        // (lamba kata data warna chaukor samay khata tha).
-        if (!trimmed.endsWith("}") &&
-            !trimmed.endsWith("]")
-        ) return false
+    // Kata JSON poora hua ya nahi — incremental scanner.
+    // Pehle har tukde par poora jama data copy + parse
+    // hota tha: dushman server har tukda band-nishan
+    // par khatm kare ({"x":" ke baad baar-baar }) toh
+    // chaukor samay me thread phansa rehta tha. Ab
+    // sirf naye akshar scan hote hain (kul O(n)), aur
+    // pakki parse sirf ek baar, poora hone par.
+    private var scanDepth = 0
+    private var scanInString = false
+    private var scanEscaped = false
+    private var scanStarted = false
+    private var scanPoisoned = false
+
+    private fun resetScan() {
+        scanDepth = 0
+        scanInString = false
+        scanEscaped = false
+        scanStarted = false
+        scanPoisoned = false
+    }
+
+    /**
+     * Naye tukde ke akshar scan karo. Poora JSON ban
+     * gaya ho (depth wapas 0, string band, baad me
+     * sirf khaali jagah) toh true — bulane wala ek
+     * pakki parse karke bhejega. Depth 0 ke baad
+     * asal akshar aaye toh koi jod valid JSON nahi
+     * bana sakta: poisoned, fir kabhi reparse nahi
+     * (blank/EOF par jama data waisa hi jayega,
+     * client use chhod dega — purana bartav).
+     */
+    private fun scanPiece(piece: String): Boolean {
+        if (scanPoisoned) return false
+        for (ch in piece) {
+            if (scanInString) {
+                when {
+                    scanEscaped -> scanEscaped = false
+                    ch == '\\' -> scanEscaped = true
+                    ch == '"' -> scanInString = false
+                }
+                continue
+            }
+            if (!scanStarted) {
+                if (ch.isWhitespace()) continue
+                scanStarted = true
+            } else if (scanDepth == 0) {
+                if (ch.isWhitespace()) continue
+                scanPoisoned = true
+                return false
+            }
+            when (ch) {
+                '"' -> scanInString = true
+                '{', '[' -> scanDepth++
+                '}', ']' -> {
+                    scanDepth--
+                    if (scanDepth < 0) {
+                        scanPoisoned = true
+                        return false
+                    }
+                }
+            }
+        }
+        return scanStarted && scanDepth == 0 &&
+            !scanInString && !scanPoisoned
+    }
+
+    /**
+     * Scanner poora bole toh ek pakki parse: safal
+     * ho toh jama data bhej do, asafal ({]} jaisa
+     * ulta bandhan) ho toh poisoned — aage ke tukde
+     * judte rahenge par reparse kabhi nahi hoga.
+     */
+    private fun confirmAndFlush(): Boolean {
+        val pending = pendingData ?: return false
         return try {
-            Json.parseToJsonElement(trimmed)
+            Json.parseToJsonElement(
+                pending.toString().trim()
+            )
+            flushPending()
             true
         } catch (ignored: Throwable) {
+            scanPoisoned = true
             false
         }
+    }
+
+    /** Pehla tukda JSON-jaisa hai hi nahi toh seedha bhejo. */
+    private fun isPlainData(data: String): Boolean {
+        val trimmed = data.trim()
+        return trimmed == "[DONE]" ||
+            (!trimmed.startsWith("{") &&
+                !trimmed.startsWith("["))
     }
 
     private fun emit(line: String) {
@@ -1292,6 +1369,7 @@ class SseReassemblingInputStream(
     private fun flushPending() {
         pendingData?.let { emit("data: " + it.toString()) }
         pendingData = null
+        resetScan()
     }
 
     /**
@@ -1307,14 +1385,24 @@ class SseReassemblingInputStream(
      * readTimeout/stall guard deta hai, isliye asal
      * lambi soch par naya nuksan nahi.
      */
-    private fun readRawLine(deadlineMs: Long): String? {
+    private fun readRawLine(deadlineNs: Long): String? {
         val limit = BoundedRead.MAX_STREAM_LINE_BYTES
         val out = ByteArrayOutputStream(minOf(limit, 8192))
+        // Kachche byte bhi gino: '\r' seema me gin ta
+        // hi nahi tha — server sirf '\r' bheje toh
+        // line kabhi banti hi nahi thi, cap kabhi
+        // lagta hi nahi tha (BoundedRead wala jaal).
+        var raw = 0
         while (true) {
             val b = underlying.read()
-            if (System.currentTimeMillis() > deadlineMs) {
+            if (System.nanoTime() > deadlineNs) {
                 throw IOException(
                     "server jawab nahi de raha"
+                )
+            }
+            if (b >= 0 && ++raw > limit + 1) {
+                throw IOException(
+                    "Stream line seema se badi hai"
                 )
             }
             if (b < 0) {
@@ -1345,14 +1433,14 @@ class SseReassemblingInputStream(
         // Poori fill ki ek deadline: kata data kitne
         // bhi tukdo me aaye, taiyaar line seema ke andar
         // banni chahiye (upar readRawLine dekho).
-        val deadlineMs = System.currentTimeMillis() +
-            StreamStallGuard.STALL_LIMIT_MS
+        val deadlineNs = System.nanoTime() +
+            StreamStallGuard.STALL_LIMIT_MS * 1_000_000L
         while (queued.isEmpty()) {
             if (eof) {
                 flushPending()
                 return queued.isNotEmpty()
             }
-            val raw = readRawLine(deadlineMs)
+            val raw = readRawLine(deadlineNs)
             if (raw == null) {
                 eof = true
                 continue
@@ -1374,17 +1462,29 @@ class SseReassemblingInputStream(
                 val piece = dataPayload.removePrefix(" ")
                 val pending = pendingData
                 if (pending == null) {
-                    if (isCompleteData(piece)) {
+                    if (isPlainData(piece)) {
                         emit("data: " + piece)
-                    } else if (piece.length >
-                        MAX_PENDING_DATA_CHARS
-                    ) {
-                        throw IOException(
-                            "SSE data seema se bada hai " +
-                                "($MAX_PENDING_DATA_CHARS akshar)"
-                        )
                     } else {
                         pendingData = StringBuilder(piece)
+                        resetScan()
+                        val complete = scanPiece(piece)
+                        if (complete) {
+                            confirmAndFlush()
+                        }
+                        // Poora na ho aur seema paar ho
+                        // toh wahi galti jo pehle aati thi.
+                        val still = pendingData
+                        if (still != null &&
+                            still.length >
+                            MAX_PENDING_DATA_CHARS
+                        ) {
+                            pendingData = null
+                            resetScan()
+                            throw IOException(
+                                "SSE data seema se bada hai " +
+                                    "($MAX_PENDING_DATA_CHARS akshar)"
+                            )
+                        }
                     }
                 } else {
                     // Kata JSON jodo — beech me koi akshar
@@ -1400,21 +1500,14 @@ class SseReassemblingInputStream(
                     // jaal use saaf galti bana dega.
                     if (pending.length > MAX_PENDING_DATA_CHARS) {
                         pendingData = null
+                        resetScan()
                         throw IOException(
                             "SSE data seema se bada hai " +
                                 "($MAX_PENDING_DATA_CHARS akshar)"
                         )
                     }
-                    // Poora hona tabhi mumkin hai jab tukda
-                    // band nishan par khatm ho — warna
-                    // poora jama data copy/parse hi mat
-                    // karo.
-                    val tail = piece.trimEnd()
-                    if ((tail.endsWith("}") ||
-                            tail.endsWith("]")) &&
-                        isCompleteData(pending.toString())
-                    ) {
-                        flushPending()
+                    if (scanPiece(piece)) {
+                        confirmAndFlush()
                     }
                 }
             } else {
