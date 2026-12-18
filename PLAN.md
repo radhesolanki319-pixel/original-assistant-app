@@ -19001,3 +19001,66 @@ haalat se asal awaaz/gaane ka naam proof, sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi/pairing, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §376 Drive tri-state, .bak recovery, restore kataav, peeche personal-read band (2026-12-18 shaam, 19:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Drive tri-state:** syncBackupIfReady ab enum hai
+  (UPLOADED / SKIPPED_IDLE / SKIPPED_BLOCKED / FAILED)
+  — pehle skip par bhi true aata tha, enrich khabar me
+  Drive ka zikr hi nahi hota tha aur auto-snapshot
+  nishan busy/restore-check skip par bhi badh kar
+  retry 30 minute taal deta tha. Ab khabar shabdon me
+  ("chadh gaya" / "juda hai par is baar roka gaya" /
+  "nahi chadha"; connect na ho toh zikr hi nahi),
+  nishan sirf UPLOADED/SKIPPED_IDLE par.
+- **Enrich .bak recovery + taala:** swap ke beech
+  process mare toh asal zip gayab, orphan .bak bachta
+  tha aur agli enrich use bina jaanche mita deti thi.
+  Ab shuru me recovery: zip gayab toh .bak wapas;
+  dono hon toh zip ki poori CRC jaanch — sahi ho toh
+  .bak purana mitao, aadhi/kharab ho toh .bak wapas.
+  Else-branch sirf tab zip hatata hai jab woh isiliye
+  .bak bani thi (stale .bak par achhi zip nahi mitegi).
+  Enrich ka apna synchronized taala; giri enrich
+  orphan .enrich.tmp nahi chhodti. chatInZip asal
+  haal (pehle hamesha true), scan-kati settings
+  ginati me, fail-returnon me secretRemoved asal,
+  badi entry ki khabar "rahasya/badi".
+- **Restore shouldContinue:** restoreFromZip har
+  entry (jaanch + apply loop) aur settings/chat se
+  pehle bulane wale ki haan jaanchta hai; Drive
+  raasta account-peedhi + deadline deta hai. Beech
+  me account badle/deadline paar ho toh throw +
+  maujooda rollback — pehle purane account ka data
+  lag jata tha. Chat-import ke baad jaanch nahi.
+- **Peeche personal-read band:** skill_list/read,
+  learning_search/list, cron_list, mcp_list,
+  plugin_list, backup_list, usage_report, self_test,
+  list_models, tool_search, shizuku_status ab
+  backgroundAllowed=false (cron/gateway/MCP par
+  band/dabba, saamne waisa hi). skill_read body ab
+  SecretGuard scrub se bhi guzregi. goal_list/
+  kanban_list/device_info jaan-bujh kar khule hain
+  (roz cron report/battery; goals prompt me pehle
+  se hain) — cron-vs-gateway alag pehchan aur prompt/
+  history gateway-ghataav design faisla bacha hai.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1281 class,
+sirf purani warnings. git diff --check saaf, saaf
+key grep 0 hits. Local commit sirf is kaam ki
+fileon ka, push/APK nahi — §337–§376 agle ek-saath
+build me jayenge, v187 proof pehle.
+Bache jaal: cron-vs-gateway pehchan + gateway prompt/
+history ghataav (design faisla), Muse door LAN HTTP
+chaabi (user faisla), web_fetch peeche exfil (UX
+faisla), FLAG_SECURE (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, sticker/
+screen proof, Jenna brain key/Google login, nayi
+chaabi/pairing, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

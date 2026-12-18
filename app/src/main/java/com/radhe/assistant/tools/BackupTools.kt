@@ -1171,7 +1171,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                             parts.add(
                                 enrich.secretRemoved
                                     .toString() +
-                                    " rahasya entry hatayi gayi"
+                                    " rahasya/badi entry hatayi gayi"
                             )
                         }
                         if (enrich.skippedMemory > 0) {
@@ -1188,11 +1188,12 @@ class BackupCreateTool(private val context: Context) : Tool {
                                     "ki wajah se nahi aaya"
                             )
                         }
-                        if (!enrich.driveOk) {
-                            parts.add(
-                                "Drive par is baar nahi " +
-                                    "chadha"
-                            )
+                        // Drive ka asal haal (§376):
+                        // chadha/roka gaya/nahi chadha
+                        // shabdon me; connect hi na ho
+                        // toh zikr hi nahi.
+                        enrich.driveNote?.let { note ->
+                            parts.add(note)
                         }
                         "; " + parts.joinToString(", ") + "."
                     }
@@ -1235,6 +1236,10 @@ class BackupCreateTool(private val context: Context) : Tool {
 
 class BackupListTool(private val context: Context) : Tool {
     override val name = "backup_list"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description = "Bane hue backup ki suchi dekho."
 
     override suspend fun run(argsJson: String): String =

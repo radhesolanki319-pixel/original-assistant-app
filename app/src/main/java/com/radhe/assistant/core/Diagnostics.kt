@@ -274,6 +274,10 @@ object Diagnostics {
 /** Agent tool: apni haal-chaal khud jaancho, saaf shabdon me batao. */
 class SelfTestTool(private val context: Context) : Tool {
     override val name = "self_test"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "App ki apni jaanch chalao: provider/model/key, baatcheet DB, " +
             "yaad, skills, auzaar, goals, board, cron, gateway. " +

@@ -1369,6 +1369,10 @@ class McpAddTool(context: Context) : Tool {
 class McpListTool(context: Context) : Tool {
     private val appContext = context.applicationContext
     override val name = "mcp_list"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description = "Jude hue MCP server aur unke tools dekho."
     override val parametersJson = "{\"type\":\"object\",\"properties\":{}}"
 

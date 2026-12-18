@@ -466,6 +466,10 @@ class LearningAddTool(private val context: Context) : Tool {
 
 class LearningSearchTool(private val context: Context) : Tool {
     override val name = "learning_search"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "Purani seekhon me khojo — kisi vishay par pehle kya seekha tha."
     override val parametersJson =
@@ -502,6 +506,10 @@ class LearningSearchTool(private val context: Context) : Tool {
 
 class LearningListTool(private val context: Context) : Tool {
     override val name = "learning_list"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description = "Saari rakhi seekhein dekho (taaza pehle)."
 
     override suspend fun run(argsJson: String): String {

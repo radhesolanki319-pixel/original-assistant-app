@@ -32,6 +32,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.serialization.json.Json
@@ -185,7 +186,12 @@ object SmartMemoryBackup {
         val settingsInZip: Boolean,
         val chatTruncated: Boolean,
         val mirrorOk: Boolean,
-        val driveOk: Boolean,
+        // Drive ka asal haal shabdon me (§376):
+        // chadha / is baar roka gaya (wajah) / nahi
+        // chadha. Connect hi na ho toh null — khabar
+        // me Drive ka zikr hi nahi hoga, jhootha
+        // "chadh gaya" bhi nahi.
+        val driveNote: String?,
         val problem: String?
     )
 
@@ -302,23 +308,39 @@ object SmartMemoryBackup {
                                             .autoSyncWillUpload(
                                                 app, msgCount
                                             )
-                                    val synced =
+                                    val outcome =
                                         DriveSyncManager
                                             .syncBackupIfReady(
                                                 app, zip,
                                                 msgCount
                                             )
-                                    if (synced && willUpload) {
+                                    if (outcome ==
+                                        DriveSyncManager
+                                            .SyncOutcome
+                                            .UPLOADED &&
+                                        willUpload
+                                    ) {
                                         mirrorLatestBackup(
                                             app, zip
                                         )
                                     }
-                                    // Drive nakami par
-                                    // nishan aage nahi —
+                                    // Nishan sirf asal
+                                    // upload ya "sync ka
+                                    // kaam hi nahi tha"
+                                    // par aage (§376):
+                                    // roka-gaya/nakami par
                                     // agli baar phir
                                     // koshish hogi, retry
                                     // 30 minute nahi talega.
-                                    if (synced) {
+                                    if (outcome ==
+                                        DriveSyncManager
+                                            .SyncOutcome
+                                            .UPLOADED ||
+                                        outcome ==
+                                        DriveSyncManager
+                                            .SyncOutcome
+                                            .SKIPPED_IDLE
+                                    ) {
                                         try {
                                             marker.parentFile
                                                 ?.mkdirs()
@@ -805,17 +827,59 @@ object SmartMemoryBackup {
             null
         }
 
+    // Enrich ka apna taala (§376): tmp/.bak naam
+    // pakke hain, isliye do enrich ek saath chal
+    // padein toh ek dusre ki zip kuchal dete. Aaj
+    // ekmatra bulane wala ShellBackupGate pakadta
+    // hai, par taala yahi ka hai — bhavishya ka
+    // bulane wala gate bhool bhi jaye toh surakshit.
+    private val enrichLock = Any()
+
     fun enrichAndMirrorBackup(
+        context: Context, zipFile: File
+    ): EnrichResult = synchronized(enrichLock) {
+        enrichAndMirrorLocked(context, zipFile)
+    }
+
+    private fun enrichAndMirrorLocked(
         context: Context, zipFile: File
     ): EnrichResult {
         var secretRemoved = 0
         var skippedMemory = 0
         var settingsSkipped = false
+        val tmpFile = File(
+            zipFile.parentFile,
+            zipFile.name + ".enrich.tmp"
+        )
         try {
+            // .bak recovery (§376): .bak sirf swap ke
+            // beech banta hai aur safal swap par mit
+            // jata hai — shuru me .bak pada ho matlab
+            // pichli enrich swap ke beech mari thi.
+            // Zip gayab ho toh .bak hi asal backup
+            // hai, wapas rakho. Dono hon toh zip ki
+            // poori jaanch (CRC samet): sahi ho toh
+            // woh nayi zip hai, .bak purana — mitao;
+            // kharab/aadhi ho toh .bak wapas. Pehle
+            // agli enrich achhi .bak bina jaanche
+            // mita deti thi aur backup gayab ho jata.
+            val bakFile = File(
+                zipFile.parentFile, zipFile.name + ".bak"
+            )
+            if (bakFile.isFile) {
+                if (!zipFile.isFile) {
+                    bakFile.renameTo(zipFile)
+                } else if (zipReadable(zipFile)) {
+                    bakFile.delete()
+                } else {
+                    zipFile.delete()
+                    bakFile.renameTo(zipFile)
+                }
+            }
             if (!zipFile.isFile) {
                 return EnrichResult(
                     false, 0, 0, 0, false, false,
-                    false, false, false,
+                    false, false, null,
                     "backup file nahi mili"
                 )
             }
@@ -996,10 +1060,11 @@ object SmartMemoryBackup {
                 // kuchal deta. Zip jaisi hai waisi
                 // local rahegi, aage nahi jayegi.
                 return EnrichResult(
-                    false, 0, 0, skippedMemory,
+                    false, 0, secretRemoved,
+                    skippedMemory,
                     false,
                     "settings_safe.json" in existing,
-                    true, false, false,
+                    true, false, null,
                     "chat padhi nahi gayi, backup " +
                         "aage nahi bheja gaya"
                 )
@@ -1039,6 +1104,12 @@ object SmartMemoryBackup {
                     if (name.startsWith("memory/")) {
                         skippedMemory++
                     }
+                    if (name == "settings_safe.json") {
+                        // Scan se kati settings bhi
+                        // ginati me (§376) — pehle
+                        // khabar se chup-chaap gayab.
+                        settingsSkipped = true
+                    }
                 }
                 !bad
             }
@@ -1051,10 +1122,7 @@ object SmartMemoryBackup {
             if (missing.isNotEmpty() || hasSecretEntry ||
                 hasDuplicateEntry
             ) {
-                val tmp = File(
-                    zipFile.parentFile,
-                    zipFile.name + ".enrich.tmp"
-                )
+                val tmp = tmpFile
                 var copiedTotal = 0L
                 var overLimit = false
                 ZipOutputStream(tmp.outputStream().buffered())
@@ -1111,12 +1179,13 @@ object SmartMemoryBackup {
                 if (overLimit) {
                     tmp.delete()
                     return EnrichResult(
-                        false, 0, 0, skippedMemory,
+                        false, 0, secretRemoved,
+                        skippedMemory,
                         "workspace/exports/" +
                             "sessions_full_backup.json" in
                             existing,
                         "settings_safe.json" in existing,
-                        chat.truncated, false, false,
+                        chat.truncated, false, null,
                         "backup bahut bada hai, chat/" +
                             "settings nahi jud paye"
                     )
@@ -1125,7 +1194,10 @@ object SmartMemoryBackup {
                     zipFile.parentFile, zipFile.name + ".bak"
                 )
                 if (bak.exists()) bak.delete()
-                if (zipFile.renameTo(bak) &&
+                var movedToBak = false
+                if (zipFile.renameTo(bak).also {
+                        movedToBak = it
+                    } &&
                     (tmp.renameTo(zipFile) ||
                         // §375: rename fail ho toh copy
                         // fallback — pehle asal zip gayab
@@ -1150,20 +1222,25 @@ object SmartMemoryBackup {
                     // rakho — aur mirror/Drive par
                     // NAHI bhejo: rahasya entry usi
                     // purani zip me ho sakti hai.
-                    if (bak.exists()) {
-                        // Aadhi copy wali zip hata kar
-                        // asal wapas (§375).
+                    // Sirf tab asal zip hatao jab woh
+                    // isiliye .bak bani thi (§376):
+                    // purani stale .bak padi ho aur
+                    // rename fail hua ho toh pehle
+                    // achhi zip mit kar purani wapas
+                    // aa jati thi.
+                    if (movedToBak && bak.exists()) {
                         zipFile.delete()
                         bak.renameTo(zipFile)
                     }
                     tmp.delete()
                     return EnrichResult(
-                        false, 0, 0, skippedMemory,
+                        false, 0, secretRemoved,
+                        skippedMemory,
                         "workspace/exports/" +
                             "sessions_full_backup.json" in
                             existing,
                         "settings_safe.json" in existing,
-                        chat.truncated, false, false,
+                        chat.truncated, false, null,
                         "backup file badli nahi ja saki"
                     )
                 }
@@ -1191,17 +1268,40 @@ object SmartMemoryBackup {
             // wali shartein DriveSyncManager dekhta
             // hai). Natija khabar me jayega — pehle
             // phenk diya jata tha.
-            val driveOk = DriveSyncManager
-                .syncBackupIfReady(
+            val driveNote = when (
+                DriveSyncManager.syncBackupIfReady(
                     context, zipFile, chat.messageCount
                 )
+            ) {
+                DriveSyncManager.SyncOutcome.UPLOADED ->
+                    "Drive par bhi chadh gaya hai"
+                DriveSyncManager.SyncOutcome
+                    .SKIPPED_BLOCKED ->
+                    "Drive juda hai par is baar wahan " +
+                        "nahi chadha (restore-check/" +
+                        "adhura backup/dusra sync) — " +
+                        "Settings me Drive haal dekho"
+                DriveSyncManager.SyncOutcome.FAILED ->
+                    "Drive par is baar nahi chadha"
+                DriveSyncManager.SyncOutcome
+                    .SKIPPED_IDLE -> null
+            }
             return EnrichResult(
                 true,
                 missing.size,
                 if (hasSecretEntry) secretRemoved else 0,
                 skippedMemory +
                     if (settingsSkipped) 1 else 0,
-                true,
+                // chatInZip asal haal (§376): pehle
+                // hamesha true tha — scan se kati ya
+                // giri chat par bhi "chat judi hai"
+                // jhooth bolta tha.
+                "workspace/exports/" +
+                    "sessions_full_backup.json" in
+                    existing ||
+                    "workspace/exports/" +
+                    "sessions_full_backup.json" in
+                    missing,
                 "settings_safe.json" in existing ||
                     "settings_safe.json" in missing,
                 // Kataav tabhi khabar jab kata hua
@@ -1211,17 +1311,55 @@ object SmartMemoryBackup {
                         "sessions_full_backup.json" in
                         missing,
                 mirrorOk,
-                driveOk,
+                driveNote,
                 null
             )
         } catch (ignored: Throwable) {
+            // Giri enrich orphan .enrich.tmp na
+            // chhode (§376).
+            try {
+                tmpFile.delete()
+            } catch (ignored2: Throwable) {
+            }
             return EnrichResult(
-                false, 0, 0, skippedMemory, false,
-                false, false, false, false,
+                false, 0, secretRemoved,
+                skippedMemory, false,
+                false, false, false, null,
                 "chat/settings jodne wala kadam fail hua"
             )
         }
     }
+
+    /** Zip poori padh kar jaancho (CRC samet) —
+     *  .bak recovery ke liye: aadhi copy wali zip
+     *  yaha fail hogi, poori nayi zip pass. */
+    private fun zipReadable(file: File): Boolean =
+        try {
+            ZipFile(file).use { zip ->
+                val entries = zip.entries()
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (entries.hasMoreElements()) {
+                    zip.getInputStream(
+                        entries.nextElement()
+                    ).use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total >
+                                MAX_RESTORE_TOTAL_BYTES
+                            ) {
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
 
     /**
      * Enrich ke liye ek yaad-file ke bytes. Bulane
@@ -2891,8 +3029,25 @@ object SmartMemoryBackup {
      */
     fun restoreFromZip(
         context: Context,
-        zipFile: File
+        zipFile: File,
+        // Apply ke beech bulane wala mana kar sake
+        // (§376): account badal jaye ya deadline
+        // paar ho toh false — restore throw karke
+        // maujooda rollback se purani haalat wapas
+        // rakhega. Chat-import ke baad jaanch nahi
+        // (transaction lag chuka hota hai).
+        shouldContinue: () -> Boolean = { true }
     ): String {
+        fun requireContinue() {
+            if (!shouldContinue()) {
+                throw IllegalStateException(
+                    "restore beech me roka gaya " +
+                        "(account/deadline) — phone " +
+                        "ka data wapas purana rakha " +
+                        "gaya hai"
+                )
+            }
+        }
         val filesDir = context.filesDir.canonicalFile
         // ---- 1) Jaanch, bina kuch badle ----
         var settingsText: String? = null
@@ -2907,6 +3062,9 @@ object SmartMemoryBackup {
                     var entry = zip.nextEntry
                     while (entry != null) {
                         entries++
+                        // Har entry par bulane wale ki
+                        // haan jaancho (§376).
+                        requireContinue()
                         if (entries > MAX_RESTORE_ENTRIES) {
                             throw IllegalStateException(
                                 "backup me bahut zyada " +
@@ -3112,6 +3270,7 @@ object SmartMemoryBackup {
                     var entry = zip.nextEntry
                     while (entry != null) {
                         applyEntries++
+                        requireContinue()
                         if (applyEntries >
                             MAX_RESTORE_ENTRIES
                         ) {
@@ -3231,6 +3390,7 @@ object SmartMemoryBackup {
                         entry = zip.nextEntry
                     }
                 }
+            requireContinue()
             val settings = settingsText
             if (settings != null) {
                 settingsSnapshot =
@@ -3247,6 +3407,7 @@ object SmartMemoryBackup {
             }
             // Chat sabse aakhir me — file/settings
             // fail hon toh chat achhuti rahegi.
+            requireContinue()
             val chat = chatText
             if (chat != null) {
                 chatResult = importChatsToDb(context, chat)

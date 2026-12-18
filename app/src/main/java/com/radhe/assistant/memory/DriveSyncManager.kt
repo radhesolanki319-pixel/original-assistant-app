@@ -1303,7 +1303,23 @@ object DriveSyncManager {
                 // auto-sync achhe cloud backup ko
                 // kuchal sakta tha.
                 var result = SmartMemoryBackup
-                    .restoreFromZip(activity, tmp)
+                    .restoreFromZip(activity, tmp) {
+                        // Apply ke beech account badle
+                        // (picker raasta busy-jaal se
+                        // bahar hai) ya deadline paar
+                        // ho toh restore beech me ruk
+                        // kar rollback karega (§376) —
+                        // pehle purane account ka data
+                        // lag jata tha, baad wali jaanch
+                        // sirf prefs-likhai rokti thi.
+                        accountCurrent(
+                            activity, email, generation
+                        ) && try {
+                            checkDeadline(); true
+                        } catch (ignored: Throwable) {
+                            false
+                        }
+                    }
                 requireAccountCurrent(
                     activity, email, generation
                 )
@@ -1395,15 +1411,22 @@ object DriveSyncManager {
     // --------------------------------------------------
 
     /**
-     * Natija: true = sync ho gaya ya is baar sync ka
-     * kaam hi nahi tha (connect nahi / restore-check
-     * / dusra sync chal raha); false = asal nakami,
-     * bulane wala auto-snapshot nishan aage na
-     * badhaye taaki agli baar phir koshish ho.
-     * Pehle nakami chup rehti thi, purana "Synced"
-     * status khada rehta tha aur nishan badh jane se
-     * retry 30 minute tal jata tha.
+     * Auto-sync ka asal natija (§376). Pehle Boolean
+     * tha aur skip par bhi true aata tha — enrich
+     * khabar me Drive ka zikr hi nahi hota tha, user
+     * ko lagta tha sab chadh gaya, aur auto-snapshot
+     * nishan busy/restore-check skip par bhi aage
+     * badh kar retry 30 minute taal deta tha.
+     * UPLOADED = asal chadha. SKIPPED_IDLE = sync ka
+     * kaam hi nahi tha (connect nahi / chat khaali).
+     * SKIPPED_BLOCKED = Drive juda hai par is baar
+     * roka gaya (restore-check / adhura build / dusra
+     * sync) — khabar me wajah, nishan aage nahi.
+     * FAILED = asal nakami, nishan aage nahi.
      */
+    enum class SyncOutcome {
+        UPLOADED, SKIPPED_IDLE, SKIPPED_BLOCKED, FAILED
+    }
     /** Auto raasta asal me upload karega ya nahi —
      *  Downloads mirror isi par band hai (§373):
      *  restore-check / connect-na-ho haalat me
@@ -1431,18 +1454,22 @@ object DriveSyncManager {
         context: Context,
         zipFile: File,
         messageCount: Int
-    ): Boolean {
+    ): SyncOutcome {
         try {
             val store = prefs(context)
             val email =
                 prefString(store, KEY_ACCOUNT_EMAIL)
-            if (email.isBlank()) return true
-            if (messageCount <= 0) return true
+            if (email.isBlank()) {
+                return SyncOutcome.SKIPPED_IDLE
+            }
+            if (messageCount <= 0) {
+                return SyncOutcome.SKIPPED_IDLE
+            }
             if (prefRestoreCheck(store)) {
                 // Purana backup Drive par ho sakta hai —
                 // user ke Restore/Backup Now chune bina
                 // auto-sync use kuchal nahi dega.
-                return true
+                return SyncOutcome.SKIPPED_BLOCKED
             }
             // Adhura build (chat kata / file chhuti)
             // auto nahi chadhega (§373) — poori cloud
@@ -1465,11 +1492,13 @@ object DriveSyncManager {
                     ).commit()
                 } catch (ignored: Throwable) {
                 }
-                return true
+                return SyncOutcome.SKIPPED_BLOCKED
             }
             val generation = sAccountGeneration.get()
             val syncOp = beginSync()
-            if (syncOp == 0L) return true
+            if (syncOp == 0L) {
+                return SyncOutcome.SKIPPED_BLOCKED
+            }
             // Local backup ke andar se aaya ho toh wahi
             // thread darwaza gehraai se le lega; shell
             // chal raha ho toh auto-sync is baar rukega
@@ -1478,14 +1507,14 @@ object DriveSyncManager {
                     .tryBeginBackupOrRestore() != null
             ) {
                 endSync(syncOp)
-                return false
+                return SyncOutcome.FAILED
             }
             try {
                 uploadOrUpdateSingleFile(
                     context, email, zipFile, generation,
                     shrinkageGuard = true
                 )
-                return true
+                return SyncOutcome.UPLOADED
             } catch (consent: ConsentNeededException) {
                 // Peeche se consent dabba nahi khul
                 // sakta — wajah status me dikhe, user
@@ -1498,7 +1527,7 @@ object DriveSyncManager {
                     ).commit()
                 } catch (ignored: Throwable) {
                 }
-                return false
+                return SyncOutcome.FAILED
             } catch (error: Throwable) {
                 // Nakami status me sach bole — purana
                 // "Synced" khada rehna jhooth tha.
@@ -1510,13 +1539,13 @@ object DriveSyncManager {
                     ).commit()
                 } catch (ignored: Throwable) {
                 }
-                return false
+                return SyncOutcome.FAILED
             } finally {
                 ShellBackupGate.endBackupOrRestore()
                 endSync(syncOp)
             }
         } catch (ignored: Throwable) {
-            return false
+            return SyncOutcome.FAILED
         }
     }
 

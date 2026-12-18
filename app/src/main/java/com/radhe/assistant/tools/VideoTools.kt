@@ -1051,6 +1051,10 @@ class ToolSearchTool(
     private val toolsProvider: () -> List<Tool>
 ) : Tool {
     override val name = "tool_search"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "Apne auzaaron me khojo — kaam batao, milte-julte tool " +
             "ke naam aur varnan milenge. Kaunsa tool use karna " +

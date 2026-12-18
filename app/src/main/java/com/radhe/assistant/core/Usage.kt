@@ -495,6 +495,10 @@ object UsageStore {
 /** usage_report tool — user puche toh hisaab saaf shabdon me. */
 class UsageReportTool(private val context: Context) : Tool {
     override val name = "usage_report"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "Model usage ka hisaab dekho: aaj aur pichhle dinon me " +
             "kitni call aur kitne token (bheje + aaye) lage, " +

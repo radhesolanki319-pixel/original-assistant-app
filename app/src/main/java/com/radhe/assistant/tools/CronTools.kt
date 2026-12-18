@@ -143,6 +143,10 @@ class CronCreateTool(context: Context) : Tool {
 class CronListTool(context: Context) : Tool {
     private val appContext = context.applicationContext
     override val name = "cron_list"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "Lage hue samay wale kaamon ki suchi dekho. " +
             "Zyada hon toh limit aur offset se tukdo me dekho."

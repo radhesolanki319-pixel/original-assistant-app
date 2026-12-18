@@ -285,6 +285,10 @@ object ModelCatalog {
 /** Agent tool: server par kaun se model hain, chuna hai ya nahi. */
 class ListModelsTool(private val settings: SettingsStore) : Tool {
     override val name = "list_models"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "Provider server par uplabdh modelon ki suchi lao aur batao " +
             "chuna hua model usme hai ya nahi. User model badalne ya " +

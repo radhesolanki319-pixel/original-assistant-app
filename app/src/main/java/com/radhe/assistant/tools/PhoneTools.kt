@@ -472,6 +472,10 @@ class SmsComposeTool(private val context: Context) : Tool {
  */
 class ShizukuStatusTool(private val context: Context) : Tool {
     override val name = "shizuku_status"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "Shizuku ki asal haalat dekho — app hai ya nahi, " +
             "service chalu hai ya nahi, anumati mili hai ya " +

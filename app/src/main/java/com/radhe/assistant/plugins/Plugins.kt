@@ -660,6 +660,10 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
 class PluginListTool(context: Context) : Tool {
     private val appContext = context.applicationContext
     override val name = "plugin_list"
+    // §376: personal-read — peeche (cron/gateway/
+    // MCP) band, saamne waisa hi. Ajnabi text/
+    // prompt-injection se yeh data bahar nahi jayega.
+    override val backgroundAllowed = false
     override val description =
         "Jude hue plugins ki suchi dekho. Plugin ek plugin.json " +
             "ghoshna hai (koi code nahi chalta); uske tools " +
