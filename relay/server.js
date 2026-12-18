@@ -599,6 +599,27 @@ async function handlePairRegister(req, res) {
   });
   return sendJson(res, 200, { ok: true, expiresInSec: 600 });
 }
+// §379: pairing cancel — darwaza band / nayi chaabi
+// par chalu code turant marega. Pehle code 10 minute
+// claimable rehta tha; band karna revoke nahi tha,
+// chaabi darwaza phir chalu hote hi kaam kar jati thi.
+// Sirf wahi chaabi apni entry mita sakti hai.
+async function handlePairCancel(req, res) {
+  const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
+  if (!m || m[1].trim().length < 16) {
+    return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
+  }
+  await readBody(req).catch(() => "");
+  const chaabi = m[1].trim();
+  let removed = 0;
+  for (const [h, p] of pairings) {
+    if (p.chaabi === chaabi) {
+      pairings.delete(h);
+      removed++;
+    }
+  }
+  return sendJson(res, 200, { ok: true, removed });
+}
 async function handlePairClaim(req, res) {
   // §377: seema per-IP bhi hai — ajnabi nakli claim
   // bhej-bhej kar asal claim ko 429 nahi dega; kul
@@ -656,6 +677,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/pair/register") {
       return await handlePairRegister(req, res);
+    }
+    if (req.method === "POST" && url.pathname === "/pair/cancel") {
+      return await handlePairCancel(req, res);
     }
     if (req.method === "POST" && url.pathname === "/pair/claim") {
       return await handlePairClaim(req, res);

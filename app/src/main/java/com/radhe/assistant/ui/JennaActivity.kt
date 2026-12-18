@@ -3987,6 +3987,16 @@ class JennaActivity : Activity() {
                             .refresh(this@JennaActivity)
                         com.radhe.assistant.gateway.MuseRelayClient
                             .refresh(this@JennaActivity)
+                        if (enabled) {
+                            // §379: darwaza band = chalu
+                            // pairing code bhi turant mare,
+                            // 10 minute claimable na rahe.
+                            com.radhe.assistant.gateway
+                                .MuseRelayClient
+                                .cancelPairing(
+                                    this@JennaActivity
+                                )
+                        }
                     } catch (ignored: Throwable) {
                     }
                 }
@@ -4045,8 +4055,20 @@ class JennaActivity : Activity() {
                                                 }
                                             }
                                     } else {
+                                        // §379: purani chaabi ki
+                                        // pairing entry relay par
+                                        // bhi maro.
+                                        val oldToken =
+                                            settings.museToken()
                                         val fresh = settings
                                             .rotateMuseToken()
+                                        com.radhe.assistant
+                                            .gateway
+                                            .MuseRelayClient
+                                            .cancelPairing(
+                                                this@JennaActivity,
+                                                oldToken
+                                            )
                                         // Purani chaabi ka chalta
                                         // kaam bhi turant ruke.
                                         com.radhe.assistant

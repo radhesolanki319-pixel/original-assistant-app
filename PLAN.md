@@ -19192,3 +19192,59 @@ haalat se asal awaaz/gaane ka naam proof, sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi/pairing, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §379 Web provenance, isolated tool bandish, pairing cancel (2026-12-18 raat, 22:03 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Web provenance (peeche):** cron/malik-gateway/API
+  turn ke prompt me yaad/goals/history hoti hai; khoj
+  natija/page ki ghusi hidayat model se web_fetch ke
+  pate ya dusri khoj ki query me woh data bhar kar
+  bahar bhej sakti thi (GET hi kaafi). Ab turn-scope
+  (coroutine context): peeche web_fetch sirf asal
+  prompt ya is turn ki khoj natijon wala exact pata
+  (model ka joda query/path mana, fragment/port
+  normalize), ek safal khoj/page ke baad dusri khoj
+  band — khoj-natije wale page phir bhi khul sakte
+  hain. Saamne chat waisa hi; seedha MCP bulava
+  scope bina (bulane wala khud pata deta hai, personal
+  prompt hai hi nahi).
+- **Isolated tool bandish:** API/ACP alag-thalag turn
+  ko sirf web_search/web_fetch — goal_list/
+  kanban_list/device_info peeche-chalne wale the,
+  token wali app §378 prompt-bandish ke bawjood tool
+  se goals/board/phone nikaal sakti thi. Suchi filter
+  + runToolQuietly dono jagah jaal. Cron/malik-gateway
+  waisa hi (roz report band nahi hua).
+- **Pairing cancel:** relay POST /pair/cancel (sirf
+  wahi chaabi apni entry mitayegi). Darwaza band aur
+  "nayi chaabi" dono par cancel — pehle code 10 minute
+  claimable rehta tha, band karna revoke nahi tha.
+  Register chalte darwaza band/chaabi badle toh code
+  screen par nahi milega, relay par turant marega.
+  Pending code par 10-minute umar, stop() par saaf.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1285 class,
+sirf purani warnings. Relay local test: register ok,
+galat chaabi cancel removed=0, sahi removed=1, uske
+baad claim 404. node --check, git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §337–§379 agle ek-saath build me jayenge,
+v187 proof pehle. Relay deploy push ke saath hoga,
+tab tak purana relay chalega (cancel waha 404 —
+code apni 10-minute umar par marega, imaandar seema).
+Bache jaal: gateway token epoch-revoke + MCP alag
+scope/token (default band) + Jobs screen token mask,
+relay fake-poller/termux per-IP cap + door waiting
+kul cap, Discord/Slack channel-type jaanch, cron ko
+read-only tool (origin enum ke baad), Muse door LAN
+HTTP chaabi (user faisla), FLAG_SECURE (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, sticker/
+screen proof, Jenna brain key/Google login, nayi
+chaabi/pairing, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

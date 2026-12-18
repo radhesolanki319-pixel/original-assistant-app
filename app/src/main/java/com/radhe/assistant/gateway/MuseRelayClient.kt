@@ -278,8 +278,64 @@ object MuseRelayClient {
                 }
             }
         }
+        // §379: band/chaabi-badlav par pending pairing
+        // bhi saaf — purana code dinon baad taaza
+        // window ke saath phir register nahi hoga.
+        // (Pairing khud rotation ke baad stop() bulati
+        // hai, pending uske baad banta hai — woh nahi
+        // mitega.)
+        pendingPairCode = null
+        pendingPairToken = null
+        pendingPairAtMs = 0L
         // Poll apne timeout (40s) par khud niklega aur
         // generation badla dekh kar band ho jayega.
+    }
+
+    /**
+     * §379: chalu pairing code relay par turant maro —
+     * darwaza band karna ya nayi chaabi banana ab asal
+     * revoke hai, code 10 minute claimable nahi rehta.
+     * token diya ho toh usi (purani) chaabi ki entry
+     * mitegi, warna maujooda chaabi ki. Peeche thread
+     * me, fail ho toh code apni 10-minute umar par
+     * khud marega (imaandar seema).
+     */
+    fun cancelPairing(context: Context, token: String? = null) {
+        pendingPairCode = null
+        pendingPairToken = null
+        pendingPairAtMs = 0L
+        val appContext = context.applicationContext
+        Thread {
+            try {
+                val settings =
+                    AssistantApp.from(appContext).settings
+                val base = settings.museRelayUrl
+                val chaabi = token ?: settings.museToken()
+                if (base.startsWith("https://") &&
+                    chaabi.isNotBlank()
+                ) {
+                    val conn = open("$base/pair/cancel", chaabi)
+                    conn.readTimeout = 15_000
+                    conn.outputStream.use {
+                        it.write(ByteArray(0))
+                    }
+                    try {
+                        (if (conn.responseCode in 200..299) {
+                            conn.inputStream
+                        } else {
+                            conn.errorStream
+                        })?.use { it.readBytes() }
+                    } catch (ignored: Throwable) {
+                    }
+                    conn.disconnect()
+                }
+            } catch (ignored: Throwable) {
+            }
+        }.apply {
+            isDaemon = true
+            name = "jenna-pair-cancel"
+            start()
+        }
     }
 
     /**
@@ -591,6 +647,11 @@ object MuseRelayClient {
     @Volatile
     private var pendingPairToken: String? = null
 
+    // §379: pending code ki umar — 10 minute se purana
+    // pending phir register nahi hoga.
+    @Volatile
+    private var pendingPairAtMs: Long = 0L
+
     fun requestPairingCode(
         context: Context,
         onResult: (String?) -> Unit
@@ -623,7 +684,9 @@ object MuseRelayClient {
                     val pendingToken = pendingPairToken
                     val reuse = pendingCode != null &&
                         pendingToken != null &&
-                        pendingToken == settings.museToken()
+                        pendingToken == settings.museToken() &&
+                        System.currentTimeMillis() -
+                            pendingPairAtMs < 600_000L
                     val token = if (reuse) {
                         pendingToken!!
                     } else {
@@ -665,6 +728,8 @@ object MuseRelayClient {
                         // code dobara bhejega.
                         pendingPairCode = raw
                         pendingPairToken = token
+                        pendingPairAtMs =
+                            System.currentTimeMillis()
                         val conn = open("$base/pair/register", token)
                         conn.readTimeout = 30_000
                         val body = JSONObject()
@@ -686,7 +751,22 @@ object MuseRelayClient {
                         } catch (ignored: Throwable) {
                         }
                         conn.disconnect()
-                        if (status in 200..299) {
+                        if (status in 200..299 &&
+                            (!settings.museDoorEnabled ||
+                                settings.museToken() != token)
+                        ) {
+                            // §379: register chalte darwaza
+                            // band ho gaya ya chaabi badal
+                            // gayi — code screen par nahi
+                            // milega aur relay par bhi
+                            // turant marega, warna band
+                            // darwaze ke peeche claimable
+                            // code pada rehta.
+                            pendingPairCode = null
+                            pendingPairToken = null
+                            pendingPairAtMs = 0L
+                            cancelPairing(appContext, token)
+                        } else if (status in 200..299) {
                             // Safal code dobara tap par
                             // phir nahi milega — agla tap
                             // nayi chaabi + naya code
@@ -694,6 +774,7 @@ object MuseRelayClient {
                             // ilaaj yahi hai).
                             pendingPairCode = null
                             pendingPairToken = null
+                            pendingPairAtMs = 0L
                             code = raw.chunked(4)
                                 .joinToString("-")
                         }

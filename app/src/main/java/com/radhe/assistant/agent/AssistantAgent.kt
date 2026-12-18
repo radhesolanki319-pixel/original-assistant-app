@@ -29,6 +29,7 @@ import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.EmptyToolRegistry
 import com.radhe.assistant.tools.ToolRegistry
+import com.radhe.assistant.tools.WebTools
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -404,6 +405,15 @@ class AssistantAgent(
                     // Bahari cancel (user ka rokna) isse
                     // alag hai — woh CancellationException
                     // bankar waisa hi aage jata hai.
+                    // §379: turn ka web-provenance scope —
+                    // peeche wale turn me web_fetch sirf
+                    // prompt/khoj wala exact pata, ek web
+                    // dekhne ke baad dusri khoj band.
+                    withContext(
+                        WebTools.TurnScope(
+                            background, isolated, userText
+                        )
+                    ) {
                     withTimeoutOrNull(TURN_TIMEOUT_MS) {
                         runTurn(
                             userText, onDelta, onStatus,
@@ -415,6 +425,7 @@ class AssistantAgent(
                         "turn timeout: jawab samay-seema " +
                             "me pura nahi hua"
                     )
+                    }
                 } finally {
                     if (background) {
                         ApprovalGate.backgroundTurns.decrementAndGet()
@@ -831,7 +842,20 @@ class AssistantAgent(
             // jo peeche chalta hi nahi — model round
             // barbaad karke "peeche nahi chalta" sunta tha.
             tools.all()
-                .filter { !background || it.backgroundAllowed }
+                // §379: alag-thalag (API/ACP) turn ko sirf
+                // web auzaar — goal_list/kanban_list/
+                // device_info peeche-chalne wale the, isliye
+                // token wali app prompt-bandish ke bawjood
+                // tool se goals/board/phone nikaal sakti
+                // thi. Cron/malik-gateway waisa hi.
+                .filter {
+                    if (isolated) {
+                        it.name == "web_search" ||
+                            it.name == "web_fetch"
+                    } else {
+                        !background || it.backgroundAllowed
+                    }
+                }
                 .take(128).map { tool ->
                 ToolSpec(
                     tool.name, tool.description,
@@ -2635,6 +2659,19 @@ class AssistantAgent(
             }
         }
         try {
+            // §379: model bina diye tool ka naam bhi
+            // bhej sakta hai — alag-thalag turn me web
+            // ke alawa kuch nahi chalega, suchi me ho
+            // ya na ho.
+            val turnScope = currentCoroutineContext()[
+                WebTools.TurnScope
+            ]
+            if (turnScope != null && turnScope.isolated &&
+                name != "web_search" && name != "web_fetch"
+            ) {
+                return "Yeh auzaar is raaste par uplabdh " +
+                    "nahi hai."
+            }
             if (!tool.backgroundAllowed &&
                 ApprovalGate.backgroundTurns.get() > 0
             ) {

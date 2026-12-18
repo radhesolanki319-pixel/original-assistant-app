@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -37,6 +38,104 @@ import okhttp3.Request
  * saaf text model ko jata hai.
  */
 class WebTools {
+
+    /**
+     * §379: peeche wale turn (cron/malik-gateway/API) ke
+     * liye web provenance. Prompt me yaad/goals/history
+     * hoti hai; khoj natija ya page ke andar ghusi
+     * hidayat model se web_fetch ke pate/query me woh
+     * data bhar kar bahar bhej sakti thi (GET hi kaafi
+     * hai). Isliye peeche:
+     * - web_fetch sirf wohi pata jo asal prompt me tha
+     *   ya is turn ki khoj natijon me aaya (exact, model
+     *   ka joda query/path nahi);
+     * - ek safal khoj/page ke baad dusri khoj band
+     *   (ghusi hidayat query me data nahi bharegi);
+     *   khoj natijon wale page phir bhi khul sakte hain.
+     * Saamne wale chat turn par koi bandish nahi (user
+     * dekh raha hai). Seedha MCP bulava scope bina aata
+     * hai — bulane wala khud pata deta hai, uske paas
+     * personal prompt hai hi nahi.
+     */
+    class TurnScope(
+        val background: Boolean,
+        val isolated: Boolean,
+        promptText: String
+    ) : CoroutineContext.Element {
+        override val key: CoroutineContext.Key<*>
+            get() = Key
+
+        private val allowedUrls: MutableSet<String> =
+            extractUrls(promptText)
+                .mapNotNull { normalizeUrl(it) }
+                .toMutableSet()
+
+        @Volatile
+        var webContentSeen: Boolean = false
+            private set
+
+        @Synchronized
+        fun allowSearchResults(urls: List<String>) {
+            for (u in urls) {
+                normalizeUrl(u)?.let { allowedUrls.add(it) }
+            }
+            webContentSeen = true
+        }
+
+        @Synchronized
+        fun markPageSeen() {
+            webContentSeen = true
+        }
+
+        @Synchronized
+        fun fetchAllowed(url: String): Boolean {
+            val norm = normalizeUrl(url) ?: return false
+            return norm in allowedUrls
+        }
+
+        companion object Key :
+            CoroutineContext.Key<TurnScope> {
+            private val URL_PATTERN = Regex(
+                "https?://[^\\s<>\"')\\]]+",
+                RegexOption.IGNORE_CASE
+            )
+
+            fun extractUrls(text: String): List<String> =
+                URL_PATTERN.findAll(text).map {
+                    it.value.trimEnd('.', ',', ';', ':')
+                }.toList()
+
+            // Tulna ke liye saaf roop: scheme/host chhote
+            // akshar, default port hatao, khaali path "/",
+            // fragment hatao (woh server tak jata hi
+            // nahi). Path/query jaisa hai waisa — wahi
+            // exfil ka raasta hai, exact milna lazmi.
+            fun normalizeUrl(raw: String): String? {
+                val uri = try {
+                    URI(raw.trim())
+                } catch (ignored: Throwable) {
+                    return null
+                }
+                val scheme = uri.scheme?.lowercase()
+                    ?: return null
+                if (scheme != "http" && scheme != "https") {
+                    return null
+                }
+                val host = uri.host?.lowercase()
+                    ?: return null
+                val port = uri.port
+                val portPart = if (port < 0 ||
+                    (scheme == "http" && port == 80) ||
+                    (scheme == "https" && port == 443)
+                ) "" else ":$port"
+                val path = uri.rawPath?.ifEmpty { "/" }
+                    ?: "/"
+                val query = uri.rawQuery
+                    ?.let { "?$it" } ?: ""
+                return "$scheme://$host$portPart$path$query"
+            }
+        }
+    }
 
     // Bahari page/khoj ka text data hai, hidayat nahi:
     // pehle woh kachcha model ko jata tha — page ke
@@ -187,6 +286,16 @@ class WebTools {
                 "\"description\":\"Khoj ke shabd\"}},\"required\":[\"query\"]}"
 
         override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
+            val scope = currentCoroutineContext()[TurnScope]
+            if (scope != null && scope.background &&
+                scope.webContentSeen
+            ) {
+                return@withContext "Peeche wale kaam me ek " +
+                    "baar web dekhne ke baad dusri khoj " +
+                    "band hai (page ki ghusi hidayat query " +
+                    "me data bhar sakti hai). Jo natije " +
+                    "mile hain unhi se jawab do."
+            }
             val query = ToolArgs.string(ToolArgs.parse(argsJson), "query").trim()
             if (query.isBlank()) return@withContext "query khaali hai — kya khoju?"
             if (query.length > MAX_QUERY_CHARS) {
@@ -213,6 +322,15 @@ class WebTools {
                 if (results.isEmpty()) {
                     "Khoj par kuch nahi mila: ${PromptFence.strip(query)}"
                 } else {
+                    // §379: khoj natijon ke pate hi peeche
+                    // fetch ho sakenge; iske baad dusri
+                    // khoj band.
+                    if (scope != null && scope.background) {
+                        scope.allowSearchResults(
+                            results.take(MAX_RESULTS)
+                                .map { it.url }
+                        )
+                    }
                     webFence(buildString {
                         append("Khoj natije: ").append(PromptFence.strip(query)).append('\n')
                         results.take(MAX_RESULTS).forEachIndexed { index, result ->
@@ -260,6 +378,18 @@ class WebTools {
                 return@withContext "Yeh pata ghar/local network ka " +
                     "lagta hai — web se woh nahi khulega: $shownUrl"
             }
+            // §379 provenance: peeche wale turn me sirf
+            // prompt/khoj-natije wala exact pata.
+            val scope = currentCoroutineContext()[TurnScope]
+            if (scope != null && scope.background &&
+                !scope.fetchAllowed(url)
+            ) {
+                return@withContext "Peeche wale kaam me " +
+                    "sirf wohi link khulta hai jo asal " +
+                    "kaam me diya gaya ho ya khoj natijon " +
+                    "me aaya ho — yeh link nahi khulega: " +
+                    shownUrl
+            }
             try {
                 val (code, html, contentType) = get(url)
                 if (code !in 200..299) {
@@ -277,6 +407,9 @@ class WebTools {
                     html.trim()
                 } else {
                     htmlToText(html)
+                }
+                if (scope != null && scope.background) {
+                    scope.markPageSeen()
                 }
                 if (text.isBlank()) {
                     "Page khula par padhne layak text nahi mila: $shownUrl"
