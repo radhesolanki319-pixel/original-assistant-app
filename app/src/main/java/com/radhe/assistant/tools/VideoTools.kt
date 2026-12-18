@@ -1,3 +1,9 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai,
+// warna handler job khatam hone par hi chalta tha
+// aur call readTimeout tak phansi rehti thi.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.tools
 
 import android.content.Context
@@ -573,7 +579,7 @@ class VideoGenerateTool(
         }
         val httpCall = client.newCall(builder.build())
         val cancelHandle = currentCoroutineContext()[Job]
-            ?.invokeOnCompletion { cause ->
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
                 if (cause != null) {
                     try { httpCall.cancel() } catch (ignored: Throwable) {}
                 }
@@ -693,7 +699,7 @@ class VideoGenerateTool(
         // Turn ruke toh download bhi band: blocking read
         // sirf coroutine cancel se nahi rukta tha.
         val cancelHandle = currentCoroutineContext()[Job]
-            ?.invokeOnCompletion { cause ->
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
                 if (cause != null) {
                     try { httpCall.cancel() } catch (ignored: Throwable) {}
                 }

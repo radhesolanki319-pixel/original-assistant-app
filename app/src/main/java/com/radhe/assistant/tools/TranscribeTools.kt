@@ -1,3 +1,9 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai,
+// warna handler job khatam hone par hi chalta tha
+// aur call readTimeout tak phansi rehti thi.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.tools
 
 import android.content.Context
@@ -287,7 +293,7 @@ class TranscribeFileTool(
                     // ruke toh HTTP call bhi usi pal kate.
                     val cancelHandle =
                         currentCoroutineContext()[Job]
-                            ?.invokeOnCompletion { cause ->
+                            ?.invokeOnCompletion(onCancelling = true) { cause ->
                                 if (cause is
                                     CancellationException
                                 ) {

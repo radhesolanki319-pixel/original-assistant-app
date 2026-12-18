@@ -1,3 +1,9 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai,
+// warna handler job khatam hone par hi chalta tha
+// aur call readTimeout tak phansi rehti thi.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.providers
 
 import com.radhe.assistant.core.BoundedRead
@@ -134,7 +140,7 @@ object ModelCatalog {
                 // sunta tha, isliye naya message bhi ~60s
                 // taale ke peeche phansa rehta.
                 val cancelHook = currentCoroutineContext()[Job]
-                    ?.invokeOnCompletion { cause ->
+                    ?.invokeOnCompletion(onCancelling = true) { cause ->
                         if (cause != null) {
                             try { call.cancel() }
                             catch (ignored: Throwable) {}

@@ -1,3 +1,9 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai,
+// warna handler job khatam hone par hi chalta tha
+// aur call readTimeout tak phansi rehti thi.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.tools
 
 import android.Manifest
@@ -1129,7 +1135,7 @@ class DownloadFileTool(private val context: Context) : Tool {
         block: suspend (okhttp3.Response) -> T
     ): T {
         val handle = currentCoroutineContext()[Job]
-            ?.invokeOnCompletion { cause ->
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
                 if (cause != null) {
                     try { call.cancel() } catch (ignored: Throwable) {}
                 }

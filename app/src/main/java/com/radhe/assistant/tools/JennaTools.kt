@@ -1,3 +1,9 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai,
+// warna handler job khatam hone par hi chalta tha
+// aur call readTimeout tak phansi rehti thi.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.tools
 
 import android.content.Context
@@ -260,6 +266,11 @@ class JennaTools(context: Context) {
 
     inner class BridgeCheckTool : Tool {
         override val name = "bridge_check"
+        // Natije me file/hermes jawab jaisa rahasya
+        // ho sakta hai — peeche (cron/Telegram/
+        // subagent) bina dekhe nahi padhega (§345
+        // wala hi niyam, yaha chhuta tha).
+        override val backgroundAllowed = false
         override val description =
             "bridge_send ke natije ko id se padho. Natija na aaya " +
                 "ho toh saaf bataega ki abhi intezaar hai."
@@ -611,7 +622,7 @@ class JennaTools(context: Context) {
         block: suspend (okhttp3.Response) -> T
     ): T {
         val handle = currentCoroutineContext()[Job]
-            ?.invokeOnCompletion { cause ->
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
                 if (cause != null) {
                     try { call.cancel() } catch (ignored: Throwable) {}
                 }

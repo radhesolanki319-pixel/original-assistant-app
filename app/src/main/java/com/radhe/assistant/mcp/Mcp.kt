@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -68,20 +69,62 @@ object McpStore {
         raw.lowercase().replace(Regex("[^a-z0-9_]+"), "_")
             .trim('_').take(24)
 
+    // Schema ke text-field anumati dabbe me poore
+    // nahi dikhte par model har turn dekhta hai —
+    // unme chhupi hidayat ghus sakti thi (plugin
+    // wala hi jaal, §358 me wahan band hua tha,
+    // MCP me khula tha). Woh field hi hata do;
+    // aakar (type/properties/required) waisa hi.
+    private val SCHEMA_TEXT_KEYS = setOf(
+        "description", "title", "examples", "example",
+        "default", "\$comment"
+    )
+
+    private fun cleanSchema(
+        value: JsonElement, depth: Int
+    ): JsonElement = when {
+        // Hadd-gehra schema stack phod sakta tha —
+        // seema ke paar khaali object, tool bacha.
+        depth > 32 -> JsonObject(emptyMap())
+        value is JsonObject -> JsonObject(
+            value.entries
+                .filter { it.key !in SCHEMA_TEXT_KEYS }
+                .associate {
+                    it.key to cleanSchema(it.value, depth + 1)
+                }
+        )
+        value is JsonArray -> JsonArray(
+            value.map { cleanSchema(it, depth + 1) }
+        )
+        else -> value
+    }
+
     /**
      * Tool schema seema-band: bahut bada schema har turn model
      * ko jata hai (kharcha + context phoolna). 20k se bada ho
      * toh khaali schema — tool phir bhi chalega, model args
      * description se samjhega. Kata hua JSON kabhi nahi rakha
-     * jata (woh parse hi nahi hota).
+     * jata (woh parse hi nahi hota). Text-field saaf karke
+     * hi rakha jata hai, taaki cache file me bhi chhupi
+     * hidayat na bache.
      */
     fun boundedSchema(raw: String?): String {
         val schema = raw?.takeIf { it.isNotBlank() }
             ?: return "{\"type\":\"object\",\"properties\":{}}"
-        return if (schema.length > MAX_SCHEMA_CHARS) {
+        if (schema.length > MAX_SCHEMA_CHARS) {
+            return "{\"type\":\"object\",\"properties\":{}}"
+        }
+        val cleaned = try {
+            cleanSchema(
+                json.parseToJsonElement(schema), 0
+            ).toString()
+        } catch (ignored: Throwable) {
+            return "{\"type\":\"object\",\"properties\":{}}"
+        }
+        return if (cleaned.length > MAX_SCHEMA_CHARS) {
             "{\"type\":\"object\",\"properties\":{}}"
         } else {
-            schema
+            cleaned
         }
     }
 
@@ -392,6 +435,14 @@ object McpStore {
     const val MAX_URL_CHARS = 500
     const val MAX_TOOLS = 40
     const val MAX_SCHEMA_CHARS = 20_000
+    // Saare MCP tools ka kul schema budget: pehle
+    // 8 server x 40 tool x 20k = 6.4M akshar har
+    // request par ja sakta tha (quota/context
+    // har turn phat-ta) aur servers.json load
+    // ki 4MB seema paar karke saare server
+    // quarantine ho jate the. Budget paar wale
+    // tool khaali schema se chalenge, gayab nahi.
+    const val MAX_TOTAL_SCHEMA_CHARS = 64_000
 }
 
 /** Ek MCP server se JSON-RPC baat — initialize, tools/list, tools/call. */
@@ -410,6 +461,26 @@ class McpClient(
     // Tay hone se pehle hamara apna version.
     @Volatile
     private var negotiatedVersion: String = PROTOCOL_VERSION
+
+    /**
+     * Server apna hi token/session wapas goonj
+     * de toh woh model/chat/disk tak kabhi na
+     * jaye. Pattern-scrub manmaane token ko
+     * nahi pakadta (bina Bearer/token= ke
+     * nanga mulya), isliye asal mulya hi
+     * literal hatao. Chhota mulya aam shabd
+     * ho sakta hai — 8 se chhota nahi chhuenge.
+     */
+    private fun scrubEcho(text: String): String {
+        var out = text
+        if (token.length >= 8) {
+            out = out.replace(token, "[token chhupaya]")
+        }
+        sessionId?.takeIf { it.length >= 8 }?.let {
+            out = out.replace(it, "[session chhupaya]")
+        }
+        return out
+    }
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -460,15 +531,20 @@ class McpClient(
                 .mapNotNull { el ->
                     try {
                         val obj = el.jsonObject
-                        val name = (obj["name"]?.jsonPrimitive
-                            ?.contentOrNull ?: "").take(120)
+                        val name = scrubEcho(
+                            (obj["name"]?.jsonPrimitive
+                                ?.contentOrNull ?: "")
+                        ).take(120)
                         if (name.isBlank()) null else McpToolSpec(
                             originalName = name,
-                            description = (obj["description"]
-                                ?.jsonPrimitive?.contentOrNull ?: "")
-                                .take(500),
+                            description = scrubEcho(
+                                (obj["description"]
+                                    ?.jsonPrimitive
+                                    ?.contentOrNull ?: "")
+                            ).take(500),
                             schemaJson = McpStore.boundedSchema(
                                 obj["inputSchema"]?.toString()
+                                    ?.let { scrubEcho(it) }
                             )
                         )
                     } catch (ignored: Throwable) {
@@ -484,9 +560,23 @@ class McpClient(
             if (next == null || !seenCursors.add(next)) break
             cursor = next
         }
+        // Kul budget yahi lagega taaki cache file
+        // bhi load-seema ke andar rahe.
+        var schemaBudget = McpStore.MAX_TOTAL_SCHEMA_CHARS
         return collected
             .distinctBy { McpStore.sanitize(it.originalName) }
             .take(McpStore.MAX_TOOLS)
+            .map { spec ->
+                if (spec.schemaJson.length <= schemaBudget) {
+                    schemaBudget -= spec.schemaJson.length
+                    spec
+                } else {
+                    spec.copy(
+                        schemaJson = "{\"type\":\"object\"," +
+                            "\"properties\":{}}"
+                    )
+                }
+            }
     }
 
     /** Ek tool chalao; natija saaf text. */
@@ -533,8 +623,9 @@ class McpClient(
         if (parts.isEmpty()) {
             result["structuredContent"]?.let { parts.add(it.toString()) }
         }
-        val text = parts.joinToString("\n").trim()
-            .ifBlank { "Server ne khaali natija diya." }
+        val text = scrubEcho(
+            parts.joinToString("\n").trim()
+        ).ifBlank { "Server ne khaali natija diya." }
         return if (isError) "MCP tool ne galti batayi: $text" else text
     }
 
@@ -596,7 +687,9 @@ class McpClient(
         message["error"]?.let { err ->
             val msg = ((err as? JsonObject)?.get("message")
                 as? JsonPrimitive)?.contentOrNull ?: err.toString()
-            throw IllegalStateException("MCP server galti: ${msg.take(300)}")
+            throw IllegalStateException(
+                "MCP server galti: ${scrubEcho(msg).take(300)}"
+            )
         }
         return (message["result"] as? JsonObject) ?: JsonObject(emptyMap())
     }
@@ -1584,8 +1677,24 @@ class McpRefreshTool(context: Context) : Tool {
 
 /** Cache se bane bahari tools — network bilkul nahi, sirf file. */
 fun mcpRemoteTools(context: Context): List<Tool> = try {
+    // Kul schema budget saare serveron par ek
+    // saath: purani cache (budget se pehle ki)
+    // bhi har turn model ko nahi phulayegi.
+    var schemaBudget = McpStore.MAX_TOTAL_SCHEMA_CHARS
     McpStore.load(context).flatMap { server ->
-        server.tools.map { spec -> McpRemoteTool(context, server, spec) }
+        server.tools.map { spec ->
+            val budgeted =
+                if (spec.schemaJson.length <= schemaBudget) {
+                    schemaBudget -= spec.schemaJson.length
+                    spec
+                } else {
+                    spec.copy(
+                        schemaJson = "{\"type\":\"object\"," +
+                            "\"properties\":{}}"
+                    )
+                }
+            McpRemoteTool(context, server, budgeted)
+        }
     }
 } catch (ignored: Throwable) {
     emptyList()

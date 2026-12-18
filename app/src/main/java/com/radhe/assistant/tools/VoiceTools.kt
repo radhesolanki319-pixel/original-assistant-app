@@ -18,6 +18,22 @@ class SpeakTool(context: Context) : Tool {
             "Keep it short and clean, no code or links."
     override val parametersJson =
         """{"type":"object","properties":{"text":{"type":"string","description":"Text to speak aloud"}},"required":["text"]}"""
+    // Awaaz bahar jati hai — saamne wale turn me
+    // bhi ghusi hidayat (web/screen/file) bina
+    // dabbe ke kuch bulwa sakti thi. Ek baar haan
+    // yaad rahegi (music wala hi bartav), peeche
+    // bilkul band.
+    override val needsApproval = true
+    override val rememberApproval = true
+    override val backgroundAllowed = false
+
+    override fun approvalSummary(argsJson: String): String {
+        val text = ToolArgs.string(
+            ToolArgs.parse(argsJson), "text"
+        ).trim().replace(Regex("\\s+"), " ")
+        return "Phone se awaaz me bolu: \"" +
+            text.take(300) + "\""
+    }
 
     override suspend fun run(argsJson: String): String {
         // Peeche wala kaam (cron/Telegram) phone se awaaz

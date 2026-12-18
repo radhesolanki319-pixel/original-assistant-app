@@ -77,8 +77,18 @@ class MusicControlTool(
     // Monotonic (elapsedRealtime) antim ghadi —
     // darwaza relay expiry se bana kar deta hai.
     // 0 ho toh run() apni 75s seema lagata hai.
-    private var deadlineElapsedMs: Long = 0L
+    deadlineElapsedMs: Long = 0L
 ) : Tool {
+
+    // Bulane wale ki di ghadi (relay har baar
+    // taaza tool banata hai). Chat wala tool
+    // process bhar ek hi rehta hai — pehle
+    // run() ki 75s ghadi instance par pakki
+    // reh jati thi aur 75s baad har music
+    // kaam hamesha ke liye "samay khatam"
+    // bolta tha (v187 Lark proof ka jaal).
+    private val callerDeadlineMs = deadlineElapsedMs
+    private var deadlineElapsedMs: Long = deadlineElapsedMs
 
     // Koi side-effect kadam asal me fire hua ya
     // nahi — darwaza isi se outcome_unknown tay
@@ -158,10 +168,16 @@ class MusicControlTool(
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.Main) {
-            if (deadlineElapsedMs <= 0L) {
-                deadlineElapsedMs =
-                    SystemClock.elapsedRealtime() + 75_000L
+            // Har run taazi haalat se: bulane wale
+            // ki ghadi na ho toh is run ki apni
+            // 75s seema, purani ghadi/nishan saaf.
+            deadlineElapsedMs = if (callerDeadlineMs > 0L) {
+                callerDeadlineMs
+            } else {
+                SystemClock.elapsedRealtime() + 75_000L
             }
+            deadlineHit = false
+            firedSideEffect = false
             when (val action = actionOf(argsJson)) {
                 "now_playing" -> nowPlaying()
                 "play", "pause", "toggle", "next",

@@ -1,3 +1,9 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai,
+// warna handler job khatam hone par hi chalta tha
+// aur call readTimeout tak phansi rehti thi.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.tools
 
 import com.radhe.assistant.core.CrashRecorder
@@ -455,7 +461,7 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             currentCoroutineContext().ensureActive()
             val request = okhttp3.Request.Builder().url(url).get().build()
             val call = http.newCall(request)
-            val cancelHandle = job?.invokeOnCompletion {
+            val cancelHandle = job?.invokeOnCompletion(onCancelling = true) {
                 if (job.isCancelled) call.cancel()
             }
             val redirect = try {

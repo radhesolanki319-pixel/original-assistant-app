@@ -102,6 +102,16 @@ object SmartMemoryBackup {
     // me hota hai, isliye seema jaan-bujh kar seemit.
     private const val MAX_SNAPSHOT_BYTES =
         96L * 1024L * 1024L
+    // Seedha-zip raaste ki kul seema: pehle sirf
+    // per-file (16MB) + ginati (3000) seema thi —
+    // kul zip GBon me ja sakti thi, phone bhar
+    // sakta tha aur restore ki 512MB kul seema
+    // se badi zip achhe cloud backup ko kuchal
+    // kar khud kabhi restore hi nahi hoti thi.
+    // Chat JSON (128MB tak) + settings milakar
+    // bhi kul restore seema ke andar rahe.
+    private const val MAX_TREE_TOTAL_BYTES =
+        320L * 1024L * 1024L
 
     private val SNAPSHOT_ITEMS = listOf(
         "memory", "skills", "workspace", "goals.json",
@@ -154,6 +164,10 @@ object SmartMemoryBackup {
         var skipped = 0
         var secretSkipped = 0
         var limitHit = false
+        // Seedha-zip raaste par ab tak zip me gaya
+        // kul aakar + kul-seema ek hi baar ginati me.
+        var treeBytes = 0L
+        var totalLimitHit = false
     }
 
     /** Enrich ka asal natija — pehle Unit tha aur
@@ -188,7 +202,8 @@ object SmartMemoryBackup {
         val json: String,
         val timeline: String,
         val messageCount: Int,
-        val truncated: Boolean = false
+        val truncated: Boolean = false,
+        val failed: Boolean = false
     )
 
     // Chat ki kachchi katarein, ek-pal snapshot se.
@@ -212,7 +227,12 @@ object SmartMemoryBackup {
 
     private class RawChat(
         val sessions: List<RawChatSession>,
-        val truncated: Boolean
+        val truncated: Boolean,
+        // DB file hai par padhai beech me giri —
+        // kataav (seema) se alag hai: adhura
+        // capture achhe cloud backup ko kabhi
+        // nahi kuchlega, backup banna hi rukega.
+        val failed: Boolean = false
     )
 
     // --------------------------------------------------
@@ -421,6 +441,19 @@ object SmartMemoryBackup {
         val chat = buildChatExport(
             rawChat ?: captureChatSnapshot(context)
         )
+        if (chat.failed) {
+            // Chat DB padhai beech me giri — adhura
+            // capture achhe cloud backup ko kabhi
+            // nahi kuchlega (kharab store wala hi
+            // niyam). Seema-kataav alag hai: woh
+            // chetaavni ke saath jata hai, kyunki
+            // taaza baatcheet pehle aati hai.
+            lastDriveBuildProblem =
+                "chat padhi nahi gayi, isliye backup " +
+                    "nahi bana — purana cloud backup " +
+                    "achhuta hai"
+            return null
+        }
         val snap = snapshot
         // Kharab local store achhe cloud backup ko
         // kabhi nahi kuchlega: tasveer me aayi har
@@ -507,6 +540,19 @@ object SmartMemoryBackup {
             tmp.delete()
             lastDriveBuildProblem =
                 "backup zip khaali bani"
+            return null
+        }
+        if (tmp.length() > MAX_RESTORE_TOTAL_BYTES) {
+            // Restore ki kul seema se badi zip
+            // kabhi restore hi nahi hogi — use
+            // achhe cloud backup par chadhana
+            // matlab backup kho dena. Purani zip
+            // achhuti, wajah status me.
+            tmp.delete()
+            lastDriveBuildProblem =
+                "backup bahut bada hai, isliye nahi " +
+                    "bana — purana cloud backup " +
+                    "achhuta hai"
             return null
         }
         // Pehle target mita kar rename karne se beech
@@ -853,6 +899,25 @@ object SmartMemoryBackup {
             val chat = buildChatExport(
                 rawChat ?: captureChatSnapshot(context)
             )
+            if (chat.failed &&
+                "workspace/exports/" +
+                    "sessions_full_backup.json" !in existing
+            ) {
+                // Chat padhai giri aur zip me chat
+                // pehle se hai bhi nahi — adhuri
+                // chat jodkar mirror/Drive par
+                // bhejna achhe cloud backup ko
+                // kuchal deta. Zip jaisi hai waisi
+                // local rahegi, aage nahi jayegi.
+                return EnrichResult(
+                    false, 0, 0, skippedMemory,
+                    false,
+                    "settings_safe.json" in existing,
+                    true, false, false,
+                    "chat padhi nahi gayi, backup " +
+                        "aage nahi bheja gaya"
+                )
+            }
             // lastDriveBuildWarning yaha NAHI lagta:
             // woh Drive build ki khabar hai, enrich
             // use badal kar manual/auto sync ke
@@ -1075,6 +1140,19 @@ object SmartMemoryBackup {
             // jati thi aur backup "Synced" poora
             // lagta tha. Fail = file chhuti, ginati
             // me sach.
+            // Kul seema: seedha-zip raasta pehle
+            // bina kul seema ke tha (3000 x 16MB).
+            // Seema paar wali file chhutegi,
+            // ginati me ek hi baar sach aayega.
+            if (stats.treeBytes + entryFile.length() >
+                MAX_TREE_TOTAL_BYTES
+            ) {
+                if (!stats.totalLimitHit) {
+                    stats.totalLimitHit = true
+                    stats.skipped++
+                }
+                return@walkSnapshotTree
+            }
             val bytes = try {
                 readFileBounded(
                     entryFile, MAX_TREE_FILE_BYTES
@@ -1084,7 +1162,17 @@ object SmartMemoryBackup {
             }
             if (bytes == null) {
                 stats.skipped++
+            } else if (stats.treeBytes + bytes.size >
+                MAX_TREE_TOTAL_BYTES
+            ) {
+                // Padhai ke beech file badh gayi —
+                // asal aakar par bhi wahi seema.
+                if (!stats.totalLimitHit) {
+                    stats.totalLimitHit = true
+                    stats.skipped++
+                }
             } else {
+                stats.treeBytes += bytes.size
                 zip.putNextEntry(ZipEntry(entryRel))
                 zip.write(bytes)
                 zip.closeEntry()
@@ -1500,6 +1588,7 @@ object SmartMemoryBackup {
     ): RawChat {
         val sessions = ArrayList<RawChatSession>()
         var truncated = false
+        var failed = false
         var totalChars = 0L
         var current: RawChatSession? = null
         try {
@@ -1519,7 +1608,19 @@ object SmartMemoryBackup {
                             "m.createdAt FROM sessions s " +
                             "LEFT JOIN messages m " +
                             "ON m.sessionId = s.id " +
-                            "ORDER BY s.id ASC, m.id ASC",
+                            // Taaza baatcheet pehle:
+                            // seema par kataav ho toh
+                            // purani chhute, chalti/
+                            // nayi nahi. Pehle id ASC
+                            // tha — kataav hamesha
+                            // sabse nayi chat kha
+                            // jata tha. Session ke
+                            // andar message kram
+                            // purana-se-naya hi hai
+                            // (restore ka prefix
+                            // milan usi par hai).
+                            "ORDER BY s.updatedAt DESC, " +
+                            "s.id DESC, m.id ASC",
                         null
                     ).use { cursor ->
                         var stop = false
@@ -1588,10 +1689,21 @@ object SmartMemoryBackup {
             // Beech me DB fail ho toh aadha export
             // poora bankar nahi jayega — flag sach
             // bolega, aur chalti (aadhi) session
-            // nahi jayegi (purana bartav).
+            // nahi jayegi (purana bartav). Yeh
+            // seema-kataav nahi, asal nakami hai:
+            // failed alag se, taaki bulane wala
+            // adhure capture se achha cloud
+            // backup na kuchle.
             truncated = true
+            failed = true
         }
-        return RawChat(sessions, truncated)
+        // Chunav taaza-pehle hua, par export ka
+        // kram purana-se-naya hi rakho: timeline
+        // padhne me sahi lage aur restore ka
+        // "aakhri jodi session chalu bane" wala
+        // niyam taaza par hi lage.
+        sessions.reverse()
+        return RawChat(sessions, truncated, failed)
     }
 
     /**
@@ -1682,12 +1794,27 @@ object SmartMemoryBackup {
         root.put("sessions", sessionsJson)
         return ChatExport(
             root.toString(2), timeline.toString(),
-            messageCount, truncated
+            messageCount, truncated, raw.failed
         )
     }
 
-    /** Natija: [sessions jode, messages jode]. */
+    /** Natija: [sessions jode, messages jode].
+     *  Poora import SessionStore ke WRITE_LOCK
+     *  me: pehle kachchi SQLite likhai bina
+     *  taale ke chalti thi aur beech me chalti
+     *  chat ka save/delete usse takra sakta
+     *  tha. Restore peeche ke thread par hai,
+     *  isliye blocking taala surakshit hai;
+     *  save kataar me rukega, girega nahi. */
     private fun importChatsToDb(
+        context: Context,
+        text: String
+    ): IntArray =
+        SessionStore.withWriteLockBlocking {
+            importChatsToDbLocked(context, text)
+        }
+
+    private fun importChatsToDbLocked(
         context: Context,
         text: String
     ): IntArray {

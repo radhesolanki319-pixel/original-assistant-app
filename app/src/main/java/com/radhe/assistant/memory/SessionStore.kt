@@ -8,6 +8,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -183,6 +184,25 @@ class SessionStore(context: Context) {
         // nahi thi). Instance kai ban sakte hain, isliye
         // taala saajha hai.
         private val WRITE_LOCK = Mutex()
+
+        /**
+         * Sync raaste (backup restore ka chat
+         * import) ke liye wahi WRITE_LOCK.
+         * Pehle restore kachchi SQLite se bina
+         * taale ke likhta tha: beech me chalti
+         * chat ka save/delete takra sakta tha
+         * (SQLITE_BUSY par save chup-chaap
+         * girta, ya miti chat me import ke
+         * message anath bante, ya active
+         * chunav beech me badal jata).
+         * Bulane wala peeche ke thread par ho
+         * (restore waisa hi hai) aur taala
+         * pakde hue kabhi na bulaye — Mutex
+         * dobara nahi khulta, atak jayega.
+         */
+        fun <T> withWriteLockBlocking(block: () -> T): T =
+            runBlocking { WRITE_LOCK.withLock { block() } }
+
         private const val KEY_ACTIVE_SESSION = "active_session_id"
         private const val EXPORT_FORMAT = "original-assistant-chat-v1"
         private const val MAX_EXPORT_SESSIONS = 100

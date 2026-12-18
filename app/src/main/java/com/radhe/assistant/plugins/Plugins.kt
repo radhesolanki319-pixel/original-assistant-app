@@ -501,6 +501,18 @@ private fun readBounded(
     return out.toString(Charsets.UTF_8.name())
 }
 
+/**
+ * Dabbe ke liye ek-line roop (MCP wala hi niyam):
+ * plugin ke varnan/naam/pate me newline ghusa kar
+ * nakli "Args bahar jayenge: {}" hissa ban sakta
+ * tha — user nakli benign hissa padh kar haan
+ * deta, asal args neeche hote. Bahari text dabbe
+ * me hamesha ek line me, asal args/hidayat ka
+ * apna hissa alag saaf dikhega.
+ */
+private fun pluginDialogLine(text: String): String =
+    text.replace(Regex("\\s+"), " ").trim()
+
 /** Plugin ke tools agent ke auzaar bankar — har call par anumati. */
 fun pluginTools(context: Context): List<Tool> = try {
     PluginStore.list(context).flatMap { plugin ->
@@ -525,9 +537,11 @@ class PluginRemoteTool(private val spec: PluginToolSpec) : Tool {
     override val rememberApproval: Boolean = false
 
     override fun approvalSummary(argsJson: String): String =
-        "Plugin '${spec.plugin}' ka '${spec.tool}' chalau? " +
-            "(${spec.url})\nPlugin ke anusaar yeh tool: " +
-            spec.description.take(500) +
+        "Plugin '${pluginDialogLine(spec.plugin)}' ka " +
+            "'${pluginDialogLine(spec.tool)}' chalau? " +
+            "(${pluginDialogLine(spec.url)})\n" +
+            "Plugin ke anusaar yeh tool: " +
+            pluginDialogLine(spec.description.take(500)) +
             "\n\nArgs bahar jayenge:\n\n" +
             if (argsJson.length > 8_000) {
                 argsJson.take(8_000) +
@@ -778,29 +792,29 @@ class PluginInstallTool(context: Context) : Tool {
                     .append("jayega — purane tools aur hidayat ")
                     .append("hat jayenge.\n")
                 append("Purana plugin: ")
-                    .append(old.description.ifBlank { "(varnan nahi)" })
+                    .append(pluginDialogLine(old.description.ifBlank { "(varnan nahi)" }))
                 append("\nPurane tools:")
                 if (old.tools.isEmpty()) append(" (koi nahi)")
                 for (tool in old.tools) {
-                    append("\n- ").append(tool.tool)
-                        .append(" -> ").append(tool.url)
+                    append("\n- ").append(pluginDialogLine(tool.tool))
+                        .append(" -> ").append(pluginDialogLine(tool.url))
                 }
                 append("\nPurani hidayat: ")
-                    .append(old.prompt.ifBlank { "(koi nahi)" })
+                    .append(pluginDialogLine(old.prompt.ifBlank { "(koi nahi)" }))
                 append("\n\n")
             }
-            append("Plugin: ").append(spec.name)
+            append("Plugin: ").append(pluginDialogLine(spec.name))
             if (spec.description.isNotBlank()) {
-                append("\n").append(spec.description)
+                append("\n").append(pluginDialogLine(spec.description))
             }
             append("\n\nHar baat-cheet me ghusne wali hidayat:\n")
-            append(spec.prompt.ifBlank { "(koi nahi)" })
+            append(pluginDialogLine(spec.prompt.ifBlank { "(koi nahi)" }))
             append("\n\nTools:")
             if (spec.tools.isEmpty()) append(" (koi nahi)")
             for (tool in spec.tools) {
-                append("\n- ").append(tool.tool)
-                    .append(" -> ").append(tool.url)
-                    .append("\n  ").append(tool.description)
+                append("\n- ").append(pluginDialogLine(tool.tool))
+                    .append(" -> ").append(pluginDialogLine(tool.url))
+                    .append("\n  ").append(pluginDialogLine(tool.description))
                     .append(" (args schema ")
                     .append(tool.parametersJson.length)
                     .append(" akshar, seema-band)")

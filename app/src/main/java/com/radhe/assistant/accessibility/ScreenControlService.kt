@@ -132,7 +132,14 @@ class ScreenControlService : AccessibilityService() {
         text: String,
         editable: Boolean = false
     ): Boolean {
-        val clean = text.trim()
+        // Aas-paas ke viram-chinh ("482913.",
+        // "(482913)") bandhe jaal ko chooka dete
+        // the — pehle woh hatao, phir jaancho.
+        val clean = text.trim().trim(
+            '.', ',', ':', ';', '(', ')', '[', ']',
+            '{', '}', '<', '>', '"', '\'', '!', '?',
+            '।', '…'
+        ).trim()
         if (SECRET_TEXT.containsMatchIn(clean)) return true
         // Akshar+ank wala code ("A1B2C3 is your code")
         // aur bina-shabd wala OTP ("482913 is valid for
@@ -209,6 +216,12 @@ class ScreenControlService : AccessibilityService() {
             }
             val app = root.packageName?.toString().orEmpty()
             val lines = mutableListOf<String>()
+            // Har line ka label sirf 1-2 ank hai kya —
+            // alag-alag dabbo wala display OTP har
+            // node par alag jaanch paar kar jata tha
+            // aur model ank jod leta tha. Kataar
+            // baad me ek saath mask hogi.
+            val digitOnlyLine = mutableListOf<Boolean>()
             var seen = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 if (seen >= MAX_NODES || lines.size >= MAX_LINES ||
@@ -259,6 +272,10 @@ class ScreenControlService : AccessibilityService() {
                             label.take(160) + marks +
                             " (${bounds.centerX()},${bounds.centerY()})"
                     )
+                    digitOnlyLine.add(
+                        label.length in 1..2 &&
+                            label.all { it.isDigit() }
+                    )
                 }
                 for (i in 0 until node.childCount) {
                     // Seema puri ho toh bhai-behen ginna
@@ -278,6 +295,37 @@ class ScreenControlService : AccessibilityService() {
                 }
             }
             walk(root, 0)
+            // Lage hue 1-2 ank wale dabbo ki kataar
+            // (kul 4+ ank) ek hi OTP hai — poori
+            // kataar mask karo, ank alag-alag
+            // model tak nahi jayenge. Akele 1-2 ank
+            // (ginti/badge) waisi hi dikhegi.
+            var runStart = -1
+            var runDigits = 0
+            fun maskRun(endExclusive: Int) {
+                if (runStart >= 0 && runDigits >= 4) {
+                    for (i in runStart until endExclusive) {
+                        lines[i] =
+                            "[rahasya dabba — text chhupa hai]"
+                    }
+                }
+                runStart = -1
+                runDigits = 0
+            }
+            for (i in lines.indices) {
+                if (digitOnlyLine.getOrElse(i) { false }) {
+                    if (runStart < 0) runStart = i
+                    // Label 1-2 ank ka hai; line se
+                    // ank ginna coordinates bhi gin
+                    // lega, isliye kataar ki lambai
+                    // hi kam-se-kam ank hai (har
+                    // dabba kam se kam 1 ank).
+                    runDigits++
+                } else {
+                    maskRun(i)
+                }
+            }
+            maskRun(lines.size)
             if (lines.isEmpty()) {
                 "Screen par padhne layak text nahi mila (app: $app)."
             } else {

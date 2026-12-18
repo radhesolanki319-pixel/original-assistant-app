@@ -18089,3 +18089,88 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §361 Backup kataav taaza-pehle, music ghadi, cancel asal (2026-12-18 subah, 11:03 run)
+
+§360 ke bache jaal + do-agent audit (providers/
+agent/tools aur gateway/cron/mcp/plugins/
+accessibility/voice; design/boli/persona
+achhuta) ke pakke jaal band:
+
+- **Chat kataav taaza-pehle:** capture ab
+  updatedAt DESC se chun-ta hai — seema par
+  purani baatcheet chhutegi, chalti/nayi nahi
+  (pehle id ASC tha, kataav hamesha sabse nayi
+  chat kha jata tha). Export kram phir
+  purana-se-naya; session ke andar message
+  kram waisa hi (restore prefix milan).
+- **Adhura capture cloud nahi kuchlega:** chat
+  DB padhai beech me gire toh failed alag
+  nishan — Drive zip banti hi nahi, enrich
+  mirror/Drive par nahi bhejta (zip me chat
+  pehle se ho toh wohi bachi rehti hai).
+  Seema-kataav chetaavni ke saath jata hai.
+- **Seedha-zip kul seema:** tree kul 320MB
+  budget (pehle 3000 x 16MB bina kul seema),
+  aur restore-seema (512MB) se badi zip
+  purani achhi zip/cloud ko nahi kuchlegi.
+- **Restore WRITE_LOCK me:** chat import ab
+  SessionStore ke wahi taale me jo save/delete
+  lete hain — beech me chalti chat takra
+  (SQLITE_BUSY/anath message/active badlav)
+  nahi sakti. Save kataar me rukega.
+- **Music ghadi har run taazi:** chat wala
+  tool process bhar ek hi hai; pehle run ki
+  75s ghadi instance par pakki reh jati thi
+  aur 75s baad har music kaam hamesha "samay
+  khatam" bolta tha — v187 Lark proof ka
+  seedha jaal. Relay ki di ghadi waisi hi.
+- **Cancel asal me cancel:** 15 jagah
+  invokeOnCompletion(onCancelling=true) —
+  pehle handler job khatam hone par hi chalta
+  tha, blocking HTTP read cancel par bhi
+  readTimeout (~5 minute) tak phansa rehta
+  tha, naya message kataar me atka rehta tha.
+- **Plugin dabba nakli-args band:** varnan/
+  naam/pata/hidayat dabbe me ek-line (MCP
+  wala niyam §358 se plugin me chhuta tha),
+  install detail me bhi.
+- **MCP schema + token echo:** schema ke
+  text-field (description/title/examples/
+  default) parse par hat-te hain, kul budget
+  64k (discover + model-facing suchi dono;
+  cache file load-seema ke andar rahegi).
+  Server token/session wapas goonje toh asal
+  mulya literal hata kar hi natija/galti/
+  suchi aage jati hai — disk par bhi nahi.
+- **Screen OTP masking:** viram-chinh wala
+  ("482913.", "(482913)") aur alag-dabbo wala
+  display OTP (lage 1-2 ank ke dabbe, kul 4+)
+  ab mask hota hai.
+- **bridge_check peeche band, speak dabba:**
+  bridge natija peeche/subagent bina dekhe
+  nahi padhega; speak par anumati dabba
+  (ek baar haan yaad, music wala bartav) +
+  peeche band.
+
+Jaanch: saari 106 Kotlin file standalone
+kotlinc (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 790 class is invocation me, sirf
+purani warnings. git diff --check saaf, saaf
+key grep 0. Local commit, push/APK nahi —
+§337–§361 agle ek-saath build me jayenge,
+v187 proof pehle.
+Bache jaal (audit se): screen tap/type pin
+sirf package par (app ke andar screen badle
+toh purani anumati nayi UI par lag sakti
+hai — fingerprint lagega), coordinate gesture
+overlay/PiP window par, SSE reassembly
+O(n²) hostile provider par, music concurrent
+run ki saajhi ghadi, FLAG_SECURE/recents
+thumbnail (user faisla).
+**WAITING_USER:** v187 phone proof (band
+haalat se asal awaaz + gaane ka naam, ya
+imaandar "shuru nahi hua"), sticker/screen
+proof, Jenna brain key/Google login, nayi
+chaabi. 'Sab chalta hai' proof se pehle nahi.

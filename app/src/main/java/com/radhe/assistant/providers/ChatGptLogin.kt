@@ -1,3 +1,9 @@
+// invokeOnCompletion(onCancelling=true): cancel par
+// blocking HTTP call turant katne ke liye lazmi hai,
+// warna handler job khatam hone par hi chalta tha
+// aur call readTimeout tak phansi rehti thi.
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package com.radhe.assistant.providers
 
 import android.app.Activity
@@ -1517,7 +1523,7 @@ object ChatGptLogin {
         }
         val call = http.newCall(request)
         val cancelHandle = currentCoroutineContext()[Job]
-            ?.invokeOnCompletion { cause ->
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
                 if (cause != null) {
                     try { call.cancel() } catch (ignored: Throwable) {}
                 }
