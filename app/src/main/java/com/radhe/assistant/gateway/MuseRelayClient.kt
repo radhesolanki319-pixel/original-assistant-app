@@ -90,6 +90,141 @@ object MuseRelayClient {
 
     private val seen = LinkedHashMap<String, SeenEntry>()
 
+    // Pakki (disk wali) dedup: upar wali suchi sirf
+    // process ki yaad me thi — phone process mare
+    // (OOM/update/reboot) toh relay wahi id dobara
+    // bhejta tha aur kaam (message/music/open-app)
+    // do baar ho jata tha. Ab kaam shuru hone se
+    // PEHLE id ka nishan disk par pakka hota hai
+    // (started), pura hone par done. Jawab body disk
+    // par kabhi nahi (notification/file content) —
+    // restart ke baad dohra aaye toh outcome_unknown
+    // jawab jayega, kaam dobara nahi hoga. Band/
+    // chaabi-badlav par bhi yeh nahi mitta: id ya toh
+    // relay ki nayi UUID hai ya chaabi-bandhi
+    // idempotency id, purani chaabi ka jawab isse
+    // leak nahi hota. 24 ghante baad entry marti hai
+    // (caller ki retry seema usse chhoti hai).
+    private class PersistedEntry(
+        var done: Boolean,
+        var atMs: Long,
+        val fingerprint: String
+    )
+
+    private val persistedSeen =
+        LinkedHashMap<String, PersistedEntry>()
+    private var persistedLoaded = false
+    private val persistLock = Any()
+
+    private fun fingerprintOf(request: JSONObject): String {
+        val raw = request.optString("method", "GET") +
+            "\n" + request.optString("path", "/") +
+            "\n" + request.optString("query", "") +
+            "\n" + request.optString("body", "")
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(raw.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") {
+            "%02x".format(it.toInt() and 0xff)
+        }
+    }
+
+    /** seen taale ke andar bulao. */
+    private fun prunePersistedLocked() {
+        val now = System.currentTimeMillis()
+        val iterator = persistedSeen.entries.iterator()
+        while (iterator.hasNext()) {
+            if (now - iterator.next().value.atMs >
+                24L * 60 * 60 * 1000
+            ) {
+                iterator.remove()
+            }
+        }
+        // Seema: sabse purane done pehle hato; started
+        // umar se pehle kabhi nahi (woh dohra-rok hai).
+        while (persistedSeen.size > 256) {
+            val oldestDone = persistedSeen.entries
+                .filter { it.value.done }
+                .minByOrNull { it.value.atMs } ?: break
+            persistedSeen.remove(oldestDone.key)
+        }
+    }
+
+    /** seen taale ke andar bulao; ek hi baar padhta hai. */
+    private fun loadPersistedLocked(context: Context) {
+        if (persistedLoaded) return
+        persistedLoaded = true
+        try {
+            val file = java.io.File(
+                context.filesDir, "relay-seen.json"
+            )
+            if (!file.isFile || file.length() > 262_144L) {
+                return
+            }
+            val root = JSONObject(
+                file.readText(StandardCharsets.UTF_8)
+            )
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                if (id.isBlank() || id.length > 200) continue
+                val entry = root.optJSONObject(id) ?: continue
+                persistedSeen[id] = PersistedEntry(
+                    done = entry.optBoolean("d", false),
+                    atMs = entry.optLong("t", 0L),
+                    fingerprint = entry.optString("f", "")
+                )
+            }
+            prunePersistedLocked()
+        } catch (ignored: Throwable) {
+            // Tooti file = khaali suchi; agla persist
+            // use saaf roop me dobara likh dega.
+            persistedSeen.clear()
+        }
+    }
+
+    /**
+     * Disk par pakka karo (tmp + fsync + rename).
+     * Snapshot seen taale me, likhai persistLock me —
+     * do likhaiyaan ulta kram me nahi padengi.
+     */
+    private fun persistSeen(context: Context): Boolean =
+        synchronized(persistLock) {
+            try {
+                val text = synchronized(seen) {
+                    prunePersistedLocked()
+                    val root = JSONObject()
+                    for ((id, entry) in persistedSeen) {
+                        root.put(
+                            id,
+                            JSONObject()
+                                .put("d", entry.done)
+                                .put("t", entry.atMs)
+                                .put("f", entry.fingerprint)
+                        )
+                    }
+                    root.toString()
+                }
+                val dir = context.filesDir
+                val tmp = java.io.File(dir, "relay-seen.tmp")
+                java.io.FileOutputStream(tmp).use { out ->
+                    out.write(
+                        text.toByteArray(StandardCharsets.UTF_8)
+                    )
+                    out.flush()
+                    out.fd.sync()
+                }
+                val target = java.io.File(dir, "relay-seen.json")
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    return@synchronized false
+                }
+                true
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
     // Ek saath jawab-thread ki seema: pehle har maang
     // bina seema naya thread banati thi. Slot na mile
     // toh na ack, na thread — relay maang dobara
@@ -441,12 +576,57 @@ object MuseRelayClient {
             .toString()
             .toByteArray(StandardCharsets.UTF_8)
         // Dohra aayi maang: kaam dobara kabhi nahi.
+        // Yaad wali suchi pehle; wahan na ho toh disk
+        // wali (process marne ke baad wahi id phir
+        // aayi ho) — us par jawab body nahi bachi,
+        // isliye outcome_unknown jayega. Wahi id par
+        // alag kaam (fingerprint alag) bhi nahi
+        // chalega: caller ne idempotency chaabi galat
+        // dohra di hai, imaandar 409 wala unknown.
+        val fingerprint = fingerprintOf(request)
         val duplicate: Boolean
         val cached: ByteArray?
         synchronized(seen) {
+            loadPersistedLocked(context)
             duplicate = seen.containsKey(id)
             cached = seen[id]?.payload
-            if (!duplicate) seen[id] = SeenEntry(null, 0L)
+            if (!duplicate) {
+                val persisted = persistedSeen[id]
+                if (persisted == null) {
+                    seen[id] = SeenEntry(null, 0L)
+                    persistedSeen[id] = PersistedEntry(
+                        done = false,
+                        atMs = System.currentTimeMillis(),
+                        fingerprint = fingerprint
+                    )
+                } else {
+                    val mismatch =
+                        persisted.fingerprint.isNotBlank() &&
+                            persisted.fingerprint != fingerprint
+                    val payload = if (mismatch) {
+                        JSONObject()
+                            .put("id", id)
+                            .put("status", 409)
+                            .put(
+                                "body",
+                                "{\"ok\":false," +
+                                    "\"outcome_unknown\":true," +
+                                    "\"error\":\"Yahi id pehle " +
+                                    "alag kaam par lag chuki " +
+                                    "hai — nayi idempotency " +
+                                    "chaabi se bhejo, blind " +
+                                    "retry mat karo.\"}"
+                            )
+                            .toString()
+                            .toByteArray(StandardCharsets.UTF_8)
+                    } else {
+                        unknownPayload
+                    }
+                    seen[id] = SeenEntry(
+                        payload, System.currentTimeMillis()
+                    )
+                }
+            }
         }
         if (duplicate) {
             if (gen != generation) return
@@ -456,8 +636,49 @@ object MuseRelayClient {
             }
             return
         }
+        // Disk se aaya dohra: seen me unknown jawab
+        // pad chuka hai, wahi bhej kar ruk jao.
+        val diskDuplicate = synchronized(seen) {
+            seen[id]?.payload
+        }
+        if (diskDuplicate != null) {
+            if (gen != generation) return
+            ack(base, token, id)
+            if (gen == generation) {
+                sendReply(base, token, diskDuplicate, gen)
+            }
+            return
+        }
         var completed = false
+        var expiredNotStarted = false
         try {
+            // Kaam shuru hone se PEHLE disk nishan pakka:
+            // beech me process mare toh dohra aane par
+            // kaam dobara nahi chalega. Nishan na lage
+            // toh badlav wala kaam (POST aadi) shuru hi
+            // nahi hoga — bina dohra-rok ke side-effect
+            // nahi; sirf padhai (GET) aage badhegi.
+            val persistedOk = persistSeen(context)
+            if (!persistedOk &&
+                !request.optString("method", "GET")
+                    .equals("GET", ignoreCase = true)
+            ) {
+                synchronized(seen) {
+                    val entry = seen[id]
+                    if (entry != null && entry.payload == null) {
+                        entry.payload = unknownPayload
+                        entry.completedAtMs =
+                            System.currentTimeMillis()
+                    }
+                    persistedSeen.remove(id)
+                }
+                if (gen == generation) {
+                    ack(base, token, id)
+                    sendReply(base, token, unknownPayload, gen)
+                }
+                completed = true
+                return
+            }
             // Kaam shuru karne se pehle ack — relay ko pata
             // chale maang mil gayi, dobara na bheje. Ack
             // kho bhi jaye toh upar wali suchi dohra kaam
@@ -485,6 +706,7 @@ object MuseRelayClient {
                 expiresAt > 0 &&
                 System.currentTimeMillis() > expiresAt
             ) {
+                expiredNotStarted = true
                 503 to """{"ok":false,"error":"Maang der se pahunchi, kaam shuru nahi kiya. Phir bhejo."}"""
             } else {
                 try {
@@ -533,7 +755,21 @@ object MuseRelayClient {
                 } else {
                     seen.remove(id)
                 }
+                // Disk nishan: kaam pura = done (peedhi
+                // badli ho tab bhi, kaam ho chuka hai).
+                // Expiry par kaam shuru hi nahi hua tha —
+                // nishan hatao taaki wahi chaabi se
+                // asal retry chal sake.
+                if (expiredNotStarted) {
+                    persistedSeen.remove(id)
+                } else {
+                    persistedSeen[id]?.let {
+                        it.done = true
+                        it.atMs = System.currentTimeMillis()
+                    }
+                }
             }
+            persistSeen(context)
             trimSeen()
             if (gen == generation) {
                 sendReply(base, token, payload, gen)
@@ -556,7 +792,12 @@ object MuseRelayClient {
                         entry.completedAtMs =
                             System.currentTimeMillis()
                     }
+                    persistedSeen[id]?.let {
+                        it.done = true
+                        it.atMs = System.currentTimeMillis()
+                    }
                 }
+                persistSeen(context)
                 trimSeen()
             }
         }

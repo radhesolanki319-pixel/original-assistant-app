@@ -147,6 +147,13 @@ class ChatGptClient(
         // niglega (GeminiClient wala jaal).
         val gate = VisibleDeltaGate(onDelta)
         var attempt = 0
+        // 401 wala token: forceRefresh kataar me koi
+        // aur taaza token la chuka ho toh wahi milega,
+        // har caller alag refresh nahi karega. Taaza
+        // token bhi bilkul wahi nikle toh dusri POST
+        // wahi 401 dohrayegi — kharcha/der bekaar
+        // (GeminiClient wala hi jaal).
+        var failedAccessToken = ""
         while (true) {
             try {
                 val accessToken = ChatGptLogin.accessToken(
@@ -154,8 +161,18 @@ class ChatGptClient(
                     clientId = clientId,
                     forceRefresh = attempt > 0,
                     onRefreshRotated = onRefreshRotated,
-                    subject = subject
+                    subject = subject,
+                    staleAccessToken = failedAccessToken
                 )
+                if (attempt > 0 &&
+                    accessToken == failedAccessToken
+                ) {
+                    throw ModelCallException(
+                        "chatgpt-login-expired: login " +
+                            "purana pad gaya"
+                    )
+                }
+                failedAccessToken = accessToken
                 val request = Request.Builder()
                     .url(ChatGptLogin.BASE_URL + "/responses")
                     .header(

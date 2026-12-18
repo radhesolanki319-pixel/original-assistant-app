@@ -251,6 +251,30 @@ object ChatGptLogin {
     }
 
     /**
+     * 401 khaya token cache se hatao: refresh fail ho
+     * jaye toh wahi mara token cache me pada rehta tha
+     * aur har nayi (bina-force) call pehle wahi lekar
+     * phir 401 khati thi. Peedhi nahi badhti — chal
+     * rahi login-fetch ka cache-adhikar achhuta hai;
+     * sirf wahi token hate jo fail hua tha.
+     */
+    private fun evictStaleAccess(
+        hash: String,
+        staleAccessToken: String
+    ) {
+        if (staleAccessToken.isBlank()) return
+        synchronized(cacheLock) {
+            if (cachedForHash == hash &&
+                cachedAccessToken == staleAccessToken
+            ) {
+                cachedAccessToken = ""
+                cachedAccessExpiryMs = 0L
+                cachedForHash = ""
+            }
+        }
+    }
+
+    /**
      * Chal raha login roko (logout ke samay, stored
      * token mitane se PEHLE bulao): peedhi badhao aur
      * loopback socket band karo taaki intezaar turant
@@ -1207,6 +1231,14 @@ object ChatGptLogin {
      * hai, error code chat me kabhi nahi jata.
      * [subject] diya ho aur refresh ke saath ID token
      * aaye toh pehchan ka milan lazmi hai.
+     * [staleAccessToken] woh token hai jis par 401
+     * aaya tha: forceRefresh ki kataar me khade kai
+     * caller (MoA/aux/chat ek saath) pehle wale ke
+     * taaza token ko hi le lenge — har ek alag
+     * refresh POST karke refresh token baar-baar
+     * ghumana (thundering herd) band. Cache wala
+     * token stale se alag aur zinda ho tabhi; wahi
+     * token pada ho toh asal refresh hoga.
      * Rukna (cancel) asal me network call bhi band
      * karta hai aur CancellationException waisa hi
      * upar jata hai, "Network galti" bankar nahi.
@@ -1217,7 +1249,8 @@ object ChatGptLogin {
         forceRefresh: Boolean = false,
         onRefreshRotated:
             ((String, String) -> Boolean)? = null,
-        subject: String = ""
+        subject: String = "",
+        staleAccessToken: String = ""
     ): String {
         val refresh = refreshToken.trim()
         val client = clientId.trim()
@@ -1245,6 +1278,15 @@ object ChatGptLogin {
         if (!forceRefresh) {
             cachedAccessIfValid(cacheKey(current, client))
                 ?.let { return it }
+        } else if (staleAccessToken.isNotBlank()) {
+            // Taaza token pehle se cache me hai toh
+            // taale ki kataar me khada hona bhi bekaar.
+            cachedAccessIfValid(cacheKey(current, client))
+                ?.let { cached ->
+                    if (cached != staleAccessToken) {
+                        return cached
+                    }
+                }
         }
         return tokenMutex.withLock {
             // Taale ke andar phir suljhao + jaancho —
@@ -1259,7 +1301,22 @@ object ChatGptLogin {
                 cachedAccessIfValid(hash)?.let {
                     return@withLock it
                 }
+            } else if (staleAccessToken.isNotBlank()) {
+                // Kataar me intezaar ke beech koi aur
+                // taaza token la chuka hai aur woh
+                // fail hue token se alag hai — wahi
+                // chalega, dusra refresh POST nahi.
+                cachedAccessIfValid(hash)?.let { cached ->
+                    if (cached != staleAccessToken) {
+                        return@withLock cached
+                    }
+                }
             }
+            // Refresh par ja rahe hain matlab cache wala
+            // token ya toh hai hi nahi ya wahi fail hua
+            // hai — fail wala hata do taaki refresh
+            // atke toh mara token phir na bante.
+            evictStaleAccess(hash, staleAccessToken)
             currentCoroutineContext().ensureActive()
             val generation = cacheGeneration.get()
             // Mara-login pehchan sirf token call par:

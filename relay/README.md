@@ -30,6 +30,16 @@ Ya Blueprint se: New → Blueprint, repo chuno,
   chaabi (Bearer) ke saath — wahi raaste jo darwaze par
   the (`/muse/music`, `/muse/open-app`,
   `/muse/notifications`, `/muse/files`, `/muse/message`).
+- Badlav wale kaam (`POST /muse/message`, `/muse/music`,
+  `/muse/open-app`, `/muse/screen`) par caller
+  `X-Idempotency-Key: <uuid>` bheje aur retry par wahi
+  chaabi dohraaye: wahi chaabi = wahi maang id (relay
+  restart ke baad bhi), Jenna disk-wali dedup se kaam
+  dobara nahi karegi. Wahi chaabi chal rahi ho toh
+  relay 409 `outcome_unknown` dega — haalat jaancho,
+  nayi chaabi se blind retry mat karo. Ek chaabi ek hi
+  kaam ke liye; alag kaam par wahi chaabi doge toh
+  Jenna 409 degi, kaam nahi chalega.
 
 ## Seema, saaf sach
 

@@ -22,6 +22,7 @@ import com.radhe.assistant.providers.hasErrorTag
 import com.radhe.assistant.providers.hasVisibleText
 import com.radhe.assistant.providers.isPureModelNotFound
 import com.radhe.assistant.providers.isRouteProblem
+import com.radhe.assistant.providers.isServerSideError
 import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.retryAfterSeconds
@@ -2515,7 +2516,15 @@ class AssistantAgent(
                 // mat ghumao — backup ka number der se aata
                 // tha aur quota wahi jalta tha. Aakhri/akeli
                 // key (retryRateLimit) par 429-retry waisa hi.
-                val keyProblem = listOf(
+                // 5xx/408 ke body me "quota" shabd ho toh
+                // yeh key galti nahi hai — warna isi key
+                // par seemit retry bhi rukti thi aur
+                // backup key se wahi POST dohra jaata tha
+                // (isServerSideError, peeche wali call
+                // wala hi jaal).
+                val keyProblem = !isServerSideError(
+                    lowerRetry
+                ) && (listOf(
                     "http 401", "http 403", "http 429",
                     "http 402", "api key", "api_key",
                     "permission_denied", "authentication_error",
@@ -2538,7 +2547,7 @@ class AssistantAgent(
                     // me theek hua, asal chat me bacha tha).
                     listOf("401", "402", "403", "429").any {
                         hasErrorTag(lowerRetry, it)
-                    }
+                    })
                 // Key/quota wali galti par dobara koshish
                 // sirf bheed (429) par, woh bhi akeli/
                 // aakhri key par — pehle jawab ke aam

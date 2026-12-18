@@ -350,6 +350,12 @@ private suspend fun streamWithKeyPoolOnce(
  * aur lagegi, asal wajah chhupati nahi.
  */
 fun isModelNotFound(lowerMessage: String): Boolean {
+    // 5xx/408 ke body me "does not exist" jaise shabd
+    // model-na-mile nahi hai — warna asal-model/
+    // dusra-dimag fallback se wahi POST dohra jata
+    // tha jabki pehla kaam shuru ho chuka ho sakta
+    // tha (isServerSideError wala hi jaal).
+    if (isServerSideError(lowerMessage)) return false
     val markers = listOf(
         "model_not_found", "model not found",
         "not_found_error", "not found for api version",
@@ -509,15 +515,54 @@ fun isPureModelNotFound(lowerMessage: String): Boolean =
     isModelNotFound(lowerMessage) &&
         !isKeyProblem(lowerMessage)
 
+/**
+ * Asal HTTP code server-gadbad (5xx) hai ya nahi.
+ * Pehla "http NNN" hi pakka code hai (client ka
+ * apna aakar: "Server galti HTTP 500: <body>") —
+ * body ke shabdon me baad me aaya ank code nahi.
+ * Beech-stream me code tag bankar aata hai.
+ *
+ * Yeh jaal isliye: 5xx ke jawab-body me "quota"
+ * shabd hote hi isKeyProblem sach ho jata tha aur
+ * backup key se wahi POST dobara jaata tha, jabki
+ * pehla kaam server par shuru ho chuka ho sakta
+ * tha (dohra kharcha/side-effect). 5xx par ilaaj
+ * isi key par seemit retry hai, backup key nahi —
+ * isKeyQuotaRefusal wala hi niyam chat par bhi.
+ */
+fun isServerSideError(lowerMessage: String): Boolean {
+    // Sirf shuruaat ka code: asal aakar "Server galti
+    // HTTP 500: ..." / "khaali jawab diya (HTTP 500)"
+    // hai, nishan-laga roop ("quota-login-hint: ...")
+    // bhi 64 akshar me aa jata hai. Body ke beech
+    // udhrit "http 429" asal code ko nahi badlega.
+    val primary = Regex("""http (\d{3})""")
+        .find(lowerMessage.take(64))?.groupValues?.get(1)
+        ?.toIntOrNull()
+    if (primary != null) {
+        return primary in 500..599 || primary == 408
+    }
+    if (listOf("401", "402", "403", "429").any {
+            hasErrorTag(lowerMessage, it)
+        }
+    ) {
+        return false
+    }
+    return listOf(
+        "408", "500", "502", "503", "504", "529"
+    ).any { hasErrorTag(lowerMessage, it) }
+}
+
 private fun isKeyProblem(lowerMessage: String): Boolean =
-    KEY_PROBLEM_MARKERS.any { it in lowerMessage } ||
+    !isServerSideError(lowerMessage) &&
+        (KEY_PROBLEM_MARKERS.any { it in lowerMessage } ||
         // Beech-stream error me sirf code tag rehta hai
         // ("[429]", "[401]") — shabd-nishan na ho toh
         // pehle backup key / dusra dimag aazmaya hi
         // nahi jata tha, quota par kataar ruk jati thi.
         listOf("401", "402", "403", "429").any {
             hasErrorTag(lowerMessage, it)
-        }
+        })
 
 /**
  * Ek raaste ki key kataar: asal key pehle, phir backup

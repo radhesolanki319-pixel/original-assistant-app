@@ -274,10 +274,19 @@ function pump(room) {
     waiter.ackTimer = setTimeout(() => {
       waiter.ackTimer = null;
       if (waiter.acked || !room.waiting.has(item.id)) return;
-      if (waiter.redeliveries >= MAX_REDELIVER) return;
+      // Ack hi nahi aaya matlab maang shuru hi nahi
+      // hui (Jenna ke jawab-slot bhare hon toh poll
+      // wali maang bina ack gir jati hai). Yeh
+      // redelivery MAX_REDELIVER me ginne se seema
+      // ~240s me khatam ho jati thi aur slot khaali
+      // hone ke baad bhi maang kabhi dobara jaati
+      // hi nahi thi — caller ko 503, kaam kabhi
+      // aazmaya hi nahi gaya. Bina-ack redelivery
+      // WAIT_MS/expiresAt se bandhi hai, wahi seema
+      // kaafi hai; ginati sirf ack-ke-baad wali
+      // (jawab-khoya) redelivery par lagegi.
       if (Date.now() >= item.expiresAt) return;
       if (room.queue.includes(item)) return;
-      waiter.redeliveries++;
       room.queue.unshift(item);
       pump(room);
     }, ACK_MS);
@@ -425,17 +434,26 @@ async function handleAck(req, res) {
     return sendJson(res, 400, { ok: false, error: "Ack samajh nahi aaya." });
   }
   const waiter = room.waiting.get(data.id);
-  if (waiter) {
-    waiter.acked = true;
-    if (waiter.ackTimer) {
-      clearTimeout(waiter.ackTimer);
-      waiter.ackTimer = null;
-    }
-    // Maang kataar me dobara padi ho toh hatao —
-    // Jenna ko mil chuki hai, dohra kaam na ho.
-    const i = room.queue.findIndex((q) => q.id === data.id);
-    if (i >= 0) room.queue.splice(i, 1);
+  if (!waiter) {
+    // Intezaar hi nahi bacha (relay restart/timeout):
+    // jhootha 200 asal haalat chhupa deta tha —
+    // jawab wale raaste jaisa hi imaandar 410.
+    // Jenna ack ka code padhti nahi, purani Jenna
+    // par bhi koi asar nahi.
+    cleanupRoom(room);
+    return sendJson(res, 410, {
+      ok: false, error: "Intezaar khatam ho gaya.",
+    });
   }
+  waiter.acked = true;
+  if (waiter.ackTimer) {
+    clearTimeout(waiter.ackTimer);
+    waiter.ackTimer = null;
+  }
+  // Maang kataar me dobara padi ho toh hatao —
+  // Jenna ko mil chuki hai, dohra kaam na ho.
+  const i = room.queue.findIndex((q) => q.id === data.id);
+  if (i >= 0) room.queue.splice(i, 1);
   sendJson(res, 200, { ok: true });
   cleanupRoom(room);
 }
@@ -534,13 +552,51 @@ async function handleDoor(req, res, url) {
   // Kataar hi nahi, kul intezaar ginna hai — Jenna ko
   // ja chuki maang bhi jagah gher ti hai.
   const post = waitingCounts(ip);
+  // Idempotency chaabi (caller ki di hui): wahi
+  // chaabi = wahi id, relay restart ke baad bhi —
+  // pehle har retry par nayi UUID banti thi aur
+  // phone ki dedup use pehchan hi nahi pati thi,
+  // kaam do baar ho jata tha. Id kamre ke hash se
+  // bandhi hai (dusri chaabi wala kamra wahi
+  // idempotency chaabi de toh id alag). Chaabi na
+  // ho toh purana bartav (nayi UUID) — purane
+  // caller waise hi chalenge.
+  const idemKey = req.headers["x-idempotency-key"];
+  let id;
+  if (idemKey !== undefined) {
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(String(idemKey))) {
+      cleanupRoom(room);
+      return sendJson(res, 400, {
+        ok: false,
+        error: "Idempotency chaabi ka aakar galat hai.",
+      });
+    }
+    id = crypto.createHash("sha256")
+      .update(room.hash + ":" + String(idemKey))
+      .digest("hex");
+    const existing = room.waiting.get(id);
+    if (existing) {
+      // Wahi kaam pehle se chal raha hai: dusra
+      // waiter ghusaya toh pehla orphan ho jata.
+      // Imaandar 409 outcome_unknown — caller
+      // haalat jaanche, nayi chaabi se blind retry
+      // na kare.
+      cleanupRoom(room);
+      return sendJson(res, 409, {
+        ok: false,
+        outcome_unknown: true,
+        error: "Yahi idempotency chaabi wala kaam pehle se chal raha hai — haalat jaancho, blind retry mat karo.",
+      });
+    }
+  } else {
+    id = crypto.randomUUID();
+  }
   if (room.waiting.size >= MAX_WAITING ||
       post.total >= MAX_WAITING_TOTAL ||
       post.mine >= MAX_WAITING_PER_IP) {
     cleanupRoom(room);
     return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
   }
-  const id = crypto.randomUUID();
   const item = {
     id,
     method: req.method,

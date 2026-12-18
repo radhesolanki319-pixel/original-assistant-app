@@ -19730,3 +19730,83 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §389 ChatGPT refresh bheed, 5xx-quota dohra POST, relay pakki dedup (2026-12-19 raat, 03:03 run)
+
+§388 ke bache teen jaal band (design/boli/persona
+achhuta; do-agent audit par):
+
+- **ChatGPT forceRefresh bheed:** tokenMutex refresh
+  ko kataar me rakhta tha, par forceRefresh har
+  caller ko cache-jaanch chhod kar apna alag
+  refresh POST karwata tha — ek saath 401 khaye
+  chat/MoA/aux caller = utne POST + utne refresh-
+  token ghumav. Ab caller fail hua token
+  (staleAccessToken) batata hai; cache me usse
+  alag zinda token ho toh wahi milta hai, dusra
+  POST nahi. Fail hua token cache se hat bhi jata
+  hai (refresh atke toh mara token phir nahi
+  banta), aur taaza token wahi nikle toh client
+  dusri POST hi nahi bhejta.
+- **5xx + quota-shabd dohra POST:** galti-sandes ke
+  body me "quota/billing/rate limit" shabd hote hi
+  500/503 bhi key-galti ban jata tha — backup key
+  aur dusra dimag wahi POST dohra dete the, jabki
+  pehla kaam server par shuru ho chuka ho sakta
+  tha. Ab asal HTTP code jeet-ta hai
+  (isServerSideError: shuruaat ka code ya beech-
+  stream tag; 5xx/408 par shabd-nishan band) —
+  isKeyProblem, isModelNotFound aur asal chat ka
+  keyProblem teeno par wahi jaal. 401/402/403/429
+  aur 400+key-shabd wala purana bartav waisa hi.
+  Ilaaj ab isi key par seemit retry, phir transient
+  raasta-switch — backup key ki badhti band.
+- **Relay dedup pakki:** dedup sirf Jenna process
+  ki yaad me thi aur relay har retry par nayi UUID
+  banata tha — relay restart ya phone process
+  marne par wahi kaam (message/music/open-app)
+  do baar ho sakta tha. Ab: (1) caller
+  X-Idempotency-Key bheje toh relay id wahi
+  chaabi+kamra-hash se pakki banata hai (restart
+  ke baad bhi wahi), wahi chaabi chal rahi ho toh
+  409 outcome_unknown, galat aakar 400; chaabi na
+  ho toh purana bartav. (2) Jenna kaam shuru hone
+  se pehle id ka nishan disk par pakka karti hai
+  (relay-seen.json, started/done + fingerprint,
+  jawab body disk par kabhi nahi, 24 ghante umar,
+  256 seema); restart ke baad dohra aaye toh
+  outcome_unknown, kaam dobara nahi. Wahi id par
+  alag kaam 409. Nishan na lage toh badlav wala
+  kaam shuru hi nahi hoga (GET chalega). Expiry
+  par kaam shuru na hua ho toh nishan mit-ta hai,
+  asal retry chal sakegi. (3) Bina-ack redelivery
+  ab MAX_REDELIVER me nahi ginti (slot bhare hon
+  toh maang ~240s me mar jati thi, kabhi aazmayi
+  hi nahi gayi) — WAIT seema hi bandhan hai.
+  (4) Ack par intezaar na bacha ho toh jhootha
+  200 nahi, 410. Caller niyam relay/README me.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1323 class, sirf purani warnings. Classifier test
+13/13 pass (500+quota, 429, 400-key, 503-model,
+tag, body-spoof, 408). node --check relay pass;
+local relay test pass: wahi chaabi par 409
+outcome_unknown, galat chaabi 400, ack-ajnabi
+410, bina-ack redelivery 8+ baar wahi id.
+git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§389 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath
+(idempotency/ack-410 tab tak live nahi; caller ko
+badlav wale kaam par X-Idempotency-Key bhejna
+hoga, warna purana bartav hi rahega).
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.
