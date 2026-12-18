@@ -8,6 +8,7 @@ import android.webkit.WebView
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
+import com.radhe.assistant.core.UrlShown
 import com.radhe.assistant.ui.BrowserActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -795,10 +796,14 @@ class BrowserOpenTool(private val context: Context) : Tool {
         val url = validWebUrl(raw)
         return if (url == null) {
             "Browser me yeh pata kholna hai (sahi http/https pata nahi lagta):\n\n" +
-                raw.take(2048)
+                UrlShown.shown(raw).take(2048)
         } else {
             val host = UrlGuard.parseHttp(url)?.host.orEmpty()
-            "Browser me yeh page kholu?\n\n" + url +
+            // Dabbe me dikhane wala roop hi: query/raaste
+            // ka token screen par kachcha nahi (open_url
+            // wala hi niyam); asal page asal pate par
+            // hi khulta hai.
+            "Browser me yeh page kholu?\n\n" + UrlShown.shown(url) +
                 if (UrlGuard.isLiteralPrivateHost(host)) {
                     "\n\nYeh LOCAL / ghar ke network ka pata hai."
                 } else {

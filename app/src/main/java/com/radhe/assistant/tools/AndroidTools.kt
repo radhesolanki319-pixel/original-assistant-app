@@ -15,6 +15,7 @@ import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
+import com.radhe.assistant.core.UrlShown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -89,51 +90,8 @@ class OpenUrlTool(private val context: Context) : Tool {
      * (user:password@) wala pata parse me rukta hai,
      * par dabbe me woh bhi kachcha dikhta tha.
      */
-    private fun shownUrl(url: String): String {
-        val noUserInfo = url.replace(
-            Regex("(?i)^(https?://)[^/@\\s]+@"), "$1***@"
-        )
-        val hashAt = noUserInfo.indexOf('#')
-        val beforeHash = if (hashAt >= 0) {
-            noUserInfo.substring(0, hashAt)
-        } else {
-            noUserInfo
-        }
-        val fragment = if (hashAt >= 0) {
-            noUserInfo.substring(hashAt + 1)
-        } else {
-            null
-        }
-        val queryAt = beforeHash.indexOf('?')
-        val base = if (queryAt >= 0) {
-            beforeHash.substring(0, queryAt)
-        } else {
-            beforeHash
-        }
-        val query = if (queryAt >= 0) {
-            beforeHash.substring(queryAt + 1)
-        } else {
-            null
-        }
-        fun redactedPairs(pairs: String): String =
-            pairs.split('&').joinToString("&") { pair ->
-                val eqAt = pair.indexOf('=')
-                when {
-                    eqAt > 0 -> pair.substring(0, eqAt) +
-                        if (eqAt == pair.lastIndex) "=" else "=***"
-                    // Bina-mulya wala chhota naam (flag/
-                    // anchor) waisa hi; lamba/ajeeb tukda
-                    // khud token ho sakta hai.
-                    pair.matches(Regex("[A-Za-z0-9_.-]{1,32}")) ->
-                        pair
-                    pair.isEmpty() -> pair
-                    else -> "***"
-                }
-            }
-        return base +
-            (query?.let { "?" + redactedPairs(it) } ?: "") +
-            (fragment?.let { "#" + redactedPairs(it) } ?: "")
-    }
+    private fun shownUrl(url: String): String =
+        UrlShown.shown(url)
 
     override fun approvalSummary(argsJson: String): String {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()

@@ -17953,3 +17953,66 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §359 Video resume, URL token safai, streaming chaukor band (2026-12-18 subah, 10:03 run)
+
+§358 ke bache jaal band (design/boli/persona achhuta,
+ek-agent audit se pakke kiye):
+
+- **Video resume (dohra kharcha band):** id milte hi
+  pending job private file me (id + provider pata +
+  key ka hash, key khud kabhi nahi; workspace ke
+  bahar, backup zip me nahi). Poll ki ek galti par
+  kaam chhut jata tha — ab deadline ke andar lagatar
+  3 galti tak dobara poll. Timeout/poll-fail/download
+  fail par jawab resume_id se wahi video laane ko
+  kehta hai; naya create kabhi apne aap nahi.
+  resume_id par dabba saaf kehta hai naya kharcha
+  nahi; key hash se wahi key, na mile toh poll par
+  saaf key-mana par agli key (GET, kharcha nahi).
+  Provider badla ho toh imaandar mana. Download ko
+  ek dusra mauka. Create par network/5xx galti me
+  chetaavni: server par kaam shuru hua ho sakta hai,
+  turant dobara mat banao. Turn cancel par bhi
+  pending record bacha rehta hai.
+- **URL token safai saajhi:** open_url wala dikhane-
+  roop core/UrlShown me gaya aur web_fetch +
+  browser_open dabbe me bhi wahi laga (pehle naam-
+  wala scrub code/otp/X-Amz-Signature chhod deta tha,
+  browser dabba poora kachcha pata dikhata tha).
+  Raaste ke token tukde bhi mite: reset/verify/share
+  jaise naam ke baad wala, ya 32+ ank+akshar tukda;
+  aam slug waisa hi. SecretGuard/CrashRecorder scrub
+  suchi me code/otp/pin/pwd/pass/session/sid/csrf/
+  jwt/credential/x-amz-signature/x-goog-signature/
+  awsaccesskeyid/hmac jude, fragment (#access_token)
+  bhi jaal me. web_search natije ka pata waisa hi
+  (fetch ke liye asal link lazmi — jaan-bujh kar).
+- **Streaming chaukor band:** safai batch ab lambai
+  ke saath badhta hai (max(384, lambai/16), seema
+  8192) — pehle pakka 384 batch lambe jawab par
+  O(n²/384) tha; samay-flush bhi batch hisaab se.
+  cleanForChat ki jodi-regex (think/scratchpad/
+  instruction dabbe) band tag na ho toh chalti hi
+  nahi — pehle "<think> x" x8000 par ek safai ~3
+  second backtrack karti thi, har batch par dohra.
+  Band-na-hua niyam waisa hi kaatta hai, natija ek
+  akshar nahi badla.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1252 class, sirf purani warnings.
+UrlShown ka alag test pass (reset/verify/Drive-id
+token mite, slug waisa hi). git diff --check saaf.
+Local commit, push/APK nahi — §337–§359 agle
+ek-saath build me jayenge, v187 proof pehle.
+Bache jaal: FLAG_SECURE/recents thumbnail (user
+faisla), ChatActivity/JennaActivity paint par
+dohri safai/snapshot copy (UI, phone proof par
+jhatka dikhe toh), awaaz ka poora data URI page me.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

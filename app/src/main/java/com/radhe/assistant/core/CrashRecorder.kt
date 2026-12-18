@@ -126,11 +126,14 @@ object CrashRecorder {
         )
         s = s.replace(
             Regex(
-                "(?i)([?&](?:key|api[_-]?key|access[_-]?token|" +
+                "(?i)([#?&;](?:key|api[_-]?key|access[_-]?token|" +
                     "refresh[_-]?token|id[_-]?token|auth[_-]?token|" +
                     "token|client[_-]?secret|secret|password|passwd|" +
                     "private[_-]?key|signature|sig|auth|" +
-                    "session[_-]?id|cookie)=)[^&\\s\"']+"
+                    "session[_-]?id|session|cookie|code|otp|pin|pwd|pass|" +
+                    "sid|csrf(?:[_-]?token)?|jwt|credentials?|" +
+                    "x-amz-signature|x-goog-signature|" +
+                    "awsaccesskeyid|hmac)=)[^&\\s\"']+"
             ),
             "$1***"
         )

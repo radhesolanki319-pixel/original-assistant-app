@@ -4,6 +4,7 @@ import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.UrlGuard
+import com.radhe.assistant.core.UrlShown
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
@@ -240,9 +241,12 @@ class WebTools {
                 return@withContext "Link hadd se lamba hai " +
                     "($MAX_URL_CHARS akshar seema)."
             }
-            // Pata jaisa hai waisa wapas nahi — query me
-            // token/key ho sakta hai.
-            val shownUrl = PromptFence.strip(CrashRecorder.cleanMessage(url))
+            // Pata jaisa hai waisa wapas nahi — query/
+            // raaste me token/key ho sakta hai. Naam-wala
+            // scrub code/otp/X-Amz-Signature jaisa naam
+            // aur raaste wala token chhod deta tha;
+            // open_url wala saajha roop hi pakka hai.
+            val shownUrl = PromptFence.strip(UrlShown.shown(url))
             if (UrlGuard.parseHttp(url) == null) {
                 return@withContext "Sirf sahi http/https link chalega: $shownUrl"
             }

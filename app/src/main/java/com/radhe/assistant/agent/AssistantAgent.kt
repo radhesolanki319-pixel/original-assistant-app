@@ -853,9 +853,24 @@ class AssistantAgent(
             }
             if (pendingSinceClean == 0) return false
             val nowMs = System.currentTimeMillis()
+            // Batch lambai ke saath badhta hai: safai har
+            // baar poore text par hoti hai, isliye pakka
+            // 384 wala batch lambe jawab par O(n²/384)
+            // tha (1 lakh akshar = ~260 poori safai).
+            // Ab batch max(384, lambai/16) — kul safai
+            // O(n log n) ke paas, chhote jawab par
+            // vyavhaar bilkul waisa hi. Samay wala
+            // flush bhi batch ke hisaab se, warna dheemi
+            // stream har 300ms par poora lamba text
+            // saaf karti rehti thi.
+            val batchChars = maxOf(
+                EMIT_BATCH_CHARS,
+                minOf(fullText.length / 16, EMIT_BATCH_MAX_CHARS)
+            )
             if (!force &&
-                pendingSinceClean < EMIT_BATCH_CHARS &&
-                !(pendingSinceClean >= EMIT_BATCH_MIN_CHARS &&
+                pendingSinceClean < batchChars &&
+                !(pendingSinceClean >=
+                    maxOf(EMIT_BATCH_MIN_CHARS, batchChars / 8) &&
                     nowMs - lastCleanAtMs >= EMIT_BATCH_MS)
             ) {
                 return false
@@ -2687,6 +2702,7 @@ class AssistantAgent(
          *  jama hon tabhi poora text dobara saaf hota
          *  hai (emitClean dekho). */
         private const val EMIT_BATCH_CHARS = 384
+        private const val EMIT_BATCH_MAX_CHARS = 8192
         /** Batch se chhota hissa bhi itni der ruka ho
          *  toh saaf karke dikha do — dheemi stream par
          *  bulbula khaali na lage. */

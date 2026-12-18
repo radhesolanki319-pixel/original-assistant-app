@@ -2,6 +2,7 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import android.content.Intent
+import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
@@ -52,6 +53,12 @@ import org.json.JSONObject
  * - 5 minute me taiyaar na ho toh id bata kar ruk jate hain;
  *   server par kaam chal raha ho sakta hai, jhootha "ban gaya"
  *   kabhi nahi. Turn ruke toh poll bhi rukta hai.
+ * - Id milte hi pending job private file me likha jata
+ *   hai (id + provider pata + key ka hash, key khud
+ *   kabhi nahi). Poll/timeout/download fail ya turn
+ *   cancel par job wahi rehta hai aur resume_id se
+ *   wahi bana video la sakte hain — naya create matlab
+ *   dohra kharcha, woh kabhi apne aap nahi hoga.
  */
 class VideoGenerateTool(
     private val context: Context,
@@ -97,6 +104,13 @@ class VideoGenerateTool(
         val seconds = secondsOf(args)
         val size = ToolArgs.string(args, "size").trim()
             .takeIf { it in SIZES } ?: "720x1280"
+        val resumeId = ToolArgs.string(args, "resume_id").trim()
+        if (resumeId.isNotEmpty()) {
+            return "Pehle bana video laana hai (id: " +
+                BoundedRead.takeSafe(resumeId, 128) +
+                ", provider: $host) — naya video nahi " +
+                "banega, naya kharcha nahi lagega."
+        }
         val prompt = ToolArgs.string(args, "prompt").trim()
         // Seema se bada prompt run() mana karta hai — dabbe
         // me poora bhar kar screen nahi atkayenge.
@@ -128,7 +142,8 @@ class VideoGenerateTool(
         val material = listOf(
             cleanProviderBaseUrl(snap.url),
             snap.kind.name,
-            model
+            model,
+            ToolArgs.string(args, "resume_id").trim()
         ) + keyPoolOf(snap)
         return java.security.MessageDigest
             .getInstance("SHA-256")
@@ -187,7 +202,17 @@ class VideoGenerateTool(
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
             val prompt = ToolArgs.string(args, "prompt").trim()
-            if (prompt.isEmpty()) return@withContext "prompt khaali hai."
+            val resumeId = ToolArgs.string(args, "resume_id").trim()
+            if (resumeId.isNotEmpty() &&
+                (!resumeId.matches(
+                    Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+                ) || resumeId.contains(".."))
+            ) {
+                return@withContext "resume_id ka aakar sahi nahi hai."
+            }
+            if (prompt.isEmpty() && resumeId.isEmpty()) {
+                return@withContext "prompt khaali hai."
+            }
             if (prompt.length > MAX_PROMPT_CHARS) {
                 return@withContext "Prompt hadd se lamba hai " +
                     "(${prompt.length} akshar, seema " +
@@ -213,7 +238,7 @@ class VideoGenerateTool(
                     "hai (${model.length} akshar, seema " +
                     "$MAX_MODEL_CHARS) — sahi naam batao."
             }
-            if (model.isBlank()) {
+            if (model.isBlank() && resumeId.isEmpty()) {
                 return@withContext "Video wala model set nahi hai. " +
                     "Settings me 'Video model' bharo, ya model ka " +
                     "naam saath batao."
@@ -232,72 +257,124 @@ class VideoGenerateTool(
                     "jaancho."
             }
             try {
-                // Key kataar sirf create par: asal key,
-                // phir backup pool, agli key sirf saaf
-                // key/quota mana par (id mili hi nahi,
-                // server par kaam shuru hi nahi hua).
-                // Id milte hi jobKey pakki — poll/download
-                // usi key par, kyunki kaam usi key ke
-                // khaate me hai; beech me key badalna ya
-                // naya create bhejna dohra kharcha hoga.
-                // Network/5xx galti par kataar aage nahi
-                // badhti (kaam shuru hua ho sakta hai).
-                var jobKey = snap.apiKey
-                var createdOutcome: CallOutcome? = null
                 val keys = keyPoolOf(snap)
-                for ((keyIndex, key) in keys.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    val body = JSONObject()
-                        .put("model", model)
-                        .put("prompt", prompt)
-                        .put(
-                            "seconds",
-                            secondsOf(args).toString()
-                        )
-                        .put("size", size)
-                        .toString()
-                        .toRequestBody(
-                            "application/json".toMediaType()
-                        )
-                    val outcome =
-                        call(base, key, "/videos", body)
-                    createdOutcome = outcome
-                    jobKey = key
-                    if (outcome.json != null ||
-                        !outcome.keyRefused ||
-                        keyIndex == keys.lastIndex
+                var jobKey = snap.apiKey
+                var status = ""
+                var createdError = ""
+                val id: String
+                if (resumeId.isNotEmpty()) {
+                    // Resume: naya create bilkul nahi —
+                    // wahi bana kaam poll/download hoga.
+                    // Pending record me key ka hash ho toh
+                    // kataar me wahi key pakki; na mile toh
+                    // pehli key se shuru, poll par saaf
+                    // key-mana aaye toh agli key (GET par
+                    // kharcha nahi, kaam usi khaate ka hai
+                    // jis key se bana tha).
+                    id = resumeId
+                    val pending = readPending()
+                    val pendingBase = pending
+                        ?.takeIf { it.optString("id") == id }
+                        ?.optString("base").orEmpty()
+                    if (pendingBase.isNotEmpty() &&
+                        pendingBase != base
                     ) {
-                        break
+                        return@withContext "Yeh video dusre " +
+                            "provider par bana tha — Settings " +
+                            "me wahi provider wapas set karke " +
+                            "resume_id se lao, naya video " +
+                            "mat banao."
                     }
-                }
-                val created = createdOutcome?.json
-                    ?: return@withContext createdOutcome?.error
-                        ?: "Server se jawab nahi aaya."
-                val id = created.optString("id").trim()
-                if (id.isEmpty()) {
-                    return@withContext "Server ne video id nahi di: " +
-                        PromptFence.strip(
-                            BoundedRead.takeSafe(
-                                CrashRecorder.cleanMessage(
-                                    scrubKeys(
-                                        created.toString(), keys
-                                    )
-                                ), 300
+                    val wantedHash = pending
+                        ?.takeIf { it.optString("id") == id }
+                        ?.optString("keyHash").orEmpty()
+                    jobKey = keys.firstOrNull {
+                        keyHash(it) == wantedHash
+                    } ?: keys.firstOrNull() ?: snap.apiKey
+                } else {
+                    // Key kataar sirf create par: asal key,
+                    // phir backup pool, agli key sirf saaf
+                    // key/quota mana par (id mili hi nahi,
+                    // server par kaam shuru hi nahi hua).
+                    // Id milte hi jobKey pakki — poll/download
+                    // usi key par, kyunki kaam usi key ke
+                    // khaate me hai; beech me key badalna ya
+                    // naya create bhejna dohra kharcha hoga.
+                    // Network/5xx galti par kataar aage nahi
+                    // badhti (kaam shuru hua ho sakta hai).
+                    var createdOutcome: CallOutcome? = null
+                    for ((keyIndex, key) in keys.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        val body = JSONObject()
+                            .put("model", model)
+                            .put("prompt", prompt)
+                            .put(
+                                "seconds",
+                                secondsOf(args).toString()
                             )
-                        )
+                            .put("size", size)
+                            .toString()
+                            .toRequestBody(
+                                "application/json".toMediaType()
+                            )
+                        val outcome =
+                            call(base, key, "/videos", body)
+                        createdOutcome = outcome
+                        jobKey = key
+                        if (outcome.json != null ||
+                            !outcome.keyRefused ||
+                            keyIndex == keys.lastIndex
+                        ) {
+                            break
+                        }
+                    }
+                    val created = createdOutcome?.json
+                        ?: return@withContext (
+                            createdOutcome?.error
+                                ?: "Server se jawab nahi aaya."
+                            ) + if (
+                                createdOutcome?.keyRefused == true
+                            ) {
+                                ""
+                            } else {
+                                " Server par kaam shuru hua ho " +
+                                    "sakta hai — turant dobara " +
+                                    "video mat banao, pehle " +
+                                    "user ko batao."
+                            }
+                    id = created.optString("id").trim()
+                    if (id.isEmpty()) {
+                        return@withContext "Server ne video id nahi di: " +
+                            PromptFence.strip(
+                                BoundedRead.takeSafe(
+                                    CrashRecorder.cleanMessage(
+                                        scrubKeys(
+                                            created.toString(), keys
+                                        )
+                                    ), 300
+                                )
+                            )
+                    }
+                    // Id seedha provider pate me judta hai — server
+                    // "../" wala id de toh key ke saath dusre
+                    // raaste par GET ja sakta tha. Sirf saaf aakar.
+                    if (!id.matches(
+                            Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+                        ) || id.contains("..")
+                    ) {
+                        return@withContext "Server ne ajeeb video id " +
+                            "di — suraksha ke liye aage nahi badha."
+                    }
+                    status = created.optString("status").trim()
+                        .lowercase(Locale.US)
+                    createdError = created.optJSONObject("error")
+                        ?.optString("message").orEmpty()
                 }
-                // Id seedha provider pate me judta hai — server
-                // "../" wala id de toh key ke saath dusre
-                // raaste par GET ja sakta tha. Sirf saaf aakar.
-                if (!id.matches(
-                        Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-                    ) || id.contains("..")
-                ) {
-                    return@withContext "Server ne ajeeb video id " +
-                        "di — suraksha ke liye aage nahi badha."
-                }
-                var status = created.optString("status").trim()
-                    .lowercase(Locale.US)
+                // Id milte hi pending record: poll/timeout/
+                // download fail ya turn cancel ho jaye toh
+                // bhi resume_id se wahi kaam milega, dohra
+                // kharcha nahi. Key khud kabhi nahi, hash.
+                savePending(id, base, jobKey)
                 // Intezaar asal ghadi se: pehle sirf delay
                 // gina jata tha, har poll call callTimeout
                 // (300 second) tak atak sakti thi — 30
@@ -309,6 +386,13 @@ class VideoGenerateTool(
                 val deadlineMs =
                     android.os.SystemClock.elapsedRealtime() +
                         MAX_WAIT_MS
+                // Poll ki ek galti (network jhatka/server
+                // 500) par bana kaam chhut jata tha. Ab
+                // deadline ke andar lagatar 3 galti tak
+                // dobara poll; resume me saaf key-mana par
+                // agli key (GET, kharcha nahi).
+                var pollFailures = 0
+                val triedKeys = mutableSetOf(jobKey)
                 while (status != "completed" && status != "failed") {
                     if (android.os.SystemClock
                             .elapsedRealtime() >= deadlineMs
@@ -317,7 +401,8 @@ class VideoGenerateTool(
                             "(id: ${PromptFence.strip(id)}, haal: " +
                                 "${PromptFence.strip(status.ifBlank { "?" })}). " +
                             "Server par ban raha ho sakta hai; thodi " +
-                            "der baad phir puchho."
+                            "der baad resume_id me yahi id dekar " +
+                            "wahi video lao — naya video mat banao."
                     }
                     // Delay aur poll call dono deadline ke
                     // andar: pehle delay ke baad call apni
@@ -336,12 +421,39 @@ class VideoGenerateTool(
                         timeoutMs = pollTimeoutMs
                     )
                     val polled = polledOutcome.json
-                        ?: return@withContext "Video ka haal nahi mila " +
+                    if (polled == null) {
+                        if (resumeId.isNotEmpty() &&
+                            polledOutcome.keyRefused
+                        ) {
+                            val nextKey = keys.firstOrNull {
+                                it !in triedKeys
+                            }
+                            if (nextKey != null) {
+                                triedKeys.add(nextKey)
+                                jobKey = nextKey
+                                savePending(id, base, jobKey)
+                                continue
+                            }
+                        }
+                        pollFailures++
+                        if (pollFailures < MAX_POLL_FAILURES &&
+                            android.os.SystemClock
+                                .elapsedRealtime() < deadlineMs
+                        ) {
+                            continue
+                        }
+                        return@withContext "Video ka haal nahi mila " +
                             "(id: ${PromptFence.strip(id)}): " +
-                                PromptFence.strip(polledOutcome.error)
+                                PromptFence.strip(polledOutcome.error) +
+                            " Thodi der baad resume_id me yahi " +
+                            "id dekar wahi video lao — naya " +
+                            "video mat banao."
+                    }
+                    pollFailures = 0
                     status = polled.optString("status").trim()
                         .lowercase(Locale.US)
                     if (status == "failed") {
+                        clearPending(id)
                         val why = polled.optJSONObject("error")
                             ?.optString("message").orEmpty()
                         return@withContext "Video nahi bana " +
@@ -361,8 +473,8 @@ class VideoGenerateTool(
                     }
                 }
                 if (status == "failed") {
-                    val why = created.optJSONObject("error")
-                        ?.optString("message").orEmpty()
+                    clearPending(id)
+                    val why = createdError
                     return@withContext "Video nahi bana " +
                         "(id: ${PromptFence.strip(id)})" +
                         if (why.isNotBlank()) {
@@ -380,11 +492,21 @@ class VideoGenerateTool(
                 // Turn ruka ho toh taiyaar video bhi
                 // laane nahi jayenge.
                 currentCoroutineContext().ensureActive()
-                val downloadOutcome = download(base, jobKey, id)
+                var downloadOutcome = download(base, jobKey, id)
+                if (downloadOutcome.file == null) {
+                    // Taiyaar video laane me ek jhatka aaye
+                    // toh ek aur koshish — paisa kata hua
+                    // kaam ek network galti par na chhute.
+                    currentCoroutineContext().ensureActive()
+                    downloadOutcome = download(base, jobKey, id)
+                }
                 val file = downloadOutcome.file
                     ?: return@withContext "Video taiyaar tha par " +
                         "la nahi payi (id: ${PromptFence.strip(id)}): " +
-                        PromptFence.strip(downloadOutcome.error)
+                        PromptFence.strip(downloadOutcome.error) +
+                        " resume_id me yahi id dekar phir " +
+                        "lao — naya video mat banao."
+                clearPending(id)
                 "Video ban gaya: videos/${file.name} " +
                     "(${file.length() / 1024} KB). play_video se dikha do."
             } catch (error: CancellationException) {
@@ -673,7 +795,74 @@ class VideoGenerateTool(
         }
     }
 
+    // Pending job record — private folder me, workspace
+    // ke bahar (backup zip me nahi jayega). Id + provider
+    // pata + key ka hash; key khud kabhi nahi.
+    private fun pendingFile(): File =
+        File(context.filesDir, "pending-video.json")
+
+    private fun keyHash(key: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun savePending(id: String, base: String, key: String) {
+        try {
+            synchronized(PENDING_LOCK) {
+                AtomicWrite.text(
+                    pendingFile(),
+                    JSONObject()
+                        .put("id", id)
+                        .put("base", base)
+                        .put("keyHash", keyHash(key))
+                        .put("at", System.currentTimeMillis())
+                        .toString()
+                )
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun readPending(): JSONObject? = try {
+        synchronized(PENDING_LOCK) {
+            val file = pendingFile()
+            if (file.isFile && file.length() in 1..4096) {
+                JSONObject(file.readText())
+            } else {
+                null
+            }
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    private fun clearPending(id: String) {
+        try {
+            synchronized(PENDING_LOCK) {
+                val file = pendingFile()
+                val current = if (file.isFile &&
+                    file.length() in 1..4096
+                ) {
+                    try {
+                        JSONObject(file.readText())
+                            .optString("id")
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                } else {
+                    ""
+                }
+                // Sirf apna record mitao — beech me dusra
+                // video pending ho gaya ho toh woh bache.
+                if (current == id) file.delete()
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
     companion object {
+        private val PENDING_LOCK = Any()
+        private const val MAX_POLL_FAILURES = 3
         private val SIZES = setOf("720x1280", "1280x720")
         private const val MAX_PROMPT_CHARS = 4_000
         private const val MAX_MODEL_CHARS = 200

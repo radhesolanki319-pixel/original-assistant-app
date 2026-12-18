@@ -1,0 +1,111 @@
+package com.radhe.assistant.core
+
+/**
+ * Dikhane wala pata: query/fragment ke mulya mite hue,
+ * naam bache hue, aur raaste (path) ke token-jaise tukde
+ * mite hue. Asal pata kabhi tool natije / anumati dabbe
+ * me kachcha nahi jata — query me login/reset token ya
+ * key ho, ya magic-link ka token raaste me ho
+ * (/reset/<token>), toh woh model/itihaas/screen par
+ * goonjta rehta tha. Naam-wala scrub sirf jaane-pehchane
+ * naam (token/key/...) pakadta hai, "code"/"x" jaisa
+ * naam aur raaste wala token nikal jata tha.
+ *
+ * Yeh sirf dikhane wala roop hai — asal kaam (page
+ * kholna/fetch) asal pate par hi hota hai, isliye
+ * yaha zyada kaatna koi kaam nahi todta.
+ */
+object UrlShown {
+
+    // Inke seedha baad wala tukda aam taur par token
+    // hota hai (magic/reset/verify/share link).
+    private val SENSITIVE_SEGMENTS = setOf(
+        "reset", "verify", "verification", "confirm",
+        "activate", "magic", "token", "auth", "invite",
+        "share", "unsubscribe", "login", "password"
+    )
+
+    fun shown(url: String): String {
+        val noUserInfo = url.replace(
+            Regex("(?i)^(https?://)[^/@\\s]+@"), "$1***@"
+        )
+        val hashAt = noUserInfo.indexOf('#')
+        val beforeHash = if (hashAt >= 0) {
+            noUserInfo.substring(0, hashAt)
+        } else {
+            noUserInfo
+        }
+        val fragment = if (hashAt >= 0) {
+            noUserInfo.substring(hashAt + 1)
+        } else {
+            null
+        }
+        val queryAt = beforeHash.indexOf('?')
+        val base = if (queryAt >= 0) {
+            beforeHash.substring(0, queryAt)
+        } else {
+            beforeHash
+        }
+        val query = if (queryAt >= 0) {
+            beforeHash.substring(queryAt + 1)
+        } else {
+            null
+        }
+        fun redactedPairs(pairs: String): String =
+            pairs.split('&').joinToString("&") { pair ->
+                val eqAt = pair.indexOf('=')
+                when {
+                    eqAt > 0 -> pair.substring(0, eqAt) +
+                        if (eqAt == pair.lastIndex) "=" else "=***"
+                    // Bina-mulya wala chhota naam (flag/
+                    // anchor) waisa hi; lamba/ajeeb tukda
+                    // khud token ho sakta hai.
+                    pair.matches(Regex("[A-Za-z0-9_.-]{1,32}")) ->
+                        pair
+                    pair.isEmpty() -> pair
+                    else -> "***"
+                }
+            }
+        return redactPath(base) +
+            (query?.let { "?" + redactedPairs(it) } ?: "") +
+            (fragment?.let { "#" + redactedPairs(it) } ?: "")
+    }
+
+    /**
+     * Raaste ke token tukde mitao: samvedansheel naam ke
+     * baad wala tukda, ya 32+ akshar ka ank+akshar mila
+     * tukda (token aakar). Aam slug/naam waisa hi —
+     * sirf akshar wala lamba slug token nahi mana jata.
+     * Host wala hissa (scheme ke baad pehla tukda)
+     * kabhi nahi chhuta.
+     */
+    private fun redactPath(base: String): String {
+        val schemeAt = base.indexOf("://")
+        val pathStart = if (schemeAt >= 0) {
+            base.indexOf('/', schemeAt + 3)
+        } else {
+            base.indexOf('/')
+        }
+        if (pathStart < 0) return base
+        val head = base.substring(0, pathStart)
+        val segments = base.substring(pathStart).split('/')
+        val out = StringBuilder(head)
+        var previous = ""
+        for ((index, segment) in segments.withIndex()) {
+            if (index > 0) out.append('/')
+            val bare = segment.substringBefore('.')
+            val tokenLike = segment.length >= 32 &&
+                segment.matches(Regex("[A-Za-z0-9_-]+")) &&
+                segment.any { it.isDigit() } &&
+                segment.any { it.isLetter() }
+            val afterSensitive =
+                previous.lowercase() in SENSITIVE_SEGMENTS &&
+                    segment.length >= 8
+            out.append(
+                if (tokenLike || afterSensitive) "***" else segment
+            )
+            previous = bare
+        }
+        return out.toString()
+    }
+}

@@ -575,52 +575,87 @@ object JennaPersona {
         // bhej dete hain (band na ho toh aakhir tak soch hi
         // hai, woh bhi kata). Code-fence wali line bhi —
         // warna sirf "kotlin"/"json" shabd chat me reh jata.
+        // Jodi wala regex (khula...band) band tag na ho
+        // toh har khule tag se ant tak backtrack karta
+        // tha: "<think> x" x8000 (80k akshar) par ek
+        // safai ~3 second, aur stream me har batch par
+        // dohra. Band tag hi na ho toh jodi kuch kaat
+        // hi nahi sakti — band-na-hua wala niyam aakhir
+        // tak kaatega, natija ek akshar nahi badlega.
         var raw = text
-            .replace(
+        if ("</think>" in lowerText ||
+            "</thinking>" in lowerText ||
+            "</reasoning>" in lowerText
+        ) {
+            raw = raw.replace(
                 Regex(
-                    """(?is)<(think|thinking|reasoning)>.*?</\1>"""
+                    """(?is)<(think|thinking|reasoning)>.*?</\\1>"""
                 ), ""
             )
+        }
+        raw = raw
             .replace(Regex("""(?is)<(think|thinking|reasoning)>.*$"""), "")
-            .replace(
-                Regex("""(?is)\[(thinking|reasoning)\].*?\[/\1\]"""),
+        if ("[/thinking]" in lowerText ||
+            "[/reasoning]" in lowerText
+        ) {
+            raw = raw.replace(
+                Regex(
+                    """(?is)\\[(thinking|reasoning)\\].*?\\[/\\1\\]"""
+                ),
                 ""
             )
-            // Soch ke bache dabbe bhi wahi hain:
-            // <scratchpad>/<analysis>/<internal> ke andar
-            // ki baat chat me kabhi nahi, band na ho toh
-            // aakhir tak kata
-            .replace(
+        }
+        // Soch ke bache dabbe bhi wahi hain:
+        // <scratchpad>/<analysis>/<internal> ke andar
+        // ki baat chat me kabhi nahi, band na ho toh
+        // aakhir tak kata
+        if ("</scratchpad>" in lowerText ||
+            "</analysis>" in lowerText ||
+            "</internal>" in lowerText ||
+            "</monologue>" in lowerText ||
+            "</system>" in lowerText
+        ) {
+            raw = raw.replace(
                 Regex(
                     """(?is)<(scratchpad|analysis|internal|""" +
-                        """monologue|system)>.*?</\1>"""
+                        """monologue|system)>.*?</\\1>"""
                 ), ""
             )
+        }
+        raw = raw
             .replace(
                 Regex(
                     """(?is)<(scratchpad|analysis|internal|""" +
                         """monologue|system)>.*$"""
                 ), ""
             )
-            // Hidayat wale dabbe bhi andar ki baat hain:
-            // <instruction>/<prompt> ke andar ke niyam
-            // chat me kabhi nahi, band na ho toh kata
-            .replace(
+        // Hidayat wale dabbe bhi andar ki baat hain:
+        // <instruction>/<prompt> ke andar ke niyam
+        // chat me kabhi nahi, band na ho toh kata
+        if ("</instruction>" in lowerText ||
+            "</instructions>" in lowerText ||
+            "</prompt>" in lowerText ||
+            "</context>" in lowerText ||
+            "</history>" in lowerText
+        ) {
+            raw = raw.replace(
                 Regex(
                     """(?is)<(instruction|instructions|prompt|""" +
-                        """context|history)>.*?</\1>"""
+                        """context|history)>.*?</\\1>"""
                 ), ""
             )
+        }
+        raw = raw
             .replace(
                 Regex(
                     """(?is)<(instruction|instructions|prompt|""" +
                         """context|history)>.*$"""
                 ), ""
             )
-            .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\s*$"""), "")
+            .replace(Regex("""(?m)^```[a-zA-Z0-9_-]*\\s*$"""), "")
             // ~~~ wala fence bhi wahi hai, warna "~~~python"
             // akela chat me reh jata tha
-            .replace(Regex("""(?m)^~~~[a-zA-Z0-9_-]*\s*$"""), "")
+            .replace(Regex("""(?m)^~~~[a-zA-Z0-9_-]*\\s*$"""), "")
             .replace("\r\n", "\n").replace('\r', '\n')
         // Note-file wala upari dabba (YAML front matter)
         // chat me kabhi nahi: jawab "---\ntitle: ...\n---"
