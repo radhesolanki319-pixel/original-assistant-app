@@ -58,7 +58,11 @@ object McpServerEndpoint {
         // yaad me zeher bhar sakta tha.
         "learning_add", "goal_add", "goal_progress",
         "goal_complete", "kanban_add", "kanban_move",
-        "todo_add", "todo_done"
+        "todo_add", "todo_done",
+        // Personal suchi padhna bhi bahar wale ke liye
+        // nahi — bina anumati dabbe ke goals/board
+        // token wale ko mil jate the.
+        "goal_list", "kanban_list"
     )
 
     private fun exposed(context: Context): List<Tool> = try {

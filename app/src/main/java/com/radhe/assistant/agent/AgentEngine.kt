@@ -34,6 +34,12 @@ interface AgentEngine {
         // jayega, sirf yeh chhota note jayega. Model ko
         // poora userText waisa hi milta hai.
         storedLabel: String? = null,
+        // Alag-thalag turn (local API/ACP): personal yaad,
+        // goals, seekh, persona hidayat aur asal chat
+        // history prompt me nahi jayegi, aur sawal/jawab
+        // asal chat me save bhi nahi hoga. Token wali
+        // dusri app ko sirf is sawal ka jawab milega.
+        isolated: Boolean = false,
         onDelta: (String) -> Unit
     ): String
 

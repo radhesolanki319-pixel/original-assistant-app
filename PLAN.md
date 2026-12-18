@@ -19130,3 +19130,65 @@ haalat se asal awaaz/gaane ka naam proof, sticker/
 screen proof, Jenna brain key/Google login, nayi
 chaabi/pairing, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §378 API alag-thalag, unpair jaal, mention/relay cap (2026-12-18 raat, 21:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **API/ACP alag-thalag turn:** local gateway chat +
+  ACP pehle poori personal yaad/goals/seekh/persona
+  hidayat + asal chat history prompt me lete the aur
+  sawal/jawab asal chat me save bhi karte the — token
+  wali dusri app "meri yaad/chat batao" se sab nikaal
+  sakti thi aur asal chat me zeher bhar sakti thi.
+  Ab `isolated` turn: sirf Jenna pehchan, na history,
+  na personal block, na save (aadha jawab bhi nahi).
+  Cron/malik-chat (Telegram aadi)/Muse waisa hi.
+  Peeche wale turn ko ab woh tool dikhte hi nahi jo
+  peeche chalte nahi (round barbaad band). MCP par
+  goal_list/kanban_list bhi chhupa diye.
+- **Discord/Slack unpair jaal:** send/sendChunks/
+  flushOutbox sirf token+channel milate the — turn
+  chalte END PAIRING dabao ya dusra re-pair kar le,
+  purana personal jawab phir bhi channel me jata tha
+  (outbox 24h). Ab captured owner har tukde se pehle
+  milta hai, outbox guard me owner bhi hai, owner
+  khaali ho toh flush band. Purani guard wali outbox
+  entry saaf ho jayegi (jawab chat history me hai).
+  Settings pair-note me private-channel chetaavni.
+  Channel badle par pair code rotate (purane channel
+  me dikha code naye me nahi chalega). Jawab ke
+  mention/embed band: Discord allowed_mentions khaali
+  + flags 4, Slack unfurl band + <!channel>/<@ID>
+  escape — @everyone ping/preview nahi jayega.
+- **Relay:** clientIp ab cf-connecting-ip pehle
+  (XFF aakhri entry Cloudflare edge thi — per-IP cap
+  shared/rotating bucket tha). Termux waiting socket
+  cap: kamra 4, kul 64 — FD/memory bhar kar poora
+  relay girana band. jenna-pair.py (repo bahar):
+  claim timeout 180s (cold-start me code mar kar
+  chaabi khona band), call path sirf /muse/, .bak
+  O_NOFOLLOW.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1281 class, sirf purani warnings. node --check
+relay/server.js pass, git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §337–§378 agle ek-saath build me jayenge,
+v187 proof pehle. Relay deploy push ke saath hoga.
+Bache jaal: web_fetch peeche exfil provenance
+(search-result/user-text allowlist), cron ko
+read-only tool kholna (uske baad), gateway token
+epoch-revoke + MCP alag scope, fake-poller kamra
+per-IP cap, pairing cancel darwaza band par,
+Discord/Slack channel-type jaanch, Muse door
+LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, sticker/
+screen proof, Jenna brain key/Google login, nayi
+chaabi/pairing, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

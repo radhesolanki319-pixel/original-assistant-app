@@ -897,6 +897,9 @@ class SettingsStore(context: Context) {
             if (old.isNotBlank() && old != clean) {
                 discordLastMessageId = ""
                 discordBaselineDone = false
+                // Purane channel me dikha pair code naye
+                // channel me nahi chalega.
+                rotateDiscordPairCode()
             }
         }
 
@@ -981,6 +984,9 @@ class SettingsStore(context: Context) {
             if (old.isNotBlank() && old != clean) {
                 slackLastTs = ""
                 slackBaselineDone = false
+                // Purane channel me dikha pair code naye
+                // channel me nahi chalega.
+                rotateSlackPairCode()
             }
         }
 

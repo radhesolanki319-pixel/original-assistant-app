@@ -1199,10 +1199,14 @@ class SettingsActivity : Activity() {
                 "Discord: off — add the bot token and " +
                     "channel id above first."
             settings.discordOwnerId.isNotBlank() ->
-                "Discord: owner connected."
+                "Discord: owner connected. Use a private " +
+                    "channel — everyone in the channel " +
+                    "can read the replies."
             else ->
                 "Pairing: send in that channel  /pair " +
-                    settings.discordPairCode()
+                    settings.discordPairCode() +
+                    "  Use a private channel — everyone " +
+                    "in the channel can read the replies."
         }
         fun slackPairNoteText(): String = when {
             settings.slackBotToken.isBlank() ||
@@ -1210,10 +1214,14 @@ class SettingsActivity : Activity() {
                 "Slack: off — add the bot token and " +
                     "channel id above first."
             settings.slackOwnerId.isNotBlank() ->
-                "Slack: owner connected."
+                "Slack: owner connected. Use a private " +
+                    "channel — everyone in the channel " +
+                    "can read the replies."
             else ->
                 "Pairing: send in that channel  /pair " +
-                    settings.slackPairCode()
+                    settings.slackPairCode() +
+                    "  Use a private channel — everyone " +
+                    "in the channel can read the replies."
         }
 
         // Telegram darwaza (Phase 6): BotFather se bot banao, token

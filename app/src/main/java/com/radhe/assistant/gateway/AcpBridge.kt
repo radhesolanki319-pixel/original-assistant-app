@@ -228,6 +228,7 @@ object AcpBridge {
                         }
                         app.agent.reply(
                             text, background = true,
+                            isolated = true,
                             storedLabel = "🔌 ACP se: " +
                                 text.take(80)
                         ) { }

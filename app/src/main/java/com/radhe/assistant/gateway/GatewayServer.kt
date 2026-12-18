@@ -660,6 +660,7 @@ object GatewayServer {
                         }
                         app.agent.reply(
                             userText, background = true,
+                            isolated = true,
                             storedLabel = "🔌 Gateway se: " +
                                 userText.take(80)
                         ) { }
@@ -790,6 +791,7 @@ object GatewayServer {
                         }
                         app.agent.reply(
                             userText, onStatus = {}, background = true,
+                            isolated = true,
                             storedLabel = "🔌 Gateway se: " +
                                 userText.take(80)
                         ) { piece ->

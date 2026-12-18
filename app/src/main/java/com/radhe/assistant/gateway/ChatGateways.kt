@@ -726,7 +726,8 @@ object DiscordGateway {
                 settings.discordOwnerId = authorId
                 settings.rotateDiscordPairCode()
                 send(context, http, token, channel,
-                    "Jud gaya. Ab yaha se baat kar sakte ho.", gen)
+                    "Jud gaya. Ab yaha se baat kar sakte ho.",
+                    authorId, gen)
             }
             return true
         }
@@ -734,12 +735,12 @@ object DiscordGateway {
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
-                gen)
+                owner, gen)
             return true
         }
         return send(
             context, http, token, channel,
-            agentAnswer(context, "Discord", text), gen
+            agentAnswer(context, "Discord", text), owner, gen
         )
     }
 
@@ -755,6 +756,7 @@ object DiscordGateway {
         token: String,
         channel: String,
         text: String,
+        owner: String,
         gen: Long
     ): Boolean {
         // Turn chalte token/channel badal gaya ho toh
@@ -763,13 +765,15 @@ object DiscordGateway {
         // jawab chat me hai hi.
         val settings = AssistantApp.from(context).settings
         if (settings.discordBotToken != token ||
-            settings.discordChannelId != channel
+            settings.discordChannelId != channel ||
+            owner.isBlank() ||
+            settings.discordOwnerId != owner
         ) {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
         val remaining = sendChunks(
-            context, http, token, channel, clean, gen
+            context, http, token, channel, clean, owner, gen
         )
         if (remaining == null) {
             failWatch.onSendSuccess(context)
@@ -779,7 +783,7 @@ object DiscordGateway {
         lastError = "jawab bhejna fail, dobara koshish hogi"
         return ReplyOutbox.enqueue(
             context, "discord", channel,
-            ReplyOutbox.guardOf(token, channel), remaining
+            ReplyOutbox.guardOf(token, channel, owner), remaining
         )
     }
 
@@ -794,6 +798,7 @@ object DiscordGateway {
         token: String,
         channel: String,
         clean: String,
+        owner: String,
         gen: Long
     ): String? {
         val settings = AssistantApp.from(context).settings
@@ -806,14 +811,26 @@ object DiscordGateway {
                 return clean.substring(start)
             }
             if (settings.discordBotToken != token ||
-                settings.discordChannelId != channel
+                settings.discordChannelId != channel ||
+                owner.isBlank() ||
+                settings.discordOwnerId != owner
             ) {
                 lastSendFailKind = FailKind.TRANSIENT
                 return clean.substring(start)
             }
             val end = BoundedRead.chunkEnd(clean, start, 1900)
+            // Mention/embed band: jawab me @everyone ya
+            // private link ka preview poore channel ko
+            // nahi jayega (flags 4 = embeds suppress).
             val body = JSONObject()
                 .put("content", clean.substring(start, end))
+                .put(
+                    "allowed_mentions",
+                    JSONObject().put(
+                        "parse", org.json.JSONArray()
+                    )
+                )
+                .put("flags", 4)
             val request = Request.Builder()
                 .url("https://discord.com/api/v10/channels/$channel/messages")
                 .header("Authorization", "Bot $token")
@@ -862,10 +879,15 @@ object DiscordGateway {
         gen: Long
     ) {
         try {
-            val guard = ReplyOutbox.guardOf(token, channel)
+            val settings = AssistantApp.from(context).settings
+            // Pairing khatam ho chuki ho toh bacha jawab
+            // channel me bilkul nahi jayega.
+            val owner = settings.discordOwnerId
+            if (owner.isBlank()) return
+            val guard =
+                ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
             var anyFailed = false
-            val settings = AssistantApp.from(context).settings
             for (entry in ReplyOutbox.due(context, "discord", guard).take(3)) {
                 if (!gate.isCurrent(gen)) break
                 if (settings.discordBotToken != token ||
@@ -876,7 +898,7 @@ object DiscordGateway {
                 val remaining =
                     sendChunks(
                         context, http, token, channel,
-                        entry.text, gen
+                        entry.text, owner, gen
                     )
                 if (remaining == null) {
                     anySent = true
@@ -1302,7 +1324,8 @@ object SlackGateway {
                 settings.slackOwnerId = userId
                 settings.rotateSlackPairCode()
                 send(context, http, token, channel,
-                    "Jud gaya. Ab yaha se baat kar sakte ho.", gen)
+                    "Jud gaya. Ab yaha se baat kar sakte ho.",
+                    userId, gen)
             }
             return true
         }
@@ -1310,12 +1333,12 @@ object SlackGateway {
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
-                gen)
+                owner, gen)
             return true
         }
         return send(
             context, http, token, channel,
-            agentAnswer(context, "Slack", text), gen
+            agentAnswer(context, "Slack", text), owner, gen
         )
     }
 
@@ -1330,6 +1353,7 @@ object SlackGateway {
         token: String,
         channel: String,
         text: String,
+        owner: String,
         gen: Long
     ): Boolean {
         // Discord wala hi niyam: turn chalte token/
@@ -1337,13 +1361,22 @@ object SlackGateway {
         // me nahi jayega — khatam maano.
         val settings = AssistantApp.from(context).settings
         if (settings.slackBotToken != token ||
-            settings.slackChannelId != channel
+            settings.slackChannelId != channel ||
+            owner.isBlank() ||
+            settings.slackOwnerId != owner
         ) {
             return true
         }
-        val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
+        // <!channel>/<!here>/<@ID> poore channel ko
+        // ping karte hain — jawab me aaye toh sirf
+        // text bankar jayein, ping bankar nahi.
+        val clean = BoundedRead.gatewayText(
+            text.ifBlank { "(khaali jawab)" }
+        ).replace(
+            Regex("<([!@][^>]{0,80})>"), "&lt;$1&gt;"
+        )
         val remaining = sendChunks(
-            context, http, token, channel, clean, gen
+            context, http, token, channel, clean, owner, gen
         )
         if (remaining == null) {
             failWatch.onSendSuccess(context)
@@ -1353,7 +1386,7 @@ object SlackGateway {
         lastError = "jawab bhejna fail, dobara koshish hogi"
         return ReplyOutbox.enqueue(
             context, "slack", channel,
-            ReplyOutbox.guardOf(token, channel), remaining
+            ReplyOutbox.guardOf(token, channel, owner), remaining
         )
     }
 
@@ -1365,6 +1398,7 @@ object SlackGateway {
         token: String,
         channel: String,
         clean: String,
+        owner: String,
         gen: Long
     ): String? {
         val settings = AssistantApp.from(context).settings
@@ -1376,7 +1410,9 @@ object SlackGateway {
                 return clean.substring(start)
             }
             if (settings.slackBotToken != token ||
-                settings.slackChannelId != channel
+                settings.slackChannelId != channel ||
+                owner.isBlank() ||
+                settings.slackOwnerId != owner
             ) {
                 lastSendFailKind = FailKind.TRANSIENT
                 return clean.substring(start)
@@ -1388,6 +1424,11 @@ object SlackGateway {
                     JSONObject()
                         .put("channel", channel)
                         .put("text", clean.substring(start, end))
+                        // Link preview band (Discord flags
+                        // wala hi niyam); mention wala
+                        // hissa neeche escape hota hai.
+                        .put("unfurl_links", false)
+                        .put("unfurl_media", false)
                 ) != null
                 // call() ne galti ki kism pehchan li hai
                 // (not_in_channel aadi = pakki) — fetch ki
@@ -1414,10 +1455,15 @@ object SlackGateway {
         gen: Long
     ) {
         try {
-            val guard = ReplyOutbox.guardOf(token, channel)
+            val settings = AssistantApp.from(context).settings
+            // Pairing khatam ho chuki ho toh bacha jawab
+            // channel me bilkul nahi jayega.
+            val owner = settings.slackOwnerId
+            if (owner.isBlank()) return
+            val guard =
+                ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
             var anyFailed = false
-            val settings = AssistantApp.from(context).settings
             for (entry in ReplyOutbox.due(context, "slack", guard).take(3)) {
                 if (!gate.isCurrent(gen)) break
                 if (settings.slackBotToken != token ||
@@ -1428,7 +1474,7 @@ object SlackGateway {
                 val remaining =
                     sendChunks(
                         context, http, token, channel,
-                        entry.text, gen
+                        entry.text, owner, gen
                     )
                 if (remaining == null) {
                     anySent = true

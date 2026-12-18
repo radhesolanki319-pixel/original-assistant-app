@@ -536,15 +536,19 @@ const pairSweeper = setInterval(() => {
   }
 }, 30_000);
 if (pairSweeper.unref) pairSweeper.unref();
-// Render proxy ke peeche asal IP x-forwarded-for ki
-// aakhri entry hai (proxy wahi jodta hai, client use
-// ghada nahi sakta); seedha chale toh socket wala.
+// Render/Cloudflare ke peeche asal client IP
+// cf-connecting-ip me aata hai; x-forwarded-for ki
+// aakhri entry Cloudflare edge IP hoti hai — us par
+// per-IP cap shared/rotating bucket ban jata tha
+// (asal pairing 429 kha sakti thi, hamlaawar ko naye
+// bucket milte the). CF header na ho toh socket wala.
 function clientIp(req) {
-  const xff = String(req.headers["x-forwarded-for"] || "");
-  const parts = xff.split(",").map((s) => s.trim())
-    .filter(Boolean);
-  return parts.length ? parts[parts.length - 1]
-    : String(req.socket.remoteAddress || "?");
+  const cf = String(
+    req.headers["cf-connecting-ip"] ||
+    req.headers["true-client-ip"] || ""
+  ).trim();
+  if (cf) return cf;
+  return String(req.socket.remoteAddress || "?");
 }
 function pairCodeHash(code) {
   const norm = String(code || "").toUpperCase()
@@ -816,7 +820,15 @@ server.on("upgrade", (req, socket, head) => {
         c.destroy();
       }
       if (idle) { send101(); pair(socket, idle); }
-      else {
+      else if (room.waiting.length >= 4 ||
+        [...termuxRooms.values()].reduce(
+          (n, r) => n + r.waiting.length, 0) >= 64) {
+        // Waiting socket bina seema latkaye ja sakte
+        // the — FD/memory bharne par poora relay
+        // (pairing+door+tunnel ek hi) gir sakta tha.
+        socket.write("HTTP/1.1 503 Busy\r\n\r\n");
+        socket.destroy(); termuxCleanup(room);
+      } else {
         const entry = { socket, send101, timer: null };
         entry.timer = setTimeout(() => {
           const i = room.waiting.indexOf(entry);

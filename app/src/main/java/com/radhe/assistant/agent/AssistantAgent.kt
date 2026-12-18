@@ -234,10 +234,12 @@ class AssistantAgent(
         attachmentText: String?,
         background: Boolean,
         storedLabel: String?,
+        isolated: Boolean,
         onDelta: (String) -> Unit
     ): String = replyInternal(
         userText, onStatus, imageBase64, attachmentName,
-        attachmentText, background, storedLabel, onDelta
+        attachmentText, background, storedLabel, isolated,
+        onDelta
     ).first
 
     /**
@@ -255,10 +257,12 @@ class AssistantAgent(
         attachmentText: String? = null,
         background: Boolean = false,
         storedLabel: String? = null,
+        isolated: Boolean = false,
         onDelta: (String) -> Unit
     ): Pair<String, Boolean> = replyInternal(
         userText, onStatus, imageBase64, attachmentName,
-        attachmentText, background, storedLabel, onDelta
+        attachmentText, background, storedLabel, isolated,
+        onDelta
     )
 
     private suspend fun replyInternal(
@@ -269,6 +273,7 @@ class AssistantAgent(
         attachmentText: String?,
         background: Boolean,
         storedLabel: String?,
+        isolated: Boolean,
         onDelta: (String) -> Unit
     ): Pair<String, Boolean> {
         // Saamne wala chat turn peeche wale (cron/gateway)
@@ -404,7 +409,7 @@ class AssistantAgent(
                             userText, onDelta, onStatus,
                             imageBase64, attachmentName,
                             attachmentText, background,
-                            storedLabel
+                            storedLabel, isolated
                         )
                     } ?: throw ModelCallException(
                         "turn timeout: jawab samay-seema " +
@@ -517,7 +522,8 @@ class AssistantAgent(
         attachmentName: String? = null,
         attachmentText: String? = null,
         background: Boolean = false,
-        storedLabel: String? = null
+        storedLabel: String? = null,
+        isolated: Boolean = false
     ): Pair<String, Boolean> {
         // Dusra hissa: assistant bulbula asal me save
         // hua ya nahi (cron imaandari ke liye).
@@ -629,7 +635,12 @@ class AssistantAgent(
         } catch (ignored: Throwable) {
             null
         }
-        val history = try {
+        // Alag-thalag (API/ACP) turn ko asal baatcheet
+        // bilkul nahi milegi — token wali app purani
+        // chat padh hi nahi sakti.
+        val history = if (isolated) {
+            emptyList()
+        } else try {
             sessions.recentMessages(sessionId, HISTORY_LIMIT)
         } catch (ignored: Throwable) {
             emptyList()
@@ -667,8 +678,14 @@ class AssistantAgent(
         // aur baad ke context me hidayat bankar wapas bhi
         // nahi jayega — sirf chhota note bachta hai, natija
         // assistant bulbule me aata hai.
+        // Alag-thalag turn asal chat me kuch save nahi
+        // karega — na sawal, na label (jawab neeche bhi
+        // nahi), warna API ki baat asal chat/saar me
+        // zeher bhar sakti thi.
         try {
-            if (storedLabel.isNullOrBlank()) {
+            if (isolated) {
+                // kuch save nahi
+            } else if (storedLabel.isNullOrBlank()) {
                 sessions.saveMessage(
                     sessionId, ROLE_USER, storedUserText
                 )
@@ -728,23 +745,27 @@ class AssistantAgent(
         } catch (ignored: Throwable) {
             true
         }
+        // Alag-thalag turn: yaad/goals/seekh/plugin
+        // hidayat kuch nahi — sirf Jenna ki pehchan.
         val memoryBlock = try {
-            if (memoryOn) memory?.promptBlock() ?: "" else ""
+            if (!isolated && memoryOn) {
+                memory?.promptBlock() ?: ""
+            } else ""
         } catch (ignored: Throwable) {
             ""
         }
         val goals = try {
-            goalsBlock()
+            if (isolated) "" else goalsBlock()
         } catch (ignored: Throwable) {
             ""
         }
         val learnings = try {
-            if (memoryOn) learningsBlock() else ""
+            if (!isolated && memoryOn) learningsBlock() else ""
         } catch (ignored: Throwable) {
             ""
         }
         val plugins = try {
-            pluginsBlock()
+            if (isolated) "" else pluginsBlock()
         } catch (ignored: Throwable) {
             ""
         }
@@ -752,9 +773,12 @@ class AssistantAgent(
             ChatMessage(
                 role = "system",
                 content = JennaPersona.SYSTEM_PROMPT +
-                    JennaPersona.moodBlock(settings.jennaMood) +
-                    personaBlock() + memoryBlock +
-                    goals + learnings + plugins
+                    (if (isolated) "" else
+                        JennaPersona.moodBlock(
+                            settings.jennaMood
+                        )) +
+                    (if (isolated) "" else personaBlock()) +
+                    memoryBlock + goals + learnings + plugins
             )
         )
         // Lambi baatcheet: Tier 2 (chhote model ka asal saar),
@@ -803,7 +827,12 @@ class AssistantAgent(
         // Tool suchi hi fail ho jaye toh chat bina tool
         // ke chalegi — jawab rukna usse bura hai.
         val toolSpecs = try {
-            tools.all().take(128).map { tool ->
+            // Peeche wale turn ko woh tool dikhao hi mat
+            // jo peeche chalta hi nahi — model round
+            // barbaad karke "peeche nahi chalta" sunta tha.
+            tools.all()
+                .filter { !background || it.backgroundAllowed }
+                .take(128).map { tool ->
                 ToolSpec(
                     tool.name, tool.description,
                     tool.parametersJson
@@ -1188,7 +1217,9 @@ class AssistantAgent(
                 // kar dohrata tha (errorLine wala bulbula
                 // pehle se save nahi hota tha).
                 var bubbleSaved = false
-                if (answer.isNotEmpty() || hitToolLimit) {
+                if (!isolated &&
+                    (answer.isNotEmpty() || hitToolLimit)
+                ) {
                     // Save fail ho toh bhi bana jawab user
                     // ko jayega — pehle save ki galti poore
                     // jawab ko galti wali line se badal
@@ -1409,7 +1440,10 @@ class AssistantAgent(
                     userText
                 ).ifBlank { rawPartial }
             }
-            if (partial.isNotBlank() || attemptedTools.isNotEmpty()) {
+            if (!isolated &&
+                (partial.isNotBlank() ||
+                    attemptedTools.isNotEmpty())
+            ) {
                 try {
                     withContext(NonCancellable) {
                         sessions.saveMessage(
