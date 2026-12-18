@@ -3,6 +3,7 @@ package com.radhe.assistant.memory
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.SecretGuard
 
 import android.content.Context
 import java.io.File
@@ -319,6 +320,17 @@ class SkillStore(context: Context) {
         }
         val text = body.trim()
         if (text.isBlank()) return "Skill ka tareeka khaali hai."
+        // Rahasya skill me bhi nahi — skill_read par woh
+        // har baar model/provider ko wapas jata hai aur
+        // skills tree backup zip me bhi jata hai (yaad/
+        // seekh/goal wala hi niyam; yaha jaanch gayab thi,
+        // sirf description me mana likha tha). Ek jagah
+        // lagne se save + bahar se install dono band.
+        if (SecretGuard.looksSecret(text)) {
+            return "Skill nahi likhi gayi: isme rahasya " +
+                "(password/key jaisi cheez) lagta hai — " +
+                "skill me woh kabhi mat rakho."
+        }
         if (text.length > MAX_SKILL_CHARS) {
             return "Skill bahut lambi hai (seema $MAX_SKILL_CHARS akshar)."
         }
@@ -431,7 +443,14 @@ class SkillStore(context: Context) {
         val trimmed = name.trim()
         fun safe(candidate: String): Boolean =
             candidate.isNotEmpty() && candidate.length <= 100 &&
-                candidate != "." && candidate != ".." &&
+                // Dot-naam kabhi asal skill nahi hota (save
+                // wala niyam dot deta hi nahi) — par seed
+                // marker (.seeded-v1/.seeded-jenna) skills
+                // folder ke seedhe bacche hain; skill_delete
+                // unhe "skill" keh kar mita sakta tha aur
+                // agle restart par user ki mitayi buniyadi
+                // skills wapas aa jati thin.
+                !candidate.startsWith(".") &&
                 candidate.none {
                     it == '/' || it == '\\' || it.isISOControl()
                 }

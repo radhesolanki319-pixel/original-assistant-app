@@ -98,8 +98,17 @@ class ImageGenerateTool(
             } else {
                 ""
             }
-        return "Tasveer banani hai (model: $model, size: $size) — " +
-            "kharcha lag sakta hai:\n\n" + shown
+        // Manzil bhi dabbe me: prompt aur key kis host
+        // par jayenge, yeh bina dikhe haan andhere me
+        // lagti thi (video/transcribe wala hi niyam —
+        // pin sirf dabbe ke BAAD ka badlav rokta hai).
+        val host = try {
+            java.net.URI(cleanProviderBaseUrl(snap.url)).host
+        } catch (ignored: Throwable) {
+            null
+        }?.take(200) ?: "(provider set nahi)"
+        return "Tasveer banani hai (model: $model, size: $size, " +
+            "manzil: $host) — kharcha lag sakta hai:\n\n" + shown
     }
 
     // Dabbe me dikha model hi kharcha karega: pehle
@@ -345,9 +354,20 @@ class ImageGenerateTool(
                 // Cancel par call band hokar IOException
                 // aata hai — woh nakami nahi, rukna hai.
                 currentCoroutineContext().ensureActive()
+                // Aam galti me bhi asal key mitao: kharab
+                // JSON wali exception ke message me server
+                // ka jawab (key ghuma kar bheji hui samet)
+                // ghus sakta tha; cleanMessage sirf aakar
+                // saaf karta hai, asal mulya nahi
+                // (transcribe wala hi pattern).
                 "Tasveer nahi bani: " +
-                    PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                        .ifBlank { error.javaClass.simpleName }
+                    PromptFence.strip(
+                        CrashRecorder.cleanMessage(
+                            scrubKeys(
+                                error.message, keyPoolOf(snap)
+                            )
+                        )
+                    ).ifBlank { error.javaClass.simpleName }
             }
         }
 

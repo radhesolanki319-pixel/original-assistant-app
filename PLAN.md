@@ -17703,3 +17703,70 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §355 Google logout revoke, skill rahasya/marker, file padhai peeche-band, tasveer manzil/key-safai (2026-12-18 subah, 08:03 run)
+
+§354 ka bacha jaal + do-agent audit (voice/image/file
++ memory/goals/kanban/web; design/boli/persona achhuta)
+ke pakke jaal band:
+
+- **Google logout server revoke:** pehle sirf phone se
+  token mit-ta tha, copy kahin bachi ho toh server par
+  zinda rehta tha (ChatGPT wala revokeAsync pehle se
+  tha). Ab GoogleLogin.revokeAsync pakke
+  oauth2.googleapis.com/revoke par form body me token
+  bhejta hai (URL/log me kabhi nahi), ek phir-koshish,
+  best-effort peeche thread. Dono logout jagah (Jenna
+  page + Settings) token mitane se pehle pakadti hain,
+  local mitna safal ho tabhi revoke. Bhejne se thik
+  pehle stored token phir jaancha jata hai — beech me
+  dobara login hokar wahi token wapas stored ho toh
+  revoke ruk jata hai, naya login nahi marta. Drive
+  sync ka token alag hai, use haath nahi lagta.
+- **Skill me rahasya band:** yaad/seekh/goal/kanban
+  sab SecretGuard se rokte the, skill par jaanch hi
+  nahi thi — model password/key skill body me likh de
+  toh woh disk par pakka, skill_read par har baar
+  provider ko wapas, aur backup zip (skills tree)
+  se Drive/Downloads tak ja sakta tha. Ab saveLocked
+  me wahi jaanch; save + bahar se install dono band.
+- **Seed marker mitana band:** skill_delete ko naam
+  .seeded-v1/.seeded-jenna mile toh marker mit jata
+  tha aur agle restart par user ki mitayi buniyadi
+  skills wapas aa jati thin. Dot-naam ab resolve me
+  hi mana (asal skill kabhi dot-naam ki hoti nahi).
+- **read_file/list_files peeche band:** khoj
+  (search_files) §345 me peeche band hui thi, par
+  poori file padhai (40k akshar) aur suchi cron/
+  gateway/MCP par bina dabbe chalti thi. Ab dono
+  backgroundAllowed=false, dabbe me asal raasta;
+  saamne waisa hi.
+- **Tasveer dabbe me manzil:** prompt/key kis host
+  par jayenge, dabbe me dikhta hi nahi tha (video/
+  transcribe dikhate hain). Ab host summary me.
+- **Tasveer galti me key safai:** aam catch sirf
+  aakar-scrub karta tha; kharab JSON wali exception
+  ke message me server ka jawab (key ghuma kar
+  bheji hui) tool-natije me aa sakta tha. Ab asal
+  key mulya bhi scrub (transcribe wala pattern).
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1248 class, sirf purani warnings.
+git diff --check saaf, saaf key grep 0. Local
+commit, push/APK nahi — §337–§355 agle ek-saath
+build me jayenge, v187 proof pehle.
+Bache jaal (audit se): ImageActivity app-lock
+jaanch nahi karta (tala lagne par recents se
+tasveer bina PIN), wake-word on-device recognizer
+pakka nahi (awaaz phone ki seva tak ja sakti hai),
+kanban_list/goal_list natija 12k cap par kat-ta
+hai (column/limit param nahi), web khoj snippet
+galat natije ke neeche chipak sakta hai,
+deleteSession atomic nahi (transaction nahi).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

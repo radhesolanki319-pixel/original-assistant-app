@@ -3452,10 +3452,21 @@ class JennaActivity : Activity() {
                 // wapas laga dega.
                 com.radhe.assistant.providers.GoogleLogin
                     .cancelLogin()
-                val ok = AssistantApp.from(this@JennaActivity)
-                    .settings.clearGoogleLogin()
+                val settings =
+                    AssistantApp.from(this@JennaActivity)
+                        .settings
+                // Server revoke ke liye token mitane se
+                // pehle pakdo; local mitna safal ho
+                // tabhi peeche se revoke (ChatGPT wala
+                // hi niyam).
+                val revokeToken = settings.googleRefreshToken()
+                val ok = settings.clearGoogleLogin()
                 com.radhe.assistant.providers.GoogleLogin
                     .clearCaches()
+                if (ok) {
+                    com.radhe.assistant.providers.GoogleLogin
+                        .revokeAsync(revokeToken, settings)
+                }
                 ok
             } catch (ignored: Throwable) {
                 false

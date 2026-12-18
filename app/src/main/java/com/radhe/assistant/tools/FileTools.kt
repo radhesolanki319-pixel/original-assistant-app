@@ -203,6 +203,18 @@ private const val MAX_WRITE_CHARS = 20_000
 private const val MAX_FILE_BYTES = 2_000_000L
 
 class ListFilesTool(private val workspace: Workspace) : Tool {
+    // Suchi bhi rahasya-bhari ho sakti hai (kaunsi file
+    // hai, yahi khabar hai) — search_files wala hi
+    // niyam (§345): peeche (cron/gateway) band, bahari
+    // MCP bulave par dabbe me asal raasta.
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String {
+        val path = ToolArgs.string(
+            ToolArgs.parse(argsJson), "path"
+        ).trim().replace("\n"," ").take(120)
+        return "Workspace folder ki suchi dekhu: " +
+            path.ifBlank { "(sabse upar wala folder)" }
+    }
     override val name = "list_files"
     override val description =
         "Workspace folder ki files aur folders ki suchi dekho. " +
@@ -261,6 +273,19 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
 }
 
 class ReadFileTool(private val workspace: Workspace) : Tool {
+    // Poori file (40k akshar tak) peeche wale turn me
+    // bina dekhe uth kar notification/gateway jawab me
+    // ja sakti thi — khoj (search_files) §345 me band
+    // hui thi, usse taakatwar padhai khuli reh gayi thi.
+    // Saamne waisa hi; MCP par dabbe me asal file.
+    override val backgroundAllowed = false
+    override fun approvalSummary(argsJson: String): String {
+        val path = ToolArgs.string(
+            ToolArgs.parse(argsJson), "path"
+        ).trim().replace("\n"," ").take(160)
+        return "Workspace file padhu: " +
+            path.ifBlank { "(raasta khaali hai)" }
+    }
     override val name = "read_file"
     override val description =
         "Workspace ki ek text file padho. path workspace ke andar ka raasta hai."

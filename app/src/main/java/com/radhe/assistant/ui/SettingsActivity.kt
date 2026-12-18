@@ -883,9 +883,20 @@ class SettingsActivity : Activity() {
                     // login wapas laga dega.
                     com.radhe.assistant.providers
                         .GoogleLogin.cancelLogin()
+                    // Server revoke ke liye token mitane
+                    // se pehle pakdo; local mitna safal
+                    // ho tabhi peeche se revoke.
+                    val revokeToken =
+                        settings.googleRefreshToken()
                     val cleared = settings.clearGoogleLogin()
                     com.radhe.assistant.providers
                         .GoogleLogin.clearCaches()
+                    if (cleared) {
+                        com.radhe.assistant.providers
+                            .GoogleLogin.revokeAsync(
+                                revokeToken, settings
+                            )
+                    }
                     if (cleared) {
                         visibility = View.GONE
                         googleLoginButton.text =

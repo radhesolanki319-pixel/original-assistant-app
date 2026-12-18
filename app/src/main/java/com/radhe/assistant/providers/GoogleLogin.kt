@@ -279,6 +279,81 @@ object GoogleLogin {
     }
 
     /**
+     * Logout ke baad server par bhi refresh token band
+     * karo (best-effort, peeche thread me) — pehle sirf
+     * phone se mit-ta tha, token ki copy kahin bachi ho
+     * toh woh server par zinda rehta tha (ChatGPT wala
+     * revokeAsync pehle se tha, Google wala bacha tha).
+     * Pata pakka Google wala hai
+     * (oauth2.googleapis.com/revoke), token sirf form
+     * body me jata hai, URL/log me kabhi nahi. Galti ho
+     * toh chup-chaap chhod do — local logout pehle hi
+     * ho chuka hai. Bulane wala token mitane se PEHLE
+     * pakde aur local mitna safal ho tabhi bulaye.
+     * Bhejne se thik pehle stored token phir jaancho:
+     * beech me dobara login hokar wahi token wapas
+     * stored ho gaya ho toh revoke use hi maar dega —
+     * tab chup-chaap ruk jao. Drive sync ka token alag
+     * hai (system account), use haath nahi lagta.
+     */
+    fun revokeAsync(
+        refreshToken: String,
+        settings: SettingsStore
+    ) {
+        val refresh = refreshToken.trim()
+        if (refresh.isBlank()) return
+        Thread {
+            try {
+                var attempt = 0
+                while (true) {
+                    if (settings.googleRefreshToken()
+                            .trim() == refresh
+                    ) {
+                        return@Thread
+                    }
+                    try {
+                        val form = FormBody.Builder()
+                            .add("token", refresh)
+                            .build()
+                        val request = Request.Builder()
+                            .url(
+                                "https://oauth2.googleapis" +
+                                    ".com/revoke"
+                            )
+                            .header(
+                                "Accept", "application/json"
+                            )
+                            .post(form)
+                            .build()
+                        http.newCall(request).execute()
+                            .use { response ->
+                                // Jawab padhna zaroori nahi,
+                                // par band seema me khaali
+                                // karo taaki judav saaf
+                                // band ho. 400 matlab token
+                                // pehle se mara hai — wahi
+                                // chahiye tha, phir koshish
+                                // nahi.
+                                response.body?.let { body ->
+                                    BoundedRead.text(
+                                        body, 65_536
+                                    )
+                                }
+                            }
+                        break
+                    } catch (error: Throwable) {
+                        attempt++
+                        if (attempt >= 2) throw error
+                        Thread.sleep(1_000)
+                    }
+                }
+            } catch (ignored: Throwable) {
+                // Best-effort hai; local logout asal hai.
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /**
      * Login shuru karo: loopback server khada karke
      * browser me Google login kholo. Natija [onDone] se
      * UI thread par — (safal, Jenna-boli wala sandesh).
