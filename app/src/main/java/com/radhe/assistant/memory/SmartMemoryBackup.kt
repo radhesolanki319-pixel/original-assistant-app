@@ -21,6 +21,7 @@ import com.radhe.assistant.kanban.KanbanStore
 import com.radhe.assistant.mcp.McpStore
 import com.radhe.assistant.plugins.PluginStore
 import com.radhe.assistant.tools.Checkpoints
+import com.radhe.assistant.tools.hasSecretContent
 import com.radhe.assistant.tools.ShellBackupGate
 import com.radhe.assistant.tools.WorkspaceFileLock
 import com.radhe.assistant.tools.todoLocked
@@ -1292,6 +1293,13 @@ object SmartMemoryBackup {
                     filesDirCanonical.path + File.separator
                 ).replace(File.separatorChar, '/')
             if (isSecretRelPath(canonicalRel)) {
+                stats.secretSkipped++
+                return
+            }
+            // Andar rahasya-aakar (§371): masoom naam
+            // wali file ke andar likhi key auto-snapshot
+            // se Download/Drive nahi jayegi.
+            if (hasSecretContent(canonical)) {
                 stats.secretSkipped++
                 return
             }

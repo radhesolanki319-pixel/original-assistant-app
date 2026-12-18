@@ -139,8 +139,29 @@ class SettingsStore(context: Context) {
     private fun newPairCode(): String =
         (100000 + java.security.SecureRandom().nextInt(900000)).toString()
 
+    // Pairing code ki umar seema (§371): pehle code
+    // kabhi expire nahi hota tha — unpaired haalat me
+    // leak hua code (screenshot aadi) mahino baad bhi
+    // chal jata tha. Ab 30 minute baad purana code
+    // bekaar, naya banta hai; Settings kholne par
+    // taaza code dikhega. Purane stored code jinke
+    // paas samay-nishan nahi hai, ek baar turant
+    // badal jayenge.
     private fun pairCode(slot: String, plainKey: String): String =
         synchronized(SHARED_LOCK) {
+            val madeAt = try {
+                prefs.getLong(plainKey + "_at", 0L)
+            } catch (ignored: Throwable) {
+                0L
+            }
+            val now = System.currentTimeMillis()
+            if (madeAt <= 0L || now < madeAt ||
+                now - madeAt >= PAIR_CODE_TTL_MS
+            ) {
+                return@synchronized rotatePairCode(
+                    slot, plainKey
+                )
+            }
             cachedPairCodes[slot]?.let { return@synchronized it }
             val code = vaultToken(slot, plainKey) { newPairCode() }
             cachedPairCodes[slot] = code
@@ -151,6 +172,15 @@ class SettingsStore(context: Context) {
         synchronized(SHARED_LOCK) {
             val code = rotateVaultToken(slot, plainKey) { newPairCode() }
             cachedPairCodes[slot] = code
+            try {
+                prefs.edit()
+                    .putLong(
+                        plainKey + "_at",
+                        System.currentTimeMillis()
+                    )
+                    .commit()
+            } catch (ignored: Throwable) {
+            }
             code
         }
 
@@ -2248,6 +2278,7 @@ class SettingsStore(context: Context) {
         private const val KEY_MUSE_DOOR_TOKEN = "muse_door_token_plain"
         @Volatile private var cachedWhatsappVerify = ""
         private val cachedPairCodes = mutableMapOf<String, String>()
+        private const val PAIR_CODE_TTL_MS = 30L * 60L * 1000L
         private const val PREFS_NAME = "assistant_settings"
         private const val KEY_PROVIDER_URL = "provider_url"
         private const val KEY_MODEL = "model"

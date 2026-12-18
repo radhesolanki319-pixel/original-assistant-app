@@ -4,6 +4,7 @@ import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UsageStore
@@ -331,6 +332,35 @@ internal object AutoBackupState {
  *  ya ".env/notes.txt" backup me chala jata tha. */
 internal fun secretLikePath(relPath: String): Boolean =
     relPath.split('/', '\\').any { secretLike(it) }
+
+/**
+ * File ke ANDAR pakka rahasya-aakar hai ya nahi (§371):
+ * naam-jaal masoom naam (notes.txt) ke andar likhi key
+ * nahi pakadta tha, aur woh key backup zip se Download/
+ * Drive tak chali jati thi. Sirf pakke aakar (naam=
+ * mulya, Bearer, mashhoor key upasarg, JWT, PEM, cookie,
+ * URL-me-chaabi — SecretGuard.scrub wale) ginne hain;
+ * aam shabd "token" ya lamba ank akela file nahi
+ * rokega. Binary (NUL wala) aur 4 MB se badi file par
+ * naam-jaal hi rahega — imaandar seema. Scrub karke
+ * bhejna galat hota (backup kharab), file chhodna +
+ * ginati batana sahi hai.
+ */
+internal fun hasSecretContent(file: File): Boolean {
+    return try {
+        if (!file.isFile || file.length() > 4L * 1024 * 1024) {
+            return false
+        }
+        val bytes = file.readBytes()
+        if (bytes.any { it == 0.toByte() }) return false
+        val text = String(bytes, Charsets.UTF_8)
+        SecretGuard.scrub(text) != text
+    } catch (ignored: Throwable) {
+        // Padhai hi fail ho toh file ko surakshit mat
+        // maano — chhodna hi sahi hai.
+        true
+    }
+}
 
 /**
  * Ped mitao par symlink ke paar kabhi nahi. Kotlin ka
@@ -736,6 +766,7 @@ class BackupCreateTool(private val context: Context) : Tool {
                 val staging = File(context.filesDir, "backup-staging")
                 var files = 0
                 var skipped = 0
+                var secretSkipped = 0
                 var capSkipped = 0
                 var total = 0L
                 try {
@@ -945,6 +976,19 @@ class BackupCreateTool(private val context: Context) : Tool {
                                 skipped++
                                 continue
                             }
+                            // Andar rahasya-aakar wali file
+                            // tasveer se hatao (§371) —
+                            // naam masoom ho tab bhi key
+                            // zip/Download/Drive nahi jayegi.
+                            if (hasSecretContent(dest)) {
+                                try {
+                                    dest.delete()
+                                } catch (ignored: Throwable) {
+                                }
+                                skipped++
+                                secretSkipped++
+                                continue
+                            }
                             files++
                             total += copied
                         }
@@ -1121,7 +1165,13 @@ class BackupCreateTool(private val context: Context) : Tool {
                     "($files file, ${target.length() / 1024} KB" +
                     if (skipped > 0) {
                         ", $skipped file chhodi gayi " +
-                            "(rahasya/badi/shape)"
+                            "(rahasya/badi/shape" +
+                            if (secretSkipped > 0) {
+                                "; $secretSkipped ke andar " +
+                                    "rahasya-aakar mila"
+                            } else {
+                                ""
+                            } + ")"
                     } else {
                         ""
                     } + "). Key isme nahi hai" + enrichText
@@ -1634,6 +1684,15 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 // cron/jobs.json chhodi, khaali cron folder
                 // swap hua, saare kaam gaye, jawab safal).
                 val incompleteItems = mutableSetOf<String>()
+                // Andar rahasya wali file wala hissa
+                // (§371): workspace file-dar-file hai,
+                // waha sirf woh file chhutegi; baaki
+                // hisse poore badalte hain, isliye woh
+                // hissa hi nahi badlega (asal data
+                // achhuta) — warna rahasya file land
+                // hoti ya usi naam ki asal file mit-ti.
+                val secretItems = mutableSetOf<String>()
+                var secretSkipped = 0
                 // Khule hue kul byte — likhe gaye aur chhodi
                 // gayi entry ke bhi. Pehle chhodi entry
                 // closeEntry() se bina ginati ke poori khulti
@@ -1745,6 +1804,31 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         zip.closeEntry()
                     }
                 }
+                // Swap se pehle staging ki har file ka
+                // andar-jaanch (§371): kisi aur ki zip
+                // me masoom naam ke andar key ho toh
+                // woh phone par land nahi hogi.
+                staging.walkTopDown()
+                    .filter { it.isFile }
+                    .toList()
+                    .forEach { staged ->
+                        if (hasSecretContent(staged)) {
+                            val rel = staged
+                                .relativeTo(staging).path
+                                .replace(File.separatorChar, '/')
+                            val top = rel.substringBefore('/')
+                            try {
+                                staged.delete()
+                            } catch (ignored: Throwable) {
+                            }
+                            entries--
+                            skipped++
+                            secretSkipped++
+                            if (top != "workspace") {
+                                secretItems.add(top)
+                            }
+                        }
+                    }
                 if (entries == 0) {
                     deleteTreeNoFollow(staging)
                     return@withContext "Backup me kaam ka kuch nahi mila."
@@ -1890,6 +1974,13 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     // hissa purani haan par nahi badlega.
                     jobContext.ensureActive()
                     val fresh = File(staging, item)
+                    if (item in secretItems) {
+                        failed.add(
+                            "$item (rahasya wali file mili, " +
+                                "hissa nahi badla)"
+                        )
+                        continue
+                    }
                     if (item in incompleteItems) {
                         failed.add("$item (badi file chhodi gayi)")
                         continue
@@ -2059,7 +2150,13 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 }
                 head +
                     (if (skipped > 0) {
-                        ", $skipped chhodi gayi"
+                        ", $skipped chhodi gayi" +
+                            if (secretSkipped > 0) {
+                                " ($secretSkipped ke andar " +
+                                    "rahasya-aakar mila)"
+                            } else {
+                                ""
+                            }
                     } else {
                         ""
                     }) +

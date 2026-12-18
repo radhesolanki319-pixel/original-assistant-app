@@ -457,6 +457,15 @@ fun isRouteProblem(lowerMessage: String): Boolean =
  */
 fun isTransientRouteProblem(lowerMessage: String): Boolean =
     listOf(
+        // Khaali jawab exception bankar aaye toh bhi
+        // dusra dimag ilaaj hai (§371): pehle khaali
+        // result par hi switch hota tha, HTTP 200 par
+        // khaali body wala exception kataar yahi rok
+        // deta tha. safety-block jaan-bujh kar bahar
+        // hai — woh switch nahi hoga.
+        "khaali jawab", "koi jawab nahi aaya",
+        "abnormal-finish", "malformed-tool-call",
+        "unsupported-language",
         "network galti", "stream beech me kat",
         "jawab nahi de raha",
         "http 408", "http 500", "http 502",
@@ -489,6 +498,16 @@ private val KEY_PROBLEM_MARKERS = listOf(
     "failed_precondition", "permission_error",
     "unauthenticated"
 )
+
+/**
+ * Shudh model-na-mile (key/quota nishan bina): backup
+ * key usi galat model naam se ghumana bekaar hai
+ * (§371) — seedha dusra dimag aazmayega. Key nishan
+ * saath ho toh backup key wala purana raasta hi hai.
+ */
+fun isPureModelNotFound(lowerMessage: String): Boolean =
+    isModelNotFound(lowerMessage) &&
+        !isKeyProblem(lowerMessage)
 
 private fun isKeyProblem(lowerMessage: String): Boolean =
     KEY_PROBLEM_MARKERS.any { it in lowerMessage } ||

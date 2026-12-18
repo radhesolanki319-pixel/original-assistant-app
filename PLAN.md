@@ -18732,3 +18732,58 @@ haalat se asal awaaz/gaane ka naam proof (ya
 imaandar "shuru nahi hua"), sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi. 'Sab
 chalta hai' proof se pehle nahi.
+
+## §371 Pairing expiry, khaali-jawab switch, backup content scan (2026-12-18 shaam, 17:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Pairing code expiry:** Telegram/Discord/Slack code
+  ab 30 minute me expire — pehle kabhi expire nahi
+  hota tha, unpaired haalat me leak hua code mahino
+  baad bhi chal jata tha. Samay-nishan prefs me,
+  purane bina-nishan code ek baar turant badlenge.
+  Settings kholne par taaza code dikhega.
+- **Khaali-jawab exception par teen-dimag switch:**
+  khaali result par switch pehle se tha, par HTTP 200
+  par khaali body wala exception ("khaali jawab" /
+  "koi jawab nahi aaya" / abnormal-finish /
+  malformed-tool-call / unsupported-language) kataar
+  rok deta tha. Ab woh nishan transient me hain —
+  asal chat, peeche wali call aur MoA teeno par
+  dusra dimag aazmayega. safety-block bahar hi hai.
+- **Model-404 par backup key band:** shudh model-na-
+  mile (key/quota nishan bina) par backup key usi
+  galat naam se bekaar ghumti thi; ab seedha dusra
+  dimag. Key nishan saath ho toh purana raasta.
+- **Bina-tool round ke baad suchi wapas:** tool-less
+  round tool maang de toh maang imaandari se rukti
+  hai (offer hua hi nahi), par agle round me poori
+  suchi wapas offer hogi — pehle turn bhar khaali
+  suchi par wahi chakkar chalta tha.
+- **Backup content-secret scan:** naam-jaal ke saath
+  ab andar-jaanch bhi — masoom naam (notes.txt) ke
+  andar pakka rahasya-aakar (SecretGuard.scrub wale
+  aakar) mile toh file backup/auto-snapshot se
+  chhutegi, ginati jawab me alag dikhegi. Restore
+  par staging me wahi jaanch: workspace me sirf woh
+  file chhutegi, baaki hisse me woh hissa hi nahi
+  badlega (asal data achhuta). Binary/4 MB se badi
+  file par naam-jaal hi hai — imaandar seema.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+1275 class, sirf purani warnings. Local commit,
+push/APK nahi — §337–§371 agle ek-saath build me
+jayenge, v187 proof pehle.
+Bache jaal: Drive restore dabba chhota bolta hai
+(cron/MCP/plugin/skill + provider_url aadi bina
+dikhe lagte hain), web_fetch/web_search peeche
+exfil raasta (UX faisla user ka), Muse door LAN
+HTTP chaabi, FLAG_SECURE (user faisla).
+**WAITING_USER:** v187 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof (ya
+imaandar "shuru nahi hua"), sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi. 'Sab
+chalta hai' proof se pehle nahi.

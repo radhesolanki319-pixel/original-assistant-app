@@ -20,6 +20,7 @@ import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.providers.clearToolsOnSafetyStop
 import com.radhe.assistant.providers.hasErrorTag
 import com.radhe.assistant.providers.hasVisibleText
+import com.radhe.assistant.providers.isPureModelNotFound
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
@@ -1266,6 +1267,18 @@ class AssistantAgent(
             // bina offer hue chal sakta tha.
             val offeredToolNames =
                 roundToolSpecs.map { it.name }.toSet()
+            // Bina-tool round ne tool maang diya matlab
+            // model ko auzaar chahiye (§371): is round
+            // ki maang imaandari se rukegi (offer hua
+            // hi nahi), par agle round me poori suchi
+            // wapas offer hogi — pehle suchi turn bhar
+            // khaali rehti thi aur har round wahi
+            // "uplabdh nahi" chakkar chalta tha.
+            if (offeredToolNames.isEmpty() &&
+                toolSpecs.isNotEmpty()
+            ) {
+                roundToolSpecs = toolSpecs
+            }
             for (toolCall in result.toolCalls) {
                 // Kharab JSON args wali maang chalti nahi aur
                 // anumati bhi nahi maangti — model ko wajah
@@ -2159,6 +2172,12 @@ class AssistantAgent(
                 )
             } catch (error: ModelCallException) {
                 if (streamedAny ||
+                    // Shudh model-404 par backup key usi
+                    // galat naam se bekaar ghumti thi
+                    // (§371) — seedha dusra dimag.
+                    isPureModelNotFound(
+                        (error.message ?: "").lowercase()
+                    ) ||
                     !isRouteProblem(
                         (error.message ?: "").lowercase()
                     ) || pool.isEmpty()
@@ -2185,6 +2204,10 @@ class AssistantAgent(
                             )
                         } catch (poolError: ModelCallException) {
                             if (streamedAny ||
+                                isPureModelNotFound(
+                                    (poolError.message ?: "")
+                                        .lowercase()
+                                ) ||
                                 !isRouteProblem(
                                     (poolError.message ?: "")
                                         .lowercase()
