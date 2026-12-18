@@ -2509,6 +2509,32 @@ class JennaActivity : Activity() {
          * Theme/awaaz jaisi dikhawa-setting khuli rehti hai
          * taaki tala wala page sahi dikhe.
          */
+        /**
+         * Peeche chale kaam ka natija page ko token se
+         * wapas: bridge bulava page ko tab tak roke rakhta
+         * hai jab tak woh laut na aaye, isliye lamba kaam
+         * (chat saaf karna, badi awaaz file padhna) seedha
+         * bridge me karne se poori screen jam jati thi.
+         * Ab kaam peeche thread par, natija
+         * __jennaAsyncResolve(token, payload) se. Token
+         * page ka banaya hua hai — aakar jaanch kar hi
+         * script me jata hai, payload hamesha quote hokar.
+         */
+        private fun deliverAsync(token: String, payload: String) {
+            if (!ASYNC_TOKEN.matches(token)) return
+            val script = "window.__jennaAsyncResolve && " +
+                "window.__jennaAsyncResolve(" +
+                JSONObject.quote(token) + "," +
+                JSONObject.quote(payload) + ")"
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                try {
+                    web?.evaluateJavascript(script, null)
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+
         private fun locked(): Boolean = try {
             AppLock.isLocked(this@JennaActivity)
         } catch (ignored: Throwable) {
@@ -2735,11 +2761,38 @@ class JennaActivity : Activity() {
          * jati thi. Ab chalta turn rukta hai aur chalu
          * baatcheet ke message asal me mitte hain; page
          * tabhi screen saaf karta hai jab yeh true bole.
-         * Binder thread par chhoti local DB likhai theek
-         * hai, seema ke saath.
+         * Page se seedha bulane par yeh kaam (turn join +
+         * DB delete, 5 second tak) poori screen jam kar
+         * deta tha — ab page clearChatAsync bulata hai,
+         * kaam peeche thread par chalta hai aur natija
+         * token callback se wapas aata hai. Held-send aur
+         * delete ki saari suraksha waisi hi hai.
          */
         @JavascriptInterface
-        fun clearChat(): Boolean {
+        fun clearChatAsync(token: String?): Boolean {
+            val safeToken = token ?: return false
+            if (!ASYNC_TOKEN.matches(safeToken) || locked()) {
+                return false
+            }
+            return try {
+                Thread {
+                    val ok = try {
+                        clearChatWork()
+                    } catch (ignored: Throwable) {
+                        false
+                    }
+                    deliverAsync(safeToken, if (ok) "1" else "0")
+                }.also {
+                    it.isDaemon = true
+                    it.start()
+                }
+                true
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        private fun clearChatWork(): Boolean {
             // Taala sirf pehchan/job pakadne tak: join taale
             // ke andar hota toh turn ka finally wahi taala
             // maangta aur join kabhi pura nahi hota. Beech
@@ -4064,13 +4117,43 @@ class JennaActivity : Activity() {
             ""
         }
 
-        /** Awaaz file data URI me, page ke andar bajne ke liye. */
+        /**
+         * Awaaz file data URI me, page ke andar bajne ke
+         * liye. 12 MB tak ki file padhna + base64 seedha
+         * bridge me karne se screen jam jati thi — ab
+         * peeche thread par, natija token callback se.
+         * Beech me tala lag jaye toh data page ko nahi
+         * jata (khaali natija = baj nahi sakti wala note).
+         */
         @JavascriptInterface
-        fun libraryAudio(path: String?): String =
-            if (locked()) "" else try {
-            LibraryFiles.audioDataUri(this@JennaActivity, path)
-        } catch (ignored: Throwable) {
-            ""
+        fun libraryAudioAsync(
+            path: String?,
+            token: String?
+        ): Boolean {
+            val safeToken = token ?: return false
+            if (!ASYNC_TOKEN.matches(safeToken) || locked()) {
+                return false
+            }
+            return try {
+                Thread {
+                    val data = try {
+                        LibraryFiles.audioDataUri(
+                            this@JennaActivity, path
+                        )
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                    deliverAsync(
+                        safeToken, if (locked()) "" else data
+                    )
+                }.also {
+                    it.isDaemon = true
+                    it.start()
+                }
+                true
+            } catch (ignored: Throwable) {
+                false
+            }
         }
 
         /**
@@ -5544,6 +5627,9 @@ class JennaActivity : Activity() {
         // yaad dono phula deta hai; imaandar wajah ke saath mana.
         private const val MAX_MESSAGE_CHARS = 20_000
         private const val MAX_PAINT_CHARS = 100_000
+        // Page ke async-callback token ka aakar.
+        private val ASYNC_TOKEN =
+            Regex("[A-Za-z0-9_-]{1,64}")
         // Chat turn ki seema: baaki darwaze 10 minute par
         // rukte hain; saamne baithe user ke liye 20 minute.
         private const val TURN_TIMEOUT_MS = 20 * 60_000L

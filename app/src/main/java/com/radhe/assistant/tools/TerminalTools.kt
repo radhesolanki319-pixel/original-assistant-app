@@ -872,56 +872,58 @@ internal object ShellBackupGate {
         // khol deta hai. Zinda rehte gate band hi rehta
         // hai — jhoothi safalta nahi dikhti.
         try {
-            fun dead(): Boolean {
-                val shellAlive = try {
-                    process.isAlive
-                } catch (ignored: Throwable) {
-                    false
-                }
-                return !shellAlive &&
-                    ProcessTreeKill.rememberedAlive(remembered)
-                        .isEmpty()
-            }
             val deadline = SystemClock.elapsedRealtime() +
                 30L * 60_000L
             synchronized(lock) {
-                if (activeShells.containsKey(process)) {
-                    val earlier = activeShells[process]
-                    activeShells[process] = ReleaseInfo(
-                        remembered =
-                            earlier?.remembered.orEmpty() +
-                                remembered,
-                        deadlineMs = minOf(
-                            earlier?.deadlineMs ?: deadline,
-                            deadline
-                        )
+                if (!activeShells.containsKey(process)) return
+                val earlier = activeShells[process]
+                activeShells[process] = ReleaseInfo(
+                    remembered =
+                        earlier?.remembered.orEmpty() +
+                            remembered,
+                    deadlineMs = minOf(
+                        earlier?.deadlineMs ?: deadline,
+                        deadline
                     )
-                }
-            }
-            if (dead()) {
-                synchronized(lock) { activeShells.remove(process) }
-                return
+                )
+                // Marne ki jaanch hamesha mili hui (merged)
+                // yaad par: pehle is bulave ke apne bachche
+                // mare hon toh naam hat jata tha, chahe
+                // pehle bulave ka bachcha abhi zinda ho —
+                // gate usi pal khul jata aur backup/restore
+                // zinda bachche ke saath chal sakta tha.
+                // pruneDeadLocked wahi merged jaanch +
+                // seema ek saath karta hai.
+                pruneDeadLocked()
+                if (!activeShells.containsKey(process)) return
             }
             val watcher = Thread {
                 // Galti/interrupt par naam turant hatana
                 // galat tha: shell zinda hote hue gate
                 // khul jata aur backup/restore usi pal
                 // shell ke saath chal sakta tha. Naam
-                // sirf marne ya seema nikalne par hate.
-                while (SystemClock.elapsedRealtime() < deadline) {
-                    val isDead = try {
-                        dead()
+                // sirf marne ya seema nikalne par hate —
+                // aur har baar taaza merged yaad par
+                // jaanch kar: beech me dusra bulava naye
+                // bachche jod de toh purana nigrani-dhaga
+                // unke zinda rehte naam nahi hatayega.
+                // Seema merged deadline hai (sabse pehli),
+                // isliye dhaga 30 minute se zyada nahi
+                // ghumta.
+                while (true) {
+                    val gone = try {
+                        synchronized(lock) {
+                            pruneDeadLocked()
+                            !activeShells.containsKey(process)
+                        }
                     } catch (ignored: Throwable) {
                         false
                     }
-                    if (isDead) break
+                    if (gone) break
                     try {
                         Thread.sleep(500L)
                     } catch (ignored: Throwable) {
                     }
-                }
-                synchronized(lock) {
-                    activeShells.remove(process)
                 }
             }
             watcher.isDaemon = true

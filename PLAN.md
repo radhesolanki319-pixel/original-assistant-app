@@ -17560,3 +17560,63 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §353 Terminal merged-yaad gate, libraryAudio/clearChat async bridge (2026-12-18 subah)
+
+§351–§352 ke bache jaal band (design/boli/persona
+achhuta, page ka dikhawa waisa hi):
+
+- **Terminal releaseWhenDead merged yaad:** pehle
+  har bulava apne bachcho ki maut dekh kar naam
+  hata deta tha — pehle bulave ka bachcha zinda ho
+  toh bhi gate khul jata aur backup/restore zinda
+  bachche ke saath chal sakta tha. Ab chhodna
+  hamesha mili hui (merged) yaad me judta hai,
+  marne ki jaanch pruneDeadLocked se wahi merged
+  yaad + sabse pehli seema par, aur nigrani-dhaga
+  har baar taaza merged haalat dekh kar hi rukta
+  hai (beech me jude naye bachche bhi gin-ti me).
+  Naam pehle se hata ho toh bulava chup-chaap
+  laut jata hai.
+- **clearChat async:** Settings wala Clear chat
+  seedha bridge me turn-join + DB delete (5 second
+  tak) karta tha, poori screen jam jati thi. Ab
+  page clearChatAsync(token) bulata hai, kaam
+  peeche thread par, natija token callback se;
+  held-send/delete ki saari suraksha waisi hi.
+  Page par clearPending guard — dohra tap dusra
+  clear nahi chalata; natija aane par hi screen
+  saaf paint hoti hai, timeout/fail par imaandar
+  "saaf nahi ho payi" note.
+- **libraryAudio async:** 12 MB tak ki awaaz file
+  padhna + base64 seedha bridge me screen jam
+  karta tha. Ab libraryAudioAsync(path, token)
+  peeche thread par padhta hai, natija token se;
+  load chalte waqt dobara tap kuch nahi karta,
+  beech me tala lag jaye toh data page ko nahi
+  jata (khaali natija = baj nahi sakti wala note).
+- **Async token suraksha:** page ka token aakar
+  jaanch ([A-Za-z0-9_-]{1,64}) ke baad hi script
+  me jata hai, payload hamesha JSONObject.quote
+  hokar; page taraf __jennaAsyncCall 30-second
+  timeout ke saath, der se aaya natija chhod
+  diya jata hai.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub jar /tmp me, -Xmx3g) exit 0,
+error 0, 1247 class, sirf purani warnings. Page
+ka script node --check pass. git diff --check
+saaf. Local commit, push/APK nahi — §337–§353
+agle ek-saath build me jayenge, v187 proof pehle.
+Bache jaal: badi awaaz ka payload ek hi
+evaluateJavascript me jata hai (base64 ~16 MB
+tak) — phone proof par jhatka dikhe toh tukdo
+me bhejna; library refresh load ke beech ho toh
+playing nishan purane button par reh sakta hai
+(awaaz phir bhi bajegi).
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

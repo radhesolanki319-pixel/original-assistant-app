@@ -4988,6 +4988,7 @@
          Bridge na ho (preview) toh namuna waisa hi rehta hai. */
       var libAudioEl = null;
       var libAudioPath = '';
+      var libAudioLoading = '';
       var libLastRefresh = 0;
       /* Thumbnail lazy + seema-band: pehle Library suchi
          bante hi (page load par bhi) har photo/video ka
@@ -5098,6 +5099,39 @@
               libThumbPump();
             }, { rootMargin: '300px 0px' });
         }
+      }
+      /* Peeche chale bridge kaam ka natija token se:
+         lamba kaam seedha bridge me karne se screen jam
+         jati thi. start(token) true bole toh natija
+         __jennaAsyncResolve se aayega; false/timeout par
+         cb(null). Der se aaya natija chhod diya jata hai. */
+      if (!window.__jennaAsyncCall) {
+        var __jennaAsyncSeq = 0;
+        var __jennaAsyncPending = {};
+        window.__jennaAsyncResolve = function (token, payload) {
+          var cb = __jennaAsyncPending[token];
+          if (!cb) return;
+          delete __jennaAsyncPending[token];
+          try { cb(payload); } catch (err) {}
+        };
+        window.__jennaAsyncCall = function (start, cb, timeoutMs) {
+          var token = 'a' + (++__jennaAsyncSeq) + '_' +
+            Date.now().toString(36);
+          var done = false;
+          function finish(payload) {
+            if (done) return;
+            done = true;
+            delete __jennaAsyncPending[token];
+            try { cb(payload); } catch (err) {}
+          }
+          __jennaAsyncPending[token] = finish;
+          var started = false;
+          try { started = !!start(token); } catch (err) {}
+          if (!started) { finish(null); return; }
+          if (timeoutMs) {
+            setTimeout(function () { finish(null); }, timeoutMs);
+          }
+        };
       }
       function libBridge() {
         return (window.JennaBridge && JennaBridge.libraryFiles)
@@ -5394,30 +5428,38 @@
                 btn.innerHTML = '&#9654;';
                 return;
               }
-              var data = '';
-              try { data = bridge.libraryAudio(item.path) || ''; }
-              catch (err) { data = ''; }
-              if (!data) {
-                openLibDoc(item.name, libSubText(item),
-                  'Yeh awaaz yaha baj nahi sakti. Chat me bolo, ' +
-                  'main suna dungi.||' + item.path, { noPdf: true });
-                return;
-              }
-              podView.querySelectorAll('.libpodplay.playing')
-                .forEach(function (other) {
-                  other.classList.remove('playing');
-                  other.innerHTML = '&#9654;';
-                });
-              if (!libAudioEl) libAudioEl = new Audio();
-              libAudioEl.src = data;
-              libAudioPath = item.path;
-              libAudioEl.onended = function () {
-                btn.classList.remove('playing');
-                btn.innerHTML = '&#9654;';
-              };
-              libAudioEl.play();
-              btn.classList.add('playing');
-              btn.innerHTML = '&#10074;&#10074;';
+              /* File peeche padhti hai — screen jam nahi
+                 hogi. Load chalte waqt dobara tap kuch
+                 nahi karega; natija aane par hi bajega. */
+              if (libAudioLoading) return;
+              libAudioLoading = item.path;
+              window.__jennaAsyncCall(function (token) {
+                return bridge.libraryAudioAsync &&
+                  bridge.libraryAudioAsync(item.path, token);
+              }, function (data) {
+                libAudioLoading = '';
+                if (!data) {
+                  openLibDoc(item.name, libSubText(item),
+                    'Yeh awaaz yaha baj nahi sakti. Chat me bolo, ' +
+                    'main suna dungi.||' + item.path, { noPdf: true });
+                  return;
+                }
+                podView.querySelectorAll('.libpodplay.playing')
+                  .forEach(function (other) {
+                    other.classList.remove('playing');
+                    other.innerHTML = '&#9654;';
+                  });
+                if (!libAudioEl) libAudioEl = new Audio();
+                libAudioEl.src = data;
+                libAudioPath = item.path;
+                libAudioEl.onended = function () {
+                  btn.classList.remove('playing');
+                  btn.innerHTML = '&#9654;';
+                };
+                libAudioEl.play();
+                btn.classList.add('playing');
+                btn.innerHTML = '&#10074;&#10074;';
+              }, 30000);
             });
             podView.appendChild(row);
           });
@@ -11445,27 +11487,40 @@
         e.stopPropagation();
         if (e.target === clearBox) closeClear();
       });
+      var clearPending = false;
       clearBox.querySelector('.cleardobtn').addEventListener('click', function (e) {
         e.stopPropagation();
         closeClear();
+        if (clearPending) return;
         /* Asal app me pehle database saaf, phir screen —
            warna purani baatcheet wapas paint ho jati thi
-           aur "saaf ho gayi" jhooth padta tha. */
-        var asalSaaf = true;
-        if (window.JennaBridge && JennaBridge.clearChat) {
-          try { asalSaaf = !!JennaBridge.clearChat(); }
-          catch (err) { asalSaaf = false; }
+           aur "saaf ho gayi" jhooth padta tha. Kaam peeche
+           chalta hai (screen jam nahi hogi); natija aane
+           par hi screen saaf paint hogi. */
+        function paintCleared(asalSaaf) {
+          clearPending = false;
+          showPage('main');
+          if (!asalSaaf) {
+            addJenna('Chat saaf nahi ho payi, ek baar phir try karo.');
+            return;
+          }
+          if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
+          if (chatBox) chatBox.innerHTML = '';
+          replyCount = 0;
+          phone.classList.add('chatting');
+          addJenna('Hi, main Jenna hoon. Batao, aaj kya karna hai?');
         }
-        showPage('main');
-        if (!asalSaaf) {
-          addJenna('Chat saaf nahi ho payi, ek baar phir try karo.');
-          return;
+        if (window.JennaBridge && JennaBridge.clearChatAsync &&
+            window.__jennaAsyncCall) {
+          clearPending = true;
+          window.__jennaAsyncCall(function (token) {
+            return JennaBridge.clearChatAsync(token);
+          }, function (payload) {
+            paintCleared(payload === '1');
+          }, 30000);
+        } else {
+          paintCleared(true);
         }
-        if (__pendingRow) { __pendingRow.remove(); __pendingRow = null; }
-        if (chatBox) chatBox.innerHTML = '';
-        replyCount = 0;
-        phone.classList.add('chatting');
-        addJenna('Hi, main Jenna hoon. Batao, aaj kya karna hai?');
       });
       if (location.hash === '#clearchat') {
         phone.classList.add('chatting');
