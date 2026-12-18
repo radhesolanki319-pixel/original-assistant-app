@@ -119,7 +119,7 @@ object ProactiveMessages {
 
     /**
      * Peeche ghante-ghante jaanch wala kaam pakka karo.
-     * Unique naam + KEEP: baar-baar bulane (boot, service,
+     * Unique naam + UPDATE: baar-baar bulane (boot, service,
      * Settings) par dohra kaam kabhi nahi banta. Toggle
      * band ho toh purana kaam bhi hata do — band chunav ka
      * matlab hai ghante-ghante jaanch bhi band, sirf
@@ -158,7 +158,7 @@ object ProactiveMessages {
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniquePeriodicWork(
                     "jenna-proactive-messages",
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    ExistingPeriodicWorkPolicy.UPDATE,
                     request
                 )
         } catch (ignored: Throwable) {

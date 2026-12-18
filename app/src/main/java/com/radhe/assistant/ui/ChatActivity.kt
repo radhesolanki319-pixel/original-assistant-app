@@ -2759,6 +2759,7 @@ class ChatActivity : Activity() {
         const val EXTRA_WAKE_COMMAND = "wake_command"
         const val EXTRA_WAKE_LISTEN = "wake_listen"
         const val EXTRA_PREFILL = "prefill"
+        const val EXTRA_OPEN_URL = "open_url"
         const val EXTRA_NEW_CHAT = "new_chat"
         const val EXTRA_OLD_CHATS = "old_chats"
         const val EXTRA_INTERNAL_TOKEN = "internal_token"

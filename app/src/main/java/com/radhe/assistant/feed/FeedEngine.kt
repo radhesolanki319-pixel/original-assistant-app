@@ -382,7 +382,10 @@ object FeedEngine {
         }
     }
 
-    /** Peeche 6 ghante wala taaza-karna kaam (WorkManager). */
+    /** Peeche 6 ghante wala taaza-karna kaam (WorkManager).
+     *  UPDATE policy: naya spec purane install par
+     *  bhi lagega, agla run aage nahi dhaklega
+     *  (AutomationEngine wala hi niyam). */
     fun schedule(context: Context) {
         try {
             val request =
@@ -400,7 +403,7 @@ object FeedEngine {
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniquePeriodicWork(
                     "jenna-feed-refresh",
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    ExistingPeriodicWorkPolicy.UPDATE,
                     request
                 )
         } catch (ignored: Throwable) {

@@ -30,6 +30,15 @@ object NewsStore {
     private const val MAX_BODY = 600
     private const val DEDUPE_WINDOW_MS = 6 * 60 * 60_000L
 
+    // Throttle ka yaad wala nishan: prefs commit fail
+    // ho (jagah bhari) toh uska natija pehle nigal
+    // liya jata tha aur wahi khabar phir jud sakti
+    // thi. Process zinda rehte yeh rokega; prefs
+    // wala nishan restart ke paar ka hai. Sirf
+    // addThrottled/clearThrottle (taale ke andar)
+    // chhute hain.
+    private val memThrottle = mutableMapOf<String, Long>()
+
     // Bell dabane par khulne wale page — sirf yahi naam
     // chalenge, bahar ka likha target kabhi nahi.
     private val TARGETS = setOf(
@@ -205,7 +214,6 @@ object NewsStore {
      * nahi judta — worker do baar uth jaye toh bhi ek hi
      * khabar dikhegi. Natija: jud gayi ya pehle se thi.
      */
-    @Synchronized
     fun add(
         context: Context,
         icon: String,
@@ -214,6 +222,12 @@ object NewsStore {
         target: String = "main",
         url: String? = null
     ): Boolean = try {
+        // Safai store ke taale ke bahar hogi; taala
+        // sirf padhna-dohra-likhna sambhalega. Pehle
+        // poora add() taale me tha aur pate ki jaanch
+        // DNS karti thi: ek latka DNS bell padhna,
+        // padhi karna, har dusri khabar — sab atka
+        // deta tha (load wala jaal aadha band tha).
         // Rahasya jaisi khabar bell/backup me nahi jayegi —
         // asal natija chat me hai hi, bell sirf ishara karega.
         val secret = SecretGuard.looksSecret(title + " " + body)
@@ -227,12 +241,26 @@ object NewsStore {
         } else {
             BoundedRead.takeSafe(body.trim(), MAX_BODY)
         }
+        // Yaha DNS nahi (load wala hi niyam): DNS fail
+        // ho toh isPublicHttpUrl surakshit taraf private
+        // bolta tha aur download link hamesha ke liye
+        // gir jata tha, khabar phir bhi "jud gayi" —
+        // naya-build ki khabar dobara jaati hi nahi.
+        // Asal DNS jaanch tap par hoti hai
+        // (openNewsUrl); yaha sirf dikhai dene wala
+        // local pata roko.
         val cleanUrl = url?.trim()
             ?.let { BoundedRead.takeSafe(it, 600) }
-            ?.takeIf { UrlGuard.isPublicHttpUrl(it) } ?: ""
+            ?.takeIf {
+                val uri = UrlGuard.parseHttp(it)
+                uri != null &&
+                    !UrlGuard.isLiteralPrivateHost(
+                        uri.host.orEmpty()
+                    )
+            } ?: ""
         if (cleanTitle.isBlank()) {
             false
-        } else {
+        } else synchronized(this) {
             val items = loadForChange(context)
             val now = System.currentTimeMillis()
             if (items == null) {
@@ -317,7 +345,10 @@ object NewsStore {
         val prefs = context.applicationContext
             .getSharedPreferences("news_throttle", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        val last = prefs.getLong(key, 0L)
+        val last = maxOf(
+            prefs.getLong(key, 0L),
+            memThrottle[key] ?: 0L
+        )
         // Bhavishya wala nishan (ghadi aage karke lagi
         // khabar, phir ghadi peeche) 24 ghante ki rok ko
         // utne din atka deta tha — hadd se aage wala
@@ -333,6 +364,9 @@ object NewsStore {
             // restart ke paar wali rok toot jati thi aur
             // wahi khabar phir jud sakti thi (pehle-
             // message wale nishan wala hi pattern).
+            // Commit fail bhi ho toh yaad wala nishan
+            // is process me dohra rokega.
+            memThrottle[key] = now
             prefs.edit().putLong(key, now).commit()
             true
         } else {
@@ -348,6 +382,7 @@ object NewsStore {
     @Synchronized
     fun clearThrottle(context: Context, key: String) {
         try {
+            memThrottle.remove(key)
             // Commit pakka: apply() wali safai process
             // marne par disk tak na pahunche toh purani
             // rok bachi rehti thi aur agli bigdi haalat

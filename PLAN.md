@@ -17371,3 +17371,58 @@ asal awaaz + gaane ka naam, ya imaandar "shuru
 nahi hua"), sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi. 'Sab chalta hai'
 proof se pehle nahi kehna.
+
+## §350 Watchdog mic-type, NewsStore DNS, shade tap, periodic UPDATE (2026-12-18 raat, 05:33 run)
+
+Do-agent audit (§349 ke bache jaal; design/boli/
+persona achhuta) ke pakke jaal band:
+
+- **Watchdog wake mic-type:** mic anumati baad me
+  mile toh rakhwala engine chalu kar deta tha par
+  foreground type dataSync hi rehta tha — peeche
+  mic band, galat wajah "anumati nahi", har minute
+  wahi chakkar. Ab rakhwala refresh se pehle
+  ensureForegroundType bulata hai; onCreate thread
+  bhi (mic-type fail hua ho toh ek koshish aur).
+- **NewsStore DNS taale ke bahar + link bacha:**
+  add() poora taale me DNS karta tha — latka
+  resolver bell padhna/padhi karna sab atka deta
+  tha. Aur DNS fail ho toh download link hamesha
+  ke liye gir jata tha, khabar phir bhi "jud
+  gayi" (naya-build khabar dobara jaati hi nahi).
+  Ab safai taale ke bahar, pate par sirf dikhai
+  dene wala local jaanch (load wala niyam), asal
+  DNS tap par. Throttle commit fail ho toh yaad
+  wala nishan dohra rokega.
+- **Shade tap recheck:** notification link pehle
+  DNS jaanch ke baad PendingIntent me bandh jata
+  tha (bell ke baad dusra DNS bhi) — naam baad me
+  local pate par badle toh tap wahi kholta tha.
+  Ab tap Jenna par token ke saath aata hai, tala
+  khula ho tabhi peeche thread par DNS jaanch
+  karke khulta hai. Bell link (openNewsUrl) bhi
+  ab peeche thread par jaancha jata hai, JS
+  bridge latka nahi rehta.
+- **Periodic UPDATE:** chaaro periodic kaam
+  (maintenance/update-check/feed/proactive) KEEP
+  se UPDATE par — spec badalne wala naya build
+  purane install par bhi lagega; UPDATE agle run
+  ka samay waisa hi rakhta hai (work-runtime 2.9
+  WorkerUpdater jaancha: lastEnqueueTime/
+  periodCount purane se aata hai), baar-baar
+  schedule() se kaam aage nahi dhakelta. Audit
+  se pakka: spec abhi tak kabhi badla nahi tha,
+  yeh aage ka jaal band hai, live bug nahi tha.
+
+Jaanch: saari 105 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+error 0, 1245 class, sirf purani warnings.
+git diff --check saaf. Local commit, push/APK
+nahi — §337–§350 agle ek-saath build me jayenge,
+v187 proof pehle.
+**WAITING_USER:** v187 phone proof (band haalat se
+asal awaaz + gaane ka naam, ya imaandar "shuru
+nahi hua"), sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi. 'Sab chalta hai'
+proof se pehle nahi kehna.

@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -78,7 +77,14 @@ object AutomationEngine {
     private const val KEY_NOTIFIED_BUILD = "notified_build_tag"
     private const val CHANNEL_ID = "jenna_automation"
 
-    /** Saare automatic kaam lagao. Halka hai, baar-baar bulana surakshit. */
+    /** Saare automatic kaam lagao. Halka hai, baar-baar bulana surakshit.
+     *  Periodic policy UPDATE hai, KEEP nahi: KEEP par
+     *  interval/constraint badalne wala naya build
+     *  purane install par chup-chaap kabhi lagta hi
+     *  nahi tha. UPDATE spec taaza karta hai aur
+     *  agle run ka samay (period anchor) waisa hi
+     *  rakhta hai — baar-baar bulane se kaam aage
+     *  nahi dhakelta (work-runtime 2.9 jaancha). */
     fun schedule(context: Context) {
         val ctx = context.applicationContext
         try {
@@ -97,7 +103,7 @@ object AutomationEngine {
                     .build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
                 WORK_MAINTENANCE,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 maintenance
             )
         } catch (ignored: Throwable) {
@@ -119,7 +125,7 @@ object AutomationEngine {
                     .build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
                 WORK_UPDATE,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 update
             )
         } catch (ignored: Throwable) {
@@ -235,19 +241,34 @@ object AutomationEngine {
             } else if (!manager.areNotificationsEnabled()) {
                 return bellOk to false
             }
-            // Notification tap sirf jaancha hua public
-            // http(s) pata kholega (bell link wala hi
-            // niyam) — tel:/sms:/market:/file: jaisa pata
-            // aaye toh tap Jenna hi kholega, koi dusri
-            // app ka darwaza hamare PendingIntent se nahi.
+            // Notification tap link seedha nahi kholega:
+            // tap Jenna par aayega (apna token samet),
+            // wahi tap ke samay DNS jaanch karke public
+            // pata kholegi (bell wala hi niyam). Pehle
+            // yaha DNS hota tha (bell ke baad dusri
+            // baar) aur jaancha pata PendingIntent me
+            // bandh jata tha — naam baad me local pate
+            // par badle toh tap wahi khol deta tha.
+            // tel:/sms:/market:/file: jaisa pata yaha
+            // hi ruk jayega, tap sirf Jenna kholega.
             val safeUrl = openUrl?.trim()
-                ?.takeIf { UrlGuard.isPublicHttpUrl(it) }
-            val intent = if (safeUrl == null) {
-                Intent(ctx, JennaActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            } else {
-                Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ?.takeIf {
+                    val uri = UrlGuard.parseHttp(it)
+                    uri != null &&
+                        !UrlGuard.isLiteralPrivateHost(
+                            uri.host.orEmpty()
+                        )
+                }
+            val intent = Intent(ctx, JennaActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (safeUrl != null) {
+                intent.putExtra(
+                    com.radhe.assistant.ui.ChatActivity
+                        .EXTRA_OPEN_URL,
+                    safeUrl
+                )
+                com.radhe.assistant.ui.ChatActivity
+                    .markInternal(ctx, intent)
             }
             val tap = PendingIntent.getActivity(
                 ctx, id, intent,

@@ -569,10 +569,13 @@ class JennaActivity : Activity() {
             ) == "true"
             val prefill =
                 intent.getStringExtra(ChatActivity.EXTRA_PREFILL)
+            val openUrl =
+                intent.getStringExtra(ChatActivity.EXTRA_OPEN_URL)
             val trusted = ChatActivity.isInternal(this, intent)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_COMMAND)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_LISTEN)
             intent.removeExtra(ChatActivity.EXTRA_PREFILL)
+            intent.removeExtra(ChatActivity.EXTRA_OPEN_URL)
             intent.removeExtra(ChatActivity.EXTRA_INTERNAL_TOKEN)
             when {
                 // Tala laga hote hue suna wake kaam/mic
@@ -600,8 +603,70 @@ class JennaActivity : Activity() {
                 listen && trusted ->
                     pendingListen = true
             }
+            // Notification (shade) tap ka link: sirf
+            // apne token wala raasta, tala khula ho
+            // tabhi, aur asal DNS jaanch tap ke samay
+            // (peeche thread par) — pehle jaancha pata
+            // PendingIntent me pakka bandha rehta tha,
+            // naam baad me local pate par badal jaye
+            // (rebinding) toh tap wahi khol deta tha.
+            // Tala laga ho toh link chhod do; bell me
+            // khabar hai hi, PIN ke baad wahi se khulega.
+            if (trusted && !openUrl.isNullOrBlank() &&
+                !AppLock.isLocked(this)
+            ) {
+                openPublicUrlAsync(openUrl)
+            }
         } catch (ignored: Throwable) {
         }
+    }
+
+    /**
+     * Public link kholo: dikhai dene wala local pata
+     * turant mana, asal DNS jaanch peeche thread par
+     * (JS bridge / tap latka nahi rahega), khulna
+     * main thread par. Natija: jaanch shuru hui ya
+     * pata pehle hi mana hai.
+     */
+    private fun openPublicUrlAsync(raw: String): Boolean {
+        val clean = raw.trim().take(600)
+        val uri = com.radhe.assistant.core.UrlGuard
+            .parseHttp(clean) ?: return false
+        if (com.radhe.assistant.core.UrlGuard
+                .isLiteralPrivateHost(uri.host.orEmpty())
+        ) {
+            return false
+        }
+        Thread {
+            try {
+                if (com.radhe.assistant.core.UrlGuard
+                        .isPublicHttpUrl(clean)
+                ) {
+                    runOnUiThread {
+                        try {
+                            if (!isFinishing && !isDestroyed) {
+                                startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(clean)
+                                    )
+                                )
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
+            }
+        }.apply {
+            isDaemon = true
+            try {
+                start()
+            } catch (ignored: Throwable) {
+                return false
+            }
+        }
+        return true
     }
 
     /**
@@ -4116,20 +4181,12 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun openNewsUrl(url: String?): Boolean =
             if (locked()) false else try {
-            val clean = url?.trim().orEmpty()
-            if (!com.radhe.assistant.core.UrlGuard
-                    .isPublicHttpUrl(clean)
-            ) {
-                false
-            } else {
-                startActivity(
-                    android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse(clean)
-                    )
-                )
-                true
-            }
+            // DNS jaanch peeche thread par: pehle woh
+            // JS bridge par hi hoti thi, latka resolver
+            // poora page JS atka deta tha.
+            this@JennaActivity.openPublicUrlAsync(
+                url?.trim().orEmpty()
+            )
         } catch (ignored: Throwable) {
             false
         }

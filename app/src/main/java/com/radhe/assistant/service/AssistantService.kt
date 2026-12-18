@@ -195,6 +195,10 @@ class AssistantService : Service() {
             try {
                 // Wake word default band hai; chalu+anumati ho
                 // tabhi sunna shuru hoga (main thread par).
+                // onCreate me mic-type fail hua ho toh
+                // yaha ek koshish aur — warna engine
+                // bina mic-type ke chalu ho jata tha.
+                ensureForegroundType()
                 WakeWordEngine.refresh(this)
             } catch (ignored: Throwable) {
             }
@@ -337,6 +341,14 @@ class AssistantService : Service() {
                 if (watchdogAlive &&
                     generation == watchdogGeneration
                 ) try {
+                    // Mic anumati baad me mili ho toh
+                    // foreground type bhi yahi taaza ho —
+                    // pehle sirf onStartCommand type
+                    // badalta tha, rakhwala engine chalu
+                    // kar deta tha par type dataSync hi
+                    // rehta tha aur peeche mic band rehta
+                    // tha (galat wajah: "anumati nahi").
+                    ensureForegroundType()
                     WakeWordEngine.refresh(appContext)
                 } catch (ignored: Throwable) {
                 }
