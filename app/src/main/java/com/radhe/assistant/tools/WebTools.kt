@@ -60,7 +60,10 @@ class WebTools {
     class TurnScope(
         val background: Boolean,
         val isolated: Boolean,
-        promptText: String
+        promptText: String,
+        // §382: cron turn hai kya — cron-read auzaar
+        // sirf yahi khulte hain (AssistantAgent jaal).
+        val cron: Boolean = false
     ) : CoroutineContext.Element {
         override val key: CoroutineContext.Key<*>
             get() = Key
@@ -73,6 +76,25 @@ class WebTools {
         @Volatile
         var webContentSeen: Boolean = false
             private set
+
+        // §382: cron me personal padhai (file/yaad/
+        // skill/goals/board) ho chuki hai kya. Ho
+        // jaye toh is turn me web khoj/fetch dono
+        // band: padha data khoj-query me bhar kar
+        // bahar bhejna hi exfil ka raasta tha, aur
+        // fetch ka exact-pata niyam bhi redirect se
+        // ghum sakta tha. Ulta kram (pehle web, phir
+        // padhai) pehle se band hai — ek web dekhne
+        // ke baad dusri khoj nahi, fetch sirf exact
+        // khoj-pata. Keemat: cron ek turn me ya web
+        // dekhe ya personal padhe, dono nahi.
+        @Volatile
+        var personalReadSeen: Boolean = false
+            private set
+
+        fun markPersonalRead() {
+            personalReadSeen = true
+        }
 
         @Synchronized
         fun allowSearchResults(urls: List<String>) {
@@ -288,6 +310,15 @@ class WebTools {
         override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
             val scope = currentCoroutineContext()[TurnScope]
             if (scope != null && scope.background &&
+                scope.personalReadSeen
+            ) {
+                return@withContext "Is kaam me pehle " +
+                    "personal jaankari padhi gayi hai, " +
+                    "isliye ab web khoj band hai (padha " +
+                    "data khoj me bhar kar bahar na " +
+                    "jaye). Jo mila hai usi se jawab do."
+            }
+            if (scope != null && scope.background &&
                 scope.webContentSeen
             ) {
                 return@withContext "Peeche wale kaam me ek " +
@@ -381,6 +412,14 @@ class WebTools {
             // §379 provenance: peeche wale turn me sirf
             // prompt/khoj-natije wala exact pata.
             val scope = currentCoroutineContext()[TurnScope]
+            if (scope != null && scope.background &&
+                scope.personalReadSeen
+            ) {
+                return@withContext "Is kaam me pehle " +
+                    "personal jaankari padhi gayi hai, " +
+                    "isliye ab web page nahi khulega " +
+                    "(padha data bahar na jaye)."
+            }
             if (scope != null && scope.background &&
                 !scope.fetchAllowed(url)
             ) {

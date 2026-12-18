@@ -147,6 +147,9 @@ class CronListTool(context: Context) : Tool {
     // MCP) band, saamne waisa hi. Ajnabi text/
     // prompt-injection se yeh data bahar nahi jayega.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override val description =
         "Lage hue samay wale kaamon ki suchi dekho. " +
             "Zyada hon toh limit aur offset se tukdo me dekho."

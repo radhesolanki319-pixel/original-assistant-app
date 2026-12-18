@@ -20,7 +20,8 @@ import org.json.JSONObject
 /**
  * MCP server darwaza — dusri apps (ya computer ke tools, tunnel
  * se) is app ke auzaar MCP tareeke se chala sakti hain.
- * Gateway par POST /mcp, JSON-RPC 2.0, wahi token, sirf
+ * Gateway par POST /mcp, JSON-RPC 2.0, alag MCP token
+ * (§382, pehle se band — Jobs se chalu hota hai), sirf
  * 127.0.0.1 (GatewayServer bandhta hai).
  *
  * Suraksha:
@@ -249,6 +250,9 @@ object McpServerEndpoint {
                     // Peeche-band tool bahari MCP bulave
                     // par bhi bina dabbe nahi chalega
                     // (§345) — wahi anumati raasta.
+                    // §382 cron-read dheel yaha leak nahi
+                    // hoti: woh auzaar backgroundAllowed=
+                    // false hi hain, isliye dabba lazmi.
                     if (tool.needsApproval ||
                         !tool.backgroundAllowed
                     ) {

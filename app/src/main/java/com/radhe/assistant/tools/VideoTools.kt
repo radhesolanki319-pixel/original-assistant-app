@@ -1055,6 +1055,9 @@ class ToolSearchTool(
     // MCP) band, saamne waisa hi. Ajnabi text/
     // prompt-injection se yeh data bahar nahi jayega.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override val description =
         "Apne auzaaron me khojo — kaam batao, milte-julte tool " +
             "ke naam aur varnan milenge. Kaunsa tool use karna " +

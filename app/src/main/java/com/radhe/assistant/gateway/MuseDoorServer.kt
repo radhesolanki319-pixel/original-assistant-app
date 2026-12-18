@@ -1334,7 +1334,7 @@ object MuseDoorServer {
                         val turn = async {
                             app.agent.reply(
                                 text,
-                                background = true,
+                                origin = com.radhe.assistant.agent.TurnOrigin.MUSE,
                                 storedLabel =
                                     "🔌 Muse Connection se: " +
                                         text.take(80)

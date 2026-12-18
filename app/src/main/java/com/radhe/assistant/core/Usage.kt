@@ -499,6 +499,9 @@ class UsageReportTool(private val context: Context) : Tool {
     // MCP) band, saamne waisa hi. Ajnabi text/
     // prompt-injection se yeh data bahar nahi jayega.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override val description =
         "Model usage ka hisaab dekho: aaj aur pichhle dinon me " +
             "kitni call aur kitne token (bheje + aaye) lage, " +

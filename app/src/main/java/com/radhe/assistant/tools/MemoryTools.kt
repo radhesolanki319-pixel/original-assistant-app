@@ -94,6 +94,9 @@ class MemorySearchTool(
     // client bina dabbe padh sakta tha. Saamne waisa
     // hi bina dabba; peeche band, MCP par dabba.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
 
     override fun approvalSummary(argsJson: String): String {
         val query = ToolArgs.string(
@@ -161,6 +164,9 @@ class SkillListTool(private val skills: SkillStore) : Tool {
     // MCP) band, saamne waisa hi. Ajnabi text/
     // prompt-injection se yeh data bahar nahi jayega.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override val description =
         "Kaam ke likhe hue tareekon (skills) ki suchi dekho. " +
             "Naya tarah ka kaam shuru karne se pehle suchi dekho."
@@ -226,6 +232,9 @@ class SkillReadTool(private val skills: SkillStore) : Tool {
     // MCP) band, saamne waisa hi. Ajnabi text/
     // prompt-injection se yeh data bahar nahi jayega.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override val description =
         "Ek skill ka poora tareeka padho. Skill kaam ka " +
             "tareeka hai, par suraksha/anumati niyam aur " +

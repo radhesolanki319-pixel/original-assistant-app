@@ -19302,3 +19302,66 @@ haalat se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §382 Origin enum, cron read-only, MCP alag token (2026-12-18 raat, 23:33 run)
+
+§381 ke bache do jaal band (design/boli/persona
+achhuta; do-agent audit par):
+
+- **TurnOrigin enum:** background/isolated do jhande
+  ki jagah FOREGROUND / CRON / OWNER_GATEWAY / MUSE /
+  ISOLATED_API. Cron, malik-gateway aur Muse pehle
+  ek bucket me the. Jhande origin se bante hain,
+  baaki turn-code (mutex sweep, prompt bandish,
+  mood, save) achhuta. 10 call site apna raasta
+  naam se dete hain.
+- **Cron read-only auzaar:** Tool.cronReadAllowed
+  (default false) — 12 sach-much read-only auzaar
+  (read_file, list_files, search_files,
+  memory_search, learning_search/list, skill_list/
+  read, todo_list, cron_list, usage_report,
+  tool_search) sirf cron turn me khulte hain
+  (prompt malik ka, natija sirf apni chat/
+  notification me). Gateway/Muse ko nahi (jawab
+  bahari channel me jata hai), MCP bulave par
+  anumati dabba hi rahega (backgroundAllowed
+  false hi hai). Run-jaal ab turn-scope se padhta
+  hai, global ginati sirf scope-bina bulave ke liye.
+- **Taint-guard:** cron me personal padhai (upar
+  wale + goal_list/kanban_list) hote hi us turn ki
+  web khoj/fetch dono band — padha data query/pate
+  me bhar kar bahar na jaye. Ulta kram pehle se
+  band tha (§379). Keemat: cron ek turn me ya web
+  dekhe ya personal padhe, dono nahi.
+- **MCP alag token, default band:** pehle ek gateway
+  token chat/ACP/MCP teeno kholta tha. Ab MCP ka
+  apna tijori token + apni peedhi (rotate/band par
+  anumati-intezaar wali call bhi rukti hai), Jobs
+  screen se CHALU/BAND + COPY/NEW MCP TOKEN (token
+  dikhta nahi, band haalat me copy/new se mint
+  nahi hota). Band haalat me /mcp par 403 wajah ke
+  saath; gateway token MCP par aur MCP token chat/
+  ACP par 401. Auth raasta token mint nahi karta.
+  **Migration imaandari:** purana bahari MCP client
+  gateway token se band milega — Jobs se chalu
+  karke naya token dalna hoga; chat/ACP achhute.
+  Backup me mcpEnabled nahi jata (restore par MCP
+  khud chalu nahi hoga).
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1291 class, sirf purani warnings. git diff --check
+saaf. Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§382 agle ek-saath build me
+jayenge, v188 phone proof pehle.
+Bache jaal: MCP denylist→allowlist (bada kaam),
+diagnostic cron-read kataar (checkpoint/backup/
+models/mcp/plugin suchi, self_test — user faisla),
+Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haalat se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

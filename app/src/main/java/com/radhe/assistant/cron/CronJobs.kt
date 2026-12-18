@@ -1318,13 +1318,13 @@ class CronWorker(
                 if (assistant != null) {
                     assistant.replyWithSaveState(
                         prompt,
-                        background = true,
+                        origin = com.radhe.assistant.agent.TurnOrigin.CRON,
                         storedLabel = label
                     ) { }
                 } else {
                     (app.agent.reply(
                         prompt,
-                        background = true,
+                        origin = com.radhe.assistant.agent.TurnOrigin.CRON,
                         storedLabel = label
                     ) { }) to false
                 }

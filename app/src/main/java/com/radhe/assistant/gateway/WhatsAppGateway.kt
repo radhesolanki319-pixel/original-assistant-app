@@ -497,7 +497,7 @@ object WhatsAppGateway {
                             "(Jawab saaf, chhota rakho. " +
                             "Khatarnak tool peeche nahi " +
                             "chalega.)",
-                        background = true,
+                        origin = com.radhe.assistant.agent.TurnOrigin.OWNER_GATEWAY,
                         storedLabel = "📩 WhatsApp se: " +
                             BoundedRead.takeSafe(
                                 text.replace(

@@ -692,6 +692,103 @@ class SettingsStore(context: Context) {
     }
 
     /**
+     * §382: MCP server darwaza — pehle se BAND, gateway
+     * token se alag token. Pehle ek hi token chat/ACP/
+     * MCP teeno kholta tha: chat ke liye diya token
+     * leak ho toh auzaar bhi khul jate the, aur ek ko
+     * marne par teeno client toot-te the. Ab MCP user
+     * Jobs se khud chalu kare tabhi chalega; purana
+     * bahari MCP client gateway token se band milega
+     * (403, wajah ke saath) — naya token dalna hoga.
+     * Chat/ACP achhute hain.
+     */
+    var mcpEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MCP_ENABLED, false)
+        set(value) {
+            synchronized(SHARED_LOCK) {
+                prefs.edit()
+                    .putBoolean(KEY_MCP_ENABLED, value)
+                    .apply()
+                // Band/chalu dono par peedhi badle:
+                // intezaar me atki call purani haalat
+                // ke bharose aage na badhe.
+                mcpTokenEpoch++
+            }
+        }
+
+    /** MCP token — sirf user ke chalu/copy/rotate
+     *  dabane par banta hai, tijori me rehta hai. */
+    fun mcpToken(): String = synchronized(SHARED_LOCK) {
+        if (cachedMcpToken.isNotBlank()) {
+            return@synchronized cachedMcpToken
+        }
+        var token = vaultToken(
+            KeyVault.SLOT_MCP, KEY_MCP_TOKEN_PLAIN
+        ) {
+            java.util.UUID.randomUUID().toString() +
+                java.util.UUID.randomUUID().toString()
+        }
+        // Scope ka daawa pakka: MCP token gateway
+        // token ke barabar kabhi nahi (vyavhar me
+        // hoga hi nahi, par jaanch sasti hai).
+        if (token == vault.get(KeyVault.SLOT_GATEWAY)) {
+            token = rotateVaultToken(
+                KeyVault.SLOT_MCP, KEY_MCP_TOKEN_PLAIN
+            ) {
+                java.util.UUID.randomUUID().toString() +
+                    java.util.UUID.randomUUID().toString()
+            }
+        }
+        cachedMcpToken = token
+        token
+    }
+
+    /** MCP token bina banaye padho — gateway auth
+     *  raasta yahi use karega, warna band haalat me
+     *  bhi har request token mint kar deti. Khaali =
+     *  kabhi chalu hi nahi hua / tijori khaali. */
+    fun mcpTokenOrBlank(): String =
+        synchronized(SHARED_LOCK) {
+            if (cachedMcpToken.isNotBlank()) {
+                cachedMcpToken
+            } else {
+                val inVault = vault.get(KeyVault.SLOT_MCP)
+                if (inVault.isNotBlank()) {
+                    cachedMcpToken = inVault
+                }
+                inVault
+            }
+        }
+
+    /** MCP token naya banao (purana turant bekaar).
+     *  Tijori me pakka na ho toh purana hi chalega.
+     *  Khaali = fail. */
+    fun rotateMcpToken(): String =
+        synchronized(SHARED_LOCK) {
+            var fresh = rotateVaultToken(
+                KeyVault.SLOT_MCP, KEY_MCP_TOKEN_PLAIN
+            ) {
+                java.util.UUID.randomUUID().toString() +
+                    java.util.UUID.randomUUID().toString()
+            }
+            if (fresh == vault.get(KeyVault.SLOT_GATEWAY)) {
+                fresh = rotateVaultToken(
+                    KeyVault.SLOT_MCP, KEY_MCP_TOKEN_PLAIN
+                ) {
+                    java.util.UUID.randomUUID().toString() +
+                        java.util.UUID.randomUUID().toString()
+                }
+            }
+            if (vault.get(KeyVault.SLOT_MCP) != fresh) {
+                ""
+            } else {
+                cachedMcpToken = fresh
+                mcpTokenEpoch++
+                fresh
+            }
+        }
+
+    /**
      * Muse Connection darwaza chalu hai ya nahi — pehle
      * se BAND. User Settings se khud chalu kare tabhi
      * MuseDoorServer sunta hai (Tailscale/LAN + chaabi).
@@ -2287,6 +2384,14 @@ class SettingsStore(context: Context) {
         @Volatile var gatewayTokenEpoch = 0L
             private set
         @Volatile private var cachedMuseToken = ""
+        @Volatile private var cachedMcpToken = ""
+        // §382: MCP token ki alag peedhi — rotate ya
+        // band karne par badhti hai, taaki anumati
+        // intezaar me atki MCP call bhi ruk jaye.
+        @Volatile var mcpTokenEpoch = 0L
+            private set
+        private const val KEY_MCP_ENABLED = "mcp_enabled"
+        private const val KEY_MCP_TOKEN_PLAIN = "mcp_token_plain"
         private const val KEY_MUSE_DOOR = "muse_door_enabled"
         private const val KEY_MUSE_RELAY_URL = "muse_relay_url"
         private const val KEY_MUSE_DOOR_TOKEN = "muse_door_token_plain"

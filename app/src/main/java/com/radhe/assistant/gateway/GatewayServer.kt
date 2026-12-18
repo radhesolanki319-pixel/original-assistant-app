@@ -23,8 +23,10 @@ import java.nio.charset.StandardCharsets
  *
  * Phone ke andar hi chhota HTTP server (port 8643), sirf
  * 127.0.0.1 par bandha — bahar ke network se koi nahi aa sakta.
- * Phir bhi har request par token chahiye (Jobs screen me dikhta
- * hai), taaki phone ki dusri apps bina ijazat agent na chala dein.
+ * Phir bhi har request par token chahiye (Jobs screen se
+ * copy hota hai, dikhta nahi), taaki phone ki dusri apps
+ * bina ijazat agent na chala dein. MCP ka token alag hai
+ * aur woh darwaza pehle se band hai (§382).
  *
  * Darwaze:
  * - GET  /health              -> {"status":"ok"} (token bina, sirf zinda jaanch)
@@ -664,8 +666,7 @@ object GatewayServer {
                             )
                         }
                         app.agent.reply(
-                            userText, background = true,
-                            isolated = true,
+                            userText, origin = com.radhe.assistant.agent.TurnOrigin.ISOLATED_API,
                             storedLabel = "🔌 Gateway se: " +
                                 userText.take(80)
                         ) { }
@@ -814,8 +815,7 @@ object GatewayServer {
                             )
                         }
                         app.agent.reply(
-                            userText, onStatus = {}, background = true,
-                            isolated = true,
+                            userText, onStatus = {}, origin = com.radhe.assistant.agent.TurnOrigin.ISOLATED_API,
                             storedLabel = "🔌 Gateway se: " +
                                 userText.take(80)
                         ) { piece ->
@@ -931,7 +931,9 @@ object GatewayServer {
         respond(client, 200, reply)
     }
 
-    /** MCP server darwaza (JSON-RPC) — token wahi jo chat ka hai. */
+    /** MCP server darwaza (JSON-RPC) — §382: alag token,
+     *  pehle se band. Chat/ACP wala gateway token yaha
+     *  nahi chalega, MCP token waha nahi chalega. */
     private fun mcp(
         context: Context,
         client: Socket,
@@ -939,11 +941,25 @@ object GatewayServer {
         authorization: String,
         body: String
     ) {
+        val settings = AssistantApp.from(context).settings
+        // Band haalat me har token par ek hi jawab —
+        // token-oracle nahi banta, aur purane client ko
+        // wajah saaf dikhti hai ki chalu kahan se hoga.
+        if (!settings.mcpEnabled) {
+            respond(
+                client, 403,
+                errorJson(
+                    "MCP band hai — Jobs screen se chalu " +
+                        "karke naya MCP token dalo."
+                )
+            )
+            return
+        }
         val epoch = com.radhe.assistant.core.SettingsStore
-            .gatewayTokenEpoch
+            .mcpTokenEpoch
         if (!tokenMatches(
                 authorization,
-                AssistantApp.from(context).settings.gatewayToken()
+                settings.mcpTokenOrBlank()
             )
         ) {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
@@ -964,8 +980,10 @@ object GatewayServer {
                 .handle(
                     context, body,
                     stillValid = {
-                        com.radhe.assistant.core.SettingsStore
-                            .gatewayTokenEpoch == epoch
+                        settings.mcpEnabled &&
+                            com.radhe.assistant.core
+                                .SettingsStore
+                                .mcpTokenEpoch == epoch
                     }
                 ) { job ->
                     if (job == null) watch.unbind() else watch.bind(job)
@@ -973,8 +991,9 @@ object GatewayServer {
         } finally {
             watch.stop()
         }
-        if (com.radhe.assistant.core.SettingsStore
-                .gatewayTokenEpoch != epoch
+        if (!settings.mcpEnabled ||
+            com.radhe.assistant.core.SettingsStore
+                .mcpTokenEpoch != epoch
         ) {
             respond(client, 401, errorJson("Token badal gaya hai."))
             return

@@ -227,8 +227,7 @@ object AcpBridge {
                             )
                         }
                         app.agent.reply(
-                            text, background = true,
-                            isolated = true,
+                            text, origin = com.radhe.assistant.agent.TurnOrigin.ISOLATED_API,
                             storedLabel = "🔌 ACP se: " +
                                 text.take(80)
                         ) { }

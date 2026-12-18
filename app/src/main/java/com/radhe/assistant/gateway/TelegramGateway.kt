@@ -360,7 +360,7 @@ object TelegramGateway {
                         "[Telegram se] $text\n" +
                             "(Jawab saaf, chhota rakho. Khatarnak tool " +
                             "peeche nahi chalega.)",
-                        background = true,
+                        origin = com.radhe.assistant.agent.TurnOrigin.OWNER_GATEWAY,
                         storedLabel = "📩 Telegram se: " +
                             text.replace(
                                 Regex("\\s+"), " "

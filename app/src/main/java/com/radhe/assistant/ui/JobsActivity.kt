@@ -262,6 +262,188 @@ class JobsActivity : Activity() {
             }
         })
 
+        // §382: MCP darwaza pehle se band, alag token.
+        // Chalu karne par hi token banta hai; band
+        // haalat me copy/new dabane se chup-chaap token
+        // mint nahi hoga. Token screen par kabhi nahi
+        // dikhta — sirf copy (gateway wala hi niyam).
+        val mcpToggle = Button(this).apply {
+            text = if (AssistantApp.from(this@JobsActivity)
+                    .settings.mcpEnabled
+            ) {
+                "MCP BAND KARO"
+            } else {
+                "MCP CHALU KARO"
+            }
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(28, 20, 28, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 10 }
+            setOnClickListener {
+                try {
+                    val settings = AssistantApp.from(
+                        this@JobsActivity
+                    ).settings
+                    if (settings.mcpEnabled) {
+                        settings.mcpEnabled = false
+                        text = "MCP CHALU KARO"
+                        Toast.makeText(
+                            this@JobsActivity,
+                            "MCP band ho gaya",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        // Token asal me bane tabhi chalu —
+                        // tijori fail ho toh jhoothi
+                        // "chalu" haalat nahi dikhegi.
+                        if (settings.mcpToken().isBlank()) {
+                            Toast.makeText(
+                                this@JobsActivity,
+                                "MCP chalu nahi hua — " +
+                                    "token nahi bana",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            settings.mcpEnabled = true
+                            text = "MCP BAND KARO"
+                            Toast.makeText(
+                                this@JobsActivity,
+                                "MCP chalu — COPY MCP " +
+                                    "TOKEN se token lo",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    engineView?.text = engineText()
+                } catch (ignored: Throwable) {
+                    Toast.makeText(
+                        this@JobsActivity,
+                        "MCP haalat nahi badli",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+        root.addView(mcpToggle)
+        root.addView(Button(this).apply {
+            text = "COPY MCP TOKEN"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(28, 20, 28, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 10 }
+            setOnClickListener {
+                try {
+                    val settings = AssistantApp.from(
+                        this@JobsActivity
+                    ).settings
+                    if (!settings.mcpEnabled) {
+                        Toast.makeText(
+                            this@JobsActivity,
+                            "Pehle MCP chalu karo",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
+                    val token = settings.mcpToken()
+                    if (token.isBlank()) {
+                        throw IllegalStateException()
+                    }
+                    val clip = android.content.ClipData
+                        .newPlainText("mcp token", token)
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        clip.description.extras =
+                            android.os.PersistableBundle().apply {
+                                putBoolean(
+                                    android.content.ClipDescription
+                                        .EXTRA_IS_SENSITIVE, true
+                                )
+                            }
+                    }
+                    val cm = getSystemService(
+                        android.content.ClipboardManager::class.java
+                    )
+                    cm.setPrimaryClip(clip)
+                    Toast.makeText(
+                        this@JobsActivity,
+                        "MCP token copy ho gaya",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } catch (ignored: Throwable) {
+                    Toast.makeText(
+                        this@JobsActivity,
+                        "Token copy nahi hua",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "NEW MCP TOKEN"
+            setTextColor(Theme.textPrimary)
+            background = Theme.rounded(Theme.surface, 20f)
+            setPadding(28, 20, 28, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 10 }
+            setOnClickListener {
+                try {
+                    val settings = AssistantApp.from(
+                        this@JobsActivity
+                    ).settings
+                    if (!settings.mcpEnabled) {
+                        Toast.makeText(
+                            this@JobsActivity,
+                            "Pehle MCP chalu karo",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
+                    AlertDialog.Builder(this@JobsActivity)
+                        .setTitle("New MCP token?")
+                        .setMessage(
+                            "Purana MCP token turant " +
+                                "bekaar ho jayega. Jo app " +
+                                "purana token use karti " +
+                                "hai, usme naya dalna hoga. " +
+                                "Gateway token par asar " +
+                                "nahi hoga."
+                        )
+                        .setPositiveButton("Make new") { _, _ ->
+                            val fresh = try {
+                                settings.rotateMcpToken()
+                            } catch (ignored: Throwable) {
+                                ""
+                            }
+                            if (fresh.isNotBlank()) {
+                                engineView?.text = engineText()
+                                Toast.makeText(
+                                    this@JobsActivity,
+                                    "New MCP token ready",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    this@JobsActivity,
+                                    "Naya token nahi bana — " +
+                                        "purana hi chalega",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } catch (ignored: Throwable) {
+                }
+            }
+        })
+
         val jaanchView = TextView(this).apply {
             // Ghumane par screen dobara banti hai: chal rahi
             // jaanch / aakhri report wahi dikhe, khaali nahi.
@@ -351,7 +533,10 @@ class JobsActivity : Activity() {
                 SlackGateway.statusLine(this@JobsActivity) + "\n" +
                 WhatsAppGateway.statusLine(this@JobsActivity) + "\n" +
                 WakeWordEngine.statusLine(this@JobsActivity) + "\n" +
-                "ACP darwaza: POST /acp, MCP server: POST /mcp (wahi token)\n" +
+                "ACP darwaza: POST /acp (gateway token)\n" +
+                "MCP server: POST /mcp (alag token, " +
+                (if (app.settings.mcpEnabled) "CHALU" else "band") +
+                ")\n" +
                 "Screen control: " +
                 (if (ScreenControlService.isRunning) "CHALU" else "band") +
                 "\n" +

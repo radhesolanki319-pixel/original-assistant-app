@@ -270,6 +270,7 @@ class KeyVault(context: Context) {
         const val SLOT_BRIDGE_SECRET = "bridge_secret"
         const val SLOT_WHATSAPP_SECRET = "whatsapp_secret"
         const val SLOT_GATEWAY = "gateway_token"
+        const val SLOT_MCP = "mcp_token"
         const val SLOT_MUSE_DOOR = "muse_door_token"
         const val SLOT_WHATSAPP_VERIFY = "whatsapp_verify"
         const val SLOT_TELEGRAM_PAIR = "telegram_pair"

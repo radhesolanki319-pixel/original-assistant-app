@@ -244,6 +244,9 @@ class TodoListTool(context: Context) : Tool {
     // wala hi niyam): cron prompt har baari poori
     // suchi utha kar notification me la sakta tha.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override fun approvalSummary(argsJson: String): String =
         "Kaam ki suchi dikhau?"
     override val name = "todo_list"
@@ -1076,6 +1079,9 @@ class PatchFileTool(
 
 class SearchFilesTool(private val workspace: Workspace) : Tool {
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override fun approvalSummary(argsJson: String): String {
         val query = ToolArgs.string(
             ToolArgs.parse(argsJson), "query"

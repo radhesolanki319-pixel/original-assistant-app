@@ -41,6 +41,25 @@ interface Tool {
         get() = true
 
     /**
+     * §382: sirf cron turn me chal sakta hai kya, jab
+     * backgroundAllowed false ho. Cron ka prompt malik
+     * ka banaya hota hai (anumati dabbe me poora dikh
+     * kar) aur natija sirf apni chat/notification me
+     * jata hai — isliye kuch sach-much read-only
+     * auzaar (file/yaad/skill padhna, suchi dekhna)
+     * cron ko milte hain. Malik-gateway/Muse ko nahi:
+     * waha jawab bahari channel me jata hai. MCP
+     * bulave par bhi nahi — waha anumati dabba hi
+     * raasta hai. Default false; likhne/badlav wala
+     * auzaar ispar kabhi true nahi hoga. Cron me yeh
+     * auzaar chalte hi us turn ki web khoj/fetch band
+     * ho jati hai (padha data query/pate me bhar kar
+     * bahar na jaye — WebTools.TurnScope dekho).
+     */
+    val cronReadAllowed: Boolean
+        get() = false
+
+    /**
      * "Ek baar haan" permission mode me is tool ki haan yaad
      * rakhi jaye ya nahi. Terminal jaise tool par false —
      * waha har command alag hota hai, har baar dabba khulega.

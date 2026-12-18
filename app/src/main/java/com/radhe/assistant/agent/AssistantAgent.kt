@@ -233,13 +233,12 @@ class AssistantAgent(
         imageBase64: String?,
         attachmentName: String?,
         attachmentText: String?,
-        background: Boolean,
+        origin: TurnOrigin,
         storedLabel: String?,
-        isolated: Boolean,
         onDelta: (String) -> Unit
     ): String = replyInternal(
         userText, onStatus, imageBase64, attachmentName,
-        attachmentText, background, storedLabel, isolated,
+        attachmentText, origin, storedLabel,
         onDelta
     ).first
 
@@ -256,13 +255,12 @@ class AssistantAgent(
         imageBase64: String? = null,
         attachmentName: String? = null,
         attachmentText: String? = null,
-        background: Boolean = false,
+        origin: TurnOrigin = TurnOrigin.FOREGROUND,
         storedLabel: String? = null,
-        isolated: Boolean = false,
         onDelta: (String) -> Unit
     ): Pair<String, Boolean> = replyInternal(
         userText, onStatus, imageBase64, attachmentName,
-        attachmentText, background, storedLabel, isolated,
+        attachmentText, origin, storedLabel,
         onDelta
     )
 
@@ -272,11 +270,14 @@ class AssistantAgent(
         imageBase64: String?,
         attachmentName: String?,
         attachmentText: String?,
-        background: Boolean,
+        origin: TurnOrigin,
         storedLabel: String?,
-        isolated: Boolean,
         onDelta: (String) -> Unit
     ): Pair<String, Boolean> {
+        // §382: raasta ek, jhande usi se bane — baaki
+        // saara turn-code waisa hi.
+        val background = origin.background
+        val isolated = origin.isolated
         // Saamne wala chat turn peeche wale (cron/gateway)
         // turn ko rok deta hai — warna ek hi mutex par chat
         // 10 minute tak "soch rahi hai" par atki rehti thi,
@@ -411,15 +412,16 @@ class AssistantAgent(
                     // dekhne ke baad dusri khoj band.
                     withContext(
                         WebTools.TurnScope(
-                            background, isolated, userText
+                            background, isolated, userText,
+                            origin == TurnOrigin.CRON
                         )
                     ) {
                     withTimeoutOrNull(TURN_TIMEOUT_MS) {
                         runTurn(
                             userText, onDelta, onStatus,
                             imageBase64, attachmentName,
-                            attachmentText, background,
-                            storedLabel, isolated
+                            attachmentText, origin,
+                            storedLabel
                         )
                     } ?: throw ModelCallException(
                         "turn timeout: jawab samay-seema " +
@@ -532,10 +534,11 @@ class AssistantAgent(
         imageBase64: String? = null,
         attachmentName: String? = null,
         attachmentText: String? = null,
-        background: Boolean = false,
-        storedLabel: String? = null,
-        isolated: Boolean = false
+        origin: TurnOrigin = TurnOrigin.FOREGROUND,
+        storedLabel: String? = null
     ): Pair<String, Boolean> {
+        val background = origin.background
+        val isolated = origin.isolated
         // Dusra hissa: assistant bulbula asal me save
         // hua ya nahi (cron imaandari ke liye).
         // Provider ki ek-saath tasveer: turn chalte samay
@@ -852,8 +855,14 @@ class AssistantAgent(
                     if (isolated) {
                         it.name == "web_search" ||
                             it.name == "web_fetch"
+                    } else if (!background) {
+                        true
                     } else {
-                        !background || it.backgroundAllowed
+                        // §382: cron ko read-only extra,
+                        // gateway/Muse ko nahi.
+                        it.backgroundAllowed ||
+                            (origin == TurnOrigin.CRON &&
+                                it.cronReadAllowed)
                     }
                 }
                 .take(128).map { tool ->
@@ -2672,12 +2681,32 @@ class AssistantAgent(
                 return "Yeh auzaar is raaste par uplabdh " +
                     "nahi hai."
             }
+            // §382: jaal turn-scope se, global ginati se
+            // nahi — cron-read auzaar sirf cron turn me,
+            // gateway/Muse/API me band. Scope na ho
+            // (seedha bulava) toh purani ginati wali
+            // suraksha waisi hi.
+            val cronTurn = turnScope?.cron == true
             if (!tool.backgroundAllowed &&
-                ApprovalGate.backgroundTurns.get() > 0
+                !(cronTurn && tool.cronReadAllowed) &&
+                (turnScope?.background == true ||
+                    ApprovalGate.backgroundTurns.get() > 0)
             ) {
                 return "Yeh kaam peeche wale turn me nahi " +
                     "chalta — saamne chat me bolo toh kar " +
                     "dungi."
+            }
+            // §382 taint: cron me personal padhai hote
+            // hi is turn ki web khoj/fetch band — padha
+            // data query/pate me bhar kar bahar na
+            // jaye. Nishan chalane se pehle: aadha
+            // fail hua padhna bhi data dikha sakta hai.
+            if (cronTurn && turnScope != null &&
+                (tool.cronReadAllowed ||
+                    name == "goal_list" ||
+                    name == "kanban_list")
+            ) {
+                turnScope.markPersonalRead()
             }
             if (tool.needsApproval) {
                 if (!ApprovalGate.canRequest()) {

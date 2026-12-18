@@ -223,6 +223,9 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
     // niyam (§345): peeche (cron/gateway) band, bahari
     // MCP bulave par dabbe me asal raasta.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override fun approvalSummary(argsJson: String): String {
         val path = ToolArgs.string(
             ToolArgs.parse(argsJson), "path"
@@ -316,6 +319,9 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
     // hui thi, usse taakatwar padhai khuli reh gayi thi.
     // Saamne waisa hi; MCP par dabbe me asal file.
     override val backgroundAllowed = false
+    // §382: cron me read-only chalega (natija sirf
+    // apni chat/notification me); gateway/MCP nahi.
+    override val cronReadAllowed = true
     override fun approvalSummary(argsJson: String): String {
         val path = ToolArgs.string(
             ToolArgs.parse(argsJson), "path"
