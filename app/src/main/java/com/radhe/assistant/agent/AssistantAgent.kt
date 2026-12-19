@@ -2067,12 +2067,19 @@ class AssistantAgent(
             // todo/goal/khoj bhej de toh 32 dohre
             // entry/kharcha nahi hoga. Agle round
             // ki jaanch (polling) isse achhuti hai.
-            val seenThisRound = HashSet<String>()
+            // §430: dedup sirf asal chali maang par,
+            // aur dohrane par pehle wala asal natija
+            // hi wapas — pehle offer-na-hui / seema-
+            // roki / user-mana maang bhi "chal chuki
+            // hai" bolti thi, model kaam hua maan
+            // sakta tha jab hua hi nahi tha.
+            val seenThisRound = HashMap<String, String>()
             for (toolCall in result.toolCalls) {
                 val dedupKey = toolCall.name + "\u0000" +
                     toolCall.argumentsJson
                 val duplicateCall = toolCall.argumentsValid &&
-                    !seenThisRound.add(dedupKey)
+                    seenThisRound.containsKey(dedupKey)
+                var executedCall = false
                 // Kharab JSON args wali maang chalti nahi aur
                 // anumati bhi nahi maangti — model ko wajah
                 // milti hai, woh sahi JSON se dobara bulata hai.
@@ -2080,9 +2087,10 @@ class AssistantAgent(
                 val toolResult = if (duplicateCall) {
                     onStatus("ruk, dekh rahi hu…")
                     "Yeh wahi maang is round me pehle " +
-                        "hi chal chuki hai — dobara nahi " +
-                        "chalayi. Pehle wale natije se " +
-                        "kaam karo."
+                        "aa chuki hai — dobara nahi " +
+                        "chalayi. Pehle wala natija " +
+                        "yahi tha:\n" +
+                        (seenThisRound[dedupKey] ?: "")
                 } else if (toolCall.argumentsValid &&
                     toolCall.name !in offeredToolNames
                 ) {
@@ -2121,6 +2129,7 @@ class AssistantAgent(
                         invalid
                     }
                 } else {
+                    executedCall = true
                     if (toolCall.name in META_TOOLS) {
                         metaToolCounts[toolCall.name] =
                             metaCount + 1
@@ -2138,6 +2147,9 @@ class AssistantAgent(
                             attemptedTools.add(toolCall.name)
                         }
                     )
+                }
+                if (executedCall) {
+                    seenThisRound[dedupKey] = toolResult
                 }
                 messages.add(
                     ChatMessage(

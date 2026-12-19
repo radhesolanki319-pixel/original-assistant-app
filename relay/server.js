@@ -433,11 +433,50 @@ function cmdBodyBytes(c) {
   return c.bodyBytes;
 }
 const commandLookupTimes = []; // {t, ip}
+// §430: kul done-jawab ginati store ke samay bhi —
+// pehle 64MB seema sirf 60s sweeper lagata tha,
+// beech ke samay me nakli kamre ghuma kar yaad
+// seema se kahin zyada bhar sakti thi. Ginati
+// done store par badhti hai, done mitne par
+// (prune/sweeper/cap) ghat-ti hai; sweeper har
+// minute asal ginati se mila bhi deta hai.
+let commandDoneBytes = 0;
+const COMMAND_DONE_MAX_BYTES = 64_000_000;
+function deleteCommand(room, id) {
+  const c = room.commands && room.commands.get(id);
+  if (c && c.state === "done") {
+    commandDoneBytes = Math.max(0,
+      commandDoneBytes - cmdBodyBytes(c));
+  }
+  return room.commands ? room.commands.delete(id) : false;
+}
+function enforceCommandCap() {
+  if (commandDoneBytes <= COMMAND_DONE_MAX_BYTES) return;
+  const done = [];
+  for (const room of rooms.values()) {
+    if (!room.commands) continue;
+    for (const [id, c] of room.commands) {
+      if (c.state === "done" && c.body) {
+        done.push({ room, id, exp: c.expiresAt });
+      }
+    }
+  }
+  done.sort((a, b) => a.exp - b.exp);
+  // 56MB tak khaali karo taaki har store par
+  // poori suchi dobara na ghumani pade.
+  for (const d of done) {
+    if (commandDoneBytes <= 56_000_000) break;
+    deleteCommand(d.room, d.id);
+  }
+  for (const room of [...rooms.values()]) {
+    cleanupRoom(room);
+  }
+}
 function pruneCommands(room) {
   if (!room.commands) room.commands = new Map();
   const now = Date.now();
   for (const [id, c] of room.commands) {
-    if (c.expiresAt <= now) room.commands.delete(id);
+    if (c.expiresAt <= now) deleteCommand(room, id);
   }
   let bytes = 0;
   for (const c of room.commands.values()) {
@@ -447,7 +486,7 @@ function pruneCommands(room) {
     if (room.commands.size <= 64 && bytes <= 4_000_000) break;
     if (c.state !== "done") continue;
     bytes -= cmdBodyBytes(c);
-    room.commands.delete(id);
+    deleteCommand(room, id);
   }
 }
 function commandId(room, key) {
@@ -1003,7 +1042,9 @@ async function handleReply(req, res) {
       cmd.state = "done"; cmd.code = code; cmd.body = body;
       cmd.bodyBytes = Buffer.byteLength(body);
       cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
+      commandDoneBytes += cmd.bodyBytes;
       pruneCommands(room);
+      enforceCommandCap();
       return sendJson(res, 200, { ok: true });
     }
     cleanupRoom(room);
@@ -1046,7 +1087,9 @@ async function handleReply(req, res) {
       cmd.state = "done"; cmd.code = code; cmd.body = body;
       cmd.bodyBytes = Buffer.byteLength(body);
       cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
+      commandDoneBytes += cmd.bodyBytes;
       pruneCommands(room);
+      enforceCommandCap();
     }
     if (!waiter.res.writableEnded) {
       waiter.res.writeHead(code, {
@@ -1323,11 +1366,12 @@ const roomSweeper = setInterval(() => {
       }
       cleanupRoom(room);
     }
+    commandDoneBytes = totalBytes;
     if (totalBytes > 64_000_000) {
       done.sort((a, b) => a.exp - b.exp);
       for (const d of done) {
         if (totalBytes <= 64_000_000) break;
-        if (d.room.commands.delete(d.id)) {
+        if (deleteCommand(d.room, d.id)) {
           totalBytes -= d.n;
         }
       }
@@ -1398,9 +1442,25 @@ async function handlePairRegister(req, res) {
   const chaabi = m[1].trim();
   const ip = clientIp(req);
   for (const [h, p] of pairings) {
-    if (p.expiresAt <= now || p.chaabi === chaabi) {
+    // §430: claim ho chuki entry re-register par
+    // nahi mitegi — pehle wahi chaabi dobara
+    // register karne se claimed code phir se
+    // claimable ban jata tha (nonce-grace bekaar),
+    // aur alag code register karne se asal grace
+    // toot jati thi. Mari entry hi mitegi.
+    if (p.expiresAt <= now ||
+        (p.chaabi === chaabi && !p.claimedAt)) {
       pairings.delete(h);
     }
+  }
+  const claimedSame = pairings.get(hash);
+  if (claimedSame && claimedSame.chaabi === chaabi &&
+      claimedSame.claimedAt) {
+    // Register ka jawab kata tha, Jenna dobara
+    // aayi — haal waisa hi, code zinda nahi hua.
+    return sendJson(res, 200, { ok: true,
+      expiresInSec: Math.max(0, Math.floor(
+        (claimedSame.expiresAt - now) / 1000)) });
   }
   // §377: maujooda code par dusri chaabi overwrite
   // nahi hogi — code jaanne wala claim se pehle apni
@@ -1536,6 +1596,7 @@ async function handlePairClaim(req, res) {
 // Text/token kabhi log nahi hota.
 const bridgeRooms = new Map(); // hash -> {msgs, byId, seq, lastTouch, readUpTo}
 const bridgeSendTimes = []; // {t, ip}
+const bridgeReadTimes = []; // {t, ip}
 const BRIDGE_TTL_MS = 24 * 60 * 60_000;
 const BRIDGE_MAX_ROOMS = 256;
 const BRIDGE_MAX_MSGS = 200;
@@ -1775,7 +1836,11 @@ async function handleBridgeSend(req, res) {
     seq: ++room.seq,
     storedAt: Date.now(),
   };
-  msg.bytes = msg.text.length + msg.topic.length +
+  // §430: asal byte ginati — emoji/CJK text
+  // .length se aadha gina jata tha, kul seema
+  // dugni tak paar ho sakti thi.
+  msg.bytes = Buffer.byteLength(msg.text) +
+    Buffer.byteLength(msg.topic) +
     msg.msg_id.length;
   room.msgs.push(msg);
   room.byId.set(key, msg);
@@ -1790,6 +1855,14 @@ async function handleBridgeSend(req, res) {
     { ok: true, deduped: false, msg_id: key, message: pub });
 }
 function handleBridgeInbox(req, res, url) {
+  // §430: inbox padhai par rate seema — pehle
+  // chhoti GET har baar ~400KB JSON dobara bana
+  // kar bhejti thi, bina kisi seema ke.
+  if (!rateAllow(bridgeReadTimes, clientIp(req),
+      120, 6000)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   const found = bridgeRoom(req, false);
   if (found.code) {
     return sendJson(res, found.code,
@@ -1833,6 +1906,11 @@ function handleBridgeInbox(req, res, url) {
       ({ storedAt, bytes, ...m }) => m) });
 }
 function handleBridgeMessage(req, res, msgId) {
+  if (!rateAllow(bridgeReadTimes, clientIp(req),
+      120, 6000)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   const found = bridgeRoom(req, false);
   if (found.code) {
     return sendJson(res, found.code,
@@ -1988,6 +2066,16 @@ function termuxIpCount(ip, kind) {
 // seema 256KB.
 let globalByteTokens = 48_000_000;
 let globalByteAt = Date.now();
+// §430: per-IP byte bucket (6MB/s, burst 12MB).
+// Pehle ek IP ke 8 socket 32MB/s tak kha kar kul
+// 24MB/s bucket khaali kar dete the, phir asal
+// phone/SSH ka chhota chunk bhi kul ginati
+// negative karke begunah socket band kar deta
+// tha. Ab IP apni seema par rukega, aur kul
+// seema paar hone par socket band nahi hoga —
+// thodi der pause hoga (chunk phir bhi chalega,
+// per-socket seema use bandhe hue hai).
+const ipByteBuckets = new Map(); // ip -> {tokens, at}
 function wsDecode(socket, onData, onClose) {
   // Offset wala khapat (§388): pehle har frame ke
   // baad bacha hissa copy hota tha — ek chunk me
@@ -2079,14 +2167,41 @@ function wsDecode(socket, onData, onClose) {
       byteTokens + (nowB - byteAt) * 4_000);
     byteAt = nowB;
     byteTokens -= chunk.length;
+    const ipB = socket._termuxIp || "?";
+    let ipBucket = ipByteBuckets.get(ipB);
+    if (!ipBucket) {
+      if (ipByteBuckets.size >= 4096) {
+        for (const [k, v] of ipByteBuckets) {
+          if (nowB - v.at > 60_000) {
+            ipByteBuckets.delete(k);
+          }
+        }
+      }
+      ipBucket = { tokens: 12_000_000, at: nowB };
+      ipByteBuckets.set(ipB, ipBucket);
+    }
+    ipBucket.tokens = Math.min(12_000_000,
+      ipBucket.tokens + (nowB - ipBucket.at) * 6_000);
+    ipBucket.at = nowB;
+    ipBucket.tokens -= chunk.length;
     globalByteTokens = Math.min(48_000_000,
       globalByteTokens +
         (nowB - globalByteAt) * 24_000);
     globalByteAt = nowB;
     globalByteTokens -= chunk.length;
-    if (byteTokens < 0 || globalByteTokens < 0) {
+    if (byteTokens < 0 || ipBucket.tokens < 0) {
       socket.destroy();
       return onClose && onClose();
+    }
+    if (globalByteTokens < 0) {
+      globalByteTokens = 0;
+      try {
+        socket.pause();
+        const t = setTimeout(() => {
+          try { socket.resume(); } catch (e) {}
+        }, 200);
+        if (t.unref) t.unref();
+      } catch (e) { /* pause na ho toh bhi chale */ }
     }
     chunks.push(chunk); total += chunk.length;
     // Chhote tukdo ki lambi suchi bhi yaad/CPU khaati

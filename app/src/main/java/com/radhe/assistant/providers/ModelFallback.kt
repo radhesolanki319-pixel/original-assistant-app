@@ -293,11 +293,27 @@ private suspend fun streamWithKeyPoolOnce(
                     val lower =
                         (error.message ?: "").lowercase()
                     val primary = primaryHttpCode(lower)
-                    val capRefused = primary == 400 ||
-                        primary == 422 ||
-                        (primary == null &&
-                            (hasErrorTag(lower, "400") ||
-                                hasErrorTag(lower, "422")))
+                    // §430: sirf 400/422 kaafi nahi —
+                    // context-bada / safety / kharab
+                    // aakar par bhi wahi prompt bina
+                    // seema dobara ja kar wahi galti
+                    // khata tha (kharcha + der). Seema
+                    // wale khane ka naam galti me ho
+                    // tabhi bina-seema koshish.
+                    val capNamed = listOf(
+                        "max_tokens",
+                        "max_completion_tokens",
+                        "max_output_tokens",
+                        "maxoutputtokens",
+                        "output token limit",
+                        "output limit"
+                    ).any { lower.contains(it) }
+                    val capRefused = capNamed &&
+                        (primary == 400 ||
+                            primary == 422 ||
+                            (primary == null &&
+                                (hasErrorTag(lower, "400") ||
+                                    hasErrorTag(lower, "422"))))
                     if (effectiveMaxOutputTokens == null ||
                         gate.forwarded ||
                         error.generationStarted ||

@@ -1111,6 +1111,22 @@ class ChatGptClient(
         ) {
             finishReason = "content_filter"
         }
+        // §430: aadha text + refusal saath aaye toh
+        // woh pura jawab bankar nahi jayega — baaki
+        // teen client kata-note lagate hain, yaha
+        // chhuta tha. Kata stream/seema wala note
+        // pehle lag chuka ho toh dohra note nahi.
+        if (refusal.isNotBlank() &&
+            hasVisibleText(text) &&
+            finalCalls.isEmpty() &&
+            !streamCut && !streamTruncated
+        ) {
+            val note = "\n\n[Jawab yahi rok diya gaya tha — " +
+                "yeh pura jawab nahi hai.]"
+            text.append(note)
+            onDelta(note)
+            finishReason = "content_filter"
+        }
         // Mana kiya gaya jawab khaali nahi hai — wajah
         // wali safety line jayegi.
         if (refusal.isNotBlank() && !hasVisibleText(text) &&

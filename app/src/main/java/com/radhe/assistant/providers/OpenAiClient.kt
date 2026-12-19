@@ -1280,9 +1280,17 @@ class OpenAiClient : ModelClient {
                         if (message.imageBase64 != null) {
                             // Tasveer wala user message: text + image_url tukde.
                             putJsonArray("content") {
-                                addJsonObject {
-                                    put("type", "text")
-                                    put("text", message.content)
+                                // §430: khaali caption par
+                                // khaali text tukda sakht
+                                // server 400 se rok dete
+                                // hain (Anthropic/Gemini
+                                // me yahi jaal pehle se
+                                // hai) — tukda hi chhodo.
+                                if (message.content.isNotBlank()) {
+                                    addJsonObject {
+                                        put("type", "text")
+                                        put("text", message.content)
+                                    }
                                 }
                                 addJsonObject {
                                     put("type", "image_url")

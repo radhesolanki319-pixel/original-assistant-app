@@ -22337,3 +22337,81 @@ widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §430 Do-agent audit jaal 10 (2026-12-20 raat, 01:03 run)
+
+Relay (5) + Android/provider (5) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Kul byte bucket begunah socket marta tha:**
+  ek IP ke 8 socket 32MB/s kha kar kul 24MB/s
+  bucket khaali kar dete, asal phone/SSH ka
+  chhota chunk bhi socket band kar deta tha.
+  Ab per-IP bucket (6MB/s, burst 12MB), kul
+  seema par socket band nahi — 200ms pause.
+- **Command store kul seema der se:** 64MB
+  seema sirf 60s sweeper lagata tha; beech me
+  nakli kamre yaad seema se zyada bhar sakte
+  the. Ab done-bytes ginati store par hi,
+  paar par sabse purane done turant mitein
+  (56MB tak), sweeper ginati mila deta hai.
+- **Bridge inbox rate:** chhoti GET har baar
+  ~400KB JSON bina seema bhejti thi. Ab
+  inbox/message padhai 120/min/IP.
+- **Pairing re-register:** claim ho chuka code
+  wahi chaabi dobara register karne se phir
+  claimable ban jata tha (nonce-grace bekaar);
+  alag code register grace tod deta tha. Ab
+  claimed entry re-register par nahi mit-ti,
+  wahi code+chaabi par haal waisa hi laut-ta hai.
+- **Bridge byte ginati:** emoji/CJK text
+  .length se aadha gina jata tha. Ab asal
+  Buffer.byteLength.
+
+Android:
+- **Anthropic quadratic copy:** bada start
+  text + chhote delta har baar poora candidate
+  do baar copy karte the. Ab sirf offset
+  ginati, regionMatches milan; teenon raaste
+  (dohra/aage/alag) pehle jaise.
+- **Dedup jhooth:** offer-na-hui/seema-roki/
+  user-mana maang dohrane par "chal chuki hai"
+  bolti thi. Ab dedup sirf asal chali maang
+  par, dohrane par pehle wala asal natija hi
+  wapas (mana hai toh mana hi dikhega).
+- **Cap-refused retry:** har 400/422 par wahi
+  prompt bina seema dobara jata tha. Ab seema
+  wale khane ka naam (max_tokens aadi) galti
+  me ho tabhi bina-seema koshish.
+- **OpenAI tasveer khaali text:** khaali
+  caption par khaali text tukda sakht server
+  400 dete the. Ab tukda hi nahi jata.
+- **ChatGPT refusal+text:** aadha text +
+  refusal pura jawab bankar jata tha. Ab
+  kata-note + content_filter (baaki teen
+  client jaisa); dohra note nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1476 class.
+Relay node --check saaf; local smoke:
+pairing claim -> re-register par code zinda
+nahi (bina nonce 404, grace nonce 200, alag
+code register ke baad bhi grace 200), bridge
+inbox flood par 429. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§430 agle ek-saath
+build me jayenge.
+Bache jaal: update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

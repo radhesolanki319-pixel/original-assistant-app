@@ -520,7 +520,13 @@ class AnthropicClient : ModelClient {
         // hone / stream ant par start dikhta hai.
         class BlockTextState {
             var pendingStart: String? = null
-            val reproduced = StringBuilder()
+            // §430: dohraaya hissa sirf ginati me —
+            // pehle har delta par poora candidate
+            // do baar copy hota tha (bada start text
+            // + chhote delta = quadratic CPU, stream
+            // thread atak jata tha). Pending ke
+            // andar jagah (offset) hi kaafi hai.
+            var reproducedLen = 0
             val visible = StringBuilder()
             var visibleCapped = false
         }
@@ -564,7 +570,7 @@ class AnthropicClient : ModelClient {
             val state = blockTexts[index] ?: return
             val pending = state.pendingStart ?: return
             state.pendingStart = null
-            state.reproduced.setLength(0)
+            state.reproducedLen = 0
             emitBlockPiece(state, pending)
         }
         // Delta ka asal judne wala hissa lautata
@@ -582,35 +588,50 @@ class AnthropicClient : ModelClient {
             }
             val pending = state.pendingStart
             if (pending != null) {
-                val candidate =
-                    state.reproduced.toString() + piece
+                // §430: candidate banaye bina offset
+                // se milan — teenon raaste pehle
+                // jaise hi hain (dohra raha hai /
+                // aage badh gaya / alag raasta).
+                val offset = state.reproducedLen
+                val remaining = pending.length - offset
                 return when {
-                    pending.startsWith(candidate) -> {
-                        state.reproduced.setLength(0)
-                        state.reproduced.append(candidate)
-                        if (candidate.length ==
+                    piece.length <= remaining &&
+                        pending.regionMatches(
+                            offset, piece, 0, piece.length
+                        ) -> {
+                        state.reproducedLen =
+                            offset + piece.length
+                        if (state.reproducedLen ==
                             pending.length
                         ) {
                             state.pendingStart = null
-                            state.reproduced.setLength(0)
+                            state.reproducedLen = 0
                             emitBlockPiece(state, pending)
                         }
                         ""
                     }
-                    candidate.startsWith(pending) -> {
+                    piece.length > remaining &&
+                        piece.startsWith(
+                            pending.substring(offset)
+                        ) -> {
                         state.pendingStart = null
-                        state.reproduced.setLength(0)
+                        state.reproducedLen = 0
                         emitBlockPiece(state, pending)
                         val excess =
-                            candidate.substring(pending.length)
+                            piece.substring(remaining)
                         emitBlockPiece(state, excess)
                         excess
                     }
                     else -> {
                         // Delta alag raaste gaya:
                         // delta stream hi asal hai.
+                        // Candidate sirf yahi ek baar
+                        // banta hai.
                         state.pendingStart = null
-                        state.reproduced.setLength(0)
+                        state.reproducedLen = 0
+                        val candidate =
+                            pending.substring(0, offset) +
+                                piece
                         emitBlockPiece(state, candidate)
                         candidate
                     }
