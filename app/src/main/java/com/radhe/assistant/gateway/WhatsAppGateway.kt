@@ -656,7 +656,7 @@ object WhatsAppGateway {
                     var anySent = false
                     var anyFailed = false
                     var failKind = FailKind.TRANSIENT
-                    for (entry in due) {
+                    for ((idx, entry) in due.withIndex()) {
                         // Beech me token/phone/malik badla
                         // toh bachi entry purane number ko
                         // nahi jayegi; agla flush naye
@@ -666,6 +666,11 @@ object WhatsAppGateway {
                                 phoneId ||
                             settings.whatsappOwnerNumber != owner
                         ) {
+                            due.drop(idx).forEach {
+                                ReplyOutbox.release(
+                                    appContext, it.id, it.lease
+                                )
+                            }
                             break
                         }
                         val (remaining, kind) = sendChunks(

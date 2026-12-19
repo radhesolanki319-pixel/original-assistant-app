@@ -295,8 +295,16 @@ object McpServerEndpoint {
                         // tha. Naam-only summary par 300 se
                         // bade args seedha mana (remote
                         // MCP/plugin 8000 wala hi niyam).
-                        if (prep.dialogDetail == tool.name &&
-                            PromptFence.strip(argsJson).length > 300
+                        // §409: tool ka apna summary kata
+                        // ho (… kul N akshar) toh bhi wahi
+                        // jhoothi anumati hai — dikha
+                        // raasta asal raaste se alag ho
+                        // sakta hai. Kata summary par
+                        // bahar wala kaam mana.
+                        if ((prep.dialogDetail == tool.name &&
+                                PromptFence.strip(argsJson)
+                                    .length > 300) ||
+                            "… (kul " in prep.dialogDetail
                         ) {
                             discardQuietly()
                             return@runBlocking (

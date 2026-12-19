@@ -296,6 +296,15 @@ object TelegramGateway {
                 )
             }
         if (chatId == 0L || text.isBlank()) return true
+        // §409: 24 ghante se purana backlog execute
+        // nahi hoga (Discord/Slack wala hi jaal).
+        val stampSec = message.optLong("date", 0L)
+        if (stampSec > 0L &&
+            System.currentTimeMillis() / 1000L -
+            stampSec > 86_400L
+        ) {
+            return true
+        }
 
         val settings = AssistantApp.from(context).settings
         // Batch chalte token badal gaya ho toh purane bot
@@ -484,14 +493,28 @@ object TelegramGateway {
             val guard = ReplyOutbox.guardOf(token, chatId.toString())
             var anySent = false
             var anyFailed = false
-            for (entry in ReplyOutbox.due(context, "telegram", guard, 3)) {
-                if (!gate.isCurrent(gen)) break
+            val dueEntries =
+                ReplyOutbox.due(context, "telegram", guard, 3)
+            for ((idx, entry) in dueEntries.withIndex()) {
+                if (!gate.isCurrent(gen)) {
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
+                    break
+                }
                 // Beech me token/malik badla toh bachi
                 // entry purane bot/malik ko nahi jayegi;
                 // agla chakkar naye guard se saaf karega.
                 if (settings.telegramBotToken != token ||
                     settings.telegramAllowedChatId != chatId
                 ) {
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
                     break
                 }
                 val remaining = sendChunks(

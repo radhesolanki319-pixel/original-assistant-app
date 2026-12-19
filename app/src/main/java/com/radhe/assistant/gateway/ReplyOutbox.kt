@@ -351,6 +351,21 @@ object ReplyOutbox {
         }
     }
 
+    /** §409: li gayi par bheji nahi gayi entry ka
+     *  lease chhodo — pehle flush beech me ruke toh
+     *  bachi entry 30 minute due hi nahi hoti thi. */
+    fun release(context: Context, id: Long, lease: Long) {
+        synchronized(lock) {
+            try {
+                val flight = inFlight[id]
+                if (flight != null && flight.lease == lease) {
+                    inFlight.remove(id)
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
     fun remove(
         context: Context, id: Long, lease: Long = 0L
     ) {

@@ -2099,7 +2099,10 @@ internal fun scrubExactSecret(
 ): String {
     var result = text
     for (candidate in listOf(secret, secret.trim()).distinct()) {
-        if (candidate.length < 12) continue
+        // §409: 8 se chhoti key hi chhooti hai —
+        // 12 wali seema chhoti custom key ko server
+        // galti me echo hone deti thi.
+        if (candidate.length < 8) continue
         // Seedha roop hi nahi: server galti JSON me
         // lapet kar bheje toh key JSON-escaped roop
         // me aati hai (quote/backslash/control/
@@ -2108,9 +2111,21 @@ internal fun scrubExactSecret(
         // jate the, phir extract/decode ke baad asal
         // key sandesh me khul jati thi.
         for (form in secretEchoForms(candidate)) {
-            if (form.length >= 12) {
+            if (form.length >= 8) {
                 result = result.replace(form, "***")
             }
+        }
+        // §409: galti-sandes 300 par kata ho toh key
+        // ka aadha hissa ant me bachta tha aur
+        // exact-match use pakadta nahi tha. Ant me
+        // key ka 8+ akshar wala tukda ho toh kato.
+        var tail = minOf(candidate.length - 1, result.length)
+        while (tail >= 8) {
+            if (result.endsWith(candidate.take(tail))) {
+                result = result.dropLast(tail) + "***"
+                break
+            }
+            tail--
         }
     }
     return result

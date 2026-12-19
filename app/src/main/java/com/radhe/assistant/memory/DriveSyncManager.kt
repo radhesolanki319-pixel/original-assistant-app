@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.tools.ShellBackupGate
 import org.json.JSONObject
 
@@ -882,6 +883,20 @@ object DriveSyncManager {
                                                     "zip nahi ban " +
                                                     "payi."
                                             )
+                                        } else if (
+                                            !buildWarning
+                                                .isNullOrBlank() &&
+                                            !confirmIncompleteBackup(
+                                                activity,
+                                                buildWarning
+                                            )
+                                        ) {
+                                            setStatus(
+                                                activity,
+                                                "Adhura backup " +
+                                                    "nahi chadhaya — " +
+                                                    buildWarning
+                                            )
                                         } else {
                                             uploadOrUpdateSingleFile(
                                                 activity, email,
@@ -1059,6 +1074,18 @@ object DriveSyncManager {
         }
     }
 
+    // §409: Drive ke dabbe alag window hain — Jenna
+    // page ka tala-gate unhe nahi rokta tha. Relock
+    // ke baad bhi purana dabba upar rehta aur bina
+    // PIN backup/restore/disconnect ho sakta tha.
+    // Har dabba khulte aur dabte samay tala jaancho.
+    private fun driveLocked(activity: Activity): Boolean =
+        try {
+            AppLock.isLocked(activity)
+        } catch (ignored: Throwable) {
+            true
+        }
+
     private fun showDisconnectOrSwitchDialog(
         activity: Activity,
         email: String
@@ -1066,6 +1093,7 @@ object DriveSyncManager {
         // §375: backup/restore chalte beech account
         // badalna/disconnect purane account ka data
         // laga kar chup ho jata tha — busy ho toh roko.
+        if (driveLocked(activity)) return
         if (sSyncBusy.get()) {
             toast(
                 activity,
@@ -1081,9 +1109,9 @@ object DriveSyncManager {
                     "Abhi $email juda hai. Kya karna hai?"
                 )
                 .setPositiveButton("Account Badlo") { _, _ ->
-                    // Dabba khule rehte sync shuru ho
-                    // sakta hai — dabane par phir jaancho.
-                    if (sSyncBusy.get()) {
+                    if (driveLocked(activity)) {
+                        // Relock ke baad purana dabba.
+                    } else if (sSyncBusy.get()) {
                         toast(
                             activity,
                             "Backup/restore chal raha hai — " +
@@ -1095,7 +1123,9 @@ object DriveSyncManager {
                     }
                 }
                 .setNegativeButton("Disconnect") { _, _ ->
-                    disconnect(activity)
+                    if (!driveLocked(activity)) {
+                        disconnect(activity)
+                    }
                 }
                 .setNeutralButton("Raho", null)
                 .show()
@@ -1154,6 +1184,7 @@ object DriveSyncManager {
         if (userInitiated && !forceOverwriteNewer &&
             prefRestoreCheck(prefs(activity))
         ) {
+            if (driveLocked(activity)) return
             try {
                 AlertDialog.Builder(activity)
                     .setTitle("Cloud backup kuchal jayegi?")
@@ -1171,11 +1202,13 @@ object DriveSyncManager {
                     .setPositiveButton(
                         "Haan, backup karo"
                     ) { _, _ ->
-                        manualBackupNow(
-                            activity,
-                            userInitiated = true,
-                            forceOverwriteNewer = true
-                        )
+                        if (!driveLocked(activity)) {
+                            manualBackupNow(
+                                activity,
+                                userInitiated = true,
+                                forceOverwriteNewer = true
+                            )
+                        }
                     }
                     .setNegativeButton("Raho", null)
                     .show()
@@ -1236,6 +1269,18 @@ object DriveSyncManager {
                 val warning = SmartMemoryBackup
                     .lastDriveBuildWarning
                 checkDeadline()
+                if (!warning.isNullOrBlank() &&
+                    !confirmIncompleteBackup(
+                        activity, warning
+                    )
+                ) {
+                    setStatus(
+                        activity,
+                        "Adhura backup nahi chadhaya — " +
+                            warning
+                    )
+                    return@runInThread
+                }
                 uploadOrUpdateSingleFile(
                     activity, email, zip, generation,
                     forceOverwriteNewer
@@ -1304,6 +1349,68 @@ object DriveSyncManager {
      * me jawab na mile — sab par false, restore
      * nahi hoga. Lambi suchi scroll hogi.
      */
+    // §409: adhura backup chadhane se pehle pakki
+    // haan — pehle chetaavni upload ke BAAD toast me
+    // aati thi, achhi cloud copy kuchal chuki hoti
+    // thi, jabki status bolta tha "Backup Now
+    // dabakar haan karo toh chadh jayega" par haan
+    // wala dabba tha hi nahi. Mana/tala/5-minute
+    // chuppi = upload nahi.
+    private fun confirmIncompleteBackup(
+        activity: Activity,
+        warning: String
+    ): Boolean {
+        val latch = CountDownLatch(1)
+        val approved = AtomicBoolean(false)
+        try {
+            activity.runOnUiThread {
+                try {
+                    if (activity.isFinishing ||
+                        activity.isDestroyed ||
+                        driveLocked(activity)
+                    ) {
+                        latch.countDown()
+                        return@runOnUiThread
+                    }
+                    AlertDialog.Builder(activity)
+                        .setTitle("Backup adhura hai")
+                        .setMessage(
+                            warning +
+                                "\n\nAdhura backup Drive " +
+                                "par chadhane se purani " +
+                                "poori cloud copy badal " +
+                                "jayegi. Phir bhi chadhau?"
+                        )
+                        .setPositiveButton(
+                            "Haan, chadhao"
+                        ) { _, _ ->
+                            if (!driveLocked(activity)) {
+                                approved.set(true)
+                            }
+                            latch.countDown()
+                        }
+                        .setNegativeButton("Raho") { _, _ ->
+                            latch.countDown()
+                        }
+                        .setOnCancelListener {
+                            latch.countDown()
+                        }
+                        .show()
+                } catch (ignored: Throwable) {
+                    latch.countDown()
+                }
+            }
+        } catch (ignored: Throwable) {
+            return false
+        }
+        return try {
+            latch.await(5, TimeUnit.MINUTES) &&
+                approved.get()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     private fun confirmRestoreDetail(
         activity: Activity,
         detail: String
@@ -1314,7 +1421,10 @@ object DriveSyncManager {
             activity.runOnUiThread {
                 try {
                     if (activity.isFinishing ||
-                        activity.isDestroyed
+                        activity.isDestroyed ||
+                        // §409: tala band ho toh detail
+                        // dabba lock ke upar nahi khulega.
+                        driveLocked(activity)
                     ) {
                         latch.countDown()
                         return@runOnUiThread
@@ -1338,7 +1448,9 @@ object DriveSyncManager {
                         .setPositiveButton(
                             "Haan, Restore Karo"
                         ) { _, _ ->
-                            approved.set(true)
+                            if (!driveLocked(activity)) {
+                                approved.set(true)
+                            }
                             latch.countDown()
                         }
                         .setNegativeButton("Nahi") { _, _ ->
@@ -1369,6 +1481,7 @@ object DriveSyncManager {
             launchAccountPicker(activity)
             return
         }
+        if (driveLocked(activity)) return
         try {
             AlertDialog.Builder(activity)
                 .setTitle("Google Drive se Restore")
@@ -1386,7 +1499,9 @@ object DriveSyncManager {
                         "keys/tokens change nahi hongi."
                 )
                 .setPositiveButton("Restore Karo") { _, _ ->
-                    startRestore(activity, email)
+                    if (!driveLocked(activity)) {
+                        startRestore(activity, email)
+                    }
                 }
                 .setNegativeButton("Cancel", null)
                 .show()

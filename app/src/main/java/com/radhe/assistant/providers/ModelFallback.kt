@@ -390,7 +390,22 @@ private suspend fun streamWithKeyPoolOnce(
  * galat ho toh asal model bhi wahi 404 dega, ek tez call
  * aur lagegi, asal wajah chhupati nahi.
  */
+private fun primaryHttpCode(lowerMessage: String): Int? =
+    Regex("""http (\d{3})""")
+        .find(lowerMessage.take(64))?.groupValues?.get(1)
+        ?.toIntOrNull()
+
 fun isModelNotFound(lowerMessage: String): Boolean {
+    // §409: asal code 401/403/429/422 ho toh body ke
+    // "does not exist" jaise shabd model-na-mile
+    // nahi hain — galat fallback se prompt dusre
+    // provider tak jata tha.
+    val primary = primaryHttpCode(lowerMessage)
+    if (primary != null && primary !in
+        listOf(400, 404)
+    ) {
+        return false
+    }
     // 5xx/408 ke body me "does not exist" jaise shabd
     // model-na-mile nahi hai — warna asal-model/
     // dusra-dimag fallback se wahi POST dohra jata
@@ -401,10 +416,17 @@ fun isModelNotFound(lowerMessage: String): Boolean {
         "model_not_found", "model not found",
         "not_found_error", "not found for api version",
         "is not a valid model", "no endpoints found",
-        "does not exist", "not supported for generatecontent",
+        "not supported for generatecontent",
         "unknown model", "invalid model"
     )
     if (markers.any { it in lowerMessage }) return true
+    // "does not exist" akela kaafi nahi (file bhi
+    // nahi hoti) — model ke saath ho tabhi.
+    if ("does not exist" in lowerMessage &&
+        "model" in lowerMessage
+    ) {
+        return true
+    }
     // Beech-stream error me HTTP code/status tag bankar
     // aata hai ("[404 NOT_FOUND]", wajah ke shabd aam
     // "Requested entity was not found" jaise) — pehle
@@ -625,8 +647,18 @@ fun isServerSideError(lowerMessage: String): Boolean {
     ).any { hasErrorTag(lowerMessage, it) }
 }
 
-private fun isKeyProblem(lowerMessage: String): Boolean =
-    !isServerSideError(lowerMessage) &&
+private fun isKeyProblem(lowerMessage: String): Boolean {
+    // §409: asal code key/quota wala na ho (400/422
+    // validation me "quota" shabd) toh backup key
+    // ghumana bekaar hai aur prompt har fallback
+    // provider ko jata tha.
+    val primary = primaryHttpCode(lowerMessage)
+    if (primary != null && primary !in
+        listOf(401, 402, 403, 429)
+    ) {
+        return false
+    }
+    return !isServerSideError(lowerMessage) &&
         (KEY_PROBLEM_MARKERS.any { it in lowerMessage } ||
         // Beech-stream error me sirf code tag rehta hai
         // ("[429]", "[401]") — shabd-nishan na ho toh
@@ -635,6 +667,7 @@ private fun isKeyProblem(lowerMessage: String): Boolean =
         listOf("401", "402", "403", "429").any {
             hasErrorTag(lowerMessage, it)
         })
+}
 
 /**
  * Ek raaste ki key kataar: asal key pehle, phir backup

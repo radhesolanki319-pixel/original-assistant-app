@@ -2960,7 +2960,15 @@ class AssistantAgent(
             // Backup key bhi turn-shuru ki tasveer se — beech me
             // Settings badle toh naye provider ki key is purane
             // host par kabhi nahi jayegi.
-            val pool = route.backupKeys.filter { it != route.apiKey }
+            // §409: dohrati/jagah-wali backup key
+            // quota fail par ek-ek karke bekaar
+            // ghumti thi.
+            val pool = route.backupKeys
+                .map { it.trim() }
+                .filter {
+                    it.isNotEmpty() && it != route.apiKey
+                }
+                .distinct()
             try {
                 return streamWithRetry(
                     client, route.url, route.apiKey, route.model,
@@ -3493,25 +3501,53 @@ class AssistantAgent(
                         "yeh kaam nahi hua."
                 }
                 onStatus("tumhari haan ka intezaar hai…")
-                // §408: dabbe me kata hissa chhupa
-                // na rahe — cap bada, aur kata ho
-                // toh kul lambai saaf dikhegi, warna
-                // 600 ke baad ka zeher bina dekhe
-                // haan pa jata tha.
-                val cleanArgs = PromptFence.strip(
-                    SecretGuard.scrub(argsJson)
-                )
+                // §409: raw args kata dikhane se padding
+                // field ke peeche asal likhai chhup
+                // jati thi, aur \uXXXX escape padha
+                // nahi jata tha. Ab har field alag,
+                // decode karke dikhta hai; koi field
+                // dabbe me poora na dikhe toh likhai
+                // mana (saaf turn me phir maango).
+                val fieldLines = StringBuilder()
+                var tooBig = false
+                try {
+                    val obj = org.json.JSONObject(argsJson)
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val rawValue = obj.opt(key)
+                        val value = when (rawValue) {
+                            is String -> rawValue
+                            null -> ""
+                            else -> rawValue.toString()
+                        }
+                        val clean = PromptFence.strip(
+                            SecretGuard.scrub(value)
+                        )
+                        if (clean.length > 1_500) {
+                            tooBig = true
+                        }
+                        fieldLines.append(key)
+                            .append(": ")
+                            .append(
+                                BoundedRead.takeSafe(
+                                    clean, 1_500
+                                )
+                            )
+                            .append("\n")
+                    }
+                } catch (ignored: Throwable) {
+                    tooBig = true
+                }
+                if (tooBig || fieldLines.length > 4_000) {
+                    return "Bahari content ke baad yeh " +
+                        "pakki likhai dabbe me poori " +
+                        "nahi dikh sakti, isliye yeh " +
+                        "kaam nahi hua."
+                }
                 val detail = "Bahari content ke " +
                     "baad pakki likhai:\n" + name +
-                    "\n" + BoundedRead.takeSafe(
-                        cleanArgs, 2_000
-                    ) + if (cleanArgs.length > 2_000) {
-                        "\n... [kata gaya — kul " +
-                            cleanArgs.length +
-                            " akshar, poora nahi dikha]"
-                    } else {
-                        ""
-                    }
+                    "\n" + fieldLines.toString().trim()
                 if (!ApprovalGate.request(
                         "Permission needed", detail,
                         toolKey = null

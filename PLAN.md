@@ -21034,3 +21034,73 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §409 Relay byte-rate/cancel + Drive relock/adhura + gateway audit jaal (2026-12-19 dopahar, 15:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Relay:** Termux tunnel byte-rate token bucket
+  (socket 4MB/s burst 12MB, kul 24MB/s burst 48MB —
+  nakli token self-pair se CPU/egress baadh band);
+  per-IP raw socket seema 64 (sirf direct haalat,
+  Cloudflare peeche band); cancel delivered-not-acked
+  par bhi jayega (ack-window me khoya cancel band),
+  bheji cancel khabar agle poll tak yaad — poll jawab
+  khoye toh ids wapas kataar me (redelivery).
+  Jenna ack par 410 mile toh kaam shuru hi nahi
+  (caller kat chuka), 404/network par purana bartav.
+- **Drive:** saare Drive dabbe (disconnect/account,
+  overwrite haan, restore, restore-detail) khulte aur
+  dabte samay AppLock jaanch — relock ke baad purana
+  dabba bina PIN nahi chalega, detail lock ke upar
+  nahi khulegi. Adhura backup chadhane se pehle pakki
+  haan dabba (manual + pehle-connect dono) — pehle
+  chetaavni upload ke baad toast me aati thi aur
+  achhi cloud copy kuchal chuki hoti thi.
+- **Gateway:** Discord channel public ho jaye toh
+  malik turn/jawab/outbox sab band, jaanch 5 minute
+  me taaza, Administrator role wala guild channel
+  private nahi gina jayega. Discord/Slack/Telegram
+  24 ghante se purana backlog execute nahi hoga.
+  Outbox flush beech me ruke toh bachi entry ka lease
+  chhutega (30 minute atki nahi rahegi).
+- **Agent/provider:** taint dabba field-wise decode
+  karke (padding/escape se asal likhai nahi chhupegi,
+  poora na dikhe toh mana); MCP kata summary
+  (… kul N) par bahar wala kaam mana; SecretGuard
+  "api key is …"/"password is …", access-key/
+  session-id/refresh-token/client-secret naam,
+  access_key/bearer/refresh query param; fallback
+  pehchan asal HTTP code se bandhi (400/422 ke
+  "quota"/"does not exist" shabd par backup key/
+  dusra dimag nahi ghumega); exact-secret scrub
+  8-akshar seema + kata-ant tukda; backup key
+  dedupe/trim.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 0 error, sirf purani warnings.
+node --check relay pass; relay smoke healthz ok.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§409 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: Muse door LAN HTTP chaabi (user
+faisla), cloud_run worker authentication (user
+faisla), Drive force-overwrite pin + resumable
+upload, diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user faisla),
+cf-connecting-ip live jaanch (push ke baad), JS
+sandbox WebView seema, Jenna bridge concurrent
+audio/feed seema, Anthropic live-bubble
+proxy-dohraav seema, widget Settings-task phone
+jaanch, ambiguous-POST dohra kharcha (reliability
+tradeoff, user faisla), cron kul daily budget,
+ACP/MCP rate budget.
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

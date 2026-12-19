@@ -726,6 +726,26 @@ object DiscordGateway {
                 )
             }
         if (text.isBlank()) return true
+        // §409: din-bhar purana backlog ek saath
+        // execute nahi hoga — gateway/phone band
+        // rehne ke baad purane command ka intent
+        // khatam ho chuka hota hai. 24 ghante se
+        // purana message chup-chaap chhodo (cursor
+        // aage badhega). Timestamp na mile toh
+        // purana bartav.
+        val stampMs = try {
+            java.time.Instant.parse(
+                message.optString("timestamp", "")
+            ).toEpochMilli()
+        } catch (ignored: Throwable) {
+            0L
+        }
+        if (stampMs > 0L &&
+            System.currentTimeMillis() - stampMs >
+            86_400_000L
+        ) {
+            return true
+        }
 
         val settings = AssistantApp.from(context).settings
         // Batch chalte token/channel badal gaya ho toh
@@ -795,6 +815,12 @@ object DiscordGateway {
             return true
         }
         if (authorId != owner) return true // ajnabi: chup
+        // §409: channel pairing ke baad public ho
+        // gaya ho toh malik ke message par bhi turn/
+        // jawab nahi — jawab yaad-bhara ho sakta hai
+        // aur sabko dikhega. Jaanch 5 minute me
+        // taaza hoti hai (neeche).
+        if (channelPublic == true) return true
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
@@ -830,7 +856,10 @@ object DiscordGateway {
         if (settings.discordBotToken != token ||
             settings.discordChannelId != channel ||
             owner.isBlank() ||
-            settings.discordOwnerId != owner
+            settings.discordOwnerId != owner ||
+            // §409: public channel me jawab/outbox
+            // kabhi nahi (turn ke beech khul gaya ho).
+            channelPublic == true
         ) {
             return true
         }
@@ -951,11 +980,27 @@ object DiscordGateway {
                 ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
             var anyFailed = false
-            for (entry in ReplyOutbox.due(context, "discord", guard, 3)) {
-                if (!gate.isCurrent(gen)) break
+            val dueEntries =
+                ReplyOutbox.due(context, "discord", guard, 3)
+            for ((idx, entry) in dueEntries.withIndex()) {
+                if (!gate.isCurrent(gen)) {
+                    // §409: bachi entry ka lease chhodo,
+                    // warna 30 minute due nahi hogi.
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
+                    break
+                }
                 if (settings.discordBotToken != token ||
                     settings.discordChannelId != channel
                 ) {
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
                     break
                 }
                 val remaining =
@@ -997,8 +1042,10 @@ object DiscordGateway {
         force: Boolean = false
     ) {
         val now = System.currentTimeMillis()
+        // §409: ghante wali yaad par public-hua
+        // channel jawab leta rehta tha — 5 minute.
         if (!force &&
-            now - channelCheckedAt < 3_600_000L
+            now - channelCheckedAt < 300_000L
         ) return
         channelCheckedAt = now
         val savedError = lastError
@@ -1014,7 +1061,7 @@ object DiscordGateway {
             // "private" yaad bhi nahi bachegi: taazi
             // jaanch fail = maloom nahi, pairing band.
             channelPublic = null
-            channelCheckedAt = now - 3_300_000L
+            channelCheckedAt = now - 240_000L
             return
         }
         channelPublic = try {
@@ -1060,7 +1107,57 @@ object DiscordGateway {
                             }
                         }
                     }
-                    !everyoneDenied || roleCanView
+                    // §409: Administrator (8) wala role
+                    // overwrites ko bypass karta hai —
+                    // aisa role ho toh channel asal me
+                    // private nahi, chahe overwrites
+                    // band dikhein. Roles na milein toh
+                    // purana overwrite-natija hi rahega
+                    // (pairing par fail-closed jaal
+                    // alag hai).
+                    var adminRole = false
+                    if (guildId.isNotBlank() &&
+                        everyoneDenied && !roleCanView
+                    ) {
+                        try {
+                            val raw = getRaw(
+                                http, token,
+                                "guilds/$guildId/roles", gen
+                            )
+                            val roles = if (raw == null) {
+                                null
+                            } else {
+                                org.json.JSONArray(raw)
+                            }
+                            if (roles != null) {
+                                for (i in 0 until
+                                    roles.length()) {
+                                    val role = roles
+                                        .optJSONObject(i)
+                                        ?: continue
+                                    if (role.optString(
+                                            "id", ""
+                                        ) == guildId
+                                    ) {
+                                        continue
+                                    }
+                                    val perms = role
+                                        .optString(
+                                            "permissions", "0"
+                                        ).toLongOrNull() ?: 0L
+                                    if (perms and 8L != 0L) {
+                                        adminRole = true
+                                        break
+                                    }
+                                }
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                        lastError = savedError
+                        lastFailKind = savedKind
+                    }
+                    !everyoneDenied || roleCanView ||
+                        adminRole
                 }
             }
         } catch (ignored: Throwable) {
@@ -1469,6 +1566,16 @@ object SlackGateway {
                 )
             }
         if (text.isBlank()) return true
+        // §409: Discord wala hi backlog jaal —
+        // 24 ghante se purana message execute nahi.
+        val stampSec = message.optString("ts", "")
+            .toDoubleOrNull() ?: 0.0
+        if (stampSec > 0.0 &&
+            System.currentTimeMillis() / 1000.0 -
+            stampSec > 86_400.0
+        ) {
+            return true
+        }
 
         val settings = AssistantApp.from(context).settings
         // Discord wala hi niyam: config badla ho toh
@@ -1654,11 +1761,27 @@ object SlackGateway {
                 ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
             var anyFailed = false
-            for (entry in ReplyOutbox.due(context, "slack", guard, 3)) {
-                if (!gate.isCurrent(gen)) break
+            val dueEntries =
+                ReplyOutbox.due(context, "slack", guard, 3)
+            for ((idx, entry) in dueEntries.withIndex()) {
+                if (!gate.isCurrent(gen)) {
+                    // §409: bachi entry ka lease chhodo,
+                    // warna 30 minute due nahi hogi.
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
+                    break
+                }
                 if (settings.slackBotToken != token ||
                     settings.slackChannelId != channel
                 ) {
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
                     break
                 }
                 val remaining =

@@ -782,7 +782,20 @@ object MuseRelayClient {
             // chale maang mil gayi, dobara na bheje. Ack
             // kho bhi jaye toh upar wali suchi dohra kaam
             // rok ti hai.
-            ack(base, token, id)
+            // §409: ack par 410 = relay par intezaar
+            // hi nahi bacha (caller kat gaya / relay
+            // restart) — kaam shuru karna cancel ke
+            // baad side-effect tha. 404 (purana relay)
+            // / network galti par purana bartav.
+            if (ack(base, token, id) == 410) {
+                synchronized(seen) {
+                    seen.remove(id)
+                    persistedSeen.remove(id)
+                }
+                persistSeen(context)
+                completed = true
+                return
+            }
             // Muse ka intezaar khatam ho chuka ho toh kaam
             // shuru hi mat karo — warna Muse ko "fail"
             // milne ke baad bhi side-effect ho jata tha aur
@@ -922,9 +935,11 @@ object MuseRelayClient {
         }
     }
 
-    /** Maang mil gayi — relay dobara na bheje. Best-effort. */
-    private fun ack(base: String, token: String, id: String) {
-        try {
+    /** Maang mil gayi — relay dobara na bheje. Best-effort.
+     *  HTTP code wapas (410 = intezaar khatam, kaam
+     *  shuru mat karo; 0 = pata nahi). */
+    private fun ack(base: String, token: String, id: String): Int {
+        return try {
             val conn = open("$base/door/ack", token)
             // Ack kaam shuru hone se pehle jata hai —
             // atka ack asal kaam ko der karta tha aur
@@ -945,6 +960,7 @@ object MuseRelayClient {
         } catch (ignored: Throwable) {
             // Purana relay ack nahi jaanta (404) ya
             // network atka — dohra-rok suchi sambhalegi.
+            0
         }
     }
 

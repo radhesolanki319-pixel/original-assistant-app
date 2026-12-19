@@ -203,6 +203,10 @@ function roomFor(auth) {
       // id yaha: agle poll par Jenna ko cancel
       // khabar jayegi, chalta kaam rukega.
       cancelled: new Map(),
+      // §409: bheji cancel khabar agle poll tak
+      // yaad: poll jawab kho jaye (socket band,
+      // naya poll nahi) toh ids wapas kataar me.
+      cancelSent: null,
       pending: 0, lastTouch: Date.now(),
       ackCapable: false, lastPollAt: 0,
       ackReplyReaders: 0,
@@ -245,7 +249,7 @@ function cleanupRoom(room) {
   pruneCancelled(room);
   if (!room.poller && room.queue.length === 0 &&
       room.waiting.size === 0 && room.pending === 0 &&
-      room.cancelled.size === 0 &&
+      room.cancelled.size === 0 && !room.cancelSent &&
       rooms.get(room.hash) === room) {
     rooms.delete(room.hash);
   }
@@ -333,6 +337,26 @@ function flushCancelled(room) {
   const ids = [...room.cancelled.keys()];
   room.cancelled.clear();
   const res = room.poller;
+  // §409: khabar fire-and-forget thi — poll jawab
+  // kho jaye toh cancel hamesha ke liye gaya aur
+  // ack wala kaam pura chal jata tha. Bheji ids
+  // agle poll tak yaad rakho: naya poll aaya matlab
+  // khabar pahunchi (handlePoll saaf karta hai);
+  // usse pehle socket band ho toh ids wapas.
+  // Client noteCancelled idempotent hai, dohra
+  // bhejna surakshit hai.
+  room.cancelSent = { ids, res };
+  res.on("close", () => {
+    if (room.cancelSent && room.cancelSent.res === res) {
+      room.cancelSent = null;
+      for (const id of ids) {
+        if (!room.cancelled.has(id)) {
+          room.cancelled.set(id, Date.now());
+        }
+      }
+      pruneCancelled(room);
+    }
+  });
   room.poller = null;
   room.pollerInstance = null;
   room.pollerIp = null;
@@ -507,6 +531,11 @@ function pump(room) {
       pump(room);
     }, ACK_MS);
   }
+  // §409: maang Jenna ko di ja chuki hai — ack
+  // aane se pehle caller kate toh bhi cancel
+  // khabar jayegi (pehle sirf acked ginta tha,
+  // ack-window me cancel kho jata tha).
+  if (waiter) waiter.delivered = true;
   sendJson(res, 200, {
     id: item.id,
     method: item.method,
@@ -667,6 +696,8 @@ async function handlePoll(req, res) {
   room.pollerInstance = instance;
   room.pollerIp = ip;
   room.lastPollAt = Date.now();
+  // Naya poll = pichli cancel khabar pahunch gayi.
+  room.cancelSent = null;
   room.pollerTimer = setTimeout(() => {
     if (room.poller === res) {
       room.poller = null;
@@ -944,7 +975,7 @@ async function handleDoor(req, res, url) {
   };
   const timer = setTimeout(() => {
     const w = room.waiting.get(id);
-    const wasAcked = !!(w && w.acked);
+    const wasAcked = !!(w && (w.acked || w.delivered));
     if (w && w.ackTimer) clearTimeout(w.ackTimer);
     if (w && w.replyTimer) clearTimeout(w.replyTimer);
     room.waiting.delete(id);
@@ -961,7 +992,7 @@ async function handleDoor(req, res, url) {
     cleanupRoom(room);
   }, WAIT_MS);
   room.waiting.set(id, {
-    res, timer, acked: false, ackTimer: null,
+    res, timer, acked: false, delivered: false, ackTimer: null,
     replyTimer: null, redeliveries: 0, ip,
   });
   room.queue.push(item);
@@ -976,7 +1007,7 @@ async function handleDoor(req, res, url) {
       // poll par jayegi (poller khada ho toh
       // turant). Bina-ack maang kataar se hati,
       // kaam shuru hi nahi hua tha.
-      if (w && w.acked) noteCancelled(room, id);
+      if (w && (w.acked || w.delivered)) noteCancelled(room, id);
       if (w && w.ackTimer) clearTimeout(w.ackTimer);
       if (w && w.replyTimer) clearTimeout(w.replyTimer);
       const i = room.queue.indexOf(item);
@@ -1305,6 +1336,8 @@ function termuxIpCount(ip, kind) {
 // bina chaabi wala bhi. Frame pura hone par hi ek
 // baar concat. Asal SSH frame 64KB tak ke hain;
 // seema 256KB.
+let globalByteTokens = 48_000_000;
+let globalByteAt = Date.now();
 function wsDecode(socket, onData, onClose) {
   // Offset wala khapat (§388): pehle har frame ke
   // baad bacha hissa copy hota tha — ek chunk me
@@ -1374,7 +1407,30 @@ function wsDecode(socket, onData, onClose) {
   // 2000 frame/s se kahin kam hai; paar = socket band.
   let frameWindowStart = Date.now();
   let frameCount = 0;
+  // §409: byte-rate seema — frame-rate cap ke
+  // baavjud max-size frame pump karke ek socket
+  // ~512MB/s tak relay CPU/egress kha sakta tha
+  // (nakli token se self-pair bhi mumkin hai).
+  // Token bucket: socket 4MB/s (burst 12MB),
+  // kul relay 24MB/s (burst 48MB) — asal SSH
+  // isse kahin kam hai. Paar = socket band.
+  let byteTokens = 12_000_000;
+  let byteAt = Date.now();
   socket.on("data", (chunk) => {
+    const nowB = Date.now();
+    byteTokens = Math.min(12_000_000,
+      byteTokens + (nowB - byteAt) * 4_000);
+    byteAt = nowB;
+    byteTokens -= chunk.length;
+    globalByteTokens = Math.min(48_000_000,
+      globalByteTokens +
+        (nowB - globalByteAt) * 24_000);
+    globalByteAt = nowB;
+    globalByteTokens -= chunk.length;
+    if (byteTokens < 0 || globalByteTokens < 0) {
+      socket.destroy();
+      return onClose && onClose();
+    }
     chunks.push(chunk); total += chunk.length;
     // Chhote tukdo ki lambi suchi bhi yaad/CPU khaati
     // hai — 4096 tukde par bacha hissa ek kar do.
@@ -1698,6 +1754,27 @@ server.on("upgrade", (req, socket, head) => {
 // caps ke upar bhi FD ki sakht hadd. Asal istemal
 // isse kahin kam hai.
 server.maxConnections = 512;
+// §409: per-IP raw socket seema (sirf direct
+// haalat me): ek IP 512 partial-header socket
+// ghuma kar poora relay band kar sakta tha —
+// per-IP cap request parse ke baad lagte the.
+// Cloudflare ke peeche socket pata CF edge ka
+// hota hai (shared), waha yeh cap asal istemal
+// rok deta, isliye TRUST_CF_IP par band hai;
+// waha CF apni seema lagata hai.
+const rawConnByIp = new Map();
+server.on("connection", (socket) => {
+  if (process.env.TRUST_CF_IP === "1") return;
+  const ip = String(socket.remoteAddress || "?");
+  const n = (rawConnByIp.get(ip) || 0) + 1;
+  if (n > 64) { socket.destroy(); return; }
+  rawConnByIp.set(ip, n);
+  socket.on("close", () => {
+    const left = (rawConnByIp.get(ip) || 1) - 1;
+    if (left <= 0) rawConnByIp.delete(ip);
+    else rawConnByIp.set(ip, left);
+  });
+});
 // Header dheere bhej kar socket latkana band: poore
 // header 10s me aayein. requestTimeout band (0) hai
 // kyunki door waiting/long-poll 280s tak latakta hai

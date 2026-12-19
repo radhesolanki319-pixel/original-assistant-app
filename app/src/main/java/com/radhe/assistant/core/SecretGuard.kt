@@ -171,18 +171,18 @@ object SecretGuard {
         s = s.replace(
             Regex(
                 "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
-                    "access[_-]?token|token|secret|password|" +
+                    "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
-                    "x-api-key|x-goog-api-key)" +
+                    "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*\")[^\"]*(\")"
             ), "$1***$2"
         )
         s = s.replace(
             Regex(
                 "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
-                    "access[_-]?token|token|secret|password|" +
+                    "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
-                    "x-api-key|x-goog-api-key)" +
+                    "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*')[^']*(')"
             ), "$1***$2"
         )
@@ -209,7 +209,7 @@ object SecretGuard {
             Regex(
                 "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|access[_-]?token|" +
                     "token|secret|password|passwd|passcode|otp|pin|" +
-                    "authorization|x-api-key|x-goog-api-key)" +
+                    "authorization|x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )
@@ -219,7 +219,7 @@ object SecretGuard {
                     "refresh[_-]?token|id[_-]?token|auth[_-]?token|secret[_-]?key|" +
                     "token|client[_-]?secret|secret|password|passwd|" +
                     "private[_-]?key|signature|sig|auth|" +
-                    "session[_-]?id|session|cookie|code|otp|pin|pwd|pass|" +
+                    "session[_-]?id|session|cookie|code|otp|pin|pwd|pass|access[_-]?key|bearer|refresh|" +
                     "sid|csrf(?:[_-]?token)?|jwt|credentials?|" +
                     "x-amz-signature|x-goog-signature|" +
                     "awsaccesskeyid|hmac)=)[^&\\s\"']+"
@@ -244,6 +244,27 @@ object SecretGuard {
             Regex(
                 "(?i)((?:password|passwd|passcode)" +
                     "[\"']?\\s*[:=]\\s*)[^\\r\\n,;}]+"
+            ), "$1***"
+        )
+        // §409: aam boli wala roop — "the api key
+        // is Ab3d...", "password is ..." pehle
+        // nikal jata tha (jaal :/= maangta tha).
+        // Mulya me ank lazmi (aam shabd "expired"
+        // aadi nahi katega); password kai-shabd
+        // kataar-ant tak.
+        s = s.replace(
+            Regex(
+                "(?i)((?:api[_ ]?key|access[_ ]?key|" +
+                    "private[_ ]?key|secret|token)" +
+                    "\\s+is\\s+)" +
+                    "(?=[^\\s]*\\d)" +
+                    "[A-Za-z0-9._~+/=-]{8,}"
+            ), "$1***"
+        )
+        s = s.replace(
+            Regex(
+                "(?i)((?:password|passwd|passcode)" +
+                    "\\s+is\\s+)[^\\r\\n,;}]{8,}"
             ), "$1***"
         )
         // Card number: Luhn-valid 13-19 ank hi katega,
