@@ -201,6 +201,14 @@ class DelegateTaskTool(
         var round = 0
         while (true) {
             round++
+            // Kul context budget (main loop wala hi
+            // jaal): purane tool shareer katkar taaza
+            // round bachega, warna context_length 400
+            // par subagent saare tool chal chukne ke
+            // baad marta tha.
+            trimToolBodiesToBudget(
+                messages, MAX_CONTEXT_CHARS
+            )
             val text = StringBuilder()
             val result = streamWithKeyPool(
                 client, snap, snap.model, messages, toolSpecs
@@ -494,6 +502,10 @@ class DelegateTaskTool(
         /** Ek round ke saare tool natijon ka kul budget
          *  (akshar) — maangon me barabar bant-ta hai. */
         const val MAX_TOOL_ROUND_CHARS = 32_000
+        /** Saare round milakar kul context budget
+         *  (akshar) — main loop ke 160k ka chhota
+         *  roop, subagent ke round bhi chhote hain. */
+        const val MAX_CONTEXT_CHARS = 96_000
         const val MAX_TASK_CHARS = 8_000
         const val MAX_RAW_CHARS = 64_000
     }
@@ -531,50 +543,54 @@ class MakePlanTool(
             return "Provider taiyaar nahi hai — yojana nahi ban sakti."
         }
         val plan = try {
-            withTimeoutOrNull(TIMEOUT_MS) {
-                val text = StringBuilder()
-                // Chhota model naam galat ho toh yojana
-                // asal model se bane, chup-chaap mare nahi.
-                streamWithKeyPool(
-                    clientFor(snap), snap, snap.auxModel,
-                    listOf(
-                        ChatMessage(
-                            role = "user",
-                            content = "Is kaam ki kadam-dar-kadam yojana " +
-                                "banao (adhiktam 10 kadam). Har kadam ek " +
-                                "line: kya hoga, kaunsa auzaar lagega " +
-                                "(file/web/browser/cron/kanban), aur " +
-                                "kahan user ki anumati lagegi. Aakhir me " +
-                                "ek line me khatra/seema. Usi bhasha me " +
-                                "likho jis me kaam likha hai.\n\nKaam: " +
-                                SecretGuard.scrub(goal)
-                        )
-                    ),
-                    emptyList(),
-                    fallbackModel = snap.model
-                ) { piece ->
-                    // Yojana antim me 6k akshar par
-                    // kat-ti hai — lamba jawab poora
-                    // memory me mat rakho.
-                    if (text.length < MAX_RAW_CHARS) {
-                        text.append(
-                            BoundedRead.takeSafe(
-                                piece,
-                                MAX_RAW_CHARS - text.length
-                            )
-                        )
-                    }
-                }
-                // Yojana me mood tag/soch/code-naam nahi
-                // jayega (MoA/subagent wala hi jaal) —
-                // pehle woh plan file aur tool natije
-                // dono me kachcha chala jata tha.
-                JennaPersona.cleanForChat(
-                    JennaPersona.stripAllMoodTags(
-                        text.toString()
+            val text = StringBuilder()
+            // Chhota model naam galat ho toh yojana
+            // asal model se bane, chup-chaap mare nahi.
+            // Per-attempt seema bhi: atki pehli
+            // chaabi poore 60s kha kar backup/dusre
+            // dimag ko mauka nahi deti thi
+            // (streamWithRouteDeadlines dekho).
+            streamWithRouteDeadlines(
+                snap, snap.auxModel,
+                listOf(
+                    ChatMessage(
+                        role = "user",
+                        content = "Is kaam ki kadam-dar-kadam yojana " +
+                            "banao (adhiktam 10 kadam). Har kadam ek " +
+                            "line: kya hoga, kaunsa auzaar lagega " +
+                            "(file/web/browser/cron/kanban), aur " +
+                            "kahan user ki anumati lagegi. Aakhir me " +
+                            "ek line me khatra/seema. Usi bhasha me " +
+                            "likho jis me kaam likha hai.\n\nKaam: " +
+                            SecretGuard.scrub(goal)
                     )
-                ).trim()
+                ),
+                emptyList(),
+                fallbackModel = snap.model,
+                totalTimeoutMs = TIMEOUT_MS,
+                clientForRoute = { clientFor(it) }
+            ) { piece ->
+                // Yojana antim me 6k akshar par
+                // kat-ti hai — lamba jawab poora
+                // memory me mat rakho.
+                if (text.length < MAX_RAW_CHARS) {
+                    text.append(
+                        BoundedRead.takeSafe(
+                            piece,
+                            MAX_RAW_CHARS - text.length
+                        )
+                    )
+                }
             }
+            // Yojana me mood tag/soch/code-naam nahi
+            // jayega (MoA/subagent wala hi jaal) —
+            // pehle woh plan file aur tool natije
+            // dono me kachcha chala jata tha.
+            JennaPersona.cleanForChat(
+                JennaPersona.stripAllMoodTags(
+                    text.toString()
+                )
+            ).trim()
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {

@@ -643,80 +643,97 @@ class ChatGptClient(
                             ?: item["encrypted_content"]
                                 .primitiveContent().orEmpty()
                     }
-                    // Dikhne wala text tukdo me aaya hi
-                    // na ho (sirf mood tag/soch aayi ho)
-                    // aur terminal message me poora jawab
-                    // ho toh wahi jawab hai — pehle sirf
-                    // bilkul khaali text par terminal
-                    // padha jata tha, isliye mood-tag ke
-                    // baad terminal me aaya asal jawab
-                    // kho kar "koi jawab nahi aaya"
-                    // ban jata tha. Dohra hissa sirf
-                    // adrishya tag ka hoga, woh saaf ho
-                    // jata hai; dikha text ho toh terminal
-                    // dobara nahi judta (dohra jawab nahi).
+                    // Terminal hamesha padho: dikha text
+                    // stream me aadha aaya ho toh terminal
+                    // ka bacha hissa jud jayega, aur mana
+                    // (refusal) sirf terminal me ho toh woh
+                    // bhi darj hoga — pehle dikha text hote
+                    // hi terminal padha hi nahi jata tha,
+                    // isliye bacha jawab aur refusal dono
+                    // kho jate the (refusal darj na ho toh
+                    // saath aayi tool maang safety par
+                    // kat ti hi nahi thi).
+                    val terminalParts = output
+                        .filter { item ->
+                            item["type"].primitiveContent() ==
+                                "message"
+                        }
+                        .flatMap { item ->
+                            (item["content"] as? JsonArray)
+                                ?.mapNotNull {
+                                    it as? JsonObject
+                                }.orEmpty()
+                        }
+                    val terminalText = terminalParts
+                        .filter { part ->
+                            part["type"].primitiveContent() ==
+                                "output_text"
+                        }
+                        .joinToString("") { part ->
+                            part["text"]
+                                .primitiveContent().orEmpty()
+                        }
+                    val terminalRefusal = terminalParts
+                        .filter { part ->
+                            part["type"].primitiveContent() ==
+                                "refusal"
+                        }
+                        .joinToString("") { part ->
+                            part["refusal"]
+                                .primitiveContent().orEmpty()
+                        }
                     if (!hasVisibleText(text)) {
-                        val terminalText = output
-                            .filter { item ->
-                                item["type"]
-                                    .primitiveContent() ==
-                                    "message"
-                            }
-                            .flatMap { item ->
-                                (item["content"] as? JsonArray)
-                                    ?.mapNotNull {
-                                        it as? JsonObject
-                                    }.orEmpty()
-                            }
-                            .filter { part ->
-                                part["type"]
-                                    .primitiveContent() ==
-                                    "output_text"
-                            }
-                            .joinToString("") { part ->
-                                part["text"]
-                                    .primitiveContent().orEmpty()
-                            }
+                        // Dikhne wala text tukdo me aaya hi
+                        // na ho (sirf mood tag/soch aayi ho)
+                        // aur terminal me poora jawab ho
+                        // toh wahi jawab hai. Jama adrishya
+                        // hissa saaf hoga, warna adhura
+                        // <think> asal jawab ko bhi soch
+                        // me nigal leta tha.
                         if (terminalText.isNotEmpty()) {
-                            // Jama hissa adrishya hi tha;
-                            // terminal jawab uski jagah
-                            // lega, warna adhura <think>
-                            // uske peeche jud kar asal
-                            // jawab ko bhi soch me nigal
-                            // leta tha.
                             text.setLength(0)
                             text.append(terminalText)
                             onDelta(terminalText)
                         }
-                        if (refusal.isEmpty()) {
-                            output
-                                .filter { item ->
-                                    item["type"]
-                                        .primitiveContent() ==
-                                        "message"
-                                }
-                                .flatMap { item ->
-                                    (item["content"]
-                                        as? JsonArray)
-                                        ?.mapNotNull {
-                                            it as? JsonObject
-                                        }.orEmpty()
-                                }
-                                .filter { part ->
-                                    part["type"]
-                                        .primitiveContent() ==
-                                        "refusal"
-                                }
-                                .forEach { part ->
-                                    refusal.append(
-                                        part["refusal"]
-                                            .primitiveContent()
-                                            .orEmpty()
-                                    )
-                                }
+                    } else if (terminalText.startsWith(
+                            text.toString()
+                        )
+                    ) {
+                        // Terminal dikhe text se aage hai:
+                        // sirf bacha hissa jodo. Bilkul
+                        // barabar ho toh suffix khaali hai,
+                        // dohra onDelta nahi jayega.
+                        val suffix = terminalText
+                            .substring(text.length)
+                        if (suffix.isNotEmpty()) {
+                            text.append(suffix)
+                            onDelta(suffix)
                         }
                     }
+                    // Terminal dikhe text se mel na khaye
+                    // toh dikha text waisa hi rahega (chat
+                    // me ja chuka hai, badla nahi ja
+                    // sakta) — par refusal phir bhi darj
+                    // hoga. Stream wala refusal terminal
+                    // ka shuru hissa ho toh bacha hissa
+                    // jud jayega; mel na khaye toh stream
+                    // wala hi rahega.
+                    if (terminalRefusal.startsWith(
+                            refusal.toString()
+                        )
+                    ) {
+                        refusal.append(
+                            terminalRefusal
+                                .substring(refusal.length)
+                        )
+                    }
                     val calls = mutableListOf<ToolCall>()
+                    // Ek stream-partial ek hi terminal
+                    // maang bharega — ek hi id do baar
+                    // aaye toh wahi partial dono ko bhar
+                    // kar dohra tool kaam nahi chalayega.
+                    val usedPartials =
+                        mutableSetOf<ToolBuilder>()
                     var namespaceBad = false
                     for (item in output) {
                         if (item["type"].primitiveContent() !=
@@ -740,13 +757,48 @@ class ChatGptClient(
                         val serverCallId = item["call_id"]
                             .primitiveContent()?.trim()
                             .orEmpty()
-                        val serverName = item["name"]
+                        var serverName = item["name"]
                             .primitiveContent()?.trim()
                             .orEmpty()
+                        // Terminal maang me naam/arguments
+                        // khaali hon toh stream ke tukdo
+                        // wala partial (item-id ya call_id
+                        // se mila) woh khaali khana bharega
+                        // — pehle aisi maang ya toh gir
+                        // jati thi ya khaali args se galat
+                        // chalti thi. Terminal me jo hai
+                        // wahi authoritative rahega.
+                        val itemId = item["id"]
+                            .primitiveContent()?.trim()
+                            .orEmpty()
+                        val partial = (partialCalls[itemId]
+                            ?: partialCalls[serverCallId]
+                            ?: partialCalls.values
+                                .firstOrNull { builder ->
+                                    serverCallId.isNotBlank() &&
+                                        builder.callId ==
+                                        serverCallId
+                                })
+                            ?.takeIf { it !in usedPartials }
+                        if (partial != null) {
+                            usedPartials.add(partial)
+                        }
+                        if (serverName.isBlank() &&
+                            partial != null
+                        ) {
+                            serverName = partial.name.trim()
+                        }
                         if (serverName.isBlank()) continue
-                        val rawArgs = argumentsText(
+                        var rawArgs = argumentsText(
                             item["arguments"]
                         )
+                        if (rawArgs.isNullOrBlank() &&
+                            partial != null &&
+                            partial.arguments.isNotBlank()
+                        ) {
+                            rawArgs =
+                                partial.arguments.toString()
+                        }
                         val valid = rawArgs != null &&
                             validToolArgs(
                                 rawArgs.ifBlank { "{}" }

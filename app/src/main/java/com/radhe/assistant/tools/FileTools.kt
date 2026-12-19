@@ -3,6 +3,7 @@ package com.radhe.assistant.tools
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
@@ -37,7 +38,28 @@ class Workspace(private val context: Context) {
     }
 
     /** Raasta workspace ke andar band karke do; bahar jaye toh null. */
-    fun resolve(path: String): File? {
+    fun resolve(path: String): File? =
+        resolveChecked(path, allowExports = false)
+
+    /**
+     * exports ke liye andar ka checked darwaza — sirf
+     * session_export/session_import ke liye, dono par
+     * anumati lazmi hai aur dabbe me asal raasta dikhta
+     * hai. Baaki har auzaar resolve() se aata hai, jahan
+     * exports backups ki tarah band hai: usme poori
+     * baatcheet ki copy (chat export +
+     * sessions_full_backup.json) hoti hai, woh cron/MCP
+     * padhai-khoj se bahar nahi jayegi. backups is
+     * darwaze par bhi band hai.
+     */
+    internal fun resolveForSessionTransfer(
+        path: String
+    ): File? = resolveChecked(path, allowExports = true)
+
+    private fun resolveChecked(
+        path: String,
+        allowExports: Boolean
+    ): File? {
         // Root link = bandish ka aadhar hi bahar hai.
         if (StoreGuard.isSymlink(root)) return null
         val clean = path.trim().trimStart('/')
@@ -52,15 +74,23 @@ class Workspace(private val context: Context) {
             } else if (target.path != base.path &&
                 target.relativeTo(base).path
                     .split(File.separator)
-                    .any { it.equals("backups", ignoreCase = true) }
+                    .any {
+                        it.equals("backups", ignoreCase = true) ||
+                            (!allowExports &&
+                                it.equals(
+                                    "exports", ignoreCase = true
+                                ))
+                    }
             ) {
-                // backups hissa kisi bhi gehraai par band:
-                // usme poora backup (yaad/chat samet) hota
-                // hai — padhai/suchi/khoj/likhai/mitana
-                // seedha ya link ghum kar wahan nahi
-                // jayega. Backup auzaar apna checked-
-                // BackupDir darwaza istemal karte hain,
-                // is raaste se nahi aate. Canonical hisse
+                // backups/exports hissa kisi bhi gehraai
+                // par band: dono me poori baatcheet/yaad
+                // ki copy hoti hai — padhai/suchi/khoj/
+                // likhai/mitana seedha ya link ghum kar
+                // wahan nahi jayega. Backup auzaar apna
+                // checked-BackupDir darwaza istemal karte
+                // hain aur session_export/import
+                // resolveForSessionTransfer wala, is
+                // raaste se nahi aate. Canonical hisse
                 // jaanche hain, isliye alias link bhi
                 // pakda jata hai.
                 null
@@ -87,10 +117,25 @@ class Workspace(private val context: Context) {
      * hua tha, write/patch/rollback/export par bacha
      * tha). Asal file alag ho toh saaf line judti hai.
      */
-    fun approvalTargetNote(path: String): String {
+    fun approvalTargetNote(path: String): String =
+        approvalTargetNoteChecked(path, allowExports = false)
+
+    /** session_export ke dabbe ke liye wahi note,
+     *  exports darwaze se — warna exports ke andar
+     *  ghuma raasta dabbe me dikhta hi nahi tha. */
+    internal fun approvalTargetNoteForSessionTransfer(
+        path: String
+    ): String =
+        approvalTargetNoteChecked(path, allowExports = true)
+
+    private fun approvalTargetNoteChecked(
+        path: String,
+        allowExports: Boolean
+    ): String {
         val clean = path.trim().trimStart('/')
         if (clean.isEmpty()) return ""
-        val target = resolve(path) ?: return ""
+        val target = resolveChecked(path, allowExports)
+            ?: return ""
         val rel = relative(target)
         return if (rel != clean) {
             "\nAsal file: " + rel.take(300) +
@@ -106,6 +151,13 @@ class Workspace(private val context: Context) {
      *  workspace ke bahar thi. */
     fun pinnedTarget(path: String): String =
         resolve(path)?.path ?: ""
+
+    /** session_export ka pin exports darwaze se —
+     *  warna exports wala raasta pin hi nahi hota tha
+     *  aur haan ke beech ghuma link pakda nahi jata. */
+    internal fun pinnedTargetForSessionTransfer(
+        path: String
+    ): String = resolveForSessionTransfer(path)?.path ?: ""
 }
 
 /**
@@ -171,6 +223,18 @@ internal fun pinnedFileChanged(
 ): Boolean {
     val token = prepared.token ?: return false
     return workspace.pinnedTarget(path) != token
+}
+
+/** Wahi jaanch session_export ke liye, exports
+ *  darwaze wale pin se milaan karke. */
+internal fun pinnedFileChangedForSessionTransfer(
+    workspace: Workspace,
+    path: String,
+    prepared: PreparedApproval
+): Boolean {
+    val token = prepared.token ?: return false
+    return workspace.pinnedTargetForSessionTransfer(path) !=
+        token
 }
 
 internal const val PINNED_FILE_CHANGED_MSG =
@@ -280,15 +344,17 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
         } catch (error: Throwable) {
             return@withContext "Suchi nahi mili: " + PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }
         }
-        // backups hissa suchi me bhi nahi (resolve wala
-        // hi niyam): naam ka hissa ya link ghum kar asal
-        // raasta backups me jaye, dono chhupe rahenge.
+        // backups/exports hissa suchi me bhi nahi
+        // (resolve wala hi niyam): naam ka hissa ya link
+        // ghum kar asal raasta wahan jaye, dono chhupe
+        // rahenge.
         val visible = entries.filter { entry ->
             try {
                 val rel = entry.canonicalFile
                     .relativeTo(workspace.root.canonicalFile).path
                 rel.split(File.separator).none {
-                    it.equals("backups", ignoreCase = true)
+                    it.equals("backups", ignoreCase = true) ||
+                        it.equals("exports", ignoreCase = true)
                 }
             } catch (ignored: Throwable) {
                 false
@@ -298,7 +364,7 @@ class ListFilesTool(private val workspace: Workspace) : Tool {
             return@withContext if (entries.isEmpty()) {
                 "Folder khaali hai: ${PromptFence.strip(path.ifBlank { "." })}"
             } else {
-                "Folder me sirf band hissa (backups) hai, " +
+                "Folder me sirf band hissa (backups/exports) hai, " +
                     "woh suchi me nahi dikhta: " +
                     PromptFence.strip(path.ifBlank { "." })
             }
@@ -382,7 +448,15 @@ class ReadFileTool(private val workspace: Workspace) : Tool {
         try {
             // Seema padhte samay: 40k akshar ke liye 256 KB
             // kaafi hai (sabse bhaari akshar 4 byte).
-            val text = BoundedRead.fileText(file, 262_144)
+            // Naam masoom ho par andar key likhi ho toh
+            // woh natije me nahi jayegi (skill_read wala
+            // hi niyam) — MCP/cron jawab bhi yahi se
+            // jata hai. Kataav se pehle poora saaf karo,
+            // warna seema par kata rahasya aadha bach
+            // jata tha. Aam text waisa ka waisa rehta hai.
+            val text = SecretGuard.scrub(
+                BoundedRead.fileText(file, 262_144)
+            )
             if (text.length > MAX_READ_CHARS) {
                 text.take(MAX_READ_CHARS) +
                     "\n... [file lambi hai, pehle $MAX_READ_CHARS akshar dikhaye]"
@@ -643,10 +717,16 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
                 parent.canonicalFile
                     .relativeTo(workspace.root.canonicalFile).path
                     .split(File.separator)
-                    .any { it.equals("backups", ignoreCase = true) }
+                    .any {
+                        it.equals("backups", ignoreCase = true) ||
+                            it.equals(
+                                "exports", ignoreCase = true
+                            )
+                    }
             ) {
-                // backups ke andar ka link bhi resolve
-                // wala hi band hissa hai — mitana mana.
+                // backups/exports ke andar ka link bhi
+                // resolve wala hi band hissa hai —
+                // mitana mana.
                 null
             } else if (java.nio.file.Files.isSymbolicLink(
                     raw.toPath()

@@ -99,6 +99,15 @@ object SmartMemoryBackup {
     // chup-chaap chhod deti thi.
     private const val MAX_CHAT_RESTORE_BYTES =
         128L * 1024L * 1024L
+    // Restore anumati dabbe me chalne-wala hissa
+    // (samay-kaam ke poore prompt, MCP pate, plugin/
+    // skill naam, khaas settings) POORA dikhega —
+    // kataav matlab andhi haan. Par dabbe ka text
+    // hadd se bada ho toh phone atak sakta hai:
+    // isse zyada par describe khaali dega aur
+    // restore anumati se pehle hi rukega.
+    private const val MAX_DESCRIBE_DETAIL_CHARS =
+        1_000_000
     // Ek-pal tasveer RAM me rehti hai — isse badi ho
     // toh tasveer chhod kar har hissa apne taale me
     // seedha zip me jata hai (hissa-sangat, par hisso
@@ -958,6 +967,26 @@ object SmartMemoryBackup {
                             var tail = ""
                             var total = 0L
                             var bad = false
+                            // Chat entry ki seema restore
+                            // wali (128MB): pehle 64MB
+                            // se badi asal chat "kharab"
+                            // gin kar zip se hat jati
+                            // thi, phir chat-bina zip
+                            // Drive par poori copy
+                            // kuchal deti thi. Scan
+                            // tukdo me hai, RAM nahi
+                            // badhti.
+                            val scanCap = if (
+                                norm == "workspace/exports/" +
+                                    "sessions_full_backup" +
+                                    ".json" ||
+                                norm ==
+                                "CHAT_TIMELINE_READABLE.txt"
+                            ) {
+                                MAX_CHAT_RESTORE_BYTES
+                            } else {
+                                64L * 1024 * 1024
+                            }
                             while (true) {
                                 val read = zip.read(scanBuf)
                                 if (read <= 0) break
@@ -970,9 +999,7 @@ object SmartMemoryBackup {
                                         "backup bahut bada hai"
                                     )
                                 }
-                                if (total >
-                                    64L * 1024 * 1024
-                                ) {
+                                if (total > scanCap) {
                                     bad = true
                                     break
                                 }
@@ -1131,7 +1158,10 @@ object SmartMemoryBackup {
             // woh Drive build ki khabar hai, enrich
             // use badal kar manual/auto sync ke
             // status me galat "adhura" ghusa deta
-            // tha. Kataav EnrichResult me jata hai.
+            // tha. Kataav EnrichResult me jata hai
+            // aur Drive upload rokne ke liye
+            // syncBackupIfReady ko alag wajah se
+            // milta hai (neeche).
             // Chat padhai giri ho (par zip me purani
             // chat pehle se hai) toh giri hui chat ke
             // hisse kahin nahi judenge aur chats
@@ -1149,10 +1179,26 @@ object SmartMemoryBackup {
             // se hati rahasya-wali yaad yahi se wapas
             // ghus jati thi. Mile toh entry chhodo,
             // ginati me dikhao, baaki backup jaye.
+            // Chat ki seema restore wali (128MB):
+            // pehle 64MB se badi chat yaha chup-chaap
+            // gir jati thi aur chat-bina zip Drive
+            // par poori copy kuchal deti thi. Chat
+            // phir bhi gire toh chatDropped sach
+            // bolega aur Drive upload rukega.
+            var chatDropped = false
             val wantedClean = wanted.filter { (name, bytes) ->
                 val text = String(bytes, Charsets.ISO_8859_1)
                 val noNul = text.replace("\u0000", "")
-                val bad = bytes.size > 64 * 1024 * 1024 ||
+                val sizeCap = if (
+                    name == "workspace/exports/" +
+                        "sessions_full_backup.json" ||
+                    name == "CHAT_TIMELINE_READABLE.txt"
+                ) {
+                    MAX_CHAT_RESTORE_BYTES
+                } else {
+                    64L * 1024 * 1024
+                }
+                val bad = bytes.size > sizeCap ||
                     SecretGuard.scrub(text) != text ||
                     (noNul.length != text.length &&
                         SecretGuard.scrub(noNul) != noNul)
@@ -1167,6 +1213,11 @@ object SmartMemoryBackup {
                         // ginati me (§376) — pehle
                         // khabar se chup-chaap gayab.
                         settingsSkipped = true
+                    }
+                    if (name == "workspace/exports/" +
+                        "sessions_full_backup.json"
+                    ) {
+                        chatDropped = true
                     }
                 }
                 !bad
@@ -1333,6 +1384,57 @@ object SmartMemoryBackup {
                     )
                 }
             }
+            // Adhuri zip Drive nahi jayegi: kata/
+            // giri/ghayab chat, chhuti yaad/
+            // settings, ya scan se hati asal file
+            // (jo taazi se badli na ho) — aisi zip
+            // poori cloud copy kuchal deti thi aur
+            // pehle sirf aadhe-aakar wala jaal tha.
+            // Local/Downloads mirror phir bhi hoga
+            // (upar ho chuka), sirf Drive rukega;
+            // Backup Now ki haan se chadh sakti hai.
+            val chatRel = "workspace/exports/" +
+                "sessions_full_backup.json"
+            val chatInZip = chatRel in existing ||
+                chatRel in missing
+            val incompleteReasons = mutableListOf<String>()
+            if (chat.truncated) {
+                incompleteReasons.add(
+                    "chat ka kuch hissa seema ki " +
+                        "wajah se backup me nahi aaya"
+                )
+            }
+            if (chat.failed) {
+                incompleteReasons.add(
+                    "chat padhi nahi gayi"
+                )
+            }
+            if (chatDropped || !chatInZip) {
+                incompleteReasons.add(
+                    "chat backup me nahi judi"
+                )
+            }
+            if (skippedMemory > 0) {
+                incompleteReasons.add(
+                    "yaad ka kuch hissa nahi juda"
+                )
+            }
+            if (settingsSkipped) {
+                incompleteReasons.add(
+                    "settings nahi judi"
+                )
+            }
+            if (badContent.any {
+                    it != "CHAT_TIMELINE_READABLE.txt" &&
+                        isAllowedTopItem(it) &&
+                        it !in missing
+                }
+            ) {
+                incompleteReasons.add(
+                    "kuch filein kharab/rahasya ki " +
+                        "wajah se hati"
+                )
+            }
             // Drive juda ho toh wahi zip wahan bhi
             // chadhe (account/message/restore-check
             // wali shartein DriveSyncManager dekhta
@@ -1340,7 +1442,10 @@ object SmartMemoryBackup {
             // phenk diya jata tha.
             val driveNote = when (
                 DriveSyncManager.syncBackupIfReady(
-                    context, zipFile, chat.messageCount
+                    context, zipFile, chat.messageCount,
+                    incompleteReasons
+                        .joinToString("; ")
+                        .ifBlank { null }
                 )
             ) {
                 DriveSyncManager.SyncOutcome.UPLOADED ->
@@ -1366,12 +1471,7 @@ object SmartMemoryBackup {
                 // hamesha true tha — scan se kati ya
                 // giri chat par bhi "chat judi hai"
                 // jhooth bolta tha.
-                "workspace/exports/" +
-                    "sessions_full_backup.json" in
-                    existing ||
-                    "workspace/exports/" +
-                    "sessions_full_backup.json" in
-                    missing,
+                chatInZip,
                 "settings_safe.json" in existing ||
                     "settings_safe.json" in missing,
                 // Kataav tabhi khabar jab kata hua
@@ -2785,8 +2885,18 @@ object SmartMemoryBackup {
                                 )
                             }
                             rel == "cron/jobs.json" -> {
+                                // Seema restore-legal sabse
+                                // badi suchi (200 kaam x
+                                // 4000 akshar prompt) se
+                                // upar: pehle 256KB par
+                                // asal badi suchi describe
+                                // me gir kar restore ruk
+                                // jata tha. Isse badi file
+                                // dabbe me poori dikh hi
+                                // nahi sakti — khaali,
+                                // restore rukega.
                                 val bytes = readZipEntryBytes(
-                                    zip, 262_144L
+                                    zip, 1_048_576L
                                 ) ?: return ""
                                 cronText = if (false) {
                                     ""
@@ -2800,8 +2910,15 @@ object SmartMemoryBackup {
                                 }
                             }
                             rel == "mcp/servers.json" -> {
+                                // MCP naam par restore
+                                // seema nahi hai, isliye
+                                // dabbe wali padhai bhi
+                                // badi rakhi; isse badi
+                                // file poori dikh nahi
+                                // sakti — khaali, restore
+                                // rukega.
                                 val bytes = readZipEntryBytes(
-                                    zip, 262_144L
+                                    zip, 1_048_576L
                                 ) ?: return ""
                                 mcpText = if (false) {
                                     ""
@@ -2820,11 +2937,14 @@ object SmartMemoryBackup {
                             parts.size >= 3 &&
                                 parts[0] == "plugins" &&
                                 parts[2] == "plugin.json" ->
-                                plugins.add(parts[1].take(60))
+                                // Naam poora: kata naam
+                                // asal plugin chhupa
+                                // sakta tha.
+                                plugins.add(parts[1])
                             parts.size >= 3 &&
                                 parts[0] == "skills" &&
                                 parts[2] == "SKILL.md" ->
-                                skills.add(parts[1].take(60))
+                                skills.add(parts[1])
                             else -> {
                                 // Na padhi entry ginati
                                 // se khaali (§386).
@@ -2890,10 +3010,12 @@ object SmartMemoryBackup {
                 )
             }
             if (plugins.isNotEmpty()) {
+                // Saare naam poore: pehle sirf 5
+                // dikhte the, baaki plugin bina
+                // dekhe lag jate the.
                 lines.add(
                     "Plugin: ${plugins.size} (" +
-                        plugins.take(5).joinToString(", ") +
-                        (if (plugins.size > 5) ", …" else "") +
+                        plugins.joinToString(", ") +
                         ") — inke auzaar bahar data bhej " +
                         "sakte hain."
                 )
@@ -2907,8 +3029,7 @@ object SmartMemoryBackup {
             if (skills.isNotEmpty()) {
                 lines.add(
                     "Skills: ${skills.size} (" +
-                        skills.take(5).joinToString(", ") +
-                        (if (skills.size > 5) ", …" else "") +
+                        skills.joinToString(", ") +
                         ") — yeh agent ka vyavhaar " +
                         "badalti hain."
                 )
@@ -2925,7 +3046,19 @@ object SmartMemoryBackup {
                     lines.add(described)
                 }
             }
-            lines.joinToString("\n\n")
+            val detail = lines.joinToString("\n\n")
+            // Dabbe me poora na samaaye toh kata
+            // dikha kar haan lene se achha restore
+            // yahi rok do — khaali matlab bulane
+            // wala anumati se pehle rukega, phone
+            // ka data achhuta rahega.
+            if (detail.length >
+                MAX_DESCRIBE_DETAIL_CHARS
+            ) {
+                ""
+            } else {
+                detail
+            }
         } catch (ignored: Throwable) {
             ""
         }
@@ -2934,10 +3067,19 @@ object SmartMemoryBackup {
     private fun describeCronJobs(text: String): String =
         try {
             val array = JSONArray(text)
-            val jobs = (0 until minOf(array.length(), 50))
-                .mapNotNull { i ->
+            // Saare kaam, poora prompt: pehle 50
+            // kaam aur har prompt ke 400 akshar hi
+            // dikhte the, jabki restore 200 kaam x
+            // 4000 akshar tak laga deta hai — kata
+            // hissa bina dekhe chal padta tha.
+            // Kul text hadd se bada ho toh upar
+            // wala describe khaali dekar restore
+            // rokega.
+            val jobs = (0 until array.length())
+                .map { i ->
                     val job = array.optJSONObject(i)
-                        ?: return@mapNotNull null
+                        ?: return@map "- (kharab entry — " +
+                            "restore rukega)"
                     val title = job.optString("title").trim()
                     val prompt = job.optString("prompt").trim()
                     val state = if (
@@ -2947,16 +3089,17 @@ object SmartMemoryBackup {
                     } else {
                         "band"
                     }
+                    val interval =
+                        job.optLong("intervalMinutes", 0L)
                     "- " + title.ifBlank { "(bina naam)" } +
                         " [$state]" +
+                        if (interval > 0L) {
+                            " (har $interval minute)"
+                        } else {
+                            ""
+                        } +
                         if (prompt.isNotBlank()) {
-                            "\n  kaam: " + prompt.take(400) +
-                                if (prompt.length > 400) {
-                                    "… (kul ${prompt.length} " +
-                                        "akshar)"
-                                } else {
-                                    ""
-                                }
+                            "\n  kaam: " + prompt
                         } else {
                             ""
                         }
@@ -2966,13 +3109,7 @@ object SmartMemoryBackup {
             } else {
                 "Samay wale kaam: ${array.length()} — " +
                     "chalu wale khud samay par chalenge:\n" +
-                    jobs.joinToString("\n") +
-                    if (array.length() > jobs.size) {
-                        "\n- …aur ${array.length() - jobs.size} " +
-                            "(upar wale hi dikhaye hain)"
-                    } else {
-                        ""
-                    }
+                    jobs.joinToString("\n")
             }
         } catch (ignored: Throwable) {
             "(samay wale kaam padh nahi paye)"
@@ -2981,18 +3118,25 @@ object SmartMemoryBackup {
     private fun describeMcpServers(text: String): String =
         try {
             val array = JSONArray(text)
-            val servers = (0 until minOf(array.length(), 50))
-                .mapNotNull { i ->
+            // Saare server, poora naam+pata: pehle
+            // sirf 5 dikhte the aur har kataar 160
+            // akshar par kat jati thi, jabki
+            // restore 8 server (pata 500 akshar
+            // tak) laga deta hai — chhupa server
+            // bina dekhe token pa sakta tha.
+            val servers = (0 until array.length())
+                .map { i ->
                     val server = array.optJSONObject(i)
-                        ?: return@mapNotNull null
+                        ?: return@map "- (kharab entry — " +
+                            "restore rukega)"
                     val name = server.optString("name").trim()
                     val url = server.optString("url").trim()
-                    "- " + (name.ifBlank { "(bina naam)" } +
+                    "- " + name.ifBlank { "(bina naam)" } +
                         if (url.isNotBlank()) {
                             " — $url"
                         } else {
                             ""
-                        }).take(160)
+                        }
                 }
             if (servers.isEmpty()) {
                 ""
@@ -3001,12 +3145,7 @@ object SmartMemoryBackup {
                     "auzaar agent ko milenge, aur usi " +
                     "naam ka rakha token ab upar wale " +
                     "pate par jayega:\n" +
-                    servers.take(5).joinToString("\n") +
-                    if (servers.size > 5) {
-                        "\n- …aur ${servers.size - 5}"
-                    } else {
-                        ""
-                    }
+                    servers.joinToString("\n")
             }
         } catch (ignored: Throwable) {
             "(MCP suchi padh nahi payi)"
@@ -3049,16 +3188,15 @@ object SmartMemoryBackup {
                 if (!isSafePrefValue(key, value)) continue
                 when {
                     key in labels -> {
-                        val shown = value.toString()
+                        // Value poori: persona 2000
+                        // aur provider pata 2048
+                        // akshar tak lagta hai, pehle
+                        // 400 hi dikhta tha — kata
+                        // hissa bina dekhe lag jata
+                        // tha.
                         lines.add(
                             "- " + labels[key] + ": " +
-                                shown.take(400) +
-                                if (shown.length > 400) {
-                                    "… (kul ${shown.length} " +
-                                        "akshar)"
-                                } else {
-                                    ""
-                                }
+                                value.toString()
                         )
                     }
                     key == "wake_word_enabled" ->
@@ -3092,8 +3230,9 @@ object SmartMemoryBackup {
                     key.startsWith("power_on_") ->
                         lines.add(
                             "- Power switch " +
-                                key.removePrefix("power_on_")
-                                    .take(60) + ": " +
+                                key.removePrefix(
+                                    "power_on_"
+                                ) + ": " +
                                 if (value == true) {
                                     "chalu"
                                 } else {

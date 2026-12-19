@@ -109,6 +109,24 @@ private const val MAX_VISITED = 20_000
 // seema — laakhon chhoti entry wala zip bhi CPU nahi khayega.
 private const val MAX_SEEN_ENTRIES = 10_000
 
+// Anumati dabbe ke liye cron/MCP file padhne ki seema:
+// restore-legal sabse badi cron suchi (200 kaam x 4000
+// akshar prompt) isse andar hai. Isse badi file dabbe
+// me poori dikh hi nahi sakti — restore anumati se
+// pehle rukega, kata dikha kar haan nahi hogi.
+private const val PEEK_ENTRY_MAX_BYTES = 1_048_576
+
+// Dabbe ka kul text isse bada ho toh bhi restore
+// rukega: chalne-wala hissa kata dikhana andhi haan
+// hai, aur hadd-bada text dabbe ko atka sakta hai.
+private const val MAX_PEEK_DETAIL_CHARS = 1_000_000
+
+// restorePeek ka nishan: andar ka chalne-wala hissa
+// dabbe me poora dikh nahi sakta.
+private const val PEEK_TOO_BIG = "\u0000PEEK_TOO_BIG"
+private val PEEK_TOO_BIG_LIST: List<String> =
+    listOf(PEEK_TOO_BIG)
+
 // internal: read_file/search_files bhi yahi naam-jaal
 // istemal karte hain (backup exclusion wala hi niyam).
 internal fun secretLike(name: String): Boolean {
@@ -1965,11 +1983,19 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     "sakti hai)."
             else -> ""
         }
-        return if (detail.isBlank()) {
-            head + "\n\nAndar kya hai, woh padh nahi paya — " +
-                "sirf apna banaya backup hi wapas lao." + gateNote
-        } else {
-            head + "\n\n" + detail + gateNote
+        return when {
+            detail == PEEK_TOO_BIG ->
+                head + "\n\nAndar ka chalne-wala hissa " +
+                    "(samay-kaam/MCP/plugin) itna bada " +
+                    "hai ki dabbe me poora dikh hi " +
+                    "nahi sakta — restore roka gaya, " +
+                    "phone ka data achhuta hai." +
+                    gateNote
+            detail.isBlank() ->
+                head + "\n\nAndar kya hai, woh padh nahi paya — " +
+                    "sirf apna banaya backup hi wapas lao." +
+                    gateNote
+            else -> head + "\n\n" + detail + gateNote
         }
     }
 
@@ -2001,6 +2027,31 @@ class BackupRestoreTool(private val context: Context) : Tool {
         val before = restoreStamp(name)
         val detail = approvalSummary(argsJson)
         val after = restoreStamp(name)
+        // Chalne-wala hissa dabbe me poora na
+        // dikhe toh dabba khule hi nahi: kata
+        // dikha kar haan lena andhi anumati hai,
+        // chhupa samay-kaam/MCP/plugin bina dekhe
+        // lag jata. Kuch badla nahi hai. (Summary
+        // nishan ko shabdon me badal deta hai,
+        // isliye peek yaha alag se jaancha.)
+        val peek = try {
+            restorePeek(name)
+        } catch (ignored: Throwable) {
+            ""
+        }
+        if (peek == PEEK_TOO_BIG ||
+            peek.length > MAX_PEEK_DETAIL_CHARS
+        ) {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Restore nahi hua: backup " +
+                    "ke andar ka chalne-wala hissa " +
+                    "(samay-kaam/MCP/plugin) itna " +
+                    "bada hai ki anumati dabbe me " +
+                    "poora dikh hi nahi sakta. " +
+                    "Phone ka data achhuta hai."
+            )
+        } else {
         PreparedApproval(
             dialogDetail = detail,
             token = if (before.isNotEmpty() && before == after) {
@@ -2009,6 +2060,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 ""
             }
         )
+        }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
@@ -2116,16 +2168,30 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 when {
                     parts.size >= 3 && parts[0] == "plugins" &&
                         parts[2] == "plugin.json" ->
-                        plugins.add(parts[1].take(60))
+                        // Naam poora: kata naam asal
+                        // plugin chhupa sakta tha.
+                        plugins.add(parts[1])
                     parts.size >= 3 && parts[0] == "skills" &&
                         parts[2] == "SKILL.md" ->
-                        skills.add(parts[1].take(60))
+                        skills.add(parts[1])
                     clean == "cron/jobs.json" ->
                         cronJobs = peekCronJobs(zip, entry)
                     clean == "mcp/servers.json" ->
                         mcpServers = peekMcpServers(zip, entry)
                 }
             }
+        }
+        // Cron/MCP file dabbe wali seema se badi:
+        // andar kya chalega woh poora dikh hi
+        // nahi sakta — nishan do, bulane wala
+        // restore anumati se pehle rokega.
+        // (Pehle "(padh nahi paye)" dikha kar
+        // haan mil jati thi aur asal suchi
+        // bina dekhe lag jati thi.)
+        if (cronJobs === PEEK_TOO_BIG_LIST ||
+            mcpServers === PEEK_TOO_BIG_LIST
+        ) {
+            return PEEK_TOO_BIG
         }
         val lines = mutableListOf<String>()
         cronJobs?.let { jobs ->
@@ -2139,31 +2205,27 @@ class BackupRestoreTool(private val context: Context) : Tool {
         }
         mcpServers?.let { servers ->
             if (servers.isNotEmpty()) {
+                // Saare server poore: pehle sirf 5
+                // dikhte the, baaki bina dekhe lag
+                // jate the.
                 lines.add(
                     "MCP server: ${servers.size} — inke auzaar " +
                         "agent ko milenge:\n" +
-                        servers.take(5).joinToString("\n") { "- $it" } +
-                        if (servers.size > 5) {
-                            "\n- …aur ${servers.size - 5}"
-                        } else {
-                            ""
-                        }
+                        servers.joinToString("\n") { "- $it" }
                 )
             }
         }
         if (plugins.isNotEmpty()) {
             lines.add(
-                "Plugin: ${plugins.size} (${plugins.take(5)
-                    .joinToString(", ")}" +
-                    if (plugins.size > 5) ", …" else "" +
+                "Plugin: ${plugins.size} (" +
+                    plugins.joinToString(", ") +
                     ") — inke auzaar bahar data bhej sakte hain."
             )
         }
         if (skills.isNotEmpty()) {
             lines.add(
-                "Skills: ${skills.size} (${skills.take(5)
-                    .joinToString(", ")}" +
-                    if (skills.size > 5) ", …" else "" +
+                "Skills: ${skills.size} (" +
+                    skills.joinToString(", ") +
                     ") — yeh agent ka vyavhaar badalti hain."
             )
         }
@@ -2193,21 +2255,39 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     "sakte hain."
             )
         }
-        return if (lines.isEmpty()) {
-            "Andar samay-kaam/plugin/MCP/skill nahi hai — " +
-                "sirf yaad/workspace jaisa data hai."
+        if (lines.isEmpty()) {
+            return "Andar samay-kaam/plugin/MCP/skill " +
+                "nahi hai — sirf yaad/workspace jaisa " +
+                "data hai."
+        }
+        val detail = lines.joinToString("\n\n")
+        // Dabbe me poora na samaaye toh nishan:
+        // kata dikha kar haan nahi hogi.
+        return if (detail.length >
+            MAX_PEEK_DETAIL_CHARS
+        ) {
+            PEEK_TOO_BIG
         } else {
-            lines.joinToString("\n\n")
+            detail
         }
     }
 
+    /** Entry ka text, seema se bada ho toh null —
+     *  kata text parse fail karke "(padh nahi
+     *  paye)" ban jata tha aur asal suchi bina
+     *  dekhe lag jati thi. */
     private fun peekEntryText(
         zip: java.util.zip.ZipFile,
         entry: java.util.zip.ZipEntry
-    ): String {
-        if (entry.size > 262_144L) return ""
+    ): String? {
+        if (entry.size > PEEK_ENTRY_MAX_BYTES) {
+            return null
+        }
         return zip.getInputStream(entry).use { input ->
-            val buffer = ByteArray(262_144)
+            // Ek byte zyada ki jagah: aakar jhooth
+            // bole (size -1/galat) toh bhi kataav
+            // pakda jayega.
+            val buffer = ByteArray(PEEK_ENTRY_MAX_BYTES + 1)
             var total = 0
             while (total < buffer.size) {
                 val read = input.read(
@@ -2216,60 +2296,84 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 if (read < 0) break
                 total += read
             }
-            String(buffer, 0, total, Charsets.UTF_8)
+            if (total > PEEK_ENTRY_MAX_BYTES) {
+                null
+            } else {
+                String(buffer, 0, total, Charsets.UTF_8)
+            }
         }
     }
 
     private fun peekCronJobs(
         zip: java.util.zip.ZipFile,
         entry: java.util.zip.ZipEntry
-    ): List<String> = try {
-        val array = org.json.JSONArray(peekEntryText(zip, entry))
-        (0 until minOf(array.length(), 50)).mapNotNull { i ->
-            val job = array.optJSONObject(i) ?: return@mapNotNull null
-            val title = job.optString("title").trim()
-            val prompt = job.optString("prompt").trim()
-            val state = if (job.optBoolean("enabled", true)) {
-                "chalu"
-            } else {
-                "band"
-            }
-            // Sirf title dikhana andhi anumati thi: chalu
-            // kaam ka asal prompt dabbe me lazmi hai
-            // (cron_create wala hi niyam), warna restore
-            // ke turant baad bina dekha prompt chal padta.
-            (title.ifBlank { "(bina naam)" } + " [$state]" +
-                if (prompt.isNotBlank()) {
-                    "\n  kaam: " + prompt.take(400) +
-                        if (prompt.length > 400) {
-                            "… (kul ${prompt.length} akshar)"
-                        } else {
-                            ""
-                        }
+    ): List<String> {
+        val text = peekEntryText(zip, entry)
+            ?: return PEEK_TOO_BIG_LIST
+        return try {
+            val array = org.json.JSONArray(text)
+            // Saare kaam, poora prompt: pehle 50 kaam
+            // aur har prompt ke 400 akshar hi dikhte
+            // the, jabki restore 200 kaam x 4000
+            // akshar tak laga deta hai.
+            (0 until array.length()).map { i ->
+                val job = array.optJSONObject(i)
+                    ?: return@map "(kharab entry — " +
+                        "restore rukega)"
+                val title = job.optString("title").trim()
+                val prompt = job.optString("prompt").trim()
+                val state = if (job.optBoolean("enabled", true)) {
+                    "chalu"
                 } else {
-                    ""
-                })
+                    "band"
+                }
+                val interval =
+                    job.optLong("intervalMinutes", 0L)
+                // Sirf title dikhana andhi anumati thi: chalu
+                // kaam ka asal prompt dabbe me lazmi hai
+                // (cron_create wala hi niyam), warna restore
+                // ke turant baad bina dekha prompt chal padta.
+                (title.ifBlank { "(bina naam)" } + " [$state]" +
+                    if (interval > 0L) {
+                        " (har $interval minute)"
+                    } else {
+                        ""
+                    } +
+                    if (prompt.isNotBlank()) {
+                        "\n  kaam: " + prompt
+                    } else {
+                        ""
+                    })
+            }
+        } catch (ignored: Throwable) {
+            listOf("(samay wale kaam padh nahi paye)")
         }
-    } catch (ignored: Throwable) {
-        listOf("(samay wale kaam padh nahi paye)")
     }
 
     private fun peekMcpServers(
         zip: java.util.zip.ZipFile,
         entry: java.util.zip.ZipEntry
-    ): List<String> = try {
-        val array = org.json.JSONArray(peekEntryText(zip, entry))
-        (0 until minOf(array.length(), 50)).mapNotNull { i ->
-            val server = array.optJSONObject(i)
-                ?: return@mapNotNull null
-            val name = server.optString("name").trim()
-            val url = server.optString("url").trim()
-            (name.ifBlank { "(bina naam)" } +
-                if (url.isNotBlank()) " — $url" else "")
-                .take(160)
+    ): List<String> {
+        val text = peekEntryText(zip, entry)
+            ?: return PEEK_TOO_BIG_LIST
+        return try {
+            val array = org.json.JSONArray(text)
+            // Saare server, poora naam+pata: pehle
+            // kataar 160 akshar par kat jati thi,
+            // jabki restore 8 server (pata 500
+            // akshar tak) laga deta hai.
+            (0 until array.length()).map { i ->
+                val server = array.optJSONObject(i)
+                    ?: return@map "(kharab entry — " +
+                        "restore rukega)"
+                val name = server.optString("name").trim()
+                val url = server.optString("url").trim()
+                name.ifBlank { "(bina naam)" } +
+                    if (url.isNotBlank()) " — $url" else ""
+            }
+        } catch (ignored: Throwable) {
+            listOf("(MCP suchi padh nahi payi)")
         }
-    } catch (ignored: Throwable) {
-        listOf("(MCP suchi padh nahi payi)")
     }
 
     override suspend fun run(argsJson: String): String =

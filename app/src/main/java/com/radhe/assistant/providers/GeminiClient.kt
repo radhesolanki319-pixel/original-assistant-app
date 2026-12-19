@@ -1008,17 +1008,22 @@ class GeminiClient(
         val systemText = messages
             .filter { it.role == "system" }
             .joinToString("\n\n") { it.content }
-        // Tool natije ke liye naam chahiye — pichli maangon se naksha.
-        val toolNamesById = mutableMapOf<String, String>()
-        // Gemini 3: server ka diya functionCall id jawab
-        // (functionResponse) me waisa hi wapas lazmi hai.
-        val serverToolIds = mutableSetOf<String>()
+        // Tool natije ke liye naam chahiye — pichli
+        // maangon se. Ek hi id alag round me dobara
+        // aaye toh saada id->naam naksha pehle natije
+        // ko bhi aakhri naam de deta tha; isliye har
+        // id ki kataar (queue) message kram me rakho,
+        // har natija ek occurrence kharch karega.
+        // Gemini 3: server ka diya functionCall id
+        // jawab (functionResponse) me waisa hi wapas
+        // lazmi hai — woh bhi usi occurrence se aayega.
+        val toolCallsById =
+            mutableMapOf<String, ArrayDeque<ToolCall>>()
         for (message in messages) {
             for (toolCall in message.toolCalls) {
-                toolNamesById[toolCall.id] = toolCall.name
-                if (toolCall.idFromServer) {
-                    serverToolIds.add(toolCall.id)
-                }
+                toolCallsById.getOrPut(toolCall.id) {
+                    ArrayDeque()
+                }.addLast(toolCall)
             }
         }
         val root = buildJsonObject {
@@ -1051,10 +1056,21 @@ class GeminiClient(
                                 put("role", "user")
                                 putJsonArray("parts") {
                                     for (result in results) {
+                                        // Kataar se is natije ki
+                                        // apni occurrence nikalo;
+                                        // na mile toh purana
+                                        // fallback ("tool" naam,
+                                        // id nahi jayega).
+                                        val occurrence =
+                                            result.toolCallId?.let {
+                                                toolCallsById[it]
+                                                    ?.removeFirstOrNull()
+                                            }
                                         addJsonObject {
                                             putJsonObject("functionResponse") {
-                                                if (result.toolCallId in
-                                                    serverToolIds
+                                                if (occurrence
+                                                        ?.idFromServer ==
+                                                    true
                                                 ) {
                                                     put(
                                                         "id",
@@ -1063,7 +1079,7 @@ class GeminiClient(
                                                 }
                                                 put(
                                                     "name",
-                                                    toolNamesById[result.toolCallId]
+                                                    occurrence?.name
                                                         ?: "tool"
                                                 )
                                                 putJsonObject("response") {

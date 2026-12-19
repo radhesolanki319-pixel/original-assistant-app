@@ -25,6 +25,7 @@ import com.radhe.assistant.providers.isPureModelNotFound
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.isServerSideError
 import com.radhe.assistant.providers.isTransientRouteProblem
+import com.radhe.assistant.providers.keyPoolOf
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.retryAfterSeconds
 import com.radhe.assistant.providers.streamWithKeyPool
@@ -33,6 +34,9 @@ import com.radhe.assistant.tools.EmptyToolRegistry
 import com.radhe.assistant.tools.ToolRegistry
 import com.radhe.assistant.tools.WebTools
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +49,325 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** Kata purana tool natija — pairing waisa hi, shareer gaya. */
+private const val TRIMMED_TOOL_RESULT =
+    "[Purana tool natija context budget ke liye hata " +
+        "diya gaya hai — zaroorat ho toh wahi tool " +
+        "dobara chalao.]"
+
+/** Kate purane arguments — sahi JSON, warna server 400 deta. */
+private const val TRIMMED_TOOL_ARGS =
+    "{\"_kata_gaya\":true,\"wajah\":\"arguments " +
+        "context budget ke liye history se hataye gaye\"}"
+
+/**
+ * Tool roundon ka kul context budget. Har round ka apna
+ * budget (48k) tha, par round judte jate the — 8 round
+ * me context lakhon akshar bankar context_length 400
+ * par poora turn mar deta tha, woh bhi saare tool chal
+ * chukne ke baad. Agla round bhejne se pehle kul bojh
+ * budget se upar ho toh sabse purane tool natijon ka
+ * shareer chhote nishan se badal do, phir bhi upar ho
+ * toh purane bade arguments ka shareer bhi. Jodi
+ * (tool_call id/naam, tool natije ka toolCallId, role)
+ * kabhi nahi toot-ti, sabse taaza round poora bachta
+ * hai, aur system/history/user turn ko haath nahi
+ * lagta — woh apne budget me pehle se bandhe hain.
+ * Tasveer ka base64 ginati me nahi: woh chalu user
+ * turn ka hai, kaatna yaha mumkin hi nahi.
+ */
+internal fun trimToolBodiesToBudget(
+    messages: MutableList<ChatMessage>,
+    budgetChars: Int
+) {
+    fun sizeOf(message: ChatMessage): Int =
+        message.content.length + message.toolCalls.sumOf {
+            it.argumentsJson.length +
+                (it.responseState?.length ?: 0)
+        }
+    var total = messages.sumOf { sizeOf(it) }
+    if (total <= budgetChars) return
+    // Taaza round = aakhri tool-maang wala assistant
+    // turn aur uske baad ke natije; usse pehle ka hi
+    // kata jayega.
+    val freshRoundStart = messages.indexOfLast {
+        it.toolCalls.isNotEmpty()
+    }
+    if (freshRoundStart <= 0) return
+    // Pehle sabse purane tool natije.
+    for (index in 0 until freshRoundStart) {
+        if (total <= budgetChars) return
+        val message = messages[index]
+        if (message.role != "tool" ||
+            message.content.length <=
+            TRIMMED_TOOL_RESULT.length
+        ) {
+            continue
+        }
+        total -= message.content.length -
+            TRIMMED_TOOL_RESULT.length
+        messages[index] = message.copy(
+            content = TRIMMED_TOOL_RESULT
+        )
+    }
+    // Phir bhi upar ho toh purane bade arguments.
+    // thoughtSignature/responseState/id/naam waisi hi
+    // — copy sirf argumentsJson badalta hai.
+    for (index in 0 until freshRoundStart) {
+        if (total <= budgetChars) return
+        val message = messages[index]
+        if (message.toolCalls.none {
+                it.argumentsJson.length >
+                    TRIMMED_TOOL_ARGS.length
+            }
+        ) {
+            continue
+        }
+        val trimmedCalls = message.toolCalls.map { call ->
+            if (call.argumentsJson.length >
+                TRIMMED_TOOL_ARGS.length
+            ) {
+                total -= call.argumentsJson.length -
+                    TRIMMED_TOOL_ARGS.length
+                call.copy(argumentsJson = TRIMMED_TOOL_ARGS)
+            } else {
+                call
+            }
+        }
+        messages[index] = message.copy(toolCalls = trimmedCalls)
+    }
+}
+
+/**
+ * Kul budget khatm, par kataar ke kuch raaste/chaabiyan
+ * aazmayi hi nahi gayi — yeh asal fail nahi, sthaniya
+ * samay-seema ka kataav hai. Saar wala cooldown ispar
+ * nahi lagega (fitHistory dekho), warna ek atki chaabi
+ * 10 minute tak saar band kar deti thi jabki dusra
+ * dimag aazmaya hi nahi gaya tha.
+ */
+internal class RouteBudgetExhaustedException(
+    message: String
+) : ModelCallException(message)
+
+/**
+ * Peeche wali chhoti call (aux/MoA/plan) ke liye
+ * per-attempt deadline. Pehle poori key-pool + teen-
+ * dimag kataar ek hi withTimeoutOrNull (30/60/90s) ke
+ * andar thi, jabki provider ka stall jaal 300s ka hai:
+ * atki pehli chaabi/raasta poora budget kha jata tha,
+ * backup chaabi aur dusra dimag aazmaya hi nahi jata
+ * tha. Ab kataar yaha khulkar ek-ek koshish
+ * (raasta × chaabi) chalti hai, har koshish par
+ * pehle-tukde / khaamoshi ki seema ke saath — bacha
+ * budget bachi koshishon me bant-ta hai. Har koshish
+ * ke andar purana streamWithKeyPool hi hai (ek chaabi,
+ * bina kataar), isliye retry/model-naam fallback ke
+ * niyam wahi rehte hain. Asal chat turn isse nahi
+ * guzarta — lambi streaming waha waisi hi hai.
+ *
+ * Seema ka hisaab: aakhri koshish ko bacha poora
+ * budget; usse pehle har koshish ko pehla tukda
+ * budget ke chauthai se aadhe hisse ke andar dena
+ * hoga (koshishen zyada hon toh chauthai se kam
+ * nahi, warna sahi call bhi kat-ti). Tukda aa chuka
+ * ho toh khaamoshi-seema aadha budget hai aur raasta
+ * kabhi nahi badlega — dikha jawab dohra nahi hoga.
+ * Roke hue adrishya tukde (mood/soch) pragati nahi
+ * gine jate: gate woh bulane wale tak bhejta hi nahi,
+ * isliye soch me atki koshish bhi seema par katkar
+ * agle raaste ko mauka degi.
+ */
+internal suspend fun streamWithRouteDeadlines(
+    snap: com.radhe.assistant.core.ProviderSnapshot,
+    model: String,
+    messages: List<ChatMessage>,
+    tools: List<ToolSpec> = emptyList(),
+    fallbackModel: String? = null,
+    retryRateLimit: Boolean? = null,
+    totalTimeoutMs: Long,
+    clientForRoute:
+        (com.radhe.assistant.core.ProviderSnapshot) ->
+        ModelClient,
+    onDelta: (String) -> Unit = {}
+): ChatResult {
+    // Ek koshish = ek raasta, ek chaabi. Raaste ka
+    // model/fallback chunav streamWithKeyPool wala hi:
+    // aux call par dusre dimag ka aux model, naam na
+    // mile toh wahan ka asal model peeche.
+    class Attempt(
+        val route: com.radhe.assistant.core.ProviderSnapshot,
+        val routeIndex: Int,
+        val key: String,
+        val isLastKey: Boolean,
+        val routeModel: String,
+        val routeFallbackModel: String?
+    )
+    val routes = listOf(snap) + snap.fallbacks
+    val attempts = routes.flatMapIndexed { routeIndex, route ->
+        val routeModel = when {
+            routeIndex == 0 -> model
+            model == snap.auxModel &&
+                snap.auxModel != snap.model -> route.auxModel
+            else -> route.model
+        }
+        val routeFallbackModel = if (routeIndex == 0) {
+            fallbackModel
+        } else if (routeModel != route.model) {
+            route.model
+        } else {
+            null
+        }
+        val keys = keyPoolOf(route)
+        keys.mapIndexed { keyIndex, key ->
+            Attempt(
+                route, routeIndex, key,
+                keyIndex == keys.lastIndex,
+                routeModel, routeFallbackModel
+            )
+        }
+    }
+    val startNs = System.nanoTime()
+    val deadlineNs = startNs + totalTimeoutMs * 1_000_000L
+    var lastError: ModelCallException? = null
+    for ((attemptIndex, attempt) in attempts.withIndex()) {
+        val remainingMs =
+            (deadlineNs - System.nanoTime()) / 1_000_000L
+        if (remainingMs <= 0L) {
+            throw RouteBudgetExhaustedException(
+                "Server jawab nahi de raha — samay seema " +
+                    "khatm, kataar ke bache raaste " +
+                    "aazmaye nahi gaye"
+            )
+        }
+        val attemptsLeft = attempts.size - attemptIndex
+        val firstProgressMs = if (attemptsLeft == 1) {
+            remainingMs
+        } else {
+            (remainingMs / attemptsLeft).coerceIn(
+                totalTimeoutMs / 4, totalTimeoutMs / 2
+            )
+        }
+        val stallMs = maxOf(firstProgressMs, totalTimeoutMs / 2)
+        val forwarded =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+        val lastProgressNs =
+            java.util.concurrent.atomic.AtomicLong(
+                System.nanoTime()
+            )
+        val watchdogFired =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+        val single = attempt.route.copy(
+            apiKey = attempt.key,
+            backupKeys = emptyList(),
+            fallbacks = emptyList()
+        )
+        try {
+            val result = coroutineScope {
+                val deferred = async {
+                    streamWithKeyPool(
+                        if (attempt.routeIndex == 0) {
+                            clientForRoute(attempt.route)
+                        } else {
+                            modelClientFor(attempt.route)
+                        },
+                        single, attempt.routeModel,
+                        messages, tools,
+                        fallbackModel =
+                            attempt.routeFallbackModel,
+                        // 429-retry sirf raaste ki aakhri
+                        // chaabi par (pool wala niyam):
+                        // peeche chaabi/raasta ho toh
+                        // turant wahi aazmayega.
+                        retryRateLimit =
+                            (retryRateLimit ?:
+                                (attempt.routeIndex ==
+                                    routes.lastIndex)) &&
+                                attempt.isLastKey
+                    ) { piece ->
+                        forwarded.set(true)
+                        lastProgressNs.set(System.nanoTime())
+                        onDelta(piece)
+                    }
+                }
+                val watchdog = launch {
+                    while (deferred.isActive) {
+                        delay(250L)
+                        val nowNs = System.nanoTime()
+                        val limitMs = if (forwarded.get()) {
+                            stallMs
+                        } else {
+                            firstProgressMs
+                        }
+                        if (nowNs >= deadlineNs ||
+                            (nowNs - lastProgressNs.get()) /
+                            1_000_000L > limitMs
+                        ) {
+                            watchdogFired.set(true)
+                            deferred.cancel()
+                            break
+                        }
+                    }
+                }
+                try {
+                    deferred.await()
+                } finally {
+                    watchdog.cancel()
+                }
+            }
+            // Khaali jawab safal nahi — bachi koshish ho
+            // toh wahi aazmayegi (pool wala niyam);
+            // aakhri par khaali natija waisa hi lautega.
+            if (attemptIndex != attempts.lastIndex &&
+                !forwarded.get() &&
+                result.toolCalls.isEmpty() &&
+                !hasVisibleText(result.text)
+            ) {
+                continue
+            }
+            return result
+        } catch (error: CancellationException) {
+            if (!watchdogFired.get() ||
+                !currentCoroutineContext().isActive
+            ) {
+                // Asal kataav (turn ruka) — aage jayega.
+                throw error
+            }
+            // Watchdog ne atki koshish kaati hai.
+            if (forwarded.get() ||
+                attemptIndex == attempts.lastIndex
+            ) {
+                throw ModelCallException(
+                    "Server jawab nahi de raha — stream " +
+                        "rok diya gaya"
+                )
+            }
+            lastError = ModelCallException(
+                "Server jawab nahi de raha — stream rok " +
+                    "diya gaya"
+            )
+            // Agli chaabi/raasta bache budget me chalega.
+        } catch (error: ModelCallException) {
+            lastError = error
+            val lowerError =
+                (error.message ?: "").lowercase()
+            // Dikh chuka jawab dohra nahi hoga; raasta/
+            // chaabi wali ya asthaayi galti par hi agli
+            // koshish (pool wala niyam), warna wahi
+            // galti upar.
+            if (forwarded.get() ||
+                attemptIndex == attempts.lastIndex ||
+                !(isRouteProblem(lowerError) ||
+                    isTransientRouteProblem(lowerError))
+            ) {
+                throw error
+            }
+        }
+    }
+    throw lastError
+        ?: ModelCallException("Model jawab nahi aaya.")
+}
 
 /**
  * Agent dimag ka jad — Phase 1 chat, Phase 2 tools.
@@ -648,6 +971,11 @@ class AssistantAgent(
         // kar bhi asal jawab jayega.
         val sessionId = try {
             sessions.currentSessionId()
+        } catch (error: CancellationException) {
+            // Ruka turn yahi rukega — kataav nigla toh
+            // band turn aage badhkar jawab/save kar
+            // deta tha (cron par dohra bulbula).
+            throw error
         } catch (ignored: Throwable) {
             null
         }
@@ -658,6 +986,8 @@ class AssistantAgent(
             emptyList()
         } else try {
             sessions.recentMessages(sessionId, HISTORY_LIMIT)
+        } catch (error: CancellationException) {
+            throw error
         } catch (ignored: Throwable) {
             emptyList()
         }
@@ -667,6 +997,8 @@ class AssistantAgent(
             sessions.ensureTitle(
                 sessionId, SecretGuard.scrub(userText)
             )
+        } catch (error: CancellationException) {
+            throw error
         } catch (ignored: Throwable) {
         }
         // Tasveer ka base64 aur file ka poora content history/
@@ -729,6 +1061,12 @@ class AssistantAgent(
                     )
                 )
             }
+        } catch (error: CancellationException) {
+            // Save ke beech turn ruka ho toh safal
+            // jaisa aage mat badho — kataav upar
+            // jayega, warna ruka turn jawab bhi deta
+            // tha aur cron dohra bulbula banata tha.
+            throw error
         } catch (ignored: Throwable) {
             // Save fail ho toh bhi jawab jayega (upar
             // wala DB niyam).
@@ -745,6 +1083,8 @@ class AssistantAgent(
                 sessions.saveMessage(
                     sessionId, ROLE_ASSISTANT, earlyHint
                 )
+            } catch (error: CancellationException) {
+                throw error
             } catch (ignored: Throwable) {
                 false
             }
@@ -1087,6 +1427,12 @@ class AssistantAgent(
         try {
         while (true) {
             round++
+            // Kul context budget: purane tool shareer
+            // katkar taaza round bachega, warna lamba
+            // kaam context_length 400 par marta tha.
+            trimToolBodiesToBudget(
+                messages, MAX_CONTEXT_CHARS
+            )
             // Har round ka jawab apne mood tag se shuru ho sakta
             // hai (tool ke baad wala bhi) — jaal har round taaza.
             moodPending = StringBuilder()
@@ -1288,6 +1634,13 @@ class AssistantAgent(
                         sessions.saveMessage(
                             sessionId, ROLE_ASSISTANT, finalText
                         )
+                    } catch (error: CancellationException) {
+                        // Ruka turn safal bankar nahi
+                        // lautega — kataav bahari catch
+                        // me jayega (aadha jawab wahi
+                        // save hota hai), cron dohra
+                        // bulbula nahi banayega.
+                        throw error
                     } catch (ignored: Throwable) {
                         false
                     }
@@ -1855,10 +2208,15 @@ class AssistantAgent(
         // aur yeh fail nahi hai isliye cooldown bhi
         // nahi lagega.
         var summaryAuxBusy = false
+        var summaryBudgetExhausted = false
         val modelSummary = try {
             if (auxMutex.tryLock()) {
                 try {
-                    auxCall(snap, summaryInput, SUMMARY_TIMEOUT_MS)
+                    val auxResult = auxCall(
+                        snap, summaryInput, SUMMARY_TIMEOUT_MS
+                    )
+                    summaryBudgetExhausted = auxResult.second
+                    auxResult.first
                 } finally {
                     auxMutex.unlock()
                 }
@@ -1880,7 +2238,11 @@ class AssistantAgent(
             PromptFence.strip(it.trim())
         }
         if (cleanedModelSummary.isNullOrBlank()) {
-            if (!summaryAuxBusy) {
+            // Sthaniya budget kataav se kataar adhuri
+            // rahi ho toh cooldown nahi: dusra dimag
+            // aazmaya hi nahi gaya, 10 minute saar band
+            // karna usi atki chaabi ka inaam hota.
+            if (!summaryAuxBusy && !summaryBudgetExhausted) {
                 summaryFailAtMs = System.currentTimeMillis()
                 summaryFailSession = sessionId
             }
@@ -2000,7 +2362,7 @@ class AssistantAgent(
                             "\nAssistant: " +
                             SecretGuard.scrub(answerText).take(500),
                         TITLE_TIMEOUT_MS
-                    )
+                    ).first
                     if (!title.isNullOrBlank()) {
                         sessions.renameFromAuto(sessionId, userText, title)
                     }
@@ -2083,7 +2445,7 @@ class AssistantAgent(
                             SecretGuard.scrub(answerText)
                                 .take(REVIEW_INPUT_CHARS),
                         REVIEW_TIMEOUT_MS
-                    )
+                    ).first
                     if (!extracted.isNullOrBlank()) {
                         applyReview(extracted)
                     }
@@ -2181,63 +2543,73 @@ class AssistantAgent(
      * Chhote (auxiliary) model ki ek saada call — koi tool nahi,
      * samay seema ke saath. Khaali chhota model ho toh asal
      * model hi kaam karega. Fail/timeout par null; asal turn
-     * ki cancellation aage jati hai.
+     * ki cancellation aage jati hai. Jodi ka dusra hissa
+     * sach = sthaniya budget kataav se kataar adhuri rahi,
+     * asal fail nahi (saar cooldown ispar nahi lagega).
      */
     private suspend fun auxCall(
         snap: com.radhe.assistant.core.ProviderSnapshot,
         prompt: String,
         timeoutMs: Long
-    ): String? {
+    ): Pair<String?, Boolean> {
         return try {
-            withTimeoutOrNull(timeoutMs) {
-                val client = clientFor(snap)
-                val text = StringBuilder()
-                // Chhoti call par bhi backup key + retry —
-                // asal key mari ho toh saar/naam/review
-                // chup-chaap marte the, chat chalti rehti thi.
-                // Chhota model naam galat ho toh asal model
-                // peeche khada hai (fallbackModel).
-                streamWithKeyPool(
-                    client, snap, snap.auxModel,
-                    listOf(
-                        ChatMessage(
-                            role = ROLE_USER,
-                            // Naam/saar/review wali chhoti call
-                            // bhi rahasya-saaf: baatcheet me
-                            // chipki key chhote model tak bhi
-                            // kabhi nahi jayegi.
-                            content = SecretGuard.scrub(prompt)
-                        )
-                    ),
-                    emptyList(),
-                    fallbackModel = snap.model
-                ) { piece ->
-                    // Naam/saar/review ko 64k se zyada
-                    // kabhi nahi chahiye (saar 4k, naam
-                    // 60 akshar par kat-ta hai) — lamba
-                    // jawab poora memory me mat rakho.
-                    if (text.length < MAX_AUX_CHARS) {
-                        text.append(
-                            BoundedRead.takeSafe(
-                                piece,
-                                MAX_AUX_CHARS - text.length
-                            )
-                        )
-                    }
-                }
-                // Chhote model ka jawab bhi saaf: mood tag/
-                // soch session-naam ya saar-cache me ghus
-                // kar har aage wale turn me dohrata tha.
-                JennaPersona.cleanForChat(
-                    JennaPersona.stripAllMoodTags(
-                        text.toString()
+            val text = StringBuilder()
+            // Chhoti call par bhi backup key + retry —
+            // asal key mari ho toh saar/naam/review
+            // chup-chaap marte the, chat chalti rehti thi.
+            // Chhota model naam galat ho toh asal model
+            // peeche khada hai (fallbackModel). Kul
+            // budget ke andar har chaabi/raaste ki apni
+            // pehle-tukde seema hai, warna atki pehli
+            // chaabi poora budget kha kar backup aur
+            // dusre dimag ko mauka hi nahi deti thi
+            // (streamWithRouteDeadlines dekho). Dusra
+            // hissa sach ho toh budget kataav se kataar
+            // adhuri rahi — woh asal fail nahi hai.
+            streamWithRouteDeadlines(
+                snap, snap.auxModel,
+                listOf(
+                    ChatMessage(
+                        role = ROLE_USER,
+                        // Naam/saar/review wali chhoti call
+                        // bhi rahasya-saaf: baatcheet me
+                        // chipki key chhote model tak bhi
+                        // kabhi nahi jayegi.
+                        content = SecretGuard.scrub(prompt)
                     )
-                ).trim().ifBlank { null }
+                ),
+                emptyList(),
+                fallbackModel = snap.model,
+                totalTimeoutMs = timeoutMs,
+                clientForRoute = { clientFor(it) }
+            ) { piece ->
+                // Naam/saar/review ko 64k se zyada
+                // kabhi nahi chahiye (saar 4k, naam
+                // 60 akshar par kat-ta hai) — lamba
+                // jawab poora memory me mat rakho.
+                if (text.length < MAX_AUX_CHARS) {
+                    text.append(
+                        BoundedRead.takeSafe(
+                            piece,
+                            MAX_AUX_CHARS - text.length
+                        )
+                    )
+                }
             }
+            // Chhote model ka jawab bhi saaf: mood tag/
+            // soch session-naam ya saar-cache me ghus
+            // kar har aage wale turn me dohrata tha.
+            JennaPersona.cleanForChat(
+                JennaPersona.stripAllMoodTags(
+                    text.toString()
+                )
+            ).trim().ifBlank { null } to false
+        } catch (error: RouteBudgetExhaustedException) {
+            null to true
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
-            null
+            null to false
         }
     }
 
@@ -3017,6 +3389,12 @@ class AssistantAgent(
         /** Ek round ke saare tool natijon ka kul budget
          *  (akshar) — maangon me barabar bant-ta hai. */
         private const val MAX_TOOL_ROUND_CHARS = 48_000
+        /** Saare round milakar kul context budget
+         *  (akshar): history (48k) + system + taaza
+         *  round (48k) isme aaram se aata hai, usse
+         *  purane tool shareer kat-te hain
+         *  (trimToolBodiesToBudget dekho). */
+        private const val MAX_CONTEXT_CHARS = 160_000
         private const val MAX_PARTIAL_CHARS = 100_000
         private const val SUMMARY_TIMEOUT_MS = 30_000L
         private const val SUMMARY_FAIL_COOLDOWN_MS = 10 * 60_000L

@@ -116,7 +116,7 @@ class SessionExportTool(
             // me saaf kaho, chup-chaap upar nahi.
             "Poori baatcheet ki copy is file me rakhna hai " +
                 "(purani file ho toh mit jayegi): $shown" +
-                workspace.approvalTargetNote(path)
+                workspace.approvalTargetNoteForSessionTransfer(path)
         }
     }
 
@@ -134,7 +134,7 @@ class SessionExportTool(
         }, if (requested.isBlank()) {
             null
         } else {
-            workspace.pinnedTarget(requested)
+            workspace.pinnedTargetForSessionTransfer(requested)
         })
     }
 
@@ -145,7 +145,10 @@ class SessionExportTool(
         val requested = ToolArgs.string(
             ToolArgs.parse(argsJson), "path"
         ).trim()
-        if (pinnedFileChanged(workspace, requested, prepared)) {
+        if (pinnedFileChangedForSessionTransfer(
+                workspace, requested, prepared
+            )
+        ) {
             return PINNED_FILE_CHANGED_MSG
         }
         return run(argsJson)
@@ -171,11 +174,30 @@ class SessionExportTool(
                             "symlink hai — copy bahar nahi " +
                             "bhejenge, export mana hai."
                     }
+                    // exports aam auzaaron ke liye band
+                    // hai; export/import apne checked
+                    // andar-wale darwaze se jate hain
+                    // (backups wahan bhi band hai).
                     val file = if (requested.isNotBlank()) {
-                        workspace.resolve(requested)
+                        workspace.resolveForSessionTransfer(requested)
                             ?: return@synchronized "Raasta workspace ke " +
                                 "bahar hai, mana hai: ${PromptFence.strip(requested)}"
                     } else {
+                        // exports khud link ho toh copy
+                        // chup-chaap dusre (padhne layak)
+                        // folder me chali jati thi aur
+                        // dabbe me raasta dikhta hi nahi
+                        // tha — checked folder hi chalega
+                        // (backup/media wala hi niyam).
+                        if (checkedWorkspaceSubdir(
+                                workspace.root, "exports"
+                            ) == null
+                        ) {
+                            return@synchronized "exports folder " +
+                                "sahi nahi hai (link/file hai) — " +
+                                "copy wahan nahi rakhenge, " +
+                                "export mana hai."
+                        }
                         // Samay-naam takraye toh purani copy par
                         // upar nahi likhenge — -2/-3 se nayi file
                         // naam pehle createNewFile se pakka karke.
@@ -183,9 +205,10 @@ class SessionExportTool(
                         var picked: File? = null
                         for (n in 0 until 100) {
                             val suffix = if (n == 0) "" else "-${n + 1}"
-                            val candidate = workspace.resolve(
-                                "exports/baatcheet-$stamp$suffix.json"
-                            ) ?: break
+                            val candidate =
+                                workspace.resolveForSessionTransfer(
+                                    "exports/baatcheet-$stamp$suffix.json"
+                                ) ?: break
                             candidate.parentFile?.mkdirs()
                             if (candidate.createNewFile()) {
                                 picked = candidate
@@ -204,9 +227,10 @@ class SessionExportTool(
                     // raasta beech me symlink se bahar ghum
                     // gaya ho (canonical badal gaya) toh
                     // baatcheet bahar nahi likhenge.
-                    val recheck = workspace.resolve(
-                        workspace.relative(file)
-                    )
+                    val recheck =
+                        workspace.resolveForSessionTransfer(
+                            workspace.relative(file)
+                        )
                     if (StoreGuard.isSymlink(workspace.root) ||
                         recheck == null ||
                         recheck.path != file.path
@@ -314,7 +338,10 @@ class SessionImportTool(
                 "nahi hoga.)" to ""
         }
         val file = try {
-            workspace.resolve(path.trim())
+            // Import bhi exports darwaze se (export
+            // wala hi niyam); dabbe me file ki asal
+            // ginati/naam dikh kar haan hoti hai.
+            workspace.resolveForSessionTransfer(path.trim())
         } catch (ignored: Throwable) {
             null
         } ?: return "Is file se purani baatcheet laani hai: $shown" +
@@ -464,7 +491,7 @@ class SessionImportTool(
             return "Workspace folder symlink hai — bahar se " +
                 "import mana hai."
         }
-        val file = workspace.resolve(path)
+        val file = workspace.resolveForSessionTransfer(path)
             ?: return "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
         // Dabbe ke baad file badli ho (aakar/samay) ya
         // raasta ghum kar dusri file par chala gaya ho
@@ -496,7 +523,7 @@ class SessionImportTool(
         // beech me symlink se bahar ghum gaya ho
         // (canonical badal gaya) toh bahar ka data
         // import nahi hoga.
-        val recheck = workspace.resolve(path)
+        val recheck = workspace.resolveForSessionTransfer(path)
         if (StoreGuard.isSymlink(workspace.root) ||
             recheck == null || recheck.path != file.path
         ) {

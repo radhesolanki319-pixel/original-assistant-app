@@ -1327,9 +1327,19 @@ object DriveSyncManager {
                 val detail = SmartMemoryBackup
                     .describeRestoreZip(tmp)
                 if (detail.isBlank()) {
+                    // Khaali matlab ya andar padha
+                    // nahi gaya, ya chalne-wala hissa
+                    // (samay-kaam/MCP/plugin) itna
+                    // bada hai ki dabbe me poora
+                    // dikh hi nahi sakta — kata
+                    // dikha kar haan lene se achha
+                    // restore yahi ruke.
                     throw IllegalStateException(
                         "backup ke andar kya hai, woh " +
-                            "padh nahi paya — restore " +
+                            "poora padh/dikha nahi " +
+                            "paya (samay-kaam/MCP/" +
+                            "plugin bahut zyada ho " +
+                            "sakte hain) — restore " +
                             "roka gaya, phone ka data " +
                             "achhuta hai"
                     )
@@ -1506,7 +1516,14 @@ object DriveSyncManager {
     fun syncBackupIfReady(
         context: Context,
         zipFile: File,
-        messageCount: Int
+        messageCount: Int,
+        // Bulane wala khud bole ki yeh zip adhuri
+        // hai (enrich kataav/chat-ghayab) — wajah
+        // ke saath auto upload rukega. Pehle
+        // enrich yeh khabar deta hi nahi tha aur
+        // adhuri zip poori cloud copy kuchal deti
+        // thi; sirf aadhe-aakar wala jaal tha.
+        incompleteReason: String? = null
     ): SyncOutcome {
         try {
             val store = prefs(context)
@@ -1529,8 +1546,23 @@ object DriveSyncManager {
             // copy adhuri se kuchal jati thi aur auto
             // raaste par chetaavni dikhti bhi nahi thi.
             // Manual Backup Now haan ke saath chadhega.
-            // Enrich raaste par warning lagti hi nahi,
-            // waha shrinkage jaal kaam karega.
+            // Enrich apni adhuri haalat
+            // incompleteReason se deta hai (build
+            // warning waha jaan-bujh kar nahi lagti).
+            if (!incompleteReason.isNullOrBlank()) {
+                try {
+                    store.edit().putString(
+                        KEY_LAST_STATUS,
+                        "Auto Drive backup roka: " +
+                            "local backup adhura hai (" +
+                            incompleteReason + "). " +
+                            "Backup Now dabakar haan " +
+                            "karo toh chadh jayega."
+                    ).commit()
+                } catch (ignored: Throwable) {
+                }
+                return SyncOutcome.SKIPPED_BLOCKED
+            }
             val buildWarning =
                 SmartMemoryBackup.lastDriveBuildWarning
             if (!buildWarning.isNullOrBlank()) {

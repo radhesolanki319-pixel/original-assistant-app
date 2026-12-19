@@ -934,11 +934,19 @@ function wsDecode(socket, onData, onClose) {
   // 32768 khaali frame quadratic CPU khate the.
   // Ab sirf frame ke byte niklalte hain, bacha
   // hissa jagah par rehta hai.
-  let chunks = [], total = 0, firstOff = 0;
+  // Head-index (§392): consume par chunks.shift()
+  // har baar poori suchi sarka deta tha — hazaaron
+  // chhote tukde quadratic CPU kha kar event loop
+  // rok dete the (nakli paired token se bhi
+  // pahunchne layak). Ab sirf head aage badhta
+  // hai; suchi badi ho jaye toh ek baar slice
+  // karke chhoti kar lete hain.
+  let chunks = [], total = 0, firstOff = 0, headIdx = 0;
   const peek = (n) => {
     const head = Buffer.alloc(Math.min(total, n));
     let filled = 0, skip = firstOff;
-    for (const c of chunks) {
+    for (let i = headIdx; i < chunks.length; i++) {
+      const c = chunks[i];
       const take = Math.min(c.length - skip,
         head.length - filled);
       c.copy(head, filled, skip, skip + take);
@@ -949,7 +957,7 @@ function wsDecode(socket, onData, onClose) {
   };
   const takeBytes = (start, len) => {
     // start = unconsumed stream me jagah.
-    let pos = firstOff + start, left = len, idx = 0;
+    let pos = firstOff + start, left = len, idx = headIdx;
     while (idx < chunks.length &&
            pos >= chunks[idx].length) {
       pos -= chunks[idx].length; idx++;
@@ -969,12 +977,19 @@ function wsDecode(socket, onData, onClose) {
   };
   const consume = (n) => {
     total -= n; firstOff += n;
-    while (chunks.length &&
-           firstOff >= chunks[0].length) {
-      firstOff -= chunks[0].length;
-      chunks.shift();
+    while (headIdx < chunks.length &&
+           firstOff >= chunks[headIdx].length) {
+      firstOff -= chunks[headIdx].length;
+      chunks[headIdx++] = null;
     }
-    if (!chunks.length) { total = 0; firstOff = 0; }
+    if (headIdx >= chunks.length) {
+      chunks = []; headIdx = 0; total = 0; firstOff = 0;
+    } else if (headIdx >= 1024 &&
+               headIdx * 2 >= chunks.length) {
+      // Khaye hue tukde ek saath hata do taaki
+      // suchi bina seema na badhe.
+      chunks = chunks.slice(headIdx); headIdx = 0;
+    }
   };
   socket.on("data", (chunk) => {
     chunks.push(chunk); total += chunk.length;

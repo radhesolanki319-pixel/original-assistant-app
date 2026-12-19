@@ -19935,3 +19935,62 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §392 Cancel/terminal/context/exports/restore/relay jaal (2026-12-19 raat, 04:33 run)
+
+Do-agent audit ke 10 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Cancel save par nahi niglega:** user/cron save ke beech
+  ruke toh CancellationException ab aage jata hai — ruka
+  turn safal bankar dohra bulbula nahi banayega.
+- **ChatGPT terminal milan:** terminal text/refusal hamesha
+  padha jata hai; streamed ka suffix judta hai, terminal
+  refusal par safety jaal (tool band) lagta hai, khaali
+  naam/args streamed partial se bharte hain.
+- **Gemini id dobara:** tool-result ka naam kram-wali
+  kataar se — server id dobara use ho toh purana natija
+  galat naam se nahi jayega.
+- **Tool context budget:** har round se pehle kul seema
+  (main 160k, subagent 96k akshar); purane tool natije/
+  bade args placeholder bante hain, jodi bachi rehti hai,
+  taaza round achhuta — context_length par turn nahi marega.
+- **Aux/MoA/plan deadline:** raasta×chaabi ek-ek koshish,
+  pehle-tukde/khaamoshi seema ke saath — atki chaabi poora
+  budget nahi khayegi, dusra dimag aazmaya jayega; budget
+  kataav par saar cooldown nahi. Seema: lambi soch
+  (<think>) khaamoshi gin sakti hai.
+- **exports band:** workspace/exports ab backups ki tarah
+  aam file/search toolon se band (chat export cron/MCP ko
+  nahi milega); session export/import ka apna jaancha
+  darwaza. Library UI aur anumati-wala terminal purani
+  backups-parity par bache hain.
+- **Secret scrub read/search:** masoom-naam file ke andar
+  ki chaabi read_file/search_files se saaf hokar jayegi,
+  MCP par bhi.
+- **Restore dabba poora dikhayega:** saare cron (poora
+  prompt), MCP, plugin/skill, setting mulya dabbe me;
+  1MB se bada chalne-wala hissa restore rok dega — chhupa
+  kaam bina dekhe nahi lagega. Dono restore raaste.
+- **Enrich adhoora backup Drive par nahi:** chat kata/
+  gira/adhoora ho toh enrich Drive upload rokta hai
+  (local copy banti hai); chat seema 128MB restore-barabar.
+- **Relay wsDecode:** shift() ki jagah head-index — chhote
+  tukdo wala nakli-pair hamla relay nahi atkayega.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 0 error, 1342 class, sirf
+purani warnings. node --check relay pass. git diff
+--check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§392 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

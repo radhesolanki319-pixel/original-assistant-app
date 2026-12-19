@@ -113,7 +113,7 @@ data class ChatResult(
 )
 
 /** Model call ki imaandar galti — wajah ke saath. */
-class ModelCallException(message: String) : Exception(message)
+open class ModelCallException(message: String) : Exception(message)
 
 /**
  * OpenAI-compatible chat client — SSE streaming ke saath.

@@ -4,6 +4,7 @@ import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
@@ -1137,10 +1138,10 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                     } catch (ignored: Throwable) {
                         null
                     }
-                    // backups kisi bhi gehraai par band
-                    // (resolve wala niyam): asal
+                    // backups/exports kisi bhi gehraai
+                    // par band (resolve wala niyam): asal
                     // (canonical) hisse jaancho, isliye
-                    // link ghum kar backups me jane wala
+                    // link ghum kar wahan jane wala
                     // folder bhi andar nahi ghusega.
                     // Rahasya-jaisa folder naam bhi wahi.
                     val canonicalRel = try {
@@ -1156,13 +1157,17 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                                 it.equals(
                                     "backups",
                                     ignoreCase = true
+                                ) || it.equals(
+                                    "exports",
+                                    ignoreCase = true
                                 )
                             } || secretLikePath(canonicalRel)))
                     !blocked &&
                         !(parent != null &&
                             parent.path == rootCanonical.path &&
                             dir.name in setOf(
-                                "checkpoints", "backups", "images"
+                                "checkpoints", "backups",
+                                "exports", "images"
                             ))
                 }) {
                 // Kataav asal me ruke: 2000 file tak ki
@@ -1178,19 +1183,22 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                 // Symlink se workspace ke bahar ki file nahi padhenge.
                 val canonical = try { file.canonicalFile } catch (ignored: Throwable) { continue }
                 if (!canonical.path.startsWith(base.path + File.separator)) continue
-                // backups hissa (link ghum kar bhi) aur
-                // rahasya-jaisi file (.env/*key*/*token*/
-                // *secret*/credentials — backup wala hi
-                // naam-jaal) khoj me kabhi nahi: asal
-                // raasta aur dikhne wala raasta dono
-                // jaanche hain.
+                // backups/exports hissa (link ghum kar
+                // bhi) aur rahasya-jaisi file (.env/
+                // *key*/*token*/*secret*/credentials —
+                // backup wala hi naam-jaal) khoj me
+                // kabhi nahi: asal raasta aur dikhne
+                // wala raasta dono jaanche hain.
                 val canonicalRel = try {
                     canonical.relativeTo(base).path
                 } catch (ignored: Throwable) {
                     continue
                 }
                 if (canonicalRel.split(File.separator).any {
-                        it.equals("backups", ignoreCase = true)
+                        it.equals("backups", ignoreCase = true) ||
+                            it.equals(
+                                "exports", ignoreCase = true
+                            )
                     } || secretLikePath(canonicalRel) ||
                     secretLikePath(workspace.relative(file))
                 ) {
@@ -1206,10 +1214,22 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                         text.lineSequence()
                             .forEachIndexed { index, line ->
                                 if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
+                                    // Naam masoom ho par line me
+                                    // key likhi ho toh woh
+                                    // natije me nahi jayegi
+                                    // (read_file/skill_read wala
+                                    // hi niyam) — kataav se
+                                    // pehle poori line saaf
+                                    // karo, warna seema par
+                                    // kata rahasya aadha bach
+                                    // jata tha.
                                     hits.add(
-                                        "${PromptFence.strip(workspace.relative(file))}:${index + 1}: " +
-                                            PromptFence.strip(line.trim())
-                                                .take(160)
+                                        "${PromptFence.strip(SecretGuard.scrub(workspace.relative(file)))}:${index + 1}: " +
+                                            SecretGuard.scrub(
+                                                PromptFence.strip(
+                                                    line.trim()
+                                                )
+                                            ).take(160)
                                     )
                                 }
                             }
@@ -1227,8 +1247,8 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
         if (hits.isEmpty()) {
             "\"${PromptFence.strip(query)}\" khoji gayi files me " +
                 "nahi mila (workspace ke checkpoints/backups/" +
-                "images folder aur rahasya-jaisi file " +
-                "khoji nahi jati)."
+                "exports/images folder aur rahasya-jaisi " +
+                "file khoji nahi jati)."
         } else {
             hits.joinToString("\n")
         }

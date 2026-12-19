@@ -12,13 +12,11 @@ import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
-import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * MoA (Mixture of Agents) — Phase 5 ka bacha hissa.
@@ -291,33 +289,90 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
 
     /** Ek model se ek jawab (samay-seema ke saath);
      *  galti upar jati hai taaki bulane wala wajah
-     *  pehchan sake. Samay khatam ho toh khaali. */
+     *  pehchan sake. Atki chaabi/raasta apni pehle-
+     *  tukde seema par katkar backup/dusre dimag ko
+     *  bacha budget dega — pehle woh poore 90s kha
+     *  jata tha (streamWithRouteDeadlines dekho). */
     private suspend fun askOne(
         client: ModelClient,
         snap: ProviderSnapshot,
         model: String,
         question: String,
         retryRateLimit: Boolean
-    ): String =
-        withTimeoutOrNull(MODEL_TIMEOUT_MS) {
+    ): String {
+        val builder = StringBuilder()
+        streamWithRouteDeadlines(
+            snap, model,
+            listOf(
+                ChatMessage(
+                    role = "system",
+                    content = "Tum ek bade sawaal par apni " +
+                        "alag rai de rahe ho. Seedha, saaf " +
+                        "jawab do; jahan pakka na ho wahan " +
+                        "saaf bolo. Sawaal ki bhasha me jawab do."
+                ),
+                ChatMessage(
+                    role = "user",
+                    content = SecretGuard.scrub(question)
+                )
+            ),
+            emptyList(),
+            retryRateLimit = retryRateLimit,
+            totalTimeoutMs = MODEL_TIMEOUT_MS,
+            clientForRoute = { client }
+        ) { piece ->
+            // Antim istemal 6k akshar hai;
+            // 4 model ek saath 8M-8M ka
+            // jawab memory me na rakhein.
+            if (builder.length < MAX_RAW_CHARS) {
+                builder.append(
+                    BoundedRead.takeSafe(
+                        piece,
+                        MAX_RAW_CHARS -
+                            builder.length
+                    )
+                )
+            }
+        }
+        // Raw jawab (soch/mood tag) jod wale
+        // aur main model ko nahi jayega.
+        return JennaPersona.cleanForChat(
+            JennaPersona.stripAllMoodTags(
+                builder.toString()
+            )
+        ).trim()
+    }
+
+    /** Asal model sab rai tolkar ek antim jawab banaye. */
+    private suspend fun synthesize(
+        snap: ProviderSnapshot,
+        question: String,
+        joined: String
+    ): String? =
+        try {
             val builder = StringBuilder()
-            streamWithKeyPool(
-                client, snap, model,
+            // Jod wali call par bhi per-attempt
+            // seema: atka pehla dimag poore 90s kha
+            // kar dusre dimag ko mauka nahi deta tha.
+            streamWithRouteDeadlines(
+                snap, snap.model,
                 listOf(
                     ChatMessage(
-                        role = "system",
-                        content = "Tum ek bade sawaal par apni " +
-                            "alag rai de rahe ho. Seedha, saaf " +
-                            "jawab do; jahan pakka na ho wahan " +
-                            "saaf bolo. Sawaal ki bhasha me jawab do."
-                    ),
-                    ChatMessage(
                         role = "user",
-                        content = SecretGuard.scrub(question)
+                        content = "Neeche ek sawaal par kai modelon ke " +
+                            "alag-alag jawab hain. Unhe tolkar ek antim, " +
+                            "saaf jawab banao: jahan sab ek rai hon woh " +
+                            "pakki baat rakho; jahan rai alag ho wahan " +
+                            "saaf batao ki alag rai hai aur kyun. Kisi " +
+                            "model ka naam lene ki zaroorat nahi. Sawaal " +
+                            "ki bhasha me jawab do.\n\nSawaal: " +
+                            BoundedRead.takeSafe(SecretGuard.scrub(question), 2_000) + "\n\nJawab:\n" +
+                            BoundedRead.takeSafe(joined, MAX_JOINED_CHARS)
                     )
                 ),
                 emptyList(),
-                retryRateLimit = retryRateLimit
+                totalTimeoutMs = SYNTH_TIMEOUT_MS,
+                clientForRoute = { moaClientFor(it) }
             ) { piece ->
                 // Antim istemal 6k akshar hai;
                 // 4 model ek saath 8M-8M ka
@@ -332,61 +387,11 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                     )
                 }
             }
-            // Raw jawab (soch/mood tag) jod wale
-            // aur main model ko nahi jayega.
             JennaPersona.cleanForChat(
                 JennaPersona.stripAllMoodTags(
                     builder.toString()
                 )
-            ).trim()
-        } ?: ""
-
-    /** Asal model sab rai tolkar ek antim jawab banaye. */
-    private suspend fun synthesize(
-        snap: ProviderSnapshot,
-        question: String,
-        joined: String
-    ): String? =
-        try {
-            withTimeoutOrNull(SYNTH_TIMEOUT_MS) {
-                val builder = StringBuilder()
-                streamWithKeyPool(
-                    moaClientFor(snap), snap, snap.model,
-                    listOf(
-                        ChatMessage(
-                            role = "user",
-                            content = "Neeche ek sawaal par kai modelon ke " +
-                                "alag-alag jawab hain. Unhe tolkar ek antim, " +
-                                "saaf jawab banao: jahan sab ek rai hon woh " +
-                                "pakki baat rakho; jahan rai alag ho wahan " +
-                                "saaf batao ki alag rai hai aur kyun. Kisi " +
-                                "model ka naam lene ki zaroorat nahi. Sawaal " +
-                                "ki bhasha me jawab do.\n\nSawaal: " +
-                                BoundedRead.takeSafe(SecretGuard.scrub(question), 2_000) + "\n\nJawab:\n" +
-                                BoundedRead.takeSafe(joined, MAX_JOINED_CHARS)
-                        )
-                    ),
-                    emptyList()
-                ) { piece ->
-                            // Antim istemal 6k akshar hai;
-                            // 4 model ek saath 8M-8M ka
-                            // jawab memory me na rakhein.
-                            if (builder.length < MAX_RAW_CHARS) {
-                                builder.append(
-                                    BoundedRead.takeSafe(
-                                        piece,
-                                        MAX_RAW_CHARS -
-                                            builder.length
-                                    )
-                                )
-                            }
-                        }
-                JennaPersona.cleanForChat(
-                    JennaPersona.stripAllMoodTags(
-                        builder.toString()
-                    )
-                ).trim().ifBlank { null }
-            }
+            ).trim().ifBlank { null }
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
