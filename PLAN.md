@@ -22485,3 +22485,82 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §432 Bache jaal 3 + relay audit jaal 6 (2026-12-20 raat, 02:03 run)
+
+§431 ke teen bache jaal band + fresh audit ke
+relay ke 6 jaal band, design/boli/persona achhuta:
+
+Android:
+- **Login pehla dimag, galat-family model:**
+  kataar wale login raaste model saaf karte the,
+  par login khud pehla dimag ho toh stored
+  galat-family naam (Settings edit se) pakke
+  login host par model-not-found deta tha;
+  login akela ho toh jawab hi nahi. Ab primary
+  model+aux par wahi safai, stored chunav
+  achhuta. GEMINI kind (apna proxy mumkin)
+  haath nahi lagaya.
+- **ScreenControl sirf-id dohra Play:** id-match
+  exact kabhi nahi banta tha, dohra-jaanch use
+  dekhti hi nahi thi — mini-player + row dono
+  ke id milein toh ped ka pehla chup-chaap dab
+  jata tha. Ab exact label na ho aur sirf-id
+  match alag jagah hon toh dohra-mana.
+  (Do exact label wala pehlu phone proof bina
+  nahi chhua.)
+- **FeedEngine purana label item:** label-milan
+  naye (topicKey wale) item par bhi lagta tha —
+  hataye vishay ki khabar kata-label takrane
+  par bachi/dikhti thi, aur purana label-only
+  item taaza khabar par bhi nahi hatta tha.
+  Ab label sirf topicKey-bina item ki pehchan,
+  fresh-label par purana hatta hai.
+
+Relay:
+- **Bridge send orphan:** body padhte samay
+  khaali kamra evict ho jaye toh message orphan
+  kamre me jaakar 200 ok ke saath kho jata tha.
+  Ab inFlight wala kamra eviction/sweep se
+  surakshit.
+- **Bridge seq reset:** kamra evict/recreate par
+  seq 1 se shuru — after_seq client ko naye
+  message dikhte hi nahi the. Ab seq epoch se.
+- **sendStored unread body:** GET /commands ke
+  saath bheji body keep-alive framing bigaad
+  sakti thi; sendJson wala jaal yaha bhi.
+- **Command pending TTL jhooth:** pending entry
+  15 minute par mit jati thi, lookup 404 =
+  "retry surakshit" jabki kaam phone par chal
+  raha ho sakta tha — dohra kaam. Ab 24 ghante
+  unknown tombstone (202 outcome_unknown),
+  der se aaya jawab bhi store hota hai.
+- **Tunnel buffer kul cap:** per-socket 4MB x
+  128 socket; ab 1MB (pause wala asal SSH
+  kahin neeche rehta hai), pong bhi wahi.
+- **ipByteBuckets Map:** bina hard cap badhta
+  tha, har naya IP poora scan karta tha. Ab
+  4096 par sajha bucket, safai scan 5s me ek.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 1478 class. Relay node --check saaf;
+local smoke (healthz, bridge send epoch-seq,
+inbox after_seq, dedup) pass. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§432 agle ek-saath
+build me jayenge.
+Bache jaal: ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

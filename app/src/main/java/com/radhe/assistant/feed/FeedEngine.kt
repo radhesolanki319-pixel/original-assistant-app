@@ -394,12 +394,30 @@ object FeedEngine {
             currentTopics.map { it.key }.toSet()
         val currentLabels =
             currentTopics.map { it.label }.toSet()
+        // Label sirf purane (topicKey bina wale)
+        // item ki pehchan hai (§432): naye item par
+        // label-milan lagne se hataye vishay ki
+        // khabar kata-label takrane par bachi rehti
+        // thi, aur purana label-only item taaza
+        // khabar aane par bhi nahi hatta tha (uski
+        // pehchan label, fresh ki chaabi poora naam).
+        val freshLabels = currentTopics
+            .filter { it.key in freshByTopic }
+            .map { it.label }.toSet()
         val keptOld = oldItems.filter {
-            // Purana cache item (topicKey bina) label
-            // se milega; naya poore naam se.
-            (topicKeyOf(it) in currentKeys ||
-                it.optString("topic") in currentLabels) &&
-                topicKeyOf(it) !in freshByTopic
+            val itemKey = it.optString("topicKey")
+            val itemLabel = it.optString("topic")
+            val current = if (itemKey.isNotBlank()) {
+                itemKey in currentKeys
+            } else {
+                itemLabel in currentLabels
+            }
+            val freshCame = if (itemKey.isNotBlank()) {
+                itemKey in freshByTopic
+            } else {
+                itemLabel in freshLabels
+            }
+            current && !freshCame
         }
         val seen = mutableSetOf<String>()
         // Taaza khabar bhi sirf chalu vishayon ki: refresh
@@ -875,8 +893,15 @@ object FeedEngine {
             items
         } else {
             items.filter {
-                topicKeyOf(it) in keys ||
+                // Label-milan sirf topicKey bina wale
+                // purane item par (§432) — naye item
+                // ki pehchan poora naam hi hai.
+                val itemKey = it.optString("topicKey")
+                if (itemKey.isNotBlank()) {
+                    itemKey in keys
+                } else {
                     it.optString("topic") in labels
+                }
             }
         }
         val root = JSONObject()

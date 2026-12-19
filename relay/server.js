@@ -521,7 +521,23 @@ function pruneCommands(room) {
   if (!room.commands) room.commands = new Map();
   const now = Date.now();
   for (const [id, c] of room.commands) {
-    if (c.expiresAt <= now) deleteCommand(room, id);
+    if (c.expiresAt > now) continue;
+    // §432: pending entry TTL par mit jati thi —
+    // lookup 404 ka matlab "kabhi shuru nahi,
+    // retry surakshit" hai, par ack wala kaam
+    // phone par 15 minute se zyada chal raha ho
+    // toh retry wahi kaam dohra deta tha. Ab
+    // pending expiry par 24 ghante ka unknown
+    // tombstone banta hai: lookup/door dono 202
+    // outcome_unknown dete hain, der se aaya
+    // jawab bhi store ho jata hai. Done/unknown
+    // expiry par hi mitega.
+    if (c.state === "pending") {
+      c.state = "unknown";
+      c.expiresAt = now + 24 * 60 * 60_000;
+    } else {
+      deleteCommand(room, id);
+    }
   }
   let bytes = 0;
   for (const c of room.commands.values()) {
@@ -540,12 +556,25 @@ function commandId(room, key) {
 }
 function sendStored(res, code, body) {
   if (res.writableEnded || res.destroyed) return;
-  res.writeHead(code, {
+  // §432: sendJson wala unread-body jaal yaha
+  // chhoota tha — GET /commands/<key> ke saath
+  // bheji body keep-alive par agli request ki
+  // framing bigaad sakti thi.
+  const req = res.req;
+  const unread = unreadBody(req);
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
     "Cache-Control": "no-store",
-  });
-  res.end(body);
+  };
+  if (unread) headers["Connection"] = "close";
+  res.writeHead(code, headers);
+  if (unread) {
+    res.write(body);
+    closeAfterResponse(req, res);
+  } else {
+    res.end(body);
+  }
 }
 // Poller khada ho toh cancel khabar turant usi
 // poll par; na ho toh agle poll par (handlePoll
@@ -1083,7 +1112,7 @@ async function handleReply(req, res) {
     // Command bhi na ho toh purana 410.
     pruneCommands(room);
     const cmd = room.commands.get(data.id);
-    if (cmd && cmd.state === "pending" &&
+    if (cmd && cmd.state !== "done" &&
         data.notStarted === true) {
       // Kaam shuru hi nahi hua tha (phone ki
       // pre-work mana) — done store karne par wahi
@@ -1095,7 +1124,9 @@ async function handleReply(req, res) {
       cleanupRoom(room);
       return sendJson(res, 200, { ok: true });
     }
-    if (cmd && cmd.state === "pending") {
+    // §432: unknown tombstone par der se aaya
+    // jawab bhi store hoga, 410 me khoyega nahi.
+    if (cmd && cmd.state !== "done") {
       let code = Number.isInteger(data.status) ? data.status : 200;
       if (code < 200 || code > 599 || code === 204 || code === 304) code = 200;
       let body = typeof data.body === "string" ? data.body : "";
@@ -1768,12 +1799,14 @@ function bridgeSweep() {
     }
     // Khaali kamra tabhi mitega jab seq/readUpTo ka
     // matlab khatam ho: kabhi message gaya hi nahi
-    // (seq 0, adhoori koshish) aur minute bhar
-    // chhua nahi, ya TTL bhar chhua nahi. Warna
-    // seq 1 se shuru hokar client ke after_seq ke
-    // peeche ke naye message chhup jate.
-    if (room.msgs.length === 0 &&
-        ((room.seq === 0 &&
+    // (everMsg nahi, adhoori koshish) aur minute
+    // bhar chhua nahi, ya TTL bhar chhua nahi.
+    // §432: chalta send (inFlight) wala kamra
+    // kabhi nahi mitega — warna body puri hone
+    // par message orphan kamre me jaakar 200 ke
+    // saath kho jata tha.
+    if (room.msgs.length === 0 && !room.inFlight &&
+        ((!room.everMsg &&
           now - room.lastTouch > 60_000) ||
          now - room.lastTouch > BRIDGE_TTL_MS)) {
       bridgeDeleteRoom(h, room);
@@ -1782,6 +1815,10 @@ function bridgeSweep() {
   bridgeEnforceCap();
 }
 function bridgeRoomProtected(room, now) {
+  // §432: body padha ja raha send wala kamra
+  // evict nahi hoga (message orphan me kho
+  // jata tha, jawab phir bhi 200 ok).
+  if (room.inFlight) return true;
   // §425: khaali kamra (koi message nahi — nakli
   // token ya adhoori koshish) suraksha nahi payega,
   // warna nakli kamre asal ki jagah gherte hain.
@@ -1855,7 +1892,12 @@ function bridgeRoom(req, create) {
       }
       bridgeDeleteRoom(victim[0], victim[1]);
     }
-    room = { msgs: [], byId: new Map(), seq: 0,
+    // §432: seq epoch se shuru — kamra evict/
+    // recreate ho toh seq 1 se shuru hokar
+    // client ke after_seq ke peeche ke naye
+    // message hamesha chhup jate the.
+    room = { msgs: [], byId: new Map(),
+      seq: Date.now(), everMsg: false, inFlight: 0,
       lastTouch: Date.now(), bytes: 0,
       creatorIp: clientIp(req),
       readUpTo: { anti: 0, kiwi: 0 } };
@@ -1887,6 +1929,17 @@ async function handleBridgeSend(req, res) {
     return sendJson(res, found.code,
       { ok: false, error: found.error });
   }
+  // §432: body padhne ke pure samay kamra
+  // eviction/sweep se surakshit (inFlight).
+  const sendRoom = found.room;
+  sendRoom.inFlight = (sendRoom.inFlight || 0) + 1;
+  try {
+    return await handleBridgeSendInner(req, res, sendRoom);
+  } finally {
+    sendRoom.inFlight--;
+  }
+}
+async function handleBridgeSendInner(req, res, room) {
   let data;
   try {
     data = JSON.parse(await readBody(req, 32_768, false, 10_000));
@@ -1918,7 +1971,6 @@ async function handleBridgeSend(req, res) {
     return sendJson(res, 400,
       { ok: false, error: "Message samajh nahi aaya." });
   }
-  const room = found.room;
   const existing = room.byId.get(key);
   if (existing) {
     if (existing.to !== to || existing.from !== from ||
@@ -1944,6 +1996,7 @@ async function handleBridgeSend(req, res) {
     Buffer.byteLength(msg.topic) +
     msg.msg_id.length;
   room.msgs.push(msg);
+  room.everMsg = true;
   room.byId.set(key, msg);
   room.bytes = (room.bytes || 0) + msg.bytes;
   bridgeBytes += msg.bytes;
@@ -2177,6 +2230,11 @@ let globalByteAt = Date.now();
 // thodi der pause hoga (chunk phir bhi chalega,
 // per-socket seema use bandhe hue hai).
 const ipByteBuckets = new Map(); // ip -> {tokens, at}
+// §432: Map bhara ho toh naye IP ko sajha bucket
+// (Map bina seema badhta tha, har naya IP poora
+// scan bhi karta tha). Safai scan 5s me ek baar.
+const sharedIpBucket = { tokens: 12_000_000, at: 0 };
+let ipBucketSweepAt = 0;
 function wsDecode(socket, onData, onClose) {
   // Offset wala khapat (§388): pehle har frame ke
   // baad bacha hissa copy hota tha — ek chunk me
@@ -2271,15 +2329,21 @@ function wsDecode(socket, onData, onClose) {
     const ipB = socket._termuxIp || "?";
     let ipBucket = ipByteBuckets.get(ipB);
     if (!ipBucket) {
-      if (ipByteBuckets.size >= 4096) {
+      if (ipByteBuckets.size >= 4096 &&
+          nowB - ipBucketSweepAt > 5_000) {
+        ipBucketSweepAt = nowB;
         for (const [k, v] of ipByteBuckets) {
           if (nowB - v.at > 60_000) {
             ipByteBuckets.delete(k);
           }
         }
       }
-      ipBucket = { tokens: 12_000_000, at: nowB };
-      ipByteBuckets.set(ipB, ipBucket);
+      if (ipByteBuckets.size >= 4096) {
+        ipBucket = sharedIpBucket;
+      } else {
+        ipBucket = { tokens: 12_000_000, at: nowB };
+        ipByteBuckets.set(ipB, ipBucket);
+      }
     }
     ipBucket.tokens = Math.min(12_000_000,
       ipBucket.tokens + (nowB - ipBucket.at) * 6_000);
@@ -2374,9 +2438,10 @@ function wsDecode(socket, onData, onClose) {
         // Pong par bhi wahi backpressure jaal jo
         // forward par hai: na-padhne wala ping
         // bhejta rahe toh pong bina seema buffer
-        // hokar OOM kar deta tha. 4MB se zyada
-        // latka ho toh socket band.
-        if (socket.writableLength > 4_194_304) {
+        // hokar OOM kar deta tha. 1MB se zyada
+        // latka ho toh socket band (§432: kul
+        // cap nahi tha, 128 socket x 4MB).
+        if (socket.writableLength > 1_048_576) {
           socket.destroy();
           return onClose && onClose();
         }
@@ -2548,10 +2613,12 @@ server.on("upgrade", (req, socket, head) => {
       // karne se na-padhne wale pair ke peeche Node
       // aseemit buffer karta tha — bina chaabi OOM.
       // Ab dst bhara ho toh src ruke, drain par chale;
-      // 4MB se zyada latka ho toh pair band.
+      // 1MB se zyada latka ho toh pair band
+      // (§432 kul buffer seema; pause wala
+      // asal SSH isse kahin neeche rehta hai).
       const forward = (src, dst) => (d) => {
         try {
-          if (dst.writableLength > 4_194_304) {
+          if (dst.writableLength > 1_048_576) {
             src.destroy(); dst.destroy(); return;
           }
           if (!dst.write(wsFrame(d))) {

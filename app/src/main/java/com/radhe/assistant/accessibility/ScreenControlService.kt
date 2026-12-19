@@ -853,6 +853,13 @@ class ScreenControlService : AccessibilityService() {
                     "click nahi hua, nayi anumati lagegi."
             }
             val found = mutableListOf<Triple<AccessibilityNodeInfo, Boolean, Int>>()
+            // Sirf resource-id se mile match (§432):
+            // woh exact kabhi nahi bante the, isliye
+            // dohra-jaanch unhe dekhti hi nahi thi aur
+            // ped ka pehla id-match chup-chaap dab
+            // jata tha (galat row/gaana mumkin).
+            val idOnlyFound =
+                mutableListOf<AccessibilityNodeInfo>()
             var seen = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 // Badi/gehri screen par bina seema khoj thread
@@ -951,6 +958,11 @@ class ScreenControlService : AccessibilityService() {
                     if (exact || found.size < 20) {
                         found.add(Triple(node, exact, matchLen))
                     }
+                    if (idHit && !textHit && !descHit &&
+                        idOnlyFound.size < 20
+                    ) {
+                        idOnlyFound.add(node)
+                    }
                 }
                 for (i in 0 until node.childCount) {
                     if (seen >= MAX_SEARCH_NODES) break
@@ -972,11 +984,13 @@ class ScreenControlService : AccessibilityService() {
             // chalta tha. Ek hi button ke parent/
             // child node ek hi bindu par hote hain,
             // woh dohra nahi gina jayega.
-            val exactCenters = found.filter { it.second }
+            fun distinctCenters(
+                nodes: List<AccessibilityNodeInfo>
+            ): List<Pair<Int, Int>> = nodes
                 .map { item ->
                     val b = Rect()
                     try {
-                        item.first.getBoundsInScreen(b)
+                        item.getBoundsInScreen(b)
                     } catch (ignored: Throwable) {
                     }
                     b.centerX() to b.centerY()
@@ -991,11 +1005,29 @@ class ScreenControlService : AccessibilityService() {
                     }
                     acc
                 }
+            val exactCenters = distinctCenters(
+                found.filter { it.second }.map { it.first }
+            )
             if (exactCenters.size > 1) {
                 return "\"${PromptFence.strip(target)}\" " +
                     "screen par ${exactCenters.size} jagah " +
                     "hai — konsa wala dabau, pakka nahi. " +
                     "screen_read karke bindu (x,y) do."
+            }
+            // Exact label match na ho aur sirf-id match
+            // alag-alag jagah hon toh wahi dohra-mana
+            // (§432) — pehle ped ka pehla id-match
+            // chup-chaap dab jata tha. Exact match ho
+            // toh bartav waisa hi: container-id +
+            // icon-desc ek hi button dohra nahi.
+            if (exactCenters.isEmpty()) {
+                val idCenters = distinctCenters(idOnlyFound)
+                if (idCenters.size > 1) {
+                    return "\"${PromptFence.strip(target)}\" " +
+                        "screen par ${idCenters.size} jagah " +
+                        "hai — konsa wala dabau, pakka nahi. " +
+                        "screen_read karke bindu (x,y) do."
+                }
             }
             // Pakka barabar match ho toh wahi, warna
             // sabse chhota (sabse theek) substring match.

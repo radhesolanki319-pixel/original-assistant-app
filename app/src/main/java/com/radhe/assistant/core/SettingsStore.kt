@@ -769,13 +769,23 @@ class SettingsStore(context: Context) {
                 "https://api.openai.com/v1"
             else -> storedUrl
         }
+        // Login pehla dimag ho toh model bhi wahi
+        // safai lega jo kataar wala raasta leta hai
+        // (§432): Settings me baad me galat-family
+        // naam likh jaye toh woh pakke login host par
+        // model-not-found deta tha, aur login akela
+        // dimag ho toh jawab hi nahi aata tha. Stored
+        // model achhuta hai, sirf tasveer saaf hai.
+        // GEMINI kind ko haath nahi — waha pata user
+        // ka apna proxy ho sakta hai.
         val primaryModel = when {
-            mainModel.isNotBlank() -> mainModel
-            kind == ProviderKind.GEMINI ||
-                kind == ProviderKind.GOOGLE_LOGIN ->
+            kind == ProviderKind.GOOGLE_LOGIN ->
                 geminiModelOrDefault(mainModel)
             kind == ProviderKind.CHATGPT_LOGIN ->
                 chatGptModelOrDefault()
+            mainModel.isNotBlank() -> mainModel
+            kind == ProviderKind.GEMINI ->
+                geminiModelOrDefault(mainModel)
             else -> mainModel
         }
         // Model khaali ho toh chhota (aux) naam bhi
@@ -783,10 +793,15 @@ class SettingsStore(context: Context) {
         // naam par jaakar fail hoti thi. Waha bhi
         // tasveer wala asal model hi jayega. ChatGPT
         // par aux bhi ChatGPT model hi hoga, Gemini
-        // naam wahan nahi chalega.
+        // naam wahan nahi chalega. Google login par
+        // bhi wahi safai (§432), khaali aux par
+        // tasveer wala asal model.
         val primaryAux = when {
             kind == ProviderKind.CHATGPT_LOGIN ->
                 chatGptModelOrDefault()
+            kind == ProviderKind.GOOGLE_LOGIN &&
+                aux.isNotBlank() ->
+                geminiModelOrDefault(aux)
             aux.isNotBlank() -> aux
             threeBrains -> primaryModel
             else -> aux
