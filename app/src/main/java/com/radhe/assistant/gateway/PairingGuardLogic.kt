@@ -112,6 +112,24 @@ object PairingGuardLogic {
                     )
                 }
             }
+            // §420: khidki khatam ho chuki bina-rok wali
+            // entry suchi me hamesha rehti thi — 64 purani
+            // entry bhar jayein toh naye hamlaawar ki apni
+            // ginati rakhi hi nahi jati, woh akele global
+            // rok tak pahunch kar malik ko band kar sakta
+            // tha. Dono ghadiyon se khidki purani ho (ya
+            // ginati hi na ho) toh entry gira do; bhavishya
+            // wala nishan surakshit taraf rakho.
+            .filter { (_, bucket) ->
+                bucket.lockRemain > 0L ||
+                    (bucket.fails > 0 &&
+                        !(bucket.windowWall > 0L &&
+                            bucket.windowWall <
+                            nowWall - WINDOW_MS &&
+                            bucket.windowElapsed > 0L &&
+                            bucket.windowElapsed <
+                            nowElapsed - WINDOW_MS))
+            }
             .distinctBy { it.first }
             .sortedWith(
                 compareByDescending<Pair<String, Bucket>> {

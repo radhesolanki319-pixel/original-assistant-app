@@ -1272,8 +1272,14 @@ class ProcessListTool : Tool {
 
 class ProcessOutputTool : Tool {
     override val backgroundAllowed = false
-    override fun approvalSummary(argsJson: String): String =
-        "Peeche wale kaam ka output dikhau?"
+    override fun approvalSummary(argsJson: String): String {
+        // §420: MCP se aayi maang par dabba sirf yahi
+        // summary dikhata hai — kaun se kaam ka output
+        // bahar jayega, woh dikhna lazmi hai.
+        val id = ToolArgs.int(ToolArgs.parse(argsJson), "id", -1)
+        return "Peeche wale kaam ka output dikhau?\n\n" +
+            ProcessRegistry.describe(id)
+    }
     override val name = "process_output"
     override val description =
         "Read the latest output of a background terminal job by id."

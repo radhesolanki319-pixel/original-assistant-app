@@ -676,7 +676,13 @@ private val STRICT_400_KEY_MARKERS = listOf(
     "api key not valid", "api_key_expired",
     "api key expired", "credit balance",
     "failed_precondition", "permission_error",
-    "authentication_error", "unauthenticated"
+    "authentication_error", "unauthenticated",
+    // §420: pakke underscore code-roop bhi — gateway
+    // 400 par insufficient_quota de toh backup/dusra
+    // dimag ruk jata tha. Aam shabd phir bhi bahar.
+    "insufficient_quota", "resource_exhausted",
+    "rate_limit", "permission_denied",
+    "invalid api key"
 )
 
 /**

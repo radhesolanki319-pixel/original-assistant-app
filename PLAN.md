@@ -21756,3 +21756,67 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §420 Anumati adrishya akshar + pairing suchi + blank-jawab nishan (2026-12-19 shaam)
+
+Do-agent audit ke 8 pakke jaal band (design/boli/
+persona achhuta):
+
+- **dialogSafe code point:** Char-dar-Char jaanch
+  supplementary adrishya akshar (tag U+E0000..,
+  variation selector, FORMAT) kabhi pakad hi nahi
+  sakti thi — anumati dabbe me notes.txt dikh kar
+  dusri file/skill par haan mil sakti thi. Ab code
+  point-dar-code point jaanch.
+- **Pairing suchi expiry:** khidki khatam bina-rok
+  entry suchi me hamesha rehti thi; 64 bhar jayein
+  toh naya hamlaawar akele global rok tak pahunch
+  kar malik ko band kar sakta tha. Ab dono ghadiyon
+  se purani entry sanitize me girti hai.
+- **MCP andhi haan:** process_output/todo_done ka
+  dabba lakshya dikhata hi nahi tha. Ab asal kaam/
+  command dabbe me.
+- **/muse/file API 26-32:** readNBytes API 33+ hai,
+  purane Android par file hamesha fail thi. Ab haath
+  wala seema-band padhna.
+- **400 pakke code:** insufficient_quota/
+  resource_exhausted/rate_limit/permission_denied
+  STRICT_400 suchi me — gateway 400 par backup key/
+  dusra dimag ab chalega, aam shabd phir bhi bahar.
+- **SSE trailing space:** trim() kata-JSON tukde ka
+  arth-wala trailing space kha jata tha
+  ("helloworld", tool path bigadna). Ab sirf aage
+  ki jagah hatti hai.
+- **Subagent dedup + blank nishan:** §408 wala
+  same-round dedup subagent me bhi; tool chal
+  chuke hon aur jawab blank aaye toh subagent aur
+  main dono me attempted-note save/laut-ta hai —
+  dohra execution rokne ke liye.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1466 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§420 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle. Push se pehle
+origin/master ke 3 relay commit se merge lagega.
+Bache jaal: Drive resumable upload (>5MB zip phone
+test pehle), cloud worker Idempotency-Key (worker
+repo), cloud_run worker authentication (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+share-draft nishan (design faisla), SessionDb
+schema badlav se pehle migration (latent),
+same-URL DOM badlav par browser_read pin (faisla).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

@@ -388,7 +388,11 @@ class DelegateTaskTool(
                 // attempted-note jayega, warna main
                 // model ho chuka kaam dohra chala
                 // sakta hai (§397).
-                val note = if (!adhura) "" else {
+                // §420: blank jawab par bhi note jayega —
+                // tool chal chuke hon aur main model ko
+                // sirf "khaali natija" mile toh woh kaam
+                // dohra chala deta tha.
+                val note = if (!adhura && answer.isNotBlank()) "" else {
                     val names = synchronized(attemptedTools) {
                         attemptedTools.distinct()
                     }
@@ -406,7 +410,7 @@ class DelegateTaskTool(
                             "seema aa gayi, aakhri kadam pura " +
                             "nahi hua)." + note
                     answer.isBlank() ->
-                        "Subagent ne khaali natija diya."
+                        "Subagent ne khaali natija diya." + note
                     adhura ->
                         "Subagent ka adhura natija (round " +
                             "seema par ruka, aakhri kadam pura " +
@@ -471,7 +475,16 @@ class DelegateTaskTool(
                 MAX_TOOL_ROUND_CHARS /
                     result.toolCalls.size.coerceAtLeast(1)
             )
+            // §420: main loop wala §408 dedup yahan bhi —
+            // ek round me wahi maang do baar aaye toh
+            // non-idempotent tool (click/type/write)
+            // dohra nahi chalega.
+            val seenThisRound = HashSet<String>()
             for (call in result.toolCalls) {
+                val duplicateCall = call.argumentsValid &&
+                    !seenThisRound.add(
+                        call.name + "\u0000" + call.argumentsJson
+                    )
                 messages.add(
                     ChatMessage(
                         role = "tool",
@@ -479,7 +492,12 @@ class DelegateTaskTool(
                         // (file/web se) — agle round me saaf
                         // hokar hi jayega, asal loop ki tarah.
                         content = SecretGuard.scrub(
-                            if (!call.argumentsValid) {
+                            if (duplicateCall) {
+                            "Yeh wahi maang is round me pehle " +
+                                "hi chal chuki hai — dobara " +
+                                "nahi chalayi. Pehle wale " +
+                                "natije se kaam karo."
+                        } else if (!call.argumentsValid) {
                             // Yeh chhoti wajah bhi budget ke
                             // andar — lamba tool naam use
                             // phula sakta tha.

@@ -182,37 +182,43 @@ class EmptyToolRegistry : ToolRegistry {
  * chalta kuch aur. Chat safai yeh karti thi, dabba
  * nahi; ab ek jagah, saare tool surakshit.
  */
-internal fun dialogSafe(text: String): String =
-    // U+0085/U+2028/U+2029 kuch renderer me nayi
-    // kataar banate hain — nakli "Jenna: haan" wali
-    // kataar dabbe me ghus sakti thi. Jagah se badlo.
-    text.map { ch ->
-        if (ch.code == 0x0085 || ch.code == 0x2028 ||
-            ch.code == 0x2029 || ch.code == 0x061C
-        ) {
-            ' '
-        } else {
-            ch
+internal fun dialogSafe(text: String): String {
+    // §420: Char-dar-Char jaanch supplementary akshar
+    // (tag U+E0000.., variation selector U+E0100..,
+    // FORMAT) ko kabhi pakad hi nahi sakti thi — Char
+    // ka code 0xFFFF se upar jata hi nahi, surrogate
+    // jodi ke dono hisse har jaanch paar kar jate the.
+    // Ab code point-dar-code point jaanch.
+    val out = StringBuilder(text.length)
+    var i = 0
+    while (i < text.length) {
+        val cp = Character.codePointAt(text, i)
+        i += Character.charCount(cp)
+        when {
+            // U+0085/U+2028/U+2029/U+061C kuch renderer
+            // me nayi kataar/kram badalte hain — jagah.
+            cp == 0x0085 || cp == 0x2028 ||
+                cp == 0x2029 || cp == 0x061C ->
+                out.append(' ')
+            cp == '\n'.code || cp == '\t'.code ->
+                out.appendCodePoint(cp)
+            cp >= 0x20 && cp != 0x7F &&
+                cp !in 0x200B..0x200F &&
+                cp != 0xFEFF && cp != 0x00AD &&
+                cp != 0x2060 &&
+                cp !in 0x202A..0x202E &&
+                cp !in 0x2066..0x2069 &&
+                cp !in 0xE0000..0xE007F &&
+                cp !in 0xFE00..0xFE0F &&
+                cp !in 0xE0100..0xE01EF &&
+                Character.getType(cp) !=
+                    Character.FORMAT.toInt() ->
+                out.appendCodePoint(cp)
+            // Baaki adrishya/control akshar gir jayega.
         }
-    }.filter { ch ->
-        ch == '\n' || ch == '\t' ||
-            (ch.code >= 0x20 && ch.code != 0x7F &&
-                ch.code !in 0x200B..0x200F &&
-                ch.code != 0xFEFF && ch.code != 0x00AD &&
-                ch.code != 0x2060 &&
-                ch.code !in 0x202A..0x202E &&
-                ch.code !in 0x2066..0x2069 &&
-                // Tag akshar (U+E0000..E007F), variation
-                // selector aur baaki FORMAT akshar bhi
-                // adrishya hain — notes.txt<invisible>
-                // dabbe me notes.txt dikh kar dusri
-                // file par haan dilwa sakta tha.
-                ch.code !in 0xE0000..0xE007F &&
-                ch.code !in 0xFE00..0xFE0F &&
-                ch.code !in 0xE0100..0xE01EF &&
-                Character.getType(ch) !=
-                    Character.FORMAT.toInt())
-    }.joinToString("")
+    }
+    return out.toString()
+}
 
 object ApprovalGate {
 

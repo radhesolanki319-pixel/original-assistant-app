@@ -1904,9 +1904,22 @@ object MuseDoorServer {
             // Seema jaanch ke baad file badh jaye toh
             // bhi seema se zyada kabhi nahi padhenge.
             file.inputStream().use { input ->
-                val bytes = input.readNBytes(
-                    (MAX_FILE_BYTES + 1).toInt()
-                )
+                // §420: readNBytes API 33+ hai, minSdk 26
+                // par NoSuchMethodError se file hamesha
+                // fail hoti thi — haath wala seema-band
+                // padhna (BoundedRead wala andaaz).
+                val cap = (MAX_FILE_BYTES + 1).toInt()
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                while (buffer.size() < cap) {
+                    val read = input.read(
+                        chunk, 0,
+                        minOf(chunk.size, cap - buffer.size())
+                    )
+                    if (read < 0) break
+                    buffer.write(chunk, 0, read)
+                }
+                val bytes = buffer.toByteArray()
                 if (bytes.size > MAX_FILE_BYTES) {
                     return JSONObject().put("ok", false)
                         .put(

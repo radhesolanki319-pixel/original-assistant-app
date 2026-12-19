@@ -1887,7 +1887,17 @@ class AssistantAgent(
                             "hua. \"Aage badho\" bolo toh jaari karungi.)"
                     answer.isEmpty() ->
                         "arre, jawab khaali aa gaya 🥺 ek baar " +
-                            "phir bolo na"
+                            "phir bolo na" +
+                            if (attemptedTools.isEmpty()) "" else
+                                "\n\n(Yeh kaam shuru hue the, " +
+                                    "ho chuke ho sakte hain — " +
+                                    "bina jaanche dohra mat " +
+                                    "chalana: " +
+                                    attemptedTools.distinct()
+                                        .joinToString(", ") {
+                                            PromptFence.strip(it)
+                                                .take(80)
+                                        } + ")"
                     fullTextTruncated ->
                         answer + "\n\n[Jawab bahut lamba " +
                             "ho gaya tha, isliye yahi rok " +
@@ -1899,8 +1909,13 @@ class AssistantAgent(
                 // kar dohrata tha (errorLine wala bulbula
                 // pehle se save nahi hota tha).
                 var bubbleSaved = false
+                // §420: tool chal chuke hon aur final jawab
+                // blank ho toh bhi nishan save hoga —
+                // warna agle turn model/user wahi kaam
+                // dohra chala deta tha.
                 if (!isolated &&
-                    (answer.isNotEmpty() || hitToolLimit)
+                    (answer.isNotEmpty() || hitToolLimit ||
+                        attemptedTools.isNotEmpty())
                 ) {
                     // Save fail ho toh bhi bana jawab user
                     // ko jayega — pehle save ki galti poore

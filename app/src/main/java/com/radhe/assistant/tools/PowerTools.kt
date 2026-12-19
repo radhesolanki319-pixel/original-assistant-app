@@ -310,8 +310,15 @@ class TodoDoneTool(context: Context) : Tool {
     // dekhe suchi badal deta tha, mitane par anumati
     // thi par done par nahi — asangat tha (§345).
     override val backgroundAllowed = false
-    override fun approvalSummary(argsJson: String): String =
-        "Suchi ke kaam par pura nishan lagau?"
+    override fun approvalSummary(argsJson: String): String {
+        // §420: kaun se kaam par nishan lagega woh dabbe
+        // me dikhe — MCP maang par args alag se nahi
+        // dikhte, andhi haan hoti thi.
+        val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
+        val text = try { store.find(id) } catch (ignored: Throwable) { null }
+        return "Suchi ke kaam par pura nishan lagau?\n\n" +
+            (text ?: "(id $id wala kaam suchi me nahi mila)")
+    }
     override val name = "todo_done"
     override val description = "Suchi ke kaam ko pura (done) nishan lagao, id se."
     override val parametersJson =

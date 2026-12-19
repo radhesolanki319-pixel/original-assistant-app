@@ -1608,7 +1608,12 @@ class SseReassemblingInputStream(
                 firstLine = false
                 line = line.removePrefix("\uFEFF")
             }
-            val trimmed = line.trim()
+            // §420: poora trim() kata-JSON tukde ka
+            // arth-wala trailing space kha jata tha
+            // ("hello " + "world" = "helloworld", tool
+            // path bhi bigad sakta tha). Sirf aage ki
+            // jagah hatao, peeche ka akshar bacha rahe.
+            val trimmed = line.trimStart()
             val dataPayload = when {
                 trimmed.startsWith("data:") ->
                     trimmed.removePrefix("data:")
