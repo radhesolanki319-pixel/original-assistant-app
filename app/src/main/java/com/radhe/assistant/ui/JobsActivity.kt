@@ -85,6 +85,9 @@ class JobsActivity : Activity() {
             finish()
             return
         }
+        // Tapjacking jaal: overlay ke peeche se is
+        // screen par tap nahi lagega.
+        window.decorView.guardTouchesWhenObscured()
         try {
             buildUi()
             refresh()
@@ -258,6 +261,18 @@ class JobsActivity : Activity() {
                                 "dalna hoga."
                         )
                         .setPositiveButton("Make new") { _, _ ->
+                            // Dabba khulne ke baad tala lag
+                            // gaya ho toh token nahi badlega.
+                            if (try {
+                                    AppLock.isLocked(
+                                        this@JobsActivity
+                                    )
+                                } catch (ignored: Throwable) {
+                                    true
+                                }
+                            ) {
+                                return@setPositiveButton
+                            }
                             val fresh = try {
                                 AssistantApp.from(
                                     this@JobsActivity
@@ -282,7 +297,7 @@ class JobsActivity : Activity() {
                             }
                         }
                         .setNegativeButton("Cancel", null)
-                        .show()
+                        .showTapGuarded()
                 } catch (ignored: Throwable) {
                 }
             }
@@ -463,6 +478,16 @@ class JobsActivity : Activity() {
                                 "nahi hoga."
                         )
                         .setPositiveButton("Make new") { _, _ ->
+                            if (try {
+                                    AppLock.isLocked(
+                                        this@JobsActivity
+                                    )
+                                } catch (ignored: Throwable) {
+                                    true
+                                }
+                            ) {
+                                return@setPositiveButton
+                            }
                             val fresh = try {
                                 settings.rotateMcpToken()
                             } catch (ignored: Throwable) {
@@ -485,7 +510,7 @@ class JobsActivity : Activity() {
                             }
                         }
                         .setNegativeButton("Cancel", null)
-                        .show()
+                        .showTapGuarded()
                 } catch (ignored: Throwable) {
                 }
             }

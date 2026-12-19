@@ -117,6 +117,288 @@ object MuseDoorServer {
     // toh kuch der jawab hi nahi (chaabi andaza rok).
     private val authFails = mutableMapOf<String, Pair<Int, Long>>()
 
+    // Seedha darwaza idempotency (X-Idempotency-Key):
+    // relay raaste par dedup MuseRelayClient ki
+    // seen/persisted suchi karti hai, par seedhe
+    // darwaze par wahi chaabi dobara bhejne se
+    // side-effect kaam (music/screen/open-app/
+    // message) do baar ho jata tha. Yahi wahi
+    // jaal: yaad me cached natija, disk par sirf
+    // shuru/pura nishan + fingerprint (jawab body
+    // disk par kabhi nahi — restart ke baad dohra
+    // aaye toh outcome_unknown, kaam dobara nahi).
+    // Chaabi ka hash hi rakha jata hai, asal
+    // chaabi nahi. Header na ho toh purana bartav.
+    private class DoorSeenEntry(
+        var code: Int?,
+        var json: String?,
+        var completedAtMs: Long,
+        val fingerprint: String
+    )
+
+    private class DoorPersistedEntry(
+        var done: Boolean,
+        var atMs: Long,
+        val fingerprint: String
+    )
+
+    private val doorSeen = LinkedHashMap<String, DoorSeenEntry>()
+    private val doorPersisted =
+        LinkedHashMap<String, DoorPersistedEntry>()
+    private var doorPersistedLoaded = false
+    private val doorPersistLock = Any()
+
+    private fun sha256Hex(raw: String): String {
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(raw.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") {
+            "%02x".format(it.toInt() and 0xff)
+        }
+    }
+
+    private fun doorFingerprint(
+        method: String, path: String,
+        query: String, body: String
+    ): String = sha256Hex(
+        method + "\n" + path + "\n" + query + "\n" + body
+    )
+
+    /** doorSeen taale ke andar bulao. */
+    private fun pruneDoorSeenLocked() {
+        val now = System.currentTimeMillis()
+        val cutoff = now - 24L * 60 * 60 * 1000
+        doorPersisted.entries.removeAll { it.value.atMs < cutoff }
+        while (doorPersisted.size > 256) {
+            val oldestDone = doorPersisted.entries
+                .filter { it.value.done }
+                .minByOrNull { it.value.atMs } ?: break
+            doorPersisted.remove(oldestDone.key)
+        }
+        doorSeen.entries.removeAll {
+            it.value.code != null &&
+                it.value.completedAtMs < cutoff
+        }
+        while (doorSeen.size > 128) {
+            val oldest = doorSeen.entries
+                .filter { it.value.code != null }
+                .minByOrNull { it.value.completedAtMs }
+                ?: break
+            doorSeen.remove(oldest.key)
+        }
+    }
+
+    /** doorSeen taale ke andar bulao; ek hi baar padhta hai. */
+    private fun loadDoorPersistedLocked(context: Context) {
+        if (doorPersistedLoaded) return
+        doorPersistedLoaded = true
+        try {
+            val file = File(context.filesDir, "door-seen.json")
+            if (!file.isFile || file.length() > 262_144L) return
+            val root = JSONObject(
+                file.readText(StandardCharsets.UTF_8)
+            )
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                if (id.isBlank() || id.length > 200) continue
+                val entry = root.optJSONObject(id) ?: continue
+                doorPersisted[id] = DoorPersistedEntry(
+                    done = entry.optBoolean("d", false),
+                    atMs = entry.optLong("t", 0L),
+                    fingerprint = entry.optString("f", "")
+                )
+            }
+            pruneDoorSeenLocked()
+        } catch (ignored: Throwable) {
+            doorPersisted.clear()
+        }
+    }
+
+    private fun persistDoorSeen(context: Context): Boolean =
+        synchronized(doorPersistLock) {
+            try {
+                val text = synchronized(doorSeen) {
+                    pruneDoorSeenLocked()
+                    val root = JSONObject()
+                    for ((id, entry) in doorPersisted) {
+                        root.put(
+                            id,
+                            JSONObject()
+                                .put("d", entry.done)
+                                .put("t", entry.atMs)
+                                .put("f", entry.fingerprint)
+                        )
+                    }
+                    root.toString()
+                }
+                val dir = context.filesDir
+                val tmp = File(dir, "door-seen.tmp")
+                java.io.FileOutputStream(tmp).use { out ->
+                    out.write(text.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                    out.fd.sync()
+                }
+                val target = File(dir, "door-seen.json")
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    return@synchronized false
+                }
+                true
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+    private fun doorUnknownResult(): DispatchResult =
+        DispatchResult(
+            409,
+            JSONObject()
+                .put("ok", false)
+                .put("outcome_unknown", true)
+                .put(
+                    "error",
+                    "Yahi idempotency chaabi wala kaam " +
+                        "pehle ho chuka hai ya chal raha " +
+                        "hai — haalat jaancho, blind " +
+                        "retry mat karo."
+                ).toString()
+        )
+
+    private fun doorMismatchResult(): DispatchResult =
+        DispatchResult(
+            409,
+            JSONObject()
+                .put("ok", false)
+                .put("outcome_unknown", true)
+                .put(
+                    "error",
+                    "Yahi idempotency chaabi pehle alag " +
+                        "kaam par lag chuki hai — nayi " +
+                        "chaabi se bhejo, blind retry " +
+                        "mat karo."
+                ).toString()
+        )
+
+    /**
+     * Maujood entry ka natija, warna null.
+     * doorSeen taale ke andar bulao (load ho chuka ho).
+     */
+    private fun doorSeenResultLocked(
+        cacheKey: String, fingerprint: String
+    ): DispatchResult? {
+        val entry = doorSeen[cacheKey]
+        if (entry != null) {
+            if (entry.fingerprint.isNotBlank() &&
+                entry.fingerprint != fingerprint
+            ) {
+                return doorMismatchResult()
+            }
+            val code = entry.code
+            val json = entry.json
+            return if (code != null && json != null) {
+                DispatchResult(code, json)
+            } else {
+                // Kaam chal raha hai: dohra mat chalao.
+                doorUnknownResult()
+            }
+        }
+        val persisted = doorPersisted[cacheKey]
+            ?: return null
+        if (persisted.fingerprint.isNotBlank() &&
+            persisted.fingerprint != fingerprint
+        ) {
+            return doorMismatchResult()
+        }
+        // Restart ke baad dohra: jawab body disk par
+        // nahi bachi, outcome_unknown hi imaandar hai.
+        val unknown = doorUnknownResult()
+        doorSeen[cacheKey] = DoorSeenEntry(
+            unknown.code, unknown.json,
+            System.currentTimeMillis(),
+            persisted.fingerprint.ifBlank { fingerprint }
+        )
+        return unknown
+    }
+
+    /** Cached/dohra natija ho toh woh, warna null. */
+    private fun lookupDoorSeen(
+        context: Context, cacheKey: String,
+        fingerprint: String
+    ): DispatchResult? = synchronized(doorSeen) {
+        loadDoorPersistedLocked(context)
+        pruneDoorSeenLocked()
+        doorSeenResultLocked(cacheKey, fingerprint)
+    }
+
+    /**
+     * Kaam shuru karne se pehle nishan pakka karo.
+     * Null = nishan lag gaya, kaam chal sakta hai.
+     * Warna woh natija jo caller ko jayega (dohra/
+     * mismatch, ya nishan na lagne par imaandar
+     * notStarted mana — bina dohra-rok ke
+     * side-effect nahi chalega).
+     */
+    private fun reserveDoorSeen(
+        context: Context, cacheKey: String,
+        fingerprint: String
+    ): DispatchResult? {
+        synchronized(doorSeen) {
+            loadDoorPersistedLocked(context)
+            pruneDoorSeenLocked()
+            doorSeenResultLocked(cacheKey, fingerprint)
+                ?.let { return it }
+            doorSeen[cacheKey] =
+                DoorSeenEntry(null, null, 0L, fingerprint)
+            doorPersisted[cacheKey] = DoorPersistedEntry(
+                done = false,
+                atMs = System.currentTimeMillis(),
+                fingerprint = fingerprint
+            )
+        }
+        if (!persistDoorSeen(context)) {
+            synchronized(doorSeen) {
+                doorSeen.remove(cacheKey)
+                doorPersisted.remove(cacheKey)
+            }
+            persistDoorSeen(context)
+            return DispatchResult(
+                503,
+                errorJson(
+                    "Dohra-rok nishan nahi laga, kaam " +
+                        "shuru nahi kiya. Phir bhejo."
+                ),
+                notStarted = true
+            )
+        }
+        return null
+    }
+
+    private fun completeDoorSeen(
+        context: Context, cacheKey: String,
+        fingerprint: String, result: DispatchResult
+    ) {
+        synchronized(doorSeen) {
+            if (result.notStarted) {
+                // Kaam shuru hi nahi hua: nishan hatao,
+                // wahi chaabi se asal retry chalegi.
+                doorSeen.remove(cacheKey)
+                doorPersisted.remove(cacheKey)
+            } else {
+                doorSeen[cacheKey] = DoorSeenEntry(
+                    result.code, result.json,
+                    System.currentTimeMillis(), fingerprint
+                )
+                doorPersisted[cacheKey]?.let {
+                    it.done = true
+                    it.atMs = System.currentTimeMillis()
+                }
+            }
+            pruneDoorSeenLocked()
+        }
+        persistDoorSeen(context)
+    }
+
     fun statusWord(): String = synchronized(this) {
         when {
             running -> "chal raha hai"
@@ -470,6 +752,8 @@ object MuseDoorServer {
             var seenAuthorization = false
             var chunked = false
             var authorization = ""
+            var idempotencyKey = ""
+            var seenIdempotencyKey = false
             var expectContinue = false
             var headerLines = 0
             while (true) {
@@ -503,6 +787,15 @@ object MuseDoorServer {
                         }
                         seenAuthorization = true
                         authorization = line.substringAfter(":").trim()
+                    }
+                    lower.startsWith("x-idempotency-key:") -> {
+                        if (seenIdempotencyKey) {
+                            respond(client, 400, errorJson("Maang ki framing galat hai."))
+                            return
+                        }
+                        seenIdempotencyKey = true
+                        idempotencyKey =
+                            line.substringAfter(":").trim()
                     }
                     lower.startsWith("transfer-encoding:") &&
                         lower.contains("chunked") ->
@@ -568,10 +861,29 @@ object MuseDoorServer {
                 respond(client, 503, errorJson("Darwaza band ho raha hai."))
                 return
             }
-            val (code, json) = dispatch(
-                context, method, path, query, body,
-                authorization, remote.hostAddress ?: "?"
-            )
+            // Client beech me kat jaye toh chalta
+            // kaam ruke: socket EOF rakhwala
+            // (GatewayServer DisconnectWatch wala
+            // niyam). Body puri padh chuke hain,
+            // isliye aage aaya byte kachra hai aur
+            // EOF matlab caller gaya. Aadha-band
+            // (shutdownOutput) karne wala client
+            // bhi kata mana jayega — Content-Length
+            // framing me uski zaroorat nahi padti.
+            val watch = DisconnectWatch(client, input)
+            watch.start()
+            val (code, json) = try {
+                dispatch(
+                    context, method, path, query, body,
+                    authorization, remote.hostAddress ?: "?",
+                    idempotencyKey = idempotencyKey,
+                    isCancelled = {
+                        watch.disconnected.get()
+                    }
+                )
+            } finally {
+                watch.stop()
+            }
             respond(client, code, json)
         } catch (error: Throwable) {
             // Ek kharab connection darwaza nahi girayega,
@@ -633,7 +945,15 @@ object MuseDoorServer {
         body: String,
         authorization: String,
         remoteKey: String,
-        deadlineMs: Long = 0L
+        deadlineMs: Long = 0L,
+        // Seedha darwaza: X-Idempotency-Key header.
+        // Relay raasta khaali bhejta hai (waha dedup
+        // MuseRelayClient ki suchi karti hai).
+        idempotencyKey: String = "",
+        // Caller kat gaya (seedha socket EOF ya
+        // relay cancel khabar): chalta kaam ruke,
+        // shuru na hua ho toh shuru hi na ho.
+        isCancelled: () -> Boolean = { false }
     ): DispatchResult {
         // Chaabi har maang par — bina chaabi kuch nahi.
         // Seedha darwaza body se pehle bhi yahi jaanch
@@ -651,6 +971,47 @@ object MuseDoorServer {
                 authFail.first, authFail.second,
                 notStarted = true
             )
+        }
+        val sideEffect = method == "POST" && path in
+            setOf(
+                "/muse/music", "/muse/open-app",
+                "/muse/message", "/muse/screen"
+            )
+        val idemKey = idempotencyKey.trim()
+        if (idemKey.length > 200) {
+            return DispatchResult(
+                400,
+                errorJson(
+                    "Idempotency chaabi bahut lambi hai."
+                ),
+                notStarted = true
+            )
+        }
+        // Dedup sirf side-effect raaston par: padhai
+        // (status/files/notifications) har baar
+        // taaza hi sahi hai, cached purani haalat
+        // jhooth hogi.
+        val useIdem = idemKey.isNotEmpty() && sideEffect
+        val fingerprint = if (useIdem) {
+            doorFingerprint(method, path, query, body)
+        } else {
+            ""
+        }
+        val cacheKey = if (useIdem) sha256Hex(idemKey) else ""
+        if (isCancelled()) {
+            return DispatchResult(
+                503,
+                errorJson(
+                    "Caller kat gaya, kaam shuru nahi kiya."
+                ),
+                notStarted = true
+            )
+        }
+        // Dohra pehle yahi ruke: gate ki jagah bhi
+        // nahi gherega, cached natija turant milega.
+        if (useIdem) {
+            lookupDoorSeen(context, cacheKey, fingerprint)
+                ?.let { return it }
         }
         // Ek saath kaam ki seema: relay raasta socket
         // wale 8 slots ko bypass karta tha, har maang
@@ -692,11 +1053,6 @@ object MuseDoorServer {
             // warna kaam beech me kat kar
             // outcome_unknown banta tha. Music ki
             // purani 5s wali seema waisi hi.
-            val sideEffect = method == "POST" && path in
-                setOf(
-                    "/muse/music", "/muse/open-app",
-                    "/muse/message", "/muse/screen"
-                )
             val floorMs = when (path) {
                 "/muse/message" -> 15_000L
                 "/muse/screen", "/muse/open-app" -> 8_000L
@@ -715,18 +1071,63 @@ object MuseDoorServer {
                     notStarted = true
                 )
             }
-            val result = dispatchAuthed(
-                context, method, path, query, body, remoteKey,
-                epoch, deadlineMs
-            )
+            if (isCancelled()) {
+                return DispatchResult(
+                    503,
+                    errorJson(
+                        "Caller kat gaya, kaam shuru " +
+                            "nahi kiya."
+                    ),
+                    notStarted = true
+                )
+            }
+            // Nishan gate/epoch/deadline jaanch ke
+            // BAAD: busy/mana par nishan lage toh
+            // wahi chaabi ki retry cached mana par
+            // atki rehti aur asal kaam kabhi chalta
+            // hi nahi. Reserve par dohra phir jaancha
+            // jata hai (do maang ek saath aayi hon).
+            if (useIdem) {
+                reserveDoorSeen(context, cacheKey, fingerprint)
+                    ?.let { return it }
+            }
+            val result = try {
+                dispatchAuthed(
+                    context, method, path, query, body,
+                    remoteKey, epoch, deadlineMs,
+                    isCancelled
+                )
+            } catch (ignored: Throwable) {
+                // Nishan lag chuka hai: entry atki na
+                // rahe, outcome_unknown cached rahe —
+                // asar ho chuka ho sakta hai.
+                val failed = DispatchResult(
+                    500,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("outcome_unknown", sideEffect)
+                        .put(
+                            "error",
+                            "Darwaze ke andar galti hui, " +
+                                "phir try karo."
+                        ).toString()
+                )
+                if (useIdem) {
+                    completeDoorSeen(
+                        context, cacheKey, fingerprint,
+                        failed
+                    )
+                }
+                return failed
+            }
             // Kaam ke beech darwaza band/chaabi badal
             // gayi ho toh jawab purani chaabi par nahi
             // jayega; asar ho chuka ho sakta hai, isliye
             // outcome_unknown saaf — blind retry nahi.
-            if (epoch != doorEpoch) {
+            val finalResult = if (epoch != doorEpoch) {
                 // Kaam shuru ho chuka tha — notStarted
                 // nahi, cache wala outcome_unknown hi.
-                return DispatchResult(
+                DispatchResult(
                     403,
                     JSONObject()
                         .put("ok", false)
@@ -737,8 +1138,16 @@ object MuseDoorServer {
                                 "badal gayi."
                         ).toString()
                 )
+            } else {
+                DispatchResult(result.first, result.second)
             }
-            return DispatchResult(result.first, result.second)
+            if (useIdem) {
+                completeDoorSeen(
+                    context, cacheKey, fingerprint,
+                    finalResult
+                )
+            }
+            return finalResult
         } finally {
             gate.release()
         }
@@ -752,7 +1161,8 @@ object MuseDoorServer {
         body: String,
         remoteKey: String,
         epoch: Long,
-        deadlineMs: Long
+        deadlineMs: Long,
+        isCancelled: () -> Boolean = { false }
     ): Pair<Int, String> {
         return when {
             // /status aur / bhi wahi haalat — Muse
@@ -765,11 +1175,13 @@ object MuseDoorServer {
                 200 to status(context).toString()
             method == "POST" && path == "/muse/music" ->
                 200 to music(
-                    context, body, deadlineMs, epoch
+                    context, body, deadlineMs, epoch,
+                    isCancelled
                 ).toString()
             method == "POST" && path == "/muse/open-app" ->
                 200 to openApp(
-                    context, body, epoch, deadlineMs
+                    context, body, epoch, deadlineMs,
+                    isCancelled
                 ).toString()
             method == "GET" && path == "/muse/notifications" ->
                 200 to notifications(context).toString()
@@ -780,11 +1192,12 @@ object MuseDoorServer {
             method == "POST" && path == "/muse/message" ->
                 200 to message(
                     context, body, remoteKey, epoch,
-                    deadlineMs
+                    deadlineMs, isCancelled
                 ).toString()
             method == "POST" && path == "/muse/screen" ->
-                200 to screen(body, epoch, deadlineMs)
-                    .toString()
+                200 to screen(
+                    body, epoch, deadlineMs, isCancelled
+                ).toString()
             else -> 404 to errorJson(
                 "Darwaza nahi mila: " +
                     "${PromptFence.strip(method)} " +
@@ -838,7 +1251,8 @@ object MuseDoorServer {
         context: Context,
         body: String,
         deadlineMs: Long,
-        epoch: Long
+        epoch: Long,
+        isCancelled: () -> Boolean = { false }
     ): JSONObject {
         val action = try {
             JSONObject(body).optString("action").trim().lowercase()
@@ -858,7 +1272,9 @@ object MuseDoorServer {
             SystemClock.elapsedRealtime() + budget,
             // §385: revoke beech me ho toh seedhi
             // ka agla kadam fire nahi hoga.
-            stillValid = { epoch == doorEpoch }
+            stillValid = {
+                epoch == doorEpoch && !isCancelled()
+            }
         )
         val result = if (budget <= 0L) {
             "Samay khatam ho gaya, gaana wala kaam " +
@@ -909,7 +1325,8 @@ object MuseDoorServer {
         context: Context,
         body: String,
         epoch: Long,
-        deadlineMs: Long
+        deadlineMs: Long,
+        isCancelled: () -> Boolean = { false }
     ): JSONObject {
         val json = try {
             JSONObject(body)
@@ -937,7 +1354,10 @@ object MuseDoorServer {
                 ) {
                     OpenAppTool(
                         context,
-                        stillValid = { epoch == doorEpoch }
+                        stillValid = {
+                            epoch == doorEpoch &&
+                                !isCancelled()
+                        }
                     ).run(
                         JSONObject()
                             .put("name", name)
@@ -982,9 +1402,12 @@ object MuseDoorServer {
     private fun screen(
         body: String,
         epoch: Long,
-        deadlineMs: Long
+        deadlineMs: Long,
+        isCancelled: () -> Boolean = { false }
     ): JSONObject {
-        val stillValid = { epoch == doorEpoch }
+        val stillValid = {
+            epoch == doorEpoch && !isCancelled()
+        }
         val json = try {
             JSONObject(body)
         } catch (ignored: Throwable) {
@@ -1457,7 +1880,8 @@ object MuseDoorServer {
         body: String,
         remoteKey: String,
         epoch: Long,
-        deadlineMs: Long
+        deadlineMs: Long,
+        isCancelled: () -> Boolean = { false }
     ): JSONObject {
         val text = try {
             JSONObject(body).optString("text").trim()
@@ -1481,6 +1905,7 @@ object MuseDoorServer {
         val app = AssistantApp.from(context)
         var kata = false
         var revoked = false
+        var clientGone = false
         val answer = try {
             // Relay par Muse ka intezaar 280s hai —
             // usse lamba turn jawab kho deta tha aur
@@ -1521,9 +1946,23 @@ object MuseDoorServer {
                                 turn.cancel()
                                 break
                             }
+                            // Caller kat gaya (seedha
+                            // socket EOF / relay cancel
+                            // khabar): turn wahi ruke,
+                            // mare jawab par kaam aage
+                            // nahi badhega.
+                            if (isCancelled()) {
+                                clientGone = true
+                                turn.cancel()
+                                break
+                            }
                             delay(400L)
                         }
-                        if (revoked) null else turn.await()
+                        if (revoked || clientGone) {
+                            null
+                        } else {
+                            turn.await()
+                        }
                     }
                 }
             }
@@ -1549,6 +1988,11 @@ object MuseDoorServer {
                             "Darwaza band ho gaya ya " +
                                 "chaabi badal gayi, kaam " +
                                 "beech me rok diya."
+                        clientGone ->
+                            "Caller kat gaya, kaam beech " +
+                                "me rok diya — kuch kaam " +
+                                "ho chuka ho sakta hai, " +
+                                "bina jaanche phir mat bhejo."
                         kata ->
                             "Chat chal rahi thi, isliye " +
                                 "yeh kaam kata. Beech me " +
@@ -1689,6 +2133,73 @@ object MuseDoorServer {
         } finally {
             likhaiKhatm.set(true)
             try { watchdog?.interrupt() } catch (ignored: Throwable) {}
+        }
+    }
+
+    /**
+     * Socket EOF rakhwala (GatewayServer wala
+     * niyam): body padhne ke baad client kat
+     * jaye toh nishan lagta hai, chalta kaam
+     * stillValid/message-poll se rukta hai.
+     * Request ke baad aaya kachra seema tak
+     * phenka jata hai; seema paar ho toh bhi
+     * kata mana jayega.
+     */
+    private class DisconnectWatch(
+        private val client: Socket,
+        private val input: BufferedInputStream
+    ) {
+        val disconnected =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+
+        @Volatile
+        private var stopped = false
+
+        fun start() {
+            try {
+                Thread {
+                    var extra = 0
+                    while (!stopped) {
+                        try {
+                            client.soTimeout = 1_000
+                            val buf = ByteArray(8192)
+                            val n = input.read(buf)
+                            if (n < 0) {
+                                if (!stopped) {
+                                    disconnected.set(true)
+                                }
+                                return@Thread
+                            }
+                            extra += n
+                            if (extra > 65_536) {
+                                disconnected.set(true)
+                                return@Thread
+                            }
+                        } catch (
+                            timeout: java.net.SocketTimeoutException
+                        ) {
+                            // Client zinda hai, phir jaancho.
+                        } catch (ignored: Throwable) {
+                            if (!stopped) {
+                                disconnected.set(true)
+                            }
+                            return@Thread
+                        }
+                    }
+                }.apply {
+                    isDaemon = true
+                    name = "door-disconnect-watch"
+                    start()
+                }
+            } catch (ignored: Throwable) {
+                // Rakhwala na uthe toh purana bartav:
+                // kaam pura hoga, jawab likhai par
+                // kataav pakda jayega.
+            }
+        }
+
+        fun stop() {
+            stopped = true
         }
     }
 

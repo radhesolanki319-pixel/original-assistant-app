@@ -64,7 +64,14 @@ data class CronJob(
     // hogi (§346). Dobara chalana nahi hai: tool
     // asar aadha ho chuka ho sakta hai.
     val claimedFor: Long = 0L,
-    val claimAt: Long = 0L
+    val claimAt: Long = 0L,
+    // Kataar-timeout par dobara lagne ki ginati:
+    // turn shuru hi na hua ho (taala kataar me
+    // 10 minute beet gaye) toh baari kho ti nahi,
+    // stagger ke saath phir lagti hai. Ginati
+    // pakki hai taaki har naye alarm par seema
+    // taaza na ho jaye; asal natije par 0.
+    val queueRetries: Int = 0
 )
 
 /** Jobs ki file — app ke apne folder me, har kaam jaal me. */
@@ -184,7 +191,9 @@ class CronStore(context: Context) {
                         enabled = o.optBoolean("enabled", true),
                         createdAt = o.optLong("createdAt"),
                         claimedFor = o.optLong("claimedFor"),
-                        claimAt = o.optLong("claimAt")
+                        claimAt = o.optLong("claimAt"),
+                        queueRetries = o.optInt("queueRetries")
+                            .coerceIn(0, 20)
                     )
                 } catch (ignored: Throwable) {
                     null
@@ -415,6 +424,7 @@ class CronStore(context: Context) {
                         .put("createdAt", job.createdAt)
                         .put("claimedFor", job.claimedFor)
                         .put("claimAt", job.claimAt)
+                        .put("queueRetries", job.queueRetries)
                 )
             }
             // Likhne se thik pehle dobara jaanch: raasta
@@ -1354,6 +1364,15 @@ class CronWorker(
 
         var resultText: String
         var agentSavedAnswer = false
+        // Turn shuru hua ya kataar me hi timeout:
+        // signalKnown sirf AssistantAgent raaste
+        // par sach hai — dusre agent par shuru
+        // hone ka saboot nahi, dobara chalana
+        // dohra asar kar sakta hai, isliye waha
+        // purana fallback hi chalega.
+        var turnStarted = false
+        var signalKnown = false
+        var queueTimeout = false
         // Session reply se pehle pakdo: fallback bulbula
         // usi baatcheet me jayega jisme turn chala tha,
         // beech me badli hui baatcheet me nahi.
@@ -1405,10 +1424,12 @@ class CronWorker(
                 val label = "⏰ Samay wala kaam: " + job.title
                 val assistant = app.agent as? AssistantAgent
                 if (assistant != null) {
+                    signalKnown = true
                     assistant.replyWithSaveState(
                         prompt,
                         origin = com.radhe.assistant.agent.TurnOrigin.CRON,
-                        storedLabel = label
+                        storedLabel = label,
+                        onTurnStarted = { turnStarted = true }
                     ) { }
                 } else {
                     (app.agent.reply(
@@ -1419,6 +1440,11 @@ class CronWorker(
                 }
             }
             agentSavedAnswer = answer?.second == true
+            // Timeout kataar me hua, turn shuru hi
+            // nahi hua: baari khoi nahi hai, neeche
+            // stagger ke saath dobara lagegi.
+            queueTimeout = answer == null &&
+                signalKnown && !turnStarted
             resultText = answer?.first ?: "Kaam samay par pura nahi hua (10 minute seema)."
         } catch (error: CancellationException) {
             // Worker khud roka gaya ho (system) toh wahi
@@ -1456,6 +1482,77 @@ class CronWorker(
             resultText = "Kaam fail hua — " +
                 com.radhe.assistant.agent.JennaPersona
                     .errorLine(error.message)
+        }
+
+        // Kataar-timeout: daawa wapas rakho aur
+        // stagger ke saath dobara lagao — pehle
+        // kai kaam ek saath daawa karke kataar me
+        // 10 minute khade rehte the, phir sab ke
+        // sab "samay par pura nahi" bulbula +
+        // notification ke saath baari kho dete
+        // the, jabki kaam shuru hi nahi hua tha.
+        // Stagger id se bandha hai taaki saare
+        // kaam ek hi pal phir kataar me na ghusein;
+        // ginati seema (MAX_QUEUE_RETRIES) ke baad
+        // imaandar fallback bulbula + khabar hi
+        // jayegi. Chala hua turn yaha aata hi
+        // nahi (turnStarted), dohra asar nahi.
+        if (queueTimeout &&
+            job.queueRetries < MAX_QUEUE_RETRIES
+        ) {
+            val retryNow = System.currentTimeMillis()
+            val staggerMs = (3L +
+                (job.id.hashCode() and Int.MAX_VALUE) % 5L +
+                job.queueRetries) * 60_000L
+            var restored = false
+            val updated = try {
+                store.updateIfPresent(jobId) { current ->
+                    // Taaza haalat jeetegi: daawa ya
+                    // agla samay badal gaya ho (user
+                    // ne beech me band/chalu/badlav
+                    // kiya) toh haath mat lagao.
+                    // Dohrane wala band ho toh bhi
+                    // nahi (daawa use band karta hi
+                    // nahi); ek-baar wala daave se
+                    // band hai, wahi phir chalu hoga.
+                    if (current.claimAt != job.claimAt ||
+                        current.nextRunAt != job.nextRunAt ||
+                        (current.intervalMinutes > 0L &&
+                            !current.enabled)
+                    ) {
+                        current
+                    } else {
+                        restored = true
+                        current.copy(
+                            enabled = true,
+                            nextRunAt = retryNow + staggerMs,
+                            claimedFor = 0L,
+                            claimAt = 0L,
+                            queueRetries =
+                                current.queueRetries + 1,
+                            lastResult = "Kataar me " +
+                                "intezaar lamba ho gaya, " +
+                                "kaam shuru nahi hua tha — " +
+                                "thodi der me dobara lagega."
+                        )
+                    }
+                }
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (restored && updated != null) {
+                // Bulbula/notification nahi: baari
+                // abhi bachi hai, khabar tabhi jab
+                // asal natija aaye ya seema khatam ho.
+                CronScheduler.schedule(
+                    applicationContext, updated,
+                    replaceRunning = true
+                )
+                return Result.success()
+            }
+            // Daawa wapas nahi rakha gaya (likhai
+            // fail / haalat badli): neeche imaandar
+            // fallback hi jayega.
         }
 
         // Timeout/rukna/fail par natija chat me bhi
@@ -1510,7 +1607,8 @@ class CronWorker(
                     !current.enabled -> current.copy(
                         lastRunAt = now, lastResult = resultText,
                         claimedFor = clearClaimedFor,
-                        claimAt = clearClaimAt
+                        claimAt = clearClaimAt,
+                        queueRetries = 0
                     )
                     current.intervalMinutes > 0L &&
                         current.nextRunAt != job.nextRunAt ->
@@ -1518,7 +1616,8 @@ class CronWorker(
                             lastRunAt = now,
                             lastResult = resultText,
                             claimedFor = clearClaimedFor,
-                            claimAt = clearClaimAt
+                            claimAt = clearClaimAt,
+                            queueRetries = 0
                         )
                     current.intervalMinutes > 0L -> {
                         // Agla samay claim ne grid par rakha
@@ -1547,7 +1646,8 @@ class CronWorker(
                             lastResult = resultText,
                             nextRunAt = next,
                             claimedFor = clearClaimedFor,
-                            claimAt = clearClaimAt
+                            claimAt = clearClaimAt,
+                            queueRetries = 0
                         )
                     }
                     // Ek-baar wala: daave ne use band kiya
@@ -1566,7 +1666,8 @@ class CronWorker(
                         lastRunAt = now,
                         lastResult = resultText,
                         claimedFor = clearClaimedFor,
-                        claimAt = clearClaimAt
+                        claimAt = clearClaimAt,
+                        queueRetries = 0
                     )
                 }
             }
@@ -1702,6 +1803,11 @@ class CronWorker(
         const val KEY_JOB_ID = "job_id"
         private const val CHANNEL_ID = "assistant_cron"
         private const val TURN_TIMEOUT_MS = 10 * 60_000L
+        // Kataar-timeout par dobara lagne ki seema:
+        // har chakkar 10 minute kataar + stagger,
+        // isse zyada matlab kataar kabhi khaali
+        // hi nahi hoti — imaandar khabar jayegi.
+        private const val MAX_QUEUE_RETRIES = 6
         private const val CLAIM_GRACE_MS = 60_000L
     }
 }

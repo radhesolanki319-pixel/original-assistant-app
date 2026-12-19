@@ -150,6 +150,9 @@ class SettingsActivity : Activity() {
             finish()
             return
         }
+        // Tapjacking jaal: overlay ke peeche se is
+        // screen par tap nahi lagega.
+        window.decorView.guardTouchesWhenObscured()
         try {
             window.setSoftInputMode(
                 android.view.WindowManager.LayoutParams

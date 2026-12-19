@@ -465,7 +465,9 @@ class ChatGptClient(
                     "Server jawab nahi de raha — stream rok diya gaya"
                 )
             }
-            streamChars += line.length
+            // +1 newline ka: khaali/CR line flood
+            // kul seema se bach jata tha.
+            streamChars += line.length + 1
             if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
                 streamTruncated = true
                 break
@@ -1201,6 +1203,14 @@ class ChatGptClient(
      */
     private fun validToolArgs(args: String): Boolean {
         if (args.isBlank()) return true
+        // Args string ke andar ki teh bahari scan
+        // me nahi ginti — gehre args parse stack
+        // gira sakte the. Seema paar = invalid.
+        if (jsonNestingDepth(args, MAX_JSON_DEPTH) >
+            MAX_JSON_DEPTH
+        ) {
+            return false
+        }
         return try {
             json.parseToJsonElement(args) is JsonObject
         } catch (ignored: Throwable) {

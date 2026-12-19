@@ -604,7 +604,10 @@ class AnthropicClient : ModelClient {
                     "Server jawab nahi de raha — stream rok diya gaya"
                 )
             }
-            streamChars += line.length
+            // +1 newline ka: khaali/CR linein bina
+            // ginati ke flood karke kul seema paar
+            // kar jati thi (line lambai 0 rehti thi).
+            streamChars += line.length + 1
             if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
                 streamTruncated = true
                 break
@@ -947,10 +950,22 @@ class AnthropicClient : ModelClient {
         if (!sawAnyData && plainJson.isNotBlank()) {
             // Saada (bina-stream) JSON jawab:
             // content blocks + stop_reason.
+            // Teh seema paar = parse fail wala
+            // bartav (root null, neeche imaandar
+            // "koi jawab nahi"): gehra JSON parse
+            // recursion stack gira sakta tha.
             val root = try {
-                json.parseToJsonElement(
-                    plainJson.toString()
-                ).jsonObject
+                if (jsonNestingDepth(
+                        plainJson.toString(),
+                        MAX_JSON_DEPTH
+                    ) > MAX_JSON_DEPTH
+                ) {
+                    null
+                } else {
+                    json.parseToJsonElement(
+                        plainJson.toString()
+                    ).jsonObject
+                }
             } catch (ignored: Throwable) {
                 null
             }
@@ -1229,7 +1244,13 @@ class AnthropicClient : ModelClient {
                         },
                         name = builder.name,
                         argumentsJson = if (valid) rawArgs else "{}",
-                        argumentsValid = valid
+                        argumentsValid = valid,
+                        // Server di id hai toh nishan
+                        // rakho (Gemini/ChatGPT wala
+                        // niyam) — withUniqueIds wahi
+                        // id dohra aane par dusri
+                        // maang chalane nahi dega.
+                        idFromServer = builder.id.isNotBlank()
                     )
                 }.filter { it.name.isNotBlank() }.withUniqueIds(),
                 finishReason = finishReason,
@@ -1321,6 +1342,14 @@ class AnthropicClient : ModelClient {
      *  partial_json kabhi nahi chalega. Khaali = bina-arg. */
     private fun validToolArgs(args: String): Boolean {
         if (args.isBlank()) return true
+        // Args string ke andar ki teh bahari scan
+        // me nahi ginti — gehre args parse stack
+        // gira sakte the. Seema paar = invalid.
+        if (jsonNestingDepth(args, MAX_JSON_DEPTH) >
+            MAX_JSON_DEPTH
+        ) {
+            return false
+        }
         return try {
             json.parseToJsonElement(args) is JsonObject
         } catch (ignored: Throwable) {

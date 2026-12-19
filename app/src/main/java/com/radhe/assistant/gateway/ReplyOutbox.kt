@@ -275,7 +275,19 @@ object ReplyOutbox {
                 if (kept.size != all.size) save(context, kept.toMutableList())
                 kept.filter {
                     val deferred = deferredRecently[it.id]
+                    // Taaza in-flight nishan wali entry
+                    // dobara due nahi: do flush ek
+                    // saath chalein toh wahi jawab do
+                    // baar jata tha. Lease (IN_FLIGHT_MS)
+                    // beet jaye toh phir due — bhejne
+                    // wala mar gaya ho toh jawab atka
+                    // nahi rahega. pruneGuards purana
+                    // nishan hata bhi deta hai, yeh
+                    // jaanch usi ka pakka roop hai.
+                    val flightAt = inFlight[it.id]
                     it.kind == kind && it.guard == guard &&
+                        (flightAt == null ||
+                            now - flightAt > IN_FLIGHT_MS) &&
                         maxOf(it.nextTryMs, deferred?.nextTryMs ?: 0L) <= now
                 // Sirf asal me li gayi entryein in-flight
                 // nishan lengi: pehle saari due entryein

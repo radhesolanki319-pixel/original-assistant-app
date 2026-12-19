@@ -199,6 +199,10 @@ function roomFor(auth) {
       hash, poller: null, pollerTimer: null,
       pollerInstance: null, pollerIp: null,
       queue: [], waiting: new Map(),
+      // Ack ho chuki maang ka caller kat jaye toh
+      // id yaha: agle poll par Jenna ko cancel
+      // khabar jayegi, chalta kaam rukega.
+      cancelled: new Map(),
       pending: 0, lastTouch: Date.now(),
       ackCapable: false, lastPollAt: 0,
       ackReplyReaders: 0,
@@ -238,29 +242,111 @@ function roomPeek(auth) {
 // kamre me waiter/poller daal dega aur maang 280s
 // atki rahegi, jabki Jenna naye kamre me poll karegi.
 function cleanupRoom(room) {
+  pruneCancelled(room);
   if (!room.poller && room.queue.length === 0 &&
       room.waiting.size === 0 && room.pending === 0 &&
+      room.cancelled.size === 0 &&
       rooms.get(room.hash) === room) {
     rooms.delete(room.hash);
   }
 }
 
+// Maang ki body puri padhi hi nahi gayi (early
+// reject: chaabi/cap/framing, ya readBody mana)
+// toh bachi body keep-alive par agli maang ki
+// framing bigaad sakti thi / socket latka
+// rehta tha. Jawab bhej kar connection band:
+// Connection: close + finish par socket
+// destroy. Body puri padhi ho (aam jawab,
+// long-poll waiter, poll 204) toh purana
+// keep-alive bartav waisa hi.
+function unreadBody(req) {
+  // req.complete body padhne par hi true hota
+  // hai — bina-body GET/poll par bhi false
+  // rehta hai, isliye sirf asal body framing
+  // (content-length > 0 ya chunked) ke saath
+  // adhura padha hona hi unread hai. Warna har
+  // aam jawab par Connection: close lag jata.
+  return !!req && !req.complete &&
+    (Number(req.headers["content-length"] || 0) > 0 ||
+      req.headers["transfer-encoding"] !== undefined);
+}
+function closeAfterResponse(req, res) {
+  res.end(() => {
+    try { req.socket.destroy(); } catch (e) {}
+  });
+}
 function sendJson(res, code, obj) {
   if (res.writableEnded || res.destroyed) return;
   const body = Buffer.from(JSON.stringify(obj), "utf8");
-  res.writeHead(code, {
+  const req = res.req;
+  const unread = unreadBody(req);
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": body.length,
     "Cache-Control": "no-store",
-  });
-  res.end(body);
+  };
+  if (unread) headers["Connection"] = "close";
+  res.writeHead(code, headers);
+  if (unread) {
+    res.write(body);
+    closeAfterResponse(req, res);
+  } else {
+    res.end(body);
+  }
 }
 
 // 204 ke saath body nahi jati — khaali jawab saaf bhejo.
 function sendEmpty(res) {
   if (res.writableEnded || res.destroyed) return;
-  res.writeHead(204, { "Cache-Control": "no-store" });
-  res.end();
+  const req = res.req;
+  const unread = unreadBody(req);
+  const headers = { "Cache-Control": "no-store" };
+  if (unread) headers["Connection"] = "close";
+  res.writeHead(204, headers);
+  if (unread) closeAfterResponse(req, res);
+  else res.end();
+}
+
+// Cancel khabar seema-band: 10 minute purani ya
+// 64 se zyada entry nahi — kaam utne me khatam
+// ho chuka hoga, khabar bekaar hai.
+function pruneCancelled(room) {
+  const cutoff = Date.now() - 600_000;
+  for (const [id, at] of room.cancelled) {
+    if (at < cutoff) room.cancelled.delete(id);
+  }
+  while (room.cancelled.size > 64) {
+    room.cancelled.delete(
+      room.cancelled.keys().next().value);
+  }
+}
+// Poller khada ho toh cancel khabar turant usi
+// poll par; na ho toh agle poll par (handlePoll
+// pump se pehle yahi bulata hai). true = khabar
+// gayi, poll khatam.
+function flushCancelled(room) {
+  pruneCancelled(room);
+  if (!room.poller || room.cancelled.size === 0) {
+    return false;
+  }
+  const ids = [...room.cancelled.keys()];
+  room.cancelled.clear();
+  const res = room.poller;
+  room.poller = null;
+  room.pollerInstance = null;
+  room.pollerIp = null;
+  if (room.pollerTimer) {
+    clearTimeout(room.pollerTimer);
+    room.pollerTimer = null;
+  }
+  sendJson(res, 200, { cancelled: ids });
+  return true;
+}
+function noteCancelled(room, id) {
+  room.cancelled.set(id, Date.now());
+  pruneCancelled(room);
+  flushCancelled(room);
 }
 
 function readBody(req, limit, reserved, deadlineMs) {
@@ -370,6 +456,9 @@ function readBody(req, limit, reserved, deadlineMs) {
 
 // Kamre me padi maang Jenna poller ko do, ho sake toh.
 function pump(room) {
+  // Cancel khabar kataar wali maang se pehle:
+  // chalta kaam ruke toh jagah khaali hogi.
+  if (flushCancelled(room)) return;
   if (!room.poller || room.queue.length === 0) return;
   const item = room.queue.shift();
   const res = room.poller;
@@ -855,6 +944,7 @@ async function handleDoor(req, res, url) {
   };
   const timer = setTimeout(() => {
     const w = room.waiting.get(id);
+    const wasAcked = !!(w && w.acked);
     if (w && w.ackTimer) clearTimeout(w.ackTimer);
     if (w && w.replyTimer) clearTimeout(w.replyTimer);
     room.waiting.delete(id);
@@ -864,6 +954,10 @@ async function handleDoor(req, res, url) {
       ok: false,
       error: "Jenna relay se judi nahi hai ya jawab samay par nahi aaya. Jenna me Muse Connection chalu hai na, jaancho.",
     });
+    // Intezaar khatam, par ack wala kaam phone
+    // par chal raha ho sakta hai — cancel khabar
+    // bhejo, warna fail ke baad bhi asar hoga.
+    if (wasAcked) noteCancelled(room, id);
     cleanupRoom(room);
   }, WAIT_MS);
   room.waiting.set(id, {
@@ -877,6 +971,12 @@ async function handleDoor(req, res, url) {
     const w = room.waiting.get(id);
     if (room.waiting.delete(id)) {
       clearTimeout(timer);
+      // Caller kat gaya par ack wala kaam phone
+      // par chal raha hai — cancel khabar agle
+      // poll par jayegi (poller khada ho toh
+      // turant). Bina-ack maang kataar se hati,
+      // kaam shuru hi nahi hua tha.
+      if (w && w.acked) noteCancelled(room, id);
       if (w && w.ackTimer) clearTimeout(w.ackTimer);
       if (w && w.replyTimer) clearTimeout(w.replyTimer);
       const i = room.queue.indexOf(item);

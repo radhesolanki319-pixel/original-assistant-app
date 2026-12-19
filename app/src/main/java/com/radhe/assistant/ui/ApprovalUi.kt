@@ -10,6 +10,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * Tap-through jaal kisi bhi view/window par: upar
+ * koi aur window (overlay) ho toh tap nahi lagega.
+ * Dabbo wala showTapGuarded aur screen/WebView
+ * sab yahi ek roop istemal karte hain.
+ */
+internal fun android.view.View?.guardTouchesWhenObscured() {
+    try {
+        this?.filterTouchesWhenObscured = true
+    } catch (ignored: Throwable) {
+    }
+}
+
+/**
  * Mitane/badlane wala dabba dikhao, tap-through jaal
  * ke saath: upar koi aur window (overlay) ho toh
  * dabbe par tap nahi lagega — overlay ke peeche se

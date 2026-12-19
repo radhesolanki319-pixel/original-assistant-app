@@ -502,6 +502,9 @@ class ChatActivity : Activity() {
             finish()
             return
         }
+        // Tapjacking jaal: overlay ke peeche se is
+        // screen par tap nahi lagega.
+        window.decorView.guardTouchesWhenObscured()
         try {
             appliedSkinId = AssistantApp.from(this).settings.skinId
             Theme.apply(appliedSkinId)
@@ -2185,6 +2188,14 @@ class ChatActivity : Activity() {
                     putExtra(Intent.EXTRA_SUBJECT, title)
                     putExtra(Intent.EXTRA_TEXT, text)
                 }
+                // IO ke beech screen peeche chali gayi
+                // ho / tala lag gaya ho toh chooser
+                // peeche se nahi khulega — chup-chaap ruk.
+                if (!resumed || isFinishing || isDestroyed ||
+                    AppLock.isLocked(this@ChatActivity)
+                ) {
+                    return@launch
+                }
                 startActivity(Intent.createChooser(send, "Share this chat"))
             } catch (error: CancellationException) {
                 throw error
@@ -2211,6 +2222,11 @@ class ChatActivity : Activity() {
                 }
                 val (session, count) = info
                 val name = session.title.ifBlank { "(untitled chat)" }
+                if (!resumed || isFinishing || isDestroyed ||
+                    AppLock.isLocked(this@ChatActivity)
+                ) {
+                    return@launch
+                }
                 AlertDialog.Builder(
                     this@ChatActivity,
                     android.R.style.Theme_Material_Dialog_Alert

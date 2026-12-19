@@ -449,7 +449,9 @@ class OpenAiClient : ModelClient {
                     "Server jawab nahi de raha — stream rok diya gaya"
                 )
             }
-            streamChars += line.length
+            // +1 newline ka: khaali/CR line flood
+            // kul seema se bach jata tha.
+            streamChars += line.length + 1
             if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
                 streamTruncated = true
                 break
@@ -622,9 +624,15 @@ class OpenAiClient : ModelClient {
                         // builder: pehle sirf pehla tukda
                         // rakha jata tha aur baad wala poora
                         // naam/args kabhi aata hi nahi tha.
-                        if (-1 in toolCalls ||
-                            toolCalls.size <
-                            BoundedRead.MAX_TOOL_CALLS
+                        // Legacy sirf tab jab modern
+                        // tool_calls builder ek bhi na
+                        // ho — dono saath aayein toh
+                        // wahi maang do baar chalti thi.
+                        // Cap bhi wahi MAX_TOOL_CALLS.
+                        if (toolCalls.keys.all { it == -1 } &&
+                            (-1 in toolCalls ||
+                                toolCalls.size <
+                                BoundedRead.MAX_TOOL_CALLS)
                         ) {
                             val builder = ToolCallBuilder()
                             appendToolName(
@@ -787,6 +795,20 @@ class OpenAiClient : ModelClient {
             // woh maang chup-chaap gayab ho jati thi aur
             // jawab khaali/aadha lagta tha.
             (delta["function_call"] as? JsonObject)?.let { legacy ->
+                // Legacy sirf bina-modern haalat me
+                // aur MAX_TOOL_CALLS cap ke andar:
+                // dono roop saath aayein toh wahi
+                // maang do baar chalti thi, aur bina
+                // cap ke -1 khana seema se bahar
+                // jud jata tha. Chal raha legacy
+                // (-1 maujood) aage badhega.
+                if (toolCalls.keys.any { it != -1 } ||
+                    (-1 !in toolCalls &&
+                        toolCalls.size >=
+                        BoundedRead.MAX_TOOL_CALLS)
+                ) {
+                    return@let
+                }
                 val builder = toolCalls.getOrPut(-1) {
                     ToolCallBuilder()
                 }
@@ -824,8 +846,20 @@ class OpenAiClient : ModelClient {
             plainJson.isNotBlank()
         ) {
             // Saada (bina-stream) JSON jawab: choices[0].message.
+            // Teh seema paar = parse fail (null),
+            // gehra JSON stack nahi girayega.
             val root = try {
-                json.parseToJsonElement(plainJson.toString()).jsonObject
+                if (jsonNestingDepth(
+                        plainJson.toString(),
+                        MAX_JSON_DEPTH
+                    ) > MAX_JSON_DEPTH
+                ) {
+                    null
+                } else {
+                    json.parseToJsonElement(
+                        plainJson.toString()
+                    ).jsonObject
+                }
             } catch (ignored: Throwable) {
                 null
             }
@@ -1073,7 +1107,11 @@ class OpenAiClient : ModelClient {
                     // (server 400 de sakta hai); maang phir bhi
                     // rehti hai taaki model ko wajah mile.
                     argumentsJson = if (valid) rawArgs else "{}",
-                    argumentsValid = valid
+                    argumentsValid = valid,
+                    // Server di id ka nishan (Gemini/
+                    // ChatGPT wala niyam) — dohra id
+                    // withUniqueIds me rukega.
+                    idFromServer = builder.id.isNotBlank()
                 )
             }.filter { it.name.isNotBlank() }.withUniqueIds(),
             // Refusal aaya ho toh woh safety wala rukna
@@ -1099,6 +1137,14 @@ class OpenAiClient : ModelClient {
      */
     private fun validToolArgs(args: String): Boolean {
         if (args.isBlank()) return true
+        // Args string ke andar ki teh bahari scan
+        // me nahi ginti — gehre args parse stack
+        // gira sakte the. Seema paar = invalid.
+        if (jsonNestingDepth(args, MAX_JSON_DEPTH) >
+            MAX_JSON_DEPTH
+        ) {
+            return false
+        }
         return try {
             json.parseToJsonElement(args) is JsonObject
         } catch (ignored: Throwable) {

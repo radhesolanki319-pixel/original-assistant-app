@@ -120,7 +120,18 @@ class CaptureProvider : ContentProvider() {
         }
         val descriptor =
             ParcelFileDescriptor.open(file, parcelMode)
-        watchSizeCap(file)
+        // Pahra na mile (8 file pehle se pahre me)
+        // toh bina-pahre fd bahar nahi jayega:
+        // band karke saaf mana. Pehle pahra chup-
+        // chaap chhoot jata tha aur seema se badi
+        // file bina rok likhi ja sakti thi.
+        if (!watchSizeCap(file)) {
+            try {
+                descriptor.close()
+            } catch (ignored: Throwable) {
+            }
+            throw FileNotFoundException("too many captures")
+        }
         return descriptor
     }
 
@@ -131,29 +142,33 @@ class CaptureProvider : ContentProvider() {
      * disk bachaya jata hai, jab tak file hai (photo
      * encode hokar mit-te hi pahra band). Kata hua
      * photo encode par imaandari se fail hoga.
+     * Pahra laga ya pehle se tha toh true; jagah
+     * na mile toh false aur fd bahar nahi jayega.
      */
-    private fun watchSizeCap(file: File) {
+    private fun watchSizeCap(file: File): Boolean {
+        var key: String? = null
         try {
-            val key = try {
+            key = try {
                 file.canonicalPath
             } catch (ignored: Throwable) {
                 file.absolutePath
             }
+            val watchKey: String = key ?: return false
             val deadline = System.currentTimeMillis() +
                 15 * 60_000L
             synchronized(watchLock) {
-                if (watchDeadlines.containsKey(key)) {
+                if (watchDeadlines.containsKey(watchKey)) {
                     // Wahi file phir khuli: pahra ek hi
                     // rahega, sirf samay aage badhega.
-                    watchDeadlines[key] = deadline
-                    return
+                    watchDeadlines[watchKey] = deadline
+                    return true
                 }
                 if (watchDeadlines.size >=
                     MAX_WATCHED_FILES
                 ) {
-                    return
+                    return false
                 }
-                watchDeadlines[key] = deadline
+                watchDeadlines[watchKey] = deadline
                 val executor = watchExecutor ?:
                     Executors
                         .newSingleThreadScheduledExecutor(
@@ -170,7 +185,7 @@ class CaptureProvider : ContentProvider() {
                                 val until = synchronized(
                                     watchLock
                                 ) {
-                                    watchDeadlines[key]
+                                    watchDeadlines[watchKey]
                                 }
                                 if (until == null ||
                                     System.currentTimeMillis() >=
@@ -191,7 +206,7 @@ class CaptureProvider : ContentProvider() {
                                     // toh pahra nahi katega.
                                     synchronized(watchLock) {
                                         val cur =
-                                            watchDeadlines[key]
+                                            watchDeadlines[watchKey]
                                         if (cur == null ||
                                             System
                                                 .currentTimeMillis() >=
@@ -199,9 +214,9 @@ class CaptureProvider : ContentProvider() {
                                             !file.exists()
                                         ) {
                                             watchDeadlines
-                                                .remove(key)
+                                                .remove(watchKey)
                                             watchTasks
-                                                .remove(key)
+                                                .remove(watchKey)
                                                 ?.cancel(false)
                                         }
                                     }
@@ -224,9 +239,22 @@ class CaptureProvider : ContentProvider() {
                         },
                         250L, 250L, TimeUnit.MILLISECONDS
                     )
-                watchTasks[key] = task
+                watchTasks[watchKey] = task
             }
+            return true
         } catch (ignored: Throwable) {
+            // Aadha laga pahra jagah na ghare.
+            try {
+                synchronized(watchLock) {
+                    val k = key
+                    if (k != null) {
+                        watchDeadlines.remove(k)
+                        watchTasks.remove(k)?.cancel(false)
+                    }
+                }
+            } catch (ignored2: Throwable) {
+            }
+            return false
         }
     }
 

@@ -776,11 +776,17 @@ class AssistantAgent(
         attachmentText: String? = null,
         origin: TurnOrigin = TurnOrigin.FOREGROUND,
         storedLabel: String? = null,
+        // Turn asal me shuru hua (taala mila) tab
+        // bulaya jata hai. Cron isse pehchanta hai
+        // ki timeout kataar me hua ya chalte turn
+        // me — kataar wala kaam dobara lagega,
+        // chala hua kabhi dohra nahi chalega.
+        onTurnStarted: (() -> Unit)? = null,
         onDelta: (String) -> Unit
     ): Pair<String, Boolean> = replyInternal(
         userText, onStatus, imageBase64, attachmentName,
         attachmentText, origin, storedLabel,
-        onDelta
+        onDelta, onTurnStarted
     )
 
     private suspend fun replyInternal(
@@ -791,7 +797,8 @@ class AssistantAgent(
         attachmentText: String?,
         origin: TurnOrigin,
         storedLabel: String?,
-        onDelta: (String) -> Unit
+        onDelta: (String) -> Unit,
+        onTurnStarted: (() -> Unit)? = null
     ): Pair<String, Boolean> {
         // §382: raasta ek, jhande usi se bane — baaki
         // saara turn-code waisa hi.
@@ -900,6 +907,14 @@ class AssistantAgent(
                     }
                     currentJob = job
                     currentBackground = background
+                }
+                // Taala mil gaya = turn shuru. Nishan
+                // runTurn se pehle: iske baad ka
+                // timeout/rukna "chala hua" gina
+                // jayega, dobara kabhi nahi chalega.
+                try {
+                    onTurnStarted?.invoke()
+                } catch (ignored: Throwable) {
                 }
                 if (background) {
                     ApprovalGate.backgroundTurns.incrementAndGet()
@@ -1040,7 +1055,10 @@ class AssistantAgent(
         } else {
             "\n\nUSER KI PERSONA HIDAYAT (bolne ka andaaz; upar ke " +
                 "suraksha aur anumati niyam isse kabhi nahi badalte):\n" +
-                persona.take(2000)
+                // Persona me chipki key model tak
+                // kabhi nahi jayegi (baaki har
+                // model-jaane wale text wala jaal).
+                SecretGuard.scrub(persona).take(2000)
         }
     } catch (ignored: Throwable) {
         ""

@@ -557,7 +557,9 @@ class GeminiClient(
                     "Server jawab nahi de raha — stream rok diya gaya"
                 )
             }
-            streamChars += line.length
+            // +1 newline ka: khaali/CR line flood
+            // kul seema se bach jata tha.
+            streamChars += line.length + 1
             if (streamChars > BoundedRead.MAX_STREAM_TOTAL_CHARS) {
                 streamTruncated = true
                 break
@@ -727,10 +729,20 @@ class GeminiClient(
 
         if (!sawAnyData && plainJson.isNotBlank()) {
             // Saada (bina-stream) JSON jawab.
+            // Teh seema paar = parse fail (null),
+            // gehra JSON stack nahi girayega.
             val parsedPlain = try {
-                json.parseToJsonElement(
-                    plainJson.toString()
-                ).jsonObject
+                if (jsonNestingDepth(
+                        plainJson.toString(),
+                        MAX_JSON_DEPTH
+                    ) > MAX_JSON_DEPTH
+                ) {
+                    null
+                } else {
+                    json.parseToJsonElement(
+                        plainJson.toString()
+                    ).jsonObject
+                }
             } catch (ignored: Throwable) {
                 null
             }

@@ -89,6 +89,10 @@ class JennaActivity : Activity() {
     private fun trackMuseDialog(
         dialog: android.app.AlertDialog
     ): android.app.AlertDialog {
+        // Tapjacking jaal: overlay ke peeche se
+        // chaabi/pairing dabba nahi dabega.
+        dialog.window?.decorView
+            .guardTouchesWhenObscured()
         museDialogs.add(dialog)
         dialog.setOnDismissListener {
             museDialogs.remove(dialog)
@@ -166,6 +170,8 @@ class JennaActivity : Activity() {
                 .setNegativeButton("Band Karo", null)
                 .show()
             driveDialog = dialog
+            dialog.window?.decorView
+                .guardTouchesWhenObscured()
             dialog.setOnDismissListener {
                 if (driveDialog === dialog) {
                     driveDialog = null
@@ -383,6 +389,13 @@ class JennaActivity : Activity() {
     // tha, dusra intezaar bina sawaal wala nakli turn
     // chalakar asal turn kaat deta tha.
     @Volatile private var screenInFlight = false
+    // Library awaaz ek hi baar padhi jayegi: baar-
+    // baar bulane par kai thread 12 MB file padhkar
+    // base64 banate the. Activity par hai, Bridge
+    // par nahi — renderer mare toh naya Bridge bhi
+    // wahi slot dekhega.
+    private val libraryAudioInFlight =
+        java.util.concurrent.atomic.AtomicBoolean(false)
     // Apne turn ke DB bulbule jo screen par pehle se paint
     // hain. Nishan (lastPaintedMessageId) akela inhe
     // peeche wale bulbulo se alag nahi kar sakta — beech
@@ -394,6 +407,9 @@ class JennaActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
     private fun createWebView(): WebView = WebView(this).apply {
+        // Tapjacking jaal: overlay ke peeche se
+        // page par tap nahi lagega.
+        guardTouchesWhenObscured()
         setBackgroundColor(Color.BLACK)
         settings.javaScriptEnabled = true
         // Page localStorage istemal hi nahi karta —
@@ -755,7 +771,11 @@ class JennaActivity : Activity() {
                 ) {
                     runOnUiThread {
                         try {
-                            if (!isFinishing && !isDestroyed) {
+                            // DNS jaanch ke beech screen
+                            // peeche chali gayi ho / tala
+                            // lag gaya ho toh link peeche
+                            // se nahi khulega.
+                            if (museActionAllowed()) {
                                 startActivity(
                                     Intent(
                                         Intent.ACTION_VIEW,
@@ -1843,6 +1863,10 @@ class JennaActivity : Activity() {
      */
     private fun requestScreenVision(text: String?) {
         try {
+            // Consent dabba sirf saamne wali, tala-
+            // khuli screen se khulega — peeche/tala
+            // par maang pending bhi nahi rakhegi.
+            if (!museActionAllowed()) return
             if (!text.isNullOrBlank()) {
                 pendingScreenText = text.trim().take(8_000)
             }
@@ -3074,10 +3098,15 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun sendScreen(text: String?) {
-            if (AppLock.isLocked(this@JennaActivity)) return
+            if (locked()) return
             runOnUiThread {
-                try { requestScreenVision(text) }
-                catch (ignored: Throwable) {}
+                try {
+                    // UI kataar tak screen peeche/tala
+                    // ho gayi ho toh consent nahi khulega.
+                    if (museActionAllowed()) {
+                        requestScreenVision(text)
+                    }
+                } catch (ignored: Throwable) {}
             }
         }
 
@@ -3721,6 +3750,23 @@ class JennaActivity : Activity() {
             }
             runOnUiThread {
                 try {
+                    // UI kataar tak screen peeche chali
+                    // gayi ho / tala lag gaya ho toh
+                    // picker/camera nahi khulega, aur
+                    // attach haalat saaf — warna agla
+                    // tap hamesha atka rehta.
+                    if (!museActionAllowed()) {
+                        attachInFlight = false
+                        pendingAttachQuestion = null
+                        try {
+                            getSharedPreferences(
+                                "attach", MODE_PRIVATE
+                            ).edit().remove("attachQuestion")
+                                .apply()
+                        } catch (ignored: Throwable) {
+                        }
+                        return@runOnUiThread
+                    }
                     if (kind?.trim() == "camera") {
                         startCameraAttach()
                         return@runOnUiThread
@@ -3828,10 +3874,17 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun saveGeminiKey(key: String?): Boolean {
             if (locked()) return false
+            // Hadd-badi chipkai hui cheez key nahi:
+            // saaf roop 512 akshar se bada ho toh
+            // kuch save nahi hoga (purani setting
+            // waisi ki waisi).
+            if (key.orEmpty().length > 4096) return false
             return try {
                 val clean = com.radhe.assistant.core
                     .SecretClean.clean(key.orEmpty())
-                if (clean.isBlank()) return false
+                if (clean.isBlank() || clean.length > 512) {
+                    return false
+                }
                 val settings =
                     AssistantApp.from(this@JennaActivity).settings
                 val profile = com.radhe.assistant.providers
@@ -4593,7 +4646,11 @@ class JennaActivity : Activity() {
          */
         @JavascriptInterface
         fun toggleFeedLike(key: String?): String =
-            if (locked()) "" else try {
+            if (locked() ||
+                key.orEmpty().trim().length > 600
+            ) {
+                ""
+            } else try {
             val kept = AssistantApp.from(this@JennaActivity)
                 .settings.toggleFeedLike(key.orEmpty())
             if (kept == null) {
@@ -4663,7 +4720,12 @@ class JennaActivity : Activity() {
         fun createLibrarySpace(
             name: String?, colour: String?
         ): Boolean =
-            if (locked()) false else try {
+            if (locked() ||
+                name.orEmpty().trim().length > 40 ||
+                colour.orEmpty().trim().length > 32
+            ) {
+                false
+            } else try {
                 AssistantApp.from(this@JennaActivity).settings
                     .addLibrarySpace(
                         name.orEmpty(), colour.orEmpty()
@@ -4757,26 +4819,39 @@ class JennaActivity : Activity() {
             if (!ASYNC_TOKEN.matches(safeToken) || locked()) {
                 return false
             }
+            // Ek slot: pehli awaaz padhi ja rahi ho
+            // toh dusri maang turant mana — thread
+            // ka dher nahi banega.
+            if (!libraryAudioInFlight
+                    .compareAndSet(false, true)
+            ) {
+                return false
+            }
             return try {
                 Thread {
-                    val data = try {
-                        LibraryFiles.audioDataUri(
-                            this@JennaActivity, path
+                    try {
+                        val data = try {
+                            LibraryFiles.audioDataUri(
+                                this@JennaActivity, path
+                            )
+                        } catch (ignored: Throwable) {
+                            ""
+                        }
+                        deliverAsync(
+                            safeToken,
+                            if (locked()) "" else data,
+                            stopIfLocked = true
                         )
-                    } catch (ignored: Throwable) {
-                        ""
+                    } finally {
+                        libraryAudioInFlight.set(false)
                     }
-                    deliverAsync(
-                        safeToken,
-                        if (locked()) "" else data,
-                        stopIfLocked = true
-                    )
                 }.also {
                     it.isDaemon = true
                     it.start()
                 }
                 true
             } catch (ignored: Throwable) {
+                libraryAudioInFlight.set(false)
                 false
             }
         }
@@ -4922,6 +4997,8 @@ class JennaActivity : Activity() {
                 val cleanTitle = title.orEmpty().trim()
                 val cleanDetail = detail.orEmpty().trim()
                 if (cleanTitle.isBlank() ||
+                    cleanTitle.length > 90 ||
+                    cleanDetail.length > 90 ||
                     com.radhe.assistant.core.SecretGuard
                         .looksSecret(cleanTitle + " " + cleanDetail)
                 ) {
@@ -5015,6 +5092,9 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun addMemory(text: String?): String {
             if (locked()) return ""
+            if (text.orEmpty().trim().length > 200) {
+                return ""
+            }
             return try {
                 val result = AssistantApp.from(this@JennaActivity)
                     .memory.appendNote(
@@ -5336,9 +5416,11 @@ class JennaActivity : Activity() {
                 putExtra(
                     android.provider.MediaStore.EXTRA_OUTPUT, uri
                 )
+                // Camera ko sirf likhna hai: padhne ki
+                // anumati mile toh woh purani photo
+                // bhi padh sakti thi.
                 addFlags(
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
                 clipData = android.content.ClipData.newRawUri(
                     "photo", uri
@@ -5412,6 +5494,20 @@ class JennaActivity : Activity() {
             .remove("cameraQuestion")
             .remove("attachQuestion").apply()
         if (name.isNullOrBlank()) return
+        // Camera ki URI anumati wapas lo: natija
+        // aa gaya, ab use is file par koi haq nahi.
+        try {
+            revokeUriPermission(
+                android.net.Uri.Builder()
+                    .scheme("content")
+                    .authority(packageName + ".capture")
+                    .appendPath(name)
+                    .build(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (ignored: Throwable) {
+        }
         val file = java.io.File(
             java.io.File(cacheDir, "attach"), name
         )

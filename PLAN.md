@@ -20767,3 +20767,65 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §405 Tapjacking/browser + relay/provider audit jaal (2026-12-19 dopahar, 13:03 run)
+
+Do-agent audit ke 20 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Tapjacking:** Jenna WebView + Drive/Muse dialog +
+  Powers/Jobs/Settings/Chat window par obscured-touch
+  jaal; Jobs token-rotation dialog tap-guarded + lock
+  dobara jaanch.
+- **Browser:** intent URL par bina-shart private-host
+  approval band — sirf pending browser_open origin se
+  exact milan par; na mile toh private host mana, purani
+  approval saaf. Payment/messaging scheme (upi/whatsapp/
+  sms aadi) manzil dikha kar haan ke baad hi khulega.
+- **Lock ke baad launch:** chat share/info, public URL,
+  attach, screen-consent — launch ke pal resumed+unlocked
+  dobara jaanch, warna chup abort.
+- **Camera/provider:** camera grant sirf write, natije par
+  revoke; CaptureProvider watcher bhara ho toh bina-pahra
+  fd nahi, open mana. ImageActivity 32MB seema, ek
+  snapshot se decode, single-flight generation jaal.
+- **Bridge seema:** key/goal/memory/space/feed-like par
+  lambai cap; libraryAudio ek samay par ek hi.
+- **Relay:** early-reject par unread body socket band
+  (Connection: close + destroy) — bina-chaabi trickle se
+  512 connection nahi rukenge; ack hue kaam ka cancel
+  notice agle poll par.
+- **Provider:** server tool-id dedup sirf id par
+  (Anthropic/OpenAI idFromServer chinhit) — replay se
+  tool do baar nahi; stream JSON gehrai 512 cap; khaali/
+  CR line bhi stream cap me; legacy function_call modern
+  ke saath dohra/cap-paar nahi.
+- **Cron/door/outbox:** kataar me mara not-started cron
+  claim wapas + stagger dobara (adhiktam 6), khabar-spam
+  nahi; ReplyOutbox in-flight lease — dohra bhejna band;
+  MuseDoor direct raaste par X-Idempotency-Key dedup +
+  disconnect par cancel (message/music/screen/open-app).
+- **Persona:** system prompt se pehle SecretGuard scrub.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1428 class, sirf purani warnings. node --check relay
+pass; relay smoke (early-reject close, keep-alive,
+cancel notice) pass. git diff --check saaf, saaf key
+grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§405 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla), signing keystore repo me tracked +
+password build file me (user faisla), cf-connecting-ip
+live jaanch (push ke baad), JS sandbox WebView seema,
+Jenna bridge concurrent audio/feed seema, Anthropic
+live-bubble proxy-dohraav seema.
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

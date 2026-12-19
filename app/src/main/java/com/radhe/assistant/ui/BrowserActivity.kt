@@ -508,9 +508,74 @@ class BrowserActivity : Activity() {
                                 "gpay", "tez"
                             )
                         ) {
-                            try {
-                                startActivity(Intent(Intent.ACTION_VIEW, uri))
-                            } catch (ignored: Throwable) {
+                            // Paise/sandesh wali scheme page
+                            // ke tap se seedha bahar nahi
+                            // jayegi: pehle dabba scheme +
+                            // asal manzil dikhayega, user
+                            // haan kahe tabhi khulega.
+                            // tel/market/geo/mailto waisa hi.
+                            if (scheme in setOf(
+                                    "upi", "paytmmp", "phonepe",
+                                    "gpay", "tez", "whatsapp",
+                                    "sms", "smsto"
+                                )
+                            ) {
+                                try {
+                                    if (!AppLock.isLocked(
+                                            this@BrowserActivity
+                                        ) && !isFinishing &&
+                                        !isDestroyed
+                                    ) {
+                                        android.app.AlertDialog
+                                            .Builder(
+                                                this@BrowserActivity
+                                            )
+                                            .setTitle(
+                                                "Open in another app?"
+                                            )
+                                            .setMessage(
+                                                scheme + ":\n" +
+                                                    uri.toString()
+                                                        .take(300)
+                                            )
+                                            .setPositiveButton(
+                                                "Open"
+                                            ) { _, _ ->
+                                                try {
+                                                    if (!AppLock
+                                                            .isLocked(
+                                                                this@BrowserActivity
+                                                            ) &&
+                                                        !isFinishing &&
+                                                        !isDestroyed
+                                                    ) {
+                                                        startActivity(
+                                                            Intent(
+                                                                Intent
+                                                                    .ACTION_VIEW,
+                                                                uri
+                                                            )
+                                                        )
+                                                    }
+                                                } catch (
+                                                    ignored: Throwable
+                                                ) {
+                                                }
+                                            }
+                                            .setNegativeButton(
+                                                "Cancel", null
+                                            )
+                                            .showTapGuarded()
+                                    }
+                                } catch (ignored: Throwable) {
+                                }
+                            } else {
+                                try {
+                                    startActivity(
+                                        Intent(Intent.ACTION_VIEW, uri)
+                                    )
+                                } catch (ignored: Throwable) {
+                                }
                             }
                         }
                         return true
@@ -619,20 +684,32 @@ class BrowserActivity : Activity() {
                 val savedOrigin = savedState
                     .getString("browser_approved_origin")
                     .orEmpty()
-                if (host.isNotEmpty() &&
+                val savedApproved = host.isNotEmpty() &&
                     host == savedState
                         .getString("browser_approved_host") &&
                     (savedOrigin.isBlank() ||
                         BrowserBridge.originOf(
                             savedCurrent
                         ) == savedOrigin)
-                ) {
+                if (savedApproved) {
                     BrowserBridge.noteApprovedHost(
                         host,
                         BrowserBridge.originOf(savedCurrent)
                     )
                 }
-                view.loadUrl(savedCurrent)
+                if (UrlGuard.isLiteralPrivateHost(host) &&
+                    !savedApproved
+                ) {
+                    // Bina anumati wala local/uljha pata
+                    // dobara banne par bhi nahi khulega.
+                    BrowserBridge.clearApprovedHost()
+                    addressView.text =
+                        "Roka gaya: page local pate " +
+                            "($host) par ja raha tha"
+                    view.loadUrl("about:blank")
+                } else {
+                    view.loadUrl(savedCurrent)
+                }
             } else {
                 // about:blank/data wala page tha — intent
                 // wala pehla page wapas zinda nahi hoga.
@@ -642,11 +719,37 @@ class BrowserActivity : Activity() {
         }
         val parsed = UrlGuard.parseHttp(url)
         if (parsed != null) {
-            BrowserBridge.noteApprovedHost(
-                parsed.host.orEmpty(),
-                BrowserBridge.originOf(url)
-            )
-            view.loadUrl(url)
+            val host = parsed.host.orEmpty()
+                .lowercase().trimEnd('.')
+            val origin = BrowserBridge.originOf(url)
+            // Anumati sirf tab, jab intent wala pata
+            // browser_open ki pending anumati se
+            // bilkul (host + origin) mile. Pehle har
+            // intent pata bina shart anumati pa leta
+            // tha — bahar ki app intent bhej kar
+            // local pate ki anumati bana sakti thi.
+            val pendingMatch = host.isNotEmpty() &&
+                host == BrowserBridge.pendingHost &&
+                BrowserBridge.pendingOrigin.isNotBlank() &&
+                origin == BrowserBridge.pendingOrigin
+            if (pendingMatch) {
+                BrowserBridge.noteApprovedHost(host, origin)
+                view.loadUrl(url)
+            } else if (UrlGuard.isLiteralPrivateHost(host)) {
+                // Bina anumati local/uljha (0x7f000001
+                // jaisa) pata khulega hi nahi, aur
+                // purani/pending anumati bhi saaf.
+                BrowserBridge.clearApprovedHost()
+                addressView.text =
+                    "Roka gaya: page local pate " +
+                        "($host) par ja raha tha"
+                view.loadUrl("about:blank")
+            } else {
+                // Aam public pata bina anumati khulega;
+                // purani anumati peeche nahi rahegi.
+                BrowserBridge.clearApprovedHost()
+                view.loadUrl(url)
+            }
         } else {
             view.loadUrl("about:blank")
         }

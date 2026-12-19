@@ -117,6 +117,9 @@ class PowersActivity : Activity() {
             finish()
             return
         }
+        // Tapjacking jaal: overlay ke peeche se is
+        // screen par tap nahi lagega.
+        window.decorView.guardTouchesWhenObscured()
         try {
             Theme.apply(AssistantApp.from(this).settings.skinId)
         } catch (ignored: Throwable) {

@@ -95,6 +95,37 @@ object MuseRelayClient {
 
     private val seen = LinkedHashMap<String, SeenEntry>()
 
+    // Relay cancel khabar: ack ho chuki maang ka
+    // caller kat jaye (ya intezaar khatam ho)
+    // toh relay agle poll par {cancelled:[id]}
+    // bhejta hai. Nishan yaha rehta hai, chalta
+    // answer() use dispatch ke isCancelled me
+    // deta hai — message turn / music / screen /
+    // open-app beech me rukte hain. Kaam khatam
+    // hote hi nishan hat jata hai taaki wahi
+    // idempotency id ki asal retry zeher na
+    // khaye; 10 minute purana nishan bhi bekaar.
+    private val cancelledIds =
+        java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun noteCancelled(ids: org.json.JSONArray) {
+        val now = System.currentTimeMillis()
+        cancelledIds.entries.removeAll {
+            now - it.value > 600_000L
+        }
+        for (i in 0 until ids.length()) {
+            val id = ids.optString(i)
+            if (id.isNotBlank() && id.length <= 200) {
+                cancelledIds[id] = now
+            }
+        }
+        while (cancelledIds.size > 256) {
+            val oldest = cancelledIds.entries
+                .minByOrNull { it.value }?.key ?: break
+            cancelledIds.remove(oldest)
+        }
+    }
+
     // Pakki (disk wali) dedup: upar wali suchi sirf
     // process ki yaad me thi — phone process mare
     // (OOM/update/reboot) toh relay wahi id dobara
@@ -351,7 +382,16 @@ object MuseRelayClient {
                             lastErrorWord = ""
                         }
                         backoffMs = 2_000L
-                        if (request != null && gen == generation &&
+                        // Cancel khabar maang nahi hai:
+                        // nishan lagao, answer thread
+                        // mat banao, poll aage chalao.
+                        val cancelIds =
+                            request?.optJSONArray("cancelled")
+                        if (cancelIds != null &&
+                            gen == generation
+                        ) {
+                            noteCancelled(cancelIds)
+                        } else if (request != null && gen == generation &&
                             answerSlots.tryAcquire()
                         ) {
                             // Maang ka kaam alag thread par —
@@ -777,7 +817,13 @@ object MuseRelayClient {
                         request.optString("body", ""),
                         request.optString("authorization", ""),
                         "relay",
-                        expiresAt
+                        expiresAt,
+                        isCancelled = {
+                            val at = cancelledIds[id]
+                            at != null &&
+                                System.currentTimeMillis() - at <=
+                                600_000L
+                        }
                     )
                     // Darwaze ki pre-work mana (chaabi/
                     // epoch/busy/deadline): kaam shuru
@@ -845,6 +891,10 @@ object MuseRelayClient {
             }
             completed = true
         } finally {
+            // Cancel nishan ka kaam khatam: hatao,
+            // warna wahi id ki retry shuru hote hi
+            // kat jayegi.
+            cancelledIds.remove(id)
             if (!completed) {
                 // Entry ab bhi null hai toh use cached
                 // 500 outcome_unknown se badlo — hatao

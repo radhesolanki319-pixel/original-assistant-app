@@ -422,7 +422,9 @@ fun objectToolSchema(
     // recursion stack gira deti thi aur har turn
     // wahi marti thi. Teh seema se zyada ho toh
     // khaali object schema, jaise kharab schema par.
-    if (jsonNestingDepth(raw) > MAX_SCHEMA_DEPTH) {
+    if (jsonNestingDepth(raw, MAX_SCHEMA_DEPTH) >
+        MAX_SCHEMA_DEPTH
+    ) {
         return emptyObjectSchema()
     }
     val parsed = try {
@@ -1138,7 +1140,13 @@ private fun isValidRegex(pattern: String): Boolean =
 /** JSON teh ginati — string ke andar ke bandhi
  *  nishan nahi ginte. Seema paar hote hi ruk jata
  *  hai, poora schema scan nahi hota. */
-private fun jsonNestingDepth(raw: String): Int {
+// Stream/plain JSON teh ki seema: isse gehra
+// jawab parse ki recursion stack gira sakta
+// tha. Asal provider jawab isse kahin kam
+// gehra hota hai.
+internal const val MAX_JSON_DEPTH = 512
+
+internal fun jsonNestingDepth(raw: String, limit: Int): Int {
     var depth = 0
     var deepest = 0
     var inString = false
@@ -1158,7 +1166,7 @@ private fun jsonNestingDepth(raw: String): Int {
                 depth++
                 if (depth > deepest) {
                     deepest = depth
-                    if (deepest > MAX_SCHEMA_DEPTH) {
+                    if (deepest > limit) {
                         return deepest
                     }
                 }
@@ -1220,14 +1228,15 @@ fun List<ToolCall>.withUniqueIds(): List<ToolCall> {
             )
         }
     }
-    val seenCalls = mutableSetOf<List<Any>>()
+    // Server id hi pehchan hai: wahi id alag
+    // naam/args ke saath dohra aaye toh bhi woh
+    // ek hi maang hai (proxy replay) — pehli
+    // bachegi, dusri chalegi nahi. Pehle naam+
+    // args alag hon toh dusri ki id badal kar
+    // dohra kaam chal jata tha.
+    val seenServerIds = mutableSetOf<String>()
     val deduped = capped.filter { call ->
-        !call.idFromServer || seenCalls.add(
-            listOf(
-                call.id, call.name, call.argumentsJson,
-                call.argumentsValid
-            )
-        )
+        !call.idFromServer || seenServerIds.add(call.id)
     }
     val seen = mutableSetOf<String>()
     return deduped.mapIndexed { index, call ->
@@ -1404,6 +1413,12 @@ class SseReassemblingInputStream(
     private var scanEscaped = false
     private var scanStarted = false
     private var scanPoisoned = false
+    // Teh seema (MAX_JSON_DEPTH) paar: jama data
+    // client tak jayega hi nahi — wahan parse
+    // recursion stack gira sakti thi. Tukda
+    // chup-chaap girta hai, stream aage chalti
+    // hai (kharab tukde wala purana bartav).
+    private var scanDropped = false
 
     private fun resetScan() {
         scanDepth = 0
@@ -1411,6 +1426,7 @@ class SseReassemblingInputStream(
         scanEscaped = false
         scanStarted = false
         scanPoisoned = false
+        scanDropped = false
     }
 
     /**
@@ -1444,7 +1460,14 @@ class SseReassemblingInputStream(
             }
             when (ch) {
                 '"' -> scanInString = true
-                '{', '[' -> scanDepth++
+                '{', '[' -> {
+                    scanDepth++
+                    if (scanDepth > MAX_JSON_DEPTH) {
+                        scanPoisoned = true
+                        scanDropped = true
+                        return false
+                    }
+                }
                 '}', ']' -> {
                     scanDepth--
                     if (scanDepth < 0) {
@@ -1491,7 +1514,13 @@ class SseReassemblingInputStream(
     }
 
     private fun flushPending() {
-        pendingData?.let { emit("data: " + it.toString()) }
+        // Teh-seema paar wala tukda phenko, bhejo
+        // mat (scanDropped dekho).
+        if (!scanDropped) {
+            pendingData?.let {
+                emit("data: " + it.toString())
+            }
+        }
         pendingData = null
         resetScan()
     }
@@ -1722,6 +1751,12 @@ internal fun errorBodyUsageObjects(
     raw: String
 ): List<JsonObject> {
     if (raw.isBlank()) return emptyList()
+    // Gehra error-body parse stack na giraye.
+    if (jsonNestingDepth(raw, MAX_JSON_DEPTH) >
+        MAX_JSON_DEPTH
+    ) {
+        return emptyList()
+    }
     return try {
         val json = Json { ignoreUnknownKeys = true }
         val roots = mutableListOf<JsonObject>()
@@ -1851,6 +1886,13 @@ object ProviderErrorText {
 
     fun extract(raw: String): String {
         if (raw.isBlank()) return "koi wajah nahi mili"
+        if (jsonNestingDepth(raw, MAX_JSON_DEPTH) >
+            MAX_JSON_DEPTH
+        ) {
+            return scrubBareProviderKeys(
+                CrashRecorder.cleanMessage(raw)
+            ).take(300)
+        }
         return try {
             val parsed = json.parseToJsonElement(raw).jsonObject
             // Google login (Code Assist) ka jawab lapeta

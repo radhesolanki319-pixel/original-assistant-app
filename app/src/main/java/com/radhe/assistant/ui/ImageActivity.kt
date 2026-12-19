@@ -99,64 +99,141 @@ class ImageActivity : Activity() {
             }
             return
         }
+        // File-size seema: hadd-badi file tasveer
+        // nahi, memory/disk ka jaal hai.
+        if (file.length() > MAX_FILE_BYTES) {
+            title.text = "Tasveer bahut badi hai: $name"
+            return
+        }
         // Decode peeche ke thread me — badi/kharab tasveer
         // pehle main thread par screen atka deti thi (ANR
-        // ka khatra). Natija sirf tab lagta hai jab screen
+        // ka khatra). Ek hi decode thread (single-flight)
+        // + peedhi jaal: screen baar-baar bane (ghumana)
+        // toh har baar naya thread nahi khada hoga, aur
+        // purani peedhi ka kaam kataar me hi chhoot
+        // jayega. Natija sirf tab lagta hai jab screen
         // abhi zinda ho; band ho chuki ho toh bitmap phenk
         // diya jata hai, mare hue view par kuch nahi lagta.
-        Thread {
-            var failure: String? = null
-            val bitmap = try {
-                val bounds = BitmapFactory.Options().apply {
-                    inJustDecodeBounds = true
+        val generation = decodeGeneration.incrementAndGet()
+        try {
+            decodeExecutor.execute {
+                if (generation != decodeGeneration.get()) {
+                    return@execute
                 }
-                BitmapFactory.decodeFile(file.path, bounds)
-                var sample = 1
-                while (bounds.outWidth / sample > MAX_DIMENSION ||
-                    bounds.outHeight / sample > MAX_DIMENSION
-                ) {
-                    sample *= 2
-                }
-                BitmapFactory.decodeFile(
-                    file.path,
-                    BitmapFactory.Options().apply {
-                        inSampleSize = sample
+                var failure: String? = null
+                val bitmap = try {
+                    // Ek hi snapshot: pehle seema-band
+                    // bytes padho, bounds aur asal decode
+                    // dono usi snapshot se. Pehle file do
+                    // baar khulti thi — beech me file
+                    // badal jaye toh bounds kisi aur
+                    // tasveer ke, decode kisi aur ka.
+                    val bytes = readBounded(file)
+                        ?: throw IllegalStateException(
+                            "tasveer bahut badi hai"
+                        )
+                    val bounds = BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
                     }
-                )
-            } catch (error: Throwable) {
-                failure = error.message ?: error.javaClass.simpleName
-                null
-            }
-            try {
-                runOnUiThread {
-                    try {
-                        if (isFinishing || isDestroyed ||
-                            AppLock.isLocked(this@ImageActivity)
-                        ) {
-                            bitmap?.recycle()
-                            return@runOnUiThread
-                        }
-                        when {
-                            bitmap != null ->
-                                image.setImageBitmap(bitmap)
-                            failure != null ->
-                                title.text = "Tasveer nahi khuli: $failure"
-                            else ->
-                                title.text = "Tasveer khul nahi payi: $name"
-                        }
-                    } catch (ignored: Throwable) {
+                    BitmapFactory.decodeByteArray(
+                        bytes, 0, bytes.size, bounds
+                    )
+                    // Decode se theek pehle bounds phir
+                    // jaancho: kharab/hadd-bade naap par
+                    // asal decode shuru hi nahi hoga.
+                    if (bounds.outWidth <= 0 ||
+                        bounds.outHeight <= 0 ||
+                        bounds.outWidth > MAX_SOURCE_DIMENSION ||
+                        bounds.outHeight > MAX_SOURCE_DIMENSION
+                    ) {
+                        throw IllegalStateException(
+                            "tasveer ka naap sahi nahi"
+                        )
                     }
+                    var sample = 1
+                    while (bounds.outWidth / sample > MAX_DIMENSION ||
+                        bounds.outHeight / sample > MAX_DIMENSION
+                    ) {
+                        sample *= 2
+                    }
+                    BitmapFactory.decodeByteArray(
+                        bytes, 0, bytes.size,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                        }
+                    )
+                } catch (error: Throwable) {
+                    failure = error.message
+                        ?: error.javaClass.simpleName
+                    null
                 }
-            } catch (ignored: Throwable) {
+                try {
+                    runOnUiThread {
+                        try {
+                            if (generation !=
+                                decodeGeneration.get() ||
+                                isFinishing || isDestroyed ||
+                                AppLock.isLocked(this@ImageActivity)
+                            ) {
+                                bitmap?.recycle()
+                                return@runOnUiThread
+                            }
+                            when {
+                                bitmap != null ->
+                                    image.setImageBitmap(bitmap)
+                                failure != null ->
+                                    title.text =
+                                        "Tasveer nahi khuli: $failure"
+                                else ->
+                                    title.text =
+                                        "Tasveer khul nahi payi: $name"
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                } catch (ignored: Throwable) {
+                }
             }
-        }.also { thread ->
-            thread.isDaemon = true
-            thread.name = "image-decode"
-        }.start()
+        } catch (ignored: Throwable) {
+            title.text = "Tasveer khul nahi payi: $name"
+        }
+    }
+
+    /** Seema-band snapshot; seema paar ho toh null. */
+    private fun readBounded(file: File): ByteArray? {
+        if (file.length() > MAX_FILE_BYTES) return null
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        file.inputStream().use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_FILE_BYTES) return null
+                out.write(buffer, 0, read)
+            }
+        }
+        return out.toByteArray()
     }
 
     companion object {
         const val EXTRA_FILE_NAME = "file_name"
         private const val MAX_DIMENSION = 2048
+        private const val MAX_SOURCE_DIMENSION = 32768
+        private const val MAX_FILE_BYTES = 32L * 1024L * 1024L
+
+        // Process-bhar ek decode thread + peedhi:
+        // screen dobara banne par thread ka dher nahi.
+        private val decodeGeneration =
+            java.util.concurrent.atomic.AtomicLong(0)
+        private val decodeExecutor =
+            java.util.concurrent.Executors
+                .newSingleThreadExecutor { runnable ->
+                    Thread(runnable).apply {
+                        isDaemon = true
+                        name = "image-decode"
+                    }
+                }
     }
 }
