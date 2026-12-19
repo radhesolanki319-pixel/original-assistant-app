@@ -26,6 +26,7 @@ import java.io.File
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -92,8 +93,17 @@ class JavascriptRunTool(private val context: Context) : Tool {
         // Poora code dikhega jo chalega — pehle 200 akshar
         // ke peeche ka hissa bina dekhe chal sakta tha.
         // Seema se bada code run() mana karta hai.
-        return "Run this JavaScript (no network/files, " +
-            "max $timeoutSec seconds)?\n\n" +
+        // Imaandar seema: network band karne ki poori
+        // koshish hai (CSP + constructor + iframe band),
+        // par WebView sandbox ki pakki guarantee nahi —
+        // WebRTC jaisa raasta kisi WebView version me
+        // khula reh sakta hai. "No network" ka pakka
+        // daawa dabbe me nahi hoga.
+        return "Run this JavaScript (network/files band " +
+            "karne ki poori koshish hai, par WebView ki " +
+            "seema hai — WebRTC jaisa raasta pakke taur " +
+            "par band hone ki guarantee nahi; max " +
+            "$timeoutSec seconds)?\n\n" +
             BoundedRead.takeSafe(code, MAX_CODE_CHARS) +
             if (code.length > MAX_CODE_CHARS) {
                 "\n… (kul ${code.length} akshar, seema " +
@@ -140,16 +150,36 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 };
               // Network darwaze band (CSP ke upar dusri parat):
               // WebRTC CSP connect-src se nahi rukta, isliye
-              // constructor hi hata diye. Galti saaf shabdon me.
+              // constructor hi hata diye. Sirf upar wali
+              // window par patch kaafi nahi tha: srcdoc
+              // iframe ke andar taazi window milti thi jisme
+              // asal RTCPeerConnection zinda tha. Isliye
+              // iframe/frame banana hi band hai (createElement,
+              // innerHTML, append — teeno raaste), iframe ke
+              // contentWindow/contentDocument bhi band, aur
+              // asal constructor ke prototype freeze hain
+              // taaki kahin se mil bhi jaye toh badla na
+              // ja sake. Galti saaf shabdon me.
               try {
                 var __noNet = function() {
                   throw new Error(
                     'Network is disabled in this sandbox');
                 };
+                try { Object.freeze(__noNet); } catch (e) {}
                 ['WebSocket', 'RTCPeerConnection',
-                 'webkitRTCPeerConnection', 'EventSource',
+                 'webkitRTCPeerConnection', 'RTCDataChannel',
+                 'RTCDtlsTransport', 'RTCIceTransport',
+                 'RTCSctpTransport', 'EventSource',
                  'Worker', 'SharedWorker', 'XMLHttpRequest',
                  'WebTransport'].forEach(function(k) {
+                  try {
+                    var __orig = window[k];
+                    if (__orig && __orig.prototype) {
+                      try {
+                        Object.freeze(__orig.prototype);
+                      } catch (e) {}
+                    }
+                  } catch (e) {}
                   try {
                     Object.defineProperty(window, k, {
                       value: __noNet, writable: false,
@@ -171,6 +201,167 @@ class JavascriptRunTool(private val context: Context) : Tool {
                     value: function() { return false; },
                     writable: false, configurable: false
                   });
+                } catch (e) {}
+                try {
+                  Object.defineProperty(navigator, 'mediaDevices', {
+                    value: undefined, writable: false,
+                    configurable: false
+                  });
+                } catch (e) {}
+                try {
+                  Object.defineProperty(window, 'open', {
+                    value: __noNet, writable: false,
+                    configurable: false
+                  });
+                } catch (e) {}
+                // Iframe/frame/object/embed banana band:
+                // taazi window hi WebRTC ka pichhla darwaza
+                // thi. Aam hisaab-kitab ko inki zaroorat
+                // nahi padti.
+                var __blockedTag = function(tag) {
+                  var t = String(tag).toLowerCase();
+                  return t === 'iframe' || t === 'frame' ||
+                    t === 'frameset' || t === 'object' ||
+                    t === 'embed';
+                };
+                var __hasBlocked = function(html) {
+                  return /<\s*(iframe|frame|frameset|object|embed)[\s>\/]/i
+                    .test(String(html));
+                };
+                try {
+                  var __create = Document.prototype.createElement;
+                  Document.prototype.createElement =
+                    function(tag) {
+                      if (__blockedTag(tag)) throw new Error(
+                        'Frames are disabled in this sandbox');
+                      return __create.apply(this, arguments);
+                    };
+                  var __createNS =
+                    Document.prototype.createElementNS;
+                  Document.prototype.createElementNS =
+                    function(ns, tag) {
+                      if (__blockedTag(
+                            String(tag).split(':').pop())) {
+                        throw new Error(
+                          'Frames are disabled in this sandbox');
+                      }
+                      return __createNS.apply(this, arguments);
+                    };
+                } catch (e) {}
+                try {
+                  [Element.prototype,
+                   window.ShadowRoot &&
+                     ShadowRoot.prototype].forEach(
+                    function(proto) {
+                      if (!proto) return;
+                      ['innerHTML', 'outerHTML'].forEach(
+                        function(prop) {
+                          var desc =
+                            Object.getOwnPropertyDescriptor(
+                              proto, prop);
+                          if (!desc || !desc.set) return;
+                          Object.defineProperty(proto, prop, {
+                            get: desc.get,
+                            set: function(html) {
+                              if (__hasBlocked(html)) {
+                                throw new Error(
+                                  'Frames are disabled in ' +
+                                  'this sandbox');
+                              }
+                              return desc.set.call(this, html);
+                            },
+                            configurable: false
+                          });
+                        });
+                    });
+                  var __insert = Element.prototype
+                    .insertAdjacentHTML;
+                  if (__insert) {
+                    Element.prototype.insertAdjacentHTML =
+                      function(pos, html) {
+                        if (__hasBlocked(html)) {
+                          throw new Error(
+                            'Frames are disabled in ' +
+                            'this sandbox');
+                        }
+                        return __insert.apply(this, arguments);
+                      };
+                  }
+                  if (Element.prototype.setHTML) {
+                    var __setHTML = Element.prototype.setHTML;
+                    Element.prototype.setHTML = function(html) {
+                      if (__hasBlocked(html)) {
+                        throw new Error(
+                          'Frames are disabled in this sandbox');
+                      }
+                      return __setHTML.apply(this, arguments);
+                    };
+                  }
+                } catch (e) {}
+                try {
+                  document.write = document.writeln = __noNet;
+                } catch (e) {}
+                // DOMParser/Range se bana iframe jodne par
+                // bhi rukega, aur jode bina bhi uski window
+                // nahi milegi (neeche contentWindow band).
+                try {
+                  var __checkNode = function(node) {
+                    if (!node) return;
+                    if (node.nodeType === 1 &&
+                        __blockedTag(node.nodeName)) {
+                      throw new Error(
+                        'Frames are disabled in this sandbox');
+                    }
+                    if (node.querySelector &&
+                        node.querySelector(
+                          'iframe,frame,frameset,object,embed')) {
+                      throw new Error(
+                        'Frames are disabled in this sandbox');
+                    }
+                  };
+                  ['appendChild', 'insertBefore',
+                   'replaceChild'].forEach(function(method) {
+                    var orig = Node.prototype[method];
+                    if (!orig) return;
+                    Node.prototype[method] = function(node) {
+                      __checkNode(node);
+                      return orig.apply(this, arguments);
+                    };
+                  });
+                  ['append', 'prepend', 'replaceChildren',
+                   'before', 'after', 'replaceWith'].forEach(
+                    function(method) {
+                      var orig = Element.prototype[method];
+                      if (!orig) return;
+                      Element.prototype[method] = function() {
+                        for (var i = 0;
+                             i < arguments.length; i++) {
+                          __checkNode(arguments[i]);
+                        }
+                        return orig.apply(this, arguments);
+                      };
+                    });
+                } catch (e) {}
+                try {
+                  [window.HTMLIFrameElement,
+                   window.HTMLFrameElement].forEach(
+                    function(ctor) {
+                      if (!ctor) return;
+                      ['contentWindow',
+                       'contentDocument'].forEach(
+                        function(prop) {
+                          try {
+                            Object.defineProperty(
+                              ctor.prototype, prop, {
+                                get: function() { return null; },
+                                configurable: false
+                              });
+                          } catch (e) {}
+                        });
+                      try {
+                        Object.freeze(ctor.prototype);
+                      } catch (e) {}
+                    });
                 } catch (e) {}
               } catch (e) {}
               try {
@@ -477,7 +668,8 @@ class JavascriptRunTool(private val context: Context) : Tool {
                         "media-src data: blob:; " +
                         "font-src data:; " +
                         "style-src 'unsafe-inline'; " +
-                        "frame-src 'none'; worker-src 'none'; " +
+                        "frame-src 'none'; child-src 'none'; " +
+                        "worker-src 'none'; webrtc 'block'; " +
                         "object-src 'none'; form-action 'none'; " +
                         "base-uri 'none'\">" +
                         "</head><body></body></html>",
@@ -740,6 +932,8 @@ class DownloadFileTool(private val context: Context) : Tool {
         } ?: path.ifBlank { "(raasta theek nahi)" }
         return "Download this file into the workspace as " +
             BoundedRead.takeSafe(shownPath, 1_000) +
+            " (redirect sirf usi site ke andar chalega, " +
+            "dusri site par gaya toh rok diya jayega)" +
             if (path.length > MAX_PATH_CHARS) {
                 " (diya raasta seema se bada hai — haan " +
                     "par bhi nahi chalega)"
@@ -889,6 +1083,12 @@ class DownloadFileTool(private val context: Context) : Tool {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
+            // Anumati sirf diye pate ke liye thi: redirect
+            // dusri site (scheme/host/port badla) par jaye
+            // toh woh pata kabhi anumati me aaya hi nahi —
+            // pehle file chup-chaap wahan se aa jati thi
+            // aur natije me asal pata dikhta bhi nahi tha.
+            val approvedOrigin = originOf(url)
             try {
                 var hops = 0
                 var finalText: String? = null
@@ -931,6 +1131,14 @@ class DownloadFileTool(private val context: Context) : Tool {
                         } else if (redirect.length > MAX_URL_CHARS) {
                             finalText = "Redirect ka pata bahut " +
                                 "lamba hai — download rok diya."
+                        } else if (approvedOrigin == null ||
+                            originOf(redirect) != approvedOrigin
+                        ) {
+                            finalText = "Redirect dusri site " +
+                                "par ja raha tha, anumati sirf " +
+                                "di gayi site ke liye thi — " +
+                                "download rok diya. Naya pata: " +
+                                shownUrl(redirect)
                         } else {
                             url = redirect
                         }
@@ -1146,11 +1354,14 @@ class DownloadFileTool(private val context: Context) : Tool {
                     body.contentType()?.toString() ?: "unknown", 100
                 )
                 // Raasta/content-type bahari data se bante
-                // hain — nishan saaf.
+                // hain — nishan saaf. Asal (redirect ke
+                // baad wala) pata bhi natije me: file
+                // kahan se aayi, yeh chhupa nahi rahega.
                 return null to PromptFence.strip(
                     "Download ho gaya: " +
                         "${workspace.relative(target)} " +
-                        "(${total / 1024} KB, $type)."
+                        "(${total / 1024} KB, $type). " +
+                        "Asal pata: " + shownUrl(url)
                 )
             } finally {
                 if (!renamed) {
@@ -1159,6 +1370,41 @@ class DownloadFileTool(private val context: Context) : Tool {
             }
         }
     }
+
+    /** Pate ki pehchan: scheme + host + asal port.
+     *  Host na mile (ajeeb pata) toh null — woh kisi
+     *  manzoor site ke barabar kabhi nahi mana jayega. */
+    private fun originOf(url: String): String? = try {
+        val uri = java.net.URI(url)
+        val scheme = uri.scheme?.lowercase(Locale.US)
+        val host = uri.host?.lowercase(Locale.US)
+        if (scheme.isNullOrBlank() || host.isNullOrBlank()) {
+            null
+        } else {
+            val port = if (uri.port >= 0) {
+                uri.port
+            } else if (scheme == "https") {
+                443
+            } else {
+                80
+            }
+            "$scheme://$host:$port"
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /** Natije me dikhne wala pata: rahasya saaf,
+     *  nishan saaf, seema-band (query me token ho
+     *  sakta hai, woh model tak nahi jayega). */
+    private fun shownUrl(url: String): String =
+        PromptFence.strip(
+            SecretGuard.scrub(
+                BoundedRead.takeSafe(
+                    CrashRecorder.cleanMessage(url), 500
+                )
+            )
+        )
 
     /** Blocking execute() turn rukne par bhi band ho. */
     private suspend inline fun <T> executeCancellable(

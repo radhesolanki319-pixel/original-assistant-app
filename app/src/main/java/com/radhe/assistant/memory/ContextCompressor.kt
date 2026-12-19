@@ -2,6 +2,7 @@ package com.radhe.assistant.memory
 
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 
 /**
  * Lambi baatcheet ka bojh halka karna.
@@ -109,7 +110,13 @@ object ContextCompressor {
         for (turn in older.asReversed()) {
             if (MAX_SUMMARY_CHARS - used < 10) break
             val who = if (turn.role == "user") "User" else "Assistant"
-            val line = PromptFence.strip(turn.content)
+            // Saar se pehle rahasya-saaf: rakhi baat me
+            // chipki key saar bankar dusre provider tak
+            // bhi ja sakti thi. Kataav se pehle scrub,
+            // warna aadhi key jaal se bach jati.
+            val line = PromptFence.strip(
+                SecretGuard.scrub(turn.content)
+            )
                 .replace(Regex("\\s+"), " ")
                 .trim().let { BoundedRead.takeSafe(it, SUMMARY_LINE_CHARS) }
             if (line.isBlank()) continue
@@ -135,11 +142,18 @@ object ContextCompressor {
     }
 
     private fun cap(turns: List<Turn>): List<Turn> = turns.map { turn ->
-        if (turn.content.length > MAX_SINGLE_CHARS) {
+        // Kataav se pehle rahasya-saaf: rakhi baat ki
+        // chipki key taaza turn bankar (kabhi dusre
+        // provider ko) phir nahi jayegi, aur aadhi
+        // kati key jaal se nahi bachegi.
+        val scrubbed = SecretGuard.scrub(turn.content)
+        if (scrubbed.length > MAX_SINGLE_CHARS) {
             turn.copy(
-                content = BoundedRead.takeSafe(turn.content, MAX_SINGLE_CHARS) +
+                content = BoundedRead.takeSafe(scrubbed, MAX_SINGLE_CHARS) +
                     "\n... [lamba tha, kata gaya]"
             )
+        } else if (scrubbed != turn.content) {
+            turn.copy(content = scrubbed)
         } else {
             turn
         }

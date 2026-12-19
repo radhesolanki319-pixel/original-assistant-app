@@ -60,6 +60,10 @@ class GeminiClient(
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Connection fail par OkHttp khud dobara POST
+            // nahi karega — generation/token ghumav dohra
+            // kharcha/login-nuksan ban sakta tha.
+            .retryOnConnectionFailure(false)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
@@ -362,10 +366,16 @@ class GeminiClient(
                     // bachi rahe — pehle khaali body par
                     // "khaali jawab" bankar quota pehchan
                     // aur kataar-switch dono ruk jate the.
+                    // 3xx par preview nahi, baaki
+                    // samay-band (OpenAiClient wala jaal).
                     val rawPreview = try {
-                        response.body?.let {
-                            BoundedRead.text(it, 8_192)
-                        } ?: ""
+                        if (response.code in 300..399) {
+                            ""
+                        } else {
+                            boundedErrorPreview(
+                                response.body, 8_192
+                            )
+                        }
                     } catch (ignored: Throwable) {
                         ""
                     }

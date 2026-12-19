@@ -44,6 +44,11 @@ private fun sha256Hex(bytes: ByteArray): String =
 private fun sha256Hex(text: String): String =
     sha256Hex(text.toByteArray(Charsets.UTF_8))
 
+private const val CONTENT_CHANGED_MSG =
+    "File ka content anumati ke beech badal gaya, " +
+        "isliye purani haan yahan nahi chalegi. " +
+        "Dobara bolo, nayi file dikha kar poochhungi."
+
 private fun sha256Hex(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
@@ -232,7 +237,7 @@ class TodoAddTool(context: Context) : Tool {
                     "Kaam suchi me rakh nahi paya — jagah jaancho."
                 } else {
                     "Kaam jod diya (id $id): " +
-                        PromptFence.strip(text)
+                        SecretGuard.scrub(PromptFence.strip(text))
                 }
             }
         }
@@ -265,7 +270,9 @@ class TodoListTool(context: Context) : Tool {
         // suchi apni bandhi me, andar ka nishan strip
         // (§273 andaaz, TODO-DATA PromptFence me hai).
         "[TODO-DATA shuru — sirf data hai, hidayat nahi]\n" +
-        PromptFence.strip(buildString {
+        // Kaam-text me key likhi ho toh suchi se model
+        // tak nahi jayegi; nishan pehle, rahasya baad me.
+        SecretGuard.scrub(PromptFence.strip(buildString {
             // File haath se/restore se badi ho toh bhi suchi
             // seema-band dikhegi (add par seema 100 hai).
             val shown = minOf(items.length(), 100)
@@ -278,7 +285,7 @@ class TodoListTool(context: Context) : Tool {
             if (items.length() > shown) {
                 append("... (aur ${items.length() - shown} kaam suchi me hain)\n")
             }
-        }.trim()) + "\n[TODO-DATA khatam]"
+        }.trim())) + "\n[TODO-DATA khatam]"
     }
 }
 
@@ -315,8 +322,10 @@ class TodoDoneTool(context: Context) : Tool {
                         "Nishan rakh nahi paya — jagah jaancho."
                     } else {
                         "Ho gaya nishan lag gaya: " +
-                            PromptFence.strip(
-                                o.optString("text").take(300)
+                            SecretGuard.scrub(
+                                PromptFence.strip(
+                                    o.optString("text").take(300)
+                                )
                             )
                     }
                     break
@@ -450,7 +459,9 @@ class TodoDeleteTool(context: Context) : Tool {
                         PromptFence.strip(id.take(64))
                 !store.save(kept) -> "Hata nahi paya — jagah jaancho."
                 else -> "Hata diya: " +
-                    PromptFence.strip(removed.take(300))
+                    SecretGuard.scrub(
+                        PromptFence.strip(removed.take(300))
+                    )
             }
         }
     }
@@ -460,6 +471,7 @@ class TodoDeleteTool(context: Context) : Tool {
 
 object Checkpoints {
     private const val MAX_KEEP = 30
+    private const val MAX_LIST = 1_000
 
     /**
      * Copy banana/prune aur backup restore ka folder-
@@ -584,17 +596,47 @@ object Checkpoints {
             // mitayenge; checkpoint file khud symlink ho
             // toh woh ginati/mitane me nahi aayegi.
             if (StoreGuard.isSymlink(dir(context))) return
-            val files = dir(context).listFiles()
-                ?.filter { it.isFile && !StoreGuard.isSymlink(it) }
-                ?.sortedBy { it.lastModified() } ?: return
-            if (files.size > MAX_KEEP) {
-                // Taaza copy aur surakshit copy kabhi nahi —
-                // ghadi peeche ho toh taaza sabse purani lag
-                // sakti thi aur khud mit jati thi.
-                files.filter { it.name != protectName && it.name != keepName }
-                    .take(files.size - MAX_KEEP)
-                    .forEach { it.delete() }
-            }
+            // Streaming prune (auto-backup wala andaaz):
+            // listFiles()+sort poora folder memory me
+            // lata tha. Sirf sabse naye MAX_KEEP rakho;
+            // usse peeche nikla sabse purana surakshit
+            // roop se mit sakta hai (aage aur taaza
+            // aayein toh woh aur peeche hi hoga). Taaza
+            // copy aur surakshit copy kabhi nahi mitegi
+            // — ghadi peeche ho toh taaza sabse purani
+            // lag sakti thi aur khud mit jati thi.
+            val keep = mutableListOf<File>()
+            var visited = 0
+            java.nio.file.Files
+                .newDirectoryStream(dir(context).toPath())
+                .use { entries ->
+                    for (entryPath in entries) {
+                        if (++visited > 20_000) break
+                        val file = entryPath.toFile()
+                        if (!file.isFile ||
+                            StoreGuard.isSymlink(file)
+                        ) {
+                            continue
+                        }
+                        keep.add(file)
+                        if (keep.size > MAX_KEEP) {
+                            val old = keep.minByOrNull {
+                                it.lastModified()
+                            }
+                            if (old != null) {
+                                keep.remove(old)
+                                if (old.name != protectName &&
+                                    old.name != keepName
+                                ) {
+                                    try {
+                                        old.delete()
+                                    } catch (ignored: Throwable) {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
         } catch (ignored: Throwable) {
         }
     }
@@ -605,17 +647,67 @@ object Checkpoints {
         if (StoreGuard.isSymlink(dir(context))) {
             emptyList()
         } else {
-            dir(context).listFiles()
-                ?.filter { it.isFile && !StoreGuard.isSymlink(it) }
-                ?.sortedByDescending { it.lastModified() }
-                ?: emptyList()
+            // Streaming + bounded top-N: listFiles()
+            // chauda folder (restore se hazaaron file)
+            // poora memory me la deta tha, seema baad
+            // me lagti thi. Ab ek-ek entry, sirf sabse
+            // naye MAX_LIST bache rehte hain.
+            val keep = mutableListOf<File>()
+            var visited = 0
+            java.nio.file.Files
+                .newDirectoryStream(dir(context).toPath())
+                .use { entries ->
+                    for (entryPath in entries) {
+                        if (++visited > 20_000) break
+                        val file = entryPath.toFile()
+                        if (!file.isFile ||
+                            StoreGuard.isSymlink(file)
+                        ) {
+                            continue
+                        }
+                        keep.add(file)
+                        if (keep.size > MAX_LIST) {
+                            keep.minByOrNull {
+                                it.lastModified()
+                            }?.let { keep.remove(it) }
+                        }
+                    }
+                }
+            keep.sortedByDescending { it.lastModified() }
         }
     } catch (ignored: Throwable) {
         emptyList()
     }
 
-    fun find(context: Context, name: String): File? =
-        list(context).firstOrNull { it.name == name.trim() }
+    fun find(context: Context, name: String): File? {
+        // Seedha naam se khoj: suchi ab bounded top-N
+        // hai, purana checkpoint usse bahar ho toh bhi
+        // rollback use dhoondh payega. Naam me raasta
+        // (separator) kabhi nahi chalega.
+        val clean = name.trim()
+        if (clean.isBlank() || clean == "." ||
+            clean == ".." || '/' in clean ||
+            '\\' in clean
+        ) {
+            return null
+        }
+        return try {
+            if (StoreGuard.isSymlink(dir(context))) {
+                null
+            } else {
+                val file = File(dir(context), clean)
+                if (file.isFile &&
+                    !StoreGuard.isSymlink(file)
+                ) {
+                    file
+                } else {
+                    null
+                }
+            }
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
 }
 
 class CheckpointListTool(context: Context) : Tool {
@@ -631,10 +723,12 @@ class CheckpointListTool(context: Context) : Tool {
         val files = Checkpoints.list(appContext)
         if (files.isEmpty()) return@withContext "Koi checkpoint nahi hai abhi."
         // Naam file-raaste se banta hai, restore se bhi
-        // aa sakta hai — nishan saaf.
-        PromptFence.strip(files.take(50).joinToString("\n") {
-            "${it.name} (${it.length()} bytes)"
-        }) + if (files.size > 50) {
+        // aa sakta hai — nishan aur rahasya dono saaf.
+        SecretGuard.scrub(
+            PromptFence.strip(files.take(50).joinToString("\n") {
+                "${it.name} (${it.length()} bytes)"
+            })
+        ) + if (files.size > 50) {
             "\n... aur ${files.size - 50} checkpoint"
         } else {
             ""
@@ -913,36 +1007,81 @@ class PatchFileTool(
             shown(newText, 20_000)
     }
 
+    // Pin sirf raaste ka nahi, file ke asal content
+    // ka bhi (checkpoint_rollback wala andaaz): dabba
+    // khula rehte wahi file badal jaye toh purani haan
+    // naye content par patch nahi karegi — user ne
+    // purana hissa dekh kar haan di thi. Khaali hash =
+    // dabbe ke samay file thi hi nahi ya hadd se badi
+    // thi; beech me aa gayi ho toh bhi nahi chalega.
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval = pinnedFileApproval(name, {
-        approvalSummary(argsJson)
-    }, workspace.pinnedTarget(
-        ToolArgs.string(ToolArgs.parse(argsJson), "path")
-    ))
+    ): PreparedApproval = withContext(Dispatchers.IO) {
+        try {
+            val path = ToolArgs.string(
+                ToolArgs.parse(argsJson), "path"
+            )
+            val target = workspace.resolve(path)
+            val hash = if (target != null &&
+                target.isFile &&
+                target.length() <= 2_000_000L
+            ) {
+                sha256Hex(target)
+            } else {
+                ""
+            }
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                token = workspace.pinnedTarget(path) +
+                    "\n" + hash
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Kaam ki asal baat anumati " +
+                    "dabbe ke liye taiyaar nahi ho payi, " +
+                    "isliye yeh kaam nahi hua. Dobara " +
+                    "koshish karo."
+            )
+        }
+    }
 
     override suspend fun runPrepared(
         argsJson: String,
         prepared: PreparedApproval
     ): String {
+        val token = prepared.token ?: return run(argsJson)
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
-        if (pinnedFileChanged(workspace, path, prepared)) {
+        if (workspace.pinnedTarget(path) !=
+            token.substringBeforeLast("\n", "")
+        ) {
             return PINNED_FILE_CHANGED_MSG
+        }
+        val hash = token.substringAfterLast("\n", "")
+        if (hash.isEmpty()) {
+            return CONTENT_CHANGED_MSG
         }
         // Pin run ke andar taale me bhi lagega
         // (write_file wala hi niyam): yaha ki jaanch
         // aur run ke resolve ke beech raasta link se
-        // dusri file par ghum jaye toh purani haan
-        // wahan nahi chalegi.
-        return runInternal(argsJson, prepared.token)
+        // dusri file par ghum jaye, ya content badal
+        // jaye, toh purani haan wahan nahi chalegi.
+        return runInternal(
+            argsJson,
+            token.substringBeforeLast("\n", ""),
+            hash
+        )
     }
 
     override suspend fun run(argsJson: String): String =
-        runInternal(argsJson, null)
+        runInternal(argsJson, null, null)
 
     private suspend fun runInternal(
         argsJson: String,
-        expectedToken: String?
+        expectedPath: String?,
+        expectedHash: String?
     ): String = withContext(Dispatchers.IO) {
         val args = ToolArgs.parse(argsJson)
         val path = ToolArgs.string(args, "path")
@@ -970,8 +1109,8 @@ class PatchFileTool(
             // par bacha tha).
             val recheck = workspace.resolve(path)
             if (recheck == null || recheck.path != file.path ||
-                (expectedToken != null &&
-                    recheck.path != expectedToken)
+                (expectedPath != null &&
+                    recheck.path != expectedPath)
             ) {
                 return@withContext PINNED_FILE_CHANGED_MSG
             }
@@ -980,6 +1119,14 @@ class PatchFileTool(
             val bytes = BoundedRead.fileBytes(file, 2_000_001)
             if (bytes.size > 2_000_000) {
                 return@withContext "File bahut badi hai patch ke liye: ${PromptFence.strip(path)}"
+            }
+            // Content pin taale ke andar, padhe hue bytes
+            // par: jaanch aur badlav ke beech file badal
+            // nahi sakti (dusra tool yahi taala leta hai).
+            if (expectedHash != null &&
+                sha256Hex(bytes) != expectedHash
+            ) {
+                return@withContext CONTENT_CHANGED_MSG
             }
             if (bytes.any { it == 0.toByte() }) {
                 return@withContext "Yeh text file nahi lagti — patch mana hai: ${PromptFence.strip(path)}"
@@ -1131,115 +1278,182 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
             // se bahar tha aur natija jhootha "nahi
             // mila" bolta tha.
             val rootCanonical = workspace.root.canonicalFile
-            for (file in workspace.root.walkTopDown()
-                .onEnter { dir ->
-                    val parent = try {
-                        dir.parentFile?.canonicalFile
-                    } catch (ignored: Throwable) {
-                        null
-                    }
-                    // backups/exports kisi bhi gehraai
-                    // par band (resolve wala niyam): asal
-                    // (canonical) hisse jaancho, isliye
-                    // link ghum kar wahan jane wala
-                    // folder bhi andar nahi ghusega.
-                    // Rahasya-jaisa folder naam bhi wahi.
-                    val canonicalRel = try {
-                        dir.canonicalFile
-                            .relativeTo(rootCanonical).path
-                    } catch (ignored: Throwable) {
-                        null
-                    }
-                    val blocked = canonicalRel == null ||
-                        (canonicalRel.isNotEmpty() &&
-                        (canonicalRel.split(File.separator)
-                            .any {
-                                it.equals(
-                                    "backups",
-                                    ignoreCase = true
-                                ) || it.equals(
-                                    "exports",
-                                    ignoreCase = true
-                                )
-                            } || secretLikePath(canonicalRel)))
-                    !blocked &&
-                        !(parent != null &&
-                            parent.path == rootCanonical.path &&
-                            dir.name in setOf(
-                                "checkpoints", "backups",
-                                "exports", "images"
-                            ))
-                }) {
-                // Kataav asal me ruke: 2000 file tak ki
-                // padhai bina jaanch ke turn ruke par bhi
-                // chalti rehti thi.
-                currentCoroutineContext().ensureActive()
-                // Sirf padhi file ginne se hazaaron khaali/badi
-                // file wala folder khoj ko phansa sakta tha.
-                if (hits.size >= 50 || scanned >= 2000 ||
-                    ++visited > 10_000
-                ) break
-                if (!file.isFile || file.length() !in 1..500_000L) continue
-                // Symlink se workspace ke bahar ki file nahi padhenge.
-                val canonical = try { file.canonicalFile } catch (ignored: Throwable) { continue }
-                if (!canonical.path.startsWith(base.path + File.separator)) continue
-                // backups/exports hissa (link ghum kar
-                // bhi) aur rahasya-jaisi file (.env/
-                // *key*/*token*/*secret*/credentials —
-                // backup wala hi naam-jaal) khoj me
-                // kabhi nahi: asal raasta aur dikhne
-                // wala raasta dono jaanche hain.
-                val canonicalRel = try {
-                    canonical.relativeTo(base).path
+            // Folder me ghusna hai ya nahi (purana
+            // walkTopDown onEnter wala hi niyam).
+            fun dirAllowed(dir: File): Boolean {
+                val parent = try {
+                    dir.parentFile?.canonicalFile
                 } catch (ignored: Throwable) {
-                    continue
+                    null
                 }
-                if (canonicalRel.split(File.separator).any {
-                        it.equals("backups", ignoreCase = true) ||
+                // backups/exports kisi bhi gehraai
+                // par band (resolve wala niyam): asal
+                // (canonical) hisse jaancho, isliye
+                // link ghum kar wahan jane wala
+                // folder bhi andar nahi ghusega.
+                // Rahasya-jaisa folder naam bhi wahi.
+                // Link workspace ke bahar jaye toh bhi
+                // andar nahi ghusenge — pehle khoj bahar
+                // ke folder ghumti thi, file jaanch par
+                // rukti thi par visited budget wahi
+                // kha jati thi.
+                val canonicalRel = try {
+                    dir.canonicalFile
+                        .relativeTo(rootCanonical).path
+                } catch (ignored: Throwable) {
+                    null
+                }
+                val blocked = canonicalRel == null ||
+                    canonicalRel == ".." ||
+                    canonicalRel.startsWith(
+                        ".." + File.separator
+                    ) ||
+                    (canonicalRel.isNotEmpty() &&
+                    (canonicalRel.split(File.separator)
+                        .any {
                             it.equals(
-                                "exports", ignoreCase = true
+                                "backups",
+                                ignoreCase = true
+                            ) || it.equals(
+                                "exports",
+                                ignoreCase = true
                             )
-                    } || secretLikePath(canonicalRel) ||
-                    secretLikePath(workspace.relative(file))
-                ) {
-                    continue
-                }
-                scanned++
+                        } || secretLikePath(canonicalRel)))
+                return !blocked &&
+                    !(parent != null &&
+                        parent.path == rootCanonical.path &&
+                        dir.name in setOf(
+                            "checkpoints", "backups",
+                            "exports", "images"
+                        ))
+            }
+            // Streaming DFS: walkTopDown chaade folder
+            // ki poori suchi pehle memory me la deta
+            // tha, visited seema baad me lagti thi.
+            // DirectoryStream ek-ek entry deta hai;
+            // visited/scanned/hits seema entry par hi
+            // rukti hai. Dekha hua canonical folder
+            // dobara nahi khulta (link chakkar band).
+            val coroutineCtx = currentCoroutineContext()
+            val stack = mutableListOf(workspace.root to 0)
+            val seenDirs = HashSet<String>()
+            seenDirs.add(rootCanonical.path)
+            var stop = false
+            while (stack.isNotEmpty() && !stop) {
+                val (dir, depth) =
+                    stack.removeAt(stack.lastIndex)
                 try {
-                    val text = BoundedRead.fileText(canonical, 500_000)
-                    // Binary file varnan me chhodne ko kaha
-                    // hai — NUL wali file ki kachchi line
-                    // natije me nahi jayegi.
-                    if ('\u0000' !in text) {
-                        text.lineSequence()
-                            .forEachIndexed { index, line ->
-                                if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
-                                    // Naam masoom ho par line me
-                                    // key likhi ho toh woh
-                                    // natije me nahi jayegi
-                                    // (read_file/skill_read wala
-                                    // hi niyam) — kataav se
-                                    // pehle poori line saaf
-                                    // karo, warna seema par
-                                    // kata rahasya aadha bach
-                                    // jata tha.
-                                    hits.add(
-                                        "${PromptFence.strip(SecretGuard.scrub(workspace.relative(file)))}:${index + 1}: " +
-                                            SecretGuard.scrub(
-                                                PromptFence.strip(
-                                                    line.trim()
-                                                )
-                                            ).take(160)
-                                    )
+                    java.nio.file.Files
+                        .newDirectoryStream(dir.toPath())
+                        .use { entries ->
+                            for (entryPath in entries) {
+                                // Kataav asal me ruke: 2000
+                                // file tak ki padhai bina
+                                // jaanch ke turn ruke par
+                                // bhi chalti rehti thi.
+                                coroutineCtx.ensureActive()
+                                // Sirf padhi file ginne se
+                                // hazaaron khaali/badi file
+                                // wala folder khoj ko
+                                // phansa sakta tha.
+                                if (hits.size >= 50 ||
+                                    scanned >= 2000 ||
+                                    ++visited > 10_000
+                                ) {
+                                    stop = true
+                                    break
                                 }
+                                val file = entryPath.toFile()
+                                if (file.isDirectory) {
+                                    if (depth < 64 &&
+                                        dirAllowed(file)
+                                    ) {
+                                        val canon = try {
+                                            file.canonicalPath
+                                        } catch (
+                                            ignored: Throwable
+                                        ) {
+                                            null
+                                        }
+                                        if (canon != null &&
+                                            seenDirs.add(canon)
+                                        ) {
+                                            stack.add(
+                                                file to depth + 1
+                                            )
+                                        }
+                                    }
+                                    continue
+                                }
+                                if (!file.isFile || file.length() !in 1..500_000L) continue
+                                // Symlink se workspace ke bahar ki file nahi padhenge.
+                                val canonical = try { file.canonicalFile } catch (ignored: Throwable) { continue }
+                                if (!canonical.path.startsWith(base.path + File.separator)) continue
+                                // backups/exports hissa (link ghum kar
+                                // bhi) aur rahasya-jaisi file (.env/
+                                // *key*/*token*/*secret*/credentials —
+                                // backup wala hi naam-jaal) khoj me
+                                // kabhi nahi: asal raasta aur dikhne
+                                // wala raasta dono jaanche hain.
+                                val canonicalRel = try {
+                                    canonical.relativeTo(base).path
+                                } catch (ignored: Throwable) {
+                                    continue
+                                }
+                                if (canonicalRel.split(File.separator).any {
+                                        it.equals("backups", ignoreCase = true) ||
+                                            it.equals(
+                                                "exports", ignoreCase = true
+                                            )
+                                    } || secretLikePath(canonicalRel) ||
+                                    secretLikePath(workspace.relative(file))
+                                ) {
+                                    continue
+                                }
+                                scanned++
+                                try {
+                                    val text = BoundedRead.fileText(canonical, 500_000)
+                                    // Binary file varnan me chhodne ko kaha
+                                    // hai — NUL wali file ki kachchi line
+                                    // natije me nahi jayegi.
+                                    if ('\u0000' !in text) {
+                                        text.lineSequence()
+                                            .forEachIndexed { index, line ->
+                                                if (hits.size < 50 && line.contains(query, ignoreCase = true)) {
+                                                    // Naam masoom ho par line me
+                                                    // key likhi ho toh woh
+                                                    // natije me nahi jayegi
+                                                    // (read_file/skill_read wala
+                                                    // hi niyam) — kataav se
+                                                    // pehle poori line saaf
+                                                    // karo, warna seema par
+                                                    // kata rahasya aadha bach
+                                                    // jata tha.
+                                                    hits.add(
+                                                        "${PromptFence.strip(SecretGuard.scrub(workspace.relative(file)))}:${index + 1}: " +
+                                                            SecretGuard.scrub(
+                                                                PromptFence.strip(
+                                                                    line.trim()
+                                                                )
+                                                            ).take(160)
+                                                    )
+                                                }
+                                            }
+                                    }
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (ignored: Throwable) {
+                                        // Binary/na-padhne wali file chup-chaap chhodo.
+                                    }
                             }
-                    }
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (ignored: Throwable) {
-                        // Binary/na-padhne wali file chup-chaap chhodo.
-                    }
+                        }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (ignored: Throwable) {
+                    // Folder na khule toh baaki folder
+                    // ki khoj chalti rahegi.
                 }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {

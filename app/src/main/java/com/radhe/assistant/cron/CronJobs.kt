@@ -129,6 +129,19 @@ class CronStore(context: Context) {
     private fun allLocked(): List<CronJob>? = try {
         if (symlinkRaasta()) {
             null
+        } else if (dir.exists() && !dir.isDirectory) {
+            // filesDir/cron folder ki jagah aam file hai:
+            // pehle jobs.json "nahi hai" maan kar suchi
+            // khaali dikhti thi aur saare kaam chup-chaap
+            // mare rehte the. Yeh kharab haalat hai,
+            // khaali suchi nahi.
+            null
+        } else if (!dir.exists() &&
+            !dir.mkdirs() && !dir.isDirectory
+        ) {
+            // Folder ban hi nahi paya — "koi kaam nahi"
+            // ka jhooth nahi, kharab suchi wali khabar.
+            null
         } else if (!file.exists()) {
             emptyList()
         } else {

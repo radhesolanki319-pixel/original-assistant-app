@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UsageStore
@@ -26,6 +27,8 @@ import com.radhe.assistant.tools.ShellBackupGate
 import com.radhe.assistant.tools.rollbackRestoreJournal
 import com.radhe.assistant.tools.WorkspaceFileLock
 import com.radhe.assistant.tools.todoLocked
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -35,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -99,6 +103,18 @@ object SmartMemoryBackup {
     // chup-chaap chhod deti thi.
     private const val MAX_CHAT_RESTORE_BYTES =
         128L * 1024L * 1024L
+    // Export ka byte-budget restore seema se neeche:
+    // pehle sirf akshar ginati (64M) thi — UTF-8 me
+    // ek akshar 3 byte tak aur JSON escape 2-6 byte
+    // tak ja sakta hai, isliye apna hi backup
+    // 128MB restore seema paar karke wapas import
+    // hi nahi hota tha, aur wohi achhi cloud copy
+    // ko kuchal deta tha. Andaaz upar ki ore rakha
+    // hai (har message/session ka JSON dhancha
+    // alag se juda hai), isliye asal entry isse
+    // chhoti hi rahegi.
+    private const val MAX_EXPORT_JSON_BYTES =
+        MAX_CHAT_RESTORE_BYTES - 4L * 1024L * 1024L
     // Restore anumati dabbe me chalne-wala hissa
     // (samay-kaam ke poore prompt, MCP pate, plugin/
     // skill naam, khaas settings) POORA dikhega —
@@ -549,6 +565,20 @@ object SmartMemoryBackup {
                     "achhuta hai"
             return null
         }
+        if (utf8Bytes(chat.json) >
+            MAX_CHAT_RESTORE_BYTES
+        ) {
+            // Apna backup khud restore na ho sake
+            // toh woh achhi cloud copy ko kabhi
+            // nahi kuchlega (byte-budget ke baad
+            // yeh haal aana nahi chahiye; phir bhi
+            // aakhri jaal).
+            lastDriveBuildProblem =
+                "chat backup restore seema se bada " +
+                    "bana, isliye backup nahi bana — " +
+                    "purana cloud backup achhuta hai"
+            return null
+        }
         val snap = snapshot
         // Kharab local store achhe cloud backup ko
         // kabhi nahi kuchlega: tasveer me aayi har
@@ -621,10 +651,22 @@ object SmartMemoryBackup {
                 // chup-chaap ban jati thi.
                 stats.skipped++
             }
-            addBytesIfMissing(
-                zip, seen, "CHAT_TIMELINE_READABLE.txt",
+            val timelineBytes =
                 chat.timeline.toByteArray(Charsets.UTF_8)
-            )
+            if (timelineBytes.size >
+                MAX_CHAT_RESTORE_BYTES
+            ) {
+                // Restore seema se badi timeline
+                // entry chup-chaap nahi jayegi —
+                // chhut ginati/chetaavni me dikhegi.
+                stats.skipped++
+            } else {
+                addBytesIfMissing(
+                    zip, seen,
+                    "CHAT_TIMELINE_READABLE.txt",
+                    timelineBytes
+                )
+            }
             addBytesIfMissing(
                 zip, seen,
                 "workspace/exports/sessions_full_backup.json",
@@ -1005,6 +1047,20 @@ object SmartMemoryBackup {
                             var tail = ""
                             var total = 0L
                             var bad = false
+                            // Band dabba entry andar se
+                            // bhi jaanchegi — kachcha
+                            // compressed scrub andar ki
+                            // key nahi pakadta tha.
+                            // Sirf dabba entry bytes me
+                            // jamti hai, seema ke saath.
+                            val archiveEntry =
+                                isArchiveName(norm)
+                            val archiveBytes =
+                                if (archiveEntry) {
+                                    ByteArrayOutputStream()
+                                } else {
+                                    null
+                                }
                             // Chat entry ki seema restore
                             // wali (128MB): pehle 64MB
                             // se badi asal chat "kharab"
@@ -1041,6 +1097,21 @@ object SmartMemoryBackup {
                                     bad = true
                                     break
                                 }
+                                if (archiveBytes != null) {
+                                    if (total >
+                                        MAX_ARCHIVE_ENTRY_BYTES
+                                    ) {
+                                        // Jaanch-seema se
+                                        // bada dabba:
+                                        // surakshit maan
+                                        // kar nahi jayega.
+                                        bad = true
+                                        break
+                                    }
+                                    archiveBytes.write(
+                                        scanBuf, 0, read
+                                    )
+                                }
                                 val chunk = tail + String(
                                     scanBuf, 0, read,
                                     Charsets.ISO_8859_1
@@ -1058,6 +1129,16 @@ object SmartMemoryBackup {
                                     break
                                 }
                                 tail = chunk.takeLast(8192)
+                            }
+                            if (!bad &&
+                                archiveBytes != null &&
+                                archiveScanResult(
+                                    norm,
+                                    archiveBytes
+                                        .toByteArray()
+                                ) != ARCHIVE_CLEAN
+                            ) {
+                                bad = true
                             }
                             if (bad) {
                                 badContent.add(norm)
@@ -1237,6 +1318,8 @@ object SmartMemoryBackup {
                     64L * 1024 * 1024
                 }
                 val bad = bytes.size > sizeCap ||
+                    archiveScanResult(name, bytes) !=
+                    ARCHIVE_CLEAN ||
                     SecretGuard.scrub(text) != text ||
                     (noNul.length != text.length &&
                         SecretGuard.scrub(noNul) != noNul)
@@ -1414,7 +1497,12 @@ object SmartMemoryBackup {
                             input.copyTo(out)
                         }
                 }
-            if (allowMirrorAndDrive && !chat.failed) {
+            if (allowMirrorAndDrive && !chat.failed &&
+                utf8Bytes(chat.json) <=
+                MAX_CHAT_RESTORE_BYTES
+            ) {
+                // Restore seema se badi chat copy
+                // achhi mirror copy ko nahi kuchlegi.
                 mirrorToDownloads(
                     context, "Jenna-Chats-Latest.json",
                     "application/json"
@@ -1809,6 +1897,49 @@ object SmartMemoryBackup {
             if (file.length() > MAX_TREE_FILE_BYTES) {
                 stats.skipped++
                 return
+            }
+            // Band dabba (zip/tar.gz/apk aadi, naam
+            // badla ho tab bhi magic se): andar ke
+            // naam/content jaancho. Rahasya mile toh
+            // rahasya-chhut; dabba khul hi na sake
+            // (7z/rar/seema) toh aam chhut — woh
+            // adhura-backup chetaavni me dikhegi aur
+            // auto-upload rukega, chup-chaap
+            // surakshit maan kar nahi jayega.
+            val head = try {
+                canonical.inputStream().use { input ->
+                    val buf = ByteArray(512)
+                    var done = 0
+                    while (done < buf.size) {
+                        val read = input.read(
+                            buf, done, buf.size - done
+                        )
+                        if (read <= 0) break
+                        done += read
+                    }
+                    buf.copyOf(done)
+                }
+            } catch (ignored: Throwable) {
+                ByteArray(0)
+            }
+            if (isArchiveName(rel) ||
+                archiveMagic(head) != null
+            ) {
+                val archiveResult = try {
+                    archiveScanResult(
+                        rel, canonical.readBytes()
+                    )
+                } catch (ignored: Throwable) {
+                    ARCHIVE_UNSCANNABLE
+                }
+                if (archiveResult == ARCHIVE_SECRET) {
+                    stats.secretSkipped++
+                    return
+                }
+                if (archiveResult != ARCHIVE_CLEAN) {
+                    stats.skipped++
+                    return
+                }
             }
             if (hasSecretContent(canonical)) {
                 stats.secretSkipped++
@@ -2256,6 +2387,56 @@ object SmartMemoryBackup {
         return RawChat(sessions, truncated, failed)
     }
 
+    /** Text JSON string bankar kitne byte lega —
+     *  upar ka andaaz: UTF-8 lambai + escape
+     *  (quote/backslash 2, control 6). Surrogate
+     *  jodi 4 byte. */
+    private fun estimatedJsonBytes(text: String): Long {
+        var bytes = 2L
+        var index = 0
+        while (index < text.length) {
+            val ch = text[index]
+            when {
+                ch == '"' || ch == '\\' -> bytes += 2
+                ch.code < 0x20 -> bytes += 6
+                ch.code < 0x80 -> bytes += 1
+                ch.code < 0x800 -> bytes += 2
+                ch.isHighSurrogate() &&
+                    index + 1 < text.length &&
+                    text[index + 1].isLowSurrogate() -> {
+                    bytes += 4
+                    index++
+                }
+                else -> bytes += 3
+            }
+            index++
+        }
+        return bytes
+    }
+
+    /** Text UTF-8 me asal kitne byte hai (bina
+     *  nayi copy banaye). */
+    private fun utf8Bytes(text: String): Long {
+        var bytes = 0L
+        var index = 0
+        while (index < text.length) {
+            val ch = text[index]
+            when {
+                ch.code < 0x80 -> bytes += 1
+                ch.code < 0x800 -> bytes += 2
+                ch.isHighSurrogate() &&
+                    index + 1 < text.length &&
+                    text[index + 1].isLowSurrogate() -> {
+                    bytes += 4
+                    index++
+                }
+                else -> bytes += 3
+            }
+            index++
+        }
+        return bytes
+    }
+
     /**
      * Kachchi katarein se export banao — scrub,
      * truncate, JSON, timeline. Yeh lamba kaam
@@ -2272,6 +2453,7 @@ object SmartMemoryBackup {
         var messageCount = 0
         var truncated = raw.truncated
         var totalChars = 0
+        var totalJsonBytes = 0L
         var stopExport = false
         val stamp = SimpleDateFormat(
             "yyyy-MM-dd HH:mm", Locale.US
@@ -2279,6 +2461,15 @@ object SmartMemoryBackup {
         for (session in raw.sessions) {
             if (stopExport) break
             val title = SecretGuard.scrub(session.title)
+            val sessionBytes =
+                estimatedJsonBytes(title) + 256L
+            if (totalJsonBytes + sessionBytes >
+                MAX_EXPORT_JSON_BYTES
+            ) {
+                truncated = true
+                break
+            }
+            totalJsonBytes += sessionBytes
             val sessionJson = JSONObject()
             sessionJson.put("id", session.id)
             sessionJson.put("title", title)
@@ -2305,14 +2496,25 @@ object SmartMemoryBackup {
                 // sach bolega (scrub text lamba bhi
                 // kar sakta hai, isliye jaanch yaha
                 // bhi hai, sirf capture par nahi).
+                // Akshar ke saath asal JSON byte bhi:
+                // UTF-8/escape se entry restore seema
+                // paar na kare (upar MAX_EXPORT_JSON_
+                // BYTES dekho). Dhancha (kunji, ank,
+                // indent) ke 128 byte alag jude hain.
+                val messageBytes =
+                    estimatedJsonBytes(content) +
+                        estimatedJsonBytes(role) + 128L
                 if (totalChars + content.length >
-                    MAX_EXPORT_TOTAL_CHARS
+                    MAX_EXPORT_TOTAL_CHARS ||
+                    totalJsonBytes + messageBytes >
+                    MAX_EXPORT_JSON_BYTES
                 ) {
                     truncated = true
                     stopExport = true
                     break
                 }
                 totalChars += content.length
+                totalJsonBytes += messageBytes
                 val msg = JSONObject()
                 msg.put("role", role)
                 msg.put("content", content)
@@ -2478,33 +2680,20 @@ object SmartMemoryBackup {
                         }
                         val messages =
                             session.optJSONArray("messages")
-                        if (sessionId >= 0L &&
-                            (messages?.length() ?: 0) > 0
-                        ) {
-                            // Wahi backup dobara restore:
-                            // maujood baat ginati me kam
-                            // nahi hai toh saaf suchi
-                            // banane ki mehnat hi mat karo.
-                            var existingCount = 0
-                            db.rawQuery(
-                                "SELECT COUNT(*) FROM " +
-                                    "messages WHERE " +
-                                    "sessionId=?",
-                                arrayOf(
-                                    sessionId.toString()
-                                )
-                            ).use { cursor ->
-                                if (cursor.moveToFirst()) {
-                                    existingCount =
-                                        cursor.getInt(0)
-                                }
-                            }
-                            if (existingCount >=
-                                (messages?.length() ?: 0)
-                            ) {
-                                continue
-                            }
-                        }
+                        // Pehle yaha ginati wala tez raasta
+                        // tha: maujood message backup se
+                        // kam na hon toh bina content
+                        // milaye chup-chaap skip — alag
+                        // badhi hui (divergent) chat bhi
+                        // waisi hi chhut jati thi, ginati
+                        // me bhi nahi aati thi, aur baad
+                        // wala auto-sync cloud wali baat
+                        // kuchal sakta tha. Ab har maujood
+                        // session content se milti hai
+                        // (neeche): backup maujood ka
+                        // hissa/poora barabar ho tabhi
+                        // chup skip, warna divergent
+                        // ginati me.
                         // Pehle saaf suchi banao (role/
                         // content/samay) — neeche aadhi
                         // session ki pehchan isi se hogi.
@@ -2534,14 +2723,39 @@ object SmartMemoryBackup {
                                 ) {
                                     continue
                                 }
-                                val content =
-                                    BoundedRead.takeSafe(
-                                        SecretGuard.scrub(
-                                            msg.optString(
-                                                "content", ""
-                                            )
-                                        ), 50_000
+                                // Note user-role bankar
+                                // history me wapas aata
+                                // hai — bahar ka 50k kai-
+                                // line note hidayat ban
+                                // jata tha. Naya note
+                                // wala hi roop: ek line,
+                                // bandhi bina, scrub,
+                                // 160 seema.
+                                val rawContent =
+                                    msg.optString(
+                                        "content", ""
                                     )
+                                val content =
+                                    if (role == "note") {
+                                        BoundedRead.takeSafe(
+                                            SecretGuard.scrub(
+                                                PromptFence.strip(
+                                                    rawContent
+                                                        .replace(
+                                                            Regex(
+                                                                "\\s+"
+                                                            ), " "
+                                                        ).trim()
+                                                )
+                                            ), 160
+                                        )
+                                    } else {
+                                        BoundedRead.takeSafe(
+                                            SecretGuard.scrub(
+                                                rawContent
+                                            ), 50_000
+                                        )
+                                    }
                                 if (content.isBlank()) continue
                                 clean.add(
                                     Triple(
@@ -2593,8 +2807,29 @@ object SmartMemoryBackup {
                                 // alag/aage badhi ho (chalti
                                 // chat) toh purana niyam:
                                 // kuch mat chhuo.
-                                if (existing >= clean.size ||
-                                    !isMessagePrefix(
+                                if (clean.size <= existing) {
+                                    // Backup maujood baat
+                                    // ka shuru wala hissa
+                                    // (ya poori barabar)
+                                    // ho tabhi chup skip —
+                                    // wahi backup dobara
+                                    // restore. Content
+                                    // alag ho toh divergent:
+                                    // ginati me aayegi taaki
+                                    // restore adhura mana
+                                    // jaye aur cloud copy
+                                    // na kuchle.
+                                    if (isMessagePrefix(
+                                            db, sessionId,
+                                            clean, clean.size
+                                        )
+                                    ) {
+                                        continue
+                                    }
+                                    divergentSkipped++
+                                    continue
+                                }
+                                if (!isMessagePrefix(
                                         db, sessionId,
                                         clean, existing
                                     )
@@ -2737,8 +2972,14 @@ object SmartMemoryBackup {
                 "ORDER BY id ASC",
             arrayOf(sessionId.toString())
         ).use { cursor ->
-            while (prefix && cursor.moveToNext()) {
-                if (index >= existing ||
+            // Sirf pehle [existing] message milao:
+            // maujood baat backup se lambi ho (backup
+            // uska prefix hai) toh baaki katarein
+            // milan nahi bigadengi.
+            while (prefix && index < existing &&
+                cursor.moveToNext()
+            ) {
+                if (index >= clean.size ||
                     SecretGuard.scrub(
                         cursor.getString(0) ?: ""
                     ) != clean[index].first ||
@@ -4865,6 +5106,395 @@ object SmartMemoryBackup {
         }
     }
 
+    // --------------------------------------------------
+    // Band dabbe (archive) ke andar rahasya jaanch
+    // --------------------------------------------------
+    // Pehle sirf bahari naam + kachcha (compressed)
+    // scrub tha: zip/tar.gz ke andar .env/key
+    // compressed hone se jaal se bach kar Drive/
+    // Downloads chali jati thi. Ab zip-jaisi
+    // (zip/jar/apk/aar/epub/office), gzip aur tar
+    // andar khul kar jaanche jate hain — andar ke
+    // naam bhi, content bhi, ghonsla-archive bhi
+    // (depth seema ke saath). Jo dabba khul hi
+    // nahi sakta (7z/rar/bz2/xz/zstd) woh chup-
+    // chaap surakshit nahi mana jayega: bulane
+    // wala use chhod kar adhura-backup chetaavni
+    // dega. Seemayein sakht hain taaki zip-bomb
+    // phone na phansaye: kul khula aakar, entry
+    // ginati aur ghonsla-depth sab bandhe hain;
+    // seema paar = unscannable, surakshit nahi.
+    private const val ARCHIVE_CLEAN = 0
+    private const val ARCHIVE_SECRET = 1
+    private const val ARCHIVE_UNSCANNABLE = 2
+    private const val MAX_ARCHIVE_SCAN_BYTES =
+        64L * 1024L * 1024L
+    private const val MAX_ARCHIVE_ENTRY_BYTES =
+        32L * 1024L * 1024L
+    private const val MAX_ARCHIVE_ENTRIES = 2_000
+    private const val MAX_ARCHIVE_DEPTH = 3
+
+    private fun isArchiveName(name: String): Boolean {
+        val lower = name.lowercase()
+        return listOf(
+            ".zip", ".jar", ".apk", ".aar", ".epub",
+            ".docx", ".xlsx", ".pptx", ".odt", ".ods",
+            ".odp", ".tar", ".tar.gz", ".tgz", ".gz",
+            ".7z", ".rar", ".bz2", ".xz", ".zst",
+            ".lz4", ".cab", ".iso", ".dmg"
+        ).any { lower.endsWith(it) }
+    }
+
+    /** Shuru ke byte se dabbe ki pehchan. */
+    private fun archiveMagic(bytes: ByteArray): String? {
+        fun starts(vararg values: Int): Boolean {
+            if (bytes.size < values.size) return false
+            for (index in values.indices) {
+                if ((bytes[index].toInt() and 0xFF) !=
+                    values[index]
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+        return when {
+            starts(0x50, 0x4B, 0x03, 0x04) ||
+                starts(0x50, 0x4B, 0x05, 0x06) ||
+                starts(0x50, 0x4B, 0x07, 0x08) -> "zip"
+            starts(0x1F, 0x8B) -> "gzip"
+            starts(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C) ->
+                "7z"
+            starts(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07) ->
+                "rar"
+            starts(0x42, 0x5A, 0x68) -> "bz2"
+            starts(0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00) ->
+                "xz"
+            starts(0x28, 0xB5, 0x2F, 0xFD) -> "zstd"
+            bytes.size > 262 &&
+                String(
+                    bytes, 257, 5, Charsets.ISO_8859_1
+                ) == "ustar" -> "tar"
+            else -> null
+        }
+    }
+
+    /**
+     * Dabba jaancho: ARCHIVE_CLEAN / SECRET /
+     * UNSCANNABLE. Dabba hi na ho toh CLEAN (kachcha
+     * scrub bulane wala alag se karta hai).
+     * [budget] kul khule aakar ki bachi seema hai,
+     * ghonsle me bhi wahi ghategi.
+     */
+    private fun archiveScanResult(
+        name: String,
+        bytes: ByteArray,
+        depth: Int = 0,
+        budget: LongArray =
+            longArrayOf(MAX_ARCHIVE_SCAN_BYTES)
+    ): Int {
+        val lower = name.lowercase()
+        val magic = archiveMagic(bytes)
+        val zipLike = magic == "zip" || listOf(
+            ".zip", ".jar", ".apk", ".aar", ".epub",
+            ".docx", ".xlsx", ".pptx", ".odt", ".ods",
+            ".odp"
+        ).any { lower.endsWith(it) }
+        val gzipLike = magic == "gzip" ||
+            lower.endsWith(".gz") ||
+            lower.endsWith(".tgz")
+        val tarLike = magic == "tar" ||
+            lower.endsWith(".tar")
+        val unscannable = magic in setOf(
+            "7z", "rar", "bz2", "xz", "zstd"
+        ) || listOf(
+            ".7z", ".rar", ".bz2", ".xz", ".zst",
+            ".lz4", ".cab", ".iso", ".dmg"
+        ).any { lower.endsWith(it) }
+        if (!zipLike && !gzipLike && !tarLike &&
+            !unscannable
+        ) {
+            return ARCHIVE_CLEAN
+        }
+        if (unscannable || depth > MAX_ARCHIVE_DEPTH) {
+            return ARCHIVE_UNSCANNABLE
+        }
+        return try {
+            when {
+                zipLike -> scanZipArchive(
+                    bytes, depth, budget
+                )
+                gzipLike -> {
+                    val opened = gunzipBounded(
+                        bytes, budget
+                    ) ?: return ARCHIVE_UNSCANNABLE
+                    when {
+                        archiveMagic(opened) == "tar" ||
+                            lower.endsWith(".tar.gz") ||
+                            lower.endsWith(".tgz") ->
+                            scanTarArchive(
+                                opened, depth, budget
+                            )
+                        archiveMagic(opened) != null ->
+                            archiveScanResult(
+                                "", opened,
+                                depth + 1, budget
+                            )
+                        hasSecretPlainBytes(opened) ->
+                            ARCHIVE_SECRET
+                        else -> ARCHIVE_CLEAN
+                    }
+                }
+                else -> scanTarArchive(bytes, depth, budget)
+            }
+        } catch (ignored: Throwable) {
+            // Khulna fail = jaanch nahi hui, surakshit
+            // kabhi nahi mana jayega.
+            ARCHIVE_UNSCANNABLE
+        }
+    }
+
+    private fun gunzipBounded(
+        bytes: ByteArray,
+        budget: LongArray
+    ): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        GZIPInputStream(
+            ByteArrayInputStream(bytes)
+        ).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                budget[0] = budget[0] - read
+                if (budget[0] < 0L ||
+                    out.size() + read >
+                    MAX_ARCHIVE_SCAN_BYTES
+                ) {
+                    return null
+                }
+                out.write(buffer, 0, read)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun scanZipArchive(
+        bytes: ByteArray,
+        depth: Int,
+        budget: LongArray
+    ): Int {
+        var entries = 0
+        ZipInputStream(
+            ByteArrayInputStream(bytes)
+        ).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                entries++
+                if (entries > MAX_ARCHIVE_ENTRIES) {
+                    return ARCHIVE_UNSCANNABLE
+                }
+                val entryName = entry.name
+                    .replace('\\', '/')
+                if (!entry.isDirectory) {
+                    if (isSecretRelPath(entryName)) {
+                        return ARCHIVE_SECRET
+                    }
+                    val result = scanArchiveEntryStream(
+                        entryName, zip, depth, budget
+                    )
+                    if (result != ARCHIVE_CLEAN) {
+                        return result
+                    }
+                }
+                entry = zip.nextEntry
+            }
+        }
+        // Ek bhi entry na khule aur dabba khaali
+        // zip bhi na ho toh jaanch adhuri hai.
+        if (entries == 0 && bytes.size > 22) {
+            return ARCHIVE_UNSCANNABLE
+        }
+        return ARCHIVE_CLEAN
+    }
+
+    /**
+     * Zip ke andar ki ek entry: ghonsla-dabba ho
+     * (naam ya magic se) toh seema-band bytes me
+     * lekar phir jaancho, warna tukdo me scrub.
+     */
+    private fun scanArchiveEntryStream(
+        name: String,
+        input: java.io.InputStream,
+        depth: Int,
+        budget: LongArray
+    ): Int {
+        val first = ByteArray(8192)
+        var firstSize = 0
+        while (firstSize < first.size) {
+            val read = input.read(
+                first, firstSize, first.size - firstSize
+            )
+            if (read <= 0) break
+            firstSize += read
+        }
+        val head = first.copyOf(firstSize)
+        if (isArchiveName(name) ||
+            archiveMagic(head) != null
+        ) {
+            val out = ByteArrayOutputStream()
+            out.write(head)
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                if (out.size() + read >
+                    MAX_ARCHIVE_ENTRY_BYTES
+                ) {
+                    return ARCHIVE_UNSCANNABLE
+                }
+                out.write(buffer, 0, read)
+            }
+            budget[0] = budget[0] - out.size()
+            if (budget[0] < 0L) {
+                return ARCHIVE_UNSCANNABLE
+            }
+            val nested = archiveScanResult(
+                name, out.toByteArray(), depth + 1, budget
+            )
+            if (nested != ARCHIVE_CLEAN) return nested
+            return if (hasSecretPlainBytes(
+                    out.toByteArray()
+                )
+            ) {
+                ARCHIVE_SECRET
+            } else {
+                ARCHIVE_CLEAN
+            }
+        }
+        var tail = ""
+        var chunkBytes = head
+        while (true) {
+            budget[0] = budget[0] - chunkBytes.size
+            if (budget[0] < 0L) {
+                return ARCHIVE_UNSCANNABLE
+            }
+            val chunk = tail + String(
+                chunkBytes, Charsets.ISO_8859_1
+            )
+            val noNul = chunk.replace("\u0000", "")
+            if (SecretGuard.scrub(chunk) != chunk ||
+                (noNul.length != chunk.length &&
+                    SecretGuard.scrub(noNul) != noNul)
+            ) {
+                return ARCHIVE_SECRET
+            }
+            tail = chunk.takeLast(8192)
+            val buffer = ByteArray(64 * 1024)
+            val read = input.read(buffer)
+            if (read <= 0) break
+            chunkBytes = buffer.copyOf(read)
+        }
+        return ARCHIVE_CLEAN
+    }
+
+    /** Tar (ustar) andar ki filein: naam + content,
+     *  ghonsla-dabba phir jaanch me. */
+    private fun scanTarArchive(
+        bytes: ByteArray,
+        depth: Int,
+        budget: LongArray
+    ): Int {
+        var offset = 0
+        var entries = 0
+        while (offset + 512 <= bytes.size) {
+            val header = bytes.copyOfRange(
+                offset, offset + 512
+            )
+            if (header.all { it == 0.toByte() }) break
+            fun field(from: Int, length: Int): String =
+                String(
+                    header, from, length,
+                    Charsets.ISO_8859_1
+                ).trim('\u0000', ' ')
+            val namePart = field(0, 100)
+            val prefix = field(345, 155)
+            val entryName = if (prefix.isEmpty()) {
+                namePart
+            } else {
+                "$prefix/$namePart"
+            }.replace('\\', '/')
+            // Base-256 size ya kharab ank: andaaz
+            // se aage badhna andar ki file chhupa
+            // sakta tha — unscannable hi sahi hai.
+            if ((header[124].toInt() and 0x80) != 0) {
+                return ARCHIVE_UNSCANNABLE
+            }
+            val sizeText = field(124, 12).trim()
+            val size = if (sizeText.isEmpty()) {
+                0L
+            } else {
+                sizeText.toLongOrNull(8)
+                    ?: return ARCHIVE_UNSCANNABLE
+            }
+            if (size < 0L ||
+                size > MAX_ARCHIVE_SCAN_BYTES
+            ) {
+                return ARCHIVE_UNSCANNABLE
+            }
+            val type = header[156].toInt().toChar()
+            val contentStart = offset + 512
+            val contentEnd = contentStart + size
+            if (contentEnd > bytes.size) {
+                return ARCHIVE_UNSCANNABLE
+            }
+            entries++
+            if (entries > MAX_ARCHIVE_ENTRIES) {
+                return ARCHIVE_UNSCANNABLE
+            }
+            budget[0] -= size
+            if (budget[0] < 0L) {
+                return ARCHIVE_UNSCANNABLE
+            }
+            if (type == '0' || type == '\u0000' ||
+                type == 'L' || type == 'x' ||
+                type == 'g'
+            ) {
+                // L/x/g ka content asal lamba naam/
+                // pax header hai — woh bhi naam-jaanch
+                // se guzrega, chhupa nahi rahega.
+                if (isSecretRelPath(entryName)) {
+                    return ARCHIVE_SECRET
+                }
+                val content = bytes.copyOfRange(
+                    contentStart, contentEnd.toInt()
+                )
+                if ((type == 'L' || type == 'x') &&
+                    isSecretRelPath(
+                        String(
+                            content, Charsets.ISO_8859_1
+                        ).trim('\u0000', ' ', '\n')
+                    )
+                ) {
+                    return ARCHIVE_SECRET
+                }
+                val nested = archiveScanResult(
+                    entryName, content, depth + 1, budget
+                )
+                if (nested != ARCHIVE_CLEAN) return nested
+                if (hasSecretPlainBytes(content)) {
+                    return ARCHIVE_SECRET
+                }
+            }
+            val padded = (size + 511L) / 512L * 512L
+            offset = contentStart + padded.toInt()
+        }
+        if (entries == 0 && bytes.isNotEmpty()) {
+            return ARCHIVE_UNSCANNABLE
+        }
+        return ARCHIVE_CLEAN
+    }
+
     /**
      * Entry ke andar rahasya-aakar (§386) — enrich
      * wala hi scan, bytes par. Naam masoom ho par
@@ -4872,6 +5502,19 @@ object SmartMemoryBackup {
      * aur mirror use Downloads nahi bhejega.
      */
     private fun hasSecretBytes(bytes: ByteArray): Boolean {
+        // Band dabba ho toh andar bhi jaancho;
+        // khul na sake toh bhi surakshit nahi.
+        if (archiveScanResult("", bytes) !=
+            ARCHIVE_CLEAN
+        ) {
+            return true
+        }
+        return hasSecretPlainBytes(bytes)
+    }
+
+    private fun hasSecretPlainBytes(
+        bytes: ByteArray
+    ): Boolean {
         var tail = ""
         var offset = 0
         while (offset < bytes.size) {

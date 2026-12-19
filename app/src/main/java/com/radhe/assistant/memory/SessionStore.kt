@@ -2,6 +2,7 @@ package com.radhe.assistant.memory
 
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import org.json.JSONArray
 import org.json.JSONObject
@@ -873,10 +874,29 @@ class SessionStore(context: Context) {
                 // rahasya-aakar ho toh woh DB me pakka
                 // nahi bachega (export pehle se saaf
                 // karke deta hai, import bhi waisa hi).
-                val content = BoundedRead.takeSafe(
-                    SecretGuard.scrub(rawContent),
-                    MAX_IMPORT_CONTENT_CHARS
-                )
+                // Note history me user-role bankar
+                // wapas aata hai — bahar ki file ka
+                // 50k, kai-line wala note seedha
+                // hidayat ban jata tha. Naya note
+                // banne wala hi roop: ek line,
+                // bandhi-nishan bina, scrub, 160 seema.
+                val content = if (role == "note") {
+                    BoundedRead.takeSafe(
+                        SecretGuard.scrub(
+                            PromptFence.strip(
+                                rawContent.replace(
+                                    Regex("\\s+"), " "
+                                ).trim()
+                            )
+                        ), 160
+                    )
+                } else {
+                    BoundedRead.takeSafe(
+                        SecretGuard.scrub(rawContent),
+                        MAX_IMPORT_CONTENT_CHARS
+                    )
+                }
+                if (content.isBlank()) continue
                 val createdAt = item.optLong("createdAt", now)
                     .takeIf { it in 1..now } ?: now
                 clean.add(

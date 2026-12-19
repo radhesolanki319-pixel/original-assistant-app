@@ -1200,8 +1200,28 @@ fun List<ToolCall>.withUniqueIds(): List<ToolCall> {
     // tool chup-chaap do baar). Bina server-id wale
     // ek-jaise call asal parallel ho sakte hain,
     // woh achhute rahenge.
+    // Hadd-bada naam/id (server kachra) history/
+    // tool-natije ko phulayega — seema paar maang
+    // invalid nishan ke saath rahegi, chalegi nahi,
+    // aur rakha roop kata hua hi hoga. Kata id
+    // server ka diya nahi rehta.
+    val capped = map { call ->
+        if (call.name.length <= 256 &&
+            call.id.length <= 512
+        ) {
+            call
+        } else {
+            call.copy(
+                id = call.id.take(512),
+                name = call.name.take(256),
+                argumentsJson = "{}",
+                argumentsValid = false,
+                idFromServer = false
+            )
+        }
+    }
     val seenCalls = mutableSetOf<List<Any>>()
-    val deduped = filter { call ->
+    val deduped = capped.filter { call ->
         !call.idFromServer || seenCalls.add(
             listOf(
                 call.id, call.name, call.argumentsJson,
@@ -1214,10 +1234,11 @@ fun List<ToolCall>.withUniqueIds(): List<ToolCall> {
         if (seen.add(call.id)) {
             call
         } else {
-            var candidate = call.id + "_" + index
+            val base = call.id.take(500)
+            var candidate = base + "_" + index
             var extra = 2
             while (!seen.add(candidate)) {
-                candidate = call.id + "_" + index + "_" + extra++
+                candidate = base + "_" + index + "_" + extra++
             }
             call.copy(id = candidate, idFromServer = false)
         }
@@ -2036,11 +2057,121 @@ internal fun scrubExactSecret(
 ): String {
     var result = text
     for (candidate in listOf(secret, secret.trim()).distinct()) {
-        if (candidate.length >= 12) {
-            result = result.replace(candidate, "***")
+        if (candidate.length < 12) continue
+        // Seedha roop hi nahi: server galti JSON me
+        // lapet kar bheje toh key JSON-escaped roop
+        // me aati hai (quote/backslash/control/
+        // \\uXXXX), aur URL me ghumayi key percent-
+        // encoded roop me — dono seedhi khoj se bach
+        // jate the, phir extract/decode ke baad asal
+        // key sandesh me khul jati thi.
+        for (form in secretEchoForms(candidate)) {
+            if (form.length >= 12) {
+                result = result.replace(form, "***")
+            }
         }
     }
     return result
+}
+
+/** Ek rahasya ke woh roop jinme server use galti
+ *  ke shabdon me ghuma sakta hai. */
+private fun secretEchoForms(secret: String): List<String> {
+    val forms = LinkedHashSet<String>()
+    forms.add(secret)
+    // JSON-escaped: quote/backslash/control ke
+    // aam escape, aur har akshar \\uXXXX wala roop
+    // (chhota/bada hex dono).
+    val json = StringBuilder()
+    val unicodeLower = StringBuilder()
+    val unicodeUpper = StringBuilder()
+    for (ch in secret) {
+        when (ch) {
+            '"' -> json.append("\\\"")
+            '\\' -> json.append("\\\\")
+            '\n' -> json.append("\\n")
+            '\r' -> json.append("\\r")
+            '\t' -> json.append("\\t")
+            '\b' -> json.append("\\b")
+            '\u000C' -> json.append("\\f")
+            '/' -> json.append("\\/")
+            else -> if (ch.code < 0x20) {
+                json.append(
+                    "\\u%04x".format(ch.code)
+                )
+            } else {
+                json.append(ch)
+            }
+        }
+        unicodeLower.append("\\u%04x".format(ch.code))
+        unicodeUpper.append("\\u%04X".format(ch.code))
+    }
+    forms.add(json.toString())
+    forms.add(unicodeLower.toString())
+    forms.add(unicodeUpper.toString())
+    // URL percent-encoded (UTF-8): jagah '+' wala
+    // form roop aur %20 wala, chhota/bada hex.
+    for (spaceForm in listOf("+", "%20")) {
+        for (upper in listOf(true, false)) {
+            val encoded = StringBuilder()
+            for (byte in secret.toByteArray(
+                StandardCharsets.UTF_8
+            )) {
+                val value = byte.toInt() and 0xFF
+                val ch = value.toChar()
+                when {
+                    value < 128 &&
+                        (ch.isLetterOrDigit() ||
+                            ch in "-._~") ->
+                        encoded.append(ch)
+                    ch == ' ' -> encoded.append(spaceForm)
+                    upper -> encoded.append(
+                        "%%%02X".format(value)
+                    )
+                    else -> encoded.append(
+                        "%%%02x".format(value)
+                    )
+                }
+            }
+            forms.add(encoded.toString())
+        }
+    }
+    return forms.toList()
+}
+
+/**
+ * Galti-preview seema-band + samay-band: slow-drip
+ * server har tukde par readTimeout taaza karke
+ * preview ko bina seema phansa sakta tha (stall
+ * guard sirf 2xx stream par hai, callTimeout
+ * generation ko maar dega isliye nahi lagta).
+ * Har padhai ke beech ghadi jaancho; seema paar
+ * ho toh jo aaya wahi preview hai. Ek akeli
+ * padhai readTimeout se bandhi rehti hai.
+ */
+internal fun boundedErrorPreview(
+    body: okhttp3.ResponseBody?,
+    maxBytes: Int,
+    budgetMs: Long = 30_000L
+): String {
+    if (body == null || maxBytes <= 0) return ""
+    val deadline = System.nanoTime() +
+        budgetMs.coerceAtLeast(1L) * 1_000_000L
+    val out = ByteArrayOutputStream(
+        minOf(maxBytes, 8192)
+    )
+    val buffer = ByteArray(8192)
+    val input = body.byteStream()
+    while (out.size() < maxBytes) {
+        if (System.nanoTime() >= deadline) break
+        val want = minOf(
+            buffer.size, maxBytes - out.size()
+        )
+        val read = input.read(buffer, 0, want)
+        if (read <= 0) break
+        out.write(buffer, 0, read)
+    }
+    return String(out.toByteArray(), StandardCharsets.UTF_8)
 }
 
 /**

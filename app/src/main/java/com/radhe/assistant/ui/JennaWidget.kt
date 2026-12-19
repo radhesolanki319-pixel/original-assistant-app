@@ -3,6 +3,7 @@ package com.radhe.assistant.ui
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
@@ -19,7 +20,20 @@ class JennaWidget : AppWidgetProvider() {
         manager: AppWidgetManager,
         ids: IntArray
     ) {
-        for (id in ids) {
+        // Receiver exported hai: koi bhi app nakli
+        // APPWIDGET_UPDATE me hazaaron id bhej kar main
+        // thread ko phansa sakti thi. Sirf asal lage
+        // widget id chalenge, woh bhi seema-band.
+        val realIds = try {
+            manager.getAppWidgetIds(
+                ComponentName(context, JennaWidget::class.java)
+            ).toSet()
+        } catch (ignored: Throwable) {
+            return
+        }
+        val safeIds = ids.filter { it in realIds }
+            .distinct().take(32)
+        for (id in safeIds) {
             try {
                 fun resId(name: String, type: String) =
                     context.resources.getIdentifier(

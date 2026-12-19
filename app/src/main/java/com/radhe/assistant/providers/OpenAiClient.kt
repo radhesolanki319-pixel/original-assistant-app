@@ -142,6 +142,10 @@ class OpenAiClient : ModelClient {
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Connection fail par OkHttp khud dobara POST
+            // nahi karega — generation/token ghumav dohra
+            // kharcha/login-nuksan ban sakta tha.
+            .retryOnConnectionFailure(false)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
@@ -237,10 +241,19 @@ class OpenAiClient : ModelClient {
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
                 if (!response.isSuccessful) {
+                    // 3xx par preview padhna hi nahi
+                    // (sandesh use istemal nahi karta,
+                    // slow-drip body turn phansa sakti
+                    // thi); baaki galti-preview samay-
+                    // band hai (boundedErrorPreview).
                     val rawPreview = try {
-                        BoundedRead.text(
-                            responseBody, 8_192
-                        )
+                        if (response.code in 300..399) {
+                            ""
+                        } else {
+                            boundedErrorPreview(
+                                responseBody, 8_192
+                            )
+                        }
                     } catch (ignored: Throwable) {
                         ""
                     }

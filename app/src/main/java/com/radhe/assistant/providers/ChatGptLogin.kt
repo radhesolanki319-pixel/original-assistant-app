@@ -117,6 +117,10 @@ object ChatGptLogin {
     private val json = Json { ignoreUnknownKeys = true }
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Connection fail par OkHttp khud dobara POST
+            // nahi karega — generation/token ghumav dohra
+            // kharcha/login-nuksan ban sakta tha.
+            .retryOnConnectionFailure(false)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
@@ -1399,7 +1403,9 @@ object ChatGptLogin {
         // likhai fail ho toh naya token sirf yaad me
         // rehta tha aur app band hote hi login mar
         // jata tha, koi phir-koshish thi hi nahi.
-        retryPersistRotated(refresh, current, onRefreshRotated)
+        retryPersistRotated(
+            refresh, current, client, onRefreshRotated
+        )
         if (!forceRefresh) {
             cachedAccessIfValid(cacheKey(current, client))
                 ?.let { return it }
@@ -1427,7 +1433,8 @@ object ChatGptLogin {
             }
             current = resolveRotated(refresh, client)
             retryPersistRotated(
-                refresh, current, onRefreshRotated
+                refresh, current, client,
+                onRefreshRotated
             )
             val hash = cacheKey(current, client)
             if (!forceRefresh) {
@@ -1481,11 +1488,26 @@ object ChatGptLogin {
                     )
                 }
             } catch (error: ModelCallException) {
-                val message = (error.message ?: "").lowercase()
-                if ("invalid_grant" in message ||
-                    "invalid_client" in message ||
-                    "http 400" in message ||
-                    "http 401" in message
+                // Sirf asal HTTP code, sandesh ke shuru
+                // se bandha (GoogleLogin wala jaal):
+                // pehle poore sandesh me shabd khoja
+                // jata tha, isliye 429/5xx galti ke
+                // shabdon me "invalid_grant"/"http 400"
+                // aa jaye toh sahi cache/vansh bhi ud
+                // jata tha. Token pate ka asal 400/401
+                // hi mara login hai.
+                val message = error.message ?: ""
+                if (message.startsWith(
+                        "Server galti HTTP 400:"
+                    ) || message.startsWith(
+                        "Server galti HTTP 401:"
+                    ) || message.startsWith(
+                        "Server ne khaali jawab diya " +
+                            "(HTTP 400)"
+                    ) || message.startsWith(
+                        "Server ne khaali jawab diya " +
+                            "(HTTP 401)"
+                    )
                 ) {
                     clearCachesForDead(hash, current)
                     throw ModelCallException(
@@ -1592,23 +1614,48 @@ object ChatGptLogin {
     ) {
         synchronized(cacheLock) {
             if (generation == cacheGeneration.get()) {
+                // Taaza kadi peeche rakho (remove+phir
+                // daalo): pehle purani kadi jagah par
+                // rehti thi aur seema par sabse purani
+                // — aksar jad (root) wali, jispar
+                // purani tasveer sulajhti hai — pehle
+                // ud jati thi.
+                rotationLineage.remove(
+                    cacheKey(current, client)
+                )
                 rotationLineage[cacheKey(current, client)] =
                     rotated
                 if (refresh != current) {
+                    rotationLineage.remove(
+                        cacheKey(refresh, client)
+                    )
                     rotationLineage[
                         cacheKey(refresh, client)
                     ] = rotated
                 }
                 while (rotationLineage.size > 8) {
-                    rotationLineage.remove(
-                        rotationLineage.keys.first()
-                    )
+                    // Beech wali kadi pehle, jad baad
+                    // me: jad = woh kadi jiska token
+                    // kisi aur kadi ka natija nahi
+                    // hai; purani tasveer wahi se
+                    // sulajhti hai.
+                    val valueHashes = rotationLineage
+                        .values.map {
+                            cacheKey(it, client)
+                        }.toSet()
+                    val victim = rotationLineage.keys
+                        .firstOrNull { it in valueHashes }
+                        ?: rotationLineage.keys.first()
+                    rotationLineage.remove(victim)
                 }
             }
         }
-        for (expected in listOf(refresh, current)
-            .distinct()
-        ) {
+        // Tasveer, beech wale, aur suljha naam —
+        // tijori me inme se jo pada ho, CAS wahi
+        // pakdega.
+        for (expected in (lineageChain(
+            refresh, client, current
+        ) + current).distinct()) {
             val persisted = try {
                 onRefreshRotated?.invoke(expected, rotated)
                     ?: false
@@ -1629,6 +1676,7 @@ object ChatGptLogin {
     private fun retryPersistRotated(
         refresh: String,
         current: String,
+        client: String,
         onRefreshRotated: ((String, String) -> Boolean)?
     ) {
         if (refresh == current ||
@@ -1636,10 +1684,47 @@ object ChatGptLogin {
         ) {
             return
         }
-        try {
-            onRefreshRotated.invoke(refresh, current)
-        } catch (ignored: Throwable) {
+        // Sirf tasveer->taaza CAS nahi: tijori me
+        // beech wala token pada ho (pehli likhai
+        // aadhi pakki hui thi) toh tasveer wala CAS
+        // hamesha fail hota tha aur taaza token
+        // kabhi pakka hi nahi hota tha. Kadi ke har
+        // beech wale naam se koshish karo.
+        for (expected in lineageChain(
+            refresh, client, current
+        )) {
+            val persisted = try {
+                onRefreshRotated.invoke(expected, current)
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (persisted) break
         }
+    }
+
+    /** Tasveer se [end] tak ki kadi ke naam kram
+     *  me (tasveer, beech wale..., end se pehle
+     *  wala aakhri). Chakkar par ruk jao. */
+    private fun lineageChain(
+        refresh: String,
+        client: String,
+        end: String
+    ): List<String> = synchronized(cacheLock) {
+        val chain = mutableListOf<String>()
+        var token = refresh
+        val seen = mutableSetOf<String>()
+        while (seen.add(token)) {
+            if (token != end) chain.add(token)
+            if (token == end) break
+            val next = rotationLineage[
+                cacheKey(token, client)
+            ] ?: break
+            if (next.isBlank() || next == token) break
+            token = next
+        }
+        // End khud expected nahi banta: tijori me
+        // wahi pada ho toh likhai ho chuki hai.
+        chain.distinct()
     }
 
     /** Cache me rakho — par fetch ke beech cache saaf
@@ -1755,12 +1840,20 @@ object ChatGptLogin {
                     )
                 val text = BoundedRead.text(body, maxBytes)
                 if (!response.isSuccessful) {
+                    // Extract/decode ke BAAD bhi scrub:
+                    // JSON-escaped roop pehli khoj se
+                    // bach kar extract me asal roop me
+                    // khul sakta tha.
                     throw ModelCallException(
-                        httpErrorMessage(
-                            response.code,
-                            scrubExactSecrets(text, secrets)
-                                .take(4_000),
-                            response.header("Retry-After")
+                        scrubExactSecrets(
+                            httpErrorMessage(
+                                response.code,
+                                scrubExactSecrets(
+                                    text, secrets
+                                ).take(4_000),
+                                response.header("Retry-After")
+                            ),
+                            secrets
                         )
                     )
                 }

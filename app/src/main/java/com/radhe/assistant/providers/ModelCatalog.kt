@@ -71,6 +71,10 @@ object ModelCatalog {
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Connection fail par OkHttp khud dobara POST
+            // nahi karega — generation/token ghumav dohra
+            // kharcha/login-nuksan ban sakta tha.
+            .retryOnConnectionFailure(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             // Kul seema: slow-drip server har tukde par
@@ -178,19 +182,29 @@ object ModelCatalog {
                                 // se PEHLE mitao, warna
                                 // aadhi key bach sakti thi.
                                 IllegalStateException(
-                                    "Server ne ${response.code} " +
-                                        "diya: " +
-                                        PromptFence.strip(
-                                            scrubBareProviderKeys(
-                                                CrashRecorder
-                                                    .cleanMessage(
-                                                        scrubExactSecret(
-                                                            text,
-                                                            key
-                                                        ).take(200)
-                                                    )
-                                            )
-                                        )
+                                    // Saaf/extract ke BAAD
+                                    // bhi isi key ka scrub:
+                                    // JSON-escaped roop
+                                    // pehli khoj se bach
+                                    // kar yaha khul sakta
+                                    // tha.
+                                    scrubExactSecret(
+                                        "Server ne " +
+                                            "${response.code} " +
+                                            "diya: " +
+                                            PromptFence.strip(
+                                                scrubBareProviderKeys(
+                                                    CrashRecorder
+                                                        .cleanMessage(
+                                                            scrubExactSecret(
+                                                                text,
+                                                                key
+                                                            ).take(200)
+                                                        )
+                                                )
+                                            ),
+                                        key
+                                    )
                                 )
                             }
                             null

@@ -20472,3 +20472,59 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §400 Backup/provider/tool audit jaal (2026-12-19 subah, 09:33 run)
+
+Do-agent audit ke 21 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Restore/backup:** divergent chat session count-only skip
+  band — content identical/prefix ho tabhi chup skip, warna
+  divergent ginti (cloud overwrite jaal). Chat export ab
+  JSON byte budget (UTF-8+escaping) par truncated; restore
+  cap se bada chat JSON Drive zip me nahi jayega, achhi
+  cloud copy bachi. Nested archive (zip/jar/apk/gzip/tar,
+  magic se bhi) seema-band recursive secret scan; na khulne
+  wale container (7z/rar aadi) warning ke saath skip,
+  chup-chaap surakshit nahi. Imported note 160-akshar
+  saaf label bankar hi aayega, user-hidayat nahi banega.
+- **Provider:** OkHttp `retryOnConnectionFailure(false)`
+  chaaro model + login/catalog client par — chup-chaap
+  dohra POST/quota band. Error preview 30s deadline,
+  3xx par preview nahi (slow-drip jaal). JSON-escaped/
+  URL-encoded secret echo bhi scrub, antim message dobara
+  scrub. ChatGPT dead-login pehchan primary HTTP code par
+  bandhi (body shabd se lineage nahi mitegi); rotation
+  persist lineage ke har intermediate se CAS, eviction
+  LRU/intermediate-pehle. Tool-call naam/id seema-band.
+  ContextCompressor scrub karke hi history/saar bhejta hai.
+- **Tools/automation:** JS sandbox me iframe/WebRTC raaste
+  band karne ki poori koshish + dabbe me imaandar seema
+  (WebView guarantee nahi). cron_delete pin+delete ek
+  taale me; patch_file content hash pin; download sirf
+  same-origin redirect, asal pata natije me. Cron/todo/
+  checkpoint suchi scrub. Widget update ids asal widgeton
+  se intersect + cap 32. Auto-backup capped scan par
+  dohra backup/prune-band wala chakkar toota. search/
+  checkpoint streaming seema-band. Cron folder file ho
+  toh kharab-store chetavni, "koi kaam nahi" jhooth nahi.
+  Shizuku dabba nakami ke baad nahi khulega.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub jar /tmp me, -Xmx3g) exit 0, 0 error, 1390 class,
+sirf purani warnings. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§400 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla), signing keystore repo me tracked +
+password build file me (user faisla), cf-connecting-ip
+live jaanch (push ke baad), JS sandbox WebView seema
+(dabbe me imaandar likha hai).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

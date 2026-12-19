@@ -428,10 +428,14 @@ class MaintenanceWorker(
         // Visited seema: backups folder me hazaaron
         // file hon (galti se kuch aur bhar gaya ho) toh
         // har 12-ghante chakkar poora folder ghumta tha.
-        // Seema paar = haal pakka nahi: backup banna
-        // baaki mano, aur prune is chakkar me bilkul
-        // nahi (aadhi suchi par purana backup mitana
-        // surakshit nahi).
+        // Seema paar = haal pakka nahi. Pehle iska matlab
+        // tha har chakkar naya backup + prune kabhi
+        // nahi — folder bina seema badhta tha. Ab aakhri
+        // safal auto-backup ka pakka samay (neeche)
+        // due-jaanch ka aadhar bhi hai, aur prune ka
+        // streaming top-7 aadhi suchi par bhi surakshit
+        // hai (mita hua saat dekhe huon se peeche pakka
+        // tha, na-dekhe use aur peeche hi karte).
         var scanVisited = 0
         var scanCapped = false
         // Cutoff ke thik paar wala sabse chhota samay bhi
@@ -526,11 +530,45 @@ class MaintenanceWorker(
             } catch (ignored: Throwable) {
             }
         }
+        // Aakhri safal auto-backup ka pakka samay wahi
+        // prefs me hai jahan AutoBackupState.recordSuccess
+        // likhta hai (BackupTools). Scan seema par atke
+        // aur taaza backup na dikhe, tab bhi haal ka
+        // safal backup due-jaanch ka aadhar hai — warna
+        // chauda folder har chakkar naya backup banata
+        // tha aur prune band rehne se folder badhta
+        // rehta tha. Bhavishya wala samay (ghadi badli)
+        // aadhar nahi banega.
+        val lastAutoOkAt = try {
+            ctx.getSharedPreferences(
+                "backup_state", Context.MODE_PRIVATE
+            ).getLong("last_auto_backup_ok_at", 0L)
+        } catch (ignored: Throwable) {
+            0L
+        }
+        val recentAutoSuccess =
+            lastAutoOkAt > 0L &&
+                lastAutoOkAt <= nowMs + 5 * 60_000L &&
+                nowMs - lastAutoOkAt <= 24 * 60 * 60_000L
+        val freshestEvidence = maxOf(
+            newest,
+            if (lastAutoOkAt <= nowMs + 5 * 60_000L) {
+                lastAutoOkAt
+            } else {
+                0L
+            }
+        )
         // Bhavishya wala samay (ghadi badli/file par aage
         // ka samay) roz-backup ko utne din rok deta tha.
-        if (scanCapped ||
+        // Pakka samay sirf capped scan me aadhar hai:
+        // poora scan ho aur taaza file na mile (haath se
+        // miti ho) toh backup phir banna chahiye.
+        val backupDue = if (scanCapped) {
+            nowMs - freshestEvidence > 24 * 60 * 60_000L
+        } else {
             nowMs - newest > 24 * 60 * 60_000L
-        ) {
+        }
+        if (backupDue) {
             val result = try {
                 BackupCreateTool(ctx).run("{}")
             } catch (error: CancellationException) {
@@ -568,7 +606,13 @@ class MaintenanceWorker(
         // darwaza na mile toh prune agle chakkar par.
         // Folder symlink ho toh bahar ki backup-*.zip
         // kabhi nahi mitegi.
-        if ((made || hasBackup) && !scanCapped &&
+        // Capped scan par bhi prune chalega jab taaza
+        // backup pakka ho (abhi bana ya haal ka safal
+        // auto-backup): streaming top-7 me mita hua
+        // saat dekhe huon se peeche pakka hai, na-dekhe
+        // use aur peeche hi karte — pehle prune band
+        // rehne se chauda folder bina seema badhta tha.
+        if ((made || hasBackup || recentAutoSuccess) &&
             !StoreGuard.isSymlink(workspace) &&
             !StoreGuard.isSymlink(dir) &&
             ShellBackupGate.tryBeginBackupOrRestore() == null

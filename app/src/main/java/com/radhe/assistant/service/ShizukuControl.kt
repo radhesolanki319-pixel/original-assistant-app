@@ -50,6 +50,11 @@ object ShizukuControl {
         Shizuku.OnBinderDeadListener? = null
     private val timeoutHandler = Handler(Looper.getMainLooper())
     private var pendingTimeout: Runnable? = null
+    // Har latki maang ki pehchan: maang saaf hote hi
+    // pehchan badal jati hai, isliye purani maang ka
+    // der se jaaga kadam (dabba kholna, timeout) nayi
+    // maang par nahi chal sakta.
+    private var pendingGeneration = 0L
 
     /**
      * Latka listener saaf karo; callback mile toh wahi do.
@@ -80,6 +85,7 @@ object ShizukuControl {
             pendingBinderDead = null
             pendingTimeout = null
             pendingCallbacks.clear()
+            pendingGeneration++
         }
         if (timeout != null) {
             timeoutHandler.removeCallbacks(timeout)
@@ -145,7 +151,11 @@ object ShizukuControl {
             if (Shizuku.checkSelfPermission() ==
                 PackageManager.PERMISSION_GRANTED
             ) {
-                onResult(true)
+                // Turant jawab wala raasta bhi jaal me:
+                // callback phate toh maang nakam nahi
+                // mani jayegi aur app band nahi hoga
+                // (baaki callback pehle se jaal me the).
+                try { onResult(true) } catch (ignored: Throwable) {}
                 return true
             }
             var pendingFull = false
@@ -204,6 +214,7 @@ object ShizukuControl {
                 clearPending(listener).forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
             }
             var joinedExisting = false
+            var myGeneration = -1L
             synchronized(pendingLock) {
                 if (pendingListener != null) {
                     // Beech me dusri maang latak gayi:
@@ -222,6 +233,7 @@ object ShizukuControl {
                 pendingBinderDead = binderDead
                 pendingTimeout = timeout
                 pendingCallbacks.add(onResult)
+                myGeneration = pendingGeneration
             }
             if (joinedExisting) {
                 if (pendingFull) {
@@ -238,11 +250,63 @@ object ShizukuControl {
                 // ja chuka hai — phir bhi dabba maangna
                 // aur timeout latkana galat tha (woh
                 // timeout nayi maang saaf kar sakta tha).
+                // Timeout lagana aur haal jaanchna ek hi
+                // taale me: beech me maang saaf ho jaye
+                // toh timeout latka nahi rahega.
                 val stillPending = synchronized(pendingLock) {
-                    pendingListener === listener
+                    if (pendingListener === listener &&
+                        pendingGeneration == myGeneration
+                    ) {
+                        timeoutHandler.postDelayed(
+                            timeout, 60_000L
+                        )
+                        true
+                    } else {
+                        false
+                    }
                 }
                 if (!stillPending) return delivered == true
-                timeoutHandler.postDelayed(timeout, 60_000L)
+                // Dabba kholne se thik pehle phir jaancho:
+                // beech me binder mar gaya ho (nakami ka
+                // callback ja chuka ho) ya anumati mil
+                // gayi ho, toh dabba ab nahi khulega —
+                // pehle nakami ke baad dabba khul jata
+                // tha aur uska jawab sunne wala koi nahi
+                // bachta tha.
+                val launch = synchronized(pendingLock) {
+                    pendingListener === listener &&
+                        pendingGeneration == myGeneration
+                }
+                if (!launch) {
+                    timeoutHandler.removeCallbacks(timeout)
+                    return delivered == true
+                }
+                if (!Shizuku.pingBinder()) {
+                    clearPending(listener).forEach { cb ->
+                        try { cb(false) } catch (ignored: Throwable) {}
+                    }
+                    return false
+                }
+                if (Shizuku.checkSelfPermission() ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    clearPending(listener).forEach { cb ->
+                        try { cb(true) } catch (ignored: Throwable) {}
+                    }
+                    return true
+                }
+                // Aakhri jaanch dabbe se thik pehle: upar
+                // ki jaanchon ke beech maang saaf hui ho
+                // toh dabba nahi khulega, timeout bhi
+                // latka nahi rahega.
+                val launchNow = synchronized(pendingLock) {
+                    pendingListener === listener &&
+                        pendingGeneration == myGeneration
+                }
+                if (!launchNow) {
+                    timeoutHandler.removeCallbacks(timeout)
+                    return delivered == true
+                }
                 Shizuku.requestPermission(REQUEST_CODE)
             } catch (error: Throwable) {
                 // Callback ko nakami batao — pehle woh

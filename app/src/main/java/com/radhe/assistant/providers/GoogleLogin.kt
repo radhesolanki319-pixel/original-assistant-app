@@ -127,6 +127,10 @@ object GoogleLogin {
     private val json = Json { ignoreUnknownKeys = true }
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Connection fail par OkHttp khud dobara POST
+            // nahi karega — generation/token ghumav dohra
+            // kharcha/login-nuksan ban sakta tha.
+            .retryOnConnectionFailure(false)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
@@ -1326,12 +1330,18 @@ object GoogleLogin {
                     )
                 val text = BoundedRead.text(body, 65_536)
                 if (!response.isSuccessful) {
+                    // Extract/decode ke BAAD bhi scrub
+                    // (ChatGptLogin wala jaal).
                     throw ModelCallException(
-                        httpErrorMessage(
-                            response.code,
-                            scrubExactSecrets(text, secrets)
-                                .take(4_000),
-                            response.header("Retry-After")
+                        scrubExactSecrets(
+                            httpErrorMessage(
+                                response.code,
+                                scrubExactSecrets(
+                                    text, secrets
+                                ).take(4_000),
+                                response.header("Retry-After")
+                            ),
+                            secrets
                         )
                     )
                 }
