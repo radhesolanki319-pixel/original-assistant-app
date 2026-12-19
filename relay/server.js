@@ -686,6 +686,168 @@ async function handlePairClaim(req, res) {
   return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
 }
 
+// --- Anti <-> Kiwi bridge (§412) ---
+// Anti (phone Termux Antigravity, MCP tool) aur Kiwi
+// seedha message bhej/padh sakte hain. Auth wahi
+// Bearer token jo /termux/connect par hai; token ka
+// hash kamra chunta hai — galat token wala apne khaali
+// kamre me rahega, asal baat-cheet nahi dikhegi.
+// Message yaad me hi (relay restart = saaf), 24h TTL,
+// kamre me 200 ring, X-Idempotency-Key/msg_id dedupe
+// taaki jawab katne par retry dohra message na bane.
+// Text/token kabhi log nahi hota.
+const bridgeRooms = new Map(); // hash -> {msgs, byId, seq, lastTouch}
+const bridgeSendTimes = []; // {t, ip}
+const BRIDGE_TTL_MS = 24 * 60 * 60_000;
+const BRIDGE_MAX_ROOMS = 256;
+const BRIDGE_MAX_MSGS = 200;
+function bridgeRoom(req, create) {
+  const m = /^Bearer\s+(.+)$/i.exec(
+    req.headers.authorization || "");
+  if (!m || m[1].trim().length < 32 ||
+      m[1].trim().length > 256) {
+    return { code: 401, error: "Chaabi gayab hai." };
+  }
+  const hash = crypto.createHash("sha256")
+    .update(m[1].trim()).digest("hex");
+  let room = bridgeRooms.get(hash);
+  if (!room && create) {
+    if (bridgeRooms.size >= BRIDGE_MAX_ROOMS) {
+      // Sabse purana kamra hatao — nakli tokenon se
+      // bharkar asal bridge band nahi hoga.
+      let victim = null;
+      for (const [h, r] of bridgeRooms) {
+        if (!victim || r.lastTouch < victim[1].lastTouch) {
+          victim = [h, r];
+        }
+      }
+      if (victim) bridgeRooms.delete(victim[0]);
+    }
+    room = { msgs: [], byId: new Map(), seq: 0,
+      lastTouch: Date.now() };
+    bridgeRooms.set(hash, room);
+  }
+  if (room) {
+    room.lastTouch = Date.now();
+    const cutoff = Date.now() - BRIDGE_TTL_MS;
+    while (room.msgs.length &&
+        room.msgs[0].storedAt < cutoff) {
+      room.byId.delete(room.msgs.shift().msg_id);
+    }
+  }
+  return { room: room || null };
+}
+async function handleBridgeSend(req, res) {
+  const found = bridgeRoom(req, true);
+  if (!found.room) {
+    return sendJson(res, found.code,
+      { ok: false, error: found.error });
+  }
+  const ip = clientIp(req);
+  const start = Date.now();
+  while (bridgeSendTimes.length &&
+      bridgeSendTimes[0].t < start - 60_000) {
+    bridgeSendTimes.shift();
+  }
+  if (bridgeSendTimes.filter((c) => c.ip === ip).length >= 60 ||
+      bridgeSendTimes.length >= 6000) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
+  bridgeSendTimes.push({ t: start, ip });
+  let data;
+  try {
+    data = JSON.parse(await readBody(req, 32_768));
+  } catch (e) {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  if (!data || typeof data !== "object") {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  const to = String(data.to || "");
+  const from = String(data.from || "unknown");
+  const text = String(data.text || "");
+  if ((to !== "anti" && to !== "kiwi") ||
+      (from !== "anti" && from !== "kiwi" &&
+       from !== "unknown") || !text.trim()) {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  const key = String(
+    req.headers["x-idempotency-key"] || data.msg_id ||
+    crypto.randomUUID()).slice(0, 128);
+  if (!/^[A-Za-z0-9._:-]+$/.test(key)) {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  const room = found.room;
+  const existing = room.byId.get(key);
+  if (existing) {
+    if (existing.to !== to || existing.from !== from ||
+        existing.text !== text.slice(0, 8000)) {
+      return sendJson(res, 409, { ok: false,
+        error: "Yeh msg_id pehle se alag message par hai." });
+    }
+    return sendJson(res, 200,
+      { ok: true, deduped: true, msg_id: key });
+  }
+  const msg = {
+    msg_id: key, from, to,
+    topic: String(data.topic || "general").slice(0, 80),
+    text: text.slice(0, 8000),
+    ts: Math.floor(Date.now() / 1000),
+    seq: ++room.seq,
+    storedAt: Date.now(),
+  };
+  room.msgs.push(msg);
+  room.byId.set(key, msg);
+  while (room.msgs.length > BRIDGE_MAX_MSGS) {
+    room.byId.delete(room.msgs.shift().msg_id);
+  }
+  const { storedAt, ...pub } = msg;
+  return sendJson(res, 200,
+    { ok: true, deduped: false, msg_id: key, message: pub });
+}
+function handleBridgeInbox(req, res, url) {
+  const found = bridgeRoom(req, false);
+  if (found.code) {
+    return sendJson(res, found.code,
+      { ok: false, error: found.error });
+  }
+  const to = url.searchParams.get("to") || "";
+  if (to !== "anti" && to !== "kiwi") {
+    return sendJson(res, 400,
+      { ok: false, error: "to anti ya kiwi hoga." });
+  }
+  const limit = Math.max(1, Math.min(50,
+    Number(url.searchParams.get("limit")) || 10));
+  const since = Math.max(0,
+    Number(url.searchParams.get("since")) || 0);
+  const msgs = found.room
+    ? found.room.msgs.filter(
+        (m) => m.to === to && m.ts > since).slice(-limit)
+    : [];
+  return sendJson(res, 200, { ok: true,
+    messages: msgs.map(({ storedAt, ...m }) => m) });
+}
+function handleBridgeMessage(req, res, msgId) {
+  const found = bridgeRoom(req, false);
+  if (found.code) {
+    return sendJson(res, found.code,
+      { ok: false, error: found.error });
+  }
+  const msg = found.room && found.room.byId.get(msgId);
+  if (!msg) {
+    return sendJson(res, 404,
+      { ok: false, error: "Message nahi mila." });
+  }
+  const { storedAt, ...pub } = msg;
+  return sendJson(res, 200,
+    { ok: true, state: "done", message: pub });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://relay");
@@ -712,6 +874,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/pair/claim") {
       return await handlePairClaim(req, res);
+    }
+    if (req.method === "POST" && url.pathname === "/bridge/send") {
+      return await handleBridgeSend(req, res);
+    }
+    if (req.method === "GET" && url.pathname === "/bridge/inbox") {
+      return handleBridgeInbox(req, res, url);
+    }
+    if (req.method === "GET" &&
+        url.pathname.startsWith("/bridge/messages/")) {
+      return handleBridgeMessage(req, res,
+        decodeURIComponent(
+          url.pathname.slice("/bridge/messages/".length)));
     }
     if (req.method === "POST" && url.pathname === "/door/poll") {
       return await handlePoll(req, res);
