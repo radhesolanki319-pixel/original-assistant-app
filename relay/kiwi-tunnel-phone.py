@@ -45,7 +45,8 @@ class WS:
         while not self.inbuf:
             while len(self.buf) < 2:
                 d = self.s.recv(65536)
-                if not d: return b""
+                if not d:
+                    self.dead = True; return b""
                 self.buf += d
             op = self.buf[0] & 0x0f
             ln = self.buf[1] & 0x7f
@@ -56,26 +57,31 @@ class WS:
             if ln == 126:
                 while len(self.buf) < 4:
                     d = self.s.recv(65536)
-                    if not d: return b""
+                    if not d:
+                        self.dead = True; return b""
                     self.buf += d
                 ln = struct.unpack("!H", self.buf[2:4])[0]; off = 4
             elif ln == 127:
                 while len(self.buf) < 10:
                     d = self.s.recv(65536)
-                    if not d: return b""
+                    if not d:
+                        self.dead = True; return b""
                     self.buf += d
                 ln = struct.unpack("!Q", self.buf[2:10])[0]; off = 10
             # Server ki frame cap 262144 hai; usse
             # bada frame nakli/toota hai — bina seema
             # payload jama nahi hoga.
-            if ln > 262144: return b""
+            if ln > 262144:
+                self.dead = True; return b""
             while len(self.buf) < off + ln:
                 d = self.s.recv(65536)
-                if not d: return b""
+                if not d:
+                    self.dead = True; return b""
                 self.buf += d
             payload = self.buf[off:off + ln]
             self.buf = self.buf[off + ln:]
-            if op == 8: return b""
+            if op == 8:
+                self.dead = True; return b""
             if op == 9:
                 self._send_frame(10, payload)
                 continue
@@ -134,12 +140,28 @@ def one():
                 except OSError: pass
                 break
     threading.Thread(target=pinger, daemon=True).start()
-    first = ws.recv(65536)
-    if not first: raise OSError("khaali")
-    sshd = socket.create_connection(("127.0.0.1", 8022), timeout=10)
-    sshd.sendall(first)
-    threading.Thread(target=pipe, args=(ws, sshd), daemon=True).start()
-    pipe(sshd, ws)
+    # §435: pehla recv khaali/timeout ho ya sshd
+    # band ho toh pehle WS + pinger leak ho jate the
+    # — ping orphan socket ko zinda dikhata tha aur
+    # baar-baar ki koshish tunnel band kar deti thi.
+    # Har raaste par dead + dono socket band.
+    sshd = None
+    try:
+        first = ws.recv(65536)
+        if not first: raise OSError("khaali")
+        sshd = socket.create_connection(
+            ("127.0.0.1", 8022), timeout=10)
+        sshd.sendall(first)
+        threading.Thread(
+            target=pipe, args=(ws, sshd),
+            daemon=True).start()
+        pipe(sshd, ws)
+    finally:
+        ws.dead = True
+        ws.close()
+        if sshd is not None:
+            try: sshd.close()
+            except OSError: pass
 
 def worker():
     while True:

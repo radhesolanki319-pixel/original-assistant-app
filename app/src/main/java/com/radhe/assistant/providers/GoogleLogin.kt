@@ -335,7 +335,8 @@ object GoogleLogin {
                             )
                             .post(form)
                             .build()
-                        http.newCall(request).execute()
+                        val code = http.newCall(request)
+                            .execute()
                             .use { response ->
                                 // Jawab padhna zaroori nahi,
                                 // par band seema me khaali
@@ -349,7 +350,21 @@ object GoogleLogin {
                                         body, 65_536
                                     )
                                 }
+                                response.code
                             }
+                        // §435: 429/5xx par token server
+                        // par zinda reh jata tha aur
+                        // retry bhi nahi chalti thi
+                        // (woh sirf exception par thi).
+                        // 2xx/400 ke alawa phenko, maujooda
+                        // retry chalegi.
+                        if (code !in 200..299 &&
+                            code != 400
+                        ) {
+                            throw java.io.IOException(
+                                "revoke HTTP $code"
+                            )
+                        }
                         break
                     } catch (error: Throwable) {
                         attempt++

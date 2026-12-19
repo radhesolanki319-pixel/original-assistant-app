@@ -481,26 +481,40 @@ class SessionStore(context: Context) {
             rows.map { row ->
                 row.copy(content = SecretGuard.scrub(row.content))
             }
-        if (SessionDb.ftsAvailable == true) {
-            val ftsRows = quietly {
+        // §435: FTS token match hai ("hell" se
+        // "hello" nahi milta), LIKE substring hai —
+        // pehle FTS safal hote hi (khaali bhi) wahi
+        // laut jata tha, isliye FTS wale phone par
+        // aadha shabd khojne se message "kho gaya"
+        // lagta tha. Dono ka sangam, id se dohra
+        // hata kar, naye-se-purana kram.
+        val ftsRows = if (
+            SessionDb.ftsAvailable == true
+        ) {
+            quietly {
                 searchFts(term, safeLimit, sinceMs, role)
-            }
-            if (ftsRows != null) return scrubbed(ftsRows)
+            } ?: emptyList()
+        } else {
+            emptyList()
         }
         val escaped = term
             .replace("\\", "\\\\")
             .replace("%", "\\%")
             .replace("_", "\\_")
+        val likeRows = quietly {
+            if (sinceMs > 0L || role != null) {
+                dao.searchLikeSince(
+                    escaped, sinceMs, safeLimit, role
+                )
+            } else {
+                dao.searchLike(escaped, safeLimit)
+            }
+        } ?: emptyList()
         return scrubbed(
-            quietly {
-                if (sinceMs > 0L || role != null) {
-                    dao.searchLikeSince(
-                        escaped, sinceMs, safeLimit, role
-                    )
-                } else {
-                    dao.searchLike(escaped, safeLimit)
-                }
-            } ?: emptyList()
+            (ftsRows + likeRows)
+                .distinctBy { it.id }
+                .sortedByDescending { it.id }
+                .take(safeLimit)
         )
     }
 
@@ -755,8 +769,16 @@ class SessionStore(context: Context) {
                         cursor.getString(5) ?: ""
                     ), 32
                 )
+                // §435: scrub text bada sakta hai
+                // (otp:1 -> otp: ***), isliye kata
+                // hua hissa scrubbed lambai se ginna
+                // hai — pehle raw lambai par flag
+                // banta tha aur kata message poora
+                // bankar export ho jata tha.
+                val scrubbedContent =
+                    SecretGuard.scrub(rawContent)
                 val content = BoundedRead.takeSafe(
-                    SecretGuard.scrub(rawContent),
+                    scrubbedContent,
                     MAX_IMPORT_CONTENT_CHARS
                 )
                 val cost = exportMessageBytes(role, content)
@@ -773,8 +795,9 @@ class SessionStore(context: Context) {
                         role = role,
                         content = content,
                         createdAt = cursor.getLong(7),
-                        truncated = rawContent.length >
-                            MAX_IMPORT_CONTENT_CHARS
+                        truncated =
+                            scrubbedContent.length >
+                                MAX_IMPORT_CONTENT_CHARS
                     )
                 )
             }

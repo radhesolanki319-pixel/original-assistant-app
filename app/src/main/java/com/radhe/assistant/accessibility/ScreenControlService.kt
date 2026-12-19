@@ -1029,6 +1029,27 @@ class ScreenControlService : AccessibilityService() {
                         "screen_read karke bindu (x,y) do."
                 }
             }
+            // §435: exact na ho aur sabse theek
+            // substring match ek jaise do alag jagah
+            // hon toh bhi dohra-mana — pehle ped ka
+            // pehla chup-chaap dab jata tha (galat
+            // row delete), jabki haan me sirf text
+            // tha. Exact wala raasta upar band hai.
+            if (exactCenters.isEmpty() &&
+                found.isNotEmpty()
+            ) {
+                val bestLen = found.minOf { it.third }
+                val tiedCenters = distinctCenters(
+                    found.filter { it.third == bestLen }
+                        .map { it.first }
+                )
+                if (tiedCenters.size > 1) {
+                    return "\"${PromptFence.strip(target)}\" " +
+                        "screen par ${tiedCenters.size} jagah " +
+                        "hai — konsa wala dabau, pakka nahi. " +
+                        "screen_read karke bindu (x,y) do."
+                }
+            }
             // Pakka barabar match ho toh wahi, warna
             // sabse chhota (sabse theek) substring match.
             val exactFound = found.filter { it.second }

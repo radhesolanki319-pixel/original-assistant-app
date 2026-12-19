@@ -1379,7 +1379,12 @@ class PluginRemoveTool(context: Context) : Tool {
     override fun approvalSummary(argsJson: String): String {
         val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
         val target = removeTarget(raw) ?: raw
-        return "Plugin '$target' hata du?"
+        // §435: folder naam me newline ghusa kar
+        // dabbe me nakli linein ban sakti thi —
+        // baaki plugin dabbo wala ek-line niyam
+        // yaha bhi. Pin asal folder ka hi rahega.
+        return "Plugin '${pluginDialogLine(target)}' " +
+            "hata du?"
     }
 
     override suspend fun prepareApproval(

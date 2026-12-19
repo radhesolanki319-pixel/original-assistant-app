@@ -264,6 +264,12 @@ class ApprovalUi(private val activity: Activity) {
             ) { dialog, which, checked ->
                 if (tooSoon()) {
                     // Achanak laga tap wapas karo.
+                    // §435: sirf dikhai wapas karna
+                    // kaafi nahi — Android listener se
+                    // pehle picked[] me click likh deta
+                    // hai, isliye unchecked dikhne wala
+                    // option Submit me chala jata tha.
+                    picked[which] = !checked
                     (dialog as? AlertDialog)?.listView
                         ?.setItemChecked(which, !checked)
                 } else {

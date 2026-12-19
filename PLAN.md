@@ -22717,3 +22717,99 @@ phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §435 Do-agent audit jaal (2026-12-20 raat, 03:33 run)
+
+Relay (rate/counter/tunnel) + Android (7) jaal
+band, design/boli/persona achhuta:
+
+Relay:
+- **Door/poll/ack/reply rate:** yeh raaste bina
+  rate ke the — nakli flood har door maang par
+  waitingCounts ka poora kamra-scan (2048) do
+  baar karata tha. Ab per-IP seema (door 180,
+  poll 300, ack/reply alag-alag 600 prati
+  minute; ack flood asal reply ki jagah nahi
+  khayega). Sthapit kamra (intezaar/taaza poll)
+  kul 6000 seema se bahar hai taaki kai-IP nakli
+  flood asal Jenna/Muse band na kare; per-IP
+  seema sab par.
+- **Waiting counter:** total/per-IP ginati
+  counter me (sirf add/remove/clearWaiting se
+  badlegi), unpolled scan sirf intezaar wale
+  kamro (adhiktam 64) me aur sirf unpolled
+  maang par.
+- **Chaabi/instance lambai:** Bearer 256 se
+  lamba mana (asal chaabi 72), x-door-instance
+  128 se lamba ignore. Reply bodyBytes ek baar
+  ginna (pehle teen scan).
+- **Tunnel leak:** pehla recv khaali/timeout ya
+  sshd band ho toh WS + pinger leak hote the,
+  ping orphan socket zinda dikhata tha. Ab har
+  raaste par dead + dono socket band; recv
+  EOF/close/bada frame bhi dead nishan lagata
+  hai.
+
+Android:
+- **ApprovalUi multi-choice:** 800ms tap-through
+  guard sirf dikhai revert karta tha, picked[]
+  me Android pehle hi click likh deta tha —
+  unchecked dikhne wala option Submit me chala
+  jata tha. Ab picked bhi revert.
+- **ScreenControl substring dohra:** exact/id
+  dohra-mana tha, barabar substring match (do
+  "Delete item" row, target "Delete") pehla
+  chup-chaap dab jata tha. Ab sabse theek
+  substring ke tied alag bindu hon toh wahi
+  mana. (Do-exact-label wala pehlu ab bhi
+  phone proof par.)
+- **Chat khoj FTS/LIKE sangam:** FTS token match
+  hai ("hell" se "hello" nahi), pehle FTS safal
+  (khaali bhi) hote hi wahi laut jata tha —
+  FTS phone par aadha shabd khojne se message
+  khoya lagta tha. Ab dono sangam, id-dohra
+  hata kar.
+- **Google revoke status:** 429/5xx par token
+  server par zinda reh jata tha, retry sirf
+  exception par thi. Ab 2xx/400 ke alawa phenk
+  kar maujooda retry chalti hai.
+- **Export kata flag:** scrub text bada sakta
+  hai, flag raw lambai par banta tha — kata
+  message poora bankar export hota tha. Ab
+  scrubbed lambai se.
+- **ScreenVision band umar:** 15s seema hati —
+  system shuruaat der se de aur band baad me
+  aaye toh band gir kar capture chalu ho jata
+  tha. Kram hi pakka hai, nayi shuruaat
+  markStarting se maang saaf karti hai.
+- **Plugin hatao dabba:** folder naam ke newline
+  se nakli linein ban sakti thi; ek-line niyam
+  yaha bhi, pin asal folder ka hi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error.
+Relay node --check + tunnel py_compile saaf;
+local smoke door→poll→ack→reply 200, waiting
+cap 7vi maang 429, timeout par counter khaali
+(503), ack flood 600 ke baad 429 par reply
+bucket alag (410), lamba Bearer 401 — pass.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§435 agle ek-saath
+build me jayenge.
+Bache jaal: door/reply byte-rate bucket,
+ack/reply reader pool alag, evictRoom scan
+counter, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

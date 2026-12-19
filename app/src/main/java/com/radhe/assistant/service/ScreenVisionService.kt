@@ -155,8 +155,12 @@ object ScreenVision {
     // null hai — band ki maang chup-chaap gir jati
     // thi aur vision chalu ho jata tha. Maang yaad
     // rakho; shuruaat puri hote hi service use
-    // dekh kar band ho jayegi. Purani maang (15s se
-    // zyada) agli asal shuruaat ko nahi maregi.
+    // dekh kar band ho jayegi. §435: 15s ki umar
+    // seema hati — system shuruaat der se de aur
+    // band uske baad aaye toh band gir jata tha
+    // aur capture chalu ho jata tha. Kram hi
+    // pakka hai: nayi asal shuruaat markStarting
+    // se maang saaf karti hai.
     @Volatile private var startRequestedAtMs: Long = 0L
     @Volatile private var stopRequestedAtMs: Long = 0L
 
@@ -171,9 +175,7 @@ object ScreenVision {
     internal fun consumeStopRequest(): Boolean =
         synchronized(this) {
             val wanted = stopRequestedAtMs > 0L &&
-                stopRequestedAtMs >= startRequestedAtMs &&
-                SystemClock.elapsedRealtime() -
-                stopRequestedAtMs < 15_000L
+                stopRequestedAtMs >= startRequestedAtMs
             stopRequestedAtMs = 0L
             wanted
         }
@@ -211,7 +213,6 @@ object ScreenVision {
         synchronized(this) {
             val now = SystemClock.elapsedRealtime()
             val startInFlight = startRequestedAtMs > 0L &&
-                now - startRequestedAtMs < 15_000L &&
                 startRequestedAtMs > sessionStartedAtMs
             if (startInFlight) {
                 stopRequestedAtMs = now

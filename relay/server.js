@@ -140,7 +140,8 @@ function isReaderCap(e) {
 // chhoti maang par 6000 guna kaam. Ab har jaanch
 // O(1) hai, mari entry ek-ek karke ek hi baar
 // nikalti hai.
-function rateAllow(times, ip, perIp, globalCap) {
+function rateAllow(times, ip, perIp, globalCap,
+    exemptGlobal) {
   const now = Date.now();
   if (times._counts === undefined) {
     times._head = 0;
@@ -158,8 +159,15 @@ function rateAllow(times, ip, perIp, globalCap) {
     times.splice(0, times._head);
     times._head = 0;
   }
+  // §435: sthapit kamra (asal Jenna/Muse, intezaar
+  // ya taaza poll) kul seema se bahar hai — warna
+  // kai IP ka nakli flood kul bucket bhar kar asal
+  // jawab/poll band kar deta tha. Per-IP seema sab
+  // par lagti hai; sthapit maang ginati me judti
+  // hai taaki nakli ko jagah kam mile.
   if ((times._counts.get(ip) || 0) >= perIp ||
-      times.length - times._head >= globalCap) {
+      (!exemptGlobal &&
+        times.length - times._head >= globalCap)) {
     return false;
   }
   times.push({ t: now, ip });
@@ -222,6 +230,56 @@ function setPoller(room, res, ip, instance) {
 // Muse ka kamra ek baar banta hai, phir wahi chalta
 // hai — maujood kamra is seema se kabhi nahi rukta.
 const doorRoomCreateTimes = []; // {t, ip}
+// §435: door/poll/ack/reply par rate seema — pehle
+// yeh raaste bina rate ke the: nakli chaabi wala
+// door flood har maang par waitingCounts ka poora
+// kamra-scan (2048) do baar karata tha, poll/ack/
+// reply flood bhi hash+kamra jaanch khaata tha.
+// Seema asal istemal se kahin upar hai (Muse ki
+// kuch maang/min, Jenna poll 25s hold + command par
+// ack/reply); mana wali koshish ginati me nahi
+// judti (rateAllow niyam), isliye flood asal
+// istemal ki khidki aage nahi dhakelta.
+const doorTimes = [];
+const pollTimes = [];
+const ackTimes = [];
+const replyTimes = [];
+// §435: waiting ginati counter me — pehle har
+// door maang saare kamre scan karti thi. Waiting
+// sirf addWaiting/removeWaiting/clearWaiting se
+// badlega, warna ginati asal haalat se alag hogi.
+// waitingRooms = jin kamro me intezaar hai (kul
+// seema 64, isliye unpolled scan bhi chhota).
+let totalWaiting = 0;
+const waitingByIp = new Map();
+const waitingRooms = new Set();
+function waitingIpAdd(ip, delta) {
+  if (!ip) return;
+  const n = (waitingByIp.get(ip) || 0) + delta;
+  if (n <= 0) waitingByIp.delete(ip);
+  else waitingByIp.set(ip, n);
+}
+function addWaiting(room, id, waiter) {
+  if (room.waiting.has(id)) removeWaiting(room, id);
+  room.waiting.set(id, waiter);
+  totalWaiting++;
+  waitingIpAdd(waiter.ip, 1);
+  waitingRooms.add(room);
+}
+function removeWaiting(room, id) {
+  const waiter = room.waiting.get(id);
+  if (!waiter) return null;
+  room.waiting.delete(id);
+  totalWaiting--;
+  waitingIpAdd(waiter.ip, -1);
+  if (room.waiting.size === 0) waitingRooms.delete(room);
+  return waiter;
+}
+function clearWaiting(room) {
+  for (const id of [...room.waiting.keys()]) {
+    removeWaiting(room, id);
+  }
+}
 
 // Kamre full hon toh sabse purana bina-poller kamra
 // hatao — ajnabi nakli chaabiyon se kamre bhar kar asal
@@ -346,7 +404,7 @@ function evictRoom() {
       error: "Jenna relay se judi nahi hai. Jenna me Muse Connection chalu hai na, jaancho.",
     });
   }
-  victim.waiting.clear();
+  clearWaiting(victim);
   victim.queue.length = 0;
   // §434: done jawab wale kamre ke byte ginati
   // se bhi ghatao, warna commandDoneBytes
@@ -364,7 +422,8 @@ function evictRoom() {
 // bhara hona alag baatein hain, jawab bhi alag.
 function roomFor(auth, ip) {
   const m = /^Bearer\s+(.+)$/i.exec(auth || "");
-  if (!m || m[1].trim().length < 16) {
+  if (!m || m[1].trim().length < 16 ||
+      m[1].trim().length > 256) {
     return { code: 401, error: "Chaabi gayab hai." };
   }
   const hash = crypto.createHash("sha256")
@@ -413,7 +472,8 @@ function roomFor(auth, ip) {
 // jo waiter na milne par milta hai.
 function roomPeek(auth) {
   const m = /^Bearer\s+(.+)$/i.exec(auth || "");
-  if (!m || m[1].trim().length < 16) {
+  if (!m || m[1].trim().length < 16 ||
+      m[1].trim().length > 256) {
     return { code: 401, error: "Chaabi gayab hai." };
   }
   const hash = crypto.createHash("sha256")
@@ -890,19 +950,25 @@ function roomPolled(room) {
   return !!room.poller ||
     Date.now() - room.lastPollAt < RECENT_POLL_MS;
 }
-function waitingCounts(ip) {
-  let total = 0;
-  let mine = 0;
+function waitingCounts(ip, needUnpolled) {
+  // §435: total/mine counter se O(1); unpolled
+  // samay ke saath badalta hai (poll taazgi
+  // khatam hoti hai), isliye woh sirf intezaar
+  // wale kamro (adhiktam 64) me ginna hai, aur
+  // sirf tab jab maang wala kamra khud unpolled
+  // ho — polled kamre ko woh ginati chahiye hi
+  // nahi thi, phir bhi poora scan hota tha.
   let unpolled = 0;
-  for (const room of rooms.values()) {
-    const polled = roomPolled(room);
-    for (const w of room.waiting.values()) {
-      total++;
-      if (w.ip === ip) mine++;
-      if (!polled) unpolled++;
+  if (needUnpolled) {
+    for (const room of waitingRooms) {
+      if (!roomPolled(room)) unpolled += room.waiting.size;
     }
   }
-  return { total, mine, unpolled };
+  return {
+    total: totalWaiting,
+    mine: waitingByIp.get(ip) || 0,
+    unpolled,
+  };
 }
 function pollerCountForIp(ip, exceptRoom) {
   let n = pollersByIp.get(ip) || 0;
@@ -924,6 +990,17 @@ function hasBodyFraming(req) {
 
 async function handlePoll(req, res) {
   const ip = clientIp(req);
+  const peeked = roomPeek(req.headers.authorization);
+  const established = !!(peeked.room &&
+    (peeked.room.waiting.size > 0 ||
+      Date.now() - peeked.room.lastPollAt <
+        RECENT_POLL_MS));
+  if (!rateAllow(pollTimes, ip, 300, 6000,
+      established)) {
+    return sendJson(res, 429, {
+      ok: false, error: "Bahut zyada poller hain.",
+    });
+  }
   const found = roomFor(req.headers.authorization, ip);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
@@ -1002,7 +1079,11 @@ async function handlePoll(req, res) {
   // dobara poll kare (network kata) toh purana
   // hatao. Instance na bhejne wali purani Jenna
   // instance-wali ko nahi hatayegi.
-  const instance = req.headers["x-door-instance"] || null;
+  const rawInstance =
+    req.headers["x-door-instance"] || null;
+  const instance = rawInstance &&
+    String(rawInstance).length <= 128
+    ? String(rawInstance) : null;
   if (room.poller && room.poller !== res &&
       !room.poller.writableEnded &&
       room.pollerInstance &&
@@ -1044,6 +1125,10 @@ async function handlePoll(req, res) {
 
 async function handleAck(req, res) {
   const found = roomPeek(req.headers.authorization);
+  if (!rateAllow(ackTimes, clientIp(req), 600, 6000,
+      !!(found.room && found.room.waiting.size > 0))) {
+    return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+  }
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
@@ -1136,6 +1221,12 @@ async function handleAck(req, res) {
 
 async function handleReply(req, res) {
   const found = roomPeek(req.headers.authorization);
+  // Ack aur reply alag bucket: sasta ack flood
+  // asal reply ki jagah nahi khayega (§435).
+  if (!rateAllow(replyTimes, clientIp(req), 600, 6000,
+      !!(found.room && found.room.waiting.size > 0))) {
+    return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+  }
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
@@ -1211,12 +1302,14 @@ async function handleReply(req, res) {
       let code = Number.isInteger(data.status) ? data.status : 200;
       if (code < 200 || code > 599 || code === 204 || code === 304) code = 200;
       let body = typeof data.body === "string" ? data.body : "";
-      if (Buffer.byteLength(body) > MAX_REPLY_BYTES) {
+      let bodyBytes = Buffer.byteLength(body);
+      if (bodyBytes > MAX_REPLY_BYTES) {
         code = 200;
         body = JSON.stringify({ ok: false, error: "Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango." });
+        bodyBytes = Buffer.byteLength(body);
       }
       cmd.state = "done"; cmd.code = code; cmd.body = body;
-      cmd.bodyBytes = Buffer.byteLength(body);
+      cmd.bodyBytes = bodyBytes;
       cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
       commandDoneBytes += cmd.bodyBytes;
       pruneCommands(room);
@@ -1229,7 +1322,7 @@ async function handleReply(req, res) {
     });
   }
   if (waiter) {
-    room.waiting.delete(data.id);
+    removeWaiting(room, data.id);
     clearTimeout(waiter.timer);
     if (waiter.ackTimer) clearTimeout(waiter.ackTimer);
     if (waiter.replyTimer) clearTimeout(waiter.replyTimer);
@@ -1241,7 +1334,8 @@ async function handleReply(req, res) {
       code = 200;
     }
     let body = typeof data.body === "string" ? data.body : "";
-    if (Buffer.byteLength(body) > MAX_REPLY_BYTES) {
+    let bodyBytes = Buffer.byteLength(body);
+    if (bodyBytes > MAX_REPLY_BYTES) {
       // Beech se kata jawab toota JSON banta tha —
       // saaf galti bhejo, Muse samajh kar aage badhe.
       code = 200;
@@ -1249,6 +1343,7 @@ async function handleReply(req, res) {
         ok: false,
         error: "Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango.",
       });
+      bodyBytes = Buffer.byteLength(body);
     }
     pruneCommands(room);
     const cmd = room.commands.get(data.id);
@@ -1261,7 +1356,7 @@ async function handleReply(req, res) {
       room.commands.delete(data.id);
     } else if (cmd) {
       cmd.state = "done"; cmd.code = code; cmd.body = body;
-      cmd.bodyBytes = Buffer.byteLength(body);
+      cmd.bodyBytes = bodyBytes;
       cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
       commandDoneBytes += cmd.bodyBytes;
       pruneCommands(room);
@@ -1275,7 +1370,7 @@ async function handleReply(req, res) {
       armFlushDeadline(waiter.res);
       waiter.res.writeHead(code, {
         "Content-Type": "application/json; charset=utf-8",
-        "Content-Length": Buffer.byteLength(body),
+        "Content-Length": bodyBytes,
         "Cache-Control": "no-store",
       });
       waiter.res.end(body);
@@ -1323,6 +1418,11 @@ function handleCommandLookup(req, res, key) {
 
 async function handleDoor(req, res, url) {
   const ip = clientIp(req);
+  const peeked = roomPeek(req.headers.authorization);
+  if (!rateAllow(doorTimes, ip, 180, 6000,
+      !!(peeked.room && roomPolled(peeked.room)))) {
+    return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+  }
   const found = roomFor(req.headers.authorization, ip);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
@@ -1330,7 +1430,7 @@ async function handleDoor(req, res, url) {
   const room = found.room;
   // Kul/per-IP cap body se pehle: 200KB body yaad
   // me aane se pehle hi mana.
-  const pre = waitingCounts(ip);
+  const pre = waitingCounts(ip, !roomPolled(room));
   if (pre.total >= MAX_WAITING_TOTAL ||
       pre.mine >= MAX_WAITING_PER_IP ||
       (!roomPolled(room) &&
@@ -1353,7 +1453,7 @@ async function handleDoor(req, res, url) {
   room.pending--;
   // Kataar hi nahi, kul intezaar ginna hai — Jenna ko
   // ja chuki maang bhi jagah gher ti hai.
-  const post = waitingCounts(ip);
+  const post = waitingCounts(ip, !roomPolled(room));
   // Idempotency chaabi (caller ki di hui): wahi
   // chaabi = wahi id, relay restart ke baad bhi —
   // pehle har retry par nayi UUID banti thi aur
@@ -1451,7 +1551,7 @@ async function handleDoor(req, res, url) {
     const wasAcked = !!(w && (w.acked || w.delivered));
     if (w && w.ackTimer) clearTimeout(w.ackTimer);
     if (w && w.replyTimer) clearTimeout(w.replyTimer);
-    room.waiting.delete(id);
+    removeWaiting(room, id);
     const i = room.queue.indexOf(item);
     if (i >= 0) room.queue.splice(i, 1);
     sendJson(res, 503, {
@@ -1465,7 +1565,7 @@ async function handleDoor(req, res, url) {
     else if (room.commands) room.commands.delete(id);
     cleanupRoom(room);
   }, WAIT_MS);
-  room.waiting.set(id, {
+  addWaiting(room, id, {
     res, timer, acked: false, delivered: false, ackTimer: null,
     replyTimer: null, redeliveries: 0, ip,
   });
@@ -1474,7 +1574,7 @@ async function handleDoor(req, res, url) {
   // Jenna mare hue jawab par kaam na kare.
   res.on("close", () => {
     const w = room.waiting.get(id);
-    if (room.waiting.delete(id)) {
+    if (removeWaiting(room, id)) {
       clearTimeout(timer);
       // Caller kat gaya par ack wala kaam phone
       // par chal raha hai — cancel khabar agle
@@ -1722,7 +1822,8 @@ async function handlePairRegister(req, res) {
 // Sirf wahi chaabi apni entry mita sakti hai.
 async function handlePairCancel(req, res) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
-  if (!m || m[1].trim().length < 16) {
+  if (!m || m[1].trim().length < 16 ||
+      m[1].trim().length > 256) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
   if (!rateAllow(pairRegisterTimes, clientIp(req),
