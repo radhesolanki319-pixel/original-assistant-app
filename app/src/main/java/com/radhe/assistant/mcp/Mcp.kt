@@ -1235,7 +1235,13 @@ private fun mcpFenceStrip(text: String): String {
 class McpRemoteTool(
     context: Context,
     private val server: McpServer,
-    private val spec: McpToolSpec
+    private val spec: McpToolSpec,
+    // §437: model ko dikhne wala schema budget se
+    // kata ho sakta hai, par pehchan-jaanch asal
+    // stored schema se hogi — pehle kata roop hi
+    // spec ban jata tha aur budget-paar tool
+    // anumati ke baad hamesha mismatch par fail.
+    private val displaySchema: String = spec.schemaJson
 ) : Tool {
     private val appContext = context.applicationContext
 
@@ -1262,7 +1268,7 @@ class McpRemoteTool(
                         }
                 }
 
-    override val parametersJson: String = spec.schemaJson
+    override val parametersJson: String = displaySchema
 
     override val needsApproval: Boolean = true
     // Har call ke args alag aur bahar jate hain — poore
@@ -2161,7 +2167,8 @@ fun mcpRemoteTools(context: Context): List<Tool> = try {
                             "\"properties\":{}}"
                     )
                 }
-            McpRemoteTool(context, server, budgeted)
+            McpRemoteTool(context, server, spec,
+                budgeted.schemaJson)
         }
     }
 } catch (ignored: Throwable) {

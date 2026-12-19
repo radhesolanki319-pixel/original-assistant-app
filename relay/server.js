@@ -170,6 +170,16 @@ function rateAllow(times, ip, perIp, globalCap,
         times.length - times._head >= globalCap)) {
     return false;
   }
+  // §437: sthapit (exempt) maang bhi suchi me
+  // judti thi — kai IP ka flood suchi ko globalCap
+  // se kahin bada (perIp x IP ginati) bana deta
+  // tha, yaad bina seema. Suchi 12000 paar ho toh
+  // sthapit maang bina likhe jaane do: yaad bandhi
+  // rahegi, asal maang rukegi bhi nahi.
+  if (exemptGlobal &&
+      times.length - times._head >= 12000) {
+    return true;
+  }
   times.push({ t: now, ip });
   times._counts.set(ip, (times._counts.get(ip) || 0) + 1);
   return true;
@@ -241,6 +251,7 @@ const doorRoomCreateTimes = []; // {t, ip}
 // judti (rateAllow niyam), isliye flood asal
 // istemal ki khidki aage nahi dhakelta.
 const doorTimes = [];
+const miscTimes = []; // §437 healthz/status/404/upgrade
 const pollTimes = [];
 const ackTimes = [];
 const replyTimes = [];
@@ -454,7 +465,7 @@ function roomFor(auth, ip) {
       // caller GET /commands/<key> se wahi natija
       // le lega, kaam dohra nahi hoga.
       commands: new Map(),
-      ackCapable: false, lastPollAt: 0,
+      ackCapable: false, lastPollAt: 0, firstPollAt: 0,
       ackReplyReaders: 0, creatorIp: ip || null,
     };
     rooms.set(hash, room);
@@ -654,7 +665,29 @@ function enforceCommandCap() {
       }
     }
   }
-  done.sort((a, b) => a.exp - b.exp);
+  // §437: kul seema paar par sabse purana done
+  // bina IP-jaanch ud jata tha — ek IP apne nakli
+  // kamro me 800KB jawab bhar-bhar kar asal kamre
+  // ka done natija uda deta tha, lookup 404 =
+  // "kabhi shuru nahi" samajh kar retry wahi kaam
+  // dohra deta tha. Ab pehle woh IP jiska done
+  // hissa 8MB se zyada hai usi ka purana udega;
+  // phir 2 minute se purana done; taaza done
+  // sabse aakhir me.
+  const byIp = new Map();
+  for (const d of done) {
+    d.ip = d.room.creatorIp || "?";
+    d.bytes = cmdBodyBytes(
+      d.room.commands.get(d.id));
+    byIp.set(d.ip, (byIp.get(d.ip) || 0) + d.bytes);
+  }
+  const youngAfter = Date.now() + COMMAND_TTL_MS -
+    120_000;
+  const rank = (d) =>
+    (byIp.get(d.ip) || 0) > 8_000_000 ? 0 :
+    d.exp < youngAfter ? 1 : 2;
+  done.sort((a, b) =>
+    rank(a) - rank(b) || a.exp - b.exp);
   // 56MB tak khaali karo taaki har store par
   // poori suchi dobara na ghumani pade.
   for (const d of done) {
@@ -997,6 +1030,20 @@ function roomPolled(room) {
   return !!room.poller ||
     Date.now() - room.lastPollAt < RECENT_POLL_MS;
 }
+// §437: 30 minute se lagatar poll kar raha kamra
+// hi sthapit hai — kul waiting 64 me aakhri 16
+// jagah usi ke liye; baaki kamre 48 par rukenge.
+// Pehle 11 IP nakli polled kamre bana kar kul 64
+// bhar dete the aur asal Jenna ke hote hue bhi
+// har nayi maang 429 khati thi.
+function roomEstablished(room) {
+  return roomPolled(room) && room.firstPollAt &&
+    Date.now() - room.firstPollAt > 1_800_000;
+}
+function waitingTotalCap(room) {
+  return roomEstablished(room)
+    ? MAX_WAITING_TOTAL : MAX_WAITING_TOTAL - 16;
+}
 function waitingCounts(ip, needUnpolled) {
   // §435: total/mine counter se O(1); unpolled
   // samay ke saath badalta hai (poll taazgi
@@ -1151,6 +1198,14 @@ async function handlePoll(req, res) {
     sendEmpty(room.poller);
   }
   setPoller(room, res, ip, instance);
+  // §437: lagatar poll ka itihaas — 10 minute se
+  // zyada gap ho toh ghadi taaza shuru (waiting
+  // reserve ke liye; nakli kamra taaza poll se
+  // turant purana nahi banta).
+  if (!room.firstPollAt ||
+      Date.now() - room.lastPollAt > 600_000) {
+    room.firstPollAt = Date.now();
+  }
   room.lastPollAt = Date.now();
   // Naya poll = pichli cancel khabar pahunch gayi.
   room.cancelSent = null;
@@ -1487,7 +1542,7 @@ async function handleDoor(req, res, url) {
   // Kul/per-IP cap body se pehle: 200KB body yaad
   // me aane se pehle hi mana.
   const pre = waitingCounts(ip, !roomPolled(room));
-  if (pre.total >= MAX_WAITING_TOTAL ||
+  if (pre.total >= waitingTotalCap(room) ||
       pre.mine >= MAX_WAITING_PER_IP ||
       (!roomPolled(room) &&
         pre.unpolled >= MAX_WAITING_UNPOLLED)) {
@@ -1576,7 +1631,7 @@ async function handleDoor(req, res, url) {
     id = crypto.randomUUID();
   }
   if (room.waiting.size >= MAX_WAITING ||
-      post.total >= MAX_WAITING_TOTAL ||
+      post.total >= waitingTotalCap(room) ||
       post.mine >= MAX_WAITING_PER_IP ||
       (!roomPolled(room) &&
         post.unpolled >= MAX_WAITING_UNPOLLED)) {
@@ -2368,9 +2423,29 @@ function handleBridgeMessage(req, res, msgId) {
     { ok: true, state: "done", message: pub });
 }
 
+// §437: kharab percent-encoding par
+// decodeURIComponent routing me hi phat kar 500
+// deta tha, kisi rate jaanch se pehle.
+function safeDecode(s) {
+  try { return decodeURIComponent(s); }
+  catch (e) { return null; }
+}
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://relay");
+    // §437: healthz/status/ajnabi raaste bina rate
+    // ke the — ek IP flood saare per-IP bucket
+    // bypass karke CPU kha sakta tha. Seema asal
+    // istemal (Render jaanch, status padhna) se
+    // kahin upar hai.
+    if (url.pathname === "/healthz" ||
+        url.pathname === "/termux/status") {
+      if (!rateAllow(miscTimes, clientIp(req),
+          600, 60000)) {
+        return sendJson(res, 429,
+          { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+      }
+    }
     if (url.pathname === "/healthz") {
       return sendJson(res, 200, { ok: true });
     }
@@ -2403,9 +2478,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" &&
         url.pathname.startsWith("/bridge/messages/")) {
-      return handleBridgeMessage(req, res,
-        decodeURIComponent(
-          url.pathname.slice("/bridge/messages/".length)));
+      const seg = safeDecode(
+        url.pathname.slice("/bridge/messages/".length));
+      if (seg === null) {
+        return sendJson(res, 400,
+          { ok: false, error: "Pata samajh nahi aaya." });
+      }
+      return handleBridgeMessage(req, res, seg);
     }
     if (req.method === "POST" && url.pathname === "/door/poll") {
       return await handlePoll(req, res);
@@ -2418,13 +2497,22 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" &&
         url.pathname.startsWith("/commands/")) {
-      return handleCommandLookup(
-        req, res, decodeURIComponent(
-          url.pathname.slice("/commands/".length)));
+      const seg = safeDecode(
+        url.pathname.slice("/commands/".length));
+      if (seg === null) {
+        return sendJson(res, 400,
+          { ok: false, error: "Pata samajh nahi aaya." });
+      }
+      return handleCommandLookup(req, res, seg);
     }
     if (url.pathname.startsWith("/muse/") ||
         url.pathname === "/status" || url.pathname === "/") {
       return await handleDoor(req, res, url);
+    }
+    if (!rateAllow(miscTimes, clientIp(req),
+        600, 60000)) {
+      return sendJson(res, 429,
+        { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
     }
     return sendJson(res, 404, { ok: false, error: "Raasta nahi mila." });
   } catch (e) {
@@ -2454,7 +2542,8 @@ function termuxRoom(token) {
       }
     }
     if (termuxRooms.size >= 512) return null;
-    r = { idle: [], waiting: [], paired: 0, hash: h };
+    r = { idle: [], waiting: [], paired: 0, hash: h,
+      firstSeen: Date.now(), everPaired: false };
     termuxRooms.set(h, r);
   }
   return r;
@@ -2762,6 +2851,13 @@ server.on("upgrade", (req, socket, head) => {
       return socket.destroy();
     }
     const ip = clientIp(req);
+    // §437: upgrade churn bina rate ke tha — har
+    // koshish kamra-scan khaati thi. Asal phone/
+    // Muse minute me kuch hi baar judte hain.
+    if (!rateAllow(miscTimes, ip, 120, 6000)) {
+      socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
+      return socket.destroy();
+    }
     socket._termuxIp = ip;
     // Per-IP cap kamra banne se pehle (§384) — warna
     // nakli token ke khaali kamre bhi jagah gherte.
@@ -2890,6 +2986,7 @@ server.on("upgrade", (req, socket, head) => {
         if (s._clearIdle) s._clearIdle();
       }
       room.paired++;
+      room.everPaired = true;
       termuxPaired.add(a); termuxPaired.add(b);
       let counted = true;
       const uncount = () => {
@@ -2956,7 +3053,16 @@ server.on("upgrade", (req, socket, head) => {
         for (const r of termuxRooms.values()) {
           totalIdle += r.idle.length;
         }
-        if (totalIdle >= 64) return socket.destroy();
+        // §437: aakhri 8 idle jagah sthapit kamre
+        // (pehle pair hua / 30 minute purana) ke
+        // liye — 8 IP x 8 nakli idle kul 64 bhar
+        // kar asal phone ka judna band kar dete the.
+        const idleCap = (room.everPaired ||
+          Date.now() - (room.firstSeen || 0) >
+            1_800_000) ? 64 : 56;
+        if (totalIdle >= idleCap) {
+          return socket.destroy();
+        }
       }
       send101();
       const w = room.waiting.shift();

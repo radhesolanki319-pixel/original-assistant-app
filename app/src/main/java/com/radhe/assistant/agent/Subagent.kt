@@ -825,6 +825,10 @@ class MakePlanTool(
                 ),
                 emptyList(),
                 fallbackModel = snap.model,
+                // §437: MoA wala hi jaal — yojana 6k
+                // akshar par kat-ti hai, bina seema
+                // model quota phenke text par khata tha.
+                maxOutputTokens = 16_384,
                 totalTimeoutMs = TIMEOUT_MS,
                 clientForRoute = { clientFor(it) }
             ) { piece ->
@@ -913,6 +917,27 @@ class MakePlanTool(
             try { file.delete() } catch (ignored: Throwable) { }
             throw IllegalStateException("plan likhai fail")
         }
+        // §437: plan filein bina seema badhti thi
+        // (koi prune kahin nahi) — nayi 50 rakho,
+        // sabse purani plan-*.md hatao. Symlink
+        // file ko haath nahi, abhi wali kabhi nahi.
+        try {
+            val plans = dir.listFiles { f ->
+                f.isFile && f.name.startsWith("plan-") &&
+                    f.name.endsWith(".md") &&
+                    !com.radhe.assistant.core.StoreGuard
+                        .isSymlink(f)
+            }?.sortedWith(
+                compareBy({ it.lastModified() },
+                    { it.name })
+            ).orEmpty()
+            var extra = plans.size - 50
+            for (old in plans) {
+                if (extra <= 0) break
+                if (old.name == file.name) continue
+                if (old.delete()) extra--
+            }
+        } catch (ignored: Throwable) { }
         "plans/" + file.name
         }
         }

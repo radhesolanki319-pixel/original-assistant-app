@@ -452,6 +452,10 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             ),
             emptyList(),
             retryRateLimit = retryRateLimit,
+            // §437: istemal 6k akshar hi hai — bina
+            // token-seema verbose model quota/time
+            // us text par khata tha jo phenk jata.
+            maxOutputTokens = 16_384,
             totalTimeoutMs = timeoutMs,
             clientForRoute = { client }
         ) { piece ->
@@ -508,6 +512,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                     )
                 ),
                 emptyList(),
+                maxOutputTokens = 16_384,
                 totalTimeoutMs = timeoutMs,
                 clientForRoute = { moaClientFor(it) }
             ) { piece ->

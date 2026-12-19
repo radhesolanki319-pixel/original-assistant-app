@@ -22900,3 +22900,81 @@ same-URL DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §437 Do-agent audit jaal 10 (2026-12-20 raat, 04:33 run)
+
+Relay (5) + Android (5) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Done natija IP-quota:** kul 64MB seema par
+  sabse purana done bina IP-jaanch ud jata tha —
+  ek IP nakli kamro me bade jawab bhar kar asal
+  kamre ka done uda deta, lookup 404 = "kabhi
+  shuru nahi" samajh kar retry dohra kaam.
+  Ab pehle 8MB se zyada done wale IP ka purana,
+  phir 2 minute se purana, taaza sabse aakhir.
+- **Waiting reserve:** kul 64 waiting me aakhri
+  16 jagah 30 minute se lagatar poll karte kamre
+  ke liye; baaki 48 par rukenge. Pehle nakli
+  polled kamre kul bhar kar asal maang 429 dete.
+- **Bina-rate raaste:** healthz/termux-status/
+  ajnabi 404/WS upgrade par rate bucket; kharab
+  percent-encoding routing me 500 ki jagah 400.
+- **Rate suchi yaad:** sthapit (exempt) maang
+  suchi 12000 paar ho toh bina likhe jaane deti
+  hai — kai-IP flood suchi bina seema nahi
+  badhayega, asal maang rukegi bhi nahi.
+- **Termux idle reserve:** aakhri 8 idle jagah
+  pehle pair hue/30 minute purane kamre ke liye;
+  nakli idle kul 64 bhar kar phone nahi rokega.
+
+Android:
+- **MCP budget-paar tool:** model ko dikhne wala
+  kata schema pehchan-jaanch me bhi jata tha —
+  budget-paar tool anumati ke baad hamesha
+  mismatch fail. Ab jaanch asal stored schema
+  se, kata roop sirf parametersJson ke liye.
+- **PromptFence quadratic:** ghusai likhai par
+  baar-baar poora regex (20k par secondon CPU).
+  Ab ek-pass stack strip; random jaanch me
+  purane natije se barabar, kaam seedha.
+- **MoA/plan token seema:** askOne/synthesize/
+  make_plan par maxOutputTokens 16384 — istemal
+  6k akshar, quota phenke text par nahi jayega.
+- **Plugin jhoothi safalta:** khaali folder scan
+  seema (100) kha jate the, sahi plugin gayab
+  par install "jud gaya" bolta tha. Seema sirf
+  plugin.json wale folderon par; likhne ke baad
+  suchi me dikhe tabhi safalta.
+- **Plan file prune:** plans/ bina seema badhta
+  tha; nayi 50 plan-*.md rakhi jati hain,
+  symlink/abhi wali file ko haath nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 0 error, 1481 class, sirf purani
+warnings. Relay node --check saaf; local smoke
+healthz 200, kharab-encoding 400, 404,
+door→poll→ack→reply→lookup 200 pass.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§437 agle ek-saath
+build me jayenge.
+Bache jaal: door/reply byte-rate bucket,
+ack/reply reader pool alag, evictRoom scan
+counter, cron budget refund aadhi-raat,
+feed cache lambi URL kataav, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale
+(LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

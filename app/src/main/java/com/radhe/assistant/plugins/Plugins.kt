@@ -137,7 +137,16 @@ object PluginStore {
         // the aur sahi plugin kabhi load hi nahi hota tha.
         // Scan seema-band (100) taaki bheed thread na phasaye.
         val broken = mutableListOf<String>()
-        val plugins = folders.take(MAX_SCAN_FOLDERS)
+        // §437: khaali folder scan-seema (100) kha
+        // jate the — 100 khaali folder ke baad sort
+        // hone wala sahi plugin chup-chaap gayab,
+        // aur install "jud gaya" ka jhooth bolta
+        // tha. Seema sirf plugin.json/symlink wale
+        // folderon par lagegi.
+        val plugins = folders.filter { folder ->
+            isSymlink(folder) ||
+                presentNoFollow(File(folder, "plugin.json"))
+        }.take(MAX_SCAN_FOLDERS)
             .mapNotNull { folder ->
             // Symlink folder ke paar ka plugin.json nahi
             // padhna — woh plugins folder ke bahar hai.
@@ -1318,7 +1327,17 @@ class PluginInstallTool(context: Context) : Tool {
                     return@synchronized "Plugin '${spec.name}' " +
                         "nahi juda: file nahi likhi gayi."
                 }
-                if (updating) {
+                // §437: likhne ke baad suchi me asal me
+                // dikhe tabhi safalta bolo.
+                if (PluginStore.list(appContext)
+                        .none { it.name == spec.name }
+                ) {
+                    "Plugin '${spec.name}' file me likha " +
+                        "gaya par suchi me nahi dikh raha " +
+                        "(folder bheed/scan seema) — tools " +
+                        "uplabdh nahi honge. Faltu folder " +
+                        "saaf karke dobara jodo."
+                } else if (updating) {
                     "Plugin '${spec.name}' update ho gaya — " +
                         "purana badal gaya (${spec.tools.size} " +
                         "tools). Agle message se naye tools " +

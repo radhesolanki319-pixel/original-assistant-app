@@ -36,13 +36,42 @@ object PromptFence {
     fun hasMarker(text: String): Boolean =
         MARKER.containsMatchIn(text)
 
-    /** Saare bandhi-nishan hatao, ghusai likhai samet. */
+    /**
+     * Saare bandhi-nishan hatao, ghusai likhai samet.
+     *
+     * §437: pehle poora text baar-baar regex se
+     * saaf hota tha — ajnabi page ki ghusai likhai
+     * ("SKILL-" x2000 + "DATA" x2000) par har daur
+     * sirf ek nishan hat-ta tha, 20k akshar par
+     * secondon CPU phansta tha. Ab ek-pass stack:
+     * akshar jodo, aakhir me nishan bane toh hatao.
+     * Ghusai likhai bhi waisi hi saaf hoti hai
+     * (random jaanch me purane tareeke se barabar),
+     * kaam text ke aakar ke saath seedha badhta hai.
+     */
     fun strip(text: String): String {
-        var out = text
-        while (true) {
-            val next = MARKER.replace(out, "")
-            if (next == out) return out
-            out = next
+        if (!hasMarker(text)) return text
+        val out = StringBuilder(text.length)
+        for (ch in text) {
+            out.append(ch)
+            // Nishan "-DATA" par khatam hota hai,
+            // sabse chhota MCP-DATA (8), sabse
+            // lamba TERMINAL-DATA (13).
+            if ((ch == 'a' || ch == 'A') &&
+                out.length >= 8
+            ) {
+                val maxLen = minOf(13, out.length)
+                for (len in maxLen downTo 8) {
+                    val tail = out.substring(
+                        out.length - len
+                    )
+                    if (MARKER.matches(tail)) {
+                        out.setLength(out.length - len)
+                        break
+                    }
+                }
+            }
         }
+        return out.toString()
     }
 }
