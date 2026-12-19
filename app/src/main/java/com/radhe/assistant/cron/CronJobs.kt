@@ -72,7 +72,18 @@ data class CronJob(
     // stagger ke saath phir lagti hai. Ginati
     // pakki hai taaki har naye alarm par seema
     // taaza na ho jaye; asal natije par 0.
-    val queueRetries: Int = 0
+    val queueRetries: Int = 0,
+    // Asal ghadi (grid) ka agla bindu, kataar-retry
+    // ke samay se alag rakha hua: daawa dohrane wale
+    // kaam ka agla grid bindu yaha bhi likhta hai,
+    // kataar-timeout nextRunAt ko retry samay par
+    // le jaye toh bhi yeh bacha rehta hai — warna
+    // retry ka daawa retry samay se nayi ghadi bana
+    // deta tha aur roz 09:00 wala kaam hamesha ke
+    // liye 09:11+ par khisak jata tha. Asal natije
+    // par 0. Purani jobs.json me yeh khana hai hi
+    // nahi — optLong se 0, purana bartav waisa hi.
+    val nextGridRunAt: Long = 0L
 )
 
 /** Jobs ki file — app ke apne folder me, har kaam jaal me. */
@@ -194,7 +205,20 @@ class CronStore(context: Context) {
                         claimedFor = o.optLong("claimedFor"),
                         claimAt = o.optLong("claimAt"),
                         queueRetries = o.optInt("queueRetries")
-                            .coerceIn(0, 20)
+                            .coerceIn(0, 20),
+                        // Ek-baar wale par grid ka koi
+                        // matlab nahi (restore file me
+                        // pada ho toh bhi 0); negative
+                        // bhi 0. Khana na ho toh optLong
+                        // 0 deta hai — purani file waisi
+                        // hi chalegi.
+                        nextGridRunAt =
+                            if (o.optLong("intervalMinutes") <= 0L) {
+                                0L
+                            } else {
+                                o.optLong("nextGridRunAt")
+                                    .coerceAtLeast(0L)
+                            }
                     )
                 } catch (ignored: Throwable) {
                     null
@@ -283,6 +307,13 @@ class CronStore(context: Context) {
      */
     fun updateIfPresent(
         id: String,
+        // Worker ke apne daawa/retry/natija wale
+        // badlav grid jaan-bujh kar rakhte/badte
+        // hain, woh yeh sach dekar aayenge. Bahar
+        // wala badlav (Jobs screen ka band/chalu,
+        // aage ka koi edit) nahi dega — waha purana
+        // grid saaf hoga, neeche dekho.
+        preserveNextGrid: Boolean = false,
         transform: (CronJob) -> CronJob?
     ): CronJob? = synchronized(LOCK) {
         val jobs = allForChangeLocked()
@@ -294,10 +325,34 @@ class CronStore(context: Context) {
         // Badlav pehchan badal de toh do kaam ek id par
         // aa sakte the (dusre kaam ki id) — pehchan wahi
         // rahegi jo khoji thi.
-        val safeUpdated = if (updated.id == id) {
+        val idSafe = if (updated.id == id) {
             updated
         } else {
             updated.copy(id = id)
+        }
+        // Band/chalu ya samay/interval badalne wala
+        // bahar ka badlav purana grid saath le jata
+        // tha: kataar-retry ke beech band karke phir
+        // chalu karne par naya samay (abhi+60s) nayi
+        // ghadi ka bindu hai, par bacha hua grid agle
+        // daawe par purani ghadi wapas le aata tha.
+        // Badlav ne grid khud na chhua ho aur chalu/
+        // samay/interval me se kuch badla ho toh grid
+        // saaf — naya samay hi nayi ghadi banega.
+        // Hataana (delete) poori kataar hi hatata
+        // hai, waha grid bachne ka sawaal hi nahi.
+        val safeUpdated = if (
+            !preserveNextGrid &&
+            idSafe.nextGridRunAt != 0L &&
+            idSafe.nextGridRunAt == current.nextGridRunAt &&
+            (idSafe.enabled != current.enabled ||
+                idSafe.nextRunAt != current.nextRunAt ||
+                idSafe.intervalMinutes !=
+                current.intervalMinutes)
+        ) {
+            idSafe.copy(nextGridRunAt = 0L)
+        } else {
+            idSafe
         }
         if (writeAll(jobs.filter { it.id != id } + safeUpdated)) {
             safeUpdated
@@ -426,6 +481,7 @@ class CronStore(context: Context) {
                         .put("claimedFor", job.claimedFor)
                         .put("claimAt", job.claimAt)
                         .put("queueRetries", job.queueRetries)
+                        .put("nextGridRunAt", job.nextGridRunAt)
                 )
             }
             // Likhne se thik pehle dobara jaanch: raasta
@@ -1114,12 +1170,19 @@ object CronScheduler {
                         12L * 60_000L)
                 ) {
                     val cleared = store.updateIfPresent(
-                        job.id
+                        job.id, preserveNextGrid = true
                     ) { current ->
                         if (current.claimAt == job.claimAt) {
                             current.copy(
                                 claimedFor = 0L,
                                 claimAt = 0L,
+                                // Daawa beech me mara:
+                                // nextRunAt pehle hi grid
+                                // bindu hai, alag grid
+                                // nishan bacha toh agla
+                                // daawa use kataar-retry
+                                // samajh leta.
+                                nextGridRunAt = 0L,
                                 lastResult =
                                     "Pichhli baari beech me " +
                                     "ruk gayi — pura hua ya " +
@@ -1291,7 +1354,9 @@ class CronWorker(
             if (beyondCap) {
                 null
             } else {
-                store.updateIfPresent(jobId) { current ->
+                store.updateIfPresent(
+                    jobId, preserveNextGrid = true
+                ) { current ->
             scheduledFor = current.nextRunAt
             when {
                 !current.enabled -> null
@@ -1319,10 +1384,55 @@ class CronWorker(
                     // jata tha aur roz wala kaam roz khisakta
                     // tha. Chhooti baariyan skip, burst nahi.
                     val step = current.intervalMinutes * 60_000L
-                    current.copy(
-                        nextRunAt = nextGridAfter(
+                    // Kataar-retry wala daawa: nextRunAt
+                    // retry samay hai, asal ghadi
+                    // nextGridRunAt me bachi hai — agla
+                    // bindu wahi se, retry samay se nahi,
+                    // warna ghadi hamesha ke liye khisak
+                    // jati thi. Grid abhi aage ho toh
+                    // wahi; beet gaya ho (retry ghadi ke
+                    // paar khinch gaya) toh grid par hi
+                    // agla — nextGridAfter scheduled+step
+                    // se shuru karta hai, isliye yaha
+                    // grid-step dekar wahi natija.
+                    // Shartein purane/bache grid se
+                    // bachati hain: daawa-nishan pada ho
+                    // (claimAt > 0) toh yeh kataar-retry
+                    // hai hi nahi, aur grid ek chakkar
+                    // se zyada aage ho toh woh is baari
+                    // ka bindu ho hi nahi sakta (restore/
+                    // purana nishan) — dono par aam
+                    // daawa wala hisaab hi chalega.
+                    val grid = current.nextGridRunAt
+                    val advanced = if (
+                        grid > 0L &&
+                        current.claimAt == 0L &&
+                        grid <= claimNow + step +
+                        CLAIM_GRACE_MS
+                    ) {
+                        if (grid > claimNow) {
+                            grid
+                        } else {
+                            nextGridAfter(
+                                grid - step, step, claimNow
+                            )
+                        }
+                    } else {
+                        nextGridAfter(
                             current.nextRunAt, step, claimNow
-                        ),
+                        )
+                    }
+                    current.copy(
+                        nextRunAt = advanced,
+                        // Agla bindu alag se bhi likho:
+                        // kataar-timeout nextRunAt ko
+                        // retry samay par le jayega,
+                        // ghadi yaha bachi rahegi. Turn
+                        // phir kataar me atke toh agla
+                        // retry daawa bhi yahi se
+                        // hisaab karega; asal natije
+                        // par yeh saaf ho jata hai.
+                        nextGridRunAt = advanced,
                         claimedFor = current.nextRunAt,
                         claimAt = claimNow
                     )
@@ -1330,7 +1440,8 @@ class CronWorker(
                 else -> current.copy(
                     enabled = false,
                     claimedFor = current.nextRunAt,
-                    claimAt = claimNow
+                    claimAt = claimNow,
+                    nextGridRunAt = 0L
                 )
                 }
             }
@@ -1411,7 +1522,7 @@ class CronWorker(
                     "chhod di gayi. Kal phir chalega."
                 try {
                     val updated = store.updateIfPresent(
-                        jobId
+                        jobId, preserveNextGrid = true
                     ) { current ->
                         if (current.claimAt == job.claimAt) {
                             current.copy(
@@ -1419,7 +1530,12 @@ class CronWorker(
                                 lastResult = skipText,
                                 claimedFor = 0L,
                                 claimAt = 0L,
-                                queueRetries = 0
+                                queueRetries = 0,
+                                // Baari khatm (skip):
+                                // nextRunAt grid bindu
+                                // hi hai, alag nishan
+                                // saaf.
+                                nextGridRunAt = 0L
                             )
                         } else {
                             current
@@ -1588,7 +1704,9 @@ class CronWorker(
                 job.queueRetries) * 60_000L
             var restored = false
             val updated = try {
-                store.updateIfPresent(jobId) { current ->
+                store.updateIfPresent(
+                    jobId, preserveNextGrid = true
+                ) { current ->
                     // Taaza haalat jeetegi: daawa ya
                     // agla samay badal gaya ho (user
                     // ne beech me band/chalu/badlav
@@ -1608,6 +1726,16 @@ class CronWorker(
                         current.copy(
                             enabled = true,
                             nextRunAt = retryNow + staggerMs,
+                            // Asal ghadi ka agla bindu
+                            // waisa hi bacha rahe: pehle
+                            // yeh retry samay hi nextRunAt
+                            // ban jata tha aur retry ka
+                            // daawa usi se nayi ghadi bana
+                            // deta tha (roz 09:00 wala
+                            // 09:11+ par khisak jata tha).
+                            // Ek-baar wale par yeh 0 hi hai.
+                            nextGridRunAt =
+                                current.nextGridRunAt,
                             claimedFor = 0L,
                             claimAt = 0L,
                             queueRetries =
@@ -1672,7 +1800,9 @@ class CronWorker(
             // Padhna+likhna ek hi taale me: beech me hata/
             // band kiya gaya kaam purani copy se wapas
             // zinda ya chalu nahi hoga.
-            val updated = store.updateIfPresent(jobId) { current ->
+            val updated = store.updateIfPresent(
+                jobId, preserveNextGrid = true
+            ) { current ->
                 // Daawa-pin: beech me toggle/restore se
                 // nextRunAt ya claim badal gaya ho toh
                 // taaza haalat jeetegi. Pehle periodic
@@ -1685,21 +1815,37 @@ class CronWorker(
                     if (claimMine) 0L else current.claimedFor
                 val clearClaimAt =
                     if (claimMine) 0L else current.claimAt
+                // Grid nishan bhi sirf apne daawe par
+                // saaf hoga: beech me naya daawa ho
+                // gaya ho toh uski ghadi usi ki hai.
+                val clearNextGrid =
+                    if (claimMine) 0L
+                    else current.nextGridRunAt
                 when {
                     !current.enabled -> current.copy(
                         lastRunAt = now, lastResult = resultText,
                         claimedFor = clearClaimedFor,
                         claimAt = clearClaimAt,
-                        queueRetries = 0
+                        queueRetries = 0,
+                        // Band kaam phir chalu ho toh
+                        // naya samay nayi ghadi banega,
+                        // purana grid wapas nahi aayega.
+                        nextGridRunAt = clearNextGrid
                     )
                     current.intervalMinutes > 0L &&
-                        current.nextRunAt != job.nextRunAt ->
+                        (current.nextRunAt != job.nextRunAt ||
+                            current.intervalMinutes !=
+                            job.intervalMinutes) ->
                         current.copy(
                             lastRunAt = now,
                             lastResult = resultText,
                             claimedFor = clearClaimedFor,
                             claimAt = clearClaimAt,
-                            queueRetries = 0
+                            queueRetries = 0,
+                            // Taaza samay/interval jeeta:
+                            // purani ghadi ka nishan uspar
+                            // lagu nahi, saaf karo.
+                            nextGridRunAt = clearNextGrid
                         )
                     current.intervalMinutes > 0L -> {
                         // Agla samay claim ne grid par rakha
@@ -1711,16 +1857,30 @@ class CronWorker(
                         // taaki turant dohra burst na chale.
                         val step =
                             current.intervalMinutes * 60_000L
-                        // Grid wala samay abhi aage ho toh
-                        // wahi; nikal gaya ho toh grid par
-                        // agla. nextGridAfter scheduled+step
+                        // Hisaab asal ghadi se: kataar-
+                        // retry ki seema khatm hone par
+                        // bhi yahi raasta aata hai, aur
+                        // waha nextRunAt retry samay se
+                        // bana ho sakta hai — grid nishan
+                        // ho toh wahi asal bindu hai,
+                        // warna nextRunAt hi grid hai
+                        // (aam daawa). Grid samay abhi
+                        // aage ho toh wahi; nikal gaya
+                        // ho toh grid par agla.
+                        // nextGridAfter scheduled+step
                         // se shuru karta hai, isliye yaha
-                        // scheduled-step dekar wahi natija.
-                        val next = if (current.nextRunAt > now) {
-                            current.nextRunAt
+                        // anchor-step dekar wahi natija.
+                        val anchor =
+                            if (current.nextGridRunAt > 0L) {
+                                current.nextGridRunAt
+                            } else {
+                                current.nextRunAt
+                            }
+                        val next = if (anchor > now) {
+                            anchor
                         } else {
                             nextGridAfter(
-                                current.nextRunAt - step, step, now
+                                anchor - step, step, now
                             )
                         }
                         current.copy(
@@ -1729,7 +1889,11 @@ class CronWorker(
                             nextRunAt = next,
                             claimedFor = clearClaimedFor,
                             claimAt = clearClaimAt,
-                            queueRetries = 0
+                            queueRetries = 0,
+                            // Baari khatm: nextRunAt ab
+                            // khud grid bindu hai, alag
+                            // nishan saaf.
+                            nextGridRunAt = clearNextGrid
                         )
                     }
                     // Ek-baar wala: daave ne use band kiya
@@ -1749,7 +1913,8 @@ class CronWorker(
                         lastResult = resultText,
                         claimedFor = clearClaimedFor,
                         claimAt = clearClaimAt,
-                        queueRetries = 0
+                        queueRetries = 0,
+                        nextGridRunAt = clearNextGrid
                     )
                 }
             }

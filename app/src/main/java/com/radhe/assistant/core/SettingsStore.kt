@@ -2375,6 +2375,36 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /**
+     * Subah-haal ki khabar (notification) kis din pakki
+     * gayi — "subah gaya" nishan se alag. Haal chat me
+     * save hokar nishan lag jaye par khabar fail ho jaye
+     * (ya beech me process mare) toh sirf "subah gaya"
+     * dekh kar retry khabar chhod deta tha aur khaali
+     * haal ki khabar hamesha ke liye kho jati thi. Yeh
+     * din sirf khabar pakki jaane ke baad likha jata
+     * hai; na mile toh retry sirf khabar phir bhejta
+     * hai, haal dohra save nahi hota.
+     */
+    val morningBriefNotifiedDay: Int
+        get() = try {
+            prefs.getInt(KEY_MORNING_BRIEF_NOTIFIED_DAY, 0)
+        } catch (ignored: Throwable) {
+            0
+        }
+
+    /** Sach = likh gaya; ek hi commit, aadha nishan nahi. */
+    fun markMorningBriefNotified(day: Int): Boolean =
+        synchronized(SHARED_LOCK) {
+            try {
+                prefs.edit()
+                    .putInt(KEY_MORNING_BRIEF_NOTIFIED_DAY, day)
+                    .commit()
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
     var jennaMood: String
         get() = prefs.getString(KEY_JENNA_MOOD, "normal") ?: "normal"
@@ -3201,6 +3231,8 @@ class SettingsStore(context: Context) {
         private const val KEY_PROACTIVE_DAY = "proactive_day"
         private const val KEY_PROACTIVE_KINDS = "proactive_kinds_today"
         private const val KEY_PROACTIVE_LAST_AT = "proactive_last_at"
+        private const val KEY_MORNING_BRIEF_NOTIFIED_DAY =
+            "morning_brief_notified_day"
         private const val KEY_POWER_PREFIX = "power_on_"
         private const val KEY_BRIDGE_REPO = "bridge_repo"
         private const val KEY_CLOUD_WORKER_URL = "cloud_worker_url"

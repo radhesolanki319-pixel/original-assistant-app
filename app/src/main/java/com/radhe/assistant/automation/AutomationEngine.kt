@@ -1439,12 +1439,45 @@ class MorningWorker(
                     val subahSent =
                         com.radhe.assistant.service.ProactiveMessages
                             .subahAlreadySent(ctx)
-                    if (lines.isNotEmpty() || !subahSent) {
-                        val text = if (lines.isEmpty()) {
-                            "Subah ho gayi ☀️ Aaj kya karna hai, batao na."
+                    // Khabar ka nishan "subah gaya" se alag:
+                    // haal save+nishan ke baad khabar fail ho
+                    // (bell+shade dono) ya process mare, toh
+                    // retry par subahSent sach aur lines
+                    // khaali hone se poora block chhod jata
+                    // tha — khaali haal ki khabar hamesha ke
+                    // liye kho jati thi, worker safal bol
+                    // deta tha. Ab haal chat me ho aur aaj
+                    // ki khabar pakki na gayi ho toh sirf
+                    // khabar phir jayegi (chat wala haal hi,
+                    // dohra save nahi, nishan dohra nahi).
+                    // Nishan sirf namaste ka ho aur haal
+                    // chat me na ho toh pending null rahega
+                    // — khaali haal dohra namaste nahi hoga.
+                    // Khabar pakki ja chuki ho toh aaj ka
+                    // haal phir nahi jayega, lines hon tab
+                    // bhi nahi (dohra khabar/save rok).
+                    val briefNotified =
+                        com.radhe.assistant.service.ProactiveMessages
+                            .morningBriefNotifiedToday(ctx)
+                    val pendingBriefText =
+                        if (subahSent && !briefNotified) {
+                            com.radhe.assistant.service
+                                .ProactiveMessages
+                                .todayMorningBriefText(ctx)
                         } else {
-                            "Subah ho gayi ☀️ " + lines.joinToString(" ")
+                            null
                         }
+                    if (!briefNotified &&
+                        (lines.isNotEmpty() || !subahSent ||
+                            pendingBriefText != null)
+                    ) {
+                        val text = pendingBriefText
+                            ?: if (lines.isEmpty()) {
+                                "Subah ho gayi ☀️ Aaj kya karna hai, batao na."
+                            } else {
+                                "Subah ho gayi ☀️ " +
+                                    lines.joinToString(" ")
+                            }
                         // Save wali copy alag: headline
                         // bandhi me hai (upar buildLines),
                         // notification wali boli wahi hai.
@@ -1472,7 +1505,14 @@ class MorningWorker(
                         // hai), sirf aakhri-message samay
                         // haal ke samay par aayega taaki
                         // 3-ghante ka faasla haal se gine.
-                        if (!subahSent || runAttemptCount == 0) {
+                        // (3) haal chat me pehle se hai aur
+                        // sirf khabar bachi hai
+                        // (pendingBriefText) — pehli koshish
+                        // ho tab bhi save/nishan dohra nahi,
+                        // sirf khabar jayegi.
+                        if (pendingBriefText == null &&
+                            (!subahSent || runAttemptCount == 0)
+                        ) {
                             val app = com.radhe.assistant
                                 .AssistantApp.from(ctx)
                             val saved = try {
@@ -1506,10 +1546,21 @@ class MorningWorker(
                                     .looksSecret("Jenna " + text)
                             )
                         if (!bellOk && !shadeOk) {
+                            // Khabar ka nishan NAHI lagega —
+                            // retry chat wale haal ki khabar
+                            // phir bhejega (upar pending).
                             throw IllegalStateException(
                                 "subah ka haal nahi gaya"
                             )
                         }
+                        // Bell ya shade, ek bhi pakka gaya
+                        // toh hi khabar wala din likho. Iske
+                        // pehle process mare toh retry khabar
+                        // ek baar phir bhej sakta hai — dohra
+                        // khabar chalegi, khoyi khabar nahi.
+                        com.radhe.assistant.service
+                            .ProactiveMessages
+                            .markMorningBriefNotified(ctx)
                     }
             }
         } catch (error: CancellationException) {

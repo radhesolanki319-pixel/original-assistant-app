@@ -75,8 +75,12 @@ suspend fun streamWithKeyPool(
     retryRateLimit: Boolean? = null,
     // Peeche dusra dimag ho toh asthaayi galti par isi
     // raaste ki andar-wali retry bhi band: woh budget
-    // kha kar dusre dimag ko der se laati thi.
-    retryTransient: Boolean = true,
+    // kha kar dusre dimag ko der se laati thi. Null =
+    // purana niyam (aakhri raaste par hi retry);
+    // bulane wala saaf false de toh wohi chalega —
+    // pehle false bhi aakhri-raasta jaanch se sach
+    // ban jata tha jab kataar me ek hi raasta ho.
+    retryTransient: Boolean? = null,
     // Koshish ka generation nishan watchdog ke liye
     // (streamWithRouteDeadlines dekho): kataar ke
     // andar har koshish wahi nishan bharti hai.
@@ -131,8 +135,8 @@ suspend fun streamWithKeyPool(
                 // Aakhri/akele raaste par retry waisa hi.
                 retryRateLimit = retryRateLimit
                     ?: (index == routes.lastIndex),
-                retryTransient = retryTransient ||
-                    index == routes.lastIndex,
+                retryTransient = retryTransient
+                    ?: (index == routes.lastIndex),
                 signal = signal,
                 maxOutputTokens = maxOutputTokens
             )

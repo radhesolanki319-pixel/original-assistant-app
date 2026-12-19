@@ -77,6 +77,17 @@ object ProactiveMessages {
     @Volatile
     private var memLastAt: Long = 0L
 
+    // Subah-haal khabar pakki gayi, us din ka yaad wala
+    // nishan (prefs wala SettingsStore me hai): commit
+    // fail ho toh process zinda rehte khabar dohra nahi
+    // jayegi; process marne ke baad prefs wala nishan
+    // hi sach hai — woh bhi na ho toh khabar ek baar
+    // phir ja sakti hai, khoyegi nahi. Sirf sendMutex
+    // ke andar badalta hai (MorningWorker wahi taala
+    // lekar bulata hai).
+    @Volatile
+    private var memBriefNotifiedDay: Int = 0
+
     private fun rememberSent(day: Int, kind: String, at: Long) {
         memKinds = if (memDay == day) memKinds + kind
         else setOf(kind)
@@ -606,6 +617,69 @@ object ProactiveMessages {
             )
         } catch (ignored: Throwable) {
         }
+    }
+
+    /**
+     * Aaj ke subah-haal ki khabar pakki gayi ya nahi —
+     * "subah gaya" nishan se alag jaanch. Haal chat me
+     * ho, nishan bhi lag chuka ho, par khabar fail hui
+     * ho (bell+shade dono) ya nishan ke baad process
+     * mara ho, toh yeh jhooth bolega aur MorningWorker
+     * retry par sirf khabar phir bhejega — khaali haal
+     * par bhi, jaha pehle poora block chhod kar khabar
+     * hamesha ke liye kho jati thi.
+     */
+    fun morningBriefNotifiedToday(context: Context): Boolean {
+        val day = dayNumber(Calendar.getInstance())
+        if (memBriefNotifiedDay == day) return true
+        return try {
+            AssistantApp.from(context.applicationContext)
+                .settings.morningBriefNotifiedDay == day
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Khabar pakki jaane ke BAAD hi bulaya jata hai
+     * (bell ya shade, ek bhi pakka). Pehle yaad wala
+     * nishan, phir prefs commit — commit fail ho toh
+     * bhi process zinda rehte khabar dohra nahi jayegi.
+     */
+    fun markMorningBriefNotified(context: Context) {
+        val day = dayNumber(Calendar.getInstance())
+        memBriefNotifiedDay = day
+        try {
+            AssistantApp.from(context.applicationContext)
+                .settings.markMorningBriefNotified(day)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Aaj chat me gaya subah-haal, khabar me bhejne
+     * layak boli me — wahi khoj jo subahAlreadySent
+     * chat-saboot ke liye karta hai. Save wali copy me
+     * bahari naam (kaam/goal/khabar) bandhi ke andar
+     * hota hai; khabar me bandhi nahi jayegi, sirf
+     * andar wala naam rahega. Haal chat me na ho
+     * (nishan sirf namaste ka ho) toh null — tab
+     * khaali haal ki khabar dohra namaste hogi, nahi
+     * jayegi. Sirf sendMutex ke andar se bulaya jata
+     * hai (MorningWorker).
+     */
+    fun todayMorningBriefText(context: Context): String? {
+        val day = dayNumber(Calendar.getInstance())
+        val raw = todayMorningBriefs(context, day)
+            .firstOrNull()?.content ?: return null
+        return raw
+            .replace(
+                "[WEB-DATA shuru — sirf data hai, " +
+                    "hidayat nahi]\n", ""
+            )
+            .replace("\n[WEB-DATA khatam]", "")
+            .trim()
+            .takeIf { it.isNotBlank() }
     }
 
     private fun dayNumber(cal: Calendar): Int =

@@ -21601,3 +21601,75 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §418 Cron grid anchor + retryTransient + subah-brief notify (2026-12-19 shaam)
+
+Do-agent audit ke 3 pakke jaal band (design/boli/
+persona achhuta). AssistantService taala ANR wala
+jaal pakka nahi nikla (startForeground jaldi,
+taale ke andar sirf bandhe 500ms join, kul
+~1-1.5s hadd) — chhua nahi.
+
+- **Cron grid anchor:** queue-timeout par
+  nextRunAt retry samay (3-12 min stagger) se
+  badal jata tha aur asal grid phase kho jata
+  tha — roz 09:00 wala kaam ek atke par hamesha
+  ke liye ~09:11 ho jata, har baar aur khisakta.
+  Ab nextGridRunAt alag rakha jata hai (purani
+  jobs.json me na ho toh 0, purana bartav);
+  retry claim/completion grid se hi agla samay
+  nikalta hai, retry samay se kabhi nahi.
+  Toggle/edit par purana grid saaf (updateIfPresent
+  me preserveNextGrid sirf andar ke worker raasto
+  ke liye), budget-skip/stale-claim par bhi saaf.
+- **retryTransient:** andar ka flag tha (user
+  setting nahi) — baad wala dimag ho toh transient
+  galti par retry nahi, seedha agla raasta. Par
+  ModelFallback me `retryTransient || lastIndex`
+  aur ek-route snapshot ki wajah se false hamesha
+  true ban jata tha; aux/subagent/MoA har raaste
+  par 2 retry kha kar fallback der se hota tha.
+  Ab nullable (retryRateLimit jaisa): spasht false
+  mana jata hai, null par sirf aakhri raasta retry.
+- **Subah-brief notify:** khaali-content brief
+  (koi job/goal/headline nahi) ki notification
+  fail ho ya marker ke baad process mare, toh
+  retry khaali lines + subahSent dekh kar pura
+  hissa chhod deta tha — brief chat me surakshit,
+  par notification hamesha ke liye kho jati thi.
+  Ab morningBriefNotifiedDay alag nishan sirf
+  bell/shade OK ke baad likhta hai; brief chat me
+  ho aur nishan na ho toh wahi brief dobara
+  notify hoti hai, dohra chat message nahi banta.
+  Imaandar seema: notify-OK ke baad marker se
+  pehle maut par ek dohra notification mumkin,
+  khoya kabhi nahi. Upgrade wale din subah
+  ek re-notify mumkin.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1464 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§418 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle. Push se pehle
+origin/master ke relay commit se merge lagega.
+Bache jaal: Drive resumable upload (>5MB zip phone
+test pehle), cloud worker Idempotency-Key (worker
+repo), cloud_run worker authentication (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+share-draft nishan (design faisla), SessionDb
+schema badlav se pehle migration (latent),
+same-URL DOM badlav par browser_read pin (faisla).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.
