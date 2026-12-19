@@ -359,6 +359,10 @@ class KanbanAddTool(context: Context) : Tool {
 
 class KanbanListTool(context: Context) : Tool {
     private val appContext = context.applicationContext
+    // §434: personal padhai — bahari gateway/Muse
+    // peeche band, cron chalu (goal_list jaisa).
+    override val backgroundAllowed = false
+    override val cronReadAllowed = true
     override val name = "kanban_list"
     override val description =
         "Board ke card khane ke hisaab se dekho. Bada board " +

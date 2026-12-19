@@ -433,8 +433,15 @@ class SettingsStore(context: Context) {
             if (keyChanged &&
                 !(vault.put(cleanKey) && vault.get() == cleanKey)
             ) {
-                // Key pakki nahi hui — pata/model bhi mat
-                // badlo, purani jodi waisi ki waisi rahe.
+                // §434: put commit ho kar read-back fail
+                // ho toh nayi key tijori me reh jati thi
+                // aur purane host ki jodi ban jati thi.
+                // Purani key wapas (na ho toh saaf).
+                if (oldKey.isNotBlank()) {
+                    vault.put(oldKey)
+                } else {
+                    vault.clear(KeyVault.SLOT_MAIN)
+                }
                 return@synchronized false
             }
             val editor = prefs.edit()
@@ -2782,6 +2789,12 @@ class SettingsStore(context: Context) {
             if (!(vault.put(clean, KeyVault.SLOT_GOOGLE_LOGIN) &&
                     vault.get(KeyVault.SLOT_GOOGLE_LOGIN) == clean)
             ) {
+                // §434: aadha save nahi — purana token wapas.
+                if (oldToken.isNotBlank()) {
+                    vault.put(oldToken, KeyVault.SLOT_GOOGLE_LOGIN)
+                } else {
+                    vault.clear(KeyVault.SLOT_GOOGLE_LOGIN)
+                }
                 return@synchronized false
             }
             // Saaf roop wahi jo snapshot pehchan me leta
@@ -2946,6 +2959,12 @@ class SettingsStore(context: Context) {
             if (!(vault.put(clean, KeyVault.SLOT_CHATGPT_LOGIN) &&
                     vault.get(KeyVault.SLOT_CHATGPT_LOGIN) == clean)
             ) {
+                // §434: aadha save nahi — purana token wapas.
+                if (oldToken.isNotBlank()) {
+                    vault.put(oldToken, KeyVault.SLOT_CHATGPT_LOGIN)
+                } else {
+                    vault.clear(KeyVault.SLOT_CHATGPT_LOGIN)
+                }
                 return@synchronized false
             }
             val cleanModel = com.radhe.assistant.providers

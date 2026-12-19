@@ -1,6 +1,7 @@
 package com.radhe.assistant.core
 
 import android.content.Context
+import android.os.SystemClock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,7 +33,9 @@ object RateBudget {
         perMinute: Int,
         perDay: Int
     ): Boolean {
-        val now = System.currentTimeMillis()
+        // §434: minute khidki elapsedRealtime par —
+        // ghadi aage badha kar khidki saaf nahi hogi.
+        val now = SystemClock.elapsedRealtime()
         return try {
             synchronized(lock) {
                 val hits = minuteHits.getOrPut(key) {
@@ -50,14 +53,17 @@ object RateBudget {
                     .getSharedPreferences(
                         "rate_budget", Context.MODE_PRIVATE
                     )
-                val day = SimpleDateFormat(
+                val today = SimpleDateFormat(
                     "yyyy-MM-dd", Locale.US
-                ).format(Date(now))
+                ).format(Date(System.currentTimeMillis()))
                 val dayKey = key + "_day"
                 val countKey = key + "_count"
-                val sameDay =
-                    prefs.getString(dayKey, "") == day
-                val count = if (sameDay) {
+                val storedDay = prefs.getString(dayKey, "") ?: ""
+                // §434: din kabhi peeche nahi — ghadi/
+                // timezone peeche karke din ki ginati
+                // zero nahi hogi. Aage ka din hi naya din.
+                val day = maxOf(today, storedDay)
+                val count = if (storedDay == day) {
                     prefs.getInt(countKey, 0)
                 } else {
                     0

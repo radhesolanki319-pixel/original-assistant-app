@@ -22638,3 +22638,82 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §434 Do-agent audit jaal 10 (2026-12-20 raat, 03:03 run)
+
+Relay (5) + Android (5) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Done-kamra pin:** §433 ne unknown pin band
+  kiya, done-only kamra bacha tha — nakli
+  chaabi door+khud reply karke 15-min TTL me
+  2048 kamre bhar sakti thi. Ab settled
+  (done/unknown) kamre 256 se zyada ya ek
+  creator-IP ke 8 se zyada hon toh sabse
+  purana evictable; pending ab bhi pin.
+  Evict par done byte ginati bhi ghat-ti hai.
+- **Waiter jawab flush deadline:** sabse bade
+  800KB jawab wala raasta §433 deadline se
+  chhoota tha. Ab armFlushDeadline waha bhi.
+- **Dheera uplink jawab:** 800KB reply 15s
+  body deadline me pura nahi aata tha, natija
+  kabhi store nahi. Reply deadline 60s.
+- **Tunnel half-open:** client recv hamesha
+  atka rehta tha (NAT mara, FIN nahi), worker
+  reconnect kabhi nahi. Ab 75s socket timeout
+  + 25s client ping (pong sehatmand judai
+  zinda rakhta hai).
+- **Tunnel frame lock:** data pipe + pong/ping
+  ek saath sendall se frame bigad sakta tha.
+  Ab ek send-lock, saare frame usi se.
+
+Android:
+- **Personal padhai peeche:** goal_list,
+  kanban_list, device_info bahari gateway/
+  Muse turn me bina anumati chalte the.
+  Ab background band, cron (malik prompt,
+  apni chat) chalu — baaki personal reads
+  jaisa.
+- **Aadha provider/login save:** vault commit
+  ho kar read-back fail ho toh nayi key/token
+  purane host/prefs ki jodi ban jata tha.
+  Ab teeno save (provider, Google, ChatGPT)
+  early-fail par purani value wapas rakhte
+  hain; stored chunav safal save par achhuta.
+- **RateBudget ghadi jaal:** minute khidki
+  elapsedRealtime par, din kabhi peeche nahi
+  (stored din se peeche ghadi = wahi din ki
+  ginati) — ghadi badal kar cap nahi khulega.
+- **Clipboard sensitive:** Android 13+ preview
+  pura text dikhata tha; ab IS_SENSITIVE
+  nishan har write par.
+- **Tail kati line:** fileTailText me newline
+  na ho toh poora kata tail prompt me jata
+  tha. Ab khaali — aadhi baat poori nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 0 error, 1478 class. Relay node
+--check + tunnel py_compile saaf; local
+smoke door→poll→ack→reply→door 200 pass.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§434 agle ek-saath
+build me jayenge.
+Bache jaal: door/poll/ack/reply rate bucket
++ waiting O(kamre) scan, Jobs HATAO confirm
+(UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive
+resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

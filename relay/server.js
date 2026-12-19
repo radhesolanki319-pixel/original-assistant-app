@@ -298,7 +298,7 @@ function evictRoom() {
     // evictable hai (tombstone jayega, par asal
     // darwaza band nahi hoga; done/pending/
     // cancel wala kamra ab bhi kabhi nahi).
-    const unknownOnly = [];
+    const settledOnly = [];
     const byIp = new Map();
     for (const room of rooms.values()) {
       if (room.poller || room.pending > 0 ||
@@ -309,19 +309,25 @@ function evictRoom() {
           cancelSentFresh(room, now)) {
         continue;
       }
-      let allUnknown = true;
+      // §434: done-only kamra bhi wahi pin tha —
+      // nakli chaabi par door+khud reply karke
+      // 15-min TTL ke andar 2048 done kamre bhar
+      // sakte the, asal Jenna ka naya kamra 429.
+      // Pending wala ab bhi kabhi nahi hatega.
+      let allSettled = true;
       for (const c of room.commands.values()) {
-        if (c.state !== "unknown") {
-          allUnknown = false; break;
+        if (c.state !== "unknown" &&
+            c.state !== "done") {
+          allSettled = false; break;
         }
       }
-      if (!allUnknown) continue;
-      unknownOnly.push(room);
+      if (!allSettled) continue;
+      settledOnly.push(room);
       const ip = room.creatorIp || "?";
       byIp.set(ip, (byIp.get(ip) || 0) + 1);
     }
-    for (const room of unknownOnly) {
-      if (unknownOnly.length <= 256 &&
+    for (const room of settledOnly) {
+      if (settledOnly.length <= 256 &&
           (byIp.get(room.creatorIp || "?") || 0) <= 8) {
         continue;
       }
@@ -342,6 +348,14 @@ function evictRoom() {
   }
   victim.waiting.clear();
   victim.queue.length = 0;
+  // §434: done jawab wale kamre ke byte ginati
+  // se bhi ghatao, warna commandDoneBytes
+  // jhootha bhara reh kar cap safai ghumayega.
+  if (victim.commands) {
+    for (const id of [...victim.commands.keys()]) {
+      deleteCommand(victim, id);
+    }
+  }
   rooms.delete(victim.hash);
   return true;
 }
@@ -1146,8 +1160,13 @@ async function handleReply(req, res) {
     // usse purana kamra aam pool se padhega.
     const replyReserved =
       Date.now() - room.lastPollAt < 600_000;
+    // §434: 800KB jawab dheere phone-uplink par
+    // 15s me pura nahi aata tha — kaam ho chuka,
+    // natija kabhi store nahi. Reply ko 60s do;
+    // reader cap concurrency pehle se bandhta hai.
     data = JSON.parse(
-      await readBody(req, MAX_REPLY_BODY, replyReserved));
+      await readBody(req, MAX_REPLY_BODY,
+        replyReserved, 60_000));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -1249,6 +1268,11 @@ async function handleReply(req, res) {
       enforceCommandCap();
     }
     if (!waiter.res.writableEnded) {
+      // §434: sabse bade (800KB) jawab wala yahi
+      // raasta flush deadline se chhoota tha —
+      // slow-read socket connection hamesha
+      // bandhe rakhta tha (§433 wala jaal).
+      armFlushDeadline(waiter.res);
       waiter.res.writeHead(code, {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Length": Buffer.byteLength(body),

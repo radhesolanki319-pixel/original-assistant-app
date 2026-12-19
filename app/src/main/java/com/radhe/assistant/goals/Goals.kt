@@ -474,6 +474,10 @@ class GoalAddTool(private val context: Context) : Tool {
 }
 
 class GoalListTool(private val context: Context) : Tool {
+    // §434: personal padhai — bahari gateway/Muse
+    // peeche band, cron (malik prompt, apni chat) chalu.
+    override val backgroundAllowed = false
+    override val cronReadAllowed = true
     override val name = "goal_list"
     override val description =
         "User ke goals aur unki pragati dekho. Zyada hon " +

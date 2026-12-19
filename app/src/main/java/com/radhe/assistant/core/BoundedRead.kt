@@ -201,7 +201,14 @@ object BoundedRead {
         }
         val text = String(raw, StandardCharsets.UTF_8)
         val firstBreak = text.indexOf('\n')
-        return if (firstBreak >= 0) text.substring(firstBreak + 1) else text
+        // §434: newline hi na ho toh poora tail ek
+        // kati hui line hai — aadha shabd/yaad
+        // prompt me poori baat bankar na jaye.
+        return if (firstBreak >= 0) {
+            text.substring(firstBreak + 1)
+        } else {
+            ""
+        }
     }
 
     /** Local file ka seema-band text; badi file kata hua milega,

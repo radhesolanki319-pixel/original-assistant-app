@@ -29,6 +29,10 @@ import kotlinx.coroutines.withContext
  * dikhega ya uski haan se hoga.
  */
 class DeviceInfoTool(private val context: Context) : Tool {
+    // §434: phone ki pehchan/battery personal hai —
+    // bahari gateway/Muse peeche band, cron chalu.
+    override val backgroundAllowed = false
+    override val cronReadAllowed = true
     override val name = "device_info"
     override val description =
         "Phone ki jaankari: model, Android version, battery, samay. " +
@@ -873,11 +877,24 @@ class ClipboardTool(private val context: Context) : Tool {
                         if (clipboard == null) {
                             false
                         } else {
-                            clipboard.setPrimaryClip(
-                                ClipData.newPlainText(
-                                    "assistant", text
-                                )
+                            val clip = ClipData.newPlainText(
+                                "assistant", text
                             )
+                            // §434: Android 13+ clipboard
+                            // preview pura text dikhata tha —
+                            // OTP/key jaisi cheez screen par
+                            // na dikhe, sensitive nishan lagao.
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                clip.description.extras =
+                                    android.os.PersistableBundle()
+                                        .apply {
+                                            putBoolean(
+                                                "android.content.extra.IS_SENSITIVE",
+                                                true
+                                            )
+                                        }
+                            }
+                            clipboard.setPrimaryClip(clip)
                             true
                         }
                     }

@@ -8,6 +8,11 @@ class WS:
     def __init__(self, sock, host, path, token):
         self.s = sock
         self.buf = b""
+        # §434: data pipe + pong/ping ek saath
+        # sendall karein toh frame beech me ghus
+        # kar stream bigaad sakte the.
+        self.send_lock = threading.Lock()
+        self.dead = False
         self.inbuf = b""
         key = base64.b64encode(os.urandom(16)).decode()
         sock.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
@@ -25,14 +30,17 @@ class WS:
         head, self.buf = buf.split(b"\r\n\r\n", 1)
         if b" 101 " not in head.split(b"\r\n")[0]:
             raise OSError("relay mana: " + head.split(b"\r\n")[0].decode(errors="ignore"))
-    def sendall(self, data):
+    def _send_frame(self, op, data):
         mask = os.urandom(4)
         ln = len(data)
-        if ln < 126: head = struct.pack("BB", 0x82, 0x80 | ln)
-        elif ln < 65536: head = struct.pack("!BBH", 0x82, 0x80 | 126, ln)
-        else: head = struct.pack("!BBQ", 0x82, 0x80 | 127, ln)
+        if ln < 126: head = struct.pack("BB", 0x80 | op, 0x80 | ln)
+        elif ln < 65536: head = struct.pack("!BBH", 0x80 | op, 0x80 | 126, ln)
+        else: head = struct.pack("!BBQ", 0x80 | op, 0x80 | 127, ln)
         masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-        self.s.sendall(head + mask + masked)
+        with self.send_lock:
+            self.s.sendall(head + mask + masked)
+    def sendall(self, data):
+        self._send_frame(2, data)
     def recv(self, n):
         while not self.inbuf:
             while len(self.buf) < 2:
@@ -69,9 +77,9 @@ class WS:
             self.buf = self.buf[off + ln:]
             if op == 8: return b""
             if op == 9:
-                mask = os.urandom(4)
-                self.s.sendall(bytes([0x8a, 0x80 | len(payload)]) + mask +
-                    bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+                self._send_frame(10, payload)
+                continue
+            if op == 10:
                 continue
             if op in (1, 2, 0): self.inbuf = payload
         out, self.inbuf = self.inbuf[:n], self.inbuf[n:]
@@ -80,6 +88,7 @@ class WS:
         try: self.s.shutdown(how)
         except OSError: pass
     def close(self):
+        self.dead = True
         try: self.s.close()
         except OSError: pass
 
@@ -97,6 +106,7 @@ def pipe(a, b):
         pass
     finally:
         for s in (a, b):
+            if isinstance(s, WS): s.dead = True
             try: s.shutdown(socket.SHUT_RDWR)
             except OSError: pass
 
@@ -105,7 +115,25 @@ def one():
     if PORT == 443:
         raw = ssl.create_default_context().wrap_socket(raw, server_hostname=HOST)
     ws = WS(raw, HOST, "/termux/connect", TOKEN)
-    raw.settimeout(None)
+    # §434: half-open judai (NAT mara, FIN nahi)
+    # par recv hamesha atka rehta tha, worker
+    # kabhi reconnect nahi karta tha. 75s timeout
+    # + 25s client ping: idle par server ping bhi
+    # aata hai, paired par hamara ping pong lata
+    # hai — sehatmand judai nahi marti, mari
+    # judai timeout par khud dobara judti hai.
+    raw.settimeout(75)
+    def pinger():
+        while not ws.dead:
+            time.sleep(25)
+            if ws.dead: break
+            try: ws._send_frame(9, b"")
+            except OSError:
+                ws.dead = True
+                try: raw.shutdown(socket.SHUT_RDWR)
+                except OSError: pass
+                break
+    threading.Thread(target=pinger, daemon=True).start()
     first = ws.recv(65536)
     if not first: raise OSError("khaali")
     sshd = socket.create_connection(("127.0.0.1", 8022), timeout=10)
