@@ -81,7 +81,20 @@ class MusicListenerService : NotificationListenerService() {
                     0, emptyList(), failed = true
                 )
             return try {
-                val all = service.activeNotifications.orEmpty()
+                // §425: lamba text poora toString karne
+                // se pehle kataav — ek badi notification
+                // megabytes copy karwa deti thi jabki
+                // jawab me sirf 500 akshar jate hain.
+                fun bounded(
+                    cs: CharSequence?, max: Int
+                ): String {
+                    if (cs == null) return ""
+                    val end = minOf(cs.length, max)
+                    return cs.subSequence(0, end)
+                        .toString().trim()
+                }
+                val sorted = service.activeNotifications
+                    .orEmpty()
                     .filter { sbn ->
                         // Group-summary asal message ka
                         // dohra hai; apni notification
@@ -98,18 +111,31 @@ class MusicListenerService : NotificationListenerService() {
                             .StatusBarNotification> { it.isOngoing }
                             .thenByDescending { it.postTime }
                     )
+                val total = sorted.size
+                // §425: sirf pehli 90 ka text padho —
+                // jawab 30 ka hai, poori shade padhna
+                // bekaar ka bojh tha. Khaali wali
+                // hatne ke baad bhi 30 milne ki jagah
+                // rakhi hai.
+                val all = sorted.take(90)
                     .map { sbn ->
                         val extras = sbn.notification.extras
-                        val title = extras
-                            .getCharSequence("android.title")
-                            ?.toString()?.trim().orEmpty()
-                        var text = extras
-                            .getCharSequence("android.text")
-                            ?.toString()?.trim().orEmpty()
-                            .ifBlank {
-                                extras.getCharSequence("android.bigText")
-                                    ?.toString()?.trim().orEmpty()
-                            }
+                        val title = bounded(
+                            extras.getCharSequence(
+                                "android.title"
+                            ), 400
+                        )
+                        var text = bounded(
+                            extras.getCharSequence(
+                                "android.text"
+                            ), 2000
+                        ).ifBlank {
+                            bounded(
+                                extras.getCharSequence(
+                                    "android.bigText"
+                                ), 2000
+                            )
+                        }
                         // MessagingStyle (WhatsApp/Telegram)
                         // ka asal message android.messages
                         // me hota hai; InboxStyle ka
@@ -120,9 +146,10 @@ class MusicListenerService : NotificationListenerService() {
                                 .getParcelableArray("android.messages")
                             val last = msgs?.lastOrNull()
                                 as? android.os.Bundle
-                            val asal = last
-                                ?.getCharSequence("text")
-                                ?.toString()?.trim().orEmpty()
+                            val asal = bounded(
+                                last?.getCharSequence("text"),
+                                2000
+                            )
                             if (asal.isNotBlank()) text = asal
                         } catch (ignored: Throwable) {
                         }
@@ -132,8 +159,9 @@ class MusicListenerService : NotificationListenerService() {
                                     .getCharSequenceArray(
                                         "android.textLines"
                                     )
-                                text = lines?.lastOrNull()
-                                    ?.toString()?.trim().orEmpty()
+                                text = bounded(
+                                    lines?.lastOrNull(), 2000
+                                )
                             } catch (ignored: Throwable) {
                             }
                         }
@@ -159,7 +187,7 @@ class MusicListenerService : NotificationListenerService() {
                         it.title.isNotBlank() ||
                             it.text.isNotBlank()
                     }
-                NotificationList(all.size, all.take(30))
+                NotificationList(total, all.take(30))
             } catch (ignored: Throwable) {
                 NotificationList(
                     0, emptyList(), failed = true

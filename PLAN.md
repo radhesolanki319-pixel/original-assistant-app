@@ -22033,3 +22033,89 @@ same-URL DOM pin), widget phone jaanch.
 gaane ka naam proof, teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §425 Do-agent audit jaal: relay 6 + Android 5 (2026-12-19 raat, 23:03 run)
+
+Design/boli/persona achhuta. MusicTools par
+background-kaam wala badlav main session ka chal
+raha tha — is run ne use chhua/commit nahi kiya.
+
+Relay (`relay/server.js`):
+- **readBody quadratic CPU:** joined buffer har
+  64 tukde par poori body dobara copy karta tha
+  (1-byte chunked 1MB ≈ 6s CPU, event loop band).
+  Ab batch segment alag, har byte do baar copy.
+- **Command store kul seema:** seema sirf kamre
+  par thi (64/4MB); nakli chaabiyan ghuma kar
+  yaad bina seema bharti thi. Har-minute sweeper:
+  mari entry saaf, khaali kamra band, kul
+  done-jawab 64MB paar toh sabse purane mitein.
+- **Bridge kamra rate se pehle:** ek IP 256 nakli
+  token se saare kamre bhar deta tha (429 wale
+  bhi ban chuke, ghante bhar surakshit). Rate
+  jaanch ab kamra banne se pehle; khaali kamre
+  ko eviction-suraksha nahi.
+- **Eviction dohra kaam:** delivered (ack khoya)
+  waiter / command-record / cancel wala kamra
+  evict ho sakta tha — retry par kaam dohra.
+  Dono daur me aisa kamra ab nahi hatega.
+- **Idle pong frame cap:** 8 ghante idle ke jama
+  pong pair par frame cap paar karke sehatmand
+  SSH socket band kar dete the. Pong ginati se
+  bahar; ping/data ab bhi ginte hain.
+- **Bridge inbox kho jana:** slice(-limit) naye
+  50 deta tha, purane bina-padhe kabhi milte
+  nahi the phir bhi readUpTo paar chala jata
+  tha. Ab sabse purane pehle + after_seq paging
+  (ts second me hai, since se kat jata tha).
+
+Android:
+- **Backup khula kul:** Drive zip ki jaanch band
+  aakar par thi — text-heavy zip 512MB se zyada
+  khul kar bhi chadh jati, achhi cloud copy
+  kuchal jati, restore mana kar deta. Ab khula
+  kul gin kar roka jata hai. Enrich me judne
+  wale hisse bhi kul seema me gine jate hain.
+- **Haan-pin samay:** connect-check cloud samay
+  rakhta hi nahi tha — Backup Now ki haan sirf
+  file id par bandhti thi, dusra phone beech me
+  PATCH kar de toh taaza backup kuchal jata.
+  Ab modifiedAtMs bhi rakha jata hai.
+- **Purani build-warning:** manual adhuri build
+  ki warning enrich ki poori zip ko bhi rok
+  deti thi (mirror bhi). Enrich ab apni haalat
+  khud deta hai; status ka "adhura" bhi isi
+  zip ki warning par lagega.
+- **Sticker version:** cursor me "1" pakka tha,
+  cache sirf aakar dekhta tha — nayi tasveer
+  purani hi reh jati. Ab contents.json wala
+  image_data_version cursor + version-bandha
+  cache folder.
+- **Notification padhai seema:** poori shade ka
+  lamba text padh kar 30 diye jate the. Ab
+  pehli 90, text kataav toString se pehle.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1469 class. Relay node --check saaf; local smoke
+6/6 (healthz, inbox purana-pehle + after_seq
+page, 1-byte chunked 20KB body). git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§425 agle ek-saath build me jayenge.
+Bache jaal: update checker versionCode release
+notes me nahi aata (workflow badlav web UI se
+hoga — user/GitHub raasta), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. Band-haalat gaana 2026-12-19 raat asal
+naam ke saath sabit ho chuka hai (memory
+record); background-kaam wala badlav main
+session me chal raha hai. 'Sab chalta hai'
+proof se pehle nahi.

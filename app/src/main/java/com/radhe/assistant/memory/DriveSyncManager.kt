@@ -838,12 +838,31 @@ object DriveSyncManager {
                                         activity, email,
                                         generation
                                     )
-                                    prefs(activity).edit()
-                                        .putString(
-                                            KEY_FILE_ID,
-                                            existing.id
+                                    // §425: cloud samay bhi
+                                    // rakho — warna Backup
+                                    // Now ki haan-pin sirf
+                                    // file id par bandhti
+                                    // thi, samay par nahi;
+                                    // dusra phone beech me
+                                    // PATCH kar de toh
+                                    // taaza backup purani
+                                    // haan se kuchal jata.
+                                    val edit =
+                                        prefs(activity).edit()
+                                            .putString(
+                                                KEY_FILE_ID,
+                                                existing.id
+                                            )
+                                    if (existing
+                                            .modifiedAtMs > 0L
+                                    ) {
+                                        edit.putLong(
+                                            KEY_CLOUD_MODIFIED_AT,
+                                            existing
+                                                .modifiedAtMs
                                         )
-                                        .commit()
+                                    }
+                                    edit.commit()
                                     setStatus(
                                         activity,
                                         "Connected! Cloud " +
@@ -1882,7 +1901,14 @@ object DriveSyncManager {
         // enrich yeh khabar deta hi nahi tha aur
         // adhuri zip poori cloud copy kuchal deti
         // thi; sirf aadhe-aakar wala jaal tha.
-        incompleteReason: String? = null
+        incompleteReason: String? = null,
+        // §425: enrich apni zip ki haalat khud deta
+        // hai; purani manual build ki warning us par
+        // lagne se poori zip bhi ruk jati thi (aur
+        // mirror bhi). Sirf auto-snapshot (jo abhi
+        // buildDriveBackupZip se aaya hai) warning
+        // dekhega.
+        useBuildWarning: Boolean = true
     ): SyncOutcome {
         try {
             val store = prefs(context)
@@ -1922,8 +1948,11 @@ object DriveSyncManager {
                 }
                 return SyncOutcome.SKIPPED_BLOCKED
             }
-            val buildWarning =
+            val buildWarning = if (useBuildWarning) {
                 SmartMemoryBackup.lastDriveBuildWarning
+            } else {
+                null
+            }
             if (!buildWarning.isNullOrBlank()) {
                 try {
                     store.edit().putString(
@@ -1956,7 +1985,11 @@ object DriveSyncManager {
             try {
                 uploadOrUpdateSingleFile(
                     context, email, zipFile, generation,
-                    shrinkageGuard = true
+                    shrinkageGuard = true,
+                    // §425: status me "adhura" sirf
+                    // isi zip ki warning par lagega,
+                    // purani manual build ki nahi.
+                    buildWarning = buildWarning
                 )
                 return SyncOutcome.UPLOADED
             } catch (consent: ConsentNeededException) {
@@ -2008,7 +2041,12 @@ object DriveSyncManager {
         // Sirf auto-sync par true: chhoti local
         // haalat bade cloud backup ko bina user
         // ki haan ke nahi kuchlegi (§373).
-        shrinkageGuard: Boolean = false
+        shrinkageGuard: Boolean = false,
+        // §425: is zip ki apni build warning.
+        // Manual raasta default (taaza build ki
+        // warning) lega; enrich/auto apni dega.
+        buildWarning: String? =
+            SmartMemoryBackup.lastDriveBuildWarning
     ) {
         checkDeadline()
         requireAccountCurrent(context, email, generation)
@@ -2051,7 +2089,10 @@ object DriveSyncManager {
             )
         }
         requireAccountCurrent(context, email, generation)
-        markSyncSuccess(store, zipFile.length(), trashFailed)
+        markSyncSuccess(
+            store, zipFile.length(), trashFailed,
+            buildWarning
+        )
     }
 
     private fun uploadWithToken(
@@ -2453,7 +2494,8 @@ object DriveSyncManager {
     private fun markSyncSuccess(
         store: SharedPreferences,
         sizeBytes: Long,
-        trashFailed: Int = 0
+        trashFailed: Int = 0,
+        buildWarning: String? = null
     ) {
         try {
             store.edit()
@@ -2465,8 +2507,8 @@ object DriveSyncManager {
                     KEY_LAST_STATUS,
                     "Synced (" + (sizeBytes / 1024) +
                         " KB) • single file updated" +
-                        (SmartMemoryBackup
-                            .lastDriveBuildWarning
+                        (buildWarning
+                            ?.takeIf { it.isNotBlank() }
                             ?.let { " • adhura: " + it }
                             ?: "") +
                         if (trashFailed > 0) {

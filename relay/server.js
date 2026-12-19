@@ -134,6 +134,13 @@ function evictRoom() {
         room.waiting.size > 0 || room.queue.length > 0) {
       continue;
     }
+    // §425: idempotency record / cancel khabar wala
+    // kamra hataya toh wahi chaabi retry par kaam
+    // dohra hoga. Aisa kamra evict nahi hoga.
+    if ((room.commands && room.commands.size > 0) ||
+        room.cancelled.size > 0 || room.cancelSent) {
+      continue;
+    }
     if (!victim || room.lastTouch < victim.lastTouch) {
       victim = room;
     }
@@ -154,10 +161,18 @@ function evictRoom() {
       }
       // Ack mili maang par kaam phone par chal raha
       // hai — aisa kamra hataya toh jhootha 503 aur
-      // retry par dohra kaam.
+      // retry par dohra kaam. §425: delivered (ack
+      // raaste me khoya) bhi wahi hai; timeout/close
+      // raaste acked||delivered mante hain, yahan
+      // bhi wahi. Command/cancel record wala kamra
+      // bhi nahi hatega.
+      if ((room.commands && room.commands.size > 0) ||
+          room.cancelled.size > 0 || room.cancelSent) {
+        continue;
+      }
       let acked = false;
       for (const w of room.waiting.values()) {
-        if (w.acked) { acked = true; break; }
+        if (w.acked || w.delivered) { acked = true; break; }
       }
       if (acked) continue;
       if (!victim || room.lastTouch < victim.lastTouch) {
@@ -493,7 +508,13 @@ function readBody(req, limit, reserved, deadlineMs) {
         reject(new Error("body-band"));
       }
     });
-    const chunks = [];
+    // §425: tukde batch me jod kar segments me rakho.
+    // Pehle joined buffer chunks[0] bankar har 64
+    // tukde par poori body dobara copy hoti thi —
+    // 1-byte chunked 1MB body par ~6s CPU, event
+    // loop band. Ab har byte sirf do baar copy.
+    const segments = [];
+    let chunks = [];
     let size = 0;
     let overflow = false;
     req.on("data", (c) => {
@@ -504,7 +525,8 @@ function readBody(req, limit, reserved, deadlineMs) {
         // body phenkte hue padho, khatam par mana karo;
         // hadd se zyada aaye toh hi todo.
         overflow = true;
-        chunks.length = 0;
+        chunks = [];
+        segments.length = 0;
         if (size > max + 1_000_000) {
           done(reject, new Error("body-badi"));
           req.destroy();
@@ -513,19 +535,20 @@ function readBody(req, limit, reserved, deadlineMs) {
       }
       chunks.push(c);
       // §399: 1-byte chunked tukde har ek alag Buffer
-      // bankar yaad phula dete the (8 reader x 200KB
-      // par RSS 63MB->750MB test me). 64 tukde hote
-      // hi ek me jod do — yaad body-seema ke paas
-      // hi rahegi.
+      // bankar yaad phula dete the. 64 tukde hote hi
+      // ek segment me jod do (§425: segment alag
+      // rakha jata hai, poori body dobara nahi
+      // judti).
       if (chunks.length >= 64) {
-        const joined = Buffer.concat(chunks);
-        chunks.length = 0;
-        chunks.push(joined);
+        segments.push(Buffer.concat(chunks));
+        chunks = [];
       }
     });
     req.on("end", () => {
       if (overflow) done(reject, new Error("body-badi"));
-      else done(resolve, Buffer.concat(chunks).toString("utf8"));
+      else done(resolve,
+        Buffer.concat([...segments, ...chunks])
+          .toString("utf8"));
     });
     req.on("error", (e) => done(reject, e));
   });
@@ -1203,6 +1226,47 @@ const pairSweeper = setInterval(() => {
   }
 }, 30_000);
 if (pairSweeper.unref) pairSweeper.unref();
+// §425: command store ki seema sirf kamre par thi
+// (64 / 4MB), kul par nahi — nakli chaabiyan
+// ghuma-ghuma kar har kamre me 4MB done-jawab
+// chhodne se relay ki yaad bina seema bharti thi
+// (2048 kamre x 4MB), aur mari entry tabhi mit-ti
+// thi jab wahi kamra dobara chhua jaye. Sweeper
+// har minute: mari entry saaf, khaali kamra band,
+// kul done-jawab 64MB se zyada ho toh sabse purane
+// done pehle mitein (pending kabhi nahi).
+const roomSweeper = setInterval(() => {
+  try {
+    let totalBytes = 0;
+    const done = [];
+    for (const room of [...rooms.values()]) {
+      pruneCommands(room);
+      if (room.commands) {
+        for (const [id, c] of room.commands) {
+          if (c.state === "done" && c.body) {
+            const n = Buffer.byteLength(c.body);
+            totalBytes += n;
+            done.push({ room, id, n, exp: c.expiresAt });
+          }
+        }
+      }
+      cleanupRoom(room);
+    }
+    if (totalBytes > 64_000_000) {
+      done.sort((a, b) => a.exp - b.exp);
+      for (const d of done) {
+        if (totalBytes <= 64_000_000) break;
+        if (d.room.commands.delete(d.id)) {
+          totalBytes -= d.n;
+        }
+      }
+      for (const room of [...rooms.values()]) {
+        cleanupRoom(room);
+      }
+    }
+  } catch (e) { /* sweeper kabhi relay na giraye */ }
+}, 60_000);
+if (roomSweeper.unref) roomSweeper.unref();
 // Render/Cloudflare ke peeche asal client IP
 // cf-connecting-ip me aata hai; x-forwarded-for ki
 // aakhri entry Cloudflare edge IP hoti hai — us par
@@ -1397,6 +1461,10 @@ const BRIDGE_MAX_MSGS = 200;
 // nakli tokenon ki bheed use evict nahi karegi.
 const BRIDGE_RECENT_MS = 60 * 60_000;
 function bridgeRoomProtected(room, now) {
+  // §425: khaali kamra (koi message nahi — nakli
+  // token ya adhoori koshish) suraksha nahi payega,
+  // warna nakli kamre asal ki jagah gherte hain.
+  if (room.msgs.length === 0) return false;
   if (now - room.lastTouch < BRIDGE_RECENT_MS) {
     return true;
   }
@@ -1455,11 +1523,11 @@ function bridgeRoom(req, create) {
   return { room: room || null };
 }
 async function handleBridgeSend(req, res) {
-  const found = bridgeRoom(req, true);
-  if (!found.room) {
-    return sendJson(res, found.code,
-      { ok: false, error: found.error });
-  }
+  // §425: rate jaanch kamra banne se PEHLE. Pehle
+  // kamra pehle banta tha — ek IP 256 nakli token
+  // se saare kamre bhar deta tha, 429 wale bhi
+  // ban chuke hote the aur ghante bhar surakshit
+  // rehte the; asal kamra band ho jata tha.
   const ip = clientIp(req);
   const start = Date.now();
   while (bridgeSendTimes.length &&
@@ -1472,6 +1540,11 @@ async function handleBridgeSend(req, res) {
       { ok: false, error: "Thodi der ruko." });
   }
   bridgeSendTimes.push({ t: start, ip });
+  const found = bridgeRoom(req, true);
+  if (!found.room) {
+    return sendJson(res, found.code,
+      { ok: false, error: found.error });
+  }
   let data;
   try {
     data = JSON.parse(await readBody(req, 32_768, false, 10_000));
@@ -1546,9 +1619,20 @@ function handleBridgeInbox(req, res, url) {
     Number(url.searchParams.get("limit")) || 10));
   const since = Math.max(0,
     Number(url.searchParams.get("since")) || 0);
+  // §425: sabse purane pehle. Pehle slice(-limit)
+  // naye 50 deta tha — 50 se zyada bina-padhe hon
+  // toh purane kabhi milte hi nahi the, phir bhi
+  // readUpTo unke paar chala jata tha (chup-chaap
+  // kho jana). Page aage badhane ke liye after_seq
+  // (aakhri mile message ka seq) — ts second me
+  // hai, ek hi second ke message since se kat
+  // jate the. since purane client ke liye waisa hi.
+  const afterSeq = Math.max(0,
+    Number(url.searchParams.get("after_seq")) || 0);
   const msgs = found.room
     ? found.room.msgs.filter(
-        (m) => m.to === to && m.ts > since).slice(-limit)
+        (m) => m.to === to && m.ts > since &&
+          m.seq > afterSeq).slice(0, limit)
     : [];
   if (found.room && msgs.length) {
     // Padha hua nishan: eviction-suraksha sirf
@@ -1822,14 +1906,6 @@ function wsDecode(socket, onData, onClose) {
       total = rest.length;
     }
     while (total >= 2) {
-      const nowMs = Date.now();
-      if (nowMs - frameWindowStart >= 1000) {
-        frameWindowStart = nowMs; frameCount = 0;
-      }
-      if (++frameCount > 2000) {
-        socket.destroy();
-        return onClose && onClose();
-      }
       const head = peek(10);
       const op = head[0] & 0x0f;
       const masked = (head[1] & 0x80) !== 0;
@@ -1844,6 +1920,24 @@ function wsDecode(socket, onData, onClose) {
       if (len > 262_144) return socket.destroy();
       const maskOff = off; if (masked) off += 4;
       if (total < off + len) return;
+      // §425: frame ginati poora frame milne par,
+      // aur pong (op 10) ginati se bahar. Idle
+      // socket ke jama pong pair hote hi ek saath
+      // aate the — 8 ghante idle = 2000+ pong,
+      // frame cap paar, sehatmand SSH socket band
+      // ho jata tha. Pong ka koi jawab nahi banta,
+      // isliye use ginna zaroori nahi; ping/data
+      // ab bhi ginte hain.
+      if (op !== 10) {
+        const nowMs = Date.now();
+        if (nowMs - frameWindowStart >= 1000) {
+          frameWindowStart = nowMs; frameCount = 0;
+        }
+        if (++frameCount > 2000) {
+          socket.destroy();
+          return onClose && onClose();
+        }
+      }
       let payload = takeBytes(off, len);
       if (masked) {
         const m = takeBytes(maskOff, 4);

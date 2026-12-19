@@ -27,7 +27,12 @@ class StickerContentProvider : ContentProvider() {
     private data class Sticker(val file: String, val emojis: List<String>)
     private data class Pack(
         val id: String, val name: String, val publisher: String,
-        val tray: String, val stickers: List<Sticker>
+        val tray: String, val stickers: List<Sticker>,
+        // §425: contents.json wala version hi WhatsApp
+        // ko milega aur cache usi se bandhega — pehle
+        // cursor me "1" pakka tha aur cache sirf aakar
+        // dekhta tha, nayi tasveer purani hi reh jati.
+        val version: String
     )
 
     private var packs: List<Pack> = emptyList()
@@ -47,6 +52,9 @@ class StickerContentProvider : ContentProvider() {
                     name = p.getString("name"),
                     publisher = p.optString("publisher"),
                     tray = p.getString("tray_image_file"),
+                    version = p.optString(
+                        "image_data_version", "1"
+                    ).ifBlank { "1" },
                     stickers = (0 until st.length()).map { j ->
                         val s = st.getJSONObject(j)
                         val em = s.optJSONArray("emojis")
@@ -129,7 +137,7 @@ class StickerContentProvider : ContentProvider() {
             cursor.addRow(
                 arrayOf<Any>(
                     p.id, p.name, p.publisher, p.tray,
-                    "", "", "", "", "", "", "1", 0, 0
+                    "", "", "", "", "", "", p.version, 0, 0
                 )
             )
         }
@@ -166,7 +174,14 @@ class StickerContentProvider : ContentProvider() {
             pack.stickers.any { it.file == fileName }
         if (!allowed) return null
         return try {
-            val dir = File(ctx.cacheDir, "stickers/$packId")
+            // §425: cache version-bandha — version
+            // badle toh purani cache file nahi milegi.
+            val safeVersion = pack.version
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val dir = File(
+                ctx.cacheDir,
+                "stickers/$packId-$safeVersion"
+            )
             dir.mkdirs()
             val out = File(dir, fileName)
             // Cache-hit: sahi aakar ki file pehle se

@@ -683,7 +683,35 @@ object SmartMemoryBackup {
                 "backup zip khaali bani"
             return null
         }
-        if (tmp.length() > MAX_RESTORE_TOTAL_BYTES) {
+        // §425: seema khuli (inflated) kul par hai,
+        // band zip ke aakar par nahi. Text-heavy
+        // backup 512MB se zyada khul kar bhi chhoti
+        // zip ban sakta tha — woh chadh jata, achhi
+        // cloud copy kuchal jati, aur restore use
+        // mana kar deta. Ab khula kul gin kar roko.
+        val inflatedTotal = try {
+            var sum = 0L
+            ZipFile(tmp).use { zf ->
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val size = entries.nextElement().size
+                    if (size < 0L) {
+                        sum = MAX_RESTORE_TOTAL_BYTES + 1
+                        break
+                    }
+                    sum += size
+                    if (sum > MAX_RESTORE_TOTAL_BYTES) {
+                        break
+                    }
+                }
+            }
+            sum
+        } catch (ignored: Throwable) {
+            MAX_RESTORE_TOTAL_BYTES + 1
+        }
+        if (tmp.length() > MAX_RESTORE_TOTAL_BYTES ||
+            inflatedTotal > MAX_RESTORE_TOTAL_BYTES
+        ) {
             // Restore ki kul seema se badi zip
             // kabhi restore hi nahi hogi — use
             // achhe cloud backup par chadhana
@@ -1535,6 +1563,21 @@ object SmartMemoryBackup {
                         }
                         if (!overLimit) {
                             for ((name, bytes) in missing) {
+                                // §425: judne wale hisse
+                                // bhi kul seema me gine
+                                // jayenge — pehle copy
+                                // 512MB tak ja sakti thi
+                                // aur chat/timeline uske
+                                // upar bina ginati jud
+                                // jata tha; zip restore
+                                // hi nahi hoti thi.
+                                copiedTotal += bytes.size
+                                if (copiedTotal >
+                                    MAX_RESTORE_TOTAL_BYTES
+                                ) {
+                                    overLimit = true
+                                    break
+                                }
                                 out.putNextEntry(ZipEntry(name))
                                 out.write(bytes)
                                 out.closeEntry()
@@ -1674,7 +1717,12 @@ object SmartMemoryBackup {
                     context, zipFile, chat.messageCount,
                     incompleteReasons
                         .joinToString("; ")
-                        .ifBlank { null }
+                        .ifBlank { null },
+                    // §425: purani manual build ki
+                    // warning enrich zip ko nahi
+                    // rokegi — is zip ki haalat
+                    // incompleteReasons hi hai.
+                    useBuildWarning = false
                 )
             }
             val driveNote = if (!allowMirrorAndDrive) {
