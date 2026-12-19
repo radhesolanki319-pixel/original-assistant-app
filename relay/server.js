@@ -85,6 +85,21 @@ const MAX_REDELIVER = 12;
 // wahi id dobara bhejte hain; Jenna dedup se cached
 // jawab degi, kaam dobara nahi hoga.
 const REPLY_MS = envMs("REPLY_MS", 60_000, 100, 240_000);
+// Bheji cancel khabar (cancelSent) itni der tak hi
+// kamra bandhegi: Jenna agla poll kare toh khabar
+// pakki, na kare toh 10 minute baad khabar waise
+// bhi bekaar hai (cancelled entry ki TTL bhi
+// 10 minute hai). Pehle cancelSent ki koi expiry
+// nahi thi — Jenna dobara poll na kare toh kamra
+// hamesha ke liye pin, aur nakli chaabiyon se
+// aise 2048 kamre bhar kar asal Jenna ko hamesha
+// ke liye 429 diya ja sakta tha.
+const CANCEL_SENT_MS = envMs(
+  "CANCEL_SENT_MS", 600_000, 100, 600_000);
+function cancelSentFresh(room, now) {
+  return !!(room.cancelSent &&
+    now - (room.cancelSent.at || 0) < CANCEL_SENT_MS);
+}
 // Body trickle: aadhi body latka kar kamre bhare
 // ja sakte the (pending wala kamra evict nahi
 // hota) aur asal Jenna ko 429 milta tha.
@@ -117,17 +132,38 @@ function isReaderCap(e) {
 // samay-kram me rehti hai; seema paar wali koshish
 // ginati me nahi judti, warna lagatar flood khidki
 // ko aage dhakel kar asal istemal band rakhta.
+// Ginati head-index + per-IP counter map se hai:
+// pehle har jaanch (mana wali bhi) poori suchi
+// (6000 tak) scan karti thi aur expiry par shift()
+// har entry par poori suchi sarkata tha — rate
+// seema khud CPU khaane ka raasta ban gayi thi,
+// chhoti maang par 6000 guna kaam. Ab har jaanch
+// O(1) hai, mari entry ek-ek karke ek hi baar
+// nikalti hai.
 function rateAllow(times, ip, perIp, globalCap) {
   const now = Date.now();
-  while (times.length && times[0].t < now - 60_000) {
-    times.shift();
+  if (times._counts === undefined) {
+    times._head = 0;
+    times._counts = new Map();
   }
-  let mine = 0;
-  for (const c of times) if (c.ip === ip) mine++;
-  if (mine >= perIp || times.length >= globalCap) {
+  while (times._head < times.length &&
+      times[times._head].t < now - 60_000) {
+    const old = times[times._head++];
+    const n = (times._counts.get(old.ip) || 1) - 1;
+    if (n <= 0) times._counts.delete(old.ip);
+    else times._counts.set(old.ip, n);
+  }
+  if (times._head >= 1024 &&
+      times._head * 2 >= times.length) {
+    times.splice(0, times._head);
+    times._head = 0;
+  }
+  if ((times._counts.get(ip) || 0) >= perIp ||
+      times.length - times._head >= globalCap) {
     return false;
   }
   times.push({ t: now, ip });
+  times._counts.set(ip, (times._counts.get(ip) || 0) + 1);
   return true;
 }
 
@@ -193,6 +229,7 @@ const doorRoomCreateTimes = []; // {t, ip}
 // Poller wala kamra kabhi nahi hat-ta. Hataye kamre ke
 // intezaar walo ko turant 503, 280s latke nahi rahenge.
 function evictRoom() {
+  const now = Date.now();
   let victim = null;
   for (const room of rooms.values()) {
     // Waiting/queue wala kamra bhi nahi hat-ta: Jenna
@@ -207,7 +244,8 @@ function evictRoom() {
     // kamra hataya toh wahi chaabi retry par kaam
     // dohra hoga. Aisa kamra evict nahi hoga.
     if ((room.commands && room.commands.size > 0) ||
-        room.cancelled.size > 0 || room.cancelSent) {
+        room.cancelled.size > 0 ||
+        cancelSentFresh(room, now)) {
       continue;
     }
     if (!victim || room.lastTouch < victim.lastTouch) {
@@ -236,7 +274,8 @@ function evictRoom() {
       // bhi wahi. Command/cancel record wala kamra
       // bhi nahi hatega.
       if ((room.commands && room.commands.size > 0) ||
-          room.cancelled.size > 0 || room.cancelSent) {
+          room.cancelled.size > 0 ||
+          cancelSentFresh(room, now)) {
         continue;
       }
       let acked = false;
@@ -340,6 +379,12 @@ function roomPeek(auth) {
 function cleanupRoom(room) {
   pruneCancelled(room);
   pruneCommands(room);
+  // Mari cancelSent pin chhodo (sweeper har minute
+  // yahi bulata hai) — warna kamra hamesha pin.
+  if (room.cancelSent &&
+      !cancelSentFresh(room, Date.now())) {
+    room.cancelSent = null;
+  }
   if (!room.poller && room.queue.length === 0 &&
       room.waiting.size === 0 && room.pending === 0 &&
       room.cancelled.size === 0 && !room.cancelSent &&
@@ -522,7 +567,7 @@ function flushCancelled(room) {
   // usse pehle socket band ho toh ids wapas.
   // Client noteCancelled idempotent hai, dohra
   // bhejna surakshit hai.
-  room.cancelSent = { ids, res };
+  room.cancelSent = { ids, res, at: Date.now() };
   res.on("close", () => {
     // §423: res "close" safal jawab ke baad bhi
     // aata hai (writableFinished) — bina jaanch
@@ -952,6 +997,19 @@ async function handleAck(req, res) {
       ok: false, error: "Intezaar khatam ho gaya.",
     });
   }
+  if (!waiter.delivered) {
+    // Maang Jenna ko gayi hi nahi, ack purana/
+    // ajnabi hai (wahi idempotency id par nayi
+    // koshish bhi ho sakti hai). Pehle aisa ack
+    // kataar wali maang hata deta tha — kaam
+    // kabhi chalta hi nahi, caller 280s latak
+    // kar 503 khata tha. Imaandar 410.
+    cleanupRoom(room);
+    return sendJson(res, 410, {
+      ok: false, error: "Intezaar khatam ho gaya.",
+    });
+  }
+  const wasAcked = waiter.acked;
   waiter.acked = true;
   if (waiter.ackTimer) {
     clearTimeout(waiter.ackTimer);
@@ -959,8 +1017,14 @@ async function handleAck(req, res) {
   }
   // Maang kataar me dobara padi ho toh hatao —
   // Jenna ko mil chuki hai, dohra kaam na ho.
-  const i = room.queue.findIndex((q) => q.id === data.id);
-  if (i >= 0) room.queue.splice(i, 1);
+  // Par sirf pehle ack par: dohra ack (retry)
+  // jawab-khoya wali redelivery kataar kaat
+  // deta tha, phir cached jawab kabhi aata hi
+  // nahi tha aur caller 503 khata tha.
+  if (!wasAcked) {
+    const i = room.queue.findIndex((q) => q.id === data.id);
+    if (i >= 0) room.queue.splice(i, 1);
+  }
   sendJson(res, 200, { ok: true });
   cleanupRoom(room);
 }
@@ -1389,6 +1453,57 @@ if (roomSweeper.unref) roomSweeper.unref();
 // per-IP cap shared/rotating bucket ban jata tha
 // (asal pairing 429 kha sakti thi, hamlaawar ko naye
 // bucket milte the). CF header na ho toh socket wala.
+// Per-IP seema ke liye pata bandho: IPv6 me ek hi
+// ghar/connection ko poora /64 milta hai, client
+// har maang par naya pata bana kar saare per-IP
+// cap (rate, poller, reader, tunnel) paar kar
+// deta tha. Ab IPv6 ka /64 hissa hi bucket hai;
+// IPv4-mapped (::ffff:1.2.3.4) asal IPv4 me
+// badal jata hai taaki wahi client dono roop
+// ghuma kar do bucket na le. Asal istemal (ek
+// Jenna/phone) seemaon se kahin neeche hai,
+// /64 sajha hone se use koi farak nahi padta.
+function normalizeIp(raw) {
+  let ip = String(raw || "?").trim().toLowerCase();
+  const zone = ip.indexOf("%");
+  if (zone >= 0) ip = ip.slice(0, zone);
+  if (net.isIPv4(ip)) return ip;
+  if (!net.isIPv6(ip)) return ip;
+  if (ip.startsWith("::ffff:") &&
+      net.isIPv4(ip.slice(7))) {
+    return ip.slice(7);
+  }
+  // "::" kholo, aakhri IPv4 hissa do samooh hai.
+  let head = ip, tail = "";
+  const dc = ip.indexOf("::");
+  if (dc >= 0) {
+    head = ip.slice(0, dc);
+    tail = ip.slice(dc + 2);
+  }
+  const expand = (part) => {
+    if (!part) return [];
+    const out = [];
+    for (const g of part.split(":")) {
+      if (net.isIPv4(g)) {
+        const o = g.split(".").map(Number);
+        out.push(((o[0] << 8) | o[1]).toString(16));
+        out.push(((o[2] << 8) | o[3]).toString(16));
+      } else {
+        out.push(parseInt(g || "0", 16).toString(16));
+      }
+    }
+    return out;
+  };
+  const left = expand(head);
+  const right = dc >= 0 ? expand(tail) : [];
+  const groups = dc >= 0
+    ? [...left,
+       ...Array(Math.max(0, 8 - left.length -
+         right.length)).fill("0"),
+       ...right]
+    : left;
+  return groups.slice(0, 4).join(":") + "::/64";
+}
 function clientIp(req) {
   // §399: cf header bina shart trust karne par direct
   // client use ghuma-ghuma kar saare per-IP cap paar
@@ -1401,9 +1516,9 @@ function clientIp(req) {
     const cf = String(
       req.headers["cf-connecting-ip"] || ""
     ).trim();
-    if (net.isIP(cf)) return cf;
+    if (net.isIP(cf)) return normalizeIp(cf);
   }
-  return String(req.socket.remoteAddress || "?");
+  return normalizeIp(req.socket.remoteAddress || "?");
 }
 function pairCodeHash(code) {
   const norm = String(code || "").toUpperCase()
@@ -1521,16 +1636,9 @@ async function handlePairClaim(req, res) {
   // seema bhi badi hai taaki ek hamlaawar sab band
   // na kar sake.
   const ip = clientIp(req);
-  const start = Date.now();
-  while (claimTimes.length &&
-      claimTimes[0].t < start - 60_000) {
-    claimTimes.shift();
-  }
-  const mine = claimTimes.filter((c) => c.ip === ip).length;
-  if (mine >= 10 || claimTimes.length >= 6000) {
+  if (!rateAllow(claimTimes, ip, 10, 6000)) {
     return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
   }
-  claimTimes.push({ t: start, ip });
   let data;
   try { data = JSON.parse(await readBody(req, 4096, false, 5000)); }
   catch (e) {
@@ -1770,17 +1878,10 @@ async function handleBridgeSend(req, res) {
   // ban chuke hote the aur ghante bhar surakshit
   // rehte the; asal kamra band ho jata tha.
   const ip = clientIp(req);
-  const start = Date.now();
-  while (bridgeSendTimes.length &&
-      bridgeSendTimes[0].t < start - 60_000) {
-    bridgeSendTimes.shift();
-  }
-  if (bridgeSendTimes.filter((c) => c.ip === ip).length >= 60 ||
-      bridgeSendTimes.length >= 6000) {
+  if (!rateAllow(bridgeSendTimes, ip, 60, 6000)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
-  bridgeSendTimes.push({ t: start, ip });
   const found = bridgeRoom(req, true);
   if (!found.room) {
     return sendJson(res, found.code,
@@ -2354,6 +2455,18 @@ server.on("upgrade", (req, socket, head) => {
           sock.destroy(); return;
         }
         sock._idleChunks.push(chunk);
+        // Tukdo ki ginati bhi bandho: byte seema
+        // 64KB hai, par 1-byte tukde 65536 alag
+        // Buffer bankar unka overhead asal data
+        // se kahin zyada yaad khata tha (64 idle
+        // socket par yehi jaal bada ho jata tha;
+        // readBody/wsDecode me yahi sudhaar pehle
+        // se hai, idle raasta chhoota tha). 1024
+        // tukde par ek kar do — kul copy seema-band.
+        if (sock._idleChunks.length >= 1024) {
+          sock._idleChunks = [
+            Buffer.concat(sock._idleChunks)];
+        }
       };
       sock.on("data", onPong);
       sock._pingTimer = setInterval(() => {
@@ -2559,7 +2672,7 @@ server.maxConnections = 512;
 const rawConnByIp = new Map();
 server.on("connection", (socket) => {
   if (process.env.TRUST_CF_IP === "1") return;
-  const ip = String(socket.remoteAddress || "?");
+  const ip = normalizeIp(socket.remoteAddress || "?");
   const n = (rawConnByIp.get(ip) || 0) + 1;
   if (n > 64) { socket.destroy(); return; }
   rawConnByIp.set(ip, n);

@@ -1762,9 +1762,13 @@ class BrowserClickTool : Tool {
     ): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
         val token = prepared.token ?: return PIN_GONE_MSG
+        // Expiry eval timeout (10s) se pehle: kataar me
+        // atka JS timeout par "nahi hua" bolne ke baad
+        // click nahi karega (pehle 12s tha, 10-12s ke
+        // beech side-effect ho sakta tha).
         val js = """
             (function(){
-              if (Date.now() > ${System.currentTimeMillis() + 12_000L})
+              if (Date.now() > ${System.currentTimeMillis() + 9_000L})
                 return ${jsQuote(PIN_GONE_MSG)};
               $JS_PRIVATE_HOST
               $JS_PIN_HELPERS
@@ -2028,9 +2032,11 @@ class BrowserTypeTool : Tool {
             return "Bharne wala text hadd se bada hai (4000 akshar seema)."
         }
         val token = prepared.token ?: return PIN_GONE_MSG
+        // Expiry eval timeout (10s) se pehle — click
+        // wala hi jaal: timeout ke baad submit nahi.
         val js = """
             (function(){
-              if (Date.now() > ${System.currentTimeMillis() + 12_000L})
+              if (Date.now() > ${System.currentTimeMillis() + 9_000L})
                 return ${jsQuote(PIN_GONE_MSG)};
               $JS_PRIVATE_HOST
               $JS_PIN_HELPERS

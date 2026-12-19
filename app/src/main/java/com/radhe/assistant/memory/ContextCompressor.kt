@@ -181,7 +181,13 @@ object ContextCompressor {
                     content = BoundedRead.takeSafe(
                         turn.content, headChars
                     ) + "\n... [beech ka hissa kata gaya] ...\n" +
-                        turn.content.takeLast(tailChars)
+                        // takeLast aadhe akshar (lone
+                        // surrogate) se shuru ho sakta tha —
+                        // sakht server woh kharab text mana
+                        // kar sakta tha. Surakshit kataav hi.
+                        BoundedRead.takeLastSafe(
+                            turn.content, tailChars
+                        )
                 )
             } else {
                 turn

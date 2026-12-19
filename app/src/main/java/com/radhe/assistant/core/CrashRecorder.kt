@@ -290,7 +290,13 @@ object CrashRecorder {
             if (!had) return false
             // Detail andar hi sambhal kar rakho: andar wali
             // copy shown-bhandaar me, na ho toh bahari wali
-            // andar le aao. Bahari copy har haal me saaf.
+            // andar le aao. Asal copy sirf tab mite jab
+            // shown-copy safal ho — pehle likhai fail
+            // (disk full/rename fail) par bhi dono asal
+            // copy mit jati thi aur detail hamesha ke
+            // liye gayi, shown me purani report nayi
+            // crash ki lag sakti thi.
+            var copied = false
             try {
                 val shown = File(context.filesDir, SHOWN_FILE_NAME)
                 when {
@@ -303,14 +309,14 @@ object CrashRecorder {
                         // shown-bhandaar me waisi ki waisi
                         // aa jati thi (asal report 8k ki
                         // hi hoti hai).
-                        AtomicWrite.text(
+                        copied = AtomicWrite.text(
                             shown,
                             BoundedRead.fileText(file, 262_144)
                         )
-                        file.delete()
+                        if (copied) file.delete()
                     }
                     external?.exists() == true -> {
-                        AtomicWrite.text(
+                        copied = AtomicWrite.text(
                             shown,
                             BoundedRead.fileText(
                                 external, 262_144
@@ -319,14 +325,14 @@ object CrashRecorder {
                     }
                 }
             } catch (ignored: Throwable) {
-                try {
-                    file.delete()
-                } catch (ignored2: Throwable) {
-                }
+                // Copy beech me giri — asal file wahi
+                // rahegi, agli baar phir koshish hogi.
             }
-            try {
-                external?.delete()
-            } catch (ignored: Throwable) {
+            if (copied) {
+                try {
+                    external?.delete()
+                } catch (ignored: Throwable) {
+                }
             }
             true
         } catch (ignored: Throwable) {

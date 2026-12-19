@@ -270,19 +270,31 @@ class SessionStore(context: Context) {
      */
     suspend fun clearCurrentChat(): Boolean = quietly {
         WRITE_LOCK.withLock {
-            val id = currentSessionIdLocked()
-                ?: return@withLock false
-            dao.deleteMessages(id)
-            // Message mit chuke hain — touch fail ho
-            // jaye toh bhi saaf hona sach hai, false
-            // bolna UI/DB ko alag kar deta tha.
-            try {
-                dao.touchSession(id, System.currentTimeMillis())
-            } catch (error: CancellationException) {
-                throw error
-            } catch (ignored: Throwable) {
+            // Taala milne ke baad kataav nahi: message
+            // mitne ke baad touch par cancellation
+            // aaye toh caller ko fail milta tha jabki
+            // chat saaf ho chuki hoti thi (saveMessage
+            // wala hi jaal). Taale ka intezaar
+            // cancellable hi rehta hai.
+            withContext(NonCancellable) {
+                val id = currentSessionIdLocked()
+                if (id == null) {
+                    false
+                } else {
+                    dao.deleteMessages(id)
+                    // Message mit chuke hain — touch
+                    // fail ho jaye toh bhi saaf hona
+                    // sach hai, false bolna UI/DB ko
+                    // alag kar deta tha.
+                    try {
+                        dao.touchSession(
+                            id, System.currentTimeMillis()
+                        )
+                    } catch (ignored: Throwable) {
+                    }
+                    true
+                }
             }
-            true
         }
     } ?: false
 
@@ -358,6 +370,13 @@ class SessionStore(context: Context) {
         // jata tha, bulbula kabhi banta hi nahi tha.
         return quietly {
             WRITE_LOCK.withLock {
+            // Taala milne ke baad kataav nahi: insert
+            // ke baad touch par cancellation aaye toh
+            // exception upar jata tha aur bulane wala
+            // aadha jawab dobara save karke dohra
+            // bulbula bana deta tha. Taale ka intezaar
+            // cancellable hi rehta hai.
+            withContext(NonCancellable) {
             // Chat beech me mit gayi ho (peeche ka turn chal
             // raha tha) toh anath message nahi bachega —
             // jaanch+insert aur mitana ek hi taale me
@@ -376,13 +395,12 @@ class SessionStore(context: Context) {
                     dao.touchSession(
                         sessionId, System.currentTimeMillis()
                     )
-                } catch (error: CancellationException) {
-                    throw error
                 } catch (ignored: Throwable) {
                 }
                 true
             } else {
                 false
+            }
             }
             }
         } ?: false

@@ -123,9 +123,16 @@ object NewsStore {
                             target = obj.optString("target")
                                 .takeIf { it in TARGETS }
                                 ?: "main",
-                            url = BoundedRead.takeSafe(
-                                obj.optString("url"), 600
-                            )
+                            // 600 se lamba pata kaato mat:
+                            // kata hua pata dusra (toota)
+                            // URL ban jata tha — khaali
+                            // chhodo, kata kabhi save nahi.
+                            url = obj.optString("url")
+                                .takeIf { it.length <= 600 }
+                                ?.let {
+                                    BoundedRead.takeSafe(it, 600)
+                                }
+                                .orEmpty()
                                 .takeIf {
                                     // Load par DNS nahi:
                                     // isPublicHttpUrl har
@@ -255,7 +262,13 @@ object NewsStore {
         // Asal DNS jaanch tap par hoti hai
         // (openNewsUrl); yaha sirf dikhai dene wala
         // local pata roko.
+        // 600 se lamba pata (signed link aam hai)
+        // kaat kar jaanchne se kata roop sahi URL
+        // lagta tha aur wahi toota pata save ho
+        // jata tha. Lamba ho toh pata khaali —
+        // kata hua kabhi nahi.
         val cleanUrl = url?.trim()
+            ?.takeIf { it.length <= 600 }
             ?.let { BoundedRead.takeSafe(it, 600) }
             ?.takeIf {
                 val uri = UrlGuard.parseHttp(it)

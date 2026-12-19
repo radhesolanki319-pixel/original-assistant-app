@@ -22415,3 +22415,73 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §431 Do-agent audit jaal 10 (2026-12-20 raat, 01:33 run)
+
+Relay (5) + Android (5) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **cancelSent hamesha pin:** cancel khabar ke
+  baad kamra kabhi evict nahi hota tha; nakli
+  chaabiyon se 2048 kamre bhar kar asal Jenna
+  ko hamesha 429 mil sakta tha. Ab 10 minute
+  TTL, baaki pin jaisa.
+- **Rate ginati CPU DoS:** har jaanch poori
+  suchi (6000 tak) scan + shift karti thi.
+  Ab head-index + per-IP counter, O(1);
+  claim/bridge-send bhi wahi raasta.
+- **IPv6 /64 rotation:** har maang naya pata
+  bana kar per-IP cap paar ho jate the. Ab
+  /64 hi bucket, IPv4-mapped asal IPv4 me.
+- **Ack jaal:** stale ack kataar wali maang
+  hata deta tha (kaam kabhi nahi, caller 503);
+  dohra ack redelivery kataar kaat deta tha
+  (jawab khoya). Ab stale par 410, kataar sirf
+  pehle ack par, dohra ack idempotent 200.
+- **Idle tukde:** 1-byte tukde 65536 Buffer
+  bankar yaad khate the. Ab 1024 par jod.
+
+Android:
+- **Dohra bulbula:** saveMessage me insert ke
+  baad touch par cancellation aaye toh aadha
+  jawab dobara save hota tha; clearCurrentChat
+  me bhi fail jabki chat saaf. Ab taala milne
+  ke baad NonCancellable (intezaar cancellable).
+- **Crash detail khoya:** shown-copy likhai
+  fail par bhi asal copy mit jati thi, purani
+  report nayi lag sakti thi. Ab copy safal ho
+  tabhi asal mite, fail par agli baar koshish.
+- **Kata URL save:** 600 se lamba (signed) pata
+  kat kar toota roop save ho jata tha. Ab
+  lamba pata khaali, kata kabhi nahi (add+load).
+- **Browser timeout ke baad click:** JS expiry
+  12s, eval timeout 10s — "nahi hua" ke baad
+  click/submit ho sakta tha. Ab expiry 9s.
+- **Aadha akshar:** context tail takeLast se
+  lone surrogate se shuru ho sakta tha. Ab
+  takeLastSafe.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 0 error, 1478 class. Relay node
+--check saaf; smoke purane code par 12/19,
+fix ke baad 19/19 (cancelSent, IPv6, stale/
+dohra ack, rate seema, idle frame). git diff
+--check saaf. Local commit sirf is kaam ki
+fileon ka, push/APK nahi — §381–§431 agle
+ek-saath build me jayenge.
+Bache jaal: SettingsStore login-route model
+snapshot, ScreenControl duplicate Play button,
+FeedEngine purana label item, update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale
+(LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.
