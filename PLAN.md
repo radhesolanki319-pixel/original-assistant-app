@@ -21288,3 +21288,59 @@ gaane ka naam proof (screen seva chalu karke
 ya agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §413 Aux max_tokens + libraryAudio slot + bridge/cloud idempotency (2026-12-19 dopahar)
+
+Do-agent audit ke §412 bache jaal band (design/boli/
+persona achhuta):
+
+- **Background max_tokens:** saar/naam/review wali
+  aux call par ab 8192 output-token seema har
+  raaste par (OpenAI max_completion_tokens/max_tokens
+  host pehchan se, Gemini generationConfig, ChatGPT
+  max_output_tokens, Anthropic min(8192/4096, cap)).
+  Asal chat/subagent/MoA/plan par cap nahi — default
+  null, bartav waisa hi. Cap par 400/422 aur ek
+  akshar bhi na aaya ho toh ek baar bina cap wahi
+  koshish (compatible server jaal); generation shuru
+  ho chuki ho toh retry nahi (dohra kharcha).
+- **libraryAudio slot:** atki storage par awaaz
+  hamesha ke liye mari rehti thi — 35s se purana
+  slot nayi generation se chura liya jata hai,
+  purana thread na naye ka slot kholega na purana
+  bada data naye ke upar dega.
+- **bridge_send:** poora UUID id (52 akshar);
+  bhejne ke baad atki galti/5xx par "nahi hua" ki
+  jagah outcome-unknown + id — naye id se dobara
+  bhejna mana, pehle bridge_check. bridge_check
+  outbox 404 par inbox bhi dekhta hai (kaam pahucha,
+  natija baki). 4xx pakka mana waisa hi.
+- **cloud_run:** timeout_sec 45 (client 60s race
+  khatam); bhejne ke baad galti par "command chal
+  gaya ho sakta hai, bina jaanche dobara mat
+  chalao". Worker-side Idempotency-Key abhi baki
+  (worker repo bahar hai) — client jaal nuksaan-kam.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1454 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§413 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle.
+Bache jaal: Drive resumable upload (>5MB zip phone
+test pehle), cloud worker Idempotency-Key (worker
+repo), cloud_run worker authentication (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user faisla),
+cf-connecting-ip live jaanch (push ke baad),
+widget Settings-task phone jaanch, ambiguous-POST
+dohra kharcha (user faisla).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

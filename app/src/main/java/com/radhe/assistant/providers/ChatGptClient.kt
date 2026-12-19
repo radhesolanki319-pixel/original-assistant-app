@@ -110,6 +110,7 @@ class ChatGptClient(
         tools: List<ToolSpec>,
         signal: GenerationSignal?,
         storedLoginHash: (() -> String)?,
+        maxOutputTokens: Int?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         val cleanModel = cleanModelName(model)
@@ -137,7 +138,8 @@ class ChatGptClient(
             cleanNames[tool.name] = clean
         }
         val body = buildRequestBody(
-            cleanModel, messages, tools, toolNames, cleanNames
+            cleanModel, messages, tools, toolNames,
+            cleanNames, maxOutputTokens
         )
         // Stream par 401 aaye (access token beech me mar
         // gaya ho) toh forceRefresh karke EK baar phir
@@ -1248,7 +1250,8 @@ class ChatGptClient(
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
         toolNames: Map<String, String>,
-        cleanNames: Map<String, String>
+        cleanNames: Map<String, String>,
+        maxOutputTokens: Int?
     ): String {
         val systemText = messages
             .filter { it.role == "system" }
@@ -1256,6 +1259,10 @@ class ChatGptClient(
         val root = buildJsonObject {
             put("model", model)
             put("stream", true)
+            if (maxOutputTokens != null) {
+                // Seema sirf aux call deti hai (§413a).
+                put("max_output_tokens", maxOutputTokens)
+            }
             // Stateless: poori history har baar yahi se
             // jati hai, server par kuch rakha nahi jata.
             put("store", false)

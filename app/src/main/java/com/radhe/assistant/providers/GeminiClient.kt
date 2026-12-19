@@ -85,6 +85,7 @@ class GeminiClient(
         tools: List<ToolSpec>,
         signal: GenerationSignal?,
         storedLoginHash: (() -> String)?,
+        maxOutputTokens: Int?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         // Poora endpoint chipkaya ho toh dohra raasta
@@ -125,11 +126,14 @@ class GeminiClient(
             // Google ke Code Assist pate par jayega.
             loginStream(
                 cleanModel, apiKey, messages, tools,
-                signal, storedLoginHash, onDelta
+                signal, storedLoginHash, maxOutputTokens,
+                onDelta
             )
         } else {
         val url = "$base/models/$cleanModel:streamGenerateContent?alt=sse"
-        val body = buildRequestBody(messages, tools)
+        val body = buildRequestBody(
+            messages, tools, maxOutputTokens
+        )
         val request = try {
             Request.Builder()
             .url(url)
@@ -169,6 +173,7 @@ class GeminiClient(
         tools: List<ToolSpec>,
         signal: GenerationSignal?,
         storedLoginHash: (() -> String)?,
+        maxOutputTokens: Int?,
         onDelta: (String) -> Unit
     ): ChatResult {
         // Stream par 401 aaye (access token beech me mar
@@ -219,7 +224,10 @@ class GeminiClient(
                 failedProject = project
                 val innerBody = try {
                     json.parseToJsonElement(
-                        buildRequestBody(messages, tools)
+                        buildRequestBody(
+                            messages, tools,
+                            maxOutputTokens
+                        )
                     )
                 } catch (ignored: Throwable) {
                     throw ModelCallException(
@@ -1095,7 +1103,8 @@ class GeminiClient(
 
     private fun buildRequestBody(
         messages: List<ChatMessage>,
-        tools: List<ToolSpec>
+        tools: List<ToolSpec>,
+        maxOutputTokens: Int?
     ): String {
         val systemText = messages
             .filter { it.role == "system" }
@@ -1243,6 +1252,17 @@ class GeminiClient(
                             }
                         }
                     }
+                }
+            }
+            if (maxOutputTokens != null) {
+                // Seema sirf aux call deti hai (§413a);
+                // key/login dono raaste yahi body
+                // banate hain, dono par lagti hai.
+                putJsonObject("generationConfig") {
+                    put(
+                        "maxOutputTokens",
+                        maxOutputTokens
+                    )
                 }
             }
             if (tools.isNotEmpty()) {

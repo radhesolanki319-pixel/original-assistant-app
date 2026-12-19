@@ -72,6 +72,7 @@ class AnthropicClient : ModelClient {
         tools: List<ToolSpec>,
         signal: GenerationSignal?,
         storedLoginHash: (() -> String)?,
+        maxOutputTokens: Int?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         // Turn ka khata har ant par band hoga — safal,
@@ -85,7 +86,8 @@ class AnthropicClient : ModelClient {
         try {
             streamChatInner(
                 baseUrl, apiKey, model, messages,
-                tools, ledger, signal, onDelta
+                tools, ledger, signal, maxOutputTokens,
+                onDelta
             )
         } finally {
             ledger.recordOnce()
@@ -100,6 +102,7 @@ class AnthropicClient : ModelClient {
         tools: List<ToolSpec>,
         ledger: UsageLedger,
         signal: GenerationSignal?,
+        maxOutputTokens: Int?,
         onDelta: (String) -> Unit
     ): ChatResult {
         // Poora endpoint chipkaya ho toh dohra raasta
@@ -150,7 +153,7 @@ class AnthropicClient : ModelClient {
             currentCoroutineContext().ensureActive()
             val body = buildRequestBody(
                 cleanModelName(model), messages, tools,
-                continuationContents
+                continuationContents, maxOutputTokens
             )
             val segment = try {
                 executeOnce(
@@ -1512,22 +1515,31 @@ class AnthropicClient : ModelClient {
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
         continuationContents: List<JsonArray> =
-            emptyList()
+            emptyList(),
+        maxOutputTokens: Int? = null
     ): String {
         val systemText = messages
             .filter { it.role == "system" }
             .joinToString("\n\n") { it.content }
+        // Purane claude-3-* modelon ki output seema
+        // 4096 hai — 8192 maangte hi har turn 400.
+        val modelMaxTokens =
+            if (model.lowercase().startsWith("claude-3")) {
+                4096
+            } else {
+                MAX_TOKENS
+            }
         val root = buildJsonObject {
             put("model", model)
-            // Purane claude-3-* modelon ki output seema
-            // 4096 hai — 8192 maangte hi har turn 400.
+            // Aux seema (§413a) model ki seema se
+            // chhoti ho toh wahi, badi ho toh model
+            // ki apni seema hi rahegi.
             put(
                 "max_tokens",
-                if (model.lowercase().startsWith("claude-3")) {
-                    4096
-                } else {
-                    MAX_TOKENS
-                }
+                minOf(
+                    modelMaxTokens,
+                    maxOutputTokens ?: modelMaxTokens
+                )
             )
             put("stream", true)
             if (systemText.isNotBlank()) {

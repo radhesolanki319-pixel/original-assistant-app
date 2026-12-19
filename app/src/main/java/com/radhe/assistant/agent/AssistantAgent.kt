@@ -310,6 +310,9 @@ internal suspend fun streamWithRouteDeadlines(
     tools: List<ToolSpec> = emptyList(),
     fallbackModel: String? = null,
     retryRateLimit: Boolean? = null,
+    // Jawab ki seema (token); null = seema nahi,
+    // purana bartav. Sirf aux call deti hai (§413a).
+    maxOutputTokens: Int? = null,
     totalTimeoutMs: Long,
     clientForRoute:
         (com.radhe.assistant.core.ProviderSnapshot) ->
@@ -441,7 +444,8 @@ internal suspend fun streamWithRouteDeadlines(
                         // budget nahi khayegi.
                         retryTransient =
                             !hasLaterRoute(attempt.routeIndex),
-                        signal = signal
+                        signal = signal,
+                        maxOutputTokens = maxOutputTokens
                     ) { piece ->
                         forwarded.set(true)
                         lastProgressNs.set(System.nanoTime())
@@ -2873,6 +2877,10 @@ class AssistantAgent(
                 ),
                 emptyList(),
                 fallbackModel = snap.model,
+                // Saar/naam/review ko 8192 token se
+                // zyada kabhi nahi chahiye (§413a);
+                // asal chat par koi seema nahi hai.
+                maxOutputTokens = 8192,
                 totalTimeoutMs = timeoutMs,
                 clientForRoute = { clientFor(it) }
             ) { piece ->

@@ -1297,6 +1297,11 @@ interface ModelClient {
         // jawab me wapas nahi jayega. Null = jaanch
         // nahi (key wale raaste / taaza login).
         storedLoginHash: (() -> String)? = null,
+        // Jawab ki adhiktam lambai (token); null =
+        // seema bhejni hi nahi, purana bartav. Sirf
+        // peeche wali chhoti (aux) call seema deti
+        // hai, asal chat kabhi nahi (§413a).
+        maxOutputTokens: Int? = null,
         onDelta: (String) -> Unit
     ): ChatResult
 }

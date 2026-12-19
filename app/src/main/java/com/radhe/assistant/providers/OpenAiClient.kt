@@ -171,6 +171,7 @@ class OpenAiClient : ModelClient {
         tools: List<ToolSpec>,
         signal: GenerationSignal?,
         storedLoginHash: (() -> String)?,
+        maxOutputTokens: Int?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         // Poora endpoint chipkaya ho toh dohra raasta
@@ -186,9 +187,10 @@ class OpenAiClient : ModelClient {
         val key = apiKey.trim()
         val body = buildRequestBody(
             cleanModelName(model), messages, tools,
-            // Streaming usage sirf asal OpenAI par
-            // maango (buildRequestBody dekho).
-            includeUsage = isRealOpenAiHost(baseUrl)
+            // Asal OpenAI pehchan ek hi jagah se
+            // (buildRequestBody dekho).
+            realOpenAiHost = isRealOpenAiHost(baseUrl),
+            maxOutputTokens = maxOutputTokens
         )
         val request = try {
             val builder = Request.Builder()
@@ -1239,12 +1241,26 @@ class OpenAiClient : ModelClient {
         model: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
-        includeUsage: Boolean
+        realOpenAiHost: Boolean,
+        maxOutputTokens: Int?
     ): String {
         val root = buildJsonObject {
             put("model", model)
             put("stream", true)
-            if (includeUsage) {
+            if (maxOutputTokens != null) {
+                // Seema sirf aux call deti hai (§413a):
+                // asal OpenAI naya naam maangta hai,
+                // baaki compatible server purana.
+                put(
+                    if (realOpenAiHost) {
+                        "max_completion_tokens"
+                    } else {
+                        "max_tokens"
+                    },
+                    maxOutputTokens
+                )
+            }
+            if (realOpenAiHost) {
                 // Asal OpenAI streaming me usage tabhi
                 // bhejta hai jab yeh maango — bina iske
                 // token hisaab hamesha khaali rehta tha.

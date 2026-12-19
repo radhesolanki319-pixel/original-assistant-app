@@ -187,12 +187,22 @@ class JennaTools(context: Context) {
                         "Settings me bridge token aur secret dalo, " +
                         "phir Muse ko kaam bhej sakungi."
                 }
+                // Id aur bhejne ki koshish catch me bhi
+                // chahiye: jawab gum ho jaye toh natija
+                // anjaana hai, "nahi hua" jhooth hoga.
+                var bridgeId: String? = null
+                var sendAttempted = false
                 try {
                     val stamp = SimpleDateFormat(
                         "yyyyMMdd-HHmmss", Locale.US
                     ).format(Date())
+                    // Poora UUID: take(6) par takraav se
+                    // dusre kaam ki file par likh sakta
+                    // tha. Kul 52 akshar, seema 64 ke
+                    // andar, bridge_check regex se mel.
                     val id = stamp + "-" +
-                        UUID.randomUUID().toString().take(6)
+                        UUID.randomUUID().toString()
+                    bridgeId = id
                     val ts = System.currentTimeMillis() / 1000
                     val payload = buildJsonObject {
                         if (text.isNotBlank()) put("text", text)
@@ -239,28 +249,50 @@ class JennaTools(context: Context) {
                             )
                         )
                         .build()
+                    sendAttempted = true
                     executeCancellable(http.newCall(request)) { response ->
-                        if (response.isSuccessful) {
-                            "Bhej diya. Bridge id: $id — natija " +
-                                "bridge_check se isi id par milega."
-                        } else {
-                            "Bridge par bhejna nahi hua (HTTP " +
-                                response.code + "). Token/repo " +
-                                "Settings me jaancho."
+                        when {
+                            response.isSuccessful ->
+                                "Bhej diya. Bridge id: $id — natija " +
+                                    "bridge_check se isi id par milega."
+                            // 5xx par file ban bhi sakti hai —
+                            // natija anjaana, naya id mat banao.
+                            response.code >= 500 ->
+                                "Bridge bhejne ka natija pakka " +
+                                    "nahi hai (HTTP " +
+                                    response.code + ") — kaam " +
+                                    "pahucha ho sakta hai. Bridge " +
+                                    "id: $id — naye id se dobara " +
+                                    "mat bhejo, pehle bridge_check " +
+                                    "se isi id ko jaancho."
+                            // 4xx pakka mana hai.
+                            else ->
+                                "Bridge par bhejna nahi hua (HTTP " +
+                                    response.code + "). Token/repo " +
+                                    "Settings me jaancho."
                         }
                     }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
                     currentCoroutineContext().ensureActive()
-                    "Bridge par bhejna nahi hua: " +
-                        PromptFence.strip(
-                            BoundedRead.takeSafe(
-                                CrashRecorder.cleanMessage(
-                                    error.message
-                                ).ifBlank { "anjaan galti" }, 300
-                            )
+                    val detail = PromptFence.strip(
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(
+                                error.message
+                            ).ifBlank { "anjaan galti" }, 300
                         )
+                    )
+                    if (sendAttempted && bridgeId != null) {
+                        // Jawab gum: pahucha ho sakta hai.
+                        "Bridge bhejne ka natija pakka nahi " +
+                            "hai ($detail) — kaam pahucha ho " +
+                            "sakta hai. Bridge id: $bridgeId — " +
+                            "naye id se dobara mat bhejo, pehle " +
+                            "bridge_check se isi id ko jaancho."
+                    } else {
+                        "Bridge par bhejna nahi hua: $detail"
+                    }
                 }
             }
     }
@@ -310,9 +342,60 @@ class JennaTools(context: Context) {
                         .build()
                     executeCancellable(http.newCall(request)) { response ->
                         when {
-                            response.code == 404 ->
-                                "Natija abhi nahi aaya — thodi der " +
-                                    "baad phir dekho."
+                            response.code == 404 -> {
+                                // Outbox khaali hai — inbox me
+                                // kaam hai kya? Bhejne ka jawab
+                                // gum hua ho toh yahi pakka
+                                // karega ki kaam pahucha tha.
+                                val inboxRequest = Request.Builder()
+                                    .url(
+                                        "https://api.github.com/repos/" +
+                                            repo + "/contents/inbox/" +
+                                            id + ".json"
+                                    )
+                                    .header(
+                                        "Authorization",
+                                        "Bearer $token"
+                                    )
+                                    .header(
+                                        "Accept",
+                                        "application/vnd.github+json"
+                                    )
+                                    .get()
+                                    .build()
+                                try {
+                                    executeCancellable(
+                                        http.newCall(inboxRequest)
+                                    ) { inbox ->
+                                        when {
+                                            inbox.isSuccessful ->
+                                                "Kaam pahucha hai, " +
+                                                    "natija baki hai — " +
+                                                    "thodi der baad phir " +
+                                                    "bridge_check karo."
+                                            inbox.code == 404 ->
+                                                "Natija abhi nahi " +
+                                                    "aaya — thodi der " +
+                                                    "baad phir dekho."
+                                            else ->
+                                                "Natija abhi nahi " +
+                                                    "aaya, aur inbox " +
+                                                    "jaanch bhi nahi hui " +
+                                                    "(HTTP " + inbox.code +
+                                                    ") — thodi der baad " +
+                                                    "phir dekho."
+                                        }
+                                    }
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (ignored: Throwable) {
+                                    currentCoroutineContext()
+                                        .ensureActive()
+                                    "Natija abhi nahi aaya, aur " +
+                                        "inbox jaanch bhi nahi hui — " +
+                                        "thodi der baad phir dekho."
+                                }
+                            }
                             !response.isSuccessful ->
                                 "Natija padhna nahi hua (HTTP " +
                                     response.code + ")."
@@ -556,10 +639,15 @@ class JennaTools(context: Context) {
                         "pata dalo (ghar ke local pate par " +
                         "http chal sakta hai)."
                 }
+                var sendAttempted = false
                 try {
                     val body = buildJsonObject {
                         put("command", command)
-                        put("timeout_sec", 60)
+                        // 45, 60 nahi: client readTimeout bhi
+                        // 60s hai — barabar rakhne par natija
+                        // aate-aate call kat sakti thi aur
+                        // chala hua command anjaana rehta.
+                        put("timeout_sec", 45)
                     }.toString()
                     val request = Request.Builder()
                         .url(base + "/api/terminal")
@@ -569,6 +657,7 @@ class JennaTools(context: Context) {
                             )
                         )
                         .build()
+                    sendAttempted = true
                     executeCancellable(http.newCall(request)) { response ->
                         val raw = BoundedRead.text(response.body, 2_000_000)
                         if (!response.isSuccessful) {
@@ -584,14 +673,23 @@ class JennaTools(context: Context) {
                     throw error
                 } catch (error: Throwable) {
                     currentCoroutineContext().ensureActive()
-                    "Cloud worker tak baat nahi hui: " +
-                        PromptFence.strip(
-                            BoundedRead.takeSafe(
-                                CrashRecorder.cleanMessage(
-                                    error.message
-                                ).ifBlank { "anjaan galti" }, 300
-                            )
+                    val detail = PromptFence.strip(
+                        BoundedRead.takeSafe(
+                            CrashRecorder.cleanMessage(
+                                error.message
+                            ).ifBlank { "anjaan galti" }, 300
                         )
+                    )
+                    if (sendAttempted) {
+                        // Jawab gum: command chal gaya ho
+                        // sakta hai — "baat nahi hui" jhooth.
+                        "Cloud command ka natija pakka nahi " +
+                            "hai ($detail) — command chal gaya " +
+                            "ho sakta hai, bina jaanche dobara " +
+                            "mat chalao."
+                    } else {
+                        "Cloud worker tak baat nahi hui: $detail"
+                    }
                 }
             }
 

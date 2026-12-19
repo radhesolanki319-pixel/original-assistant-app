@@ -81,6 +81,9 @@ suspend fun streamWithKeyPool(
     // (streamWithRouteDeadlines dekho): kataar ke
     // andar har koshish wahi nishan bharti hai.
     signal: GenerationSignal? = null,
+    // Jawab ki seema (token); null = seema nahi,
+    // purana bartav. Sirf aux call deti hai (§413a).
+    maxOutputTokens: Int? = null,
     onDelta: (String) -> Unit = {}
 ): ChatResult {
     // Adrishya shuruaat (mood tag/soch) gate me rukti
@@ -130,7 +133,8 @@ suspend fun streamWithKeyPool(
                     ?: (index == routes.lastIndex),
                 retryTransient = retryTransient ||
                     index == routes.lastIndex,
-                signal = signal
+                signal = signal,
+                maxOutputTokens = maxOutputTokens
             )
             // Khaali jawab safal nahi — dusra dimag
             // khada ho toh wahi aazmayega; aakhri par
@@ -185,7 +189,8 @@ private suspend fun streamWithKeyPoolRoute(
     gate: VisibleDeltaGate,
     retryRateLimit: Boolean = true,
     retryTransient: Boolean = true,
-    signal: GenerationSignal? = null
+    signal: GenerationSignal? = null,
+    maxOutputTokens: Int? = null
 ): ChatResult {
     try {
         return streamWithKeyPoolOnce(
@@ -194,7 +199,8 @@ private suspend fun streamWithKeyPoolRoute(
             gate = gate,
             retryRateLimit = retryRateLimit,
             retryTransient = retryTransient,
-            signal = signal
+            signal = signal,
+            maxOutputTokens = maxOutputTokens
         )
     } catch (error: CancellationException) {
         throw error
@@ -217,7 +223,8 @@ private suspend fun streamWithKeyPoolRoute(
             gate = gate,
             retryRateLimit = retryRateLimit,
             retryTransient = retryTransient,
-            signal = signal
+            signal = signal,
+            maxOutputTokens = maxOutputTokens
         )
     }
 }
@@ -233,7 +240,8 @@ private suspend fun streamWithKeyPoolOnce(
     gate: VisibleDeltaGate,
     retryRateLimit: Boolean = true,
     retryTransient: Boolean = true,
-    signal: GenerationSignal? = null
+    signal: GenerationSignal? = null,
+    maxOutputTokens: Int? = null
 ): ChatResult {
     // keyPoolOf hi kataar hai: bina key wala local
     // provider (asal chat waha chalti hai) peeche wali
@@ -243,6 +251,12 @@ private suspend fun streamWithKeyPoolOnce(
     // the. Aas-paas ki khaali jagah wali key bhi saaf
     // roop me jayegi, dohre bhi nahi ghumenge.
     val keys = keyPoolOf(snap)
+    // Seema (§413a) server mana kare toh ek baar
+    // bina seema wahi koshish (neeche jaal); uske
+    // baad is model/raaste par seema phir nahi
+    // jayegi — backup chaabi par bhi wahi mana
+    // milega, bekaar call bachegi.
+    var effectiveMaxOutputTokens = maxOutputTokens
     var lastError: ModelCallException? = null
     for ((keyIndex, key) in keys.withIndex()) {
         var attempt = 0
@@ -253,12 +267,55 @@ private suspend fun streamWithKeyPoolOnce(
             // is koshish ke jawab ko nigal leta tha.
             gate.resetHeld()
             try {
-                return client.streamChat(
-                    snap.url, key, model, messages, tools,
-                    signal = signal,
-                    storedLoginHash = snap.storedLoginHash
-                ) { piece -> gate.accept(piece) }
-                    .clearToolsOnSafetyStop()
+                val result = try {
+                    client.streamChat(
+                        snap.url, key, model, messages,
+                        tools,
+                        signal = signal,
+                        storedLoginHash =
+                            snap.storedLoginHash,
+                        maxOutputTokens =
+                            effectiveMaxOutputTokens
+                    ) { piece -> gate.accept(piece) }
+                } catch (error: ModelCallException) {
+                    // Compat jaal (§413a): seema wala
+                    // khana server na maane (400/422)
+                    // aur jawab ka text abhi gaya na ho
+                    // toh bina seema ek koshish. Kaam
+                    // shuru ho chuka ho toh dobara nahi
+                    // (dohra kharcha); rukna (cancel)
+                    // yaha phansta hi nahi, seedha
+                    // aage jata hai.
+                    val lower =
+                        (error.message ?: "").lowercase()
+                    val primary = primaryHttpCode(lower)
+                    val capRefused = primary == 400 ||
+                        primary == 422 ||
+                        (primary == null &&
+                            (hasErrorTag(lower, "400") ||
+                                hasErrorTag(lower, "422")))
+                    if (effectiveMaxOutputTokens == null ||
+                        gate.forwarded ||
+                        error.generationStarted ||
+                        !capRefused
+                    ) {
+                        throw error
+                    }
+                    effectiveMaxOutputTokens = null
+                    // Roka adrishya hissa saaf, warna
+                    // woh bina-seema jawab ko nigal
+                    // lega.
+                    gate.resetHeld()
+                    client.streamChat(
+                        snap.url, key, model, messages,
+                        tools,
+                        signal = signal,
+                        storedLoginHash =
+                            snap.storedLoginHash,
+                        maxOutputTokens = null
+                    ) { piece -> gate.accept(piece) }
+                }
+                return result.clearToolsOnSafetyStop()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ModelCallException) {

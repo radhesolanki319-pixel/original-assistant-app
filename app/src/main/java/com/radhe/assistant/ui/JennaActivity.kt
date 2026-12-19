@@ -393,9 +393,15 @@ class JennaActivity : Activity() {
     // baar bulane par kai thread 12 MB file padhkar
     // base64 banate the. Activity par hai, Bridge
     // par nahi — renderer mare toh naya Bridge bhi
-    // wahi slot dekhega.
-    private val libraryAudioInFlight =
-        java.util.concurrent.atomic.AtomicBoolean(false)
+    // wahi slot dekhega. Slot me [generation,
+    // shuruaat elapsedRealtime] hai: storage atak
+    // jaye toh purana slot hamesha ke liye awaaz
+    // band nahi karega — 35s se purana slot nayi
+    // maang nayi generation se chura sakti hai
+    // (page wala guard 30s par chhod deta hai).
+    private val libraryAudioSlot =
+        java.util.concurrent.atomic.AtomicReference<LongArray?>(null)
+    private val libraryAudioGeneration = AtomicLong(0)
     // Apne turn ke DB bulbule jo screen par pehle se paint
     // hain. Nishan (lastPaintedMessageId) akela inhe
     // peeche wale bulbulo se alag nahi kar sakta — beech
@@ -4843,11 +4849,29 @@ class JennaActivity : Activity() {
             }
             // Ek slot: pehli awaaz padhi ja rahi ho
             // toh dusri maang turant mana — thread
-            // ka dher nahi banega.
-            if (!libraryAudioInFlight
-                    .compareAndSet(false, true)
-            ) {
-                return false
+            // ka dher nahi banega. Sirf 35s se purana
+            // (atka hua) slot nayi generation se
+            // churaya jayega; CAS haare toh phir
+            // jaancho — jeetne wala taaza hai toh mana.
+            val myGeneration =
+                libraryAudioGeneration.incrementAndGet()
+            val mine = longArrayOf(
+                myGeneration,
+                android.os.SystemClock.elapsedRealtime()
+            )
+            while (true) {
+                val current = libraryAudioSlot.get()
+                if (current != null &&
+                    android.os.SystemClock.elapsedRealtime() -
+                    current[1] <= 35_000L
+                ) {
+                    return false
+                }
+                if (libraryAudioSlot
+                        .compareAndSet(current, mine)
+                ) {
+                    break
+                }
             }
             return try {
                 Thread {
@@ -4859,13 +4883,26 @@ class JennaActivity : Activity() {
                         } catch (ignored: Throwable) {
                             ""
                         }
-                        deliverAsync(
-                            safeToken,
-                            if (locked()) "" else data,
-                            stopIfLocked = true
-                        )
+                        // Slot chura liya gaya ho toh purana
+                        // bada data nayi maang ke upar mat
+                        // bhejo — generation ab bhi apni ho
+                        // tabhi deliver karo.
+                        if (libraryAudioSlot.get()
+                                ?.get(0) == myGeneration
+                        ) {
+                            deliverAsync(
+                                safeToken,
+                                if (locked()) "" else data,
+                                stopIfLocked = true
+                            )
+                        }
                     } finally {
-                        libraryAudioInFlight.set(false)
+                        // Sirf apna slot saaf karo: chura
+                        // liya gaya ho toh naye wale ka
+                        // slot yeh purana thread nahi
+                        // khaali karega.
+                        libraryAudioSlot
+                            .compareAndSet(mine, null)
                     }
                 }.also {
                     it.isDaemon = true
@@ -4873,7 +4910,7 @@ class JennaActivity : Activity() {
                 }
                 true
             } catch (ignored: Throwable) {
-                libraryAudioInFlight.set(false)
+                libraryAudioSlot.compareAndSet(mine, null)
                 false
             }
         }
