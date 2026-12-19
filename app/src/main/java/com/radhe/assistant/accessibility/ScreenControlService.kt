@@ -117,7 +117,9 @@ class ScreenControlService : AccessibilityService() {
     private fun nodeMatchesTarget(
         node: AccessibilityNodeInfo,
         target: String,
-        exactOnly: Boolean
+        exactOnly: Boolean,
+        pattern: Regex? = null,
+        viewIdPattern: Regex? = null
     ): Boolean = try {
         if (isSensitiveField(node)) {
             false
@@ -133,7 +135,19 @@ class ScreenControlService : AccessibilityService() {
             } else {
                 rawDesc
             }
-            if (exactOnly) {
+            if (pattern != null || viewIdPattern != null) {
+                val viewId = try {
+                    node.viewIdResourceName.orEmpty()
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                (pattern != null &&
+                    (pattern.matches(text.trim()) ||
+                        pattern.matches(desc.trim()))) ||
+                    (viewIdPattern != null &&
+                        viewIdPattern.containsMatchIn(viewId) &&
+                        !viewId.lowercase().contains("playlist"))
+            } else if (exactOnly) {
                 text.trim().equals(target, true) ||
                     desc.trim().equals(target, true)
             } else {
@@ -796,12 +810,36 @@ class ScreenControlService : AccessibilityService() {
         )
     }
 
+    /**
+     * §411: anchored label regex ya resource-id
+     * pattern se tap (music play button — exact
+     * label fragile tha). Wahi suraksha: visible/
+     * enabled, package bandha, dohra exact mana,
+     * perform se pehle taaza jaanch.
+     */
+    suspend fun tapByPattern(
+        pattern: Regex,
+        viewIdPattern: Regex? = null,
+        expectedPackage: String? = null,
+        stillValid: () -> Boolean = { true }
+    ): String = mutationMutex.withLock {
+        tapByTextLocked(
+            "Play", expectedPackage, exactOnly = true,
+            expectedFingerprint = null,
+            stillValid = stillValid,
+            pattern = pattern,
+            viewIdPattern = viewIdPattern
+        )
+    }
+
     private suspend fun tapByTextLocked(
         wanted: String,
         expectedPackage: String? = null,
         exactOnly: Boolean = false,
         expectedFingerprint: String? = null,
-        stillValid: () -> Boolean = { true }
+        stillValid: () -> Boolean = { true },
+        pattern: Regex? = null,
+        viewIdPattern: Regex? = null
     ): String {
         val target = wanted.trim()
         if (target.isEmpty()) return "Click ke liye text khaali hai."
@@ -857,17 +895,29 @@ class ScreenControlService : AccessibilityService() {
                 // exactOnly: "Play" khojte hue
                 // "Playlists" dab jata tha (music
                 // ladder) — wahan substring band.
-                val textHit = if (exactOnly) {
+                val viewId = try {
+                    node.viewIdResourceName.orEmpty()
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                val idHit = viewIdPattern != null &&
+                    viewIdPattern.containsMatchIn(viewId) &&
+                    !viewId.lowercase().contains("playlist")
+                val textHit = if (pattern != null) {
+                    pattern.matches(text.trim())
+                } else if (exactOnly) {
                     text.trim().equals(target, true)
                 } else {
                     text.contains(target, ignoreCase = true)
                 }
-                val descHit = if (exactOnly) {
+                val descHit = if (pattern != null) {
+                    pattern.matches(desc.trim())
+                } else if (exactOnly) {
                     desc.trim().equals(target, true)
                 } else {
                     desc.contains(target, ignoreCase = true)
                 }
-                if (tappableShape && (textHit || descHit)) {
+                if (tappableShape && (textHit || descHit || idHit)) {
                     // Pakka barabar wala match pehle:
                     // "Delete" khojne par chhota substring
                     // match "Do not delete" jeet jata tha
@@ -876,7 +926,8 @@ class ScreenControlService : AccessibilityService() {
                     // dusre (chhupe) hisse ki nahi.
                     val exact =
                         text.trim().equals(target, true) ||
-                            desc.trim().equals(target, true)
+                            desc.trim().equals(target, true) ||
+                            textHit || descHit
                     val matchLen = minOf(
                         if (textHit) {
                             text.trim().length
@@ -987,7 +1038,8 @@ class ScreenControlService : AccessibilityService() {
                         best.isVisibleToUser &&
                         best.isEnabled &&
                         nodeMatchesTarget(
-                            best, target, exactOnly
+                            best, target, exactOnly,
+                            pattern, viewIdPattern
                         )
                 } catch (ignored: Throwable) {
                     false
@@ -1041,7 +1093,8 @@ class ScreenControlService : AccessibilityService() {
                 val alive = best.refresh() &&
                     best.isVisibleToUser && best.isEnabled &&
                     nodeMatchesTarget(
-                        best, target, exactOnly
+                        best, target, exactOnly,
+                        pattern, viewIdPattern
                     )
                 if (alive) best.getBoundsInScreen(bounds)
                 alive && bounds.width() > 0 &&

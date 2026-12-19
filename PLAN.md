@@ -21159,3 +21159,63 @@ awaaz proof baki) ke baad.
 build par band-haalat asal awaaz/gaane ka naam
 proof, teen dimag, Drive, sticker proof, Jenna
 brain key/Google login, LAN door faisla.
+
+## §411 Lark raasta pakka — Anti review (2026-12-19)
+
+User faisla: playlist sirf Lark ke andar hai,
+Jenna-andar player nahi — Lark wala raasta hi
+pakka karna hai. Anti (Termux Antigravity) review
+§410 par lagaya:
+
+- **playFromSearch extras hata diye:** Anti bola
+  audio-focus extras beasar hai, focus player
+  khud maangta hai. Saada null gaya.
+- **Position proof:** "baj raha hai" ab STATE_
+  PLAYING + asal naam + position aage badhta
+  dikhne par hi. Position na mile (-1) toh wahi
+  gaana 900ms lagatar bajta dikhe tab proof.
+- **Browse ACTION_VIEW:** playFromMediaId no-op
+  ho aur browse item apna content URI de toh
+  wahi URI ACTION_VIEW (m3u/audio type, grant
+  read, package Lark) se Lark ko. URI sirf Lark
+  ke apne ped se — andaaze wala gaana kabhi
+  nahi. Ped band ho toh yeh kadam bhi nahi
+  chalega, imaandar nakami hi milegi.
+- **Tap regex/resource-id:** exact label ki
+  jagah anchored regex (play all/shuffle/play/
+  resume/tap to play) + resource-id pattern,
+  "playlist" id/label kabhi nahi dabega. Wahi
+  suraksha: visible/enabled, package bandha,
+  dohra match mana, perform se pehle jaanch.
+- **Screen seva band wajah** §410 wali waisi hi
+  nakami jawab me rehti hai.
+- **Relay idempotency state machine:** command
+  store (15min TTL, 64 entry/4MB seema). Wahi
+  key+wahi body: done par wahi natija replay,
+  pending par 202; wahi key+alag body 409.
+  GET /commands/<key>: 200 done / 202 pending /
+  404 kabhi shuru nahi (tabhi same-key retry).
+  Caller kat jaye toh bhi natija store hota hai.
+  Client (jenna-pair.py, repo bahar): POST par
+  pehle se UUID key + Connection close, jawab
+  katne par blind retry nahi — lookup, 202 poll,
+  sirf 404 par same-key retry. Phone dedupe
+  pehle se disk-persistent seen (64+) hai.
+
+Jaanch: relay local test — dohra POST ek hi
+execution (n=1), replay wahi natija, lookup
+200, alag body 409, anjaan key 404. node
+--check + py_compile pass. Kotlin standalone
+compile exit 0, 1445 class (dusre agent ke
+adhure dirty file HEAD version par rakh kar
+jaanchi gayi, woh file is commit me nahi).
+**Phone proof abhi nahi hai** — Lark browse ped
+khula hai ya nahi, ACTION_VIEW chalega ya nahi,
+yeh agle build ke phone test par hi pakka hoga;
+tab tak "band haalat se gaana bajana sabit"
+bilkul nahi. Push/APK nahi — §381–§411 agle
+ek-saath build me, relay deploy push ke saath.
+**WAITING_USER:** screen seva chalu karke ya
+agle build par band-haalat asal awaaz/gaane ka
+naam proof, teen dimag, Drive, sticker proof,
+Jenna brain key/Google login, LAN door faisla.

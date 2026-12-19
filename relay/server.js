@@ -208,6 +208,11 @@ function roomFor(auth) {
       // naya poll nahi) toh ids wapas kataar me.
       cancelSent: null,
       pending: 0, lastTouch: Date.now(),
+      // §411 idempotency store: id -> {hash,state,
+      // code,body,expiresAt}. Jawab kat jaye toh
+      // caller GET /commands/<key> se wahi natija
+      // le lega, kaam dohra nahi hoga.
+      commands: new Map(),
       ackCapable: false, lastPollAt: 0,
       ackReplyReaders: 0,
     };
@@ -247,9 +252,11 @@ function roomPeek(auth) {
 // atki rahegi, jabki Jenna naye kamre me poll karegi.
 function cleanupRoom(room) {
   pruneCancelled(room);
+  pruneCommands(room);
   if (!room.poller && room.queue.length === 0 &&
       room.waiting.size === 0 && room.pending === 0 &&
       room.cancelled.size === 0 && !room.cancelSent &&
+      room.commands.size === 0 &&
       rooms.get(room.hash) === room) {
     rooms.delete(room.hash);
   }
@@ -324,6 +331,40 @@ function pruneCancelled(room) {
     room.cancelled.delete(
       room.cancelled.keys().next().value);
   }
+}
+// §411 command store seema: 15 minute TTL,
+// kamre me 64 entry / kul 4MB jawab. Purani
+// done entry pehle mitegi, pending kabhi nahi.
+const COMMAND_TTL_MS = 900_000;
+function pruneCommands(room) {
+  if (!room.commands) room.commands = new Map();
+  const now = Date.now();
+  for (const [id, c] of room.commands) {
+    if (c.expiresAt <= now) room.commands.delete(id);
+  }
+  let bytes = 0;
+  for (const c of room.commands.values()) {
+    bytes += c.body ? Buffer.byteLength(c.body) : 0;
+  }
+  for (const [id, c] of room.commands) {
+    if (room.commands.size <= 64 && bytes <= 4_000_000) break;
+    if (c.state !== "done") continue;
+    bytes -= c.body ? Buffer.byteLength(c.body) : 0;
+    room.commands.delete(id);
+  }
+}
+function commandId(room, key) {
+  return crypto.createHash("sha256")
+    .update(room.hash + ":" + String(key)).digest("hex");
+}
+function sendStored(res, code, body) {
+  if (res.writableEnded || res.destroyed) return;
+  res.writeHead(code, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
 }
 // Poller khada ho toh cancel khabar turant usi
 // poll par; na ho toh agle poll par (handlePoll
@@ -802,7 +843,8 @@ async function handleReply(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
-  if (room.waiting.size === 0) {
+  if (room.waiting.size === 0 &&
+      (!room.commands || room.commands.size === 0)) {
     cleanupRoom(room);
     return sendJson(res, 410, {
       ok: false, error: "Intezaar khatam ho gaya.",
@@ -843,8 +885,25 @@ async function handleReply(req, res) {
   }
   const waiter = room.waiting.get(data.id);
   if (!waiter) {
-    // Intezaar hi nahi bacha (relay restart/timeout):
-    // jhootha 200 Jenna ko retry band karwa deta tha.
+    // §411: caller kat chuka par idempotency
+    // command pending hai — natija store karo,
+    // caller GET /commands/<key> se le lega.
+    // Command bhi na ho toh purana 410.
+    pruneCommands(room);
+    const cmd = room.commands.get(data.id);
+    if (cmd && cmd.state === "pending") {
+      let code = Number.isInteger(data.status) ? data.status : 200;
+      if (code < 200 || code > 599 || code === 204 || code === 304) code = 200;
+      let body = typeof data.body === "string" ? data.body : "";
+      if (Buffer.byteLength(body) > MAX_REPLY_BYTES) {
+        code = 200;
+        body = JSON.stringify({ ok: false, error: "Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango." });
+      }
+      cmd.state = "done"; cmd.code = code; cmd.body = body;
+      cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
+      pruneCommands(room);
+      return sendJson(res, 200, { ok: true });
+    }
     cleanupRoom(room);
     return sendJson(res, 410, {
       ok: false, error: "Intezaar khatam ho gaya.",
@@ -872,6 +931,13 @@ async function handleReply(req, res) {
         error: "Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango.",
       });
     }
+    pruneCommands(room);
+    const cmd = room.commands.get(data.id);
+    if (cmd) {
+      cmd.state = "done"; cmd.code = code; cmd.body = body;
+      cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
+      pruneCommands(room);
+    }
     if (!waiter.res.writableEnded) {
       waiter.res.writeHead(code, {
         "Content-Type": "application/json; charset=utf-8",
@@ -882,6 +948,34 @@ async function handleReply(req, res) {
   }
   sendJson(res, 200, { ok: true });
   cleanupRoom(room);
+}
+
+// §411 GET /commands/<key>: jawab katne ke baad
+// caller yahan se natija leta hai. 200 done,
+// 202 pending, 404 kabhi shuru hi nahi hua
+// (tabhi same key se retry surakshit hai).
+function handleCommandLookup(req, res, key) {
+  const found = roomPeek(req.headers.authorization);
+  if (!found.room) {
+    return sendJson(res, found.code, { ok: false, error: found.error });
+  }
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(String(key))) {
+    return sendJson(res, 400, { ok: false, error: "Chaabi ka aakar galat hai." });
+  }
+  const room = found.room;
+  pruneCommands(room);
+  const cmd = room.commands.get(commandId(room, key));
+  if (!cmd) {
+    cleanupRoom(room);
+    return sendJson(res, 404, { ok: false, error: "Command nahi mila." });
+  }
+  if (cmd.state !== "done") {
+    return sendJson(res, 202, {
+      ok: false, outcome_unknown: true,
+      error: "Kaam chal raha hai.",
+    });
+  }
+  return sendStored(res, cmd.code, cmd.body);
 }
 
 async function handleDoor(req, res, url) {
@@ -936,23 +1030,45 @@ async function handleDoor(req, res, url) {
         error: "Idempotency chaabi ka aakar galat hai.",
       });
     }
-    id = crypto.createHash("sha256")
-      .update(room.hash + ":" + String(idemKey))
-      .digest("hex");
-    const existing = room.waiting.get(id);
-    if (existing) {
-      // Wahi kaam pehle se chal raha hai: dusra
-      // waiter ghusaya toh pehla orphan ho jata.
-      // Imaandar 409 outcome_unknown — caller
-      // haalat jaanche, nayi chaabi se blind retry
-      // na kare.
+    id = commandId(room, idemKey);
+    // §411 state machine: wahi key + wahi body =
+    // done par wahi natija replay, pending par
+    // 202 (GET /commands/<key> poll karo); wahi
+    // key + alag body = 409, kaam kabhi dohra nahi.
+    const reqHash = crypto.createHash("sha256")
+      .update(req.method + " " + url.pathname +
+        url.search + "\n" + body).digest("hex");
+    pruneCommands(room);
+    const cmd = room.commands.get(id);
+    if (cmd) {
+      if (cmd.hash !== reqHash) {
+        cleanupRoom(room);
+        return sendJson(res, 409, {
+          ok: false, outcome_unknown: true,
+          error: "Yahi idempotency chaabi alag kaam ke liye istemal ho chuki hai.",
+        });
+      }
+      if (cmd.state === "done") {
+        const code = cmd.code, stored = cmd.body;
+        cleanupRoom(room);
+        return sendStored(res, code, stored);
+      }
       cleanupRoom(room);
-      return sendJson(res, 409, {
-        ok: false,
-        outcome_unknown: true,
-        error: "Yahi idempotency chaabi wala kaam pehle se chal raha hai — haalat jaancho, blind retry mat karo.",
+      return sendJson(res, 202, {
+        ok: false, outcome_unknown: true,
+        error: "Kaam chal raha hai — GET /commands/<key> se natija lo.",
       });
     }
+    if (room.commands.size >= 64) {
+      cleanupRoom(room);
+      return sendJson(res, 429, {
+        ok: false, error: "Command store bhara hai, thodi der ruko.",
+      });
+    }
+    room.commands.set(id, {
+      hash: reqHash, state: "pending", code: 0,
+      body: "", expiresAt: Date.now() + COMMAND_TTL_MS,
+    });
   } else {
     id = crypto.randomUUID();
   }
@@ -989,6 +1105,7 @@ async function handleDoor(req, res, url) {
     // par chal raha ho sakta hai — cancel khabar
     // bhejo, warna fail ke baad bhi asar hoga.
     if (wasAcked) noteCancelled(room, id);
+    else if (room.commands) room.commands.delete(id);
     cleanupRoom(room);
   }, WAIT_MS);
   room.waiting.set(id, {
@@ -1008,6 +1125,7 @@ async function handleDoor(req, res, url) {
       // turant). Bina-ack maang kataar se hati,
       // kaam shuru hi nahi hua tha.
       if (w && (w.acked || w.delivered)) noteCancelled(room, id);
+      else if (room.commands) room.commands.delete(id);
       if (w && w.ackTimer) clearTimeout(w.ackTimer);
       if (w && w.replyTimer) clearTimeout(w.replyTimer);
       const i = room.queue.indexOf(item);
@@ -1216,6 +1334,172 @@ async function handlePairClaim(req, res) {
   return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
 }
 
+// --- Anti <-> Kiwi bridge (§412) ---
+// Anti (phone Termux Antigravity, MCP tool) aur Kiwi
+// seedha message bhej/padh sakte hain. Auth wahi
+// Bearer token jo /termux/connect par hai; token ka
+// hash kamra chunta hai — galat token wala apne khaali
+// kamre me rahega, asal baat-cheet nahi dikhegi.
+// Message yaad me hi (relay restart = saaf), 24h TTL,
+// kamre me 200 ring, X-Idempotency-Key/msg_id dedupe
+// taaki jawab katne par retry dohra message na bane.
+// Text/token kabhi log nahi hota.
+const bridgeRooms = new Map(); // hash -> {msgs, byId, seq, lastTouch}
+const bridgeSendTimes = []; // {t, ip}
+const BRIDGE_TTL_MS = 24 * 60 * 60_000;
+const BRIDGE_MAX_ROOMS = 256;
+const BRIDGE_MAX_MSGS = 200;
+function bridgeRoom(req, create) {
+  const m = /^Bearer\s+(.+)$/i.exec(
+    req.headers.authorization || "");
+  if (!m || m[1].trim().length < 32 ||
+      m[1].trim().length > 256) {
+    return { code: 401, error: "Chaabi gayab hai." };
+  }
+  const hash = crypto.createHash("sha256")
+    .update(m[1].trim()).digest("hex");
+  let room = bridgeRooms.get(hash);
+  if (!room && create) {
+    if (bridgeRooms.size >= BRIDGE_MAX_ROOMS) {
+      // Sabse purana kamra hatao — nakli tokenon se
+      // bharkar asal bridge band nahi hoga.
+      let victim = null;
+      for (const [h, r] of bridgeRooms) {
+        if (!victim || r.lastTouch < victim[1].lastTouch) {
+          victim = [h, r];
+        }
+      }
+      if (victim) bridgeRooms.delete(victim[0]);
+    }
+    room = { msgs: [], byId: new Map(), seq: 0,
+      lastTouch: Date.now() };
+    bridgeRooms.set(hash, room);
+  }
+  if (room) {
+    room.lastTouch = Date.now();
+    const cutoff = Date.now() - BRIDGE_TTL_MS;
+    while (room.msgs.length &&
+        room.msgs[0].storedAt < cutoff) {
+      room.byId.delete(room.msgs.shift().msg_id);
+    }
+  }
+  return { room: room || null };
+}
+async function handleBridgeSend(req, res) {
+  const found = bridgeRoom(req, true);
+  if (!found.room) {
+    return sendJson(res, found.code,
+      { ok: false, error: found.error });
+  }
+  const ip = clientIp(req);
+  const start = Date.now();
+  while (bridgeSendTimes.length &&
+      bridgeSendTimes[0].t < start - 60_000) {
+    bridgeSendTimes.shift();
+  }
+  if (bridgeSendTimes.filter((c) => c.ip === ip).length >= 60 ||
+      bridgeSendTimes.length >= 6000) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
+  bridgeSendTimes.push({ t: start, ip });
+  let data;
+  try {
+    data = JSON.parse(await readBody(req, 32_768, false, 10_000));
+  } catch (e) {
+    if (isReaderCap(e)) {
+      return sendJson(res, 429, { ok: false,
+        error: "Bahut maang ek saath hain, thodi der ruko." });
+    }
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  if (!data || typeof data !== "object") {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  const to = String(data.to || "");
+  const from = String(data.from || "unknown");
+  const text = String(data.text || "");
+  if ((to !== "anti" && to !== "kiwi") ||
+      (from !== "anti" && from !== "kiwi" &&
+       from !== "unknown") || !text.trim()) {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  const key = String(
+    req.headers["x-idempotency-key"] || data.msg_id ||
+    crypto.randomUUID()).slice(0, 128);
+  if (!/^[A-Za-z0-9._:-]+$/.test(key)) {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  const room = found.room;
+  const existing = room.byId.get(key);
+  if (existing) {
+    if (existing.to !== to || existing.from !== from ||
+        existing.text !== text.slice(0, 8000)) {
+      return sendJson(res, 409, { ok: false,
+        error: "Yeh msg_id pehle se alag message par hai." });
+    }
+    return sendJson(res, 200,
+      { ok: true, deduped: true, msg_id: key });
+  }
+  const msg = {
+    msg_id: key, from, to,
+    topic: String(data.topic || "general").slice(0, 80),
+    text: text.slice(0, 8000),
+    ts: Math.floor(Date.now() / 1000),
+    seq: ++room.seq,
+    storedAt: Date.now(),
+  };
+  room.msgs.push(msg);
+  room.byId.set(key, msg);
+  while (room.msgs.length > BRIDGE_MAX_MSGS) {
+    room.byId.delete(room.msgs.shift().msg_id);
+  }
+  const { storedAt, ...pub } = msg;
+  return sendJson(res, 200,
+    { ok: true, deduped: false, msg_id: key, message: pub });
+}
+function handleBridgeInbox(req, res, url) {
+  const found = bridgeRoom(req, false);
+  if (found.code) {
+    return sendJson(res, found.code,
+      { ok: false, error: found.error });
+  }
+  const to = url.searchParams.get("to") || "";
+  if (to !== "anti" && to !== "kiwi") {
+    return sendJson(res, 400,
+      { ok: false, error: "to anti ya kiwi hoga." });
+  }
+  const limit = Math.max(1, Math.min(50,
+    Number(url.searchParams.get("limit")) || 10));
+  const since = Math.max(0,
+    Number(url.searchParams.get("since")) || 0);
+  const msgs = found.room
+    ? found.room.msgs.filter(
+        (m) => m.to === to && m.ts > since).slice(-limit)
+    : [];
+  return sendJson(res, 200, { ok: true,
+    messages: msgs.map(({ storedAt, ...m }) => m) });
+}
+function handleBridgeMessage(req, res, msgId) {
+  const found = bridgeRoom(req, false);
+  if (found.code) {
+    return sendJson(res, found.code,
+      { ok: false, error: found.error });
+  }
+  const msg = found.room && found.room.byId.get(msgId);
+  if (!msg) {
+    return sendJson(res, 404,
+      { ok: false, error: "Message nahi mila." });
+  }
+  const { storedAt, ...pub } = msg;
+  return sendJson(res, 200,
+    { ok: true, state: "done", message: pub });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://relay");
@@ -1243,6 +1527,18 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/pair/claim") {
       return await handlePairClaim(req, res);
     }
+    if (req.method === "POST" && url.pathname === "/bridge/send") {
+      return await handleBridgeSend(req, res);
+    }
+    if (req.method === "GET" && url.pathname === "/bridge/inbox") {
+      return handleBridgeInbox(req, res, url);
+    }
+    if (req.method === "GET" &&
+        url.pathname.startsWith("/bridge/messages/")) {
+      return handleBridgeMessage(req, res,
+        decodeURIComponent(
+          url.pathname.slice("/bridge/messages/".length)));
+    }
     if (req.method === "POST" && url.pathname === "/door/poll") {
       return await handlePoll(req, res);
     }
@@ -1251,6 +1547,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/door/reply") {
       return await handleReply(req, res);
+    }
+    if (req.method === "GET" &&
+        url.pathname.startsWith("/commands/")) {
+      return handleCommandLookup(
+        req, res, decodeURIComponent(
+          url.pathname.slice("/commands/".length)));
     }
     if (url.pathname.startsWith("/muse/") ||
         url.pathname === "/status" || url.pathname === "/") {
