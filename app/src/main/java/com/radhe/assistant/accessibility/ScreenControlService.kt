@@ -924,10 +924,18 @@ class ScreenControlService : AccessibilityService() {
                     // aur galat cheez dab jati thi. Lambai
                     // bhi usi hisse ki jis se match hua —
                     // dusre (chhupe) hisse ki nahi.
+                    // §414: substring mode me textHit/
+                    // descHit contains par hi true hai —
+                    // use exact ginne se "Settings" button
+                    // ke saath "Settings & privacy" row
+                    // bhi exact ban kar sahi tap refuse
+                    // ho jata tha. Pattern mode me match
+                    // poora hai, wahi exact ginega.
                     val exact =
                         text.trim().equals(target, true) ||
                             desc.trim().equals(target, true) ||
-                            textHit || descHit
+                            (pattern != null &&
+                                (textHit || descHit))
                     val matchLen = minOf(
                         if (textHit) {
                             text.trim().length

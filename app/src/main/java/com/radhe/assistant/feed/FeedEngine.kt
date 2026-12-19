@@ -748,6 +748,17 @@ object FeedEngine {
                                 item.optString("topic"), 24
                             )
                         )
+                        // §414: topicKey (poora naam) load
+                        // me gir jata tha — lambe custom
+                        // vishay ki purani khabar fresh
+                        // aane par bhi kabhi expire nahi
+                        // hoti thi.
+                        .put(
+                            "topicKey",
+                            BoundedRead.takeSafe(
+                                item.optString("topicKey"), 60
+                            )
+                        )
                         .put(
                             "title",
                             BoundedRead.takeSafe(

@@ -21344,3 +21344,53 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §414 screen_tap exact + feed topicKey + teen-dimag sach + learning pin (2026-12-19 shaam)
+
+Teen-hisso audit ke 4 pakke jaal band (design/boli/
+persona achhuta; share-draft aur SessionDb schema
+note faisla/latent, chhue nahi):
+
+- **screen_tap exact:** substring mode me har
+  contains-match "exact" gin liya jata tha —
+  "Settings" button ke saath "Settings & privacy"
+  row bhi exact ban kar sahi tap dohra-exact
+  refusal se ruk jata tha. Ab exact sirf barabar
+  wala, ya pattern mode ka poora match.
+- **Feed topicKey:** cache load me poora vishay-naam
+  gir jata tha; 25-60 akshar wale custom vishay ki
+  purani khabar fresh aane par bhi expire nahi
+  hoti thi. Load ab topicKey bhi rakhta hai.
+- **Teen-dimag status sach:** "Gemini key lagi hai"
+  kisi bhi provider ki key par bolta tha. Ab wahi
+  niyam jo geminiKeyRoute ka hai — Gemini pehla
+  dimag, ya AIza/AQ. aakar wali key.
+- **learning_delete pin:** dabba aur token do alag
+  khojon se bante the, token sirf id tha. Ab ek hi
+  khoj, token me id + content hash-pin, jaanch +
+  mitana ek hi taale me.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1456 class,
+sirf purani warnings. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§414 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle.
+Bache jaal: Drive resumable upload (>5MB zip phone
+test pehle), cloud worker Idempotency-Key (worker
+repo), cloud_run worker authentication (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+share-draft nishan (design faisla), SessionDb
+schema badlav se pehle migration (latent).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

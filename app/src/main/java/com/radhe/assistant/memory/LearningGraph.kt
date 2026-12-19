@@ -565,14 +565,39 @@ class LearningDeleteTool(private val context: Context) : Tool {
     // (query se pakka milan wali) toh haan ke baad query
     // dobara khojne par woh nayi seekh mit sakti thi,
     // dabbe wali nahi (goal_delete wala hi jaal, §286).
+    // §414: dabba aur token ek hi khoj se — pehle
+    // approvalSummary dobara find() chalata tha, do
+    // khojon ke beech nayi seekh ghus jaye toh dabbe
+    // me ek seekh dikhti, token dusri ka hota. Token
+    // me content hash-pin bhi hai (goal_delete wala
+    // niyam): dabba khula rehte restore se wahi id
+    // dusri seekh ki ho jaye toh haan use nahi
+    // mitayegi.
+    private fun pinOf(item: Learning): String {
+        val raw = item.topic + "\u0000" + item.lesson +
+            "\u0000" + item.related.joinToString("\u0001") +
+            "\u0000" + item.createdAt
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        return item.id.toString() + ":" +
+            digest.joinToString("") { "%02x".format(it) }
+    }
+
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval {
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
         val item = LearningStore.find(context, query)
         return PreparedApproval(
-            dialogDetail = approvalSummary(argsJson),
-            token = item?.id?.toString() ?: ""
+            dialogDetail = if (item == null) {
+                "Seekh hatani hai (is query ki koi seekh " +
+                    "nahi mili): " + query.ifBlank { "?" }
+            } else {
+                "Yeh seekh hamesha ke liye hatani hai:\n\n" +
+                    describe(item)
+            },
+            token = item?.let { pinOf(it) } ?: ""
         )
     }
 
@@ -580,10 +605,23 @@ class LearningDeleteTool(private val context: Context) : Tool {
         argsJson: String,
         prepared: PreparedApproval
     ): String {
-        val id = prepared.token?.toLongOrNull()
+        val pin = prepared.token.orEmpty()
+        val id = pin.substringBefore(':').toLongOrNull()
             ?: return "Woh seekh nahi mili — pehle learning_list se jaancho."
-        val item = LearningStore.deleteById(context, id)
-            ?: return "Woh seekh nahi mili — pehle learning_list se jaancho."
+        // Jaanch + mitana ek hi taale me: beech me
+        // restore/add ghus kar wahi id dusri seekh ko
+        // de de toh hash-pin milega nahi, kuch nahi
+        // mitega.
+        val item = LearningStore.locked {
+            val current = LearningStore.load(context)
+                .firstOrNull { it.id == id }
+            if (current == null || pinOf(current) != pin) {
+                null
+            } else {
+                LearningStore.deleteById(context, id)
+            }
+        } ?: return "Woh seekh badal gayi ya nahi mili — " +
+            "pehle learning_list se jaancho."
         return "Seekh hatayi gayi: " +
             PromptFence.strip(SecretGuard.scrub(describe(item)))
     }

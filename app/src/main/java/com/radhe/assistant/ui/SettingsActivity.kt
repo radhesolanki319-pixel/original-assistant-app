@@ -1050,7 +1050,22 @@ class SettingsActivity : Activity() {
         lateinit var chatGptFirstButton: Button
         fun refreshTeenDimag() {
             try {
-                val keyLine = if (settings.apiKey.isNotBlank()) {
+                // §414: apiKey khane me kisi bhi
+                // provider ki key ho sakti hai — sirf
+                // Gemini pehla dimag ho, ya key Gemini-
+                // aakar (AIza/AQ.) ki ho, tabhi "Gemini
+                // key lagi hai" bolo (geminiKeyRoute
+                // wala hi niyam). Warna jhootha daawa.
+                val allKeys = (listOf(settings.apiKey) +
+                    settings.backupApiKeys())
+                    .filter { it.isNotBlank() }
+                val geminiKeyHai = allKeys.any {
+                    settings.providerKind() ==
+                        ProviderKind.GEMINI ||
+                        it.startsWith("AIza") ||
+                        it.startsWith("AQ.")
+                }
+                val keyLine = if (geminiKeyHai) {
                     "Gemini key lagi hai"
                 } else {
                     "Gemini key nahi lagi"
