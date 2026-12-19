@@ -709,7 +709,24 @@ private fun isKeyProblem(lowerMessage: String): Boolean {
     // validation me "quota" shabd) toh backup key
     // ghumana bekaar hai aur prompt har fallback
     // provider ko jata tha.
+    // §415: par kuch asal key-galti HTTP 400 par hi
+    // aati hai (Gemini API_KEY_INVALID, Anthropic
+    // credit balance, Google FAILED_PRECONDITION) —
+    // chat message me "http 400" prefix hote hi pehle
+    // backup key / dusra dimag ruk jata tha, jabki
+    // isKeyQuotaRefusal wahi pehchan 400 par maanta
+    // hai. 400 par sirf pakke code-nishan chalenge,
+    // aam "quota"/"billing" shabd nahi (§409 waisa hi).
     val primary = primaryHttpCode(lowerMessage)
+    if (primary == 400) {
+        return listOf(
+            "api_key_invalid", "invalid_api_key",
+            "api key not valid", "api_key_expired",
+            "api key expired", "credit balance",
+            "failed_precondition", "permission_error",
+            "authentication_error", "unauthenticated"
+        ).any { it in lowerMessage }
+    }
     if (primary != null && primary !in
         listOf(401, 402, 403, 429)
     ) {

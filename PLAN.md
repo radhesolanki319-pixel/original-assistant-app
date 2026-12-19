@@ -21394,3 +21394,69 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §415 400 key-galti fallback + Anthropic index-reuse + public-channel leak + gateway rate (2026-12-19 shaam)
+
+Do-agent audit ke 4 pakke jaal band (design/boli/
+persona achhuta):
+
+- **400 par asal key-galti:** Gemini API_KEY_INVALID /
+  Anthropic credit balance / FAILED_PRECONDITION
+  HTTP 400 par aate hain, par chat message ke
+  "http 400" prefix par isKeyProblem markers
+  jaanche bina false deta tha — backup key aur
+  teen-dimag kataar dono ruk jate the (tasveer/
+  model-suchi raaste par wahi pehchan chalti thi).
+  Ab 400 par sirf pakke code-nishan chalenge,
+  aam "quota"/"billing" shabd par §409 rok waisa hi.
+- **Anthropic index-reuse:** proxy ek hi index dusre
+  text block ke liye dobara istemal kare toh raw/
+  tool khana naya banta tha par blockTexts ka
+  visible purana bacha rehta tha — naye block ka
+  pehla delta purane text se shuru ho toh
+  cumulative jaanch shuru hissa kaat deti thi.
+  Ab reuse par pending flush karke text-state taaza.
+- **Discord/Slack public leak:** flushOutbox send()
+  bypass karke seedha sendChunks bulata tha —
+  channel public ho jaye toh outbox ka yaad-bhara
+  jawab public me chala jata tha. Ab dono ke
+  sendChunks me har tukde se pehle channelPublic
+  jaanch. Slack par malik-raasta/send me yeh
+  jaanch thi hi nahi (pairing DM me, baad me
+  channel public ki daal do toh jawab leak) —
+  Discord wala niyam wahan bhi laga.
+- **Gateway rate budget:** ACP par 6/min, 200/din
+  seema thi par wahi token /v1/chat/completions
+  par bina seema tha — loop wahan se chal jata
+  tha. Ab chat darwaze par bhi wahi saajha bucket
+  (stream branch se pehle, 429 jawab).
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1456 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§415 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle.
+Bache jaal: browser_click/type dabba query/form
+payload nahi dikhata, browser_read/back/close pin
+sirf origin (same-origin badlav), backup tree-walk
+radd file/folder ginati budget nahi, Drive
+resumable upload (>5MB zip phone test pehle),
+cloud worker Idempotency-Key (worker repo),
+cloud_run worker authentication (user faisla),
+Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+share-draft nishan (design faisla), SessionDb
+schema badlav se pehle migration (latent).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

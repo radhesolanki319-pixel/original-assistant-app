@@ -660,6 +660,15 @@ class AnthropicClient : ModelClient {
                     !newId.isNullOrBlank() &&
                     tool.id != newId)
             if (!reused) return
+            // §415: text-state bhi taaza khana — pehle
+            // raw/tool naya banta tha par blockTexts
+            // me purane block ka visible bacha rehta
+            // tha; naye block ka pehla delta purane
+            // text se shuru ho toh cumulative jaanch
+            // use dohra maan kar shuru hissa kaat
+            // deti thi. Pending pehle flush, phir saaf.
+            flushPendingStart(index)
+            blockTexts[index] = BlockTextState()
             activeRawKey[index] =
                 if (rawBlocks.size < MAX_RAW_BLOCKS) {
                     (rawBlocks.keys.maxOrNull() ?: -1) + 1

@@ -5,6 +5,7 @@ import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.RateBudget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -788,6 +789,21 @@ object GatewayServer {
             respond(client, 413, errorJson(
                 "User message bahut lamba hai " +
                     "($MAX_USER_CHARS akshar seema)."))
+            return
+        }
+        // §415: rate budget yaha bhi, ACP ke saath
+        // saajha bucket — token ek hi hai, pehle
+        // ACP ki 6/min, 200/din seema is darwaze
+        // se loop chala kar bypass ho jati thi.
+        // Stream branch se pehle, ek hi jagah.
+        if (!RateBudget.tryConsume(
+                context, "acp_prompt",
+                perMinute = 6, perDay = 200
+            )
+        ) {
+            respond(client, 429, errorJson(
+                "Rate seema poori ho gayi — thodi " +
+                    "der baad koshish karo."))
             return
         }
         if (stream) {

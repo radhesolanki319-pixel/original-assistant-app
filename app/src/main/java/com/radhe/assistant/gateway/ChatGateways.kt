@@ -905,7 +905,13 @@ object DiscordGateway {
             if (settings.discordBotToken != token ||
                 settings.discordChannelId != channel ||
                 owner.isBlank() ||
-                settings.discordOwnerId != owner
+                settings.discordOwnerId != owner ||
+                // §415: flushOutbox send() ko bypass
+                // karke seedha yaha aata tha — channel
+                // public ho jaye toh outbox ka yaad-
+                // bhara jawab public me chala jata tha.
+                // Har tukde se pehle yahi jaanch.
+                channelPublic == true
             ) {
                 lastSendFailKind = FailKind.TRANSIENT
                 return clean.substring(start)
@@ -1627,6 +1633,13 @@ object SlackGateway {
             return true
         }
         if (userId != owner) return true // ajnabi: chup
+        // §415: Discord wala hi niyam — pairing DM
+        // me hui ho aur baad me channel public/
+        // group ki daal di jaye toh malik ke message
+        // par bhi turn/jawab nahi (jawab sabko
+        // dikhega). Pehle Slack par yeh jaanch thi
+        // hi nahi.
+        if (channelPublic == true) return true
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
@@ -1660,7 +1673,10 @@ object SlackGateway {
         if (settings.slackBotToken != token ||
             settings.slackChannelId != channel ||
             owner.isBlank() ||
-            settings.slackOwnerId != owner
+            settings.slackOwnerId != owner ||
+            // §415: public/group channel me jawab/
+            // outbox kabhi nahi (Discord wala niyam).
+            channelPublic == true
         ) {
             return true
         }
@@ -1709,7 +1725,12 @@ object SlackGateway {
             if (settings.slackBotToken != token ||
                 settings.slackChannelId != channel ||
                 owner.isBlank() ||
-                settings.slackOwnerId != owner
+                settings.slackOwnerId != owner ||
+                // §415: flushOutbox send() bypass
+                // karta tha — har tukde par jaanch,
+                // warna outbox jawab public channel
+                // me leak hota tha.
+                channelPublic == true
             ) {
                 lastSendFailKind = FailKind.TRANSIENT
                 return clean.substring(start)
