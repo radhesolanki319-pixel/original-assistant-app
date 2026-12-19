@@ -20399,3 +20399,76 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §399 MCP/feed/voice + relay/gateway audit jaal (2026-12-19 subah, 09:03 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **MCP schema chhupi hidayat:** cleanSchema par plugin
+  wale cap (enum/const/pattern/property-naam/string
+  lambai+ginati, gehrai 12) — server schema ke naam/
+  enum me hidayat har turn model ko nahi jayegi.
+- **MCP anumati:** mcp_add par bhi pin (absent/corrupt/
+  url — dabba khule beech juda server purani haan par
+  overwrite/token nahi payega); remote tool chalane se
+  pehle tool naam+varnan+schema teeno wahi jaanch jo
+  dabbe me dikhe the. MCP server darwaze par naam-only
+  summary me 300 se bade args kata dikha kar haan lene
+  ke bajaye seedha mana.
+- **Feed injection:** idea prompt me headline WEB-DATA
+  bandhi + scrub me, goal title GOAL-DATA bandhi +
+  scrub me — poisoned headline par bina-anumati tool
+  nahi chalega. Kanban move/goal delete natija aur
+  subah-brief ki save copy par SecretGuard.scrub
+  (restore-title secret-aakar model ko nahi jayega;
+  dikhne wali boli waisi hi).
+- **Voice tala:** har tukde ke onStart/enqueue par
+  AppLock dobara jaanch — lamba jawab beech me tala
+  lagne par band app ke peeche nahi bolega.
+- **Kata load data-loss:** MCP suchi seema-paar
+  (8 server/40 tool) = kharab suchi, quarantine+bell
+  (kata load agle save se pakka nahi hoga); goals/
+  kanban cap valid ginati ke baad (blank restore
+  entry asal goal/card nahi girayegi).
+- **Relay OOM/pool:** readBody 64 tukde par coalesce
+  (1-byte chunked body yaad nahi phulayegi); ack
+  4KB/5s aur ack/reply intezaar na ho toh body padhe
+  bina 410 (nakli kamre reserved pool nahi bharenge);
+  kul poller cap 64, headersTimeout 5s.
+- **cf-connecting-ip:** bharosa sirf TRUST_CF_IP=1 par
+  (render.yaml me set, Render+CF peeche), net.isIP
+  jaanch ke saath — direct/self-host par socket pata,
+  header ghuma kar per-IP cap paar nahi hoga. Live
+  CF header-badal jaanch ab bhi baaki hai.
+- **Termux tunnel:** frame budget 2000/s per socket,
+  chhote tukdo ki suchi 4096 par coalesce, paired
+  socket 30-minute khaali par band.
+- **Gateway:** MuseDoor header deadline 5s, pre-auth
+  per-IP 1, slot 16, authFails purana-evict (clear-all
+  nahi); WhatsApp webhook body 5s, slot 5; Discord/
+  Slack pairing channel-unknown par fail-closed
+  (status me wajah, jaanch-fail par 5-minute retry,
+  Discord role-VIEW bhi public gina).
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1391 class, sirf purani warnings. node --check relay
+pass; relay local smoke pass (healthz, ack/reply
+bina-intezaar 410, pair register/claim). git diff
+--check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§399 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath
+(TRUST_CF_IP render.yaml se lagega).
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo me
+tracked + password build file me (user faisla),
+cf-connecting-ip live jaanch (push ke baad).
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

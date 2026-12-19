@@ -114,7 +114,7 @@ object GoalStore {
             // me nahi ghusayegi. Seema wahi jo add() lagata hai.
             val parsed = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray.take(MAX_GOALS).mapNotNull { el ->
+            ).jsonArray.mapNotNull { el ->
                 // Ek kharab element (object nahi, ya title/detail
                 // object/array) poore store ko kharab nahi karega —
                 // sirf wohi chhodega, baaki goal bache rahenge.
@@ -158,9 +158,14 @@ object GoalStore {
                     null
                 }
             }
-            var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
+            // §399: cap valid ginati par — pehle cap
+            // phir filter tha, restore ke pehle blank
+            // title asal goalon ko load se gira dete
+            // the aur agla save unhe kuchal deta tha.
+            val capped = parsed.take(MAX_GOALS)
+            var nextId = (capped.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()
-            parsed.map { goal ->
+            capped.map { goal ->
                 if (goal.id > 0L && seen.add(goal.id)) {
                     goal
                 } else {
@@ -647,7 +652,7 @@ class GoalDeleteTool(private val context: Context) : Tool {
         val goal = GoalStore.deleteById(context, id)
             ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
         return "Goal hataya gaya: " +
-            PromptFence.strip(goal.title)
+            SecretGuard.scrub(PromptFence.strip(goal.title))
     }
 
     override suspend fun run(argsJson: String): String {
@@ -655,6 +660,6 @@ class GoalDeleteTool(private val context: Context) : Tool {
         val goal = GoalStore.delete(context, ToolArgs.string(args, "goal"))
             ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
         return "Goal hataya gaya: " +
-            PromptFence.strip(goal.title)
+            SecretGuard.scrub(PromptFence.strip(goal.title))
     }
 }

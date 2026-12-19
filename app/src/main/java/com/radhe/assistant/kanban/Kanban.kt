@@ -100,7 +100,7 @@ object KanbanStore {
             // file ke liye); seema wahi jo add()/save() lagate hain.
             val parsed = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray.take(MAX_CARDS).mapNotNull { el ->
+            ).jsonArray.mapNotNull { el ->
               // Ek kharab card (object nahi, ya title object/array)
               // poore board ko kharab nahi karega — sirf wohi
               // chhodega, baaki card bache rahenge.
@@ -128,9 +128,13 @@ object KanbanStore {
                 null
               }
             }
-            var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
+            // §399: cap valid ginati par (goals wala
+            // hi jaal) — blank card asal card nahi
+            // girayenge.
+            val capped = parsed.take(MAX_CARDS)
+            var nextId = (capped.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()
-            parsed.map { card ->
+            capped.map { card ->
                 if (card.id > 0L && seen.add(card.id)) {
                     card
                 } else {
@@ -473,7 +477,10 @@ class KanbanMoveTool(context: Context) : Tool {
             appContext, id, columnArg
         ) ?: return "Card nahi badla — id $id wala card nahi mila " +
             "ya likhai fail hui."
-        return "'${PromptFence.strip(moved.title)}' ab " +
+        // §399: restore-title secret-aakar ho toh
+        // natije se model/provider tak jata tha.
+        return "'${SecretGuard.scrub(
+            PromptFence.strip(moved.title))}' ab " +
             KanbanStore.columnLabel(moved.column) + " me hai."
     }
 }

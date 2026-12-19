@@ -373,11 +373,15 @@ object DiscordGateway {
             else ->
                 "Discord: band hai — service uthne par chalu hoga"
         }
-        base + if (channelPublic == true) {
-            " ⚠ channel public hai — jawab sabko dikhenge," +
-                " private channel ya DM use karo"
-        } else {
-            ""
+        base + when (channelPublic) {
+            true ->
+                " ⚠ channel public hai — jawab sabko dikhenge," +
+                    " private channel ya DM use karo"
+            null ->
+                " ⚠ channel private hai ya nahi maloom nahi —" +
+                    " pairing band hai, private channel/DM" +
+                    " aur sahi scope jaancho"
+            else -> ""
         }
     } catch (ignored: Throwable) {
         "Discord: haal maloom nahi"
@@ -717,7 +721,11 @@ object DiscordGateway {
         }
         val owner = settings.discordOwnerId
         if (owner.isBlank()) {
-            if (channelPublic == true &&
+            // §399: jaanch fail (unknown) par bhi
+            // pairing band — pehle fail-open tha, code
+            // public channel me dikha ho toh koi bhi
+            // pehle malik ban sakta tha.
+            if (channelPublic != false &&
                 text.startsWith("/pair")
             ) {
                 // Public channel me dikha code mar do aur
@@ -961,7 +969,12 @@ object DiscordGateway {
         // polling ki haalat nahi bigadegi.
         lastError = savedError
         lastFailKind = savedKind
-        if (info == null) return
+        if (info == null) {
+            // §399: fail par ghanta bhar unknown nahi —
+            // 5 minute me dobara jaanch.
+            channelCheckedAt = now - 3_300_000L
+            return
+        }
         channelPublic = try {
             val type = info.optInt("type", -1)
             when {
@@ -972,6 +985,7 @@ object DiscordGateway {
                     val overwrites =
                         info.optJSONArray("permission_overwrites")
                     var everyoneDenied = false
+                    var roleCanView = false
                     if (overwrites != null && guildId.isNotBlank()) {
                         for (i in 0 until overwrites.length()) {
                             val ow = overwrites.optJSONObject(i)
@@ -981,10 +995,21 @@ object DiscordGateway {
                                     .toLongOrNull() ?: 0L
                                 everyoneDenied =
                                     deny and 1024L != 0L
+                            } else if (ow.optInt("type", -1) == 0) {
+                                // §399: bade role ko VIEW mila
+                                // ho toh code saare role-
+                                // sadasyo ko dikhta hai —
+                                // private nahi ginenga.
+                                val allow = ow.optString(
+                                    "allow", "0"
+                                ).toLongOrNull() ?: 0L
+                                if (allow and 1024L != 0L) {
+                                    roleCanView = true
+                                }
                             }
                         }
                     }
-                    !everyoneDenied
+                    !everyoneDenied || roleCanView
                 }
             }
         } catch (ignored: Throwable) {
@@ -1110,11 +1135,15 @@ object SlackGateway {
             else ->
                 "Slack: band hai — service uthne par chalu hoga"
         }
-        base + if (channelPublic == true) {
-            " ⚠ channel public hai — jawab sabko dikhenge," +
-                " private channel ya DM use karo"
-        } else {
-            ""
+        base + when (channelPublic) {
+            true ->
+                " ⚠ channel public hai — jawab sabko dikhenge," +
+                    " private channel ya DM use karo"
+            null ->
+                " ⚠ channel private hai ya nahi maloom nahi —" +
+                    " pairing band hai, private channel/DM" +
+                    " aur sahi scope jaancho"
+            else -> ""
         }
     } catch (ignored: Throwable) {
         "Slack: haal maloom nahi"
@@ -1390,7 +1419,7 @@ object SlackGateway {
         }
         val owner = settings.slackOwnerId
         if (owner.isBlank()) {
-            if (channelPublic == true &&
+            if (channelPublic != false &&
                 text.startsWith("/pair")
             ) {
                 settings.rotateSlackPairCode()
@@ -1604,7 +1633,11 @@ object SlackGateway {
         )
         lastError = savedError
         lastFailKind = savedKind
-        val ch = info?.optJSONObject("channel") ?: return
+        val ch = info?.optJSONObject("channel")
+        if (ch == null) {
+            channelCheckedAt = now - 3_300_000L
+            return
+        }
         channelPublic = !(
             ch.optBoolean("is_private", false) ||
                 ch.optBoolean("is_im", false) ||

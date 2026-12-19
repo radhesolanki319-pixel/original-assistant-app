@@ -11,3 +11,8 @@ services:
     buildCommand: "true"
     startCommand: "node server.js"
     healthCheckPath: /healthz
+    envVars:
+      # Render Cloudflare ke peeche hai, isliye
+      # cf-connecting-ip par bharosa hai (§399).
+      - key: TRUST_CF_IP
+        value: "1"

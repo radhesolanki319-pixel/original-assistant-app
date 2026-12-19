@@ -288,19 +288,28 @@ object McpServerEndpoint {
                         // (raasta/query) bina haan jhoothi
                         // anumati hai. Naam-only ho toh
                         // seema-band args jodo.
+                        // §399: kata args dikha kar haan
+                        // lena jhoothi anumati thi — pehle
+                        // 300 akshar benign, asal raasta
+                        // peeche chhupa, chalta poora args
+                        // tha. Naam-only summary par 300 se
+                        // bade args seedha mana (remote
+                        // MCP/plugin 8000 wala hi niyam).
+                        if (prep.dialogDetail == tool.name &&
+                            PromptFence.strip(argsJson).length > 300
+                        ) {
+                            discardQuietly()
+                            return@runBlocking (
+                                "Args hadd se bade hain — " +
+                                    "poore dabbe me nahi " +
+                                    "dikh sakte, isliye " +
+                                    "bahar wala kaam nahi kiya."
+                                ) to true
+                        }
                         val detail =
                             if (prep.dialogDetail == tool.name) {
-                                val stripped =
-                                    PromptFence.strip(argsJson)
                                 tool.name + " " +
-                                    if (stripped.length > 300) {
-                                        stripped.take(300) +
-                                            "… (kul " +
-                                            "${stripped.length} " +
-                                            "akshar, kata hua)"
-                                    } else {
-                                        stripped
-                                    }
+                                    PromptFence.strip(argsJson)
                             } else prep.dialogDetail
                         val allowed = ApprovalGate.request(
                             "Bahar se anumati chahiye",

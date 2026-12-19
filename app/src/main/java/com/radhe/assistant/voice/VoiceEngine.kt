@@ -31,6 +31,15 @@ object VoiceEngine {
 
     @Volatile
     private var tts: TextToSpeech? = null
+
+    // §399: tala sirf speak() ke darwaze par jaancha
+    // jata tha — lamba jawab queue me pada ho aur
+    // beech me AppLock lag jaye toh band app ke peeche
+    // private jawab bolta rehta tha. Har tukde ke
+    // onStart par tala dobara jaancha jayega, isliye
+    // app context yaha rakha hai.
+    @Volatile
+    private var appContextRef: Context? = null
     private val ready = AtomicBoolean(false)
     private val starting = AtomicBoolean(false)
 
@@ -105,6 +114,7 @@ object VoiceEngine {
         return try {
             // Ek hi darwaza: tala laga ho toh awaaz se kuch
             // bahar nahi jayega, chahe bulane wala koi bhi ho.
+            appContextRef = context.applicationContext
             if (AppLock.isLocked(context)) {
                 return "Pehle tala kholo na, phir bolungi."
             }
@@ -544,6 +554,22 @@ object VoiceEngine {
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
                         override fun onStart(id: String?) {
+                            // §399: har tukda shuru hone par
+                            // tala jaancho — beech me tala
+                            // laga ho toh queue wahi roko,
+                            // band app ke peeche private
+                            // jawab nahi bolega.
+                            val ctx = appContextRef
+                            if (ctx != null &&
+                                try {
+                                    AppLock.isLocked(ctx)
+                                } catch (ignored: Throwable) {
+                                    false
+                                }
+                            ) {
+                                stop()
+                                return
+                            }
                             // Stop ke baad der se aaya onStart
                             // speaking jhanda phir khada kar
                             // deta tha aur deadline bhi nahi
@@ -687,6 +713,16 @@ object VoiceEngine {
             // dohre nahi banege.
             synchronized(speechLock) {
                 if (gen != generation.get()) return anyQueued
+                val ctx = appContextRef
+                if (ctx != null &&
+                    try {
+                        AppLock.isLocked(ctx)
+                    } catch (ignored: Throwable) {
+                        false
+                    }
+                ) {
+                    return anyQueued
+                }
                 // Har tukda bilkul ek jaisa na lage: halka,
                 // pakka (hash se) farak — be-tartib nahi.
                 val wobble =

@@ -1199,7 +1199,10 @@ class MorningWorker(
                             com.radhe.assistant.core.BoundedRead
                                 .takeSafe(nextJob.title, 120)
                         lines += line
-                        savedLines += line
+                        // §399: save copy scrub — restore
+                        // title secret-aakar ho toh har
+                        // turn model ko jata tha.
+                        savedLines += SecretGuard.scrub(line)
                     }
                 } catch (ignored: Throwable) {
                 }
@@ -1213,7 +1216,7 @@ class MorningWorker(
                             " wala kaam " +
                             "bhi chal raha hai."
                         lines += line
-                        savedLines += line
+                        savedLines += SecretGuard.scrub(line)
                     }
                 } catch (ignored: Throwable) {
                 }

@@ -404,7 +404,7 @@ object MuseDoorServer {
         val preAuthKey = client.inetAddress?.hostAddress ?: "?"
         val preAuthHeld = synchronized(preAuthByIp) {
             val n = preAuthByIp[preAuthKey] ?: 0
-            if (n >= 2) {
+            if (n >= 1) {
                 false
             } else {
                 preAuthByIp[preAuthKey] = n + 1
@@ -446,7 +446,7 @@ object MuseDoorServer {
             // slow connection 8 ke 8 slot lambe samay
             // tak rok kar asal Muse ko bahar nahi rakh
             // sakti. Asal Muse header turant bhejti hai.
-            val deadline = System.currentTimeMillis() + 15_000L
+            val deadline = System.currentTimeMillis() + 5_000L
             val input = BufferedInputStream(client.getInputStream())
             // Khaali band kabhi nahi: jo bhi ho, saaf
             // jawab mile taaki Muse ko pata chale darwaza
@@ -1582,7 +1582,15 @@ object MuseDoorServer {
                 1
             }
             authFails[key] = count to now
-            if (authFails.size > 64) authFails.clear()
+            // §399: poora map saaf karne se 65 alias
+            // lockout ginati dho dete the — sirf sabse
+            // purana nikalo.
+            while (authFails.size > 64) {
+                val oldest = authFails.entries
+                    .minByOrNull { it.value.second }?.key
+                    ?: break
+                authFails.remove(oldest)
+            }
         }
     }
 
@@ -1702,7 +1710,7 @@ object MuseDoorServer {
     )
     private const val MAX_BODY = 200_000L
     private const val MAX_FILE_BYTES = 200_000L
-    private val slots = java.util.concurrent.Semaphore(8)
+    private val slots = java.util.concurrent.Semaphore(16)
     // Pre-auth (chaabi jaanch se pehle) per-IP ginati.
     private val preAuthByIp = mutableMapOf<String, Int>()
     private val workGate = java.util.concurrent.Semaphore(4)

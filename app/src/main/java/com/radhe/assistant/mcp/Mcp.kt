@@ -86,22 +86,108 @@ object McpStore {
         "default", "\$comment"
     )
 
+    // §399: text-field hatane ke baad bhi enum/const/
+    // pattern/property-naam me chhupi hidayat model ko
+    // har turn ja sakti thi, dabbe me dikhti bhi nahi
+    // thi (plugin side §395 me band, MCP khula tha).
+    // Ab plugin wale hi cap: string/property-naam/
+    // enum/pattern seema-band, seema paar wala hissa
+    // girta hai — server asal jaanch khud karega.
     private fun cleanSchema(
         value: JsonElement, depth: Int
     ): JsonElement = when {
-        // Hadd-gehra schema stack phod sakta tha —
-        // seema ke paar khaali object, tool bacha.
-        depth > 32 -> JsonObject(emptyMap())
-        value is JsonObject -> JsonObject(
-            value.entries
-                .filter { it.key !in SCHEMA_TEXT_KEYS }
-                .associate {
-                    it.key to cleanSchema(it.value, depth + 1)
+        depth > 12 -> JsonObject(emptyMap())
+        value is JsonObject -> {
+            val out = LinkedHashMap<String, JsonElement>()
+            for ((key, raw) in value.entries) {
+                if (out.size >= 60) break
+                if (key in SCHEMA_TEXT_KEYS) continue
+                if (key.length > 64) continue
+                when (key) {
+                    "enum" -> {
+                        val cleaned = (raw as? JsonArray)
+                            ?.take(20)?.filter { item ->
+                                val prim = item as?
+                                    kotlinx.serialization.json
+                                        .JsonPrimitive
+                                prim != null && (!prim.isString ||
+                                    prim.content.length <= 64)
+                            } ?: emptyList()
+                        if (cleaned.isNotEmpty()) {
+                            out[key] = JsonArray(cleaned)
+                        }
+                    }
+                    "const" -> {
+                        val prim = raw as?
+                            kotlinx.serialization.json
+                                .JsonPrimitive
+                        if (prim != null && (!prim.isString ||
+                                prim.content.length <= 64)
+                        ) {
+                            out[key] = raw
+                        }
+                    }
+                    "pattern" -> {
+                        val prim = raw as?
+                            kotlinx.serialization.json
+                                .JsonPrimitive
+                        if (prim != null && prim.isString &&
+                            prim.content.length <= 128
+                        ) {
+                            out[key] = raw
+                        }
+                    }
+                    "properties", "patternProperties" -> {
+                        val limit = if (key == "properties") {
+                            64
+                        } else {
+                            128
+                        }
+                        val props = LinkedHashMap<
+                            String, JsonElement>()
+                        (raw as? JsonObject)?.entries
+                            ?.forEach { (name, sub) ->
+                                if (props.size < 50 &&
+                                    name.length <= limit
+                                ) {
+                                    props[name] = cleanSchema(
+                                        sub, depth + 1
+                                    )
+                                }
+                            }
+                        out[key] = JsonObject(props)
+                    }
+                    "required" -> {
+                        val cleaned = (raw as? JsonArray)
+                            ?.take(50)?.filter { item ->
+                                val prim = item as?
+                                    kotlinx.serialization.json
+                                        .JsonPrimitive
+                                prim != null && prim.isString &&
+                                    prim.content.length <= 64
+                            } ?: emptyList()
+                        out[key] = JsonArray(cleaned)
+                    }
+                    else -> out[key] =
+                        cleanSchema(raw, depth + 1)
                 }
-        )
+            }
+            JsonObject(out)
+        }
         value is JsonArray -> JsonArray(
-            value.map { cleanSchema(it, depth + 1) }
+            value.take(50).filter { item ->
+                val prim = item as?
+                    kotlinx.serialization.json.JsonPrimitive
+                prim == null || !prim.isString ||
+                    prim.content.length <= 128
+            }.map { cleanSchema(it, depth + 1) }
         )
+        value is kotlinx.serialization.json.JsonPrimitive &&
+            value.isString &&
+            value.content.length > 128 ->
+            kotlinx.serialization.json.JsonPrimitive(
+                value.content.take(128)
+            )
         else -> value
     }
 
@@ -215,8 +301,31 @@ object McpStore {
         } else {
             // Seema-band scan + field (restore/haath se bani badi
             // cache file ke liye); seema wahi jo save() lagata hai.
-            json.parseToJsonElement(BoundedRead.fileText(f, 4_000_000))
-                .jsonArray.take(MAX_SERVERS).mapNotNull { el ->
+            val rawServers = json.parseToJsonElement(
+                BoundedRead.fileText(f, 4_000_000)
+            ).jsonArray
+            // §399: seema se zyada server/tool chup-chaap
+            // kaatne par agla save kati suchi pakki likh
+            // deta tha, 9th server hamesha gaya. Seema-
+            // paar = kharab suchi, quarantine+bell wala
+            // raasta chalega, kuch chup-chaap nahi mitega.
+            if (rawServers.size > MAX_SERVERS ||
+                rawServers.any { el ->
+                    try {
+                        ((el.jsonObject["tools"] as? JsonArray)
+                            ?.size ?: 0) > MAX_TOOLS
+                    } catch (ignored: Throwable) {
+                        false
+                    }
+                }
+            ) {
+                // catch neeche null deta hai = kharab
+                // suchi, quarantine+bell wala raasta.
+                throw IllegalStateException(
+                    "MCP suchi seema se badi hai"
+                )
+            }
+            rawServers.mapNotNull { el ->
                 // Ek kharab server element (object nahi, ya
                 // name/url object/array) poori suchi ko kharab
                 // nahi karega — sirf wohi chhodega, baaki server
@@ -242,7 +351,7 @@ object McpStore {
                         // Ek kharab tool element sirf wohi tool
                         // chhodega, server aur baaki tool nahi.
                         val tools = (obj["tools"] as? JsonArray)
-                            ?.take(MAX_TOOLS)?.mapNotNull { t ->
+                            ?.mapNotNull { t ->
                             try {
                                 val to = t.jsonObject
                                 val tn = (to["name"]?.jsonPrimitive
@@ -1018,7 +1127,21 @@ class McpRemoteTool(
                 val token = McpStore.locked {
                     val now = McpStore.loadOrNull(appContext)
                         ?.firstOrNull { it.name == server.name }
-                    if (now?.url != server.url) {
+                    // §399: sirf pata milna kaafi nahi —
+                    // dabba khule beech refresh/remove+
+                    // re-add (wahi pata) se tool hat/
+                    // badal gaya ho toh purani haan par
+                    // hata tool token ke saath chal jata
+                    // tha. Tool naam+varnan+schema teeno
+                    // wahi hon jo dabbe me dikhe the.
+                    val nowTool = now?.tools?.firstOrNull {
+                        it.originalName == spec.originalName
+                    }
+                    if (now?.url != server.url ||
+                        nowTool == null ||
+                        nowTool.description != spec.description ||
+                        nowTool.schemaJson != spec.schemaJson
+                    ) {
                         null
                     } else {
                         try {
@@ -1155,7 +1278,33 @@ class McpAddTool(context: Context) : Tool {
         return a != null && a == origin(second)
     }
 
+    // §399: add par bhi pin — dabba khula hai ("server
+    // nahi hai"), beech me wahi naam dusre pate par jud
+    // gaya toh purani haan use overwrite karke rakha
+    // token naye path par bhej sakti thi. Remove/
+    // refresh wala hi pin ab add par bhi hai.
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = mcpPinnedApproval(
+        appContext,
+        McpStore.sanitize(
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        ),
+        approvalSummary(argsJson)
+    )
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String = runInternal(argsJson, prepared.token)
+
     override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        pinToken: String?
+    ): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
             val serverName = McpStore.sanitize(ToolArgs.string(args, "name"))
@@ -1189,6 +1338,20 @@ class McpAddTool(context: Context) : Tool {
                     // (previous khaali milta tha) — isliye
                     // kharab haalat pehle pakdo.
                     val start = McpStore.locked {
+                        if (!mcpPinStillValid(
+                                appContext, serverName,
+                                pinToken, corruptOk = true
+                            )
+                        ) {
+                            McpAddStart(
+                                null, "", false,
+                                "MCP server ki haalat anumati " +
+                                    "ke baad badal gayi hai, " +
+                                    "isliye nahi joda. Dobara " +
+                                    "try karo — taaza dabba " +
+                                    "banege."
+                            )
+                        } else {
                         val corrupt =
                             McpStore.loadOrNull(appContext) == null
                         val existing =
@@ -1249,6 +1412,7 @@ class McpAddTool(context: Context) : Tool {
                                     corrupt, null
                                 )
                             }
+                        }
                         }
                     }
                     start.error?.let { return@withContext it }

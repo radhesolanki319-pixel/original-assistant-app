@@ -30,6 +30,7 @@
 "use strict";
 const http = require("http");
 const crypto = require("crypto");
+const net = require("net");
 
 const PORT = process.env.PORT || 10000;
 const MAX_BODY = 200_000;
@@ -325,6 +326,16 @@ function readBody(req, limit, reserved, deadlineMs) {
         return;
       }
       chunks.push(c);
+      // §399: 1-byte chunked tukde har ek alag Buffer
+      // bankar yaad phula dete the (8 reader x 200KB
+      // par RSS 63MB->750MB test me). 64 tukde hote
+      // hi ek me jod do — yaad body-seema ke paas
+      // hi rahegi.
+      if (chunks.length >= 64) {
+        const joined = Buffer.concat(chunks);
+        chunks.length = 0;
+        chunks.push(joined);
+      }
     });
     req.on("end", () => {
       if (overflow) done(reject, new Error("body-badi"));
@@ -444,6 +455,19 @@ async function handlePoll(req, res) {
   }
   const room = found.room;
   const ip = clientIp(req);
+  // §399: kul poller cap bhi — 512 nakli long-poll
+  // maxConnections bhar dein toh asal Jenna TCP par
+  // hi kat jati thi, reader-reserve kaam hi nahi
+  // aata tha. Apna purana poller badalna ginati me
+  // nahi (wahi kamra hai).
+  let totalPollers = 0;
+  for (const r of rooms.values()) if (r.poller) totalPollers++;
+  if (!room.poller && totalPollers >= 64) {
+    cleanupRoom(room);
+    return sendJson(res, 429, {
+      ok: false, error: "Bahut zyada poller hain.",
+    });
+  }
   // Nakli poller cap body padhne se pehle bhi aur
   // baad me bhi (race) — apna kamra ginati me nahi.
   if (pollerCountForIp(ip, room) >= MAX_POLLERS_PER_IP) {
@@ -555,6 +579,15 @@ async function handleAck(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  // §399: intezaar hi na ho toh body padhe bina 410 —
+  // nakli kamre reserved reader pool slow-body se
+  // bhar kar asal Jenna ka ack band nahi karenge.
+  if (room.waiting.size === 0) {
+    cleanupRoom(room);
+    return sendJson(res, 410, {
+      ok: false, error: "Intezaar khatam ho gaya.",
+    });
+  }
   // Reserved reader slot ek kamra 4 se zyada nahi
   // gherega — nakli kamra bhi seema-band rahega.
   if (room.ackReplyReaders >= 4) {
@@ -565,7 +598,7 @@ async function handleAck(req, res) {
   room.pending++;
   room.ackReplyReaders++;
   try {
-    data = JSON.parse(await readBody(req, undefined, true));
+    data = JSON.parse(await readBody(req, 4096, true, 5000));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -612,6 +645,12 @@ async function handleReply(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  if (room.waiting.size === 0) {
+    cleanupRoom(room);
+    return sendJson(res, 410, {
+      ok: false, error: "Intezaar khatam ho gaya.",
+    });
+  }
   if (room.ackReplyReaders >= 4) {
     cleanupRoom(room);
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -835,12 +874,19 @@ if (pairSweeper.unref) pairSweeper.unref();
 // (asal pairing 429 kha sakti thi, hamlaawar ko naye
 // bucket milte the). CF header na ho toh socket wala.
 function clientIp(req) {
-  const cf = String(
-    req.headers["cf-connecting-ip"] || ""
-  ).trim();
-  // Header me lambi/nakli string ghus kar per-IP
-  // ginati ke nakli bucket nahi banayegi.
-  if (cf && /^[0-9a-fA-F:.]{2,45}$/.test(cf)) return cf;
+  // §399: cf header bina shart trust karne par direct
+  // client use ghuma-ghuma kar saare per-IP cap paar
+  // kar deta tha (test me sabit). Bharosa sirf tab
+  // jab deploy par TRUST_CF_IP=1 rakha ho (Render+
+  // Cloudflare, jahan CF client-bheja header khud
+  // badal deta hai — render.yaml me set hai). Baaki
+  // haalat (self-host/direct) socket wala pata hi.
+  if (process.env.TRUST_CF_IP === "1") {
+    const cf = String(
+      req.headers["cf-connecting-ip"] || ""
+    ).trim();
+    if (net.isIP(cf)) return cf;
+  }
   return String(req.socket.remoteAddress || "?");
 }
 function pairCodeHash(code) {
@@ -1150,9 +1196,32 @@ function wsDecode(socket, onData, onClose) {
       chunks = chunks.slice(headIdx); headIdx = 0;
     }
   };
+  // §399: frame-rate budget — khaali ping frame ki
+  // baadh event-loop ko CPU me atka deti thi (300k
+  // frame par healthz 0.39s, test me). Asal SSH
+  // 2000 frame/s se kahin kam hai; paar = socket band.
+  let frameWindowStart = Date.now();
+  let frameCount = 0;
   socket.on("data", (chunk) => {
     chunks.push(chunk); total += chunk.length;
+    // Chhote tukdo ki lambi suchi bhi yaad/CPU khaati
+    // hai — 4096 tukde par bacha hissa ek kar do.
+    if (chunks.length - headIdx > 4096) {
+      const rest = Buffer.concat(
+        chunks.slice(headIdx).map((c, i) =>
+          i === 0 ? c.subarray(firstOff) : c));
+      chunks = [rest]; headIdx = 0; firstOff = 0;
+      total = rest.length;
+    }
     while (total >= 2) {
+      const nowMs = Date.now();
+      if (nowMs - frameWindowStart >= 1000) {
+        frameWindowStart = nowMs; frameCount = 0;
+      }
+      if (++frameCount > 2000) {
+        socket.destroy();
+        return onClose && onClose();
+      }
       const head = peek(10);
       const op = head[0] & 0x0f;
       const masked = (head[1] & 0x80) !== 0;
@@ -1360,6 +1429,18 @@ server.on("upgrade", (req, socket, head) => {
       };
       wsDecode(a, forward(a, b), () => b.destroy());
       wsDecode(b, forward(b, a), () => a.destroy());
+      // §399: paired socket hamesha latka nahi rahega
+      // — 30 minute bilkul khaali pair band (self-pair
+      // karke 64 jodi latka dene se asal SSH pair
+      // khata tha). Data aane par ghadi apne aap
+      // taaza hoti hai.
+      for (const s of [a, b]) {
+        try {
+          s.setTimeout(30 * 60_000, () => {
+            a.destroy(); b.destroy();
+          });
+        } catch (e) {}
+      }
       for (const s of [a, b]) {
         if (s._idleChunks && s._idleChunks.length) {
           s.unshift(Buffer.concat(s._idleChunks));
@@ -1437,7 +1518,7 @@ server.maxConnections = 512;
 // kyunki door waiting/long-poll 280s tak latakta hai
 // — woh seema WAIT_MS/POLL_HOLD_MS khud bandhte hain,
 // Node ki kul-request seema asal intezaar kaat deti.
-server.headersTimeout = 10_000;
+server.headersTimeout = 5_000;
 server.requestTimeout = 0;
 server.keepAliveTimeout = 5_000;
 server.listen(PORT, () => {

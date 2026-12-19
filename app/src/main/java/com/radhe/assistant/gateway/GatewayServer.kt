@@ -510,13 +510,13 @@ object GatewayServer {
                 }
                 whatsAppSlotHeld = true
             }
-            // WhatsApp body ki seema 15s (Meta turant
+            // WhatsApp body ki seema 5s (Meta turant
             // bhejta hai) — 60s wali kul seema sirf
             // token-jaanche raaston ke liye hai.
             val bodyDeadlineMs = if (isWhatsAppWebhook) {
                 minOf(
                     readDeadlineMs,
-                    System.currentTimeMillis() + 15_000L
+                    System.currentTimeMillis() + 5_000L
                 )
             } else {
                 readDeadlineMs
@@ -1397,9 +1397,9 @@ object GatewayServer {
     // se) — slow-header bheed seema-band rahegi.
     private val headerSlots =
         java.util.concurrent.Semaphore(8)
-    // Bina-jaanch WhatsApp body ek saath sirf 3.
+    // Bina-jaanch WhatsApp body ek saath sirf 5 (§399: 3 slow-body asal webhook ko 503 me atka dete the).
     private val whatsAppBodySlots =
-        java.util.concurrent.Semaphore(3)
+        java.util.concurrent.Semaphore(5)
     // Meta ka signature aakar: sha256=<64 hex>.
     private val whatsAppSignatureFormat =
         Regex("sha256=[0-9a-fA-F]{64}")
