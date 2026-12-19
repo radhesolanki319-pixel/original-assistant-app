@@ -71,6 +71,19 @@ import kotlin.coroutines.resume
  * naam ho (placeholder "Lark Player / Tap to play"
  * naam nahi hai). isMusicActive ab kahin istemal
  * hi nahi hota.
+ *
+ * §426 peeche-wala control (user shikayat 2026-12-19
+ * raat recording): gaana chalane par Lark screen ke
+ * saamne khul jata tha. Ab session zinda ho (asal
+ * gaana load/paused/playing) toh play/pause/next/
+ * previous sirf media session se hota hai, Lark
+ * saamne bilkul nahi aata — dabav na chale toh bhi
+ * foreground seedhi nahi, imaandar jawab. Sirf cold
+ * haalat (placeholder/khaali kataar, session hi
+ * nahi) me Lark khulta + tap hota hai, aur gaana
+ * bajte hi user wapas usi app par bhej diya jata
+ * hai jahan woh pehle tha. Wapas na bhej paye toh
+ * jawab me imaandar note.
  */
 class MusicControlTool(
     private val context: Context,
@@ -126,6 +139,28 @@ class MusicControlTool(
     @Volatile
     private var screenSevaBand: Boolean = false
 
+    // §426 peeche-wala control: user shikayat
+    // (2026-12-19 raat recording) — gaana chalane
+    // par Lark screen ke saamne khul jata tha, use
+    // chahiye pata bhi na chale, sab peeche ho.
+    // Kaam shuru hone se pehle saamne wala app yaad
+    // rakho; Lark ko saamne lana pade (sirf cold
+    // haalat) toh gaana bajte hi user ko wapas usi
+    // app par bhej do. User pehle se Lark me ho toh
+    // use wahan se hatana nahi hai.
+    @Volatile
+    private var previousPackage: String? = null
+
+    @Volatile
+    private var userWasInLark: Boolean = false
+
+    // Is run me Lark asal me saamne laya gaya ya
+    // nahi (activity/search/view intent) — wapas
+    // bhejna tabhi lagega jab saamne aaya ho, ya
+    // Lark khud saamne aa gaya ho.
+    @Volatile
+    private var larkBroughtFront: Boolean = false
+
     // Ek hi instance par ek samay par ek run: chat
     // wala tool singleton hai aur MCP wahi registry
     // use karta hai — dusra run pehle ki ghadi/nishan
@@ -148,6 +183,9 @@ class MusicControlTool(
         firedSideEffect = false
         larkOpened = false
         screenSevaBand = false
+        previousPackage = null
+        userWasInLark = false
+        larkBroughtFront = false
     }
 
     private fun remainingMs(): Long =
@@ -409,6 +447,178 @@ class MusicControlTool(
                 it.packageName == controller.packageName
             }
         ) ?: controller
+
+    /**
+     * §426: session zinda hai ya nahi — asal gaana
+     * load hai (naam/kataar/mediaId) toh play/pause/
+     * next/previous sirf media session se hoga, Lark
+     * screen ke saamne bilkul nahi aayega. Placeholder
+     * ("Tap to play", khaali kataar) zinda nahi hai —
+     * wahi ek cold haalat hai jahan Lark kholna +
+     * tap chalega, fir wapas peeche bhej denge.
+     */
+    private fun sessionLoaded(
+        controller: MediaController
+    ): Boolean {
+        if (realTitle(controller) != null) return true
+        val queueId = try {
+            controller.queue?.firstOrNull()?.queueId
+        } catch (ignored: Throwable) {
+            null
+        }
+        if (queueId != null) return true
+        val mediaId = try {
+            controller.metadata
+                ?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+        } catch (ignored: Throwable) {
+            null
+        }
+        return !mediaId.isNullOrBlank()
+    }
+
+    /** Saamne wala package, screen seva se; na mile toh null. */
+    private fun foregroundPackage(): String? = try {
+        ScreenControlService.instance
+            ?.foregroundApp()?.second
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /**
+     * §426: kaam se pehle saamne wala app yaad karo.
+     * User pehle se Lark me ho toh nishan lagao —
+     * use wahan se wapas bhejna nahi hai. Screen
+     * seva band ho toh previous null rahega, wapas
+     * bhejna back-button par nirbhar hoga.
+     */
+    private fun capturePreviousApp() {
+        if (previousPackage != null || userWasInLark) {
+            return
+        }
+        val pkg = foregroundPackage() ?: return
+        if (pkg == LARK_PACKAGE) {
+            userWasInLark = true
+        } else {
+            previousPackage = pkg
+        }
+    }
+
+    /**
+     * §426: Lark saamne aa gaya ho toh user ko wapas
+     * usi app par bhej do jahan woh pehle tha, gaana
+     * peeche bajta rahega. Pehla raasta pichhle app
+     * ko saamne lana (reorder, uski haalat bachi
+     * rehti hai), na ho toh accessibility back.
+     * Safalta jaanch kar: saamne Lark na raha ho
+     * tabhi true. User pehle se Lark me tha ya Lark
+     * saamne aaya hi nahi, toh kuch karna hi nahi.
+     */
+    private suspend fun restorePreviousApp(): Boolean {
+        if (userWasInLark) return true
+        // Lark khud saamne aata hai toh thodi der se
+        // aata hai — turant jaanch par peeche dikhega
+        // aur fir pop ho jayega. Chhota intezaar.
+        if (previousPackage != null) delay(500L)
+        val front = foregroundPackage()
+        if (!larkBroughtFront && front != LARK_PACKAGE) {
+            return true
+        }
+        if (front != null && front != LARK_PACKAGE) {
+            // Lark peeche ja chuka hai (user khud gaya
+            // ya system le gaya) — aur kuch mat karo.
+            return true
+        }
+        if (!stillValid()) {
+            revokedHit = true
+            return false
+        }
+        val previous = previousPackage
+        if (previous != null && previous != LARK_PACKAGE) {
+            val launch = try {
+                context.packageManager
+                    .getLaunchIntentForPackage(previous)
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (launch != null) {
+                try {
+                    launch.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                    context.startActivity(launch)
+                    firedSideEffect = true
+                    if (awaitLarkBehind()) return true
+                } catch (ignored: Throwable) {
+                    // Back wala raasta abhi baki hai.
+                }
+            }
+        }
+        // Pichhla app na mile/na khule toh back dabao —
+        // har dabav se pehle jaancho ki saamne abhi bhi
+        // Lark hi hai, warna dabav pichhle app par
+        // pad jayega.
+        val service = ScreenControlService.instance
+            ?: return false
+        repeat(2) {
+            if (foregroundPackage() != LARK_PACKAGE) {
+                return true
+            }
+            if (!stillValid()) {
+                revokedHit = true
+                return false
+            }
+            val result = try {
+                service.globalAction(
+                    "back",
+                    expectedPackage = LARK_PACKAGE,
+                    stillValid = stillValid
+                )
+            } catch (ignored: Throwable) {
+                ""
+            }
+            if (!result.contains("ho gaya")) {
+                return false
+            }
+            firedSideEffect = true
+            if (awaitLarkBehind()) return true
+        }
+        return foregroundPackage() != LARK_PACKAGE
+    }
+
+    /** Lark saamne se hate, utna intezaar karo. */
+    private suspend fun awaitLarkBehind(): Boolean {
+        // Screen seva hi na ho toh jaanch mumkin nahi —
+        // launch intent fire ho chuka hai, use hi
+        // saboot mano, jhootha nakami-note mat do.
+        if (ScreenControlService.instance == null) {
+            return true
+        }
+        repeat(6) {
+            delay(250L)
+            val front = foregroundPackage()
+            if (front != null && front != LARK_PACKAGE) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * §426: safal jawab ke saath wapas-bhejna jodo.
+     * Wapas na bhej paye toh imaandar note — gaana
+     * bajne ka daawa waisa hi sakht rahega, sirf
+     * screen wali baat saaf boli jayegi.
+     */
+    private suspend fun withRestore(message: String): String =
+        if (restorePreviousApp()) {
+            message
+        } else {
+            message + " Lark screen par hi reh gaya, " +
+                "peeche nahi bhej payi — back dabaa do, " +
+                "gaana bajta rahega."
+        }
 
     private fun appLabel(packageName: String): String {
         if (packageName == LARK_PACKAGE) return "Lark Player"
@@ -789,6 +999,10 @@ class MusicControlTool(
         // Kataar me intezaar budget kha chuka ho toh
         // pehla dabav hi na jaye.
         if (!fireAllowed(3_000L)) return deadlineMessage()
+        // §426: kuch dabane se pehle saamne wala app
+        // yaad karo — Lark saamne lana pade toh gaana
+        // bajte hi wapas yahin bhej denge.
+        capturePreviousApp()
         val controller = pickFor(action, sessions())
         val wasPlaying = controller?.let {
             isAudibleState(it)
@@ -799,7 +1013,12 @@ class MusicControlTool(
             } catch (ignored: Throwable) {
                 null
             }
-            if (done != null) return done
+            if (done != null) {
+                // §426: session se kaam ho gaya — Lark
+                // khud saamne aa gaya ho toh wapas
+                // pichhle app par bhej do.
+                return withRestore(done)
+            }
             // Rokna tha aur nahi ruka: play seedhi par
             // girna ulta kaam tha (toggle nakami par gaana
             // dobara baj jata tha) — imaandar nakami do.
@@ -810,8 +1029,43 @@ class MusicControlTool(
                     "baj raha ho sakta hai. Ek baar Lark " +
                     "me rok do, fir main sambhal lungi."
             }
-            // Session mar gaya ya dabav nahi chala — Lark
-            // ko jaga kar dobara koshish, fir imaandar jawab.
+            // §426: session zinda hai (asal gaana load)
+            // toh foreground seedhi bilkul nahi chalegi
+            // — Lark screen ke saamne laana user ko
+            // nahi chahiye. Ek aur session-dabav +
+            // jaanch, fir imaandar jawab bina Lark
+            // khole. Skip dobara nahi hoga (ek next par
+            // do gaane wala jaal).
+            if (sessionLoaded(controller)) {
+                if (fireAllowed(3_000L)) {
+                    try {
+                        pressPlay(freshOf(controller))
+                    } catch (ignored: Throwable) {
+                    }
+                    if (awaitPlaying(controller)) {
+                        return withRestore(
+                            describe(freshOf(controller))
+                        )
+                    }
+                    freshOf(controller).takeIf {
+                        isAudibleState(it)
+                    }?.let {
+                        return withRestore(describe(it))
+                    }
+                }
+                if (deadlineHit || revokedHit) {
+                    return deadlineMessage()
+                }
+                return "Gaana session se shuru pakka " +
+                    "nahi hua, aur Lark screen ke " +
+                    "saamne nahi khola 🫠 Ek baar Lark " +
+                    "khol kar gaana chala do, fir play, " +
+                    "pause, agla, pichhla sab peeche se " +
+                    "main kar dungi."
+            }
+            // Session placeholder hai ya dabav nahi
+            // chala — cold haalat, Lark ko jaga kar
+            // dobara koshish, fir imaandar jawab.
         }
         return when (action) {
             "pause" -> pauseWithoutSession()
@@ -974,7 +1228,10 @@ class MusicControlTool(
             // jagaya controller wahi proof deta hai.
             val fresh = larkSession() ?: woken
             if (fresh != null && isPlaying(fresh)) {
-                return describe(fresh)
+                // §426: cold haalat me Lark saamne aaya
+                // tha — gaana bajte hi user ko wapas
+                // usi app par bhej do jahan woh tha.
+                return withRestore(describe(fresh))
             }
         }
         if (deadlineHit) return deadlineMessage()
@@ -1159,6 +1416,10 @@ class MusicControlTool(
         if (!fireAllowed(2_500L)) return false
         if (MusicListenerService.firePackagePlay(LARK_PACKAGE)) {
             firedSideEffect = true
+            // §426: notification ka contentIntent Lark
+            // ko saamne la sakta hai — nishan lagao,
+            // wapas-bhejna jaanch kar hi hoga.
+            larkBroughtFront = true
             if (awaitPlaying(null, 2500)) return true
         }
         // 3) Search-play intent seedha Lark ko.
@@ -1211,6 +1472,10 @@ class MusicControlTool(
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
         firedSideEffect = true
+        // §426: yeh kadam Lark ko saamne la sakta hai
+        // — gaana bajte hi wapas bhejna lagega.
+        larkBroughtFront = true
+        larkOpened = true
         true
     } catch (ignored: Throwable) {
         false
@@ -1445,6 +1710,7 @@ class MusicControlTool(
             context.startActivity(intent)
             firedSideEffect = true
             larkOpened = true
+            larkBroughtFront = true
             true
         } catch (ignored: Throwable) {
             false
@@ -1845,6 +2111,7 @@ class MusicControlTool(
             context.startActivity(launch)
             firedSideEffect = true
             larkOpened = true
+            larkBroughtFront = true
             true
         } catch (ignored: Throwable) {
             false

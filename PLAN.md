@@ -22119,3 +22119,51 @@ naam ke saath sabit ho chuka hai (memory
 record); background-kaam wala badlav main
 session me chal raha hai. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §426 Music peeche-wala control (2026-12-19 raat)
+
+User shikayat screen recording se: gaana chalane
+par Lark Player screen ke saamne khul jata tha;
+use chahiye pata bhi na chale, sab background me
+ho. Us raat band-haalat gaana accessibility tap se
+asal naam ke saath baja tha (Dragon Ball Limit
+Break) — screen seva crashed thi, user ne theek ki.
+
+- **Session zinda = sirf session:** asal gaana load
+  ho (naam/kataar/mediaId) toh play/pause/next/
+  previous sirf media session/controller se hoga.
+  Dabav na chale toh bhi foreground seedhi
+  (Lark kholna/tap/search intent) nahi chalegi —
+  ek aur session-dabav + jaanch, fir imaandar
+  jawab bina Lark khole. Skip dobara nahi hota.
+- **Cold haalat hi Lark khulega:** placeholder
+  ("Tap to play", khaali kataar) ya session hi na
+  ho, tabhi purani seedhi (jagana, notification,
+  search intent, accessibility tap) chalegi.
+- **Wapas wahi screen:** kaam se pehle saamne wala
+  app yaad rakha jata hai. Gaana bajte hi user
+  wapas usi app par bhej diya jata hai (pichhla
+  app reorder-to-front, na ho toh accessibility
+  back, har dabav se pehle package jaanch).
+  Lark khud saamne aa gaya ho (session play par)
+  toh bhi wapas bheja jayega. User pehle se Lark
+  me ho toh use hataya nahi jayega. Wapas na bhej
+  paye toh jawab me imaandar note.
+- Proof niyam waisa hi sakht: STATE_PLAYING +
+  asal gaane ka naam (+ position jahan mile)
+  tabhi "baj raha hai". Design/boli achhuta.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub jar, -Xmx3g) exit 0,
+0 error, 1469 class. git diff --check saaf.
+Local commit sirf MusicTools.kt + PLAN.md ka,
+push/APK nahi — §381–§426 agle ek-saath build me
+jayenge.
+**WAITING_USER:** phone proof — (1) gaana load/
+paused haalat me play/pause/next/previous par
+Lark saamne na aaye; (2) cold haalat me gaana
+bajte hi wapas usi app/screen par pahunche jahan
+user tha, gaana peeche bajta rahe; (3) user Lark
+me hi ho toh wahi rahe. 'Ho gaya phone par'
+proof se pehle nahi.
