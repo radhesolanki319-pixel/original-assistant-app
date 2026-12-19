@@ -422,21 +422,16 @@ class MaintenanceWorker(
         // bol deti thi aur prune ki saat ginti bhi
         // kha jati thi — asal backup mit sakta tha.
         fun isValidBackupZip(file: File): Boolean = try {
+            // Sirf PK header kaafi nahi: kata/corrupt zip
+            // bhi header rakhta hai aur saat ki ginti
+            // kha kar asal backup prune karwa sakta tha.
+            // Central directory khule aur kam-se-kam ek
+            // entry ho tabhi asal backup.
             if (file.length() <= 0L) {
                 false
             } else {
-                java.io.FileInputStream(file).use { input ->
-                    val head = ByteArray(4)
-                    val read = input.read(head)
-                    read == 4 &&
-                        head[0] == 'P'.code.toByte() &&
-                        head[1] == 'K'.code.toByte() &&
-                        ((head[2] == 3.toByte() &&
-                            head[3] == 4.toByte()) ||
-                            (head[2] == 5.toByte() &&
-                                head[3] == 6.toByte()) ||
-                            (head[2] == 7.toByte() &&
-                                head[3] == 8.toByte()))
+                java.util.zip.ZipFile(file).use { zip ->
+                    zip.entries().hasMoreElements()
                 }
             }
         } catch (ignored: Throwable) {

@@ -8,6 +8,7 @@ package com.radhe.assistant.tools
 
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.UrlShown
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
@@ -92,7 +93,7 @@ class TranscribeFileTool(
             .take(200)
         val path = ToolArgs.string(args, "path").trim()
         val host = try {
-            java.net.URI(cleanProviderBaseUrl(snap.url)).host
+            UrlShown.origin(cleanProviderBaseUrl(snap.url))
         } catch (ignored: Throwable) {
             null
         }?.take(200) ?: "(provider set nahi)"
@@ -107,8 +108,16 @@ class TranscribeFileTool(
         } else {
             ""
         }
+        val language = ToolArgs.string(args, "language")
+            .trim().take(20)
         return "Transcribe this audio file (model: $model, " +
-            "provider: $host) — kharcha lag sakta hai: " +
+            "provider: $host" +
+            (if (language.isNotBlank()) {
+                ", language: $language"
+            } else {
+                ""
+            }) +
+            ") — kharcha lag sakta hai: " +
             path.take(1_000) +
             if (path.length > 1_000) {
                 "… (kul ${path.length} akshar, seema 1000 — " +
@@ -774,6 +783,7 @@ class TranscribeFileTool(
             .writeTimeout(300, TimeUnit.SECONDS)
             // Redirect band: 307/308 par audio file + key
             // dusre host par dobara bheje ja sakte the.
+            .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()

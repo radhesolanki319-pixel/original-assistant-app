@@ -17,6 +17,22 @@ package com.radhe.assistant.core
  */
 object UrlShown {
 
+    /** Anumati dabbe ke liye manzil: scheme+host+port.
+     *  Sirf host dikhane se http (key/prompt saaf
+     *  text me) aur https ek jaise dikhte the. */
+    fun origin(url: String): String? {
+        return try {
+            val uri = java.net.URI(url.trim())
+            val host = uri.host ?: return null
+            val scheme = uri.scheme?.lowercase()
+                ?: return null
+            scheme + "://" + host +
+                if (uri.port > 0) ":" + uri.port else ""
+        } catch (ignored: Throwable) {
+            null
+        }
+    }
+
     // Inke seedha baad wala tukda aam taur par token
     // hota hai (magic/reset/verify/share link).
     private val SENSITIVE_SEGMENTS = setOf(

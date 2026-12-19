@@ -20829,3 +20829,60 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §406 Dohra-kharcha/login-host + rahasya/screen audit jaal (2026-12-19 dopahar, 14:03 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Dohra kharcha/command:** Jenna cloud, image, video,
+  transcribe OkHttp clients me retryOnConnectionFailure
+  band — connection atke toh POST khud dobara nahi
+  jayega (command/kharcha do baar nahi).
+- **Login host pin:** Google/ChatGPT login kind ka
+  primary pata hamesha pakka canonical host; stored
+  URL badal/import ho jaye toh refresh token ajnabi
+  host ko nahi jayega (stored chunav prefs me achhuta).
+- **Rahasya jaal:** camelCase naam (apiKey/accessToken/
+  clientSecret/x-api-key/Authorization:) looksSecret me;
+  scrub me har scheme ka userinfo (postgres/redis),
+  bina-quote kai-shabd password kataar-ant tak, aur
+  Luhn-valid card number. Restore se aayi skill
+  list/read par scrub (save rokta tha, padhna nahi).
+- **Screen/dabba:** ScreenVision notification band ya
+  channel NONE ho toh shuruaat hi nahi (chhupa dekhna
+  kabhi nahi, wajah ke saath). Approval dabbe me tag/
+  variation-selector/FORMAT adrishya akshar band,
+  open_app label ek kataar seema-band, image/video/
+  transcribe manzil scheme://host:port (http/https
+  farak saaf), transcribe language bhi dabbe me.
+- **Baaki:** backup "valid" ab asal ZipFile central
+  directory + entry se (kata zip saat ki ginti kha kar
+  asal backup prune nahi karwayega); checkpoint list
+  mtime ek baar (20k file par ~19M stat band);
+  ContextCompressor budget ke andar per-turn 8k kataav
+  nahi (40k message poora), kataav head+tail.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1429 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§406 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: cloud_run worker authentication (worker
+code repo me nahi, user faisla), Drive account-race/
+force-overwrite pin/resumable upload, diagnostic
+cron-read kataar (user faisla), Muse door LAN HTTP
+chaabi (user faisla), FLAG_SECURE (user faisla),
+signing keystore repo me tracked + password build
+file me (user faisla), cf-connecting-ip live jaanch
+(push ke baad), JS sandbox WebView seema, Jenna
+bridge concurrent audio/feed seema, Anthropic
+live-bubble proxy-dohraav seema.
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen
+dimag, Drive, sticker/screen proof, Jenna brain
+key/Google login, nayi chaabi, LAN door faisla.
+'Sab chalta hai' proof se pehle nahi.

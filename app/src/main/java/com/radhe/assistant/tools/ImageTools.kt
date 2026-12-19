@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.core.UrlShown
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
@@ -110,7 +111,7 @@ class ImageGenerateTool(
         // lagti thi (video/transcribe wala hi niyam —
         // pin sirf dabbe ke BAAD ka badlav rokta hai).
         val host = try {
-            java.net.URI(cleanProviderBaseUrl(snap.url)).host
+            UrlShown.origin(cleanProviderBaseUrl(snap.url))
         } catch (ignored: Throwable) {
             null
         }?.take(200) ?: "(provider set nahi)"
@@ -603,6 +604,7 @@ class ImageGenerateTool(
                 .callTimeout(300, TimeUnit.SECONDS)
                 // Redirect band: key + prompt ghuma kar
                 // dusre host par nahi jayenge.
+                .retryOnConnectionFailure(false)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
@@ -619,6 +621,7 @@ class ImageGenerateTool(
                 // readTimeout taaza karke call phansa nahi sakta.
                 .callTimeout(120, TimeUnit.SECONDS)
                 .dns(UrlGuard.publicOnlyDns)
+                .retryOnConnectionFailure(false)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()

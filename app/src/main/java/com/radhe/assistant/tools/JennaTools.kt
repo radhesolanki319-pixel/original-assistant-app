@@ -65,6 +65,7 @@ class JennaTools(context: Context) {
             .callTimeout(90, TimeUnit.SECONDS)
             // Redirect band: bridge token / cloud command
             // ghuma kar dusre host par nahi jayenge.
+            .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()

@@ -197,7 +197,13 @@ class SkillStore(context: Context) {
                     } catch (ignored: Throwable) {
                         ""
                     }
-                    folder.name to BoundedRead.takeSafe(first, 160)
+                    // Restore/haath se rakhi skill ki pehli
+                    // line me rahasya ho toh suchi se model
+                    // ko waisa hi jata tha (save rokta hai,
+                    // padhna nahi rokta tha).
+                    folder.name to BoundedRead.takeSafe(
+                        SecretGuard.scrub(first), 160
+                    )
                 }
         } catch (ignored: Throwable) {
             emptyList()
@@ -260,8 +266,14 @@ class SkillStore(context: Context) {
             ) {
                 null
             } else {
+                // Kataav se pehle scrub: aadhi kati key
+                // jaal se nahi bachegi, aur restore se
+                // aayi skill ka rahasya model ko verbatim
+                // nahi jayega.
                 BoundedRead.takeSafe(
-                    BoundedRead.fileText(file, 65_536),
+                    SecretGuard.scrub(
+                        BoundedRead.fileText(file, 65_536)
+                    ),
                     MAX_SKILL_CHARS
                 )
             }

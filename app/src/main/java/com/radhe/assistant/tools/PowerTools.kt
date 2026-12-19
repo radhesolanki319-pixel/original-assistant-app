@@ -677,7 +677,11 @@ object Checkpoints {
             // poora memory me la deta tha, seema baad
             // me lagti thi. Ab ek-ek entry, sirf sabse
             // naye MAX_LIST bache rehte hain.
-            val keep = mutableListOf<File>()
+            // mtime ek hi baar padho: pehle har entry
+            // par keep (1000 tak) ke saare mtime dobara
+            // stat hote the — 20k file par ~19M syscall,
+            // woh bhi taale ke andar, snapshot atka.
+            val keep = mutableListOf<Pair<File, Long>>()
             var visited = 0
             java.nio.file.Files
                 .newDirectoryStream(dir(context).toPath())
@@ -690,15 +694,15 @@ object Checkpoints {
                         ) {
                             continue
                         }
-                        keep.add(file)
+                        keep.add(file to file.lastModified())
                         if (keep.size > MAX_LIST) {
-                            keep.minByOrNull {
-                                it.lastModified()
-                            }?.let { keep.remove(it) }
+                            keep.minByOrNull { it.second }
+                                ?.let { keep.remove(it) }
                         }
                     }
                 }
-            keep.sortedByDescending { it.lastModified() }
+            keep.sortedByDescending { it.second }
+                .map { it.first }
         }
     } catch (ignored: Throwable) {
         emptyList()

@@ -62,6 +62,19 @@ object SecretGuard {
             "card number", "pin code", "पासवर्ड"
         )
         if (banned.any { it in lower }) return true
+        // camelCase / bina-separator naam: apiKey,
+        // accessToken, clientSecret, x-api-key pehle
+        // jaal se nikal jate the (shabd-seema wali
+        // jaanch me bada akshar seema todta tha).
+        if (Regex(
+                "(?i)(api[_-]?key|access[_-]?token|" +
+                    "refresh[_-]?token|client[_-]?secret|" +
+                    "private[_-]?key|x-api-key|" +
+                    "authorization\\s*[:=])"
+            ).containsMatchIn(line)
+        ) {
+            return true
+        }
         // Chhote shabd shabd-seema par hi: pehle "hotpot"
         // me otp aur "secretary" me secret mil jata tha
         // aur aam baat yaad me ruk jati thi. api_token
@@ -216,9 +229,46 @@ object SecretGuard {
         // aakhri @ par khatam hota hai — pehle @ par
         // rukne se baaki password bach jata tha.
         // Authority pehle / ? # par khatam hoti hai.
+        // Har scheme ka userinfo: postgres://user:pass@
+        // aur redis://:pass@ pehle bach jate the.
         s = s.replace(
-            Regex("(?i)(https?://)[^/\\s?#]+@"), "$1***@"
+            Regex(
+                "(?i)([a-z][a-z0-9+.-]*://)[^/\\s?#]+@"
+            ), "$1***@"
         )
+        // Bina-quote password kai shabd ka ho sakta hai
+        // (password = correct horse battery) — aam
+        // jaal pehle shabd par rukta tha, baaki bachta
+        // tha. Kataar ke ant (ya , ; }) tak saaf.
+        s = s.replace(
+            Regex(
+                "(?i)((?:password|passwd|passcode)" +
+                    "[\"']?\\s*[:=]\\s*)[^\\r\\n,;}]+"
+            ), "$1***"
+        )
+        // Card number: Luhn-valid 13-19 ank hi katega,
+        // aam lamba ank (order/tracking) bachega.
+        s = s.replace(
+            Regex("\\b\\d(?:[ -]?\\d){12,18}\\b")
+        ) { match ->
+            val digits = match.value.filter { it.isDigit() }
+            var sum = 0
+            var doubleIt = false
+            for (ch in digits.reversed()) {
+                var d = ch - '0'
+                if (doubleIt) {
+                    d *= 2
+                    if (d > 9) d -= 9
+                }
+                sum += d
+                doubleIt = !doubleIt
+            }
+            if (digits.length in 13..19 && sum % 10 == 0) {
+                "***"
+            } else {
+                match.value
+            }
+        }
         s = s.replace(
             Regex("(?i)bot\\d{6,}:[A-Za-z0-9_-]{20,}"), "bot***"
         )

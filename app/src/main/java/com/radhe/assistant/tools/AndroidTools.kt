@@ -445,7 +445,12 @@ class OpenAppTool(
     private fun candidateText(
         candidates: List<ResolvedApp>
     ): String = candidates.take(8).joinToString(", ") {
-        PromptFence.strip(it.label) + " (" +
+        // Label teesri app ka hai: newline se nakli
+        // "Note: surakshit hai" kataar dabbe me ban
+        // sakti thi — ek kataar, seema-band.
+        PromptFence.strip(it.label)
+            .replace(Regex("[\\r\\n]+"), " ")
+            .take(120) + " (" +
             it.packageName + ")"
     } + if (candidates.size > 8) {
         " aur " + (candidates.size - 8) + " aur"
@@ -465,7 +470,10 @@ class OpenAppTool(
         val resolved = resolution.resolved
         return when {
             resolved != null ->
-                "App kholna hai: ${resolved.label}\n" +
+                "App kholna hai: " +
+                    resolved.label
+                        .replace(Regex("[\\r\\n]+"), " ")
+                        .take(120) + "\n" +
                     "Package: ${resolved.packageName}" +
                     if (resolved.label.equals(
                             wanted, ignoreCase = true

@@ -34,7 +34,7 @@ object ContextCompressor {
         keepRecent: Int = KEEP_RECENT
     ): Split? {
         if (turns.isEmpty()) return null
-        val capped = cap(turns)
+        val capped = cap(turns, maxChars)
         // Akela turn saar me nahi jayega: pehle seema
         // chhoti ho toh older khaali aur recent wahi ek
         // turn bankar upar khaali saar-header jud jata
@@ -137,25 +137,55 @@ object ContextCompressor {
         keepRecent: Int = KEEP_RECENT
     ): List<Turn> {
         val parts = split(turns, maxChars, keepRecent)
-            ?: return cap(turns)
+            ?: return cap(turns, maxChars)
         return listOf(Turn("system", tier1Summary(parts.older))) + parts.recent
     }
 
-    private fun cap(turns: List<Turn>): List<Turn> = turns.map { turn ->
+    private fun cap(
+        turns: List<Turn>,
+        maxChars: Int = MAX_TOTAL_CHARS
+    ): List<Turn> {
         // Kataav se pehle rahasya-saaf: rakhi baat ki
         // chipki key taaza turn bankar (kabhi dusre
         // provider ko) phir nahi jayegi, aur aadhi
         // kati key jaal se nahi bachegi.
-        val scrubbed = SecretGuard.scrub(turn.content)
-        if (scrubbed.length > MAX_SINGLE_CHARS) {
-            turn.copy(
-                content = BoundedRead.takeSafe(scrubbed, MAX_SINGLE_CHARS) +
-                    "\n... [lamba tha, kata gaya]"
-            )
-        } else if (scrubbed != turn.content) {
-            turn.copy(content = scrubbed)
+        val scrubbedTurns = turns.map { turn ->
+            val scrubbed = SecretGuard.scrub(turn.content)
+            if (scrubbed != turn.content) {
+                turn.copy(content = scrubbed)
+            } else {
+                turn
+            }
+        }
+        val total = scrubbedTurns.sumOf {
+            it.content.length.toLong()
+        }
+        // Kul budget ke andar ho toh per-turn 8k kataav
+        // nahi: akela 40k message (48k budget me) pehle
+        // sirf pehle 8k me jata tha, ant ki hidayat
+        // chup-chaap kho jati thi. Budget paar ho tabhi
+        // 8k seema (taaza hisse ka hisaab usi par hai).
+        val limit = if (total <= maxChars) {
+            maxChars.coerceAtLeast(1)
         } else {
-            turn
+            MAX_SINGLE_CHARS
+        }
+        return scrubbedTurns.map { turn ->
+            if (turn.content.length > limit) {
+                // Head+tail: ant ki baat (aksar asal
+                // hidayat) bhi bache, sirf shuruaat nahi.
+                val headChars = limit * 3 / 4
+                val tailChars = (limit - headChars)
+                    .coerceAtLeast(0)
+                turn.copy(
+                    content = BoundedRead.takeSafe(
+                        turn.content, headChars
+                    ) + "\n... [beech ka hissa kata gaya] ...\n" +
+                        turn.content.takeLast(tailChars)
+                )
+            } else {
+                turn
+            }
         }
     }
 

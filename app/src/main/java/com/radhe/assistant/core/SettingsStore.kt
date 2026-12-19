@@ -741,7 +741,19 @@ class SettingsStore(context: Context) {
         // dimag ko asal banayega. Dusre prakar par koi
         // default nahi.
         val storedUrl = providerUrl
+        // Login token sirf apne pakke host ko jayega:
+        // stored URL kabhi badal/import ho jaye toh
+        // refresh-token wala raasta ajnabi host par
+        // token bhej sakta tha (fallback raaste pakke
+        // host par the, primary nahi). Stored chunav
+        // prefs me achhuta hai, sirf is tasveer me
+        // login kind ka pata pakka host hai.
         val primaryUrl = when {
+            kind == ProviderKind.GOOGLE_LOGIN ->
+                "https://daily-cloudcode-pa" +
+                    ".googleapis.com"
+            kind == ProviderKind.CHATGPT_LOGIN ->
+                "https://api.openai.com/v1"
             storedUrl.isNotBlank() -> storedUrl
             kind == ProviderKind.GEMINI &&
                 (mainModel.isBlank() ||

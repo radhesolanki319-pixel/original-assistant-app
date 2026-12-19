@@ -184,7 +184,17 @@ internal fun dialogSafe(text: String): String =
                 ch.code != 0xFEFF && ch.code != 0x00AD &&
                 ch.code != 0x2060 &&
                 ch.code !in 0x202A..0x202E &&
-                ch.code !in 0x2066..0x2069)
+                ch.code !in 0x2066..0x2069 &&
+                // Tag akshar (U+E0000..E007F), variation
+                // selector aur baaki FORMAT akshar bhi
+                // adrishya hain — notes.txt<invisible>
+                // dabbe me notes.txt dikh kar dusri
+                // file par haan dilwa sakta tha.
+                ch.code !in 0xE0000..0xE007F &&
+                ch.code !in 0xFE00..0xFE0F &&
+                ch.code !in 0xE0100..0xE01EF &&
+                Character.getType(ch) !=
+                    Character.FORMAT.toInt())
     }.joinToString("")
 
 object ApprovalGate {

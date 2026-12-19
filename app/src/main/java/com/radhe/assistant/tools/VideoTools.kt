@@ -9,6 +9,7 @@ package com.radhe.assistant.tools
 import android.content.Context
 import android.content.Intent
 import com.radhe.assistant.core.AtomicWrite
+import com.radhe.assistant.core.UrlShown
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
@@ -112,7 +113,7 @@ class VideoGenerateTool(
             MAX_MODEL_CHARS
         )
         val host = try {
-            java.net.URI(cleanProviderBaseUrl(snap.url)).host
+            UrlShown.origin(cleanProviderBaseUrl(snap.url))
         } catch (ignored: Throwable) {
             null
         }?.take(200) ?: "(provider set nahi)"
@@ -954,6 +955,7 @@ class VideoGenerateTool(
                 .callTimeout(300, TimeUnit.SECONDS)
                 // Redirect band: key + prompt ghuma kar
                 // dusre host par nahi jayenge.
+                .retryOnConnectionFailure(false)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()

@@ -358,6 +358,41 @@ class ScreenVisionService : Service() {
                 // type ke saath foreground, phir
                 // projection maango.
                 createChannel()
+                // Notification band/channel NONE ho toh
+                // shade me "screen dekh rahi hai" aur
+                // Band-karo button dikhega hi nahi, par
+                // capture chal padta — chhupa dekhna
+                // kabhi nahi. Band ho toh shuruaat roko.
+                val notifManager = getSystemService(
+                    Context.NOTIFICATION_SERVICE
+                ) as? NotificationManager
+                val channelOff = if (
+                    Build.VERSION.SDK_INT >=
+                    Build.VERSION_CODES.O
+                ) {
+                    notifManager
+                        ?.getNotificationChannel(CHANNEL_ID)
+                        ?.importance ==
+                        NotificationManager.IMPORTANCE_NONE
+                } else {
+                    false
+                }
+                if (notifManager == null ||
+                    !notifManager.areNotificationsEnabled() ||
+                    channelOff
+                ) {
+                    ScreenVision.noteStartError(
+                        "Screen dekhna shuru nahi kiya: " +
+                            "notification band hai, isliye " +
+                            "dekhne ki khabar aur band " +
+                            "karne ka button dikhega nahi. " +
+                            "Phone ki setting me Jenna ki " +
+                            "notification chalu karke phir " +
+                            "bolo."
+                    )
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val notification = buildNotification()
                 if (Build.VERSION.SDK_INT >=
                     Build.VERSION_CODES.Q
