@@ -21219,3 +21219,72 @@ ek-saath build me, relay deploy push ke saath.
 agle build par band-haalat asal awaaz/gaane ka
 naam proof, teen dimag, Drive, sticker proof,
 Jenna brain key/Google login, LAN door faisla.
+
+## §412 Anthropic dohra-text + JS hang + budget/rate + Drive pin (2026-12-19 dopahar)
+
+Do-agent audit ke pakke jaal band (design/boli/
+persona achhuta):
+
+- **Anthropic dohra text:** message_start aur
+  content_block_start wala text bubble me turant
+  nahi jata — pending rehta hai. Asal delta wahi
+  dohra de toh dabta hai, aage badhe toh sirf
+  aage wala hissa judta hai, delta alag raaste
+  jaye toh delta hi asal. Cumulative delta
+  (ab-tak-ka-poora) par sirf naya hissa. Delta
+  aaye hi na toh block band/stream ant par ek
+  baar dikhta hai. Pehle dohra text live bubble
+  aur saved jawab dono me bach jata tha.
+- **JS sandbox:** done() ab sirf ishara hai,
+  natija JS ke andar 12k kata hua kheencha
+  jata hai — done(bada text) se app process me
+  bada String ghusana band. done() ke baad code
+  atke toh pull seema par wahi probe-terminate
+  jaal (pehle timeout hat jata tha, renderer
+  hamesha jama reh sakta tha). Ek samay par ek
+  hi javascript_run.
+- **Cron budget:** dohrane wale kaamon par kul
+  192 run/din seema (prefs commit ginati, din
+  badle taaza); paar ho toh baari skip, agla
+  grid bindu waisa hi, khabar din me ek baar.
+  Ek-baar wala kaam bahar (har baar alag
+  anumati, skip par kho jata).
+- **ACP/MCP rate budget** (core/RateBudget):
+  minute + din seemayein. ACP prompt 6/min,
+  200/din, ek session me ek turn. MCP gated
+  6/min 200/din, ungated web 20/min 500/din.
+  Mana maujooda error/isError aakar me.
+- **Drive haan-pin:** "kuchal do" wali haan ke
+  samay ki file-id + cloud modifiedTime bandhi
+  (consent round-trip me bhi); upload par
+  pehchan badli mile toh ruk kar dobara haan.
+  PATCH se turant pehle taaza suchi — beech me
+  badlav/nayi copy dikhe toh restore-check ke
+  saath rukna. Pin khaali ho (naya phone) toh
+  purana bartav, imaandar seema.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1451 class. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§412 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle. Relay deploy
+push ke saath.
+Bache jaal: Drive resumable upload (>5MB zip
+phone test pehle), cloud_run/bridge_send
+idempotency, libraryAudio kataar seema,
+cloud_run worker authentication (user faisla),
+Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore
+repo me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+background max_tokens (OpenAI/Gemini/ChatGPT).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke
+ya agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

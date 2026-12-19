@@ -5,6 +5,7 @@ import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.RateBudget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -53,6 +54,11 @@ object AcpBridge {
      *  (pehle sessionId dekha hi nahi jata tha, ek client
      *  ka cancel sab ACP turn maar deta tha). */
     private val activeJobs = ConcurrentHashMap<Job, String>()
+
+    // Ek session me ek hi turn (§411): pehle ek hi
+    // sessionId par parallel prompt chal sakte the.
+    private val inFlightSessions: MutableSet<String> =
+        Collections.synchronizedSet(mutableSetOf())
 
     /**
      * JSON-RPC request ka jawab JSON text me. Kabhi exception nahi.
@@ -205,8 +211,33 @@ object AcpBridge {
                 "Prompt bahut lamba hai " +
                     "($MAX_PROMPT_CHARS akshar seema).")
         }
-        val app = AssistantApp.from(context)
+        // Rate budget (§411): token wala local
+        // client loop me prompt chala kar din bhar
+        // ka model kharcha kar sakta tha — minute
+        // aur din dono seemayein, maujooda error
+        // aakar me hi mana.
+        if (!RateBudget.tryConsume(
+                context, "acp_prompt",
+                perMinute = 6, perDay = 200
+            )
+        ) {
+            return error(
+                id, -32000,
+                "Rate seema poori ho gayi — thodi " +
+                    "der baad koshish karo."
+            )
+        }
+        synchronized(inFlightSessions) {
+            if (!inFlightSessions.add(sessionId)) {
+                return error(
+                    id, -32000,
+                    "Is session me ek turn pehle se " +
+                        "chal raha hai."
+                )
+            }
+        }
         val answer = try {
+            val app = AssistantApp.from(context)
             runBlocking {
                 withTimeoutOrNull(TURN_TIMEOUT_MS) {
                     // Apna job darj karo taaki session/cancel
@@ -251,7 +282,11 @@ object AcpBridge {
         } catch (error: Throwable) {
             CrashRecorder.record(context, "AcpBridge.prompt", error)
             null
-        } ?: return error(id, -32603, "Jawab samay par nahi aaya.")
+        }
+        inFlightSessions.remove(sessionId)
+        if (answer == null) {
+            return error(id, -32603, "Jawab samay par nahi aaya.")
+        }
         return result(
             id,
             JSONObject()

@@ -234,6 +234,18 @@ object DriveSyncManager {
     @Volatile
     private var sPendingConsentForceOverwrite = false
 
+    // Haan ke samay ki cloud pehchan (§411): kis
+    // file id / kis modifiedTime ko kuchalne ki
+    // haan mili thi. Upload par pehchan badli mile
+    // toh haan purani pad gayi — ruk kar dobara
+    // haan, dusre phone ki taaza backup bina
+    // poochhe nahi kuchlegi. Consent round-trip
+    // me bhi yahi pin bachta hai.
+    @Volatile
+    private var sPendingConsentForcePinId: String? = null
+    @Volatile
+    private var sPendingConsentForcePinMs = 0L
+
     // Ek user-tap par consent dabba sirf ek baar.
     // Consent OK ke baad bhi auth fail ho (anumati
     // turant wapas li gayi / file permission na
@@ -620,6 +632,12 @@ object DriveSyncManager {
                     sAccountGeneration.incrementAndGet()
                     sPendingConsentAction = null
                     sPendingConsentForceOverwrite = false
+                    val pendingPinId =
+                        sPendingConsentForcePinId
+                    val pendingPinMs =
+                        sPendingConsentForcePinMs
+                    sPendingConsentForcePinId = null
+                    sPendingConsentForcePinMs = 0L
                     sConsentAttempts.set(0)
                     // Naya account = purane account ki
                     // file id aur sync samay bekaar hai.
@@ -648,8 +666,14 @@ object DriveSyncManager {
                     val pending = sPendingConsentAction
                     val pendingForce =
                         sPendingConsentForceOverwrite
+                    val pendingPinId =
+                        sPendingConsentForcePinId
+                    val pendingPinMs =
+                        sPendingConsentForcePinMs
                     sPendingConsentAction = null
                     sPendingConsentForceOverwrite = false
+                    sPendingConsentForcePinId = null
+                    sPendingConsentForcePinMs = 0L
                     if (resultCode == Activity.RESULT_OK &&
                         email.isNotBlank()
                     ) {
@@ -661,7 +685,9 @@ object DriveSyncManager {
                                 activity,
                                 userInitiated = false,
                                 forceOverwriteNewer =
-                                    pendingForce
+                                    pendingForce,
+                                forcePinId = pendingPinId,
+                                forcePinMs = pendingPinMs
                             )
                             "restore" -> startRestore(
                                 activity, email,
@@ -736,12 +762,20 @@ object DriveSyncManager {
                             sPendingConsentAction = null
                             sPendingConsentForceOverwrite =
                                 false
+                            val pendingPinId =
+                                sPendingConsentForcePinId
+                            val pendingPinMs =
+                                sPendingConsentForcePinMs
+                            sPendingConsentForcePinId = null
+                            sPendingConsentForcePinMs = 0L
                             when (pending) {
                                 "backup" -> manualBackupNow(
                                     activity,
                                     userInitiated = false,
                                     forceOverwriteNewer =
-                                        pendingForce
+                                        pendingForce,
+                                    forcePinId = pendingPinId,
+                                    forcePinMs = pendingPinMs
                                 )
                                 "restore" -> startRestore(
                                     activity, email,
@@ -1015,7 +1049,9 @@ object DriveSyncManager {
         // (authorize wala raasta pending kaam ko
         // dobara yahi laata hai); asal backup se
         // aayi haan yahi bandhti hai.
-        forceOverwriteNewer: Boolean? = null
+        forceOverwriteNewer: Boolean? = null,
+        forcePinId: String? = null,
+        forcePinMs: Long = 0L
     ) {
         if (sConsentAttempts.get() >= 1) {
             // Ek baar dabba dikh chuka, phir bhi auth
@@ -1024,6 +1060,8 @@ object DriveSyncManager {
             // ginati nayi hogi.
             sPendingConsentAction = null
             sPendingConsentForceOverwrite = false
+            sPendingConsentForcePinId = null
+            sPendingConsentForcePinMs = 0L
             setStatus(
                 activity,
                 "Drive permission ek baar maang li, " +
@@ -1036,9 +1074,13 @@ object DriveSyncManager {
         sPendingConsentAction = pendingAction
         if (pendingAction != "backup") {
             sPendingConsentForceOverwrite = false
+            sPendingConsentForcePinId = null
+            sPendingConsentForcePinMs = 0L
         } else if (forceOverwriteNewer != null) {
             sPendingConsentForceOverwrite =
                 forceOverwriteNewer
+            sPendingConsentForcePinId = forcePinId
+            sPendingConsentForcePinMs = forcePinMs
         }
         setStatus(
             activity, "Drive permission phir chahiye..."
@@ -1167,7 +1209,9 @@ object DriveSyncManager {
     private fun manualBackupNow(
         activity: Activity,
         userInitiated: Boolean = true,
-        forceOverwriteNewer: Boolean = false
+        forceOverwriteNewer: Boolean = false,
+        forcePinId: String? = null,
+        forcePinMs: Long = 0L
     ) {
         if (userInitiated) sConsentAttempts.set(0)
         val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
@@ -1220,6 +1264,27 @@ object DriveSyncManager {
                 )
             }
             return
+        }
+        // Haan wali pehchan yahi bandho (§411):
+        // consent se aaya pin waisa hi, warna
+        // haan ke pal ki prefs pehchan.
+        val effectivePinId = if (forceOverwriteNewer) {
+            forcePinId ?: prefString(
+                prefs(activity), KEY_FILE_ID
+            ).ifBlank { null }
+        } else {
+            null
+        }
+        val effectivePinMs = if (forceOverwriteNewer) {
+            if (forcePinMs > 0L) {
+                forcePinMs
+            } else {
+                prefLong(
+                    prefs(activity), KEY_CLOUD_MODIFIED_AT
+                )
+            }
+        } else {
+            0L
         }
         val syncOp = beginSync()
         if (syncOp == 0L) {
@@ -1283,7 +1348,9 @@ object DriveSyncManager {
                 }
                 uploadOrUpdateSingleFile(
                     activity, email, zip, generation,
-                    forceOverwriteNewer
+                    forceOverwriteNewer,
+                    forcePinId = effectivePinId,
+                    forcePinMs = effectivePinMs
                 )
                 requireAccountCurrent(
                     activity, email, generation
@@ -1310,14 +1377,16 @@ object DriveSyncManager {
                 launchConsent(
                     activity, email,
                     consent.consentIntent, "backup",
-                    forceOverwriteNewer
+                    forceOverwriteNewer,
+                    effectivePinId, effectivePinMs
                 )
             } catch (auth: HttpAuthException) {
                 // Taaza token par bhi anumati nahi —
                 // consent dabba hi raasta hai.
                 launchConsent(
                     activity, email, null, "backup",
-                    forceOverwriteNewer
+                    forceOverwriteNewer,
+                    effectivePinId, effectivePinMs
                 )
             } catch (error: Throwable) {
                 setStatus(
@@ -1934,6 +2003,8 @@ object DriveSyncManager {
         zipFile: File,
         generation: Long,
         forceOverwriteNewer: Boolean = false,
+        forcePinId: String? = null,
+        forcePinMs: Long = 0L,
         // Sirf auto-sync par true: chhoti local
         // haalat bade cloud backup ko bina user
         // ki haan ke nahi kuchlegi (§373).
@@ -1958,7 +2029,7 @@ object DriveSyncManager {
             trashFailed = uploadWithToken(
                 context, email, generation, token,
                 zipFile, forceOverwriteNewer,
-                shrinkageGuard
+                shrinkageGuard, forcePinId, forcePinMs
             )
         } catch (auth: HttpAuthException) {
             // Token purana pad gaya — system ko bhoolne
@@ -1976,7 +2047,7 @@ object DriveSyncManager {
             trashFailed = uploadWithToken(
                 context, email, generation, token,
                 zipFile, forceOverwriteNewer,
-                shrinkageGuard
+                shrinkageGuard, forcePinId, forcePinMs
             )
         }
         requireAccountCurrent(context, email, generation)
@@ -1990,7 +2061,9 @@ object DriveSyncManager {
         token: String,
         zipFile: File,
         forceOverwriteNewer: Boolean = false,
-        shrinkageGuard: Boolean = false
+        shrinkageGuard: Boolean = false,
+        forcePinId: String? = null,
+        forcePinMs: Long = 0L
     ): Int {
         val store = prefs(context)
         // Har upload se pehle usi naam ki saari
@@ -2030,6 +2103,34 @@ object DriveSyncManager {
         val newest = all.firstOrNull()
         val knownCloudMs =
             prefLong(store, KEY_CLOUD_MODIFIED_AT)
+        // Haan-pin jaanch (§411): haan jis file/
+        // samay ke liye mili thi, upload par wahi
+        // mile tabhi kuchlega. Beech me dusre
+        // phone ki taaza backup aa gayi ho ya
+        // chuni file badal gayi ho toh ruk kar
+        // dobara haan — purani haan nayi backup
+        // par nahi lagegi. Pin khaali ho (naya
+        // phone, pehchan hi nahi thi) toh purana
+        // bartav, imaandar seema.
+        if (forceOverwriteNewer && chosen != null &&
+            ((forcePinId != null &&
+                chosen.id != forcePinId) ||
+                (forcePinMs > 0L && newest != null &&
+                    newest.modifiedAtMs > 0L &&
+                    newest.modifiedAtMs != forcePinMs))
+        ) {
+            store.edit()
+                .putBoolean(KEY_NEEDS_RESTORE_CHECK, true)
+                .commit()
+            throw IllegalStateException(
+                "Haan ke baad Drive wali backup " +
+                    "badal gayi hai (dusra phone?) — " +
+                    "use kuchalne se rok diya. " +
+                    "Backup Now phir dabakar nayi " +
+                    "haal par haan karo, ya pehle " +
+                    "Restore dabao."
+            )
+        }
         if (!forceOverwriteNewer &&
             chosen != null && newest != null &&
             (knownCloudMs <= 0L ||
@@ -2080,6 +2181,42 @@ object DriveSyncManager {
         }
         requireAccountCurrent(context, email, generation)
         if (chosen != null) {
+            // PATCH se turant pehle taaza suchi
+            // (§411): pehli suchi aur PATCH ke
+            // beech dusra phone wahi file badal
+            // de ya nayi copy la de toh bina
+            // shart PATCH use kuchal deta tha.
+            // Badlav dikhe toh ruk kar restore-
+            // check; file gayab ho toh purana
+            // 404 -> nayi file wala raasta.
+            val relist = findAllDriveFiles(token)
+            requireAccountCurrent(
+                context, email, generation
+            )
+            val changedDuringUpload = relist.any { fresh ->
+                val orig = all.firstOrNull {
+                    it.id == fresh.id
+                }
+                orig == null ||
+                    (orig.modifiedAtMs > 0L &&
+                        fresh.modifiedAtMs > 0L &&
+                        orig.modifiedAtMs !=
+                            fresh.modifiedAtMs)
+            }
+            if (changedDuringUpload) {
+                store.edit()
+                    .putBoolean(
+                        KEY_NEEDS_RESTORE_CHECK, true
+                    )
+                    .commit()
+                throw IllegalStateException(
+                    "Upload ke beech Drive wali " +
+                        "backup badal gayi (dusra " +
+                        "phone?) — kuchalne se rok " +
+                        "diya. Pehle Restore dabao, " +
+                        "ya Backup Now par haan karo."
+                )
+            }
             val (code, body) =
                 patchMedia(token, chosen.id, zipFile)
             if (code in 200..299) {

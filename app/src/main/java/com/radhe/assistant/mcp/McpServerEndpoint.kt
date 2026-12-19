@@ -5,6 +5,7 @@ import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.RateBudget
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
 import kotlinx.coroutines.CancellationException
@@ -196,6 +197,30 @@ object McpServerEndpoint {
         ) {
             return callResult(
                 "Arguments object hone chahiye.", isError = true
+            )
+        }
+        // Rate budget (§411): bina-dabba web call
+        // loop me bandwidth/search quota kha sakti
+        // thi, dabbe wali call loop me anumati
+        // dabba spam. Dono ki alag seemayein,
+        // maujooda isError aakar me mana.
+        val gated = tool.name !in ungated
+        val withinBudget = if (gated) {
+            RateBudget.tryConsume(
+                context, "mcp_gated",
+                perMinute = 6, perDay = 200
+            )
+        } else {
+            RateBudget.tryConsume(
+                context, "mcp_ungated",
+                perMinute = 20, perDay = 500
+            )
+        }
+        if (!withinBudget) {
+            return callResult(
+                "Rate seema poori ho gayi — thodi " +
+                    "der baad koshish karo.",
+                isError = true
             )
         }
         val argsJson =

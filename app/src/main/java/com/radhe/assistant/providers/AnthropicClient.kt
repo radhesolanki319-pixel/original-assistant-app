@@ -472,15 +472,141 @@ class AnthropicClient : ModelClient {
         // delta aaye hi na toh initial hi jawab hai.
         var initialTextLength = 0
         var initialTextPending = false
+        // Initial text bubble me turant NAHI jata:
+        // asal stream wahi text dohra de toh
+        // dropInitialText sirf saved text saaf
+        // karta tha, bubble aur fullText (dono
+        // append-only) me dohra text bach jata
+        // tha. Emission stream ke ant tak ruki
+        // rehti hai; asal block/delta aaye toh
+        // initial chup-chaap gir jata hai, na
+        // aaye toh ant me ek baar dikhta hai.
+        val pendingInitialDelta = StringBuilder()
         fun dropInitialText() {
             if (initialTextPending) {
                 initialTextPending = false
+                pendingInitialDelta.setLength(0)
                 text.setLength(
                     (text.length - initialTextLength)
                         .coerceAtLeast(0)
                 )
                 initialTextLength = 0
             }
+        }
+        fun flushInitialText() {
+            if (initialTextPending &&
+                pendingInitialDelta.isNotEmpty()
+            ) {
+                onDelta(pendingInitialDelta.toString())
+            }
+            initialTextPending = false
+            pendingInitialDelta.setLength(0)
+            initialTextLength = 0
+        }
+        // content_block_start wala text bhi wahi
+        // jaal rakhta hai: kuch proxy start me
+        // poora text dekar delta me wahi dohra
+        // dete hain, kuch delta hi cumulative
+        // (ab-tak-ka-poora) bhejte hain. Start
+        // text pending rehta hai; delta use
+        // dohra raha ho toh delta dabta hai,
+        // aage badhe toh sirf aage wala hissa
+        // judta hai, delta alag raaste jaye toh
+        // delta hi asal hai aur start girta
+        // hai. Delta aaye hi na toh block band
+        // hone / stream ant par start dikhta hai.
+        class BlockTextState {
+            var pendingStart: String? = null
+            val reproduced = StringBuilder()
+            val visible = StringBuilder()
+            var visibleCapped = false
+        }
+        val blockTexts = mutableMapOf<Int, BlockTextState>()
+        fun blockText(index: Int): BlockTextState =
+            blockTexts.getOrPut(index) { BlockTextState() }
+        fun emitBlockPiece(
+            state: BlockTextState,
+            piece: String
+        ) {
+            if (piece.isEmpty()) return
+            text.append(piece)
+            onDelta(piece)
+            if (!state.visibleCapped) {
+                if (state.visible.length + piece.length >
+                    MAX_BLOCK_TEXT_TRACK
+                ) {
+                    state.visibleCapped = true
+                    state.visible.setLength(0)
+                } else {
+                    state.visible.append(piece)
+                }
+            }
+        }
+        fun flushPendingStart(index: Int) {
+            val state = blockTexts[index] ?: return
+            val pending = state.pendingStart ?: return
+            state.pendingStart = null
+            state.reproduced.setLength(0)
+            emitBlockPiece(state, pending)
+        }
+        // Delta ka asal judne wala hissa lautata
+        // hai (raw deltaText ke liye bhi wahi).
+        fun acceptTextDelta(
+            index: Int,
+            piece: String
+        ): String {
+            val state = blockText(index)
+            val pending = state.pendingStart
+            if (pending != null) {
+                val candidate =
+                    state.reproduced.toString() + piece
+                return when {
+                    pending.startsWith(candidate) -> {
+                        state.reproduced.setLength(0)
+                        state.reproduced.append(candidate)
+                        if (candidate.length ==
+                            pending.length
+                        ) {
+                            state.pendingStart = null
+                            state.reproduced.setLength(0)
+                            emitBlockPiece(state, pending)
+                        }
+                        ""
+                    }
+                    candidate.startsWith(pending) -> {
+                        state.pendingStart = null
+                        state.reproduced.setLength(0)
+                        emitBlockPiece(state, pending)
+                        val excess =
+                            candidate.substring(pending.length)
+                        emitBlockPiece(state, excess)
+                        excess
+                    }
+                    else -> {
+                        // Delta alag raaste gaya:
+                        // delta stream hi asal hai.
+                        state.pendingStart = null
+                        state.reproduced.setLength(0)
+                        emitBlockPiece(state, candidate)
+                        candidate
+                    }
+                }
+            }
+            // Cumulative delta: ab-tak-ka-poora
+            // phir se aaya ho toh sirf naya
+            // hissa judega, poora dohra nahi.
+            if (!state.visibleCapped &&
+                state.visible.isNotEmpty() &&
+                piece.length >= state.visible.length &&
+                piece.startsWith(state.visible.toString())
+            ) {
+                val excess =
+                    piece.substring(state.visible.length)
+                emitBlockPiece(state, excess)
+                return excess
+            }
+            emitBlockPiece(state, piece)
+            return piece
         }
         val toolBlocks = linkedMapOf<Int, ToolBlockBuilder>()
         // Kachche content block waisi hi bacha rakho:
@@ -682,7 +808,8 @@ class AnthropicClient : ModelClient {
                                 text.append(piece)
                                 initialTextLength += piece.length
                                 initialTextPending = true
-                                onDelta(piece)
+                                pendingInitialDelta
+                                    .append(piece)
                             }
                         }
                         // Proxy poora message yahi bhej de
@@ -730,8 +857,12 @@ class AnthropicClient : ModelClient {
                             .primitiveContent()
                         if (!piece.isNullOrEmpty()) {
                             stallGuard.progressed()
-                            text.append(piece)
-                            onDelta(piece)
+                            // Pending rakho: delta
+                            // wahi dohra de toh dohra
+                            // nahi judega (acceptTextDelta).
+                            flushPendingStart(index)
+                            blockText(index).pendingStart =
+                                piece
                         }
                     }
                     if (block?.get("type").primitiveContent() == "tool_use"
@@ -766,13 +897,13 @@ class AnthropicClient : ModelClient {
                             val piece = delta["text"].primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()
-                                text.append(piece)
-                                onDelta(piece)
+                                val accepted =
+                                    acceptTextDelta(index, piece)
                                 rawBlock(index)?.let {
                                     if (it.type.isEmpty()) {
                                         it.type = "text"
                                     }
-                                    it.deltaText.append(piece)
+                                    it.deltaText.append(accepted)
                                 }
                             }
                         }
@@ -900,6 +1031,7 @@ class AnthropicClient : ModelClient {
                     val index =
                         root["index"].primitiveInt() ?: 0
                     if (index < 0) continue
+                    flushPendingStart(index)
                     rawBlocks[rawKey(index)]?.stopped = true
                     toolBlocks[toolKey(index)]?.stopped = true
                 }
@@ -1041,6 +1173,15 @@ class AnthropicClient : ModelClient {
                     }
                 }
             }
+        }
+
+        // Ruka hua initial / block-start text ab
+        // ek baar dikhega — asal stream ne use
+        // dohra nahi diya, yahi jawab hai. Kata
+        // note iske baad lagega, kram sahi rahega.
+        flushInitialText()
+        for (index in blockTexts.keys.toList()) {
+            flushPendingStart(index)
         }
 
         if (sawAnyData && !sawStop && finishReason == null) {
@@ -1802,6 +1943,10 @@ class AnthropicClient : ModelClient {
         // aayein toh continuation nahi hoga (memory
         // bandhi rahe, purana kata-note raasta).
         private const val MAX_RAW_BLOCKS = 128
+        // Cumulative-delta pehchan ke liye block
+        // text yaad rakhne ki seema; paar ho toh
+        // pehchan band, aam jod chalta rahega.
+        private const val MAX_BLOCK_TEXT_TRACK = 262_144
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

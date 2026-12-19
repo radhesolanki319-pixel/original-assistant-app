@@ -370,17 +370,27 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 })();
                 var __out = __result === undefined
                   ? '(no return value)' : __fmt(__result);
-                AndroidBridge.done(((__logs.length
+                window.__jennaOut = ((__logs.length
                     ? __logs.join('\n') + '\n' : '') +
-                  __out).slice(0, 12000));
+                  __out).slice(0, 12000);
+                AndroidBridge.done();
               } catch (e) {
-                AndroidBridge.done(((__logs.length
+                window.__jennaOut = ((__logs.length
                     ? __logs.join('\n') + '\n' : '') +
                   'Error: ' +
-                  (e && e.stack ? e.stack : e)).slice(0, 12000));
+                  (e && e.stack ? e.stack : e)).slice(0, 12000);
+                AndroidBridge.done();
               }
             })();
         """.trimIndent()
+        // Ek samay par ek hi sandbox: sab WebView ek
+        // hi renderer share karte hain, parallel run
+        // CPU/memory guna karte the aur ek atke run
+        // ka terminate dusre ko bhi gira deta tha.
+        if (!RUNNING.compareAndSet(false, true)) {
+            return "Ek JavaScript pehle se chal raha " +
+                "hai — uske khatam hone ke baad chalao."
+        }
         return try {
             val result = runInWebView(wrapped, timeoutSec * 1000)
             BoundedRead.takeSafe(result, 12_000)
@@ -390,6 +400,8 @@ class JavascriptRunTool(private val context: Context) : Tool {
             "JavaScript nahi chala: " +
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
+        } finally {
+            RUNNING.set(false)
         }
     }
 
@@ -510,8 +522,10 @@ class JavascriptRunTool(private val context: Context) : Tool {
             }
         }
 
+        var timeoutRef: Runnable? = null
         fun finish(text: String, killIfHung: Boolean = false) {
             if (!finished.compareAndSet(false, true)) return
+            timeoutRef?.let { mainHandler.removeCallbacks(it) }
             destroyView(killIfHung)
             if (cont.isActive) cont.resume(text)
         }
@@ -527,6 +541,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 killIfHung = true
             )
         }
+        timeoutRef = timeout
         mainHandler.postDelayed(timeout, timeoutMs)
 
         cont.invokeOnCancellation {
@@ -570,16 +585,80 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 view.settings.setSupportMultipleWindows(false)
                 view.addJavascriptInterface(
                     object {
+                        // Sirf ishara: natija bridge se
+                        // nahi aata. Pehle done(text) tha
+                        // — code done('x'.repeat(crore))
+                        // bula kar wrapper ka 12k kataav
+                        // bypass karke poora bada text
+                        // app process me ghusa sakta tha
+                        // (kataav String banne ke baad
+                        // lagta tha). Ab natija JS ke
+                        // andar kata hua kheencha jata
+                        // hai, isliye aane wala text
+                        // hamesha seema-band hai. Aur
+                        // done() ke baad code atke
+                        // (while(true) / busy interval)
+                        // toh kheenchna atke ga — pull
+                        // seema par wahi probe-terminate
+                        // jaal chalega, renderer hamesha
+                        // ke liye jama nahi rahega.
                         @JavascriptInterface
-                        fun done(text: String) {
-                            mainHandler.removeCallbacks(timeout)
-                            // Kataav yahi, bridge par: code
-                            // AndroidBridge.done seedha bula kar
-                            // wrapper ke 12k kataav ko bypass
-                            // karke bada text la sakta tha.
-                            finish(
-                                BoundedRead.takeSafe(text, 12_000)
-                            )
+                        fun done() {
+                            mainHandler.post {
+                                if (finished.get()) {
+                                    return@post
+                                }
+                                val pullTimeout = Runnable {
+                                    finish(
+                                        "JavaScript ka natija " +
+                                            "atka raha — code " +
+                                            "natija dene ke " +
+                                            "baad bhi chal raha " +
+                                            "tha, sandbox band " +
+                                            "kiya ja raha hai.",
+                                        killIfHung = true
+                                    )
+                                }
+                                mainHandler.postDelayed(
+                                    pullTimeout, HUNG_GRACE_MS
+                                )
+                                try {
+                                    view.evaluateJavascript(
+                                        "(function(){try{" +
+                                            "var s=String(" +
+                                            "window.__jennaOut" +
+                                            "==null?'':" +
+                                            "window.__jennaOut);" +
+                                            "return s.slice(0,12000);" +
+                                            "}catch(e){" +
+                                            "return 'Error: '+e;}})()"
+                                    ) { value ->
+                                        mainHandler
+                                            .removeCallbacks(
+                                                pullTimeout
+                                            )
+                                        finish(
+                                            BoundedRead.takeSafe(
+                                                decodeJsString(
+                                                    value
+                                                ),
+                                                12_000
+                                            ),
+                                            killIfHung = true
+                                        )
+                                    }
+                                } catch (ignored: Throwable) {
+                                    mainHandler.removeCallbacks(
+                                        pullTimeout
+                                    )
+                                    finish(
+                                        "JavaScript ka natija " +
+                                            "nahi mila — sandbox " +
+                                            "band kiya ja raha hai.",
+                                        killIfHung = true
+                                    )
+                                }
+                            }
                         }
                     },
                     "AndroidBridge"
@@ -685,8 +764,60 @@ class JavascriptRunTool(private val context: Context) : Tool {
             }
         }
     }
+    // evaluateJavascript ka jawab JSON-bandha
+    // string hota hai ("..." escape samet) ya
+    // "null". Bina library ke kholo; kharab
+    // aakar par kachcha hi lautao, kataav
+    // bulane wala lagata hai.
+    private fun decodeJsString(value: String?): String {
+        if (value.isNullOrEmpty() || value == "null") {
+            return ""
+        }
+        if (value.length < 2 || value.first() != '"' ||
+            value.last() != '"'
+        ) {
+            return value
+        }
+        val out = StringBuilder(value.length)
+        var i = 1
+        val end = value.length - 1
+        while (i < end) {
+            val c = value[i]
+            if (c != '\\' || i + 1 >= end) {
+                out.append(c)
+                i++
+                continue
+            }
+            when (val esc = value[i + 1]) {
+                'n' -> { out.append('\n'); i += 2 }
+                'r' -> { out.append('\r'); i += 2 }
+                't' -> { out.append('\t'); i += 2 }
+                'b' -> { out.append('\b'); i += 2 }
+                'f' -> { out.append('\u000C'); i += 2 }
+                'u' -> {
+                    val hex = if (i + 6 <= end) {
+                        value.substring(i + 2, i + 6)
+                    } else {
+                        ""
+                    }
+                    val code = hex.toIntOrNull(16)
+                    if (code != null) {
+                        out.append(code.toChar())
+                        i += 6
+                    } else {
+                        out.append(esc)
+                        i += 2
+                    }
+                }
+                else -> { out.append(esc); i += 2 }
+            }
+        }
+        return out.toString()
+    }
+
     private companion object {
         const val MAX_CODE_CHARS = 20_000
+        val RUNNING = AtomicBoolean(false)
 
         // Timeout ke baad probe jawab ka intezaar:
         // zinda renderer ms me jawab deta hai, 3 second

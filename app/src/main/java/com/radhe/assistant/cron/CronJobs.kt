@@ -1371,6 +1371,64 @@ class CronWorker(
             return Result.success()
         }
 
+        // Din-bhar ka budget (§411): dohrane wale
+        // kaamon par kul seema. Pehle koi seema
+        // thi hi nahi — 50 kaam x 15 minute matlab
+        // din bhar back-to-back turn, provider
+        // quota bina dekhe khatam. Seema 192/din
+        // (do poore 15-minute kaam ke barabar);
+        // paar ho toh yeh baari skip, agla grid
+        // bindu daave se pehle hi lag chuka hai,
+        // khabar din me ek hi baar. Ek-baar wala
+        // kaam bahar hai: woh har baar alag
+        // anumati se banta hai aur skip hone par
+        // hamesha ke liye kho jata.
+        if (job.intervalMinutes > 0L) {
+            val budget = cronBudgetConsume(
+                applicationContext, claimNow
+            )
+            if (budget == BudgetResult.EXCEEDED ||
+                budget == BudgetResult.EXCEEDED_NOTIFIED
+            ) {
+                val skipText = "Aaj ke samay-wale " +
+                    "kaamon ki seema ($MAX_RUNS_PER_DAY) " +
+                    "poori ho gayi, isliye yeh baari " +
+                    "chhod di gayi. Kal phir chalega."
+                try {
+                    val updated = store.updateIfPresent(
+                        jobId
+                    ) { current ->
+                        if (current.claimAt == job.claimAt) {
+                            current.copy(
+                                lastRunAt = claimNow,
+                                lastResult = skipText,
+                                claimedFor = 0L,
+                                claimAt = 0L,
+                                queueRetries = 0
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                    if (updated != null && updated.enabled) {
+                        CronScheduler.schedule(
+                            applicationContext, updated,
+                            replaceRunning = true
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                }
+                if (budget ==
+                    BudgetResult.EXCEEDED_NOTIFIED
+                ) {
+                    notifyResult(
+                        job.id, job.title, skipText
+                    )
+                }
+                return Result.success()
+            }
+        }
+
         var resultText: String
         var agentSavedAnswer = false
         // Turn shuru hua ya kataar me hi timeout:
@@ -1843,5 +1901,69 @@ class CronWorker(
         // hi nahi hoti — imaandar khabar jayegi.
         private const val MAX_QUEUE_RETRIES = 6
         private const val CLAIM_GRACE_MS = 60_000L
+        private const val MAX_RUNS_PER_DAY = 192
+        private val BUDGET_LOCK = Any()
+
+        enum class BudgetResult {
+            OK, EXCEEDED, EXCEEDED_NOTIFIED
+        }
+
+        // Ginati prefs me commit() se: process
+        // mare toh bhi ginati peeche nahi jayegi.
+        // Padhna+likhna ek taale me, warna do
+        // worker ek hi ginati par dono nikal
+        // jate. Din badle toh ginati taaza.
+        // Likhai fail ho toh kaam chalega —
+        // budget suraksha jaal hai, kaam rokne
+        // ki wajah nahi banega.
+        fun cronBudgetConsume(
+            context: Context,
+            now: Long
+        ): BudgetResult {
+            return try {
+                synchronized(BUDGET_LOCK) {
+                    val prefs = context.applicationContext
+                        .getSharedPreferences(
+                            "cron_budget",
+                            Context.MODE_PRIVATE
+                        )
+                    val day = java.text.SimpleDateFormat(
+                        "yyyy-MM-dd", java.util.Locale.US
+                    ).format(java.util.Date(now))
+                    val sameDay =
+                        prefs.getString("day", "") == day
+                    val runs = if (sameDay) {
+                        prefs.getInt("runs", 0)
+                    } else {
+                        0
+                    }
+                    if (runs >= MAX_RUNS_PER_DAY) {
+                        val notified = sameDay &&
+                            prefs.getBoolean(
+                                "notified", false
+                            )
+                        if (!notified) {
+                            prefs.edit()
+                                .putString("day", day)
+                                .putInt("runs", runs)
+                                .putBoolean("notified", true)
+                                .commit()
+                            BudgetResult.EXCEEDED_NOTIFIED
+                        } else {
+                            BudgetResult.EXCEEDED
+                        }
+                    } else {
+                        prefs.edit()
+                            .putString("day", day)
+                            .putInt("runs", runs + 1)
+                            .putBoolean("notified", false)
+                            .commit()
+                        BudgetResult.OK
+                    }
+                }
+            } catch (ignored: Throwable) {
+                BudgetResult.OK
+            }
+        }
     }
 }
