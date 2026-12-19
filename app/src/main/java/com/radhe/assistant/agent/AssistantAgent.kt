@@ -3384,7 +3384,9 @@ class AssistantAgent(
                 prepared = prep
                 prep.abortResult?.let {
                     discardQuietly()
-                    return it
+                    return BoundedRead.takeSafe(
+                        SecretGuard.scrub(it), 2_000
+                    )
                 }
                 onStatus("tumhari haan ka intezaar hai…")
                 val allowed = ApprovalGate.request(
@@ -3394,7 +3396,9 @@ class AssistantAgent(
                     discardQuietly()
                     // Na par summary wapas nahi: usme page
                     // ki pehchan ho sakti hai.
-                    return prep.denialDetail
+                    return BoundedRead.takeSafe(
+                        SecretGuard.scrub(prep.denialDetail), 2_000
+                    )
                 }
             }
             onStatus(statusLine(name))
@@ -3435,8 +3439,13 @@ class AssistantAgent(
         } catch (error: Throwable) {
             discardQuietly()
             return "Tool '${BoundedRead.takeSafe(PromptFence.strip(name), 80)}' fail hua: " +
-                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                    .ifBlank { error.javaClass.simpleName }
+                BoundedRead.takeSafe(
+                    SecretGuard.scrub(
+                        PromptFence.strip(
+                            CrashRecorder.cleanMessage(error.message)
+                        )
+                    ), 2_000
+                ).ifBlank { error.javaClass.simpleName }
         } finally {
             try {
                 onStatus("")

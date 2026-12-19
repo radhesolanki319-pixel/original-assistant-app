@@ -188,9 +188,20 @@ class MemoryFiles(context: Context) {
                     ""
                 }
                 else -> try {
-                    // Aakhri hissa hi bachta hai (64k seema) —
-                    // poori badi file memory me nahi aayegi.
-                    BoundedRead.fileTailText(file, 524_288)
+                    // Bahut badi file (restore wali) par
+                    // pehla append purana hissa chup-chaap
+                    // kaat deta tha — ab kinare rakh kar
+                    // bell, taaki purani yaad bachi rahe
+                    // aur user ko pata chale (§397).
+                    if (file.length() > 524_288) {
+                        if (!kinareRakho(file)) {
+                            return@synchronized "Yaad me nahi " +
+                                "rakh paya: yaad wali file " +
+                                "bahut badi hai, kuch badla " +
+                                "nahi gaya."
+                        }
+                        ""
+                    } else BoundedRead.fileTailText(file, 524_288)
                 } catch (ignored: Throwable) {
                     // Beech me file gayab ho gayi ho toh
                     // kharab nahi hai — bell jhooth hogi.

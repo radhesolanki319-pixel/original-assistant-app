@@ -20272,3 +20272,66 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §397 Relay/gateway/agent audit jaal (2026-12-19 subah, 08:03 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta; Antigravity headless anumati par ruka, kaam
+khud ke audit par hua):
+
+- **Relay reader pool:** khaali-body poll/cancel ab
+  reader slot lete hi nahi; ghoshit lambai seema se
+  badi ho toh slot se pehle mana; aakhri 8 slot
+  Jenna ke ack/reply ke liye rakhe — bina-chaabi
+  slow-body flood se door pura band nahi hoga.
+  Jawabon par `Cache-Control: no-store`;
+  `true-client-ip` bharosa hata (nakli header se
+  per-IP cap bypass ka raasta).
+- **Termux tunnel:** upgrade ke saath pipeline hua
+  `head` buffer socket me wapas; idle haalat me
+  aaya data (64KB seema) pair hote hi wsDecode ko
+  milta hai — byte kho nahi honge.
+- **Gateway:** DisconnectWatch 64KB junk ke baad
+  marne ke bajaye turn rokta hai (chunk padhai) —
+  token rotate/disconnect bypass band. Chat/ACP
+  32k se lamba prompt kata hua chalne ke bajaye
+  saaf mana (413 / -32602). WhatsApp verify-token
+  khaali ho toh khaali given match nahi hoga.
+- **Teen dimag:** key/quota/login mana ke message me
+  "unavailable" jaisa asthaayi shabd ho toh bhi
+  dusra dimag chalega (route-mana pehle jeet-ta
+  hai). MoA me ek model mare aur baaki jawab dein
+  toh poora primary dimag mara nahi mana jayega;
+  synthesis ko model jawab scrub hokar jate hain.
+- **Subagent/tool:** round-seema par adhura ruke
+  toh attempted-note jayega (ho chuka kaam dohra
+  nahi chalega). Tool abort/denial/error text
+  scrub + 2k seema me (main + subagent dono).
+- **Yaad:** assistant jawab bhi scrub hokar DB/FTS
+  me save hoga. Bahut badi memory file par pehla
+  append purana hissa chup-chaap kaatne ke bajaye
+  file kinare + bell, taazi yaad shuru.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub /tmp me, -Xmx3g) exit 0,
+0 error, 1383 class, sirf purani warnings.
+node --check relay pass; relay live smoke pass
+(pair register 200 + no-store header). git diff
+--check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§397 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: aux watchdog generationStarted kho-na,
+subagent taint jaal, ChatGPT/Google token-cache
+generation race, pairing global pool flood,
+WhatsApp webhook slow-body slot, diagnostic
+cron-read kataar (user faisla), Muse door LAN
+HTTP chaabi (user faisla), FLAG_SECURE (user
+faisla), signing keystore repo me tracked +
+password build file me (user faisla).
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

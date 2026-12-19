@@ -111,6 +111,9 @@ object WhatsAppGateway {
             val expected = AssistantApp.from(context)
                 .settings.whatsappVerifyToken()
             val given = params["hub.verify_token"] ?: return null
+            // Khaali expected par khaali given match
+            // nahi hoga (vault fail haalat) (§397).
+            if (expected.isBlank() || given.isBlank()) return null
             if (!java.security.MessageDigest.isEqual(
                     given.toByteArray(StandardCharsets.UTF_8),
                     expected.toByteArray(StandardCharsets.UTF_8)

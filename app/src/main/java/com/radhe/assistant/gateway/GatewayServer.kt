@@ -698,12 +698,20 @@ object GatewayServer {
                     last = messageText(message)
                 }
             }
-            BoundedRead.takeSafe(last.trim(), MAX_USER_CHARS)
+            last.trim()
         } catch (ignored: Throwable) {
             ""
         }
         if (userText.isBlank()) {
             respond(client, 400, errorJson("User message khaali hai."))
+            return
+        }
+        // Lamba prompt chup-chaap kaat kar aadhi
+        // hidayat par kaam nahi hoga — saaf mana (§397).
+        if (userText.length > MAX_USER_CHARS) {
+            respond(client, 413, errorJson(
+                "User message bahut lamba hai " +
+                    "($MAX_USER_CHARS akshar seema)."))
             return
         }
         if (stream) {
@@ -1091,16 +1099,16 @@ object GatewayServer {
         if (content is String) return content
         if (content !is JSONArray) return ""
         val out = StringBuilder()
-        for (i in 0 until minOf(content.length(), 20)) {
+        for (i in 0 until content.length()) {
             val part = content.optJSONObject(i) ?: continue
             val type = part.optString("type")
             if (type == "text" || type == "input_text") {
                 if (out.isNotEmpty()) out.append("\n")
                 out.append(part.optString("text"))
-                if (out.length >= MAX_USER_CHARS) break
+                if (out.length > MAX_USER_CHARS) break
             }
         }
-        return BoundedRead.takeSafe(out.toString(), MAX_USER_CHARS)
+        return out.toString()
     }
 
     private fun errorJson(message: String): String =
@@ -1183,20 +1191,22 @@ object GatewayServer {
                         }
                         try {
                             client.soTimeout = WATCH_POLL_MS
-                            val b = input.read()
-                            if (b < 0) {
+                            val buf = ByteArray(8192)
+                            val n = input.read(buf)
+                            if (n < 0) {
                                 clientGone()
                                 return@Thread
                             }
                             // Request ke baad aaya kachra
-                            // (pipelined dusri request aadi)
-                            // seema tak phenko — phenkne se
-                            // band hote socket par RST ka
-                            // khatra bhi ghatta hai. Seema se
-                            // zyada ho toh rakhwala hat jata
-                            // hai; phir likhai girna hi sanket
-                            // rahega, thread phasa nahi rahega.
-                            if (++extra > MAX_EXTRA_BYTES) {
+                            // seema tak phenko. Seema paar
+                            // ho toh rakhwala marne ke
+                            // bajaye turn hi rukega —
+                            // pehle 64KB junk ke baad token
+                            // rotate/disconnect turn ko
+                            // rok hi nahi pata tha (§397).
+                            extra += n
+                            if (extra > MAX_EXTRA_BYTES) {
+                                clientGone()
                                 return@Thread
                             }
                         } catch (timeout: java.net.SocketTimeoutException) {

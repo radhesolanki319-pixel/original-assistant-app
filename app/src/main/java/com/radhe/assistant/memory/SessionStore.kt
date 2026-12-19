@@ -341,12 +341,16 @@ class SessionStore(context: Context) {
         content: String
     ): Boolean {
         if (sessionId == null || content.isBlank()) return false
-        val stored = if (content.length > MAX_STORED_CONTENT_CHARS) {
-            BoundedRead.takeSafe(content, MAX_STORED_CONTENT_CHARS) +
+        // Assistant jawab bhi scrub hokar save hoga:
+        // model/tool se dohra secret DB/FTS me pakka
+        // nahi rahega (§397). User wala pehle se tha.
+        val cleanContent = SecretGuard.scrub(content)
+        val stored = if (cleanContent.length > MAX_STORED_CONTENT_CHARS) {
+            BoundedRead.takeSafe(cleanContent, MAX_STORED_CONTENT_CHARS) +
                 "\n\n[Note: yeh jawab bahut lamba tha, yaad me " +
                 "shuru ka hissa rakha hai.]"
         } else {
-            content
+            cleanContent
         }
         // Sach batao: save hua ya nahi. Pehle fail chup
         // jata tha aur pehle-message "bhej diya" man liya

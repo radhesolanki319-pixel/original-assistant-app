@@ -199,6 +199,12 @@ object AcpBridge {
         if (text.isBlank()) {
             return error(id, -32602, "Prompt khaali hai.")
         }
+        // Lamba prompt kata hua nahi chalega (§397).
+        if (text.length > MAX_PROMPT_CHARS) {
+            return error(id, -32602,
+                "Prompt bahut lamba hai " +
+                    "($MAX_PROMPT_CHARS akshar seema).")
+        }
         val app = AssistantApp.from(context)
         val answer = try {
             runBlocking {
@@ -261,20 +267,18 @@ object AcpBridge {
         // JSON bankar jati thi. Kism pehle jaancho.
         val raw = params.opt("prompt")
         if (raw is String && raw.isNotBlank()) {
-            return BoundedRead.takeSafe(raw, MAX_PROMPT_CHARS)
+            return raw
         }
         val blocks = raw as? JSONArray ?: return ""
         val parts = mutableListOf<String>()
-        for (i in 0 until minOf(blocks.length(), 100)) {
+        for (i in 0 until blocks.length()) {
             val block = blocks.optJSONObject(i) ?: continue
             if (block.optString("type") == "text") {
                 val text = block.opt("text") as? String ?: continue
                 if (text.isNotBlank()) parts.add(text)
             }
         }
-        return BoundedRead.takeSafe(
-            parts.joinToString("\n"), MAX_PROMPT_CHARS
-        )
+        return parts.joinToString("\n")
     }
 
     private fun result(id: Any?, value: JSONObject): String =

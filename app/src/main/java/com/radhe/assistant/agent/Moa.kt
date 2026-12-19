@@ -161,7 +161,9 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         )
         val joined = good.joinToString("\n\n") { (model, text) ->
             "--- Model: ${PromptFence.strip(model)} ---\n" +
-                BoundedRead.takeSafe(text, perModelCap)
+                BoundedRead.takeSafe(
+                    SecretGuard.scrub(text), perModelCap
+                )
         }
         // Synthesis quota/auth-mare pehle dimag se
         // shuru nahi hogi: collect me woh atka tha,
@@ -299,7 +301,12 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         CollectResult(
             results.map { it.model to it.text },
             results.any { it.routeProblem },
-            results.any { it.primaryDead }
+            // Ek model mare aur baaki jawab dein toh
+            // poora primary dimag mara nahi mana
+            // jayega — synthesis wahi se chalegi (§397).
+            results.isNotEmpty() &&
+                results.all { it.primaryDead || it.text.isBlank() } &&
+                results.any { it.primaryDead }
         )
     }
 

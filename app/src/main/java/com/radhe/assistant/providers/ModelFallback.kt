@@ -661,8 +661,11 @@ fun retryBlockedAfterStart(error: ModelCallException): Boolean {
     if (error.streamDeadlineExceeded) return true
     if (!error.generationStarted) return false
     val lower = (error.message ?: "").lowercase()
-    return !(isRouteProblem(lower) &&
-        !isTransientRouteProblem(lower))
+    // Key/quota/login mana ke message me "unavailable"
+    // jaisa asthaayi shabd bhi ho toh bhi dusra dimag
+    // chalega — route-mana pehle jeet-ta hai (§397).
+    // Sirf asthaayi galti (route-mana bina) band hai.
+    return !isRouteProblem(lower)
 }
 
 /**

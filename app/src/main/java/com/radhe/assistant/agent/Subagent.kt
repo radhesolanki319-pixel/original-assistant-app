@@ -154,8 +154,13 @@ class DelegateTaskTool(
             throw error
         } catch (error: Throwable) {
             return "Subagent fail hua: " +
-                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                    .ifBlank { error.javaClass.simpleName } +
+                BoundedRead.takeSafe(
+                    SecretGuard.scrub(
+                        PromptFence.strip(
+                            CrashRecorder.cleanMessage(error.message)
+                        )
+                    ), 2_000
+                ).ifBlank { error.javaClass.simpleName } +
                     attemptedNote()
         } finally {
             subagentDepth.set(0)
@@ -269,11 +274,27 @@ class DelegateTaskTool(
                 // warna main model user ko "ho gaya" bol
                 // dega.
                 val adhura = result.toolCalls.isNotEmpty()
+                // Round-seema par adhura ruke toh bhi
+                // attempted-note jayega, warna main
+                // model ho chuka kaam dohra chala
+                // sakta hai (§397).
+                val note = if (!adhura) "" else {
+                    val names = synchronized(attemptedTools) {
+                        attemptedTools.distinct()
+                    }
+                    if (names.isEmpty()) "" else
+                        " Yeh kaam shuru hue the (ho chuke " +
+                            "ho sakte hain, dohra mat " +
+                            "chalana): " +
+                            names.joinToString(", ") {
+                                PromptFence.strip(it).take(80)
+                            } + "."
+                }
                 return when {
                     answer.isBlank() && adhura ->
                         "Subagent ka kaam adhura raha (round " +
                             "seema aa gayi, aakhri kadam pura " +
-                            "nahi hua)."
+                            "nahi hua)." + note
                     answer.isBlank() ->
                         "Subagent ne khaali natija diya."
                     adhura ->
@@ -284,7 +305,7 @@ class DelegateTaskTool(
                                 BoundedRead.chunkEnd(
                                     answer, 0, MAX_RESULT_CHARS
                                 )
-                            )
+                            ) + note
                     else ->
                         "Subagent ka natija:\n" +
                             answer.take(
@@ -465,7 +486,9 @@ class DelegateTaskTool(
                 prepared = prep
                 prep.abortResult?.let {
                     discardQuietly()
-                    return it
+                    return BoundedRead.takeSafe(
+                        SecretGuard.scrub(it), 2_000
+                    )
                 }
                 if (!ApprovalGate.request(
                         "Anumati chahiye (subagent)",
@@ -474,7 +497,9 @@ class DelegateTaskTool(
                     )
                 ) {
                     discardQuietly()
-                    return prep.denialDetail
+                    return BoundedRead.takeSafe(
+                        SecretGuard.scrub(prep.denialDetail), 2_000
+                    )
                 }
             }
             onStarted()
@@ -511,8 +536,13 @@ class DelegateTaskTool(
         } catch (error: Throwable) {
             discardQuietly()
             "Tool '${BoundedRead.takeSafe(PromptFence.strip(name), 80)}' fail hua: " +
-                PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                    .ifBlank { error.javaClass.simpleName }
+                BoundedRead.takeSafe(
+                    SecretGuard.scrub(
+                        PromptFence.strip(
+                            CrashRecorder.cleanMessage(error.message)
+                        )
+                    ), 2_000
+                ).ifBlank { error.javaClass.simpleName }
         }
     }
 

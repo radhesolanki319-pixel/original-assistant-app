@@ -234,6 +234,7 @@ function sendJson(res, code, obj) {
   res.writeHead(code, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": body.length,
+    "Cache-Control": "no-store",
   });
   res.end(body);
 }
@@ -241,14 +242,26 @@ function sendJson(res, code, obj) {
 // 204 ke saath body nahi jati — khaali jawab saaf bhejo.
 function sendEmpty(res) {
   if (res.writableEnded || res.destroyed) return;
-  res.writeHead(204);
+  res.writeHead(204, { "Cache-Control": "no-store" });
   res.end();
 }
 
-function readBody(req, limit) {
+function readBody(req, limit, reserved) {
   const max = limit || MAX_BODY;
+  // Ghoshit lambai seema se badi ho toh slot liye
+  // bina mana — trickle slot nahi rokega (§397).
+  const declared = Number(req.headers["content-length"] || 0);
+  if (declared > max) {
+    return Promise.reject(new Error("body-badi"));
+  }
   const ip = clientIp(req);
-  if (pendingReaders >= MAX_BODY_READERS ||
+  // Aakhri 8 slot Jenna ke poll/ack/reply ke liye
+  // rakhe hain: bina-chaabi raaste (pair/door)
+  // slow-body se pool bhar dein toh bhi asal
+  // Jenna ka jawab/ack chalega (§397).
+  const cap = reserved ? MAX_BODY_READERS
+    : MAX_BODY_READERS - 8;
+  if (pendingReaders >= cap ||
       (pendingReadersByIp.get(ip) || 0) >=
         MAX_BODY_READERS_PER_IP) {
     return Promise.reject(readerCapError());
@@ -431,22 +444,12 @@ async function handlePoll(req, res) {
       ok: false, error: "Poll me body nahi hoti.",
     });
   }
-  room.pending++;
-  let readerFull = false;
-  let bodyFailed = false;
-  try {
-    await readBody(req);
-  } catch (e) {
-    // Cap wali galti 429 hai. Baaki galti (kataav/
-    // der) par poller mare socket par darj nahi
-    // hoga — pehle galti nigal kar poller dead
-    // socket par lag jata tha aur maang pump me
-    // usi par jaakar kho jati thi.
-    readerFull = isReaderCap(e);
-    bodyFailed = !readerFull;
-  } finally {
-    room.pending--;
-  }
+  // Body-framing upar mana ho chuka hai — khaali
+  // poll ko reader slot dena hi flood ka raasta
+  // tha, ab slot lagta hi nahi (§397). Kataav
+  // neeche res ki haalat se pakda jata hai.
+  const readerFull = false;
+  const bodyFailed = false;
   // req.destroyed nahi jaanchna: body pura padhne
   // par stream autoDestroy se woh sehatmand poll
   // par bhi true ho jata hai. Kataav readBody ki
@@ -537,7 +540,7 @@ async function handleAck(req, res) {
   let data;
   room.pending++;
   try {
-    data = JSON.parse(await readBody(req));
+    data = JSON.parse(await readBody(req, undefined, true));
   } catch (e) {
     room.pending--;
     cleanupRoom(room);
@@ -585,7 +588,7 @@ async function handleReply(req, res) {
   let data;
   room.pending++;
   try {
-    data = JSON.parse(await readBody(req, MAX_REPLY_BODY));
+    data = JSON.parse(await readBody(req, MAX_REPLY_BODY, true));
   } catch (e) {
     room.pending--;
     cleanupRoom(room);
@@ -795,8 +798,7 @@ if (pairSweeper.unref) pairSweeper.unref();
 // bucket milte the). CF header na ho toh socket wala.
 function clientIp(req) {
   const cf = String(
-    req.headers["cf-connecting-ip"] ||
-    req.headers["true-client-ip"] || ""
+    req.headers["cf-connecting-ip"] || ""
   ).trim();
   // Header me lambi/nakli string ghus kar per-IP
   // ginati ke nakli bucket nahi banayegi.
@@ -870,13 +872,8 @@ async function handlePairCancel(req, res) {
   if (hasBodyFraming(req)) {
     return sendJson(res, 400, { ok: false, error: "Cancel me body nahi hoti." });
   }
-  try {
-    await readBody(req);
-  } catch (e) {
-    if (isReaderCap(e)) {
-      return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
-    }
-  }
+  // Khaali body pakki hai — reader slot nahi
+  // lagega, flood me bhi cancel chalega (§397).
   const chaabi = m[1].trim();
   let removed = 0;
   for (const [h, p] of pairings) {
@@ -1197,6 +1194,10 @@ server.on("upgrade", (req, socket, head) => {
     const accept = crypto.createHash("sha1")
       .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
       .digest("base64");
+    // Upgrade ke saath pipeline hua pehla frame
+    // head me aata hai — phenkne se woh byte kho
+    // jate the, ab socket me wapas (§397).
+    if (head && head.length) socket.unshift(head);
     const send101 = () => socket.write(
       "HTTP/1.1 101 Switching Protocols\r\n" +
       "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
@@ -1251,6 +1252,12 @@ server.on("upgrade", (req, socket, head) => {
       };
       wsDecode(a, forward(a, b), () => b.destroy());
       wsDecode(b, forward(b, a), () => a.destroy());
+      for (const s of [a, b]) {
+        if (s._idleChunks && s._idleChunks.length) {
+          s.unshift(Buffer.concat(s._idleChunks));
+          s._idleChunks = []; s._idleBytes = 0;
+        }
+      }
       const kill = () => { a.destroy(); b.destroy(); };
       a.on("error", kill); b.on("error", kill);
       a.on("end", kill); b.on("end", kill);
@@ -1266,8 +1273,17 @@ server.on("upgrade", (req, socket, head) => {
         room.idle.push(socket);
         socket._pongAt = Date.now();
         const onPong = (chunk) => {
-          // pong frame chhota hota hai; koi bhi data = zinda
+          // pong frame chhota hota hai; koi bhi data = zinda.
+          // Idle haalat me aaya data phenka nahi jayega:
+          // pair hote hi wsDecode ko wapas milega (§397).
           socket._pongAt = Date.now();
+          socket._idleChunks = socket._idleChunks || [];
+          socket._idleBytes = (socket._idleBytes || 0) +
+            chunk.length;
+          if (socket._idleBytes > 65536) {
+            socket.destroy(); return;
+          }
+          socket._idleChunks.push(chunk);
         };
         socket.on("data", onPong);
         socket._pingTimer = setInterval(() => {
