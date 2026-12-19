@@ -41,7 +41,13 @@ object ReplyOutbox {
         val text: String,
         val attempts: Int,
         val nextTryMs: Long,
-        val createdMs: Long
+        val createdMs: Long,
+        // due() ka lease nishan (0 = lease nahi).
+        // remove/defer wahi lease de toh hi lagega —
+        // purana (stale) flush der se laut kar naye
+        // flush ki entry nahi kuchlega. File me
+        // nahi jata; process ke andar ka nishan hai.
+        val lease: Long = 0L
     )
 
     private val lock = Any()
@@ -103,7 +109,26 @@ object ReplyOutbox {
     // Nishan seema-band samay ka hai; saari entryein
     // nishan wali hon toh purana bartav (sabse purani
     // hate) hi chalega, jagah hamesha banegi.
-    private val inFlight = mutableMapOf<Long, Long>()
+    private data class Flight(
+        val atMs: Long,
+        val lease: Long
+    )
+
+    private val inFlight = mutableMapOf<Long, Flight>()
+
+    // Har id par aakhri diya lease: stale completion
+    // tab bhi pehchana jaye jab naya flush apna kaam
+    // pura karke inFlight saaf kar chuka ho.
+    private val issuedLease = mutableMapOf<Long, Pair<Long, Long>>()
+    private val leaseCounter =
+        java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Lease purana hai kya (naya lease ja chuka). */
+    private fun staleLease(id: Long, lease: Long): Boolean {
+        if (lease == 0L) return false
+        val issued = issuedLease[id]?.first ?: return false
+        return lease < issued
+    }
 
     private fun pruneGuards(now: Long) {
         pruneRemoved(now)
@@ -124,10 +149,18 @@ object ReplyOutbox {
             )
         }
         inFlight.entries.removeAll {
-            now - it.value > IN_FLIGHT_MS
+            now - it.value.atMs > IN_FLIGHT_MS
         }
         while (inFlight.size > MAX_ENTRIES * 4) {
             inFlight.remove(inFlight.keys.firstOrNull() ?: break)
+        }
+        issuedLease.entries.removeAll {
+            now - it.value.second > MAX_AGE_MS
+        }
+        while (issuedLease.size > MAX_ENTRIES * 4) {
+            issuedLease.remove(
+                issuedLease.keys.firstOrNull() ?: break
+            )
         }
     }
 
@@ -223,6 +256,7 @@ object ReplyOutbox {
                 removedIdsRecently.remove(id)
                 deferredRecently.remove(id)
                 inFlight.remove(id)
+                issuedLease.remove(id)
                 entries.add(fresh)
                 save(context, entries)
             } catch (ignored: Throwable) {
@@ -284,7 +318,7 @@ object ReplyOutbox {
                     // nahi rahega. pruneGuards purana
                     // nishan hata bhi deta hai, yeh
                     // jaanch usi ka pakka roop hai.
-                    val flightAt = inFlight[it.id]
+                    val flightAt = inFlight[it.id]?.atMs
                     it.kind == kind && it.guard == guard &&
                         (flightAt == null ||
                             now - flightAt > IN_FLIGHT_MS) &&
@@ -298,12 +332,17 @@ object ReplyOutbox {
                 }.sortedBy { it.id }
                     .take(limit.coerceAtLeast(0))
                     .map { entry ->
-                    inFlight[entry.id] = now
+                    val lease =
+                        leaseCounter.incrementAndGet()
+                    inFlight[entry.id] = Flight(now, lease)
+                    issuedLease[entry.id] = lease to now
                     val deferred = deferredRecently[entry.id]
                     if (deferred != null) {
-                        entry.copy(text = deferred.text)
+                        entry.copy(
+                            text = deferred.text, lease = lease
+                        )
                     } else {
-                        entry
+                        entry.copy(lease = lease)
                     }
                 }
             } catch (ignored: Throwable) {
@@ -312,12 +351,24 @@ object ReplyOutbox {
         }
     }
 
-    fun remove(context: Context, id: Long) {
+    fun remove(
+        context: Context, id: Long, lease: Long = 0L
+    ) {
         synchronized(lock) {
             try {
                 val now = System.currentTimeMillis()
                 pruneGuards(now)
-                inFlight.remove(id)
+                // Stale flush: entry naye lease par
+                // phir bheji ja rahi hai (ya ja chuki)
+                // — purana remove use nahi hatayega.
+                // Lease na dene wala purana bulane wala
+                // (WhatsApp) pehle jaisa chalega.
+                if (staleLease(id, lease)) return
+                if (lease == 0L ||
+                    inFlight[id]?.lease == lease
+                ) {
+                    inFlight.remove(id)
+                }
                 deferredRecently.remove(id)
                 val entries = loadOrNull(context)
                 if (entries == null) {
@@ -348,12 +399,22 @@ object ReplyOutbox {
      * aur agli koshish peeche dhakelo (badhta intezaar,
      * adhiktam 10 minute).
      */
-    fun defer(context: Context, id: Long, remainingText: String) {
+    fun defer(
+        context: Context, id: Long,
+        remainingText: String, lease: Long = 0L
+    ) {
         synchronized(lock) {
             try {
                 val now = System.currentTimeMillis()
                 pruneGuards(now)
-                inFlight.remove(id)
+                // Stale flush ka bacha text naye flush
+                // ke bache text ko nahi kuchlega.
+                if (staleLease(id, lease)) return
+                if (lease == 0L ||
+                    inFlight[id]?.lease == lease
+                ) {
+                    inFlight.remove(id)
+                }
                 val entries = loadOrNull(context)
                 if (entries == null) {
                     // File padhna fail: bacha text +

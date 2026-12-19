@@ -678,8 +678,13 @@ class JennaActivity : Activity() {
                 val caption = listOfNotNull(
                     intent.getStringExtra(Intent.EXTRA_SUBJECT)
                         ?.trim()?.takeIf { it.isNotEmpty() },
-                    intent.getStringExtra(Intent.EXTRA_TEXT)
-                        ?.trim()?.takeIf { it.isNotEmpty() }
+                    // Kuch app EXTRA_TEXT CharSequence
+                    // (Spanned) bhejte hain — getStringExtra
+                    // waha null deta tha, share draft khaali
+                    // reh jata tha.
+                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+                        ?.toString()?.trim()
+                        ?.takeIf { it.isNotEmpty() }
                 ).joinToString("\n").take(8_000)
                 intent.action = null
                 intent.removeExtra(Intent.EXTRA_TEXT)
@@ -715,11 +720,16 @@ class JennaActivity : Activity() {
                     wakeDroppedWhileLocked = true
                 !command.isNullOrBlank() && trusted ->
                     pendingWakeCommand = command.trim().take(8_000)
-                // Ajnabi app ka command apne aap nahi chalega —
-                // draft me rahega, bhejna user ke haath me.
-                !command.isNullOrBlank() ->
-                    pendingDraft = command.trim().take(8_000)
-                !prefill.isNullOrBlank() ->
+                // Ajnabi app ka wake_command/prefill poora
+                // chhod diya jayega — draft me bhi nahi.
+                // Draft me pada ajnabi text user ke ek
+                // send-tap se usi ka likha lagta tha
+                // (prompt-injection ka seedha raasta).
+                // Asal share sirf ACTION_SEND se aata hai,
+                // woh upar wala raasta waisa hi hai.
+                // Prefill draft sirf apne token wale
+                // andar ke raaste se.
+                !prefill.isNullOrBlank() && trusted ->
                     pendingDraft = prefill.trim().take(8_000)
                 // Mic sirf apne token wale raaste (widget/
                 // wake word) se khulega. ACTION_VIEW wala
@@ -756,7 +766,12 @@ class JennaActivity : Activity() {
      * pata pehle hi mana hai.
      */
     private fun openPublicUrlAsync(raw: String): Boolean {
-        val clean = raw.trim().take(600)
+        // Seema se lamba pata kaat kar nahi khulega:
+        // kata pata dusri jagah (aadha path/query)
+        // le ja sakta tha — jo pata jaancha gaya,
+        // khulta usse alag hi. Lamba hai toh mana.
+        val clean = raw.trim()
+        if (clean.length > 600) return false
         val uri = com.radhe.assistant.core.UrlGuard
             .parseHttp(clean) ?: return false
         if (com.radhe.assistant.core.UrlGuard
@@ -780,6 +795,13 @@ class JennaActivity : Activity() {
                                     Intent(
                                         Intent.ACTION_VIEW,
                                         android.net.Uri.parse(clean)
+                                    ).addCategory(
+                                        // Sirf browser khole:
+                                        // bina iske koi bhi
+                                        // VIEW handler (deep-
+                                        // link wala app) pata
+                                        // utha sakta tha.
+                                        Intent.CATEGORY_BROWSABLE
                                     )
                                 )
                             }

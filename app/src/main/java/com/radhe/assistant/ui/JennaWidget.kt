@@ -21,6 +21,12 @@ class JennaWidget : AppWidgetProvider() {
         // itni tez nahi aata.
         @Volatile
         private var lastUpdateAt = 0L
+
+        // Jin asal id ka update is process me ho chuka.
+        // Nayi (unseen) asal id rate-seema se bahar hai:
+        // abhi laga widget pehla update turant payega,
+        // chahe usse pehle spam ne seema kharch ki ho.
+        private val seenIds = mutableSetOf<Int>()
     }
 
     override fun onUpdate(
@@ -28,20 +34,16 @@ class JennaWidget : AppWidgetProvider() {
         manager: AppWidgetManager,
         ids: IntArray
     ) {
-        // Sabse pehle sasti jaanch: id ki ginati aur
-        // rate-seema IPC/filter se pehle — nakli spam
-        // main thread par getAppWidgetIds IPC aur
-        // hazaaron id ka filter bhi na karwaye.
+        // Sabse pehle sasti jaanch: id ki ginati —
+        // hazaaron id ka filter spam na karwaye.
         if (ids.size > 64) return
-        val nowMs = android.os.SystemClock.elapsedRealtime()
-        synchronized(JennaWidget::class.java) {
-            if (nowMs - lastUpdateAt < 3_000L) return
-            lastUpdateAt = nowMs
-        }
         // Receiver exported hai: koi bhi app nakli
         // APPWIDGET_UPDATE me nakli id bhej sakti thi.
-        // Sirf asal lage widget id chalenge, woh bhi
-        // seema-band.
+        // Asal-id filter rate-seema se PEHLE: pehle
+        // seema kharch ho jati thi aur nakli spam ke
+        // baad aaya asal pehla update 3 second ki
+        // seema me kha jata tha. Nakli id ab seema
+        // kharch hi nahi karti.
         val realIds = try {
             manager.getAppWidgetIds(
                 ComponentName(context, JennaWidget::class.java)
@@ -52,6 +54,18 @@ class JennaWidget : AppWidgetProvider() {
         val safeIds = ids.filter { it in realIds }
             .distinct().take(32)
         if (safeIds.isEmpty()) return
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        synchronized(JennaWidget::class.java) {
+            val unseen = safeIds.any { it !in seenIds }
+            if (!unseen && nowMs - lastUpdateAt < 3_000L) {
+                return
+            }
+            lastUpdateAt = nowMs
+            // Hata diye gaye widget ke id yaad se saaf,
+            // taaki wahi id dobara mile toh unseen rahe.
+            seenIds.retainAll(realIds)
+            seenIds.addAll(safeIds)
+        }
         for (id in safeIds) {
             try {
                 fun resId(name: String, type: String) =

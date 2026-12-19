@@ -9,6 +9,8 @@
     <exclude domain="sharedpref" path="app_lock.xml" />
     <exclude domain="sharedpref" path="internal_token.xml" />
     <exclude domain="sharedpref" path="attach.xml" />
+    <exclude domain="sharedpref" path="jenna_drive_sync.xml" />
+    <exclude domain="sharedpref" path="pairing_guard.xml" />
     <exclude domain="file" path="news.json" />
     <!-- Badi media/backup file cloud ke 25MB kota me nahi:
          kota bharne par pura backup hi ruk jata tha,

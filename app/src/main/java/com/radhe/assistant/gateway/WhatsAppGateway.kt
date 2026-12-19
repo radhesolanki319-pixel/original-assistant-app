@@ -673,11 +673,17 @@ object WhatsAppGateway {
                         )
                         if (remaining == null) {
                             anySent = true
-                            ReplyOutbox.remove(appContext, entry.id)
+                            ReplyOutbox.remove(
+                                appContext, entry.id,
+                                entry.lease
+                            )
                         } else {
                             anyFailed = true
                             failKind = kind
-                            ReplyOutbox.defer(appContext, entry.id, remaining)
+                            ReplyOutbox.defer(
+                                appContext, entry.id,
+                                remaining, entry.lease
+                            )
                         }
                     }
                     if (anySent) failWatch.onSendSuccess(appContext)

@@ -195,9 +195,17 @@ class MusicControlTool(
             """"required":["action"]}"""
     override val needsApproval = true
 
-    // Ek baar haan mil jaye toh is session me dobara dabba
-    // nahi — gaana badalna roz ka chhota kaam hai.
-    override val rememberApproval = true
+    // Yaad wali haan BAND: yaad ki chaabi sirf tool
+    // ke naam ("music_control") par banti hai
+    // (AssistantAgent/Subagent me), action par nahi —
+    // "chal raha gaana dekho" (read) ki ek haan par
+    // open_lark/request_permission bhi bina dabbe
+    // chal jate the. Asal sudhaar chaabi action-class
+    // par hai (read alag, transport alag, open_lark/
+    // request_permission kabhi yaad nahi), par woh
+    // chaabi is file ke bahar banti hai; tab tak
+    // yahan se yaad band hi surakshit raasta hai.
+    override val rememberApproval = false
 
     override fun approvalSummary(argsJson: String): String =
         when (actionOf(argsJson)) {
@@ -645,7 +653,6 @@ class MusicControlTool(
      * fir play.
      */
     private fun pressPlay(controller: MediaController) {
-        firedSideEffect = true
         val controls = controller.transportControls
         val state = try {
             controller.playbackState?.state
@@ -673,15 +680,23 @@ class MusicControlTool(
                 // ruka gaana chhod kar dusra baj jata
                 // tha. Kataar-jump sirf placeholder
                 // (naam hi nahi) par aakhri raasta hai.
-                !mediaId.isNullOrBlank() ->
+                !mediaId.isNullOrBlank() -> {
                     controls.playFromMediaId(mediaId, null)
+                    firedSideEffect = true
+                }
                 queueId != null &&
-                    realTitle(controller) == null ->
+                    realTitle(controller) == null -> {
                     controls.skipToQueueItem(queueId)
-                else -> controls.prepare()
+                    firedSideEffect = true
+                }
+                else -> {
+                    controls.prepare()
+                    firedSideEffect = true
+                }
             }
         }
         controls.play()
+        firedSideEffect = true
     }
 
     private suspend fun control(action: String): String {
@@ -794,8 +809,8 @@ class MusicControlTool(
                     if (!fireAllowed(2_500L)) {
                         return deadlineMessage()
                     }
-                    firedSideEffect = true
                     controls.pause()
+                    firedSideEffect = true
                     if (awaitStopped(controller)) {
                         describe(freshOf(controller))
                     } else {
@@ -812,12 +827,12 @@ class MusicControlTool(
                 if (!fireAllowed(3_600L)) {
                     return deadlineMessage()
                 }
-                firedSideEffect = true
                 if (action == "next") {
                     controls.skipToNext()
                 } else {
                     controls.skipToPrevious()
                 }
+                firedSideEffect = true
                 delay(minOf(600L, maxOf(0L, remainingMs())))
                 // Ruka hua tha toh agla/pichhla baja bhi do,
                 // sirf badal kar chhodna kaam ka nahi.
@@ -877,13 +892,13 @@ class MusicControlTool(
             // warna (ek "next" par do gaane).
             if (fireAllowed(2_400L)) {
                 try {
-                    firedSideEffect = true
                     if (action == "next") {
                         woken.transportControls.skipToNext()
                     } else {
                         woken.transportControls
                             .skipToPrevious()
                     }
+                    firedSideEffect = true
                     skippedHere = true
                     delay(
                         minOf(600L, maxOf(0L, remainingMs()))
@@ -956,8 +971,8 @@ class MusicControlTool(
                     // Khaali khoj = "kuch bhi bajao" —
                     // kai player is par aakhri/playlist
                     // utha lete hain.
-                    firedSideEffect = true
                     controls.playFromSearch("", null)
+                    firedSideEffect = true
                 },
                 {
                     val extras = Bundle().apply {
@@ -966,8 +981,8 @@ class MusicControlTool(
                             "vnd.android.cursor.item/audio"
                         )
                     }
-                    firedSideEffect = true
                     controls.prepareFromSearch("", extras)
+                    firedSideEffect = true
                     controls.play()
                 },
                 {
@@ -982,14 +997,15 @@ class MusicControlTool(
                         (action == "next" ||
                             action == "previous")
                     ) {
-                        firedSideEffect = true
                         when (action) {
                             "next" -> {
                                 controls.skipToNext()
+                                firedSideEffect = true
                                 controls.play()
                             }
                             "previous" -> {
                                 controls.skipToPrevious()
+                                firedSideEffect = true
                                 controls.play()
                             }
                         }
@@ -1022,10 +1038,10 @@ class MusicControlTool(
                         null
                     }
                     if (custom != null) {
-                        firedSideEffect = true
                         controls.sendCustomAction(
                             custom.action, null
                         )
+                        firedSideEffect = true
                     }
                 }
             )
@@ -1111,8 +1127,8 @@ class MusicControlTool(
                 "vnd.android.cursor.item/audio"
             )
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        firedSideEffect = true
         context.startActivity(intent)
+        firedSideEffect = true
         true
     } catch (ignored: Throwable) {
         false
@@ -1216,7 +1232,6 @@ class MusicControlTool(
                 deadlineHit = true
                 return null
             }
-            firedSideEffect = true
             val controller = withTimeoutOrNull(cap) {
                 suspendCancellableCoroutine<MediaController?> { cont ->
                     var browser: MediaBrowser? = null
@@ -1287,10 +1302,36 @@ class MusicControlTool(
                         }
 
                         override fun onConnectionFailed() {
+                            // Nakami par judai band karo:
+                            // warna browser service se
+                            // bandha rehta aur held mari
+                            // judai pakde rehta tha.
+                            synchronized(BROWSER_LOCK) {
+                                if (heldBrowser === browser) {
+                                    heldBrowser = null
+                                }
+                            }
+                            try {
+                                browser?.disconnect()
+                            } catch (ignored: Throwable) {
+                            }
                             if (cont.isActive) cont.resume(null)
                         }
 
                         override fun onConnectionSuspended() {
+                            // Suspended bhi wahi: judai
+                            // band, held saaf — agli
+                            // koshish taazi judai banayegi,
+                            // mari judai par nahi atkegi.
+                            synchronized(BROWSER_LOCK) {
+                                if (heldBrowser === browser) {
+                                    heldBrowser = null
+                                }
+                            }
+                            try {
+                                browser?.disconnect()
+                            } catch (ignored: Throwable) {
+                            }
                             if (cont.isActive) cont.resume(null)
                         }
                     }
@@ -1304,7 +1345,16 @@ class MusicControlTool(
                     } else {
                         try {
                             browser.connect()
+                            // Nishan judai asal me shuru
+                            // hone ke baad hi — connect
+                            // gir jaye toh kuch fire
+                            // nahi hua tha.
+                            firedSideEffect = true
                         } catch (ignored: Throwable) {
+                            try {
+                                browser.disconnect()
+                            } catch (ignored2: Throwable) {
+                            }
                             if (cont.isActive) cont.resume(null)
                         }
                     }
@@ -1347,10 +1397,12 @@ class MusicControlTool(
                                 KeyEvent.KEYCODE_MEDIA_PLAY
                             )
                         )
-                    firedSideEffect = true
                     context.startService(intent)
+                    firedSideEffect = true
                 } catch (ignored: Throwable) {
-                    return
+                    // Ek hisse/dabav ki nakami baaki
+                    // ko na roke — agla try karo.
+                    continue
                 }
             }
         }
@@ -1375,10 +1427,10 @@ class MusicControlTool(
             val audio = context.getSystemService(
                 Context.AUDIO_SERVICE
             ) as? AudioManager ?: return false
-            firedSideEffect = true
             audio.dispatchMediaKeyEvent(
                 KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
             )
+            firedSideEffect = true
             audio.dispatchMediaKeyEvent(
                 KeyEvent(KeyEvent.ACTION_UP, keyCode)
             )
@@ -1397,8 +1449,8 @@ class MusicControlTool(
         } ?: return false
         return try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            firedSideEffect = true
             context.startActivity(launch)
+            firedSideEffect = true
             larkOpened = true
             true
         } catch (ignored: Throwable) {
@@ -1427,8 +1479,9 @@ class MusicControlTool(
             return "Anumati pehle se mili hui hai 😊 " +
                 "Chal raha gaana poochho, bata dungi."
         }
-        firedSideEffect = true
-        return if (MusicListenerService.openSettings(context)) {
+        val opened = MusicListenerService.openSettings(context)
+        if (opened) firedSideEffect = true
+        return if (opened) {
             "Anumati wali screen khol di hai. Wahan Jenna " +
                 "ko chalu kar do, fir main chal raha gaana " +
                 "bata bhi dungi aur badal bhi dungi 🎵"

@@ -101,6 +101,17 @@ object MuseDoorServer {
     /** Chalte darwaza-kaam turant roko (band/chaabi badlav). */
     fun revokeInFlight() {
         doorEpoch++
+        // Pura hue cached natije saaf: band/chaabi
+        // badlav ke baad purana jawab naye darwaze
+        // par replay nahi hoga. Chal rahe (code
+        // null) nishan bache rahenge, taaki wahi
+        // kaam dohra na chale; disk wala pura-nishan
+        // bhi dedup rok rakhega (409 unknown).
+        synchronized(doorSeen) {
+            doorSeen.entries.removeAll {
+                it.value.code != null
+            }
+        }
     }
 
     private var serverSocket: ServerSocket? = null

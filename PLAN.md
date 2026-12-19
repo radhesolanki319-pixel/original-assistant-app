@@ -20886,3 +20886,73 @@ asal awaaz/gaane ka naam proof, pairing code, teen
 dimag, Drive, sticker/screen proof, Jenna brain
 key/Google login, nayi chaabi, LAN door faisla.
 'Sab chalta hai' proof se pehle nahi.
+
+## §407 Task-hijack/widget + Drive/gateway audit jaal (2026-12-19 dopahar, 14:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Task hijack/widget:** JennaActivity taskAffinity
+  khaali (StrandHogg nakli PIN screen band); widget
+  rate-seema asal-id jaanch ke baad, naya widget pehla
+  update kabhi nahi khota, nakli id slot nahi khata.
+  Ajnabi app ka wake_command/prefill draft poora drop
+  (share draft waisa hi), share CharSequence text bhi
+  padha jata hai. Bell link 600 se lamba ho toh kata
+  nahi khulega, sirf browser (BROWSABLE) handler.
+- **Music:** anumati yaad band — now_playing ki haan
+  par play/open_lark/request_permission bina dabbe
+  nahi chalenge (action-class key ke liye Tool badlav
+  agla kadam). MediaBrowser fail/suspend par
+  disconnect, media-button pehli galti par rukta
+  nahi, firedSideEffect sirf asal safal start ke baad.
+- **Drive:** account badlav sync ke beech mana
+  (picker + callback busy jaanch), connect-check/
+  duplicate-trash likhai account-generation pin se.
+  Newer-cloud jaal fail-closed: local ghadi server
+  samay se nahi tolti, pin/timestamp na ho toh auto
+  upload rukega, parse-fail par purana pin bacha,
+  +2s chhoot hati. Connect-check mare token par
+  invalidate + taaza token + consent raasta.
+  cloud_worker_url backup allowlist se hata.
+  Backup rules me jenna_drive_sync (account email/
+  file-id) + pairing_guard (sender/lock haalat)
+  cloud/transfer dono se bahar.
+- **Gateway/cron:** Discord/Slack /pair par taazi
+  public-channel jaanch (1 ghante cache bypass),
+  jaanch fail par purana "private" nahi bachega.
+  Telegram offset, baseline, WhatsApp dedupe
+  commit() durable. Cron schedule non-terminal work
+  par APPEND_OR_REPLACE (chalta worker nahi katega),
+  notification per-job tag + 20000-29999 id +
+  per-job PendingIntent pata, tap CLEAR_TOP.
+  ReplyOutbox lease pehchan — purana atka flush
+  nayi haalat nahi kuchalega (WhatsApp samet).
+  MuseDoor revoke par pura cached jawab saaf,
+  dedup marker bacha. Automation tap CLEAR_TOP.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1432 class, sirf purani warnings. git diff --check
+saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§407 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: cloud_run worker authentication (worker
+code repo me nahi, user faisla), Drive force-
+overwrite pin + resumable upload, music action-
+class anumati key, diagnostic cron-read kataar
+(user faisla), Muse door LAN HTTP chaabi (user
+faisla), FLAG_SECURE (user faisla), signing
+keystore repo me tracked + password build file me
+(user faisla), cf-connecting-ip live jaanch (push
+ke baad), JS sandbox WebView seema, Jenna bridge
+concurrent audio/feed seema, Anthropic live-bubble
+proxy-dohraav seema, widget Settings-task phone
+jaanch.
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

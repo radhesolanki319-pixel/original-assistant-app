@@ -88,9 +88,16 @@
         <!-- Jenna naya chehra: user guide wala HTML design, asal dimag se juda.
              configChanges lamba hai taaki dark mode/font/bhasha badalne par
              screen dobara na bane — dikhti chat aur chalta jawab bacha rahe. -->
+        <!-- taskAffinity khaali: dusri app wahi affinity
+             rakh kar Jenna ke task me ghus kar uske upar
+             apni nakli screen nahi bitha sakti
+             (StrandHogg/task-hijack jaal). Apne widget/
+             notification explicit component se hi aate
+             hain, unpar asar nahi. -->
         <activity
             android:name=".ui.JennaActivity"
             android:exported="true"
+            android:taskAffinity=""
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|fontScale|locale|layoutDirection|density"
             android:windowSoftInputMode="adjustResize">

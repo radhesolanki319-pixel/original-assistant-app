@@ -496,10 +496,15 @@ object TelegramGateway {
                 )
                 if (remaining == null) {
                     anySent = true
-                    ReplyOutbox.remove(context, entry.id)
+                    ReplyOutbox.remove(
+                        context, entry.id, entry.lease
+                    )
                 } else {
                     anyFailed = true
-                    ReplyOutbox.defer(context, entry.id, remaining)
+                    ReplyOutbox.defer(
+                        context, entry.id, remaining,
+                        entry.lease
+                    )
                 }
             }
             // Chakkar me ek ginti: ek gaya toh likhne ki

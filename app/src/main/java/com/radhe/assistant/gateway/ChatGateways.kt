@@ -737,6 +737,15 @@ object DiscordGateway {
         }
         val owner = settings.discordOwnerId
         if (owner.isBlank()) {
+            // /pair aate hi taazi public-jaanch: ghante
+            // purani "private" yaad par pairing nahi —
+            // channel beech me public ho gaya ho toh
+            // code sabko dikh chuka hoga.
+            if (text.startsWith("/pair")) {
+                checkChannelPublic(
+                    http, token, channel, gen, force = true
+                )
+            }
             // §399: jaanch fail (unknown) par bhi
             // pairing band — pehle fail-open tha, code
             // public channel me dikha ho toh koi bhi
@@ -953,10 +962,15 @@ object DiscordGateway {
                     )
                 if (remaining == null) {
                     anySent = true
-                    ReplyOutbox.remove(context, entry.id)
+                    ReplyOutbox.remove(
+                        context, entry.id, entry.lease
+                    )
                 } else {
                     anyFailed = true
-                    ReplyOutbox.defer(context, entry.id, remaining)
+                    ReplyOutbox.defer(
+                        context, entry.id, remaining,
+                        entry.lease
+                    )
                 }
             }
             if (anySent) failWatch.onSendSuccess(context)
@@ -976,10 +990,13 @@ object DiscordGateway {
      *  Jaanch fail = maloom nahi, darwaza band nahi hota. */
     private fun checkChannelPublic(
         http: OkHttpClient, token: String,
-        channel: String, gen: Long
+        channel: String, gen: Long,
+        force: Boolean = false
     ) {
         val now = System.currentTimeMillis()
-        if (now - channelCheckedAt < 3_600_000L) return
+        if (!force &&
+            now - channelCheckedAt < 3_600_000L
+        ) return
         channelCheckedAt = now
         val savedError = lastError
         val savedKind = lastFailKind
@@ -990,7 +1007,10 @@ object DiscordGateway {
         lastFailKind = savedKind
         if (info == null) {
             // §399: fail par ghanta bhar unknown nahi —
-            // 5 minute me dobara jaanch.
+            // 5 minute me dobara jaanch. Purani
+            // "private" yaad bhi nahi bachegi: taazi
+            // jaanch fail = maloom nahi, pairing band.
+            channelPublic = null
             channelCheckedAt = now - 3_300_000L
             return
         }
@@ -1457,6 +1477,13 @@ object SlackGateway {
         }
         val owner = settings.slackOwnerId
         if (owner.isBlank()) {
+            // Discord wala hi niyam: /pair par taazi
+            // jaanch, ghante wali yaad nahi chalegi.
+            if (text.startsWith("/pair")) {
+                checkChannelPublic(
+                    http, token, channel, gen, force = true
+                )
+            }
             if (channelPublic != false &&
                 text.startsWith("/pair")
             ) {
@@ -1638,10 +1665,15 @@ object SlackGateway {
                     )
                 if (remaining == null) {
                     anySent = true
-                    ReplyOutbox.remove(context, entry.id)
+                    ReplyOutbox.remove(
+                        context, entry.id, entry.lease
+                    )
                 } else {
                     anyFailed = true
-                    ReplyOutbox.defer(context, entry.id, remaining)
+                    ReplyOutbox.defer(
+                        context, entry.id, remaining,
+                        entry.lease
+                    )
                 }
             }
             if (anySent) failWatch.onSendSuccess(context)
@@ -1660,10 +1692,13 @@ object SlackGateway {
      *  darwaza band nahi hota. */
     private fun checkChannelPublic(
         http: OkHttpClient, token: String,
-        channel: String, gen: Long
+        channel: String, gen: Long,
+        force: Boolean = false
     ) {
         val now = System.currentTimeMillis()
-        if (now - channelCheckedAt < 3_600_000L) return
+        if (!force &&
+            now - channelCheckedAt < 3_600_000L
+        ) return
         channelCheckedAt = now
         val savedError = lastError
         val savedKind = lastFailKind
@@ -1675,6 +1710,9 @@ object SlackGateway {
         lastFailKind = savedKind
         val ch = info?.optJSONObject("channel")
         if (ch == null) {
+            // Discord wala hi niyam: fail = maloom
+            // nahi, purani private yaad nahi bachegi.
+            channelPublic = null
             channelCheckedAt = now - 3_300_000L
             return
         }

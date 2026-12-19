@@ -261,7 +261,16 @@ object AutomationEngine {
                         )
                 }
             val intent = Intent(ctx, JennaActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(
+                    // CLEAR_TOP|SINGLE_TOP bina, Jenna
+                    // pehle se khuli ho (upar Settings
+                    // aadi) toh tap dusri copy stack kar
+                    // sakta tha; ab wahi screen saamne
+                    // aayegi, naya pata onNewIntent se.
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
             if (safeUrl != null) {
                 intent.putExtra(
                     com.radhe.assistant.ui.ChatActivity

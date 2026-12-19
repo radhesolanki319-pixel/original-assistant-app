@@ -1199,7 +1199,7 @@ class SettingsStore(context: Context) {
     /** Agla update kahan se padhna hai (dohra jawab na jaye). */
     var telegramOffset: Long
         get() = prefs.getLong(KEY_TELEGRAM_OFFSET, 0L)
-        set(value) { prefs.edit().putLong(KEY_TELEGRAM_OFFSET, value).apply() }
+        set(value) { prefs.edit().putLong(KEY_TELEGRAM_OFFSET, value).commit() }
 
     /** Pairing code — pehli baar banta hai, Settings me dikhta hai. */
     fun telegramPairCode(): String =
@@ -1398,7 +1398,9 @@ class SettingsStore(context: Context) {
     var discordBaselineDone: Boolean
         get() = prefs.getBoolean(KEY_DISCORD_BASELINE, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_DISCORD_BASELINE, value).apply()
+            // commit: baseline khoye toh pehla /pair
+            // phir "purani baat" ban kar chhoot jayega.
+            prefs.edit().putBoolean(KEY_DISCORD_BASELINE, value).commit()
         }
 
     fun discordPairCode(): String =
@@ -1578,7 +1580,7 @@ class SettingsStore(context: Context) {
     var slackBaselineDone: Boolean
         get() = prefs.getBoolean(KEY_SLACK_BASELINE, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_SLACK_BASELINE, value).apply()
+            prefs.edit().putBoolean(KEY_SLACK_BASELINE, value).commit()
         }
 
     fun slackPairCode(): String =
@@ -2236,9 +2238,11 @@ class SettingsStore(context: Context) {
                     tail.substringAfter('\n', tail)
                 }
             }
+            // commit: dedupe nishan khoye toh Meta ka
+            // dohra webhook dohra jawab chala dega.
             prefs.edit()
                 .putString(KEY_WHATSAPP_LAST, kept)
-                .apply()
+                .commit()
         }
 
     /** Webhook verify token — pehli baar banta hai, Meta dashboard me dalna hai. */

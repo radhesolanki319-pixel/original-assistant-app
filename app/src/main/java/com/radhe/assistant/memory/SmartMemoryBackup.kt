@@ -151,7 +151,7 @@ object SmartMemoryBackup {
 
     private val SAFE_PREF_KEYS = setOf(
         "avatar_look", "aux_model", "background_review",
-        "battery_saver", "bridge_repo", "cloud_worker_url",
+        "battery_saver", "bridge_repo",
         "feed_likes", "feed_topics", "image_model",
         "jenna_mood", "jenna_theme", "library_spaces",
         "moa_models", "model", "persona_instruction",
@@ -2265,7 +2265,7 @@ object SmartMemoryBackup {
                 return false
             }
             val cap = when (key) {
-                "provider_url", "cloud_worker_url" -> 2048
+                "provider_url" -> 2048
                 "bridge_repo" -> 256
                 "persona_instruction" -> 2000
                 "wake_phrase" -> 64
@@ -3703,7 +3703,6 @@ object SmartMemoryBackup {
                 "video_model" to "Video model",
                 "transcription_model" to "Awaaz-likhai model",
                 "moa_models" to "MoA model",
-                "cloud_worker_url" to "Cloud worker pata",
                 "bridge_repo" to "Bridge repo",
                 "persona_instruction" to "Persona hidayat",
                 "wake_phrase" to "Wake shabd"

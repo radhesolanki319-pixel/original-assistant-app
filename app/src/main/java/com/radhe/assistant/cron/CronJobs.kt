@@ -10,6 +10,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import androidx.work.CoroutineWorker
@@ -571,10 +572,17 @@ object CronScheduler {
             // kaat deta tha aur wahi kaam dobara chalta
             // tha. REPLACE sirf pakke "nahi chal raha"
             // par.
+            // Sirf RUNNING nahi: kataar wala
+            // (ENQUEUED/BLOCKED) alarm bhi REPLACE se
+            // kat jata tha — koi bhi non-terminal kaam
+            // ho toh APPEND_OR_REPLACE, purana alarm/
+            // turn katega nahi. replaceRunning wala
+            // andar ka raasta (worker ki aakhri likhai)
+            // hi REPLACE rakhega.
             val effectivePolicy = if (
                 policy == ExistingWorkPolicy.REPLACE &&
                 !replaceRunning &&
-                workRunning(context, job.id) != false
+                workNonTerminal(context, job.id) != false
             ) {
                 ExistingWorkPolicy.APPEND_OR_REPLACE
             } else {
@@ -894,15 +902,14 @@ object CronScheduler {
         }
     }
 
-    /** Is id ka worker is pal asal me chal raha hai?
-     *  Sirf RUNNING — kataar me atka (BLOCKED) alarm
-     *  REPLACE se saaf hona hi chahiye, warna purana
-     *  samay kataar me bacha reh jata. Jaanch fail
+    /** Is id ka koi non-terminal kaam hai kya —
+     *  ENQUEUED/BLOCKED/RUNNING teeno. REPLACE in
+     *  teeno ko kaat deta hai, isliye schedule()
+     *  in par APPEND_OR_REPLACE lega. Jaanch fail
      *  ho toh null — bulane wala fail-safe APPEND
-     *  lega, chalta turn nahi katega. Seema-band
-     *  intezaar, bulane wala thread atka nahi
-     *  rahega. */
-    private fun workRunning(
+     *  lega. Seema-band intezaar, bulane wala
+     *  thread atka nahi rahega. */
+    private fun workNonTerminal(
         context: Context,
         id: String
     ): Boolean? = try {
@@ -910,7 +917,9 @@ object CronScheduler {
             .getWorkInfosForUniqueWork(workName(id))
             .get(500L, TimeUnit.MILLISECONDS)
             .any { info ->
-                info.state == WorkInfo.State.RUNNING
+                info.state == WorkInfo.State.ENQUEUED ||
+                    info.state == WorkInfo.State.BLOCKED ||
+                    info.state == WorkInfo.State.RUNNING
             }
     } catch (ignored: Throwable) {
         null
@@ -1731,11 +1740,30 @@ class CronWorker(
             // Pehchan job se, naam se nahi: ek jaise naam wale
             // do kaamon ki notification pehle ek-dusre ko kaat
             // deti thi — pehle ka natija dikhta hi nahi tha.
-            val notificationId = ("cron-" + jobId).hashCode()
+            // Tag har job ka alag, id pakki seema
+            // (20000-29999) me — dusri khabron ke id
+            // (1001/1003/1004/1005/4711) se takraav
+            // nahi, hash ka koi bhi ank waha nahi jayega.
+            val notificationTag = "cron-" + jobId
+            val notificationId = 20_000 +
+                (("cron-" + jobId).hashCode() and
+                    Int.MAX_VALUE) % 10_000
+            // PendingIntent ki pehchan me extras nahi
+            // ginte — har job ka alag data URI, warna
+            // ek job ka tap dusre ka intent le leta tha.
             val tap = PendingIntent.getActivity(
                 applicationContext, notificationId,
                 Intent(applicationContext, JennaActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    .setData(
+                        Uri.parse(
+                            "jenna://cron/" + Uri.encode(jobId)
+                        )
+                    )
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    ),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             fun newBuilder(): Notification.Builder =
@@ -1753,6 +1781,7 @@ class CronWorker(
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .build()
             manager.notify(
+                notificationTag,
                 notificationId,
                 newBuilder()
                     .setContentTitle(BoundedRead.takeSafe(title, 120))
